@@ -117,7 +117,11 @@ def test_sarif_is_single_source(client, make_user, login, make_project, db, vuln
     assert sarif["version"] == "2.1.0"
     results = sarif["runs"][0]["results"]
     assert len(results) == len(findings)  # exactly the stored findings, nothing invented
-    assert all(r["level"] in ("error", "warning", "note") for r in results)
+    # A lead is a result to be reviewed, with no level; a finding has its level.
+    leads = [r for r in results if r.get("kind") == "review"]
+    assert len(leads) == sum(1 for f in findings if f["lead"]) > 0
+    assert all(r["level"] == "none" for r in leads)
+    assert all(r["level"] in ("error", "warning", "note") for r in results if r not in leads)
 
 
 def test_tracker_csv_rows_match_findings(
@@ -130,7 +134,8 @@ def test_tracker_csv_rows_match_findings(
     meta = _gen(client, eng_id, "tracker", "csv").json()
     text = client.get(f"/api/reports/{meta['id']}/download").content.decode("utf-8-sig")
     rows = list(csv.reader(io.StringIO(text)))
-    assert len(rows) == len(findings) + 1  # + header
+    # A tracker holds what is established: a lead is nobody's task yet.
+    assert len(rows) == sum(1 for f in findings if not f["lead"]) + 1  # + header
 
 
 # ── Bilingual (one template) ─────────────────────────────────────────────────
@@ -168,7 +173,8 @@ def test_delta_detects_changes(client, make_user, login, make_project, db, vuln_
 
     base = _gen(client, eng_id, "tracker", "json").json()  # snapshot of the baseline
     # Accept the risk on one finding, so the next delta sees a change.
-    fid = client.get(f"/api/targets/{target_id}/findings").json()[0]["id"]
+    listed = client.get(f"/api/targets/{target_id}/findings").json()
+    fid = next(f["id"] for f in listed if not f["lead"])  # one a report carries
     until = (date.today() + timedelta(days=30)).isoformat()
     assert client.post(f"/api/findings/{fid}/risk-accept", json={"until": until}).status_code == 200
 
@@ -242,7 +248,8 @@ def test_a_second_rendition_of_a_delta_compares_with_the_same_report_as_the_firs
     login(make_user(Role.LEAD))
     eng_id, target_id = _scanned_project(client, db, make_project, vuln_server)
     baseline = _gen(client, eng_id, "tracker", "json").json()
-    fid = client.get(f"/api/targets/{target_id}/findings").json()[0]["id"]
+    listed = client.get(f"/api/targets/{target_id}/findings").json()
+    fid = next(f["id"] for f in listed if not f["lead"])  # one a report carries
     until = (date.today() + timedelta(days=30)).isoformat()
     assert client.post(f"/api/findings/{fid}/risk-accept", json={"until": until}).status_code == 200
 

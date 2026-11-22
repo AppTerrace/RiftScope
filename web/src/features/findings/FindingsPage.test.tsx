@@ -200,6 +200,13 @@ describe("FindingsPage", () => {
     expect(requests.at(-1)).toContain("limit=25&offset=25");
   });
 
+  it("asks for the leads alone, or for what is established", async () => {
+    renderPage("/findings?status=leads");
+    await screen.findByText("Known-vulnerable Apache");
+    expect(requests.find((u) => u.startsWith("/api/findings?"))).toContain("lead=true");
+    expect(requests.find((u) => u.startsWith("/api/findings/summary?"))).toContain("lead=true");
+  });
+
   it("puts an opened finding in the URL so it can be linked", async () => {
     renderPage();
     await userEvent.click(await screen.findByText("Sensitive file exposed"));

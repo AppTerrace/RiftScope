@@ -35,7 +35,7 @@ def _without_pictures(findings: list[dict]) -> list[dict]:
 
 def json_bytes(dataset: dict) -> bytes:
     lean = dict(dataset)
-    for key in ("findings", "not_observed"):
+    for key in ("findings", "not_observed", "leads"):
         if isinstance(lean.get(key), list):
             lean[key] = _without_pictures(lean[key])
     return json.dumps(lean, indent=2, ensure_ascii=False).encode("utf-8")
@@ -66,10 +66,16 @@ def _cves(f: dict) -> list[str]:
 
 
 def sarif_bytes(dataset: dict) -> bytes:
+    """The findings as SARIF results, and after them the leads: each a result
+    of kind ``review`` — "requires review by a human user to decide if it
+    represents a problem" (SARIF 2.1.0, 3.27.9) — whose level is ``none``, as
+    the standard asks of every kind but ``fail``."""
     rules: dict[str, dict] = {}
     results: list[dict] = []
 
-    for f in dataset["findings"]:
+    leads = dataset.get("leads") or []
+    for n, f in enumerate([*dataset["findings"], *leads]):
+        lead = n >= len(dataset["findings"])
         rid = _rule_id(f)
         score = float(f["cvss4_score"] or 0.0)
         if rid in rules:
@@ -113,7 +119,11 @@ def sarif_bytes(dataset: dict) -> bytes:
         results.append(
             {
                 "ruleId": rid,
-                "level": _SARIF_LEVEL.get(f["severity"], "warning"),
+                **(
+                    {"kind": "review", "level": "none"}
+                    if lead
+                    else {"level": _SARIF_LEVEL.get(f["severity"], "warning")}
+                ),
                 "message": {"text": f["description"] or f["title"]},
                 "locations": [
                     {

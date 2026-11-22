@@ -717,6 +717,8 @@ export interface Finding {
   risk_accepted_by: string | null;
   /** Set while a false-positive rule (not a person) holds this as false positive. */
   suppressed_by_rule_id?: string | null;
+  /** A lead, not yet a finding (see FindingRow.lead). */
+  lead?: boolean;
   allowed_transitions: FindingStatus[];
   /** The compliance controls a person mapped it to. Absent from older servers. */
   compliance?: ComplianceControl[];
@@ -755,6 +757,10 @@ export interface FindingRow {
   engine: ScanEngine;
   status: FindingStatus;
   is_manual: boolean;
+  /** A lead, not yet a finding: an engine reported it without being sure, and
+   *  no person has looked at it. Reports list it apart and count it in nothing
+   *  until someone confirms it. Absent from a server older than leads. */
+  lead?: boolean;
   last_seen_at: string;
   target_hostname: string;
   /** Still current as of its target's latest completed scan — or, for a
@@ -783,6 +789,8 @@ export interface FindingSummary {
   total: number;
   by_severity: Record<Severity, number>;
   by_status: Record<FindingStatus, number>;
+  /** How many of them are leads. */
+  leads?: number;
 }
 
 /** Remediation advice tailored to one finding (GET /findings/{id}/remediation). */

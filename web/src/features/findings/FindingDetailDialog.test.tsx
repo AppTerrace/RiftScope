@@ -332,4 +332,17 @@ describe("FindingsTable", () => {
     // A path still carries the parameter the finding is about.
     expect(within(screen.getByRole("row", { name: "Open finding: Reflected input" })).getByText("· /search?q")).toBeInTheDocument();
   });
+  it("marks a lead apart from the findings, in the list and when it is opened", async () => {
+    const rows = [
+      { ...ROW, id: "f5", title: "Possible SQL injection", is_manual: false, confidence: "medium", lead: true },
+      { ...ROW, id: "f6", title: "Missing header", is_manual: false, lead: false },
+    ] as FindingRow[];
+    renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read"] });
+    expect(within(screen.getByRole("row", { name: "Open finding: Possible SQL injection" })).getByText("lead")).toBeInTheDocument();
+    expect(within(screen.getByRole("row", { name: "Open finding: Missing header" })).queryByText("lead")).not.toBeInTheDocument();
+
+    serve(finding({ lead: true, confidence: "medium" }));
+    open(TRIAGE);
+    expect(await screen.findByRole("note")).toHaveTextContent("A lead, not yet a finding.");
+  });
 });

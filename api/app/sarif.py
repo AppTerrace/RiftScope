@@ -12,6 +12,12 @@ Low and Info ``note``. ``security-severity`` (the number code-scanning tools
 sort by) is the finding's CVSS score, or the middle of its severity band when
 it has none. A finding that is resolved, accepted or a false positive is left
 in with ``suppressions``, so that a reader can tell "gone" from "decided".
+
+A lead (``triage.is_lead``: reported by an engine that was not sure, and not
+yet looked at by a person) is a result of kind ``review`` — in the standard's
+words one that "requires review by a human user to decide if it represents a
+problem" — and its level is ``none``, as the standard asks of every kind but
+``fail``. A job that fails a build on ``error`` does not fail on a lead.
 """
 
 from __future__ import annotations
@@ -114,9 +120,10 @@ def build(
             worst = max(float(rule["properties"]["security-severity"]), _score(f))
             rule["properties"]["security-severity"] = f"{worst:.1f}"
         target = targets.get(f.target_id)
+        lead = triage.is_lead(f.status, f.confidence, f.is_manual)
         result: dict[str, Any] = {
             "ruleId": rule_id,
-            "level": _LEVEL[f.severity],
+            **({"kind": "review", "level": "none"} if lead else {"level": _LEVEL[f.severity]}),
             "message": {"text": f.title + (f" (parameter {f.param})" if f.param else "")},
             "locations": [
                 {
@@ -135,6 +142,7 @@ def build(
                 "id": str(f.id),
                 "severity": f.severity.value,
                 "confidence": f.confidence.value,
+                "lead": lead,
                 "status": f.status.value,
                 "cwe": f.cwe,
                 "cve": f.cve or "",

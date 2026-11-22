@@ -315,6 +315,41 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Not reported by the latest scan",
         "id": "Tidak dilaporkan oleh pemindaian terakhir",
     },
+    "sec.leads": {
+        "en": "Leads — reported, not confirmed",
+        "id": "Petunjuk — dilaporkan, belum dikonfirmasi",
+    },
+    "leads.text": {
+        "en": "An engine reported each of these without being sure of it, and no person has "
+        "looked at it yet. They are not findings: they are not counted in the figures, the risk "
+        "rating or the compliance tables of this report. A tester confirms a lead, which makes "
+        "it a finding, or marks it a false positive.",
+        "id": "Masing-masing dilaporkan oleh mesin pemindai tanpa keyakinan penuh, dan belum "
+        "diperiksa oleh seorang pun. Ini bukan temuan: tidak dihitung dalam angka, peringkat "
+        "risiko, maupun tabel kepatuhan laporan ini. Penguji mengonfirmasi sebuah petunjuk, "
+        "sehingga menjadi temuan, atau menandainya sebagai positif palsu.",
+    },
+    "exec.leads": {
+        "en": "{n} further observation(s) are leads: reported by a scan engine that was not "
+        "sure, and not yet confirmed by a person. They are not counted in this report.",
+        "id": "{n} pengamatan lain masih berupa petunjuk: dilaporkan oleh mesin pemindai tanpa "
+        "keyakinan penuh, dan belum dikonfirmasi oleh seseorang. Petunjuk tersebut tidak "
+        "dihitung dalam laporan ini.",
+    },
+    "closure.leads": {
+        "en": "{n} lead(s) — reported by a scan engine that was not sure — were not reviewed "
+        "and are not counted above.",
+        "id": "{n} petunjuk — dilaporkan oleh mesin pemindai tanpa keyakinan penuh — belum "
+        "ditinjau dan tidak dihitung di atas.",
+    },
+    "delta.now_leads": {
+        "en": "{n} finding(s) open in the previous report are now listed as leads, not "
+        "confirmed: {titles}",
+        "id": "{n} temuan yang terbuka pada laporan sebelumnya kini tercatat sebagai petunjuk, "
+        "belum dikonfirmasi: {titles}",
+    },
+    "n.lead.one": {"en": "{n} lead", "id": "{n} petunjuk"},
+    "n.lead.many": {"en": "{n} leads", "id": "{n} petunjuk"},
     "sec.definitions": {"en": "Rating definitions", "id": "Definisi penilaian"},
     "sec.compliance": {"en": "Compliance mapping", "id": "Pemetaan kepatuhan"},
     # The coverage matrix (app/methodology.py).
@@ -518,6 +553,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     "pack.count.findings_no_longer_observed": {
         "en": "Findings no longer observed",
         "id": "Temuan yang tidak lagi teramati",
+    },
+    "pack.count.leads_not_confirmed": {
+        "en": "Leads (reported, not confirmed; not among the findings)",
+        "id": "Petunjuk (dilaporkan, belum dikonfirmasi; bukan bagian dari temuan)",
     },
     "pack.count.proof_exchanges": {
         "en": "Requests and answers kept as proof",
@@ -990,5 +1029,7 @@ def closure_summary(lang: str, stats: dict) -> str:
     ]
     if stats.get("not_observed"):
         parts.append(t(lang, "closure.not_observed", n=stats["not_observed"]))
+    if stats.get("leads"):
+        parts.append(t(lang, "closure.leads", n=stats["leads"]))
     parts.append(t(lang, "closure.no_more"))
     return " ".join(parts)

@@ -671,7 +671,8 @@ def test_the_report_carries_the_matrix(client, make_user, login, make_target, db
     rows = {r["id"]: r for r in matrix["items"]}
     assert rows["WSTG-INFO-02"]["tested_by"] == ["banner_disclosure"]
     # The report's own reference of the finding behind a case.
-    assert rows["WSTG-INPV-01"]["refs"] == ["RS-001"]
+    # (Reported without certainty and looked at by nobody: a lead, cited as one.)
+    assert rows["WSTG-INPV-01"]["refs"] == ["LEAD-001"]
     assert rows["WSTG-SESS-06"]["mark"]["by"] == lead.name
     json.dumps(data)  # the machine-readable report is this dataset
 

@@ -28,7 +28,7 @@ from datetime import date, datetime
 from html import escape as _e
 
 from app.reporting import theme
-from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN
+from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN, left_the_body
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.html_css import stylesheet
 from app.reporting.i18n import (
@@ -401,6 +401,8 @@ def _narrative(dataset: dict, lang: str) -> list[str]:
     parts.append(t(lang, "exec.progress", pct=s["remediation_pct"]))
     if s["not_observed"]:
         parts.append(t(lang, "exec.not_observed", n=s["not_observed"]))
+    if s.get("leads"):
+        parts.append(t(lang, "exec.leads", n=s["leads"]))
     return parts
 
 
@@ -624,15 +626,20 @@ def _key_findings(findings: list[dict], lang: str) -> str:
     return cards
 
 
-def _findings_index(findings: list[dict], lang: str, cls: str = "ix") -> str:
-    """Every finding as one row. ``dt`` is the narrower table the delta uses."""
+def _findings_index(
+    findings: list[dict], lang: str, cls: str = "ix", *, leads: bool = False
+) -> str:
+    """Every finding as one row. ``dt`` is the narrower table the delta uses;
+    ``leads`` is that table with, in place of a status, how sure the engine
+    that reported the lead was."""
     delta = cls == "dt"
+    last = "col.confidence" if leads else "delta.status_now"
     head = (
         f"<th>{_e(t(lang, 'fld.ref'))}</th><th>{_e(t(lang, 'fld.severity'))}</th>"
         f"<th>{_e(t(lang, 'fld.finding'))}</th>"
         + (
             f"<th>{_e(t(lang, 'fld.target'))}</th><th>{_e(t(lang, 'fld.priority'))}</th>"
-            f"<th>{_e(t(lang, 'delta.status_now'))}</th>"
+            f"<th>{_e(t(lang, last))}</th>"
             if delta
             else f"<th>CWE</th><th class='num'>CVSS 4.0</th><th>{_e(t(lang, 'fld.priority'))}</th>"
             f"<th>{_e(t(lang, 'fld.status'))}</th><th>{_e(t(lang, 'fld.assignee'))}</th>"
@@ -644,6 +651,15 @@ def _findings_index(findings: list[dict], lang: str, cls: str = "ix") -> str:
             f'<td class="edge ref" style="border-left-color:{SEV_COLOR[f["severity"]]}">'
             f"{_e(f['ref'])}</td><td>{_chip(lang, f['severity'])}</td>"
         )
+        if leads:
+            sure = f"{t(lang, 'conf.' + f['confidence'])} · {t(lang, 'engine.' + f['engine'])}"
+            body += (
+                f'<tr>{lead}<td><div class="t">{_e(f["title"])}</div>'
+                f'<div class="loc">{_e(_loc(f))}</div></td>'
+                f'<td class="hst">{_e(f["target_hostname"])}</td><td>{_prio(f["priority"])}</td>'
+                f'<td class="hst">{_e(sure)}</td></tr>'
+            )
+            continue
         if delta:
             body += (
                 f'<tr>{lead}<td class="t">{_e(f["title"])}</td>'
@@ -743,6 +759,20 @@ def _not_observed(dataset: dict, lang: str, num: str) -> str:
         + _sec(num, t(lang, "sec.not_observed"), _plural(lang, len(items), "n.finding"))
         + f'<p class="note">{_e(t(lang, "not_observed.text"))}</p>'
         + _findings_index(items, lang)
+    )
+
+
+def _leads(dataset: dict, lang: str, num: str) -> str:
+    """What an engine reported without being sure and nobody has looked at:
+    listed for the tester, apart from the findings."""
+    items = dataset.get("leads") or []
+    if not items:
+        return ""
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.leads"), _plural(lang, len(items), "n.lead"))
+        + f'<p class="note">{_e(t(lang, "leads.text"))}</p>'
+        + _findings_index(items, lang, "dt", leads=True)
     )
 
 
@@ -1279,6 +1309,8 @@ def _technical(dataset: dict, lang: str) -> str:
         ("03", t(lang, "sec.index"), n_findings),
         ("04", t(lang, "sec.details"), n_findings),
     ]
+    if dataset.get("leads"):
+        toc.append(("05", t(lang, "sec.leads"), _plural(lang, len(dataset["leads"]), "n.lead")))
     if dataset["not_observed"]:
         toc.append(
             (
@@ -1328,6 +1360,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + '</section><section class="sec">'
         + _sec("04", t(lang, "sec.details"), n_findings)
         + details
+        + _leads(dataset, lang, "05")
         + _not_observed(dataset, lang, "A")
         + _definitions(lang, "B")
         + _compliance(dataset, lang, "C")
@@ -1440,15 +1473,17 @@ def _delta(dataset: dict, lang: str, delta: dict | None, base_meta: dict | None)
     meta = dataset["meta"]
     since = _fmt_dt(base_meta["generated_at"]) if base_meta else t(lang, "delta.baseline")
     generated = _fmt_dt(meta["generated_at"])
-    removed = d.get("removed", [])
-    # (i18n key, group, findings, count). Findings that no longer exist at all
-    # are counted with the other closures, so the groups add up to the net change.
+    left = left_the_body(d)
+    n_left = sum(len(items) for _key, items in left)
+    # (i18n key, group, findings, count). Findings that no longer exist at all,
+    # or are listed as leads now, are counted with the other closures, so the
+    # groups add up to the net change.
     groups = [
         (
             key,
             name,
             d.get(name, []),
-            len(d.get(name, [])) + (len(removed) if name == "closed_other" else 0),
+            len(d.get(name, [])) + (n_left if name == "closed_other" else 0),
         )
         for key, name in DELTA_GROUPS
     ]
@@ -1498,11 +1533,10 @@ def _delta(dataset: dict, lang: str, delta: dict | None, base_meta: dict | None)
             f'<b>{sign}{count}</b><span class="g-l">{_e(t(lang, key))}</span></div>'
         )
         gone = ""
-        if name == "closed_other" and removed:
-            titles = "; ".join(str(r.get("title") or r.get("id")) for r in removed)
-            gone = (
-                f'<p class="note">{_e(t(lang, "delta.removed", n=len(removed), titles=titles))}</p>'
-            )
+        if name == "closed_other":
+            for left_key, rows in left:
+                titles = "; ".join(str(r.get("title") or r.get("id")) for r in rows)
+                gone += f'<p class="note">{_e(t(lang, left_key, n=len(rows), titles=titles))}</p>'
         if items or gone:
             table = _findings_index(items, lang, "dt") if items else ""
             lists += (

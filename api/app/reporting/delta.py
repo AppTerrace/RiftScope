@@ -9,7 +9,11 @@ across that line lands in exactly one group, so the groups always add up:
 
     net_change = new + reopened
                  - newly_resolved - newly_accepted - closed_other
-                 - no_longer_observed - removed
+                 - no_longer_observed - removed - now_leads
+
+A lead (``dataset["leads"]``) is in no report's body, so it is not open in
+this sense. A finding an earlier report counted as open and this one lists as
+a lead — a report made before leads were set apart — is under ``now_leads``.
 """
 
 from __future__ import annotations
@@ -118,6 +122,16 @@ def compute_delta(dataset: dict, base_snapshot: dict) -> dict:
         else:
             groups["other_changes"].append(f)
 
+    # Open in the base and listed as a lead now.
+    leads = {f["id"]: f for f in dataset.get("leads", [])}
+    now_leads = [
+        leads[fid]
+        for fid in base_snapshot
+        if fid in leads
+        and (base := _base_status(base_snapshot, fid)) is not None
+        and triage.is_active(base)
+    ]
+
     # Open in the base and no longer on record at all. Findings are not normally
     # deleted, but the numbers must still add up if one is.
     removed = [
@@ -125,6 +139,7 @@ def compute_delta(dataset: dict, base_snapshot: dict) -> dict:
         for fid, entry in base_snapshot.items()
         if fid not in observed
         and fid not in unobserved
+        and fid not in leads
         and (base := _base_status(base_snapshot, fid)) is not None
         and triage.is_active(base)
     ]
@@ -137,11 +152,27 @@ def compute_delta(dataset: dict, base_snapshot: dict) -> dict:
     )
     counts = {name: len(items) for name, items in groups.items()}
     counts["removed"] = len(removed)
+    counts["now_leads"] = len(now_leads)
     return {
         **groups,
         "removed": removed,
+        "now_leads": now_leads,
         "counts": counts,
         "open_base": open_base,
         "open_now": open_now,
         "net_change": open_now - open_base,
     }
+
+
+def left_the_body(delta: dict) -> list[tuple[str, list[dict]]]:
+    """Findings open in the base that are in neither list of this report: (the
+    i18n key of the sentence that says so, the findings). They are counted
+    with the other closures, so that the groups add up to the net change."""
+    return [
+        (key, items)
+        for key, items in (
+            ("delta.removed", delta.get("removed", [])),
+            ("delta.now_leads", delta.get("now_leads", [])),
+        )
+        if items
+    ]

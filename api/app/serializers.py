@@ -171,6 +171,7 @@ def finding_out(finding, viewer=None):
     out.allowed_transitions = sorted(
         triage.ALLOWED_TRANSITIONS.get(finding.status, set()), key=lambda s: order[s]
     )
+    out.lead = triage.is_lead(finding.status, finding.confidence, finding.is_manual)
     fn = finding.catalog_function
     if fn is not None:
         out.trace = FindingTraceOut(
@@ -271,6 +272,7 @@ def _apk_analysis_fields(analysis) -> dict:
 
 
 def finding_row_out(finding, hostname: str, latest_run: LatestRun = LatestRun.REPORTED):
+    from app import triage
     from app.schemas import FindingRowOut
 
     return FindingRowOut(
@@ -292,6 +294,7 @@ def finding_row_out(finding, hostname: str, latest_run: LatestRun = LatestRun.RE
         engine=finding.engine,
         status=finding.status,
         is_manual=finding.is_manual,
+        lead=triage.is_lead(finding.status, finding.confidence, finding.is_manual),
         last_seen_at=finding.last_seen_at,
         target_hostname=hostname,
         in_latest_scan=latest_run != LatestRun.NO_LONGER_OBSERVED,
