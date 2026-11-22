@@ -47,14 +47,14 @@ def test_the_calls_of_a_pages_script_are_kept_by_their_shape() -> None:
         ("GET", ORIGIN + "/api/me"),
         ("POST", ORIGIN + "/api/orders"),
     ]
-    doc = seen_api.document(crawler.seen_api, signed_in=True, masked=lambda text: text)
+    doc = seen_api.document(crawler.seen_api, masked=lambda text: text)
     assert doc is not None and seen_api.count(doc) == 4
     # No value of a parameter is in what is stored — nor any header's.
     assert "tok-PRIVATE-1" not in str(doc) and "lines" not in str(doc)
-    assert doc["log"]["entries"][0]["request"]["headers"] == [{"name": "cookie", "value": ""}]
+    assert all(entry["request"]["headers"] == [] for entry in doc["log"]["entries"])
 
-    # Read as a person's own recording is: two orders are one function, the
-    # write is a function whose body nobody has seen, and each was sent signed in.
+    # Read as a person's own recording is: two orders are one function, and
+    # the write is a function whose body nobody has seen.
     functions = {(f.method, f.path): f for f in parse_har(doc, "app.example.test")}
     assert sorted(functions) == [
         ("GET", "/api/me"),
@@ -67,7 +67,9 @@ def test_the_calls_of_a_pages_script_are_kept_by_their_shape() -> None:
         ("expand", "query"),
         ("token", "query"),
     ]
-    assert order.role_required == "authenticated"
+    # Who a function is for is not guessed from the scan having been signed
+    # in: a browser sends its session to what is public too.
+    assert {f.role_required for f in functions.values()} == {""}
     assert functions[("POST", "/api/orders")].params == []
 
 
@@ -88,7 +90,7 @@ def test_pages_drawn_by_the_server_have_no_calls_to_keep() -> None:
     }
     crawler, _rendered = _crawl({**SHELL, "/about": "<html>About</html>"}, shown)
     assert crawler.seen_api.calls == {}
-    assert seen_api.document(crawler.seen_api, signed_in=False, masked=str) is None
+    assert seen_api.document(crawler.seen_api, masked=str) is None
 
 
 def test_the_scans_own_secrets_are_masked_and_the_calls_bounded() -> None:
@@ -98,11 +100,10 @@ def test_the_scans_own_secrets_are_masked_and_the_calls_bounded() -> None:
         seen.add("GET", f"{ORIGIN}/api/thing-{n}", "fetch")
     assert len(seen.calls) == seen_api.MAX_CALLS and seen.left_out == 6
     doc = seen_api.document(
-        seen, signed_in=False, masked=lambda text: text.replace("SESSION-OF-THE-SCAN", "[MASKED]")
+        seen, masked=lambda text: text.replace("SESSION-OF-THE-SCAN", "[MASKED]")
     )
     assert doc is not None and doc["left_out"] == 6
     assert "SESSION-OF-THE-SCAN" not in str(doc)
-    assert doc["log"]["entries"][0]["request"]["headers"] == []
     # Not a call: something that is not an address, or no request of a script.
     assert seen_api.shape("GET", "javascript:void(0)") is None
     assert seen_api.shape("GET", "http://[bad") is None
@@ -118,7 +119,7 @@ def _scan_that_saw(db, target, calls: list[tuple[str, str]] | None) -> Scan:
         requested_by=db.scalars(select(User)).first().id,
         status=ScanStatus.COMPLETED,
         finished_at=datetime.now(UTC),
-        seen_api=seen_api.document(seen, signed_in=True, masked=str),
+        seen_api=seen_api.document(seen, masked=str),
     )
     db.add(scan)
     db.commit()

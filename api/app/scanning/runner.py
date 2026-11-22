@@ -2275,11 +2275,7 @@ def _run_scan(
         site_map=_storable(_site_map(crawler)) if crawler is not None else None,
         found_spec=_found_spec(client, check_ctx.found_specs),
         seen_api=(
-            _storable(
-                seen_api.document(
-                    crawler.seen_api, signed_in=auth_session is not None, masked=client.masked
-                )
-            )
+            _storable(seen_api.document(crawler.seen_api, masked=client.masked))
             if crawler is not None
             else None
         ),

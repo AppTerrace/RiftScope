@@ -7,10 +7,15 @@ kept — so that a person can send them to the target's Function Catalog,
 approve the ones that are functions, and have the attack classes that work on
 functions run against an API that has no description.
 
-  - What is kept of a request: its method, its path, the names of its query
-    parameters, and whether the scan was signed in when it was made. The
-    scan's own secrets are masked in the path. Not kept: any value of a
-    parameter, any body, any header, anything of an answer.
+  - What is kept of a request: its method, its path and the names of its
+    query parameters. The scan's own secrets are masked in the path. Not
+    kept: any value of a parameter, any body, any header, anything of an
+    answer — and not whether the scan was signed in when the call was made.
+    A browser sends its session with every request to an origin, to what is
+    public as much as to what is not; a function said to be "for signed-in
+    users" on that ground alone was reported as open to everyone when it was
+    meant to be (the first run against a sound application did exactly
+    that). Who a function is for is the person's to say, in the catalog.
   - A request that would change something (POST, PUT, …) is never sent by
     the scan's browser; that the script tried it is kept all the same, as a
     function whose body is unknown.
@@ -78,16 +83,13 @@ class Seen:
         self.calls[kept] = None
 
 
-def document(seen: Seen, *, signed_in: bool, masked: Callable[[str], str]) -> dict[str, Any] | None:
-    """What a scan stores of the calls it saw: a recording without values,
-    the scan's own secrets masked. None when it saw none."""
+def document(seen: Seen, *, masked: Callable[[str], str]) -> dict[str, Any] | None:
+    """What a scan stores of the calls it saw: a recording without values or
+    headers, the scan's own secrets masked. None when it saw none."""
     if not seen.calls:
         return None
-    # A recording says a request was sent signed in by the header it carried;
-    # the header is named here and holds nothing.
-    headers = [{"name": "cookie", "value": ""}] if signed_in else []
     entries = [
-        {"request": {"method": method, "url": masked(url), "headers": headers}}
+        {"request": {"method": method, "url": masked(url), "headers": []}}
         for method, url in seen.calls
     ]
     return {
