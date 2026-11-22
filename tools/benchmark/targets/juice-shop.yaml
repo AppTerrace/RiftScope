@@ -12,30 +12,50 @@ prepare: juice_shop
 spec: ""
 # Two customers the benchmark registers itself: the accounts the application
 # ships with have passwords that are themselves among its weaknesses.
+#
+# Signed in to as a tester signs in to an application drawn in the browser:
+# by a recording of the sign-in (Chrome DevTools' Recorder, here written
+# out), which the scan's browser repeats. The session it is given and what
+# the page keeps in its storage (its token, the number of its basket) are
+# what the crawl's browser starts each page with — so the views of someone
+# who is signed in are opened as such. A login replayed as a request, which
+# the benchmark used before, signs the scan's client in and not its browser.
 # The logged-in check is a function that answers a bearer token (its "who am
 # I" reads a cookie the single-page application sets for itself).
 login:
-  kind: form
-  login_url: /rest/user/login
-  login_format: json
-  username_field: email
-  password_field: password
+  kind: browser
+  login_url: "/#/login"
   username: bench-a@juice-sh.op
   secret: Bench-A-pass-2026
-  prefetch_login: false
+  recorded_login:
+    title: Sign in to Juice Shop
+    steps:
+      - {type: navigate, url: "/#/login"}
+      - {type: click, selectors: [['button[aria-label="Close Welcome Banner"]']]}
+      - {type: click, selectors: [["#email"]]}
+      - {type: change, selectors: [["#email"]], value: "bench-a@juice-sh.op"}
+      - {type: change, selectors: [["#password"]], value: "Bench-A-pass-2026"}
+      - {type: click, selectors: [["#loginButton"]]}
+      - {type: waitForElement, selectors: [['button[aria-label="Show the shopping cart"]']]}
   logged_in_url: /rest/user/authentication-details/
   logged_in_contains: bench-a@juice-sh.op
   rank: 50
 identities:
   - label: second-customer
-    kind: form
-    login_url: /rest/user/login
-    login_format: json
-    username_field: email
-    password_field: password
+    kind: browser
+    login_url: "/#/login"
     username: bench-b@juice-sh.op
     secret: Bench-B-pass-2026
-    prefetch_login: false
+    recorded_login:
+      title: Sign in to Juice Shop
+      steps:
+        - {type: navigate, url: "/#/login"}
+        - {type: click, selectors: [['button[aria-label="Close Welcome Banner"]']]}
+        - {type: click, selectors: [["#email"]]}
+        - {type: change, selectors: [["#email"]], value: "bench-b@juice-sh.op"}
+        - {type: change, selectors: [["#password"]], value: "Bench-B-pass-2026"}
+        - {type: click, selectors: [["#loginButton"]]}
+        - {type: waitForElement, selectors: [['button[aria-label="Show the shopping cart"]']]}
     logged_in_url: /rest/user/authentication-details/
     logged_in_contains: bench-b@juice-sh.op
     rank: 50

@@ -69,6 +69,17 @@ def _login(doc: dict[str, Any], base: str) -> dict[str, Any]:
     for key in ("login_url", "logged_in_url", "password_url", "totp_url", "logout_url"):
         if str(out.get(key) or "").startswith("/"):
             out[key] = base + out[key]
+    recording = out.get("recorded_login")
+    if isinstance(recording, dict):
+        # A recording of the sign-in, written out in the target file: sent as
+        # the export of a browser's recorder is, its addresses the target's.
+        steps = [
+            {**step, "url": base + step["url"]}
+            if str(step.get("url") or "").startswith("/")
+            else step
+            for step in recording.get("steps") or ()
+        ]
+        out["recorded_login"] = json.dumps({**recording, "steps": steps})
     return out
 
 

@@ -512,7 +512,9 @@ _DB_ERRORS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("Oracle", r"ORA-(?:00933|00936|00921|01756|00907|00923)\b"),
         ("Oracle", r"quoted string not properly terminated"),
         ("SQLite", r"unrecognized token: \""),
-        ("SQLite", r"near \"[^\"\n]{0,40}\": syntax error"),
+        # (What SQLite says it stopped near is the text it stopped at: a quote
+        # among it, where the value sent held one.)
+        ("SQLite", r"near \"[^\n]{0,80}?\": syntax error"),
         ("an SQL database", r"SQLSTATE\[37000\]"),
         ("an SQL database", r"java\.sql\.SQLSyntaxErrorException"),
         ("an SQL database", r"\bSQL syntax\b.{0,40}\berror\b|\berror\b.{0,40}\bSQL syntax\b"),

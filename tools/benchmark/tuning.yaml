@@ -198,3 +198,19 @@
     names itself by its parameters) is not kept as a call to a function. For
     every application drawn in the browser; the plan's estimate for a
     rendering crawl grows by half.
+- when: 2026-11-22
+  what: >-
+    Asked by POST, DVGA's filter answered the check's quote with SQLite's
+    syntax error — and the error was not recognised. SQLite quotes the text
+    it stopped at, the value sent held a double quote, and the signature
+    allowed none inside the quoted text. It allows one now. A signature for
+    every target that runs on SQLite; DVGA is where it showed.
+- when: 2026-11-22
+  what: >-
+    Not a change to the engine, and it moves Juice Shop's numbers: the
+    benchmark now signs in to Juice Shop as a tester signs in to an
+    application drawn in the browser — by a recording of the sign-in, which
+    the scan's browser repeats — instead of replaying the login as a request.
+    The replayed login signs the scan's client in and not its browser, so the
+    crawl's browser opened every view as a visitor and never saw what the
+    views of a signed-in customer ask the API for.
