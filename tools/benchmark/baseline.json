@@ -1,6 +1,6 @@
 {
  "dvwa": {
-  "false": 13,
+  "false": 4,
   "found": [
    "dvwa-authorisation-bypass",
    "dvwa-command-injection",
@@ -11,20 +11,20 @@
    "dvwa-sql-injection",
    "dvwa-sql-injection-blind",
    "dvwa-weak-csp",
+   "dvwa-xss-dom",
    "dvwa-xss-reflected",
    "dvwa-xss-stored"
   ],
   "in_reach": 13,
-  "in_reach_found": 11,
+  "in_reach_found": 12,
   "missed": [
-   "dvwa-brute-force",
-   "dvwa-xss-dom"
+   "dvwa-brute-force"
   ],
   "unjudged": 0,
   "unlisted": 69
  },
  "dvwa-hardened": {
-  "false": 7,
+  "false": 3,
   "found": [
    "dvwa-default-password"
   ],
@@ -34,15 +34,15 @@
    "dvwa-open-redirect"
   ],
   "unjudged": 0,
-  "unlisted": 63
+  "unlisted": 61
  },
  "juice-shop": {
-  "false": 3,
+  "false": 1,
   "found": [
-   "js-credentials-in-script",
    "js-error-handling",
    "js-ftp-listing",
    "js-nosql-injection-reviews",
+   "js-sql-injection-login",
    "js-sql-injection-search"
   ],
   "in_reach": 21,
@@ -50,6 +50,7 @@
   "missed": [
    "js-access-log",
    "js-basket-of-another-user",
+   "js-credentials-in-script",
    "js-csrf-profile",
    "js-dom-xss-search",
    "js-exposed-metrics",
@@ -58,7 +59,6 @@
    "js-product-changed-by-anyone",
    "js-register-as-admin",
    "js-registration-not-validated",
-   "js-sql-injection-login",
    "js-ssrf-profile-image",
    "js-token-signature-not-checked",
    "js-upload-not-restricted",
@@ -66,22 +66,22 @@
    "js-vulnerable-library"
   ],
   "unjudged": 0,
-  "unlisted": 70
+  "unlisted": 71
  },
  "vampi": {
   "false": 0,
   "found": [
    "vampi-book-of-another-user",
    "vampi-debug-endpoint",
+   "vampi-no-rate-limit",
    "vampi-password-of-another-user",
+   "vampi-register-as-admin",
    "vampi-sql-injection",
    "vampi-user-enumeration"
   ],
   "in_reach": 8,
-  "in_reach_found": 5,
+  "in_reach_found": 7,
   "missed": [
-   "vampi-no-rate-limit",
-   "vampi-register-as-admin",
    "vampi-weak-signing-key"
   ],
   "unjudged": 0,

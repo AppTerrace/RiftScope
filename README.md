@@ -1991,33 +1991,46 @@ approved scan, a schedule) is checked again when it starts.
   - **Every finding is judged**: one that matches no known weakness is true
     (found beside the list) or false only when a person said so, with what
     it was checked against (`tools/benchmark/adjudicated.yaml`).
-  - **The run of 2026-11-21**, RiftScope's own checks and ZAP: VAmPI 3 of
-    the 8 weaknesses in reach of a scan; DVWA at its lowest level 9 of 13;
-    Juice Shop 3 of 21, with 61 more of its challenges left to a person.
-    The hardened VAmPI drew no false report; the hardened DVWA drew 17.
-  - **What it misses, plainly.** On Juice Shop, most of it: a single-page
-    application over an API that publishes no description, so the checks
-    that work from a function catalog had nothing to work from — another
-    customer's basket, the administrator's functions, the role taken at
-    registration, the negative quantity. Also there: injection in the
-    sign-in, markup written by the page's own script, the open folders
-    and logs, the unsigned token. On DVWA: markup the page writes from its
-    own address, the login without a limit, the default password, the
-    policy that lets scripts in. On VAmPI: the token signed with a guessable
-    key, injection in a path, the administrator made at registration, and
-    what the sign-in gives away. A pentest of an API plans no round for
-    wrong sign-ins or injection into its functions; that is why the two
-    newest checks of sign-ins did not run there.
-  - **Its false reports, plainly.** The largest group is one check: a page
-    the crawl found only after signing in, served the same without a
-    session, is reported as behind the login — and DVWA's README, About and
-    instructions pages are public on purpose (11 on each DVWA). The rest
-    are ZAP's informational notes, counted as false because they are not
-    weaknesses.
+  - **Three runs**, RiftScope's own checks and ZAP. Found, of the weaknesses
+    in reach of a scan, and false reports:
+
+    | Application | 21 Nov | 22 Nov, corrected | 22 Nov, with the three tests |
+    |---|---|---|---|
+    | VAmPI | 3 of 8 · 0 false | 5 of 8 · 0 | 7 of 8 · 0 |
+    | VAmPI, hardened | 1 of 3 · 0 | 2 of 3 · 0 | 2 of 3 · 0 |
+    | DVWA, low | 9 of 13 · 20 | 11 of 13 · 13 | 12 of 13 · 4 |
+    | DVWA, hardened | 0 of 2 · 17 | 1 of 2 · 7 | 1 of 2 · 3 |
+    | Juice Shop | 3 of 21 · 3 | 5 of 21 · 3 | 5 of 21 · 1 |
+
+    61 more of Juice Shop's challenges are left to a person and are not
+    counted. The scorecard is of the last run.
+  - **What it still misses, plainly.** On Juice Shop, most of it: a
+    single-page application over an API that publishes no description, so
+    the checks that work from a function catalog have nothing to work from
+    — another customer's basket, the administrator's functions, the role
+    taken at registration, the negative quantity. Also there: markup its
+    search route writes (a value in the fragment is not asked), the metrics
+    and the logs, the unsigned token, the forged profile form, the fetched
+    image, the old library. On DVWA: the brute-force exercise's own login
+    form, which has no limit either — the limit is asked of the target's
+    sign-in, not of a login form inside the application. On both VAmPIs:
+    the token signed with a guessable word that is on no list of ours.
+  - **One finding the last run lost, plainly.** Juice Shop's test password
+    in its script counted as found in the first two runs — by a note of
+    ZAP's about comments in that file, which named no password. ZAP's
+    informational notes are no longer findings, and no check of RiftScope's
+    own reads that password out of the script: it is missed, and was only
+    ever found by where a note happened to sit.
+  - **Its false reports, plainly.** What is left on DVWA is ZAP's: text of
+    its README taken for an error page, twice, and a constant taken for a
+    time. And one finding of RiftScope's own that is a question, not a
+    claim — pages linked only after signing in and served without a session
+    — to which the answer here is that they are public on purpose.
   - **The rule about tuning**: the engine is not changed to raise a number
     here without that being said. `tools/benchmark/tuning.yaml` lists each
-    change the benchmark led to, and the scorecard prints it. Two so far,
-    both corrections that apply to every target: the client that keeps
+    change the benchmark led to, and the scorecard prints it — the two
+    entries below this one say what each was. The first two were
+    corrections that apply to every target: the client that keeps
     connections open no longer keeps cookies, and a pentest's account
     checks are handed the approved functions. (VAmPI stood at 1 of 8 on the
     first run: the object checks built since found the other two, and a
@@ -2026,10 +2039,12 @@ approved scan, a schedule) is checked again when it starts.
   - **What it cannot say**: these applications are built to be broken into.
     A rate here is not a rate to expect on a real application, and three
     applications are not a sample.
+  - **A target that cannot be run** does not take the run with it: the
+    others' results are stored, the run says which is missing and fails,
+    and such a run cannot be made the baseline.
   - **Not built**: more targets (crAPI, WebGoat); Nuclei in the run (it
     was not installed where this ran, and the scorecard names the engines
-    that were); a comparison with other scanners; the false-report class
-    above is reported, not yet fixed.
+    that were); a comparison with other scanners.
 
 - **What the benchmark corrected** *(done)*: the first scored run showed
   where the engine was wrong and where it never looked. Each change below is

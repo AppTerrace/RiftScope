@@ -179,6 +179,12 @@ def main() -> int:
                 )
             )
         say(f"scorecard: {os.path.relpath(SCORECARD, ROOT)}")
+    missing = [str(name) for name in run.get("not_run") or []]
+    for name in missing:
+        say(f"WORSE: {name}: could not be run — its weaknesses were not looked for")
+    if args.accept and missing:
+        say("not made the baseline: a run that left a target out measures less than it says")
+        return 1
     if args.accept:
         with open(BASELINE, "w", encoding="utf-8") as fh:
             json.dump(now, fh, indent=1, sort_keys=True)
@@ -194,7 +200,7 @@ def main() -> int:
     worse = scoring.regressions(now, baseline)
     for line in worse:
         say(f"WORSE: {line}")
-    return 1 if worse else 0
+    return 1 if worse or missing else 0
 
 
 def execute(args: argparse.Namespace) -> dict[str, Any]:
@@ -239,13 +245,27 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             "findings": found,
         }
 
+    # A target that could not be run does not take the others with it: what
+    # the rest found is stored, and the run says which target is missing.
+    failed: list[str] = []
+
+    def kept(t: apps.Target) -> dict[str, Any] | None:
+        try:
+            return one(t)
+        except Exception as e:  # noqa: BLE001 — one target's failure is not the run's
+            say(f"{t.name}: NOT RUN — {type(e).__name__}: {str(e)[:300]}")
+            failed.append(t.name)
+            return None
+
     if args.jobs > 1:
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            run["targets"] = list(pool.map(one, chosen))
+            results = list(pool.map(kept, chosen))
     else:
-        run["targets"] = [one(t) for t in chosen]
+        results = [kept(t) for t in chosen]
+    run["targets"] = [r for r in results if r is not None]
+    run["not_run"] = failed
     os.makedirs(os.path.join(HERE, "history"), exist_ok=True)
     path = os.path.join(HERE, "history", f"{when}.json")
     if args.only and os.path.exists(path):  # a part of the targets: keep the others' results
@@ -255,6 +275,12 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         order = [t.name for t in apps.load()]
         merged = [e for e in before.get("targets", []) if e["name"] not in names] + run["targets"]
         run["targets"] = sorted(merged, key=lambda e: order.index(e["name"]))
+        # What an earlier run of the day left out and this one has run is no
+        # longer missing.
+        have = {e["name"] for e in run["targets"]}
+        run["not_run"] = sorted(
+            {*before.get("not_run", []), *run.get("not_run", [])} - have, key=order.index
+        )
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(run, fh, indent=1, sort_keys=True)
         fh.write("\n")

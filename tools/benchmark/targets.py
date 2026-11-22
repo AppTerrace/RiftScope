@@ -147,9 +147,15 @@ def wait_ready(t: Target, limit: float = 240.0) -> None:
 
 def _vampi(t: Target, http: httpx.Client) -> None:
     """VAmPI starts empty: its own /createdb fills it with its three users."""
-    r = http.get(t.url + "/createdb")
-    if r.status_code != 200:
-        raise Unusable(f"{t.name}: /createdb answered {r.status_code}")
+    # A container that answers "/" may not have its database file yet: asked
+    # again for a while before the target is given up.
+    status = 0
+    for _attempt in range(8):
+        status = http.get(t.url + "/createdb").status_code
+        if status == 200:
+            return
+        time.sleep(3)
+    raise Unusable(f"{t.name}: /createdb answered {status}")
 
 
 def _dvwa(t: Target, http: httpx.Client) -> None:
