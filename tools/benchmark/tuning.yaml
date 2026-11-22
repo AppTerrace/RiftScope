@@ -224,3 +224,16 @@
     that check's title and confidence; one seen again by a check that is less
     sure keeps what it had. For every target scanned more than once; it is
     what lets a finding that has been proven count as established.
+- when: 2026-11-22
+  what: >-
+    DVGA stood at three of ten, and two of the seven it missed were not
+    mutations: its console, and what a pentest does with a GraphQL endpoint
+    at all. A pentest now has a round that asks a GraphQL endpoint by POST —
+    offered where a round found one — and the GraphQL check asks the
+    endpoint's address and six usual ones for a console. General: for every
+    target with a GraphQL API. DVGA was run again for it, three times, into
+    the three stored runs; the other six applications stand as they were run
+    at the commit before, since neither change sends anything to a target
+    without a GraphQL endpoint. Suggested field names are still reported only
+    where introspection is off, on purpose, and DVGA's four mutations are
+    sent by nothing: both remain misses.

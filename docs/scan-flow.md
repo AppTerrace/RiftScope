@@ -445,6 +445,22 @@ injection, the default sign-ins), where the target has approved functions in
 its catalog. A round that holds such a class, or one of the two classes that
 only attack functions, is handed the approved functions: the plan lists them.
 
+A GraphQL API has an endpoint where a site has pages. The reconnaissance
+finds it and asks it by GET, which sends nothing a visitor could not: a query
+in the address. Many endpoints answer that and run their fields for a POST
+alone, and then the reconnaissance says so — "its fields answer an error to an
+ordinary query sent by GET: they were not tested" — instead of calling the
+endpoint clean. A round that asks by POST can be chosen once a round has found
+an endpoint (`families.py`, *GraphQL fields, asked by POST*):
+
+| What | Holds |
+|---|---|
+| When it is offered | a round found a GraphQL endpoint, both keys can be turned, and no round has yet asked the endpoint by POST. A reconnaissance that ran with both keys and asked by POST counts as that round |
+| What it sends | what the GraphQL check sends (`graphql_check.py`), by POST: the schema, each field of the query type that takes text once as intended and once with a quote in the value (fifteen fields, two arguments each at most), and one request that holds two queries |
+| What it never sends | a field of the mutation type, and a query field named for what it does (`deleteDraft`). A query that is asked still does whatever its field does: that is why the round needs both keys |
+| The console | is not this round's: the reconnaissance asks the endpoint's address and six usual ones for a page, once each, without the scan's session, and reports a console that is served (`graphql-console`) |
+| Not sent by any round | mutations. A stored script, a fetch of any address, a command or a file written through a mutation is found by nothing here |
+
 How far a family has been taken is read from the rounds: *done* when every
 check, class or engine of it that a round planned recorded that it ran to the
 end; *cut short* otherwise, with what the run said. The built-in proposer

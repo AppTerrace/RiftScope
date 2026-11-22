@@ -71,6 +71,9 @@ NETWORK_SERVICES = "network_services"
 INPUT_TESTS = "input_tests"
 # ZAP attacking, beside ZAP reading: the same engine, another plan.
 ZAP_ACTIVE = "zap_active"
+# The GraphQL check asked by POST, beside the reconnaissance asking by GET:
+# the same check, sent as the application's own pages send it.
+GRAPHQL_FIELDS = "graphql_fields"
 
 _ALL: tuple[Family, ...] = (
     Family(
@@ -108,6 +111,18 @@ _ALL: tuple[Family, ...] = (
         "test with one field breaking a rule or holding what a field of its kind should "
         "not. Forms sent by GET change nothing; forms sent by POST do what the form does "
         "each time, and are sent only with the destructive authorization",
+    ),
+    Family(
+        GRAPHQL_FIELDS,
+        "GraphQL fields, asked by POST",
+        CHECKS,
+        "Asks the GraphQL endpoint a round found the way its own pages ask it, by POST: "
+        "each field of its query type that takes text, once as intended and once with a "
+        "quote in the value, and one request that holds two queries. Queries only — never "
+        "a mutation, and no field named for what it does; a query that is asked still "
+        "does whatever the field does",
+        checks=(TestClass.GRAPHQL,),
+        both_keys=True,
     ),
     _attack(
         DestructiveClass.ACTIVE_SQL_INJECTION,
@@ -222,6 +237,8 @@ class Situation:
     pages: int = 0
     forms: int = 0  # forms with at least one input the engine can test
     post_forms: int = 0
+    # The GraphQL endpoint a round found ("" where none has).
+    graphql: str = ""
     # Checks switched off in Scan configuration.
     disabled: frozenset[TestClass] = field(default_factory=frozenset)
 
@@ -239,6 +256,8 @@ def unavailable(family: Family, s: Situation) -> str:
         left = [c for c in family.checks if c not in s.disabled]
         if not left:
             return "its checks are switched off in Scan configuration"
+    if family.key == GRAPHQL_FIELDS and not s.graphql:
+        return "no round has found a GraphQL endpoint: a reconnaissance comes first"
     if family.key == NETWORK_SERVICES and not s.port_scan:
         return "the project's Rules of Engagement do not authorize a port scan"
     if family.kind == INPUTS:
@@ -315,10 +334,16 @@ def plan_arguments(chosen: list[Family], s: Situation) -> dict[str, Any]:
         # ZAP attacks where its active family was chosen (both keys; the
         # planner holds them again), and reads passively otherwise.
         "zap_active": ZAP_ACTIVE in keys and s.zap and s.destructive,
-        # State-changing requests: for a class that attacks, and for the POST
-        # forms of input tests where there are any.
+        # State-changing requests: for a class that attacks, for the POST forms
+        # of input tests where there are any, and for a GraphQL endpoint's
+        # queries sent by POST.
         "destructive": s.destructive
-        and (bool(attack) or ZAP_ACTIVE in keys or (with_inputs and s.post_forms > 0)),
+        and (
+            bool(attack)
+            or ZAP_ACTIVE in keys
+            or GRAPHQL_FIELDS in keys
+            or (with_inputs and s.post_forms > 0)
+        ),
         "attack_classes": bool(attack),
         "attack_only": attack,
     }

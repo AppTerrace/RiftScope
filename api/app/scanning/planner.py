@@ -972,6 +972,9 @@ def build_plan(
                 else "and by GET only: an endpoint that takes only POST, or whose fields "
                 "answer nothing but an error to a GET, is reported as not tested"
             )
+            + ". Where an endpoint is found, its address and "
+            f"{len(graphql_check.CONSOLE_PATHS)} usual addresses of a console for trying "
+            "queries are each asked for once as a page, without the scan's session"
         )
     if run_inputs:
         posted = sum(1 for f in input_plan.get("forms") or [] if input_tests.is_post(f))

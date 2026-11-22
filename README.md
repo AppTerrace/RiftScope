@@ -2284,10 +2284,8 @@ approved scan, a schedule) is checked again when it starts.
       duty anew (Ps. 169(1)), and that article is cited beside the 2021 one
       now. Whether the two conflict is a lawyer's question, and
       `api/app/compliance.py` says so.
-  - **Not built, and not claimed**: a pentest's rounds do not ask a GraphQL
-    API by POST — its check runs in the reconnaissance, which sends none, so
-    DVGA's injection, its batching and its mutations stay unfound there; a
-    single scan with both keys asks by POST. A client viewer still sees leads in the
+  - **Not built, and not claimed**: (a pentest's rounds did not ask a GraphQL
+    API by POST when this was written; they do now — the next entry.) A client viewer still sees leads in the
     application, marked as leads — they are set apart in every report, and
     hidden from nobody who may read findings; no check's confidence was
     changed, so what is a lead today is what each check always called less
@@ -2300,6 +2298,55 @@ approved scan, a schedule) is checked again when it starts.
     machine, not by CI, which does not run on this repository at present;
     and nothing here replaces a pilot against a real application with a
     tester's own findings as the answer key.
+
+- **A GraphQL API in a pentest** *(done, but for its mutations)*: the
+  reconnaissance finds a GraphQL endpoint and asks it by GET, and an endpoint
+  whose fields run for a POST alone was then left untested. Flow:
+  `docs/scan-flow.md`, section 7.
+  - **A round that asks by POST** (`api/app/scanning/families.py`, *GraphQL
+    fields, asked by POST*). Offered only where a round found an endpoint,
+    both keys can be turned, and no round has asked it by POST yet. It sends
+    what the GraphQL check sends — the schema, each field of the query type
+    that takes text once as intended and once with a quote in the value, one
+    request that holds two queries — as the application's own pages send it.
+    Queries only: no field of the mutation type, no query field named for
+    what it does. The plan a person approves says so. A reconnaissance that
+    ran with both keys and asked by POST counts as the round, so it is not
+    proposed twice. No new test class, no new request of any kind, and no
+    new license feature: the check is the one there was, run in a round that
+    may send a POST.
+  - **A console left on** (`graphql_check.py`, `consoles`): where an endpoint
+    is found, its address and six usual ones (`/graphiql`, `/playground`, …)
+    are asked for once each as a browser asks for a page, without the scan's
+    session. GraphiQL, GraphQL Playground, Apollo's sandbox, Altair or
+    Voyager served there is a finding (CWE-489, low, high confidence: the
+    page is the console). GET only: it is part of the reconnaissance.
+  - **Suggested field names where introspection answers: not a finding, on
+    purpose.** The check reports them where an endpoint keeps its schema to
+    itself — there they undo the hiding. Where introspection answers, the
+    whole schema is handed over in one request and a suggestion adds nothing
+    to it; a second finding would say the first one again. DVGA lists it as a
+    scenario of its own, and the benchmark counts it as missed.
+  - **Not built — mutations — and waiting for a decision.** Each is a
+    state-changing test and none is sent. What DVGA shows them to be for,
+    and what each would leave on a target:
+    - *A value a mutation stores, shown back as markup* (a stored script):
+      one marked object made per mutation tried; it stays unless the API has
+      a mutation that deletes and the run made the object itself.
+    - *An address a mutation fetches* (server-side request forgery): the
+      target makes one request to the callback listener; where the mutation
+      keeps what it fetched, that object stays.
+    - *A command in a mutation's argument*: a pause or an echo is run on the
+      target, as the command-injection class runs one through a form; what
+      the mutation made stays.
+    - *A file a mutation writes wherever its name points*: a file is left on
+      the server's disk outside the application's folder, and nothing of the
+      API can take it away. This one should stay with a person.
+  - **Also not built**: an endpoint at an address that is not one of the six
+    usual ones is not found unless a page's script was seen calling it (the
+    kept calls say so; the check does not read them yet); fields behind a
+    session are asked as the scan's own account and as nobody else;
+    subscriptions.
 
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the

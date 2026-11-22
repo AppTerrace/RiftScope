@@ -84,6 +84,13 @@ SCHEMA = {
 SQL_ERROR = "You have an error in your SQL syntax; check the manual that corresponds to your MySQL"
 
 
+# What a server hands a browser that asks its console's address for a page.
+GRAPHIQL_PAGE = """<!-- The request to this GraphQL server provided the header "Accept:
+text/html" and as a result has been presented GraphiQL. --><!DOCTYPE html><html><head>
+<title>GraphiQL</title><script src="//cdn.jsdelivr.net/npm/graphiql@0.11/graphiql.min.js">
+</script></head><body><div id="graphiql">Loading...</div></body></html>"""
+
+
 class Endpoint:
     """A GraphQL endpoint at /api/graphql. ``by`` is what it takes: "GET"
     (and POST), or "POST" alone."""
@@ -96,7 +103,11 @@ class Endpoint:
         batching: bool = True,
         modern: bool = False,
         fields_by: str = "",
+        console: str = "",
     ):
+        # ``console``: the address a console for trying queries is served at
+        # ("" = nowhere), to whoever asks for a page.
+        self.console = console
         # ``fields_by="POST"``: the endpoint answers a GET, and its fields run
         # for a POST only — a resolver that reads the request's JSON body.
         self.fields_by = fields_by
@@ -107,6 +118,7 @@ class Endpoint:
         self.introspection = introspection
         self.batching = batching
         self.asked: list[tuple[str, str]] = []  # (method, query)
+        self.page_headers: list[dict] = []  # of each request for a page
 
     # What the endpoint has when it keeps its schema: as graphql-js would
     # validate a query against it. (argument -> type), and whether the field
@@ -209,6 +221,14 @@ class Endpoint:
 
     def __call__(self, method, url, timeout, headers=None, body=None):
         json_type = {"Content-Type": "application/json"}
+        wants_a_page = "text/html" in (headers or {}).get("Accept", "")
+        if method == "GET" and wants_a_page:
+            self.asked.append(("PAGE", urlsplit(url).path))
+            self.page_headers.append(dict(headers or {}))
+            if self.console and urlsplit(url).path == self.console:
+                return 200, {"Content-Type": "text/html; charset=utf-8"}, GRAPHIQL_PAGE
+            if urlsplit(url).path == "/api/graphql":
+                return 400, json_type, '{"errors":[{"message":"Must provide query string."}]}'
         if urlsplit(url).path != "/api/graphql":
             return 404, {"Content-Type": "text/html"}, "<html>not found</html>"
         if method == "GET":
@@ -275,7 +295,8 @@ def test_fields_are_asked_with_a_quote_and_the_answers_read() -> None:
     # A required argument is filled in as its type is written: an enum's first value.
     assert any("status(kind: OPEN, q: " in q for _how, q in endpoint.asked)
     # By GET, all of it; and by GET the schema is the API-exposure check's to report.
-    assert {how for how, _q in endpoint.asked} == {"GET"}
+    # (…and its addresses for a console, asked for as pages: GETs as well.)
+    assert {how for how, _q in endpoint.asked} == {"GET", "PAGE"}
     assert "introspection" not in by_param and ctx.gaps == []
     assert client.request_count <= gql.request_bound(len(GRAPHQL_PATHS))
 
@@ -311,7 +332,8 @@ def test_fields_that_run_for_a_post_only_are_said_to_be_untested_or_asked_by_pos
     # Without the authorization nothing is found there — and the run says so:
     # an error to every ordinary query is not a clean result.
     assert found == []
-    assert {how for how, _q in endpoint.asked} == {"GET"}
+    # (…and its addresses for a console, asked for as pages: GETs as well.)
+    assert {how for how, _q in endpoint.asked} == {"GET", "PAGE"}
     (gap,) = ctx.gaps
     assert "answer an error to an ordinary query sent by GET (4 of 4 asked)" in gap
     assert "/api/graphql" in gap and "were not tested" in gap
@@ -331,6 +353,103 @@ def test_fields_that_run_for_a_post_only_are_said_to_be_untested_or_asked_by_pos
     # The sound twin: fields that answer a GET are tested by GET, with no gap.
     found, _client, ctx = _run(Endpoint())
     assert {f.param for f in found} == {"user.name", "errors"} and ctx.gaps == []
+
+
+def test_a_console_served_to_anyone_is_found_and_one_that_is_not_served_is_not() -> None:
+    endpoint = Endpoint(console="/graphiql")
+    found, client, ctx = _run(endpoint)
+    console = next(f for f in found if f.param == "graphql-console")
+    assert console.title == "GraphQL console is served to anyone: /graphiql (GraphiQL)"
+    assert (console.cwe, console.severity, console.endpoint) == (
+        "CWE-489",
+        Severity.LOW,
+        "/graphiql",
+    )
+    assert "Accept: text/html and no session" in console.evidence
+    # The endpoint itself and the usual addresses, each asked for once as a page.
+    pages = [where for how, where in endpoint.asked if how == "PAGE"]
+    assert pages == ["/api/graphql", *gql.CONSOLE_PATHS]
+    assert client.request_count <= gql.request_bound(len(GRAPHQL_PATHS))
+    # What the run found is left for its record: where, and how it asked.
+    assert ctx.graphql == {"path": "/api/graphql", "asked_by": "GET"}
+
+    # The same console at the endpoint's own address, as many servers have it.
+    at_endpoint = Endpoint(console="/api/graphql")
+    found, _client, _ctx = _run(at_endpoint)
+    assert [f.endpoint for f in found if f.param == "graphql-console"] == ["/api/graphql"]
+
+    # The sound twin: an endpoint with no console answers each address with
+    # what it has there, and nothing is filed.
+    quiet = Endpoint()
+    found, _client, _ctx = _run(quiet)
+    assert not [f for f in found if f.param == "graphql-console"]
+    # A page that only mentions the word is not the console.
+    assert not any(p.search("<p>We use GraphiQL in development.</p>") for _n, p in gql._CONSOLES)
+    # A site with no GraphQL is asked for no console.
+    assert not [where for how, where in _no_graphql() if how == "PAGE"]
+
+
+def test_a_console_is_asked_for_without_the_scans_session() -> None:
+    from app.enums import TargetAuthKind
+    from app.scanning.auth import AuthSession, AuthSpec
+
+    endpoint = Endpoint(console="/graphiql")
+    client = ScopedHttpClient(
+        EgressContext(
+            allowed_hosts=frozenset({HOST}),
+            window_start=NOW - timedelta(hours=1),
+            window_end=NOW + timedelta(hours=1),
+        ),
+        rate_limiter=RateLimiter(1000, sleep=lambda s: None),
+        resolver=lambda h: ["93.184.216.34"],
+        sender=endpoint,
+        now=lambda: NOW,
+    )
+    client.auth = AuthSession(
+        AuthSpec(
+            kind=TargetAuthKind.HEADER,
+            static_headers={"Authorization": "Bearer session-of-the-scan"},
+            secrets=("session-of-the-scan",),
+        ),
+        BASE,
+    )
+    found = run_check(TestClass.GRAPHQL, client, BASE, CheckContext())
+    assert [f.param for f in found if f.param == "graphql-console"] == ["graphql-console"]
+    assert endpoint.page_headers and not any(
+        "authorization" in {k.lower() for k in h} for h in endpoint.page_headers
+    )
+
+
+def test_the_run_records_how_the_fields_were_asked() -> None:
+    _found, _client, ctx = _run(Endpoint(), destructive=True)
+    assert ctx.graphql == {"path": "/api/graphql", "asked_by": "POST"}
+    # Found, and not asked: an endpoint that takes only POST, without the keys.
+    _found, _client, ctx = _run(Endpoint(by="POST"))
+    assert ctx.graphql == {"path": "/api/graphql", "asked_by": ""}
+    _found, _client, ctx = _run(Endpoint(by="POST"), destructive=True)
+    assert ctx.graphql == {"path": "/api/graphql", "asked_by": "POST"}
+
+
+def _no_graphql() -> list[tuple[str, str]]:
+    asked: list[tuple[str, str]] = []
+
+    def sender(method, url, timeout, headers=None, body=None):
+        asked.append(("PAGE" if "text/html" in (headers or {}).get("Accept", "") else method, url))
+        return 404, {"Content-Type": "text/html"}, "<html>not found</html>"
+
+    client = ScopedHttpClient(
+        EgressContext(
+            allowed_hosts=frozenset({HOST}),
+            window_start=NOW - timedelta(hours=1),
+            window_end=NOW + timedelta(hours=1),
+        ),
+        rate_limiter=RateLimiter(1000, sleep=lambda s: None),
+        resolver=lambda h: ["93.184.216.34"],
+        sender=sender,
+        now=lambda: NOW,
+    )
+    run_check(TestClass.GRAPHQL, client, BASE, CheckContext())
+    return asked
 
 
 @pytest.mark.parametrize("modern", [False, True])
@@ -410,6 +529,10 @@ def test_the_plan_says_what_the_check_does(make_target) -> None:
     assert TestClass.GRAPHQL in plan.test_classes
     assert any(n.startswith("GraphQL:") and "never a mutation" in n for n in plan.notes)
     assert any("by GET only" in n for n in plan.notes)
+    assert any(
+        "a console for trying queries" in n and "without the scan's session" in n
+        for n in plan.notes
+    )
     passive = build_plan(ScanProfile.FULL, ScanIntensity.PASSIVE, t)
     assert TestClass.GRAPHQL not in passive.test_classes
     assert estimate_requests([TestClass.GRAPHQL], wordlists.DEFAULTS, urls=5) == (

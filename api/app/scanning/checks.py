@@ -149,6 +149,10 @@ class CheckContext:
     # API-exposure check (``{"path", "text"}``, the first one): kept with the
     # scan, for a person to send to the Function Catalog.
     found_specs: list = dc_field(default_factory=list, compare=False)
+    # The GraphQL endpoint the GraphQL check found, and how it asked its
+    # fields (``{"path", "asked_by"}``: "GET", "POST", or "" where it could
+    # only be asked by POST and the run may send none). Empty: none found.
+    graphql: dict = dc_field(default_factory=dict, compare=False)
     # The network checks (netscan.py). The TCP ports the plan lists; for a
     # target that is a network range, the range; and what host discovery
     # found in it ("live": the hosts) — absent until it has run, which the

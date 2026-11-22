@@ -31,6 +31,23 @@ query that cannot run, reads the errors, and does the same once per field
 for common argument names (:func:`discover`). The fields found that way are
 asked like any other, and that the errors give them away is reported.
 
+Where an endpoint was found, the usual addresses of a console for trying
+queries by hand — GraphiQL, GraphQL Playground, Apollo's sandbox, Altair,
+Voyager — are asked once each, as a browser asks for a page and without the
+scan's session (:func:`consoles`). A console that is served to anyone is a
+development tool left on: it documents the API and sends whatever is typed
+into it.
+
+That an endpoint's errors suggest the names of its fields is reported only
+where it keeps its schema to itself. Where introspection answers, the whole
+schema is handed over in one request and the suggestions add nothing to it:
+the finding that says so is the one about introspection.
+
+What a run found — the endpoint, and whether its fields were asked by GET or
+by POST — is left on the check's context (``ctx.graphql``), for the run's own
+record: a pentest offers a round that asks by POST only where an endpoint was
+found and no round has yet asked it that way (app/scanning/families.py).
+
 Nothing is read out of a database: a quote is sent, and an error is read.
 """
 
@@ -43,7 +60,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
 from app.enums import Confidence, Severity
-from app.scanning import reflection
+from app.scanning import exchanges, reflection
 from app.scanning.normalize import RawFinding
 
 if TYPE_CHECKING:
@@ -68,14 +85,47 @@ _ACTS = re.compile(
     r"^(?:delete|remove|destroy|create|update|set|add|send|reset|cancel|revoke|approve|"
     r"reject|publish|purge|import|execute|run|trigger)(?=[A-Z_]|$)"
 )
+# Where a console for trying queries is served, beside the endpoint itself
+# (which many servers answer with one when a browser asks for a page).
+CONSOLE_PATHS: tuple[str, ...] = (
+    "/graphiql",
+    "/playground",
+    "/graphql/playground",
+    "/graphql/console",
+    "/altair",
+    "/voyager",
+)
+# What each console's own page holds: its title, its script, the call that starts it.
+_CONSOLES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (name, re.compile(pattern, re.IGNORECASE))
+    for name, pattern in (
+        (
+            "GraphiQL",
+            r"<title>\s*GraphiQL\b|graphiql(?:\.min)?\.(?:js|css)|GraphiQL\.createFetcher"
+            r"|createElement\(\s*GraphiQL\b",
+        ),
+        (
+            "GraphQL Playground",
+            r"<title>\s*GraphQL Playground\b|GraphQLPlayground\.init|graphql-playground-react",
+        ),
+        ("Apollo Sandbox", r"embeddable-sandbox|new\s+window\.EmbeddedSandbox|EmbeddedSandbox\("),
+        (
+            "Altair",
+            r"<title>\s*Altair\b|altair-graphql|<app-root[^>]*>\s*</app-root>\s*<!--\s*altair",
+        ),
+        ("GraphQL Voyager", r"GraphQLVoyager\.init|graphql-voyager"),
+    )
+)
+MAX_CONSOLE_BYTES = 256 * 1024
 _STACK = re.compile(r'"(?:stacktrace|stackTrace|stack_trace)"\s*:|\bat [\w$.]+\([\w$]+\.\w+:\d+\)')
 
 
 def request_bound(paths: int) -> int:
     """The most one run sends: each path by GET and by POST; the schema, or
     without one the two lists of names and each field's arguments; each field
-    as intended and with each probed argument; and the batch."""
-    return 2 * paths + 1 + 2 + MAX_FIELDS * (2 + MAX_ARGS) + 1
+    as intended and with each probed argument; the batch; and the endpoint and
+    the usual addresses of a console, each asked for once as a page."""
+    return 2 * paths + 1 + 2 + MAX_FIELDS * (2 + MAX_ARGS) + 1 + 1 + len(CONSOLE_PATHS)
 
 
 class _Endpoint:
@@ -159,7 +209,9 @@ def _find(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> _Endpoi
                 posted = _Endpoint(client, origin + path, by_post=True)
                 _resp, again = posted.ask("{__typename}")
                 if _answers_graphql(again):
+                    ctx.graphql.update(path=path, asked_by="POST")
                     return posted
+            ctx.graphql.update(path=path, asked_by="GET")
             return endpoint
         if resp is not None and checks._refuses_get_graphql(resp, path):
             post_only.append(path)
@@ -169,12 +221,67 @@ def _find(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> _Endpoi
                 f"the GraphQL endpoint at {path} answers POST only: its fields were not "
                 "asked, since a POST is not sent without the destructive authorization"
             )
+            # Found, and not asked: what a later round can do something about.
+            if not ctx.graphql:
+                ctx.graphql.update(path=path, asked_by="")
             continue
         endpoint = _Endpoint(client, origin + path, by_post=True)
         _resp, data = endpoint.ask("{__typename}")
         if _answers_graphql(data):
+            ctx.graphql.update(path=path, asked_by="POST")
             return endpoint
     return None
+
+
+def consoles(client: ScopedHttpClient, base_url: str, endpoint_path: str) -> Iterator[RawFinding]:
+    """A console for trying queries by hand, served to anyone: the endpoint
+    itself and the usual addresses, each asked for once as a browser asks for
+    a page, without the scan's session. One finding an address."""
+    from app.scanning import checks
+    from app.scanning.transport import EgressDenied, RequestFailed
+
+    origin = checks._origin(base_url)
+    for path in dict.fromkeys((endpoint_path, *CONSOLE_PATHS)):
+        if not path:
+            continue
+        try:
+            resp = client.request(
+                "GET",
+                origin + path,
+                {"Accept": "text/html"},
+                max_body=MAX_CONSOLE_BYTES,
+                anonymous=True,
+            )
+        except (RequestFailed, EgressDenied):
+            continue
+        if resp.status != 200 or "html" not in resp.headers.get("content-type", "").lower():
+            continue
+        text = resp.text or ""
+        named = next((name for name, pattern in _CONSOLES if pattern.search(text)), "")
+        if not named:
+            continue
+        yield RawFinding(
+            title=f"GraphQL console is served to anyone: {path} ({named})",
+            description=(
+                f"{path} answers a browser that is not signed in with {named}, a console "
+                "for writing queries by hand. It documents the API to whoever opens it, "
+                "completes field names as they are typed and sends what is written — "
+                "mutations included — from the visitor's browser. It is a development "
+                "tool: an API in production is served without it, or serves it only to "
+                "who is signed in to maintain it. Nothing was sent through it."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-489",
+            owasp_category="A05:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+            endpoint=path,
+            param="graphql-console",
+            evidence=(
+                f"GET {path} with Accept: text/html and no session -> HTTP 200, a page of {named}"
+            ),
+            proof=exchanges.proof(resp, "asked as a browser asks for a page, with no session"),
+        )
 
 
 # ── The schema ───────────────────────────────────────────────────────────────
@@ -463,12 +570,15 @@ def check_graphql(
     from app.scanning import checks
 
     endpoint = _find(client, base_url, ctx)
-    if endpoint is None:
-        return
-    path = endpoint.path
     # A retest asks about one finding: its field and argument, or what is said
     # of the endpoint as a whole.
     only = {p for p in ctx.found_params if p} if not ctx.page_params else set()
+    found_at = endpoint.path if endpoint is not None else str(ctx.graphql.get("path") or "")
+    if found_at and (not only or "graphql-console" in only):
+        yield from consoles(client, base_url, found_at)
+    if endpoint is None:
+        return
+    path = endpoint.path
     resp, data = endpoint.ask(_SCHEMA_QUERY, MAX_SCHEMA_BYTES)
     schema = data["data"].get("__schema") if isinstance((data or {}).get("data"), dict) else None
     fields: list[_Field]

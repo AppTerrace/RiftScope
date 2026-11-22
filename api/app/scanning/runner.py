@@ -2167,6 +2167,11 @@ def _run_scan(
             # The forms that keep something (a profile, settings) and got
             # their page's own values back once their tests were done.
             coverage[tc.value]["put_back"] = list(check_ctx.input_put_back)
+        if tc == TestClass.GRAPHQL and check_ctx.graphql:
+            # Where the endpoint is and how its fields were asked: what a
+            # pentest reads to offer a round that asks by POST.
+            coverage[tc.value]["endpoint"] = str(check_ctx.graphql.get("path") or "")[:300]
+            coverage[tc.value]["asked_by"] = str(check_ctx.graphql.get("asked_by") or "")[:8]
         if tc == TestClass.API_EXPOSURE and check_ctx.found_specs:
             # A specification was served: the scan keeps it, and says where.
             coverage[tc.value]["spec"] = str(check_ctx.found_specs[0]["path"])[:300]

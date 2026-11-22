@@ -38,6 +38,7 @@ weaknesses:
     endpoint: '^/graph(i?)ql'
     says: suggest|field names
     source: README "Information Disclosure — GraphQL Field Suggestions"
+    note: RiftScope reports this only where introspection is off, on purpose - with the schema given away whole, a suggestion adds nothing. Counted as a miss all the same - the list is the application's.
 
   - id: dvga-stack-traces
     title: Errors of the API carry a stack trace

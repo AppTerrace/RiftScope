@@ -415,6 +415,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     "fam.nuclei": {"en": "Nuclei templates", "id": "templat Nuclei"},
     "fam.zap": {"en": "ZAP passive scan", "id": "pemindaian pasif ZAP"},
     "fam.zap_active": {"en": "ZAP active scan", "id": "pemindaian aktif ZAP"},
+    "fam.graphql_fields": {
+        "en": "GraphQL fields, asked by POST",
+        "id": "field GraphQL, ditanyakan dengan POST",
+    },
     "mth.summary": {
         "en": "{tested} tested · {partly} partly · {finding} with findings · {open} not tested",
         "id": "{tested} diuji · {partly} sebagian · {finding} dengan temuan · {open} belum diuji",
