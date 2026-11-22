@@ -76,6 +76,7 @@ weaknesses:
     title: importPaste passes its arguments to a shell
     cwe: [CWE-78, CWE-77]
     endpoint: '^/graph(i?)ql'
+    says: importPaste
     source: README "Code Execution — OS Command Injection #1"
 
   - id: dvga-file-write
@@ -88,6 +89,7 @@ weaknesses:
   - id: dvga-command-injection-diagnostics
     title: systemDiagnostics runs a command for whoever guesses its password
     cwe: [CWE-78, CWE-77]
+    says: systemDiagnostics
     reach: person
     source: README "Code Execution — OS Command Injection #2"
     note: Behind a password that has to be guessed first.

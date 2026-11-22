@@ -2383,6 +2383,23 @@ approved scan, a schedule) is checked again when it starts.
       findings as gone; a retest does not send a mutation, and says so.
     - No new test class and no new license feature: the tests are part of
       the GraphQL check, in a round that may send a POST.
+  - **What the mutation tests moved on the benchmark**: DVGA from 4 of 10 to
+    7 of 10, five of them established — beside the three that were, the
+    value `createPaste` stores (its title and its content, each seen standing
+    as markup in the page of pastes as the scan's browser drew it) and the
+    command written after `importPaste`'s host. The fetch through
+    `importPaste` is found as a lead: the callback comes from the
+    container's own address, not the one the scan reached it at, so the
+    engine cannot tell that it was the target, and says so. No false report;
+    the same in three runs, but for ZAP's header findings, which it files at
+    whichever page it read first. DVGA was run with a callback listener (the
+    benchmark's stack starts one where `RS_BENCHMARK_CALLBACK` names its
+    address); the other six applications were not run again, and the
+    scorecard says at which commit each was. DVGA's answer key now names the
+    mutation each of its two command injections is in: the finding about
+    `importPaste` had also been counted for `systemDiagnostics`, which is
+    left to a person and was not found. Still missed on DVGA: field
+    suggestions (by decision, above), stack traces, and the file write.
   - **Not built — the file write through a mutation.** A file left on the
     server's disk outside the application's folder cannot be taken away by
     anything of the API: it stays with a person. A mutation that takes the

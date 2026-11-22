@@ -1,6 +1,6 @@
 # Benchmark scorecard
 
-Run 2026-11-22 with RiftScope at commit 8b264f3. Engines in the run: RiftScope's own checks, ZAP.
+Run 2026-11-22 with RiftScope at commit 1cc9627. Engines in the run: RiftScope's own checks, ZAP.
 
 RiftScope was run against deliberately vulnerable applications, through its own
 API, as a pentest in rounds with both keys of the destructive authorization, and
@@ -16,7 +16,7 @@ This document is written by `tools/benchmark/run.py`; it is not edited by hand.
 
 | Application | Known, in reach of a scan | Found | of them established | Missed | Left to a person | Found beside the list | False reports | of them established | Not judged |
 |---|---|---|---|---|---|---|---|---|---|
-| DVGA (GraphQL) | 10 | 4 | 3 | 6 | 7 | 20 | 0 | 0 | 0 |
+| DVGA (GraphQL) | 10 | 7 | 5 | 3 | 7 | 20 | 0 | 0 | 0 |
 | DVWA (security level impossible), hardened twin | 2 | 1 | 1 | 1 | 0 | 60 | 3 | 0 | 0 |
 | DVWA (security level low) | 13 | 12 | 9 | 1 | 7 | 71 | 4 | 0 | 0 |
 | Gitea 1.24 (a sound application) | 0 | 0 | 0 | 0 | 0 | 27 | 2 | 0 | 0 |
@@ -43,7 +43,7 @@ it would wrongly show. The other findings and false reports are leads.
 
 | Application | Findings in every run | In some runs only | Found, per run | False reports, per run |
 |---|---|---|---|---|
-| dvga | 21 | 7 | 4 · 4 · 4 | 0 · 0 · 0 |
+| dvga | 25 | 6 | 7 · 7 · 7 | 0 · 0 · 0 |
 | dvwa-hardened | 64 | 1 | 1 · 1 · 1 | 3 · 3 · 3 |
 | dvwa | 87 | 4 | 12 · 12 · 12 | 4 · 3 · 4 |
 | gitea | 28 | 1 | 0 · 0 · 0 | 2 · 2 · 2 |
@@ -57,9 +57,8 @@ In some runs only:
 - dvga, in 1 of 3: Content Security Policy (CSP) Header Not Set — `/my_pastes`[zap-10038-1] (CWE-693, medium, ZAP) — **established**
 - dvga, in 2 of 3: Missing Anti-clickjacking Header — `/audit`[zap-10020-1] (CWE-1021, medium, ZAP) — a lead
 - dvga, in 1 of 3: Missing Anti-clickjacking Header — `/my_pastes`[zap-10020-1] (CWE-1021, medium, ZAP) — a lead
-- dvga, in 1 of 3: X-Content-Type-Options Header Missing — `/about`[zap-10021] (CWE-693, low, ZAP) — a lead
 - dvga, in 1 of 3: X-Content-Type-Options Header Missing — `/audit`[zap-10021] (CWE-693, low, ZAP) — a lead
-- dvga, in 1 of 3: X-Content-Type-Options Header Missing — `/my_pastes`[zap-10021] (CWE-693, low, ZAP) — a lead
+- dvga, in 2 of 3: X-Content-Type-Options Header Missing — `/my_pastes`[zap-10021] (CWE-693, low, ZAP) — a lead
 - dvwa-hardened, in 2 of 3: Missing Anti-clickjacking Header — `/`[zap-10020-1] (CWE-1021, medium, ZAP) — a lead
 - dvwa, in 2 of 3: Missing Anti-clickjacking Header — `/`[zap-10020-1] (CWE-1021, medium, ZAP) — a lead
 - dvwa, in 2 of 3: SQL Injection: parameter 'Submit' — `/vulnerabilities/exec/`[Submit] (CWE-89, high, ZAP) — a lead
@@ -79,7 +78,7 @@ In some runs only:
 
 Image `dolevf/dvga@sha256:040aa33c199d99f3380c9ff9a1ee5d725e9abca7b189c63a35a2a73bda79c957`.
 
-Rounds: 1 (Reconnaissance: completed, 430 requests); 2 (Reconnaissance, Directories and sensitive files, GraphQL fields, asked by POST, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 537 requests); 3 (ZAP passive scan: completed, 0 requests).
+Rounds: 1 (Reconnaissance: completed, 431 requests); 2 (Reconnaissance, Directories and sensitive files, GraphQL fields, asked by POST, GraphQL mutations, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 566 requests); 3 (ZAP passive scan: completed, 0 requests).
 
 | Known weakness | Class | Reach | Result |
 |---|---|---|---|
@@ -89,9 +88,9 @@ Rounds: 1 (Reconnaissance: completed, 430 requests); 2 (Reconnaissance, Director
 | Errors of the API carry a stack trace | CWE-209, CWE-200 | scan | missed |
 | Many queries are taken in one request (batching, aliases) | CWE-799, CWE-770 | scan | **found** by RiftScope |
 | SQL injection in the filter of the pastes query | CWE-89 | scan | **found** by RiftScope, as a lead |
-| A paste's title and content are written into the page as markup | CWE-79, CWE-80 | scan | missed |
-| importPaste fetches whatever address it is given | CWE-918 | scan | missed |
-| importPaste passes its arguments to a shell | CWE-78, CWE-77 | scan | missed |
+| A paste's title and content are written into the page as markup | CWE-79, CWE-80 | scan | **found** by RiftScope |
+| importPaste fetches whatever address it is given | CWE-918 | scan | **found** by RiftScope, as a lead |
+| importPaste passes its arguments to a shell | CWE-78, CWE-77 | scan | **found** by RiftScope |
 | uploadPaste writes a file wherever its name points | CWE-22, CWE-73 | scan | missed |
 | systemDiagnostics runs a command for whoever guesses its password | CWE-78, CWE-77 | person | left to a person: Behind a password that has to be guessed first. |
 | The password of systemDiagnostics can be guessed without limit | CWE-307, CWE-521 | person | left to a person: Shown by guessing a password, many times over. |
@@ -105,10 +104,10 @@ Found beside the list, each checked by a person:
 
 - Site served over cleartext HTTP — `/`[scheme] (CWE-319, medium, RiftScope). *The benchmark's containers serve plain HTTP on loopback. True of them; says nothing of the applications.*
 - Missing security header: content-security-policy — `/`[content-security-policy] (CWE-1021, medium, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
-- Content Security Policy (CSP) Header Not Set — `/audit`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP.*
-- Missing Anti-clickjacking Header — `/audit`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors on /my_pastes or any other page.*
 - Content Security Policy (CSP) Header Not Set — `/`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP.*
 - Missing Anti-clickjacking Header — `/`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors on /my_pastes or any other page.*
+- Content Security Policy (CSP) Header Not Set — `/my_pastes`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP.*
+- Missing Anti-clickjacking Header — `/my_pastes`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors on /my_pastes or any other page.*
 - Missing security header: referrer-policy — `/`[referrer-policy] (CWE-200, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
 - Missing security header: cross-origin-resource-policy — `/`[cross-origin-resource-policy] (CWE-1021, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
 - Cookie set without Secure/HttpOnly/SameSite flags — `/`[set-cookie] (CWE-1004, low, RiftScope). *GET / sets env=graphiql:disable with Path=/ and nothing else: no HttpOnly, no SameSite, no Secure. (That this cookie is what guards the console is one of the application's own scenarios.)*
@@ -117,7 +116,7 @@ Found beside the list, each checked by a person:
 - Missing security header: x-content-type-options — `/`[x-content-type-options] (CWE-693, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
 - Missing security header: permissions-policy — `/`[permissions-policy] (CWE-693, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
 - Missing security header: cross-origin-opener-policy — `/`[cross-origin-opener-policy] (CWE-1021, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
-- X-Content-Type-Options Header Missing — `/about`[zap-10021] (CWE-693, low, ZAP). *The same absence, reported by ZAP.*
+- X-Content-Type-Options Header Missing — `/my_pastes`[zap-10021] (CWE-693, low, ZAP). *The same absence, reported by ZAP.*
 - Cookie No HttpOnly Flag — `/`[zap-10010] (CWE-1004, low, ZAP). *GET / sets env=graphiql:disable with Path=/ and nothing else: no HttpOnly, no SameSite, no Secure. (That this cookie is what guards the console is one of the application's own scenarios.)*
 - Cookie without SameSite Attribute — `/`[zap-10054-1] (CWE-1275, low, ZAP). *GET / sets env=graphiql:disable with Path=/ and nothing else: no HttpOnly, no SameSite, no Secure. (That this cookie is what guards the console is one of the application's own scenarios.)*
 - X-Content-Type-Options Header Missing — `/`[zap-10021] (CWE-693, low, ZAP). *The same absence, reported by ZAP.*
@@ -582,3 +581,8 @@ Found beside the list, each checked by a person:
 - 2026-11-22: Not a change to the engine, and it moves Juice Shop's numbers: the benchmark now signs in to Juice Shop as a tester signs in to an application drawn in the browser — by a recording of the sign-in, which the scan's browser repeats — instead of replaying the login as a request. The replayed login signs the scan's client in and not its browser, so the crawl's browser opened every view as a visitor and never saw what the views of a signed-in customer ask the API for.
 - 2026-11-22: On Juice Shop the reconnaissance suspected an SQL injection in the search (a quote, a database error) and the next round showed it (a condition the page follows, six times over) — and the stored finding kept the first round's words: "possible", medium confidence, a lead, under the second round's evidence. A finding seen again by a check that is surer now takes that check's title and confidence; one seen again by a check that is less sure keeps what it had. For every target scanned more than once; it is what lets a finding that has been proven count as established.
 - 2026-11-22: DVGA stood at three of ten, and two of the seven it missed were not mutations: its console, and what a pentest does with a GraphQL endpoint at all. A pentest now has a round that asks a GraphQL endpoint by POST — offered where a round found one — and the GraphQL check asks the endpoint's address and six usual ones for a console. General: for every target with a GraphQL API. DVGA was run again for it, three times, into the three stored runs; the other six applications stand as they were run at the commit before, since neither change sends anything to a target without a GraphQL endpoint. Suggested field names are still reported only where introspection is off, on purpose, and DVGA's four mutations are sent by nothing: both remain misses.
+- 2026-11-22: DVGA's mutations were sent by nothing, and three of the four are now tested — decided with the owner first, since each is a state-changing test: a marked value in a mutation that makes something, with the pages read again and drawn in the scan's browser; an address of the callback listener in an argument that names one; an echo of a product after an argument a tool is run with. At most three mutations a test, each named in the plan a person approves, none that changes or removes what is there; what a mutation makes stays, and the plan says so. General: for every target whose GraphQL API gives its schema. On DVGA it finds the stored value in createPaste and the command in importPaste, both established, and the fetch through importPaste as a lead (the callback comes from the container's address, not the one the benchmark publishes). The fourth, a file written wherever its name points, is left to a person on purpose: it cannot be undone.
+- 2026-11-22: The first run of the mutation tests on DVGA had them in a round that also crawled — and a round that crawls is handed no pages of an earlier round, so its plan named the base address alone for the stored-value test to read again. A round that lists mutations now names, for that test, the pages an earlier round was served, whether or not it crawls; and since only four of them are drawn in the browser, the ones whose own text names the endpoint are drawn first. General: for every target whose pages are filled from its GraphQL API.
+- 2026-11-22: To draw DVGA's pages for the stored value, the scan's browser has to let through what their own script asks the API for — a POST of a query. That is a change to a rule the browser kept without exception (a page's script sends no write): while a page is drawn for a stored value, and at no other time, a POST to the GraphQL endpoint the scan found is admitted where it holds queries and nothing else. A mutation from a page is still refused. For every application whose pages are filled by a GraphQL query.
+- 2026-11-22: Not a change to the engine: the benchmark's stack can start the callback listener (RS_BENCHMARK_CALLBACK), without which the fetch test is not planned. DVGA was run with it. The other six applications were not run again and had none; with one, their plans would also hold the out-of-band check, which their stored runs do not. And not a change to the engine either: DVGA's answer key now names the mutation each of its two command injections is in. One finding, about importPaste, had been counted for both — the other, systemDiagnostics, is left to a person and was not found.
+- 2026-11-22: With the fetch test, ZAP reported a private address given away by DVGA's audit page — the address of the benchmark's own callback listener, which the test had sent and the page lists back. ZAP's "Private IP Disclosure" is now listed for the run, not filed, where the address is the listener's own host; any other private address is filed as before. General: for every target with a page that shows what it was sent.

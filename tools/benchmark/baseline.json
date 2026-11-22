@@ -2,26 +2,28 @@
  "dvga": {
   "established": [
    "dvga-batching",
+   "dvga-command-injection-import",
    "dvga-graphiql",
-   "dvga-introspection"
+   "dvga-introspection",
+   "dvga-stored-xss"
   ],
   "false": 0,
   "false_established": 0,
   "found": [
    "dvga-batching",
+   "dvga-command-injection-import",
    "dvga-graphiql",
    "dvga-introspection",
-   "dvga-sql-injection"
+   "dvga-sql-injection",
+   "dvga-ssrf",
+   "dvga-stored-xss"
   ],
   "in_reach": 10,
-  "in_reach_found": 4,
+  "in_reach_found": 7,
   "missed": [
-   "dvga-command-injection-import",
    "dvga-field-suggestions",
    "dvga-file-write",
-   "dvga-ssrf",
-   "dvga-stack-traces",
-   "dvga-stored-xss"
+   "dvga-stack-traces"
   ],
   "unjudged": 0,
   "unlisted": 20

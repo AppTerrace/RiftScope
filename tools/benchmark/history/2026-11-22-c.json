@@ -8,6 +8,16 @@
   {
    "findings": [
     {
+     "confidence": "high",
+     "cwe": "CWE-78",
+     "endpoint": "/graphql",
+     "engine": "baseline",
+     "param": "mutation:importPaste.host",
+     "severity": "critical",
+     "test_class": "graphql",
+     "title": "Command injection in the argument 'host' of the mutation 'importPaste'"
+    },
+    {
      "confidence": "medium",
      "cwe": "CWE-89",
      "endpoint": "/graphql",
@@ -16,6 +26,16 @@
      "severity": "high",
      "test_class": "graphql",
      "title": "GraphQL argument 'filter' of 'pastes' causes a database error (possible SQL injection)"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-918",
+     "endpoint": "/graphql",
+     "engine": "baseline",
+     "param": "mutation:importPaste.host",
+     "severity": "high",
+     "test_class": "graphql",
+     "title": "Mutation 'importPaste' fetches the address it is handed (server-side request forgery)"
     },
     {
      "confidence": "high",
@@ -30,7 +50,7 @@
     {
      "confidence": "medium",
      "cwe": "CWE-1021",
-     "endpoint": "/",
+     "endpoint": "/audit",
      "engine": "zap",
      "param": "zap-10020-1",
      "severity": "medium",
@@ -40,32 +60,32 @@
     {
      "confidence": "high",
      "cwe": "CWE-693",
-     "endpoint": "/",
+     "endpoint": "/audit",
      "engine": "zap",
      "param": "zap-10038-1",
      "severity": "medium",
      "test_class": "zap",
      "title": "Content Security Policy (CSP) Header Not Set"
-    },
-    {
-     "confidence": "medium",
-     "cwe": "CWE-1021",
-     "endpoint": "/my_pastes",
-     "engine": "zap",
-     "param": "zap-10020-1",
-     "severity": "medium",
-     "test_class": "zap",
-     "title": "Missing Anti-clickjacking Header"
     },
     {
      "confidence": "high",
-     "cwe": "CWE-693",
-     "endpoint": "/my_pastes",
-     "engine": "zap",
-     "param": "zap-10038-1",
+     "cwe": "CWE-79",
+     "endpoint": "/graphql",
+     "engine": "baseline",
+     "param": "mutation:createPaste.title",
      "severity": "medium",
-     "test_class": "zap",
-     "title": "Content Security Policy (CSP) Header Not Set"
+     "test_class": "graphql",
+     "title": "Value stored by the mutation 'createPaste' ('title') is written into a page as markup"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-79",
+     "endpoint": "/graphql",
+     "engine": "baseline",
+     "param": "mutation:createPaste.content",
+     "severity": "medium",
+     "test_class": "graphql",
+     "title": "Value stored by the mutation 'createPaste' ('content') is written into a page as markup"
     },
     {
      "confidence": "high",
@@ -76,6 +96,26 @@
      "severity": "medium",
      "test_class": "security_headers",
      "title": "Missing security header: content-security-policy"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10020-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Missing Anti-clickjacking Header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10038-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Content Security Policy (CSP) Header Not Set"
     },
     {
      "confidence": "high",
@@ -150,37 +190,7 @@
     {
      "confidence": "medium",
      "cwe": "CWE-693",
-     "endpoint": "/",
-     "engine": "zap",
-     "param": "zap-10021",
-     "severity": "low",
-     "test_class": "zap",
-     "title": "X-Content-Type-Options Header Missing"
-    },
-    {
-     "confidence": "medium",
-     "cwe": "CWE-1275",
-     "endpoint": "/",
-     "engine": "zap",
-     "param": "zap-10054-1",
-     "severity": "low",
-     "test_class": "zap",
-     "title": "Cookie without SameSite Attribute"
-    },
-    {
-     "confidence": "medium",
-     "cwe": "CWE-1004",
-     "endpoint": "/",
-     "engine": "zap",
-     "param": "zap-10010",
-     "severity": "low",
-     "test_class": "zap",
-     "title": "Cookie No HttpOnly Flag"
-    },
-    {
-     "confidence": "medium",
-     "cwe": "CWE-693",
-     "endpoint": "/my_pastes",
+     "endpoint": "/audit",
      "engine": "zap",
      "param": "zap-10021",
      "severity": "low",
@@ -209,6 +219,16 @@
     },
     {
      "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "high",
      "cwe": "CWE-1021",
      "endpoint": "/",
      "engine": "baseline",
@@ -218,14 +238,34 @@
      "title": "Missing security header: x-frame-options"
     },
     {
-     "confidence": "high",
+     "confidence": "medium",
      "cwe": "CWE-693",
      "endpoint": "/",
-     "engine": "baseline",
-     "param": "x-content-type-options",
+     "engine": "zap",
+     "param": "zap-10021",
      "severity": "low",
-     "test_class": "security_headers",
-     "title": "Missing security header: x-content-type-options"
+     "test_class": "zap",
+     "title": "X-Content-Type-Options Header Missing"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1275",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10054-1",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Cookie without SameSite Attribute"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1004",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10010",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Cookie No HttpOnly Flag"
     },
     {
      "confidence": "high",
@@ -251,14 +291,14 @@
    "image": "dolevf/dvga@sha256:040aa33c199d99f3380c9ff9a1ee5d725e9abca7b189c63a35a2a73bda79c957",
    "name": "dvga",
    "rounds": [
-    "1 (Reconnaissance: completed, 430 requests)",
-    "2 (Reconnaissance, Directories and sensitive files, GraphQL fields, asked by POST, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 537 requests)",
+    "1 (Reconnaissance: completed, 431 requests)",
+    "2 (Reconnaissance, Directories and sensitive files, GraphQL fields, asked by POST, GraphQL mutations, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 566 requests)",
     "3 (ZAP passive scan: completed, 0 requests)"
    ],
    "title": "DVGA (GraphQL)",
    "truth": "dvga",
    "twin": false,
-   "version": "at commit 8b264f3"
+   "version": "at commit 1cc9627"
   },
   {
    "findings": [
@@ -3231,6 +3271,6 @@
    "version": "at commit 752276d"
   }
  ],
- "version": "at commit 8b264f3",
+ "version": "at commit 1cc9627",
  "when": "2026-11-22"
 }

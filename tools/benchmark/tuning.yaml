@@ -237,3 +237,58 @@
     without a GraphQL endpoint. Suggested field names are still reported only
     where introspection is off, on purpose, and DVGA's four mutations are
     sent by nothing: both remain misses.
+- when: 2026-11-22
+  what: >-
+    DVGA's mutations were sent by nothing, and three of the four are now
+    tested — decided with the owner first, since each is a state-changing
+    test: a marked value in a mutation that makes something, with the pages
+    read again and drawn in the scan's browser; an address of the callback
+    listener in an argument that names one; an echo of a product after an
+    argument a tool is run with. At most three mutations a test, each named
+    in the plan a person approves, none that changes or removes what is
+    there; what a mutation makes stays, and the plan says so. General: for
+    every target whose GraphQL API gives its schema. On DVGA it finds the
+    stored value in createPaste and the command in importPaste, both
+    established, and the fetch through importPaste as a lead (the callback
+    comes from the container's address, not the one the benchmark publishes).
+    The fourth, a file written wherever its name points, is left to a person
+    on purpose: it cannot be undone.
+- when: 2026-11-22
+  what: >-
+    The first run of the mutation tests on DVGA had them in a round that also
+    crawled — and a round that crawls is handed no pages of an earlier round,
+    so its plan named the base address alone for the stored-value test to
+    read again. A round that lists mutations now names, for that test, the
+    pages an earlier round was served, whether or not it crawls; and since
+    only four of them are drawn in the browser, the ones whose own text names
+    the endpoint are drawn first. General: for every target whose pages are
+    filled from its GraphQL API.
+- when: 2026-11-22
+  what: >-
+    To draw DVGA's pages for the stored value, the scan's browser has to let
+    through what their own script asks the API for — a POST of a query. That
+    is a change to a rule the browser kept without exception (a page's
+    script sends no write): while a page is drawn for a stored value, and at
+    no other time, a POST to the GraphQL endpoint the scan found is admitted
+    where it holds queries and nothing else. A mutation from a page is still
+    refused. For every application whose pages are filled by a GraphQL
+    query.
+- when: 2026-11-22
+  what: >-
+    Not a change to the engine: the benchmark's stack can start the callback
+    listener (RS_BENCHMARK_CALLBACK), without which the fetch test is not
+    planned. DVGA was run with it. The other six applications were not run
+    again and had none; with one, their plans would also hold the
+    out-of-band check, which their stored runs do not. And not a change to
+    the engine either: DVGA's answer key now names the mutation each of its
+    two command injections is in. One finding, about importPaste, had been
+    counted for both — the other, systemDiagnostics, is left to a person and
+    was not found.
+- when: 2026-11-22
+  what: >-
+    With the fetch test, ZAP reported a private address given away by DVGA's
+    audit page — the address of the benchmark's own callback listener, which
+    the test had sent and the page lists back. ZAP's "Private IP Disclosure"
+    is now listed for the run, not filed, where the address is the
+    listener's own host; any other private address is filed as before.
+    General: for every target with a page that shows what it was sent.
