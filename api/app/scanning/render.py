@@ -80,8 +80,8 @@ _SCRIPT = os.path.join(os.path.dirname(__file__), "render_page.cjs")
 
 # The most one rendered page may send (the plan's estimate counts this), and
 # how many of its fragment routes (#/users) are opened.
-MAX_REQUESTS_PER_PAGE = 40
-MAX_HASH_ROUTES = 6
+MAX_REQUESTS_PER_PAGE = 60
+MAX_HASH_ROUTES = 10
 # Times, in seconds: for the document to load, for its requests to die down,
 # for a route's, and — the outer bound — for one page start to finish.
 PAGE_TIMEOUT = 20.0

@@ -191,6 +191,7 @@ def test_the_note_says_what_was_not_sent() -> None:
 _SHELL = """<!doctype html><html><head><title>App</title>
 <link rel="icon" href="/admin/favicon.png"></head><body>
 <div id="app"></div><a href="#/files">Files</a>
+<button routerlink="/reports">Reports</button>
 <img src="/logo.png"><script src="https://cdn.other.test/lib.js"></script>
 <script src="/app.js"></script></body></html>"""
 
@@ -210,6 +211,7 @@ window.addEventListener('hashchange', () => {
     fetch('/api/file?name=readme.txt');
     fetch('/api/preview?url=' + encodeURIComponent('https://cdn.example.test/a.png'));
   }
+  if (location.hash === '#/reports') fetch('/api/reports?year=2026');
 });
 """
 
@@ -395,7 +397,11 @@ def test_a_rendered_page_shows_what_its_scripts_do(spa, browser) -> None:
         "/old-items",
         "/api/items?page=2&legacy=1",
         "/api/file?name=readme.txt",
+        # A view a router's attribute names, on a button: opened as the route
+        # in the fragment that it is, where the application keeps its views.
+        "/api/reports?year=2026",
     } <= asked
+    assert "/reports" not in asked and spa.url + "/#/reports" in shown.links
     assert any(u.startswith("/api/preview?url=") for u in asked)
     # A link the script added once its data had arrived.
     assert spa.url + "/api/greet?name=bob" in shown.links
@@ -421,7 +427,7 @@ def test_a_rendered_page_shows_what_its_scripts_do(spa, browser) -> None:
     # refused it the same way; one that does not ends at the dead end below.)
     assert all(p.startswith("/admin/") and why == ["excluded path skipped"] for p, why in refused)
     stats = renderer.stats
-    assert (stats.pages, stats.writes, stats.routes) == (1, 1, 1)
+    assert (stats.pages, stats.writes, stats.routes) == (1, 1, 2)
     assert stats.refused == len(refused)
     assert stats.off_origin >= 1 and stats.off_origin_scripts == 1
     assert stats.requests == len(logged)

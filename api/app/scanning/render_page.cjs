@@ -497,7 +497,22 @@ function collect() {
   add("iframe[src], frame[src]", "src");
   add("[data-href]", "data-href");
   add("[data-url]", "data-url");
-  add("[routerlink]", "routerlink");
+  // A router's own attribute names a view. Where the application keeps its
+  // views in the fragment — its anchors say so, by pointing at "#/…" — the
+  // view named is a route of this document, not a path of the server: read
+  // as a path it would be fetched, answered with the same shell, and the
+  // view itself never opened.
+  const inFragment =
+    /^#[!/]/.test(location.hash) || document.querySelector('a[href^="#/"], a[href^="#!/"]') !== null;
+  for (const element of document.querySelectorAll("[routerlink]")) {
+    if (links.size >= 3000) break;
+    const named = element.getAttribute("routerlink") || "";
+    const href =
+      inFragment && named.startsWith("/")
+        ? document.baseURI.split("#")[0] + "#" + named
+        : absolute(named);
+    if (href) links.add(href);
+  }
   const forms = [];
   for (const form of document.querySelectorAll("form")) {
     if (forms.length >= 100) break;

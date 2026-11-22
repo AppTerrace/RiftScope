@@ -60,6 +60,14 @@ def shape(method: str, url: str) -> tuple[str, str] | None:
     return method.upper(), address + (f"?{query}" if query else "")
 
 
+def _is_transport(address: str) -> bool:
+    """Whether a call is the polling of a real-time connection and not a
+    function: Engine.IO's (Socket.IO's transport), which names itself by the
+    two parameters every one of its requests carries."""
+    names = {pair.split("=", 1)[0] for pair in urlsplit(address).query.split("&")}
+    return {"EIO", "transport"} <= names
+
+
 class Seen:
     """The calls of one run, each kept once."""
 
@@ -75,7 +83,7 @@ class Seen:
         if not self._same_origin(url):
             return
         kept = shape(method, url)
-        if kept is None or kept in self.calls:
+        if kept is None or kept in self.calls or _is_transport(kept[1]):
             return
         if len(self.calls) >= MAX_CALLS:
             self.left_out += 1

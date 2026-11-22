@@ -104,7 +104,12 @@ def test_the_scans_own_secrets_are_masked_and_the_calls_bounded() -> None:
     )
     assert doc is not None and doc["left_out"] == 6
     assert "SESSION-OF-THE-SCAN" not in str(doc)
-    # Not a call: something that is not an address, or no request of a script.
+    # Not a call: the polling of a real-time connection…
+    before = len(seen.calls)
+    seen.add("GET", ORIGIN + "/basket/socket.io/?EIO=4&transport=polling&t=PqRs", "xhr")
+    seen.add("POST", ORIGIN + "/socket.io/?EIO=4&transport=polling&t=PqRt&sid=x")
+    assert len(seen.calls) == before
+    # …something that is not an address, or no request of a script.
     assert seen_api.shape("GET", "javascript:void(0)") is None
     assert seen_api.shape("GET", "http://[bad") is None
 
