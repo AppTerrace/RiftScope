@@ -476,6 +476,12 @@ def _zap_active_notes(cfg: ScanSettings, rate: float) -> list[str]:
             else "Persistent cross-site scripting is not among them: it leaves script text "
             "on the target, and is off unless an Admin switches it on in Scan configuration"
         ),
+        "ZAP: a pause ZAP reports — a request it says took longer because of a value it "
+        f"wrote into a parameter — is asked again by the scan's own client, up to "
+        f"{zap.MAX_TIMING_CLAIMS} of them: the request as ZAP sent it and with a plain value, "
+        "twice each. One that is there both times stays a finding; one that is not was a slow "
+        "answer and is not filed, and the run names it. What ZAP rates as information and no "
+        "risk is listed with the run and is not a finding either",
         "ZAP: inside HTTPS the scope proxy sees which host ZAP talks to, not which path — "
         "the excluded paths and the list of what to attack bind ZAP through its own "
         "configuration, not through the proxy. The host, the port, the window and the "
@@ -1430,7 +1436,8 @@ def build_plan(
         est += nuclei_rate * limit
     if run_zap_active:
         notes.extend(_zap_active_notes(cfg, rate))
-        est += _ZAP_NOMINAL_REQUESTS
+        # …and the pauses ZAP reports, asked again by the scan's own client.
+        est += _ZAP_NOMINAL_REQUESTS + zap.MAX_TIMING_CLAIMS * zap.TIMING_REQUESTS
     elif run_zap:
         notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
         est += _ZAP_NOMINAL_REQUESTS

@@ -635,6 +635,10 @@ def _run_engines(
             # cut short — but what those templates report was not looked for.
             entry["held_back"] = result.held_back
             entry["held_back_templates"] = list(result.held_back_templates)
+        if result.noted:
+            # What the engine said that is no finding: for whoever reads the
+            # run, not for the tracker.
+            entry["noted"] = list(result.noted)
         if result.requests is not None:
             entry["requests"] = result.requests
         elif proxied:
@@ -1836,6 +1840,14 @@ def _run_scan(
             auth=auth_session,
             results=engine_results,
         )
+        if zap_attack is not None and TestClass.ZAP.value in engines_report:
+            # A pause ZAP reported is asked again by the scan's own client:
+            # what is not there twice was a slow answer, and is not filed.
+            engine_raw, not_filed = zap.reask(client, engine_raw)
+            if not_filed:
+                entry = engines_report[TestClass.ZAP.value]
+                entry["noted"] = [*entry.get("noted", []), *not_filed]
+                entry["findings"] = max(0, int(entry.get("findings", 0)) - len(not_filed))
         for rf in engine_raw:
             raw_pairs.append((rf, None))
         if zap_attack is not None and TestClass.ZAP.value in engines_report:

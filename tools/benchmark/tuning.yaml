@@ -98,4 +98,16 @@
     added to what counts as such an answer. A database's syntax error is now
     read where a page writes its quotes as character references, as Juice
     Shop's error page does.
+- when: 2026-11-22
+  what: >-
+    What the run of 2026-11-22 still reported falsely on DVWA was gone
+    through, one kind at a time. The cross-site form test took a page that
+    answers a forged post with itself for one that took it: it now asks
+    whether what it sent is shown back, as the valid submission's was. ZAP's
+    alerts that ZAP itself rates as information and no risk are no longer
+    filed as findings: they are listed with the run. And a pause ZAP reports
+    is asked again by the scan's own client, twice with ZAP's value and twice
+    without: one that is not there again was a slow answer on a loaded host,
+    and is not filed. Three changes for every target ZAP is run against; they
+    remove false reports here, and none adds a finding.
 

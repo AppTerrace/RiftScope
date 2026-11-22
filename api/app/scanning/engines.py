@@ -141,6 +141,9 @@ class EngineResult:
     # With ``raw``: what was sent and answered, for each result Nuclei printed
     # — the templates that matched, and those that did not.
     exchanges: tuple[Exchange, ...] = ()
+    # What the engine noted that is no finding (ZAP's informational alerts),
+    # each kind once with how many places: kept with the run's coverage.
+    noted: tuple[str, ...] = ()
 
 
 class Addresses(list[str]):
@@ -1134,7 +1137,14 @@ class ZapEngine(Engine):
             found = zap.urls_found(output)
             detail = "" if found is None else f"the spider found {found} URLs"
         return EngineResult(
-            self.engine, True, findings, detail, None, stopped == "timeout", incomplete=incomplete
+            self.engine,
+            True,
+            findings,
+            detail,
+            None,
+            stopped == "timeout",
+            incomplete=incomplete,
+            noted=tuple(zap.noted(report or "", base_url)) if written else (),
         )
 
 

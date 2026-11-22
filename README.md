@@ -2059,6 +2059,14 @@ approved scan, a schedule) is checked again when it starts.
     the page writes it into the document. GET only; twelve pages a run, two
     parameters a page. A script that ran is a finding; one that did not is
     no claim.
+  - **False reports, gone through one kind at a time.** A form another
+    site sends counts as taken only where what it sent is shown back, as the
+    valid submission's was: a page that answers a forged post with itself
+    and keeps nothing was taken for one that took it. What ZAP itself rates
+    as information and no risk is listed with the scan and is no longer a
+    finding. A pause ZAP reports is asked again by the scan's own client,
+    twice with ZAP's value and twice without; one that is not there again
+    was a slow answer, is not filed, and is named with the scan.
   - **Not built**: a value read from the fragment (the route of a
     single-page application) is not asked, so Juice Shop's search page stays
     missed; the list of well-known token secrets was not lengthened by the
