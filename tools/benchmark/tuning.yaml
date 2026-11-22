@@ -214,3 +214,13 @@
     The replayed login signs the scan's client in and not its browser, so the
     crawl's browser opened every view as a visitor and never saw what the
     views of a signed-in customer ask the API for.
+- when: 2026-11-22
+  what: >-
+    On Juice Shop the reconnaissance suspected an SQL injection in the search
+    (a quote, a database error) and the next round showed it (a condition the
+    page follows, six times over) — and the stored finding kept the first
+    round's words: "possible", medium confidence, a lead, under the second
+    round's evidence. A finding seen again by a check that is surer now takes
+    that check's title and confidence; one seen again by a check that is less
+    sure keeps what it had. For every target scanned more than once; it is
+    what lets a finding that has been proven count as established.

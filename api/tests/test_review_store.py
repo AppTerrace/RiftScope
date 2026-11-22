@@ -601,6 +601,62 @@ def test_a_severity_the_engine_changes_takes_priority_and_cvss4_with_it(db, make
     assert f.times_seen == 2
 
 
+def test_a_finding_a_later_run_proves_is_no_longer_called_possible(db, make_target) -> None:
+    """Two checks file one finding — one that suspects it, one that shows it —
+    and which runs first is an accident of the plan."""
+    from app import triage
+
+    target = make_target(ready=True)
+    suspected = {
+        "title": "Parameter 'q' causes a database error (possible SQL injection)",
+        "severity": Severity.CRITICAL,
+        "confidence": Confidence.MEDIUM,
+        "cwe": "CWE-89",
+        "endpoint": "/search",
+        "param": "q",
+        "evidence": "a quote made the page show a syntax error",
+        "description": "possibly",
+        "test_class": "input_reflection",
+    }
+    shown = {
+        **suspected,
+        "title": "SQL injection in parameter 'q'",
+        "confidence": Confidence.HIGH,
+        "evidence": "a condition written into the value is followed",
+        "description": "shown",
+        "test_class": "active_sql_injection",
+    }
+    _store(target, _raw(**suspected))
+    f = _rows(db, target)[0]
+    assert triage.is_lead(f.status, f.confidence, f.is_manual)
+    assert f.priority == Priority.P1  # a Critical, whatever its confidence
+
+    # A later round shows it: the finding says so, and is a lead no longer.
+    _store(target, _raw(**shown))
+    f = _rows(db, target)[0]
+    assert (f.title, f.confidence) == ("SQL injection in parameter 'q'", Confidence.HIGH)
+    assert (f.test_class, f.description) == ("active_sql_injection", "shown")
+    assert "condition" in f.evidence and f.times_seen == 2
+    assert not triage.is_lead(f.status, f.confidence, f.is_manual)
+
+    # A run after that which only suspects it again takes nothing away.
+    _store(target, _raw(**suspected))
+    f = _rows(db, target)[0]
+    assert (f.title, f.confidence) == ("SQL injection in parameter 'q'", Confidence.HIGH)
+    assert "condition" in f.evidence and f.description == "shown" and f.times_seen == 3
+
+    # The other way round — shown first, suspected later — ends the same.
+    other = make_target(ready=True)
+    _store(other, _raw(**shown))
+    _store(other, _raw(**suspected))
+    g = _rows(db, other)[0]
+    assert (g.title, g.confidence, g.test_class) == (
+        "SQL injection in parameter 'q'",
+        Confidence.HIGH,
+        "active_sql_injection",
+    )
+
+
 def test_a_priority_a_person_chose_and_a_confirmed_severity_stand(db, make_target) -> None:
     target = make_target(ready=True)
     _store(target, _raw(), _raw(param="referrer-policy", title="Other"))

@@ -19,7 +19,8 @@ spec: ""
 # the page keeps in its storage (its token, the number of its basket) are
 # what the crawl's browser starts each page with — so the views of someone
 # who is signed in are opened as such. A login replayed as a request, which
-# the benchmark used before, signs the scan's client in and not its browser.
+# the benchmark used before for both accounts, signs the scan's client in
+# and not its browser.
 # The logged-in check is a function that answers a bearer token (its "who am
 # I" reads a cookie the single-page application sets for itself).
 login:
@@ -40,22 +41,21 @@ login:
   logged_in_url: /rest/user/authentication-details/
   logged_in_contains: bench-a@juice-sh.op
   rank: 50
+# The second customer signs in the other way an application of this kind is
+# set up with: its login replayed as the request the page sends. A further
+# account needs a session, not a browser — and a sign-in the scan knows as a
+# request is one whose sign-in tests (wrong passwords, a quote in a field)
+# can be sent.
 identities:
   - label: second-customer
-    kind: browser
-    login_url: "/#/login"
+    kind: form
+    login_url: /rest/user/login
+    login_format: json
+    username_field: email
+    password_field: password
     username: bench-b@juice-sh.op
     secret: Bench-B-pass-2026
-    recorded_login:
-      title: Sign in to Juice Shop
-      steps:
-        - {type: navigate, url: "/#/login"}
-        - {type: click, selectors: [['button[aria-label="Close Welcome Banner"]']]}
-        - {type: click, selectors: [["#email"]]}
-        - {type: change, selectors: [["#email"]], value: "bench-b@juice-sh.op"}
-        - {type: change, selectors: [["#password"]], value: "Bench-B-pass-2026"}
-        - {type: click, selectors: [["#loginButton"]]}
-        - {type: waitForElement, selectors: [['button[aria-label="Show the shopping cart"]']]}
+    prefetch_login: false
     logged_in_url: /rest/user/authentication-details/
     logged_in_contains: bench-b@juice-sh.op
     rank: 50

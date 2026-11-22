@@ -2614,8 +2614,24 @@ def _refresh(
         existing.owasp_category = n.owasp_category[:32]
     existing.cvss_vector = n.cvss_vector[:100]
     existing.cvss_score = n.cvss_score
-    existing.evidence = n.evidence
-    if n.description:
+    # Two checks can file one finding: one that suspects it ("…causes a
+    # database error (possible SQL injection)") and one that shows it. Which
+    # ran first is an accident of the plan. What showed more is what the
+    # finding says: a later run that is surer takes its title and its
+    # confidence over — so a finding that has been proven is not left called
+    # possible, and is not left a lead (app/triage.py) — and a later run that
+    # is less sure adds to how often it was seen, and takes nothing away.
+    was, now_ = _CONFIDENCE_RANK.get(existing.confidence, 0), _CONFIDENCE_RANK.get(n.confidence, 0)
+    if now_ > was and not existing.is_manual:
+        if existing.priority == triage.propose_priority(existing.severity, existing.confidence):
+            existing.priority = triage.propose_priority(existing.severity, n.confidence)
+        existing.title = n.title[:300]
+        existing.confidence = n.confidence
+        if n.test_class:
+            existing.test_class = n.test_class
+    if now_ >= was:
+        existing.evidence = n.evidence
+    if n.description and now_ >= was:
         # Nobody can edit an engine's description, so it follows the engine
         # like the evidence: one that names what was seen (which cookies lack
         # which flag) is otherwise the first scan's, under today's evidence.
