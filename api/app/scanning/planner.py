@@ -531,6 +531,25 @@ def normalize_intensity(intensity: ScanIntensity) -> ScanIntensity:
 _SENDS_ITS_OWN_LOGIN = (TargetAuthKind.FORM,)
 
 
+def _sign_in_sql_note(target: Target, further: Sequence[Any], signs_in: bool) -> str:
+    """What the SQL injection class sends the target's own sign-in
+    (``signin_tests.check_sql``)."""
+    sends_its_own = getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN or any(
+        getattr(a, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN for a in further
+    )
+    if not signs_in or not sends_its_own:
+        return ""  # nothing is sent there, and the class's own notes say what is
+    return (
+        "Destructive: the target's own sign-in is sent sign-ins as a user that does not "
+        "exist, with a quote, two quotes and a pause in each database's syntax written into "
+        "the user name, and then into the password, to see whether what is typed there "
+        "reaches a database query. Each is a failed sign-in for no account of the target: "
+        "no condition is sent that could be true, nothing that could sign anyone in, and "
+        f"nothing is read from the database. At most {attacks.SIGN_IN_SQL_REQUESTS} "
+        "request(s), within the class's bound"
+    )
+
+
 def _sign_in_tests_note(
     target: Target,
     further: Sequence[Any],
@@ -761,7 +780,7 @@ def build_plan(
     # sign-ins (scanning/signin_tests.py): for the lowest-ranked further
     # account, or the scan's own where there is none.
     tests_sign_ins = signs_in and any(
-        destructive_checks.tests_sign_ins(d) for d in destructive_classes
+        destructive_checks.uses_the_sign_in(d) for d in destructive_classes
     )
     # The functions whose objects the account checks ask for: those the scan
     # is scoped to, or — in a round of a pentest that is scoped to none —
@@ -1293,6 +1312,10 @@ def build_plan(
                         )
             if any(destructive_checks.tests_sign_ins(d) for d in runnable):
                 notes.append(_sign_in_tests_note(target, further, tsettings, signs_in))
+            if any(destructive_checks.tests_sign_in_sql(d) for d in runnable):
+                sql_note = _sign_in_sql_note(target, further, signs_in)
+                if sql_note:
+                    notes.append(sql_note)
             if given_pages:
                 shown = ", ".join(str(p["path"]) for p in given_pages[:6])
                 notes.append(

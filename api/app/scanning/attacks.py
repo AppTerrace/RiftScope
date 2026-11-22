@@ -138,11 +138,18 @@ SIGN_IN_WRONG_CODES = 10
 # Wrong passwords in a row for one further account, to see whether a sign-in
 # ever limits them.
 SIGN_IN_PASSWORD_TRIES = 10
+# What the SQL injection class sends the target's own sign-in at most
+# (signin_tests.SQL_REQUEST_BOUND; a test holds the two equal): for each of
+# the two fields, sign-ins as a user that does not exist — unattacked twice,
+# with a quote and with two, and the pauses.
+SIGN_IN_SQL_REQUESTS = 88
 
 # The most each class sends in one run, beyond the one read of each page the
 # classes share (:func:`page_reads`). The planner's estimate adds these up.
 RUN_BOUND: dict[DestructiveClass, int] = {
-    DestructiveClass.ACTIVE_SQL_INJECTION: MAX_POINTS_PER_RUN * SQL_REQUESTS_PER_POINT,
+    DestructiveClass.ACTIVE_SQL_INJECTION: (
+        MAX_POINTS_PER_RUN * SQL_REQUESTS_PER_POINT + SIGN_IN_SQL_REQUESTS
+    ),
     DestructiveClass.COMMAND_INJECTION: MAX_POINTS_PER_RUN * COMMAND_REQUESTS_PER_POINT,
     DestructiveClass.BRUTE_FORCE: (
         len(LOGIN_PATHS) + MAX_LOGIN_FORMS * LOGIN_REQUESTS_PER_FORM + SIGN_IN_TEST_REQUESTS
@@ -157,7 +164,10 @@ EFFECTS: dict[DestructiveClass, str] = {
     DestructiveClass.ACTIVE_SQL_INJECTION: (
         f"each form and link it attacks is sent up to {SQL_REQUESTS_PER_POINT} times per "
         "field, and whatever sending it does (a comment posted, a message mailed) happens "
-        "each time"
+        "each time. Where the scan signs in with a form: the target's own sign-in is also "
+        "sent sign-ins as a user that does not exist, with a quote or a pause written into "
+        "the user name and into the password — failed sign-ins all, for no account of the "
+        "target, and never a condition that could sign anyone in"
     ),
     DestructiveClass.COMMAND_INJECTION: (
         f"each form and link it attacks is sent up to {COMMAND_REQUESTS_PER_POINT} times per "

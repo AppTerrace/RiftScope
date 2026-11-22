@@ -114,7 +114,9 @@ _ALL: tuple[Family, ...] = (
         "SQL injection",
         "Sends the parameters and forms of the round's pages — and, where the target has "
         "approved functions, the parameters of each — conditions and pauses that show "
-        "whether a value reaches a database query. Reads nothing out of the database",
+        "whether a value reaches a database query. Where the scan signs in with a form, "
+        "the target's own sign-in is sent a quote and a pause too, as a user that does not "
+        "exist. Reads nothing out of the database",
     ),
     _attack(
         DestructiveClass.COMMAND_INJECTION,

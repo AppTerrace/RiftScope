@@ -167,6 +167,19 @@ def tests_sign_ins(test_class: DestructiveClass) -> bool:
     return test_class == DestructiveClass.BRUTE_FORCE and _built_in(test_class)
 
 
+def tests_sign_in_sql(test_class: DestructiveClass) -> bool:
+    """Whether a run of ``test_class`` also writes a quote and a pause into
+    the target's own sign-in (``signin_tests.check_sql``): the built-in SQL
+    injection."""
+    return test_class == DestructiveClass.ACTIVE_SQL_INJECTION and _built_in(test_class)
+
+
+def uses_the_sign_in(test_class: DestructiveClass) -> bool:
+    """Whether ``test_class`` sends anything to the target's own sign-in, and
+    so needs to know the accounts the target signs in with."""
+    return tests_sign_ins(test_class) or tests_sign_in_sql(test_class)
+
+
 def request_bound(test_class: DestructiveClass, scoped: bool = False) -> int:
     """The most ``test_class`` sends in one run, for the plan's estimate: the
     built-in class's own bound, a nominal figure for a deployment's own

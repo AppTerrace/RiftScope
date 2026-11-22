@@ -445,6 +445,9 @@ def test_a_scan_with_both_keys_tests_the_sign_in_and_says_so_first(
         assert "3 wrong passwords for a user name that does not exist" in notes
         assert "3 for the account 'alice'" in notes
         assert "The account 'alice' is then sent 10 more wrong passwords in a row" in notes
+        if "active_sql_injection" in plan["destructive_classes"]:
+            assert "with a quote, two quotes and a pause" in notes
+            assert "nothing that could sign anyone in" in notes
         assert "THE RUN CANNOT UNLOCK IT" in notes
         assert "No password-reset form is sent" in notes
         assert plan["accounts"] == [
@@ -493,3 +496,82 @@ def test_a_scan_with_both_keys_tests_the_sign_in_and_says_so_first(
         # What the class said beside its findings is in its coverage.
         said = scan["engines"]["brute_force"]["said"]
         assert "one mail was asked for" in said
+
+
+# ── SQL injection at the sign-in ─────────────────────────────────────────────
+
+SQL = DestructiveClass.ACTIVE_SQL_INJECTION
+
+
+def test_a_sign_in_whose_query_a_quote_breaks_is_a_lead() -> None:
+    with serving(Shop(sql_login="error")) as shop:
+        client, accounts = _run(shop, "alice")
+        before = len(shop.requests)
+        (finding,) = list(signin_tests.check_sql(client, shop.url, accounts))
+        assert finding.title == (
+            "Sign-in field 'username' causes a database error (possible SQL injection)"
+        )
+        assert (finding.cwe, finding.severity, finding.confidence) == (
+            "CWE-89",
+            Severity.HIGH,
+            Confidence.MEDIUM,
+        )
+        assert (finding.endpoint, finding.param) == ("/login", "username")
+        assert finding.test_class == "active_sql_injection"
+        assert "syntax error from MySQL" in finding.description
+        assert "with two quotes -> HTTP 200, and no such error" in finding.evidence
+        # Every one was a sign-in as a user that does not exist: no account of
+        # the target was sent a wrong password, and nobody was signed in.
+        assert shop.wrong_passwords == {} and shop.logins == ["admin", "alice"]
+        posts = [r for r in shop.requests[before:] if r[0] == "POST"]
+        assert {path for _m, path, _w in posts} == {"/login"}
+        assert client.request_count <= signin_tests.SQL_REQUEST_BOUND + 20
+
+
+def test_a_pause_the_sign_ins_database_takes_is_proof() -> None:
+    """Nothing is shown for a quote; the database waits when it is told to,
+    twice, and does not when the pause is zero."""
+    with serving(Shop(sql_login="blind")) as shop:
+        client, accounts = _run(shop, "alice")
+        (finding,) = list(signin_tests.check_sql(client, shop.url, accounts))
+        assert finding.title == "SQL injection in the sign-in's field 'username'"
+        assert (finding.severity, finding.confidence) == (Severity.CRITICAL, Confidence.HIGH)
+        assert "MySQL's syntax" in finding.description and "pause of 0" in finding.evidence
+        assert shop.wrong_passwords == {} and shop.logins == ["admin", "alice"]
+
+
+def test_the_password_is_asked_where_the_user_name_shows_nothing() -> None:
+    with serving(Shop(sql_login="error", sql_field="password")) as shop:
+        client, accounts = _run(shop, "alice")
+        (finding,) = list(signin_tests.check_sql(client, shop.url, accounts))
+        assert finding.param == "password"
+        # The password that was written into is one nobody has.
+        assert PASSWORDS["alice"] not in finding.evidence + finding.description
+
+
+def test_a_sign_in_that_builds_its_query_from_parameters_shows_nothing() -> None:
+    with serving(Shop()) as shop:
+        client, accounts = _run(shop, "alice")
+        before = client.request_count
+        assert list(signin_tests.check_sql(client, shop.url, accounts)) == []
+        assert shop.wrong_passwords == {} and shop.logins == ["admin", "alice"]
+        assert client.request_count - before <= signin_tests.SQL_REQUEST_BOUND
+        assert _said(client) == ""
+
+
+def test_no_condition_that_could_be_true_is_ever_sent_to_the_sign_in() -> None:
+    """Whatever the sign-in does with it: nothing sent could sign anyone in."""
+    with serving(Shop(sql_login="blind")) as shop:
+        client, accounts = _run(shop, "alice")
+        list(signin_tests.check_sql(client, shop.url, accounts))
+        sent = [r.url for r in client.records] + [str(r) for r in shop.requests]
+        assert not any(" OR " in s.upper().replace("%20", " ").replace("+", " ") for s in sent)
+        assert signin_tests.SQL_REQUEST_BOUND == attacks.SIGN_IN_SQL_REQUESTS
+
+
+def test_a_login_the_scan_does_not_send_itself_is_not_written_into() -> None:
+    with serving(Shop(sql_login="error")) as shop:
+        client, _accounts = _run(shop)
+        header = Account("api", 10, None, name="api")
+        assert list(signin_tests.check_sql(client, shop.url, [header])) == []
+        assert "was not tested" in " ".join(attacks.notes_for(client, SQL))

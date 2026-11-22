@@ -1204,7 +1204,7 @@ def _run_scan(
             # …or the one that sends the target's sign-in wrong sign-ins: for
             # the lowest-ranked further account, where there is one.
             allow_destructive
-            and any(destructive.tests_sign_ins(d) for d in _destructive_classes(scan))
+            and any(destructive.uses_the_sign_in(d) for d in _destructive_classes(scan))
         )
     )
     if auth_session is not None and asks_as_accounts:
@@ -1936,6 +1936,13 @@ def _run_scan(
                             target.base_url,
                             check_ctx.accounts,
                             reset=signin_tests.reset_of(tsettings),
+                        ):
+                            keep(rf)
+                    if destructive.tests_sign_in_sql(dc) and check_ctx.accounts:
+                        # …or a quote and a pause, as a user that does not
+                        # exist (signin_tests.check_sql).
+                        for rf in signin_tests.check_sql(
+                            client, target.base_url, check_ctx.accounts
                         ):
                             keep(rf)
                 except RequestBudgetExhausted as e:
