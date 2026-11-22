@@ -77,3 +77,25 @@
     script in a parameter the crawl saw a page take runs (GET only, bounded).
     A new check for every rendered scan. A value read from the fragment — a
     single-page application's route, as in Juice Shop — is not asked.
+- when: 2026-11-22
+  what: >-
+    Three tests were added after the run of 2026-11-22, each agreed with the
+    owner before it was built because each sends something new under both
+    keys. Ten wrong passwords in a row for a further account, to see whether
+    a sign-in limits them (the benchmark's three applications each have a
+    sign-in without a limit, and only a by-product of the default sign-ins
+    spoke of it). A quote and a pause written into the target's own sign-in,
+    as a user that does not exist (Juice Shop's sign-in is injectable, and no
+    check ever sent the sign-in anything). And a registration sent a property
+    it does not offer (VAmPI and Juice Shop both make an administrator of
+    whoever asks). Tests for every target that signs in or registers; these
+    applications are where the gaps showed.
+- when: 2026-11-22
+  what: >-
+    A sign-in function that answers "does not exist" or "not correct" was not
+    understood as refusing a wrong password, so nothing was said of whether
+    VAmPI limits sign-ins while it tells its user names apart. The words were
+    added to what counts as such an answer. A database's syntax error is now
+    read where a page writes its quotes as character references, as Juice
+    Shop's error page does.
+

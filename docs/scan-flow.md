@@ -575,7 +575,10 @@ flowchart TD
     B -- no --> Z[Said in the plan and in the run: not tested]
     B -- yes --> C[3 wrong passwords for a made-up name, 3 for an account, turn about]
     C --> D[The account signs in once, properly — a lock is said in capitals]
-    D --> E{Its login has a code step of its own?}
+    D --> P{The target has a further account?}
+    P -- yes --> Q[10 wrong passwords in a row for it, then the right one]
+    P -- no --> E
+    Q --> E{Its login has a code step of its own?}
     E -- yes --> F[A second session: up to 10 wrong codes, then the right one]
     E -- no --> G
     F --> G{The target's settings name a reset form and an account?}
@@ -587,6 +590,40 @@ The account is the lowest-ranked further account; the scan's own only where
 there is no other, and then the plan says so in capitals. No password that
 could be right is guessed here. The reset test is off until a person names,
 in the target's scan settings, an account whose mailbox they own.
+
+Ten wrong passwords in a row are sent only for a further account — never the
+scan's own, which the run needs. Each answered as the first and the right
+password then still taken: nothing limits guessing at that account. A
+sign-in that begins to answer differently, or no longer takes the right
+password, has a limit and is no finding. Where that limit is a lock, the
+account is locked by the test and the run cannot unlock it: the plan says so
+in capitals before anyone approves it, and the run says which account.
+
+The class *SQL injection* sends the same sign-in a quote, two quotes and a
+pause in each database's syntax — written into the user name, then into the
+password, of a user that does not exist. Every one is a failed sign-in for no
+account of the target. No condition is sent that could be true, so nothing
+sent could sign anyone in, and nothing is read from the database.
+
+### A property a registration does not offer
+
+`api/app/scanning/api_registration.py` — part of the class *API access
+control*, both keys, in a scan scoped to a function that registers.
+
+| Step | What is sent | What it leaves |
+|---|---|---|
+| 1 | A registration as the specification says, for a made-up name | one account |
+| 2 | That account is signed in, and the page that says who is signed in is read | nothing |
+| 3 | Up to two more registrations, each with one property the registration does not offer — what the first account shows of itself that says what it may do, failing that `admin` and `role` | one account each |
+| 4 | Each of those is signed in and its own page read | nothing |
+
+An account that shows the property as it was sent, where the first shows it
+otherwise, was given it: the finding. The run stops there.
+
+A registration cannot be put back. Three accounts at most are made and stay
+on the target; the run names each, and names in the finding the one that was
+given what it asked for, so that a person removes it. The plan says all of
+this in capitals. An answer that only hands the body back is not proof.
 
 ## 8b. A recorded flow, run again with one thing wrong
 
