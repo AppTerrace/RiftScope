@@ -28,46 +28,6 @@
      "title": "Site served over cleartext HTTP"
     },
     {
-     "confidence": "medium",
-     "cwe": "CWE-1021",
-     "endpoint": "/my_pastes",
-     "engine": "zap",
-     "param": "zap-10020-1",
-     "severity": "medium",
-     "test_class": "zap",
-     "title": "Missing Anti-clickjacking Header"
-    },
-    {
-     "confidence": "high",
-     "cwe": "CWE-693",
-     "endpoint": "/my_pastes",
-     "engine": "zap",
-     "param": "zap-10038-1",
-     "severity": "medium",
-     "test_class": "zap",
-     "title": "Content Security Policy (CSP) Header Not Set"
-    },
-    {
-     "confidence": "medium",
-     "cwe": "CWE-1021",
-     "endpoint": "/",
-     "engine": "zap",
-     "param": "zap-10020-1",
-     "severity": "medium",
-     "test_class": "zap",
-     "title": "Missing Anti-clickjacking Header"
-    },
-    {
-     "confidence": "high",
-     "cwe": "CWE-693",
-     "endpoint": "/",
-     "engine": "zap",
-     "param": "zap-10038-1",
-     "severity": "medium",
-     "test_class": "zap",
-     "title": "Content Security Policy (CSP) Header Not Set"
-    },
-    {
      "confidence": "high",
      "cwe": "CWE-1021",
      "endpoint": "/",
@@ -79,43 +39,63 @@
     },
     {
      "confidence": "high",
-     "cwe": "CWE-799",
-     "endpoint": "/graphql",
-     "engine": "baseline",
-     "param": "batching",
-     "severity": "low",
-     "test_class": "graphql",
-     "title": "GraphQL endpoint accepts batched queries"
+     "cwe": "CWE-693",
+     "endpoint": "/audit",
+     "engine": "zap",
+     "param": "zap-10038-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Content Security Policy (CSP) Header Not Set"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1021",
+     "endpoint": "/audit",
+     "engine": "zap",
+     "param": "zap-10020-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Missing Anti-clickjacking Header"
     },
     {
      "confidence": "high",
-     "cwe": "CWE-540",
-     "endpoint": "/static/bootstrap/js/bootstrap.bundle.min.js.map",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10038-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Content Security Policy (CSP) Header Not Set"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10020-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Missing Anti-clickjacking Header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-489",
+     "endpoint": "/graphiql",
      "engine": "baseline",
-     "param": "source-map",
+     "param": "graphql-console",
      "severity": "low",
-     "test_class": "client_scripts",
-     "title": "Source map exposed: /static/bootstrap/js/bootstrap.bundle.min.js.map"
+     "test_class": "graphql",
+     "title": "GraphQL console is served to anyone: /graphiql (GraphiQL)"
     },
     {
      "confidence": "high",
      "cwe": "CWE-200",
-     "endpoint": "/graphql",
-     "engine": "baseline",
-     "param": "introspection",
-     "severity": "low",
-     "test_class": "api_exposure",
-     "title": "GraphQL introspection is enabled"
-    },
-    {
-     "confidence": "high",
-     "cwe": "CWE-1004",
      "endpoint": "/",
      "engine": "baseline",
-     "param": "set-cookie",
+     "param": "referrer-policy",
      "severity": "low",
-     "test_class": "insecure_cookies",
-     "title": "Cookie set without Secure/HttpOnly/SameSite flags"
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
     },
     {
      "confidence": "high",
@@ -129,83 +109,43 @@
     },
     {
      "confidence": "high",
-     "cwe": "CWE-200",
-     "endpoint": "/",
-     "engine": "baseline",
-     "param": "referrer-policy",
-     "severity": "low",
-     "test_class": "security_headers",
-     "title": "Missing security header: referrer-policy"
-    },
-    {
-     "confidence": "medium",
-     "cwe": "CWE-693",
-     "endpoint": "/",
-     "engine": "zap",
-     "param": "zap-10021",
-     "severity": "low",
-     "test_class": "zap",
-     "title": "X-Content-Type-Options Header Missing"
-    },
-    {
-     "confidence": "medium",
-     "cwe": "CWE-1275",
-     "endpoint": "/",
-     "engine": "zap",
-     "param": "zap-10054-1",
-     "severity": "low",
-     "test_class": "zap",
-     "title": "Cookie without SameSite Attribute"
-    },
-    {
-     "confidence": "medium",
      "cwe": "CWE-1004",
      "endpoint": "/",
-     "engine": "zap",
-     "param": "zap-10010",
+     "engine": "baseline",
+     "param": "set-cookie",
      "severity": "low",
-     "test_class": "zap",
-     "title": "Cookie No HttpOnly Flag"
-    },
-    {
-     "confidence": "medium",
-     "cwe": "CWE-693",
-     "endpoint": "/my_pastes",
-     "engine": "zap",
-     "param": "zap-10021",
-     "severity": "low",
-     "test_class": "zap",
-     "title": "X-Content-Type-Options Header Missing"
+     "test_class": "insecure_cookies",
+     "title": "Cookie set without Secure/HttpOnly/SameSite flags"
     },
     {
      "confidence": "high",
-     "cwe": "CWE-1021",
-     "endpoint": "/",
+     "cwe": "CWE-200",
+     "endpoint": "/graphql",
      "engine": "baseline",
-     "param": "cross-origin-opener-policy",
+     "param": "introspection",
      "severity": "low",
-     "test_class": "security_headers",
-     "title": "Missing security header: cross-origin-opener-policy"
+     "test_class": "api_exposure",
+     "title": "GraphQL introspection is enabled"
     },
     {
      "confidence": "high",
-     "cwe": "CWE-693",
-     "endpoint": "/",
+     "cwe": "CWE-540",
+     "endpoint": "/static/bootstrap/js/bootstrap.bundle.min.js.map",
      "engine": "baseline",
-     "param": "permissions-policy",
+     "param": "source-map",
      "severity": "low",
-     "test_class": "security_headers",
-     "title": "Missing security header: permissions-policy"
+     "test_class": "client_scripts",
+     "title": "Source map exposed: /static/bootstrap/js/bootstrap.bundle.min.js.map"
     },
     {
      "confidence": "high",
-     "cwe": "CWE-693",
-     "endpoint": "/",
+     "cwe": "CWE-799",
+     "endpoint": "/graphql",
      "engine": "baseline",
-     "param": "x-content-type-options",
+     "param": "batching",
      "severity": "low",
-     "test_class": "security_headers",
-     "title": "Missing security header: x-content-type-options"
+     "test_class": "graphql",
+     "title": "GraphQL endpoint accepts batched queries"
     },
     {
      "confidence": "high",
@@ -219,13 +159,73 @@
     },
     {
      "confidence": "high",
-     "cwe": "CWE-0",
-     "endpoint": "/.well-known/security.txt",
+     "cwe": "CWE-693",
+     "endpoint": "/",
      "engine": "baseline",
-     "param": "security.txt",
-     "severity": "info",
-     "test_class": "well_known_files",
-     "title": "No security.txt published"
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "permissions-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: permissions-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-opener-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-opener-policy"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/about",
+     "engine": "zap",
+     "param": "zap-10021",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "X-Content-Type-Options Header Missing"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1004",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10010",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Cookie No HttpOnly Flag"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1275",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10054-1",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Cookie without SameSite Attribute"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10021",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "X-Content-Type-Options Header Missing"
     },
     {
      "confidence": "low",
@@ -236,18 +236,29 @@
      "severity": "info",
      "test_class": "http_methods",
      "title": "State-changing HTTP methods advertised: DELETE, PUT"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
     }
    ],
    "image": "dolevf/dvga@sha256:040aa33c199d99f3380c9ff9a1ee5d725e9abca7b189c63a35a2a73bda79c957",
    "name": "dvga",
    "rounds": [
-    "1 (Reconnaissance: completed, 423 requests)",
-    "2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 530 requests)",
+    "1 (Reconnaissance: completed, 430 requests)",
+    "2 (Reconnaissance, Directories and sensitive files, GraphQL fields, asked by POST, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 537 requests)",
     "3 (ZAP passive scan: completed, 0 requests)"
    ],
    "title": "DVGA (GraphQL)",
    "truth": "dvga",
-   "twin": false
+   "twin": false,
+   "version": "at commit 8b264f3"
   },
   {
    "findings": [
@@ -901,7 +912,8 @@
    ],
    "title": "DVWA (security level impossible), hardened twin",
    "truth": "dvwa",
-   "twin": true
+   "twin": true,
+   "version": "at commit 752276d"
   },
   {
    "findings": [
@@ -1815,7 +1827,8 @@
    ],
    "title": "DVWA (security level low)",
    "truth": "dvwa",
-   "twin": false
+   "twin": false,
+   "version": "at commit 752276d"
   },
   {
    "findings": [
@@ -2119,7 +2132,8 @@
    ],
    "title": "Gitea 1.24 (a sound application)",
    "truth": "gitea",
-   "twin": false
+   "twin": false,
+   "version": "at commit 752276d"
   },
   {
    "findings": [
@@ -2693,7 +2707,8 @@
    ],
    "title": "OWASP Juice Shop",
    "truth": "juice-shop",
-   "twin": false
+   "twin": false,
+   "version": "at commit 752276d"
   },
   {
    "findings": [
@@ -2917,7 +2932,8 @@
    ],
    "title": "VAmPI, hardened twin",
    "truth": "vampi",
-   "twin": true
+   "twin": true,
+   "version": "at commit 752276d"
   },
   {
    "findings": [
@@ -3191,9 +3207,10 @@
    ],
    "title": "VAmPI",
    "truth": "vampi",
-   "twin": false
+   "twin": false,
+   "version": "at commit 752276d"
   }
  ],
- "version": "at commit 752276d",
+ "version": "at commit 8b264f3",
  "when": "2026-11-22"
 }

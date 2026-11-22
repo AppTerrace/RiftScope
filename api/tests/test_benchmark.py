@@ -376,4 +376,25 @@ def test_the_scorecard_says_what_was_found_missed_and_false() -> None:
     assert "left to a person: a business rule" in text
     assert "**False reports:**" in text and "nothing is there" in text
     assert "Unknown \\| thing" in text  # a bar in a title does not break a table
+    # An application run with another engine than the run's says so.
+    assert "Run with RiftScope" not in text
+    other = scorecard.render(
+        [
+            {
+                "name": "app",
+                "title": "App",
+                "image": "app@sha256:0",
+                "truth": "k",
+                "rounds": [],
+                "version": "at commit 0ld",
+            }
+        ],
+        {"k": (KEY, weaknesses)},
+        {"app": s},
+        when="2026-11-21",
+        version="at commit abc",
+        engines=["RiftScope's own checks"],
+        tuning=[],
+    )
+    assert "Run with RiftScope at commit 0ld." in other
     assert text.rstrip().endswith("None.")

@@ -2321,6 +2321,15 @@ approved scan, a schedule) is checked again when it starts.
     session. GraphiQL, GraphQL Playground, Apollo's sandbox, Altair or
     Voyager served there is a finding (CWE-489, low, high confidence: the
     page is the console). GET only: it is part of the reconnaissance.
+  - **What it moved on the benchmark**: DVGA from 3 of 10 to 4 of 10, three
+    of them established (the schema given away, two queries taken in one
+    request, the console), the fourth a lead (the filter that breaks its SQL
+    statement). No false report; the same in three runs. The other six
+    applications were not run again — neither change sends anything where no
+    GraphQL endpoint is found — and the scorecard says at which commit each
+    was run. What is left on DVGA is its four mutations, field suggestions
+    (next point) and stack traces, which this build of it did not show by
+    hand either.
   - **Suggested field names where introspection answers: not a finding, on
     purpose.** The check reports them where an endpoint keeps its schema to
     itself — there they undo the hiding. Where introspection answers, the

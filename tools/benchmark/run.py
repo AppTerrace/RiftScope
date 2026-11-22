@@ -295,6 +295,9 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             "twin": t.twin,
             "rounds": rounds,
             "findings": found,
+            # The engine this application was run with: a run of a part of
+            # the targets is merged into the day's, and the others keep theirs.
+            "version": version,
         }
 
     # A target that could not be run does not take the others with it: what

@@ -104,6 +104,9 @@ def render(
         s = scores[run["name"]]
         doc, weaknesses = keys[run["truth"]]
         out += [f"## {run['title']}", "", f"Image `{run['image']}`.", ""]
+        if run.get("version") and run["version"] != version:
+            # Run again by itself, or left as it was when another was.
+            out += [f"Run with RiftScope {run['version']}.", ""]
         if run.get("rounds"):
             out.append("Rounds: " + "; ".join(run["rounds"]) + ".")
             out.append("")

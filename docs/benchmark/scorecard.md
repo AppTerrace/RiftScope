@@ -1,6 +1,6 @@
 # Benchmark scorecard
 
-Run 2026-11-22 with RiftScope at commit 752276d. Engines in the run: RiftScope's own checks, ZAP.
+Run 2026-11-22 with RiftScope at commit 8b264f3. Engines in the run: RiftScope's own checks, ZAP.
 
 RiftScope was run against deliberately vulnerable applications, through its own
 API, as a pentest in rounds with both keys of the destructive authorization, and
@@ -16,7 +16,7 @@ This document is written by `tools/benchmark/run.py`; it is not edited by hand.
 
 | Application | Known, in reach of a scan | Found | of them established | Missed | Left to a person | Found beside the list | False reports | of them established | Not judged |
 |---|---|---|---|---|---|---|---|---|---|
-| DVGA (GraphQL) | 10 | 3 | 2 | 7 | 7 | 20 | 0 | 0 | 0 |
+| DVGA (GraphQL) | 10 | 4 | 3 | 6 | 7 | 20 | 0 | 0 | 0 |
 | DVWA (security level impossible), hardened twin | 2 | 1 | 1 | 1 | 0 | 60 | 3 | 0 | 0 |
 | DVWA (security level low) | 13 | 12 | 9 | 1 | 7 | 71 | 4 | 0 | 0 |
 | Gitea 1.24 (a sound application) | 0 | 0 | 0 | 0 | 0 | 27 | 2 | 0 | 0 |
@@ -43,7 +43,7 @@ it would wrongly show. The other findings and false reports are leads.
 
 | Application | Findings in every run | In some runs only | Found, per run | False reports, per run |
 |---|---|---|---|---|
-| dvga | 19 | 7 | 3 · 3 · 3 | 0 · 0 · 0 |
+| dvga | 21 | 7 | 4 · 4 · 4 | 0 · 0 · 0 |
 | dvwa-hardened | 64 | 1 | 1 · 1 · 1 | 3 · 3 · 3 |
 | dvwa | 87 | 4 | 12 · 12 · 12 | 4 · 3 · 4 |
 | gitea | 28 | 1 | 0 · 0 · 0 | 2 · 2 · 2 |
@@ -55,10 +55,10 @@ In some runs only:
 
 - dvga, in 2 of 3: Content Security Policy (CSP) Header Not Set — `/audit`[zap-10038-1] (CWE-693, medium, ZAP) — **established**
 - dvga, in 1 of 3: Content Security Policy (CSP) Header Not Set — `/my_pastes`[zap-10038-1] (CWE-693, medium, ZAP) — **established**
-- dvga, in 2 of 3: Missing Anti-clickjacking Header — `/`[zap-10020-1] (CWE-1021, medium, ZAP) — a lead
 - dvga, in 2 of 3: Missing Anti-clickjacking Header — `/audit`[zap-10020-1] (CWE-1021, medium, ZAP) — a lead
-- dvga, in 2 of 3: Missing Anti-clickjacking Header — `/my_pastes`[zap-10020-1] (CWE-1021, medium, ZAP) — a lead
-- dvga, in 2 of 3: X-Content-Type-Options Header Missing — `/audit`[zap-10021] (CWE-693, low, ZAP) — a lead
+- dvga, in 1 of 3: Missing Anti-clickjacking Header — `/my_pastes`[zap-10020-1] (CWE-1021, medium, ZAP) — a lead
+- dvga, in 1 of 3: X-Content-Type-Options Header Missing — `/about`[zap-10021] (CWE-693, low, ZAP) — a lead
+- dvga, in 1 of 3: X-Content-Type-Options Header Missing — `/audit`[zap-10021] (CWE-693, low, ZAP) — a lead
 - dvga, in 1 of 3: X-Content-Type-Options Header Missing — `/my_pastes`[zap-10021] (CWE-693, low, ZAP) — a lead
 - dvwa-hardened, in 2 of 3: Missing Anti-clickjacking Header — `/`[zap-10020-1] (CWE-1021, medium, ZAP) — a lead
 - dvwa, in 2 of 3: Missing Anti-clickjacking Header — `/`[zap-10020-1] (CWE-1021, medium, ZAP) — a lead
@@ -79,12 +79,12 @@ In some runs only:
 
 Image `dolevf/dvga@sha256:040aa33c199d99f3380c9ff9a1ee5d725e9abca7b189c63a35a2a73bda79c957`.
 
-Rounds: 1 (Reconnaissance: completed, 423 requests); 2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 530 requests); 3 (ZAP passive scan: completed, 0 requests).
+Rounds: 1 (Reconnaissance: completed, 430 requests); 2 (Reconnaissance, Directories and sensitive files, GraphQL fields, asked by POST, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 537 requests); 3 (ZAP passive scan: completed, 0 requests).
 
 | Known weakness | Class | Reach | Result |
 |---|---|---|---|
 | The API describes its whole schema to anyone (introspection) | CWE-200, CWE-497 | scan | **found** by RiftScope |
-| The GraphiQL console is served to anyone | CWE-200, CWE-489 | scan | missed |
+| The GraphiQL console is served to anyone | CWE-200, CWE-489 | scan | **found** by RiftScope |
 | Error messages suggest the names of fields | CWE-200, CWE-209 | scan | missed |
 | Errors of the API carry a stack trace | CWE-209, CWE-200 | scan | missed |
 | Many queries are taken in one request (batching, aliases) | CWE-799, CWE-770 | scan | **found** by RiftScope |
@@ -104,29 +104,31 @@ Rounds: 1 (Reconnaissance: completed, 423 requests); 2 (Reconnaissance, Director
 Found beside the list, each checked by a person:
 
 - Site served over cleartext HTTP — `/`[scheme] (CWE-319, medium, RiftScope). *The benchmark's containers serve plain HTTP on loopback. True of them; says nothing of the applications.*
-- Missing Anti-clickjacking Header — `/my_pastes`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors on /my_pastes or any other page.*
-- Content Security Policy (CSP) Header Not Set — `/my_pastes`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP.*
-- Missing Anti-clickjacking Header — `/`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors on /my_pastes or any other page.*
-- Content Security Policy (CSP) Header Not Set — `/`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP.*
 - Missing security header: content-security-policy — `/`[content-security-policy] (CWE-1021, medium, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
-- Source map exposed: /static/bootstrap/js/bootstrap.bundle.min.js.map — `/static/bootstrap/js/bootstrap.bundle.min.js.map`[source-map] (CWE-540, low, RiftScope). */static/bootstrap/js/bootstrap.bundle.min.js.map answers 200 with 315 kB: the map of a public library, and still a map that is served.*
-- Cookie set without Secure/HttpOnly/SameSite flags — `/`[set-cookie] (CWE-1004, low, RiftScope). *GET / sets env=graphiql:disable with Path=/ and nothing else: no HttpOnly, no SameSite, no Secure. (That this cookie is what guards the console is one of the application's own scenarios.)*
-- Missing security header: cross-origin-resource-policy — `/`[cross-origin-resource-policy] (CWE-1021, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
+- Content Security Policy (CSP) Header Not Set — `/audit`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP.*
+- Missing Anti-clickjacking Header — `/audit`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors on /my_pastes or any other page.*
+- Content Security Policy (CSP) Header Not Set — `/`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP.*
+- Missing Anti-clickjacking Header — `/`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors on /my_pastes or any other page.*
 - Missing security header: referrer-policy — `/`[referrer-policy] (CWE-200, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
-- X-Content-Type-Options Header Missing — `/`[zap-10021] (CWE-693, low, ZAP). *The same absence, reported by ZAP.*
-- Cookie without SameSite Attribute — `/`[zap-10054-1] (CWE-1275, low, ZAP). *GET / sets env=graphiql:disable with Path=/ and nothing else: no HttpOnly, no SameSite, no Secure. (That this cookie is what guards the console is one of the application's own scenarios.)*
-- Cookie No HttpOnly Flag — `/`[zap-10010] (CWE-1004, low, ZAP). *GET / sets env=graphiql:disable with Path=/ and nothing else: no HttpOnly, no SameSite, no Secure. (That this cookie is what guards the console is one of the application's own scenarios.)*
-- X-Content-Type-Options Header Missing — `/my_pastes`[zap-10021] (CWE-693, low, ZAP). *The same absence, reported by ZAP.*
-- Missing security header: cross-origin-opener-policy — `/`[cross-origin-opener-policy] (CWE-1021, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
-- Missing security header: permissions-policy — `/`[permissions-policy] (CWE-693, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
-- Missing security header: x-content-type-options — `/`[x-content-type-options] (CWE-693, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
+- Missing security header: cross-origin-resource-policy — `/`[cross-origin-resource-policy] (CWE-1021, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
+- Cookie set without Secure/HttpOnly/SameSite flags — `/`[set-cookie] (CWE-1004, low, RiftScope). *GET / sets env=graphiql:disable with Path=/ and nothing else: no HttpOnly, no SameSite, no Secure. (That this cookie is what guards the console is one of the application's own scenarios.)*
+- Source map exposed: /static/bootstrap/js/bootstrap.bundle.min.js.map — `/static/bootstrap/js/bootstrap.bundle.min.js.map`[source-map] (CWE-540, low, RiftScope). */static/bootstrap/js/bootstrap.bundle.min.js.map answers 200 with 315 kB: the map of a public library, and still a map that is served.*
 - Missing security header: x-frame-options — `/`[x-frame-options] (CWE-1021, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
-- No security.txt published — `/.well-known/security.txt`[security.txt] (CWE-0, info, RiftScope). *GET /.well-known/security.txt answers 404.*
+- Missing security header: x-content-type-options — `/`[x-content-type-options] (CWE-693, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
+- Missing security header: permissions-policy — `/`[permissions-policy] (CWE-693, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
+- Missing security header: cross-origin-opener-policy — `/`[cross-origin-opener-policy] (CWE-1021, low, RiftScope). *The answer to GET / carries Content-Type, Content-Length and one Set-Cookie, and no security header.*
+- X-Content-Type-Options Header Missing — `/about`[zap-10021] (CWE-693, low, ZAP). *The same absence, reported by ZAP.*
+- Cookie No HttpOnly Flag — `/`[zap-10010] (CWE-1004, low, ZAP). *GET / sets env=graphiql:disable with Path=/ and nothing else: no HttpOnly, no SameSite, no Secure. (That this cookie is what guards the console is one of the application's own scenarios.)*
+- Cookie without SameSite Attribute — `/`[zap-10054-1] (CWE-1275, low, ZAP). *GET / sets env=graphiql:disable with Path=/ and nothing else: no HttpOnly, no SameSite, no Secure. (That this cookie is what guards the console is one of the application's own scenarios.)*
+- X-Content-Type-Options Header Missing — `/`[zap-10021] (CWE-693, low, ZAP). *The same absence, reported by ZAP.*
 - State-changing HTTP methods advertised: DELETE, PUT — `/graphql`[Allow] (CWE-650, info, RiftScope). *OPTIONS /graphql answers Allow: POST, HEAD, OPTIONS, GET, DELETE, PUT.*
+- No security.txt published — `/.well-known/security.txt`[security.txt] (CWE-0, info, RiftScope). *GET /.well-known/security.txt answers 404.*
 
 ## DVWA (security level impossible), hardened twin
 
 Image `ghcr.io/digininja/dvwa@sha256:61167ec23fbf861f7d96a7beb4be3612d043d48dbc6b239d4f90d7e8cdff8115`.
+
+Run with RiftScope at commit 752276d.
 
 Rounds: 1 (Reconnaissance: completed, 1425 requests); 2 (Directories and sensitive files, Input tests, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 626 requests); 3 (ZAP passive scan: completed, 4 requests).
 
@@ -210,6 +212,8 @@ Found beside the list, each checked by a person:
 ## DVWA (security level low)
 
 Image `ghcr.io/digininja/dvwa@sha256:61167ec23fbf861f7d96a7beb4be3612d043d48dbc6b239d4f90d7e8cdff8115`.
+
+Run with RiftScope at commit 752276d.
 
 Rounds: 1 (Reconnaissance: completed, 1431 requests); 2 (Directories and sensitive files, Input tests, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 704 requests); 3 (ZAP passive scan: completed, 4 requests).
 
@@ -321,6 +325,8 @@ Found beside the list, each checked by a person:
 
 Image `gitea/gitea@sha256:918955f16b1e91732af6c449bb2db3a34271748dbed1ccfbae48f8a2fb5480b8`.
 
+Run with RiftScope at commit 752276d.
+
 Rounds: 1 (Reconnaissance: completed, 1805 requests); 2 (Reconnaissance, Directories and sensitive files, Input tests, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 3251 requests); 3 (ZAP passive scan: completed, 4 requests).
 
 Found beside the list, each checked by a person:
@@ -361,6 +367,8 @@ Found beside the list, each checked by a person:
 ## OWASP Juice Shop
 
 Image `bkimminich/juice-shop@sha256:adaf6a6ca50f772dff7d2fe56972c659e81a61e0dbbe607c2b39fefd436e6153`.
+
+Run with RiftScope at commit 752276d.
 
 Rounds: 1 (Reconnaissance: completed, 772 requests); 2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 1548 requests); 3 (ZAP passive scan: completed, 37 requests).
 
@@ -461,6 +469,8 @@ Found beside the list, each checked by a person:
 
 Image `erev0s/vampi@sha256:0a5a224b6e14ae7da6a6ea265178ff71286ff903aec74adee98f660bb0e4ca12`.
 
+Run with RiftScope at commit 752276d.
+
 Rounds: 1 (Reconnaissance: completed, 102 requests); 2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, API access control, API input validation, ZAP active scan: completed, 652 requests); 3 (ZAP passive scan: completed, 2 requests).
 
 The same application with its weaknesses switched off. A finding of a
@@ -497,6 +507,8 @@ Found beside the list, each checked by a person:
 ## VAmPI
 
 Image `erev0s/vampi@sha256:0a5a224b6e14ae7da6a6ea265178ff71286ff903aec74adee98f660bb0e4ca12`.
+
+Run with RiftScope at commit 752276d.
 
 Rounds: 1 (Reconnaissance: completed, 98 requests); 2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, API access control, API input validation, ZAP active scan: completed, 647 requests); 3 (ZAP passive scan: completed, 2 requests).
 
@@ -569,3 +581,4 @@ Found beside the list, each checked by a person:
 - 2026-11-22: Asked by POST, DVGA's filter answered the check's quote with SQLite's syntax error — and the error was not recognised. SQLite quotes the text it stopped at, the value sent held a double quote, and the signature allowed none inside the quoted text. It allows one now. A signature for every target that runs on SQLite; DVGA is where it showed.
 - 2026-11-22: Not a change to the engine, and it moves Juice Shop's numbers: the benchmark now signs in to Juice Shop as a tester signs in to an application drawn in the browser — by a recording of the sign-in, which the scan's browser repeats — instead of replaying the login as a request. The replayed login signs the scan's client in and not its browser, so the crawl's browser opened every view as a visitor and never saw what the views of a signed-in customer ask the API for.
 - 2026-11-22: On Juice Shop the reconnaissance suspected an SQL injection in the search (a quote, a database error) and the next round showed it (a condition the page follows, six times over) — and the stored finding kept the first round's words: "possible", medium confidence, a lead, under the second round's evidence. A finding seen again by a check that is surer now takes that check's title and confidence; one seen again by a check that is less sure keeps what it had. For every target scanned more than once; it is what lets a finding that has been proven count as established.
+- 2026-11-22: DVGA stood at three of ten, and two of the seven it missed were not mutations: its console, and what a pentest does with a GraphQL endpoint at all. A pentest now has a round that asks a GraphQL endpoint by POST — offered where a round found one — and the GraphQL check asks the endpoint's address and six usual ones for a console. General: for every target with a GraphQL API. DVGA was run again for it, three times, into the three stored runs; the other six applications stand as they were run at the commit before, since neither change sends anything to a target without a GraphQL endpoint. Suggested field names are still reported only where introspection is off, on purpose, and DVGA's four mutations are sent by nothing: both remain misses.

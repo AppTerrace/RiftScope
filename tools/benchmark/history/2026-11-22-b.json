@@ -79,6 +79,26 @@
     },
     {
      "confidence": "high",
+     "cwe": "CWE-489",
+     "endpoint": "/graphiql",
+     "engine": "baseline",
+     "param": "graphql-console",
+     "severity": "low",
+     "test_class": "graphql",
+     "title": "GraphQL console is served to anyone: /graphiql (GraphiQL)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "referrer-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
+    },
+    {
+     "confidence": "high",
      "cwe": "CWE-1021",
      "endpoint": "/",
      "engine": "baseline",
@@ -96,16 +116,6 @@
      "severity": "low",
      "test_class": "insecure_cookies",
      "title": "Cookie set without Secure/HttpOnly/SameSite flags"
-    },
-    {
-     "confidence": "high",
-     "cwe": "CWE-200",
-     "endpoint": "/",
-     "engine": "baseline",
-     "param": "referrer-policy",
-     "severity": "low",
-     "test_class": "security_headers",
-     "title": "Missing security header: referrer-policy"
     },
     {
      "confidence": "high",
@@ -218,16 +228,6 @@
      "title": "X-Content-Type-Options Header Missing"
     },
     {
-     "confidence": "high",
-     "cwe": "CWE-0",
-     "endpoint": "/.well-known/security.txt",
-     "engine": "baseline",
-     "param": "security.txt",
-     "severity": "info",
-     "test_class": "well_known_files",
-     "title": "No security.txt published"
-    },
-    {
      "confidence": "low",
      "cwe": "CWE-650",
      "endpoint": "/graphql",
@@ -236,18 +236,29 @@
      "severity": "info",
      "test_class": "http_methods",
      "title": "State-changing HTTP methods advertised: DELETE, PUT"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
     }
    ],
    "image": "dolevf/dvga@sha256:040aa33c199d99f3380c9ff9a1ee5d725e9abca7b189c63a35a2a73bda79c957",
    "name": "dvga",
    "rounds": [
-    "1 (Reconnaissance: completed, 423 requests)",
-    "2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 530 requests)",
+    "1 (Reconnaissance: completed, 430 requests)",
+    "2 (Reconnaissance, Directories and sensitive files, GraphQL fields, asked by POST, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 537 requests)",
     "3 (ZAP passive scan: completed, 0 requests)"
    ],
    "title": "DVGA (GraphQL)",
    "truth": "dvga",
-   "twin": false
+   "twin": false,
+   "version": "at commit 8b264f3"
   },
   {
    "findings": [
@@ -911,7 +922,8 @@
    ],
    "title": "DVWA (security level impossible), hardened twin",
    "truth": "dvwa",
-   "twin": true
+   "twin": true,
+   "version": "at commit 752276d"
   },
   {
    "findings": [
@@ -1805,7 +1817,8 @@
    ],
    "title": "DVWA (security level low)",
    "truth": "dvwa",
-   "twin": false
+   "twin": false,
+   "version": "at commit 752276d"
   },
   {
    "findings": [
@@ -2099,7 +2112,8 @@
    ],
    "title": "Gitea 1.24 (a sound application)",
    "truth": "gitea",
-   "twin": false
+   "twin": false,
+   "version": "at commit 752276d"
   },
   {
    "findings": [
@@ -2673,7 +2687,8 @@
    ],
    "title": "OWASP Juice Shop",
    "truth": "juice-shop",
-   "twin": false
+   "twin": false,
+   "version": "at commit 752276d"
   },
   {
    "findings": [
@@ -2907,7 +2922,8 @@
    ],
    "title": "VAmPI, hardened twin",
    "truth": "vampi",
-   "twin": true
+   "twin": true,
+   "version": "at commit 752276d"
   },
   {
    "findings": [
@@ -3191,9 +3207,10 @@
    ],
    "title": "VAmPI",
    "truth": "vampi",
-   "twin": false
+   "twin": false,
+   "version": "at commit 752276d"
   }
  ],
- "version": "at commit 752276d",
+ "version": "at commit 8b264f3",
  "when": "2026-11-22"
 }
