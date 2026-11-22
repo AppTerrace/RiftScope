@@ -661,7 +661,7 @@ def test_a_single_page_application_is_crawled_probed_and_heard(
     assert crawl["params"]["/api/file"] == ["name"]
     # The same calls are kept by their shape, for a person to send to the
     # Function Catalog — where each waits to be approved, and none is sent.
-    assert crawl["seen_api"] >= 4
+    assert crawl["seen_api"] >= 4 and "kept by their shape (no values)" in crawl["detail"]
     asked_before = len(spa.requests)
     r = client.post(f"/api/scans/{scan['id']}/seen-api/import")
     assert r.status_code == 201, r.text

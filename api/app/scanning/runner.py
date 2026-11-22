@@ -1652,6 +1652,12 @@ def _run_scan(
                     else:
                         renderer.close()
                     crawl_detail = "; ".join(p for p in (crawl_detail, renderer.stats.note()) if p)
+                    if crawler.seen_api.calls:
+                        # What a person can send to the Function Catalog.
+                        crawl_detail += (
+                            f"; {len(crawler.seen_api.calls)} call(s) of the pages' scripts to "
+                            "the application's own API kept by their shape (no values)"
+                        )
                     if renderer.stats.error:
                         partial.append("the crawl's pages were not all rendered in a browser")
                 stages.end(
