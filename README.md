@@ -2031,6 +2031,76 @@ approved scan, a schedule) is checked again when it starts.
     that were); a comparison with other scanners; the false-report class
     above is reported, not yet fixed.
 
+- **What the benchmark corrected** *(done)*: the first scored run showed
+  where the engine was wrong and where it never looked. Each change below is
+  general — none is fitted to the three applications — and each is in
+  `tools/benchmark/tuning.yaml` with what showed it.
+  - **A user name that is a word** no longer makes a page somebody's. The
+    access matrix took a page for its account's own when the account's name
+    occurred in it; an account called `admin` so owned every page that said
+    "admin", each rated a serious leak. A name counts as a word of its own,
+    and not at all when any page might hold it. Pages nothing says are
+    somebody's, served without a session, are one finding to go through.
+  - **A pentest of an API** can plan SQL injection, command injection and
+    the default sign-ins: each had a function for an API's functions that
+    only a Focus scan reached.
+  - **An account given with a default password** is reported from the login
+    the scan was given, without a request. The default sign-ins are never
+    guessed at for the run's own accounts, so it went unsaid.
+  - **Error pages of more stacks** are recognised (Node, SQLite, Go, Rails,
+    Django, Laravel, PostgreSQL, SQL Server), and **a script policy** that
+    lets in a host anyone can publish on — a paste site, a package mirror,
+    every site of a hosting platform — is weak.
+  - **The folders a `robots.txt` keeps robots out of** are asked for a
+    listing: ten at most, GET only.
+  - **Markup a page's own script writes** (DOM-based XSS) is looked for in
+    the scan's browser: a page is loaded with a script in a parameter the
+    crawl saw it take, encoded as a browser would send it, to see whether
+    the page writes it into the document. GET only; twelve pages a run, two
+    parameters a page. A script that ran is a finding; one that did not is
+    no claim.
+  - **Not built**: a value read from the fragment (the route of a
+    single-page application) is not asked, so Juice Shop's search page stays
+    missed; the list of well-known token secrets was not lengthened by the
+    one word VAmPI signs with; functions are not proposed from what the
+    scan's browser saw, which is why an application with no API description
+    is mostly out of reach of the checks that work from a catalog.
+
+- **Three tests that leave something behind** *(done)*: each sends something
+  new under both keys, and each was agreed before it was built. The plan a
+  person approves says what each sends and what it leaves, in capitals where
+  it cannot be undone.
+  - **Wrong passwords in a row** (class *brute force*, CWE-307): a further
+    account of the target — never the scan's own, and only where there is
+    one — is sent ten wrong passwords and then signed in properly. Each
+    answered as the first and the right one still taken: nothing limits
+    guessing at that account. A sign-in that begins to answer differently, or
+    no longer takes the right password, has a limit and is no finding.
+    *What it leaves*: where the limit is a lock, THE ACCOUNT IS LOCKED and
+    the run cannot unlock it; it says which.
+  - **SQL injection at the target's own sign-in** (class *SQL injection*,
+    CWE-89): the sign-in is sent as a user that does not exist, with a quote,
+    two quotes and a pause in each database's syntax written into the user
+    name and then the password. An error that two quotes mend is a lead; a
+    pause taken twice and not at zero is proof. *What it leaves*: failed
+    sign-ins for no account. No condition is sent that could be true —
+    nothing that could sign anyone in — and nothing is read out.
+  - **A property a registration does not offer** (class *API access
+    control*, CWE-915): where the scan is scoped to a function that
+    registers, an account is registered as specified and up to two more with
+    a property the registration does not state — what the first account
+    shows of itself that says what it may do, failing that `admin` and
+    `role`. An account that shows the property as it was sent was given it.
+    *What it leaves*: UP TO THREE ACCOUNTS STAY ON THE TARGET, one of them
+    an administrator if the property is taken. The run names each, and the
+    finding names the one to remove.
+  - **Not built**: wrong passwords for more than one account, or more than
+    ten; a limit counted per address rather than per account is not told
+    apart from none; conditions at the sign-in, which is what would show a
+    sign-in without a password — left to a person on purpose; registration
+    functions that are not in the catalog (an application with no API
+    description), and properties beyond the two tried.
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes
