@@ -250,6 +250,18 @@ def spa():
                         'document.write("<option value=\'" + v + "\'>" + v + "</option>");'
                         "</script><option>English</option></select></form></html>"
                     )
+                elif parts.path == "/dom/href":
+                    # …and as many a page does it: from the address as the
+                    # browser holds it, decoded with decodeURI, which leaves
+                    # an encoded "=" or "/" as it is.
+                    body = (
+                        "<html><form><select name=v><script>"
+                        "var at = document.location.href.indexOf('v=');"
+                        "if (at >= 0) { var v = document.location.href.substring(at + 2);"
+                        'document.write("<option value=\'" + v + "\'>" + decodeURI(v) + '
+                        '"</option>"); }'
+                        "</script><option>English</option></select></form></html>"
+                    )
                 elif parts.path == "/dom/inner":
                     body = (
                         "<html><div id=o></div><script>"
@@ -474,11 +486,15 @@ def test_markup_a_pages_own_script_writes_is_seen_in_the_browser(spa, browser) -
     client = _scan_client(spa)
     renderer = browser(client, spa.url + "/")
     found = {}
-    for page in ("write", "inner", "text", "guarded"):
+    for page in ("write", "href", "inner", "text", "guarded"):
         url = f"{spa.url}/dom/{page}?v=English"
         found[page] = list(dom_xss.check(renderer, url, dom_xss.parameters(url, (), set())))
     # Written with document.write, and set as innerHTML: each ran a script.
     [wrote], [inner] = found["write"], found["inner"]
+    # A page that reads its address as the browser holds it and decodes it
+    # with decodeURI: found only by a value encoded as a browser encodes one.
+    [href] = found["href"]
+    assert href.endpoint == "/dom/href" and "document.write" in href.evidence
     assert wrote.title == "Page's own script writes parameter 'v' into the page as markup"
     assert (wrote.cwe, wrote.endpoint, wrote.param) == ("CWE-79", "/dom/write", "v")
     assert wrote.confidence == Confidence.HIGH and wrote.test_class == "input_reflection"
@@ -491,11 +507,16 @@ def test_markup_a_pages_own_script_writes_is_seen_in_the_browser(spa, browser) -
     assert {r.method for r in client.records} == {"GET"} and all(r.allowed for r in client.records)
     assert {urlsplit(r.url).path for r in client.records} == {
         "/dom/write",
+        "/dom/href",
         "/dom/inner",
         "/dom/text",
         "/dom/guarded",
     }
-    assert renderer.stats.confirm_loads <= 4 * dom_xss.VARIATIONS
+    assert renderer.stats.confirm_loads <= 5 * dom_xss.VARIATIONS
+    # The value goes as a browser would send it: what a script may decode
+    # itself is left for it, and what would end the query is not.
+    sent = dom_xss.address("http://t/p?a=1&v=old", "v", "<s>x=1;y('a/b')&#</s>")
+    assert sent == "http://t/p?a=1&v=%3Cs%3Ex=1;y(%27a/b%27)%26%23%3C/s%3E"
 
     # Which parameters are asked about: the page's own first, then what the
     # crawl saw it take; not one a reflection was found in; two at most.
