@@ -83,6 +83,7 @@ from app.scanning import (
     api_attacks,
     api_objects,
     api_properties,
+    api_registration,
     attacks,
     checks,
     cve_feed,
@@ -1927,6 +1928,13 @@ def _run_scan(
                             check_ctx.accounts,
                             scan.plan.get("unoffered_properties"),
                         ):
+                            keep(rf)
+                        # …and a function that registers an account, sent a
+                        # property it does not offer (api_registration.py).
+                        for rf in api_registration.check(
+                            client, target.base_url, api_functions, check_ctx.accounts
+                        ):
+                            rf.test_class = dc.value
                             keep(rf)
                     if destructive.tests_sign_ins(dc) and check_ctx.accounts:
                         # …and the target's own sign-in, sent wrong sign-ins

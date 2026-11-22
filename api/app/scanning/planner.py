@@ -36,6 +36,7 @@ from app.scanning import (
     api_attacks,
     api_objects,
     api_properties,
+    api_registration,
     attacks,
     dom_xss,
     flows,
@@ -1310,6 +1311,32 @@ def build_plan(
                                 else "the scan does not sign in"
                             )
                         )
+            registering = (
+                api_registration.planned(api_attacks.functions_of(scoped)) if scoped else None
+            )
+            if (
+                registering is not None
+                and DestructiveClass.API_ACCESS_CONTROL in runnable
+                and destructive_checks.is_implemented(DestructiveClass.API_ACCESS_CONTROL)
+            ):
+                notes.append(
+                    f"Destructive: POST {registering.path} registers an account. It is sent a "
+                    "registration as its specification says and up to "
+                    f"{api_registration.MAX_PROPERTIES} more with a property it does not "
+                    "offer (admin, role), each for a made-up name, to see whether an account "
+                    f"is given what it asks for: UP TO {api_registration.MAX_ACCOUNTS} "
+                    "ACCOUNTS ARE MADE AND STAY ON THE TARGET — the run cannot remove them, "
+                    "and names each. IF THE PROPERTY IS TAKEN, ONE OF THEM IS AN "
+                    "ADMINISTRATOR until a person removes it. "
+                    + (
+                        "Each is signed in once and the page that says who is signed in is "
+                        "read; nothing else is done with it"
+                        if signs_in and getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN
+                        else "The scan does not sign in with a login it sends itself, so the "
+                        "new accounts are not signed in: only the registration's own answer "
+                        "is read"
+                    )
+                )
             if any(destructive_checks.tests_sign_ins(d) for d in runnable):
                 notes.append(_sign_in_tests_note(target, further, tsettings, signs_in))
             if any(destructive_checks.tests_sign_in_sql(d) for d in runnable):
