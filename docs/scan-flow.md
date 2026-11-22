@@ -750,6 +750,43 @@ and no claim that the page is safe: a value read from the fragment (the
 route of a single-page application) and a sink that fires on a click are not
 asked.
 
+### The calls a page's script makes, kept for the catalog
+
+`api/app/scanning/seen_api.py`, `api/app/scanning/crawl.py` (`_add_rendered`),
+`api/app/routers/specs.py` (`import_seen_api`)
+
+An application drawn in the browser has no pages to read its functions from:
+its scripts ask its API for what they show, and the attack classes that work
+on functions (section 8, "The same, for the objects of an API") have nothing
+to work on unless the application comes with a description. A rendering crawl
+sees those calls go by. It keeps their shape, and a person decides what
+becomes of them.
+
+```mermaid
+flowchart TD
+    page[A page is rendered<br/>section 9] --> calls[The requests its scripts made:<br/>fetch, XHR — and the writes<br/>the browser did not let through]
+    calls --> shape[Kept by shape: method, path,<br/>names of query parameters]
+    shape --> scan[(On the scan: a recording<br/>without values, 400 calls at most)]
+    scan --> person{A person sends them<br/>to the Function Catalog}
+    person -- no --> rest[They stay on the scan]
+    person -- yes --> catalog[(Functions the catalog does not hold yet,<br/>each *pending*)]
+    catalog --> approve{A person approves<br/>a function}
+    approve -- yes --> tested[A later scan may be scoped to it]
+    approve -- no --> untouched[Nothing is ever sent to it]
+```
+
+| What | Holds |
+|---|---|
+| What is kept of a call | its method, its path, the names of its query parameters. The scan's own secrets are masked in the path |
+| What is not kept | any value of a parameter, any body, any header, anything of an answer |
+| Who a function is for | is not guessed. A browser sends its session to what is public too, so "the scan was signed in" says nothing: a proposed function has no role until a person gives it one |
+| A call that would change something | is never sent by the scan's browser (section 9). That the script tried it is kept, as a function whose body nobody has seen |
+| Which requests count | those a script makes for data, to the target's own origin. A page it navigates to, a script file, a picture, another origin: not kept |
+| Two orders | `/orders/17` and `/orders/18` are one function, `/orders/{id}`: the calls are read by the parser a person's own recording is read by |
+| Sending them to the catalog | asks nothing of the target and tests nothing. A function the catalog holds already — from a description, a recording, an earlier scan — is not added again |
+| Testing | only a function a person approved, by a scan a person approved: the scan proposes, a person approves, the engine sends |
+| What it does not see | what a script calls only after a click, a form being filled in or a route in the fragment being opened by hand; the fields of a body; the operations of a GraphQL API, which all go to one address |
+
 ## 10. Signing in with the scan's browser
 
 `api/app/scanning/auth.py`, `api/app/scanning/transport.py` (`admit_login`),
@@ -886,4 +923,39 @@ flowchart TD
 | An engine's finding | ZAP's carries the request and answer of ZAP's own report; Nuclei's carries none from a scan |
 | A screenshot | only where the project keeps them; taken by the scan's browser of a page it already has, with password fields and the run's secrets blanked in the page first |
 | A model | is shown none of it |
+
+## 13. What a report carries: established findings, and leads
+
+`api/app/triage.py` (`is_lead`), `api/app/reporting/dataset.py`,
+`api/app/sarif.py`, `api/app/scanning/zap.py` (`_filed`, `noted`)
+
+Nothing here sends anything either. It is what becomes of a finding once it
+is stored — and of what an engine said that is not stored as one.
+
+```mermaid
+flowchart TD
+    said[An engine says something] --> zap{ZAP's own "information, no risk",<br/>digits that could be a date,<br/>error words in a text document}
+    zap -- yes --> noted[Listed with the run:<br/>*noted, not filed as findings*]
+    zap -- no --> stored[(A finding is stored: open)]
+    stored --> sure{The engine was sure<br/>(high confidence),<br/>or a person wrote it}
+    sure -- yes --> est[Established]
+    sure -- no --> lead[A lead]
+    lead --> person{A person looks at it}
+    person -- confirms, accepts its risk --> est
+    person -- false positive --> record[Kept as a decision:<br/>part of the record, not a finding]
+    est --> report[The report's body, its figures,<br/>its risk rating, its compliance tables,<br/>the tracker, SARIF with a level]
+    lead --> apart[Listed apart: a section of the technical report,<br/>a sentence in the executive one,<br/>SARIF kind *review*, counted in nothing]
+```
+
+| What | Holds |
+|---|---|
+| A lead | a finding that is open, below high confidence, and not written by a person. Nothing else is one |
+| What makes it a finding | a person's decision on it: confirming it, accepting its risk, assigning it. The engine's own confidence is never raised by this |
+| A report | counts what is established. Its totals, severities, risk rating, weakness ranking, compliance tables and the OJK annex do not move for a lead |
+| Where leads are shown | a section of their own in the PDF and Word technical reports (reference `LEAD-001`…), how many in the executive report and the closure letter, `leads` in the JSON export, `leads.json` in the audit pack. The tracker exports hold none |
+| SARIF | a lead is a result of kind `review` with level `none`, in a report and from the CI endpoints: a job that fails a build on `error` does not fail on a lead |
+| A lead the newest scan no longer reports | is in no list of a report. It stays in the application until someone closes it |
+| A delta | against a report made before leads were set apart says which of that report's open findings are leads now, and counts them with what left the open set |
+| In the application | every list says which findings are leads, and the queue can show them alone. A client viewer sees them too, marked: they are not hidden from anyone who may read findings |
+| What ZAP notes | is on the scan (`noted`), not among the findings: an alert ZAP itself rates as information; "Timestamp Disclosure", which fires on any run of digits; and its error-disclosure rules where the answer is a document served as text. An error page of the application is filed as before |
 

@@ -2124,6 +2124,115 @@ approved scan, a schedule) is checked again when it starts.
     functions that are not in the catalog (an application with no API
     description), and properties beyond the two tried.
 
+- **Confidence before a release** *(done)*: what a customer is shown is what
+  is established, the benchmark says how sure that is, and three things that
+  were claimed and never run were run. Flow: `docs/scan-flow.md`, sections 9
+  ("The calls a page's script makes") and 13.
+  - **A lead is not a finding** (`api/app/triage.py`, `is_lead`). A finding
+    is established when the engine was sure of it (high confidence), when a
+    person wrote it down, or when a person took a decision on it. Everything
+    else is a lead. A report's body, totals, risk rating, compliance tables,
+    OJK annex and tracker carry what is established; the technical report
+    lists the leads in a section of their own (`LEAD-001`…), the executive
+    report and the closure letter say how many there are, the JSON export and
+    the audit pack carry them under their own name, and SARIF — a report's
+    and the CI endpoints' — gives each as a result of kind `review` with no
+    level, so a build that fails on `error` does not fail on one. In the
+    application a finding says whether it is a lead, and the queue shows the
+    leads alone or what is in reports. Confirming a lead makes it a finding;
+    marking it a false positive keeps the decision on record.
+  - **Two kinds of ZAP alert are listed with the run, not filed**
+    (`api/app/scanning/zap.py`, `_filed`): "Timestamp Disclosure", which
+    fires on any run of digits that could be a date; and its two
+    error-disclosure rules where the answer is a document the server hands
+    out as text — a README that quotes an error is not an application that
+    made one. An error page of the application is filed as before.
+  - **The calls a page's script makes, kept for the catalog**
+    (`api/app/scanning/seen_api.py`). An application drawn in the browser has
+    no pages to read its functions from. A rendering crawl now keeps the
+    shape of the calls it saw the pages' scripts make to the application's
+    own API — method, path, the names of query parameters; no value, no
+    body, nothing of an answer, and no guess at who a function is for — and
+    of the writes a script
+    tried, which the scan's browser never sends. `POST /scans/{id}/seen-api/
+    import` (the scan's page has the button) sends the ones the Function
+    Catalog does not hold yet to it, each *pending*: nothing is asked of the
+    target, and nothing is tested until a person approves a function. No new
+    license feature: it is part of Focus, as the import of a served
+    specification is. Migration 0055.
+  - **The benchmark measures what a report would carry**
+    (`tools/benchmark/`). Two more applications: Gitea, which is not
+    vulnerable on purpose — its answer key is empty and every finding of a
+    run is judged — and DVGA, a GraphQL application. Every score now says,
+    beside its totals, what a report would show with no person in between:
+    the weaknesses an established finding showed, and the false reports
+    among the established; more of the latter than the baseline fails a
+    run. `--tag` stores a further run of the same engine and `--against`
+    holds stored runs against each other: the scorecard lists what differs,
+    and a score that differs from run to run fails.
+  - **What a sound application corrected.** Gitea's first run reported two
+    things a report would have carried with no person in between — both
+    false, both fixed before this was released, both in
+    `tools/benchmark/tuning.yaml`:
+    - *A critical SQL injection.* The condition test read a page twice to
+      learn what of it stays put; Gitea prints how long each page took to
+      make, and a figure that read the same both times and differed for two
+      false conditions in a row passed for a part of the page the database
+      had removed. A condition a page seems to follow is now asked four more
+      times — the page as it is, the condition true, the condition false —
+      and must answer the same way every time
+      (`api/app/scanning/attacks.py`, `CONFIRM_ROUNDS`).
+    - *An API function "open to everyone".* The published description of
+      Gitea's API, marked "for signed-in users" because the scan's browser
+      was signed in when the page asked for it. A call the browser saw no
+      longer says who a function is for.
+    - And one lead less on applications built like it: a form with no token
+      field is not reported where the page hands its script a token to send
+      in a request header (`api/app/scanning/checks.py`).
+    - DVGA corrected the GraphQL check: fields that run for a POST only
+      answered every GET with an error, and the endpoint passed for clean.
+      With both keys the fields are asked by POST; without, the run says
+      they were not tested.
+  - **Run for real, which had only been claimed**:
+    - *ZAP inside the worker image.* The image was built from
+      `api/Dockerfile` and `.github/smoke-zap/check_zap.py` was run in it as
+      its service user: ZAP 2.17.0 took the passive plan, the scoped plan and
+      the active plan with the 52 vetted rules, reported the reflected
+      parameter under its own name, and sent nothing around the scope proxy.
+      The Nuclei and Chromium checks of the same image passed too. (The
+      build here added the build host's proxy and its certificate in a first
+      layer; nothing else differs from the committed file.)
+    - *MobSF with an iOS app.* MobSF v4.6.6 — the release `compose.yaml`
+      pins — analysed its own public sample IPA, and RiftScope read the
+      report through its own client. It read it whole and said nothing of
+      one of its findings: this release keeps the table of what it found in
+      the executable under `findings`. Fixed; the report is a test fixture
+      now (`api/tests/fixtures/`), so the reader is held to a real report
+      and not to one written from the documentation.
+    - *The Bank Indonesia references.* Read again in the regulator's texts:
+      PBI 10/2025 keeps the two 2021 rules in force as far as they do not
+      conflict with it (Ps. 184), so the articles cited stand; its
+      implementing rule PADG 32/2025 states a payment service provider's
+      duty anew (Ps. 169(1)), and that article is cited beside the 2021 one
+      now. Whether the two conflict is a lawyer's question, and
+      `api/app/compliance.py` says so.
+  - **Not built, and not claimed**: a pentest's rounds do not ask a GraphQL
+    API by POST — its check runs in the reconnaissance, which sends none, so
+    DVGA's injection, its batching and its mutations stay unfound there; a
+    single scan with both keys asks by POST. A client viewer still sees leads in the
+    application, marked as leads — they are set apart in every report, and
+    hidden from nobody who may read findings; no check's confidence was
+    changed, so what is a lead today is what each check always called less
+    than sure; a call a script makes only after a click, a form being filled
+    in or a route opened by hand is not seen, nor the fields of a body, nor
+    the operations of a GraphQL API, which all go to one address; the MobSF
+    run was of one small sample app, not of an app with App Transport
+    Security exceptions or bundled frameworks, whose sections of the report
+    are still read as documented; the image was built and checked on one
+    machine, not by CI, which does not run on this repository at present;
+    and nothing here replaces a pilot against a real application with a
+    tester's own findings as the answer key.
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes
