@@ -48,6 +48,7 @@ import type {
 } from "@/lib/types";
 import type { ScanSettingsPayload } from "@/lib/types_ext";
 import type { ScanPreset } from "@/lib/types_scans";
+import { PlanNotes } from "./PlanNotes";
 import { DEFAULT_PORTS, portsFrom, portsProblem } from "./ports";
 import { PortsField } from "./PortsField";
 import { PresetPicker } from "./PresetPicker";
@@ -1004,14 +1005,7 @@ function PlanReview({
         ))}
       </div>
 
-      <ul className="space-y-1 rounded-[var(--radius-md)] border border-border p-2.5">
-        {(scan.plan.notes ?? []).map((n) => (
-          <li key={n} className="flex items-start gap-1.5 text-xs text-fg-muted">
-            <Check className="mt-0.5 size-3 shrink-0 text-accent-text" />
-            {n}
-          </li>
-        ))}
-      </ul>
+      <PlanNotes notes={scan.plan.notes ?? []} />
 
       {needsOther ? (
         <div className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
