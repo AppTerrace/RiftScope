@@ -645,6 +645,9 @@ export interface PlannedInputForm {
 
 export interface ScanRow extends Scan {
   target_hostname: string;
+  /** For a round of a pentest: the findings its rounds reported between
+   *  them, each counted once. */
+  pentest_findings?: number | null;
 }
 
 /** One request a scan sent (or the egress policy refused), in send order. */

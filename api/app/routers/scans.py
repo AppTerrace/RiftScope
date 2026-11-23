@@ -452,7 +452,19 @@ def _scan_page(db: DbSession, response: Response, where, limit: int, offset: int
     positions = (
         dispatch.queue_positions(db) if any(s.status in dispatch.WAITING for s in rows) else {}
     )
-    return [scan_row_out(s, positions) for s in rows]
+    out = [scan_row_out(s, positions) for s in rows]
+    # A pentest's rounds are listed as one run: what they found between them.
+    pentest_ids = {s.pentest_id for s in rows if s.pentest_id is not None}
+    if pentest_ids:
+        found: dict[uuid.UUID | None, set[str]] = {}
+        for pid, ids in db.execute(
+            select(Scan.pentest_id, Scan.finding_ids).where(Scan.pentest_id.in_(pentest_ids))
+        ):
+            found.setdefault(pid, set()).update(str(i) for i in ids or ())
+        for row in out:
+            if row.pentest_id is not None:
+                row.pentest_findings = len(found.get(row.pentest_id, ()))
+    return out
 
 
 @router.get("/scans", response_model=list[ScanRowOut])

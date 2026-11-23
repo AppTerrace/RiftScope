@@ -18,7 +18,7 @@ import {
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import { FINDING_STATUS, SEVERITY_ORDER } from "@/lib/labels";
-import type { FindingRow, FindingStatus, Severity } from "@/lib/types";
+import type { FindingRow, FindingStatus, ScanRow, Severity } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
 import { useSort } from "@/lib/useSort";
 import { FindingsTable } from "./FindingsTable";
@@ -29,6 +29,9 @@ const PAGE_SIZE = 5;
 /** "latest": what the target's newest completed scan — or an app's newest
  *  build — reported (plus manual findings), so the results follow the latest
  *  run instead of accumulating; its count is the one the run itself shows.
+ *  Where that scan is a round of a pentest, the latest run is the pentest:
+ *  what any of its rounds reported, unless a later round looked again and
+ *  no longer saw it.
  *  "all": every finding ever recorded; the ones the latest run did not report
  *  are marked "earlier scan" (it looked and they were gone) or "not
  *  re-checked" (it did not look for them, so they are not taken as fixed). */
@@ -36,8 +39,21 @@ type View = "latest" | "all";
 
 /** One target's findings. */
 export function FindingsPanel({ targetId, app = false }: { targetId: string; app?: boolean }) {
-  // A mobile app has builds where another target has scans.
-  const run = app ? "build" : "scan";
+  // The target's scans (the list the Scans panel shows, fetched once for
+  // both): is its newest completed one a round of a pentest?
+  const scans = useQuery({
+    queryKey: ["target", targetId, "scans", "page"],
+    queryFn: () => api.getPage<ScanRow>(`/targets/${targetId}/scans`),
+    enabled: !app,
+  });
+  const pentest = useMemo(() => {
+    const done = (scans.data?.items ?? []).filter((s) => s.status === "completed");
+    const at = (s: ScanRow) => Date.parse(s.finished_at ?? s.created_at);
+    const newest = done.reduce<ScanRow | null>((a, s) => (a === null || at(s) > at(a) ? s : a), null);
+    return !!newest?.pentest_id;
+  }, [scans.data]);
+  // A mobile app has builds where another target has scans; a pentest, rounds.
+  const run = app ? "build" : pentest ? "pentest" : "scan";
   const [view, setView] = useState<View>("latest");
   const [search, setSearch] = useState("");
   const [severity, setSeverity] = useState<Severity | "all">("all");
@@ -141,8 +157,8 @@ export function FindingsPanel({ targetId, app = false }: { targetId: string; app
       )}
       {view === "latest" && notChecked > 0 && (
         <p className="border-b border-border px-3.5 py-2 text-xs text-fg-muted">
-          {notChecked === 1 ? "1 finding" : `${notChecked} findings`} from an earlier {run}{" "}
-          {notChecked === 1 ? "was" : "were"} not re-checked by the latest one, so{" "}
+          {notChecked === 1 ? "1 finding" : `${notChecked} findings`} from an earlier {app ? "build" : "scan"}{" "}
+          {notChecked === 1 ? "was" : "were"} not re-checked by the latest {run === "pentest" ? "pentest" : "one"}, so{" "}
           {notChecked === 1 ? "it is" : "they are"} not counted here — nor taken as fixed. See{" "}
           <button
             type="button"

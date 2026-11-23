@@ -306,7 +306,10 @@ approved scan, a schedule) is checked again when it starts.
     **Latest scan** lists what that run reported, as many findings as its
     own count; what it did not look for is under **All history**, marked
     *not re-checked* (and *earlier scan* what it looked for and no longer
-    saw);
+    saw). Where the newest scan is a round of a pentest, the latest run is
+    the pentest: **Latest pentest** lists what any of its rounds reported,
+    unless a later round looked again and no longer saw it, and the scan
+    list shows the pentest as one line that opens to its rounds;
   - a **retest** uses the same probe lists and header rules as a scan, and is
     inconclusive (not "fixed") when the target did not answer;
   - a **Nuclei finding** can be retested too (`api/app/scanning/nuclei_retest.py`):
