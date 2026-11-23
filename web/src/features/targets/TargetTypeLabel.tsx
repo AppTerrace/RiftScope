@@ -29,7 +29,7 @@ export function TargetTypeLabel({ type, className }: { type: TargetType; classNa
  *  their container's xl size (`@max-xl:…:hidden`), which is where this shows it. */
 export function TargetSubtitle({ label, type }: { label: string; type: TargetType }) {
   return (
-    <div className="text-xs text-fg-subtle">
+    <div className="truncate text-xs text-fg-subtle">
       {label}
       <span className="@xl:hidden">
         {label ? " · " : ""}

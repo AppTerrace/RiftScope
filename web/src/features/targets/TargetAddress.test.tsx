@@ -11,19 +11,21 @@ const shown = (baseUrl: string) =>
   ).getByTestId("a");
 
 describe("a target's address in a table", () => {
-  it("may break after a dot, never inside a name, and copies as itself", () => {
-    const a = shown("android://com.android.insecurebankv2");
-    expect(a.innerHTML).toBe("com.<wbr>android.<wbr>insecurebankv2");
-    expect(a.textContent).toBe("com.android.insecurebankv2");
+  it("shows the host, then the path apart, and copies as itself", () => {
+    const a = shown("https://newpassport-trial.example.test/application-publishing/auth/login");
+    const parts = Array.from(a.querySelectorAll(".truncate"), (el) => el.textContent);
+    expect(parts).toEqual(["newpassport-trial.example.test", "/application-publishing/auth/login"]);
+    expect(a.textContent).toBe("newpassport-trial.example.test/application-publishing/auth/login");
   });
 
-  it("may break after a slash of a path too", () => {
+  it("gives the full address as its tooltip", () => {
     const a = shown("https://api.example.test:8443/v1/orders");
-    expect(a.innerHTML).toBe("api.<wbr>example.<wbr>test:8443/<wbr>v1/<wbr>orders");
-    expect(a.textContent).toBe("api.example.test:8443/v1/orders");
+    expect(a.firstElementChild?.getAttribute("title")).toBe("api.example.test:8443/v1/orders");
   });
 
-  it("leaves a name without dots whole", () => {
-    expect(shown("https://localhost").innerHTML).toBe("localhost");
+  it("shows an address without a path as one part", () => {
+    const a = shown("android://com.android.insecurebankv2");
+    expect(a.querySelectorAll(".truncate")).toHaveLength(1);
+    expect(a.textContent).toBe("com.android.insecurebankv2");
   });
 });

@@ -30,7 +30,7 @@ import type { TargetRow } from "@/lib/types_ext";
 import { usePagination } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useSort } from "@/lib/useSort";
-import { TargetAddress } from "./TargetAddress";
+import { TARGET_CELL, TargetAddress } from "./TargetAddress";
 import { TargetSubtitle, TargetTypeLabel } from "./TargetTypeLabel";
 
 const FILTERS = ["all", "actionable", "locked", "unverified"] as const;
@@ -154,10 +154,10 @@ export function TargetsPage() {
                   const vs = VERIFICATION_STATUS[t.verification_status];
                   return (
                     <Tr key={t.id}>
-                      <Td>
+                      <Td className={TARGET_CELL}>
                         <Link
                           to={targetPath(t.project_id, t.id)}
-                          className="font-mono text-xs text-fg hover:underline"
+                          className="block font-mono text-xs text-fg hover:underline"
                         >
                           <TargetAddress baseUrl={t.base_url} />
                         </Link>
@@ -166,12 +166,12 @@ export function TargetsPage() {
                       <Td>
                         <TargetTypeLabel type={t.type} />
                       </Td>
-                      <Td>
+                      <Td className="whitespace-nowrap">
                         <Link to={`/projects/${t.project_id}`} className="text-fg-muted hover:text-fg">
                           {t.project_name}
                         </Link>
                       </Td>
-                      <Td>
+                      <Td className="whitespace-nowrap">
                         {isApp(t) ? (
                           <span className="text-xs text-fg-subtle">Not needed</span>
                         ) : (
@@ -187,7 +187,7 @@ export function TargetsPage() {
                           </Badge>
                         )}
                       </Td>
-                      <Td className="text-right">
+                      <Td className="text-right whitespace-nowrap">
                         {isApp(t) ? (
                           <Tooltip content={t.gate_reasons.join(" · ")}>
                             <button type="button" className="cursor-default">
