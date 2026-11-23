@@ -8,19 +8,41 @@ import { cn } from "@/lib/cn";
  *  The browser sends nothing by itself…"); here each is shown as its topic,
  *  its first sentence, and the rest a click away. What changes the target is
  *  put first and marked; what the plan leaves out is listed last, apart. */
-export function PlanNotes({ notes, className }: { notes: string[]; className?: string }) {
+export function PlanNotes({
+  notes,
+  className,
+  first = 5,
+}: {
+  notes: string[];
+  className?: string;
+  /** How many are shown before "Show all": what changes the target always is. */
+  first?: number;
+}) {
+  const [all, setAll] = useState(false);
   const read = notes.map(readNote);
   const warnings = read.filter((n) => n.kind === "warning");
   const doing = read.filter((n) => n.kind === "does");
   const leftOut = read.filter((n) => n.kind === "left-out");
+  const listed = [...warnings, ...doing];
+  const shown = all ? listed : listed.slice(0, Math.max(first, warnings.length));
+  const hidden = listed.length - shown.length + (all ? 0 : leftOut.length);
   return (
     <div className={cn("space-y-2", className)}>
       <ul aria-label="Plan notes" className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
-        {[...warnings, ...doing].map((n) => (
+        {shown.map((n) => (
           <Note key={n.text} note={n} />
         ))}
       </ul>
-      {leftOut.length > 0 && (
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className="text-xs text-fg-subtle underline-offset-2 hover:text-fg hover:underline"
+        >
+          Show all {listed.length + leftOut.length} notes
+        </button>
+      )}
+      {all && leftOut.length > 0 && (
         <div>
           <div className="label-mono mb-1">Not in this plan</div>
           <ul aria-label="Left out of this plan" className="space-y-0.5">

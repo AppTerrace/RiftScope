@@ -997,13 +997,7 @@ function PlanReview({
         <Stat label="Rate" value={`${scan.plan.rate_per_second ?? "—"} ${range ? "attempts/s" : "req/s"}`} />
       </div>
 
-      <div className="flex flex-wrap gap-1">
-        {checks.map((tc) => (
-          <Badge key={tc} tone="outline" mono>
-            {TEST_CLASS[tc as TestClass]?.label ?? tc}
-          </Badge>
-        ))}
-      </div>
+      <CheckBadges checks={checks} />
 
       <PlanNotes notes={scan.plan.notes ?? []} />
 
@@ -1114,6 +1108,31 @@ function Stat({ label, value }: { label: string; value: string }) {
     <div className="bg-surface px-3 py-2">
       <div className="text-sm font-medium text-fg">{value}</div>
       <div className="label-mono mt-0.5">{label}</div>
+    </div>
+  );
+}
+
+/** The checks a plan runs, the first few as badges and the rest a click
+ *  away: a full plan runs twenty and more. */
+function CheckBadges({ checks, first = 8 }: { checks: string[]; first?: number }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? checks : checks.slice(0, first);
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {shown.map((tc) => (
+        <Badge key={tc} tone="outline" mono>
+          {TEST_CLASS[tc as TestClass]?.label ?? tc}
+        </Badge>
+      ))}
+      {checks.length > shown.length && (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className="px-1 text-xs text-fg-subtle underline-offset-2 hover:text-fg hover:underline"
+        >
+          +{checks.length - shown.length} more
+        </button>
+      )}
     </div>
   );
 }

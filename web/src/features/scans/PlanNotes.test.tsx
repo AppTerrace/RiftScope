@@ -28,14 +28,26 @@ describe("PlanNotes", () => {
     expect(within(list).getByRole("button", { name: "Less" })).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("puts what changes the target first, and what is left out last and apart", () => {
+  it("puts what changes the target first, and what is left out last and apart", async () => {
     render(<PlanNotes notes={NOTES} />);
     const items = within(screen.getByRole("list", { name: "Plan notes" })).getAllByRole("listitem");
     expect(items[0]).toHaveTextContent("GraphQL MUTATIONS ARE SENT");
     expect(items).toHaveLength(4);
+    expect(screen.queryByRole("list", { name: "Left out of this plan" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show all 5 notes" }));
     const leftOut = screen.getByRole("list", { name: "Left out of this plan" });
     expect(leftOut).toHaveTextContent(
       "Access matrix and session handling: This target has no login, so there is no account to ask as",
     );
+  });
+
+  it("shows the first notes, and the rest when asked; never hides a warning", async () => {
+    const many = [...Array.from({ length: 8 }, (_, i) => `Note ${i}: says ${i}`), "DESTRUCTIVE: attacks are sent"];
+    render(<PlanNotes notes={many} first={3} />);
+    const list = () => within(screen.getByRole("list", { name: "Plan notes" })).getAllByRole("listitem");
+    expect(list()).toHaveLength(3);
+    expect(list()[0]).toHaveTextContent("DESTRUCTIVE");
+    await userEvent.click(screen.getByRole("button", { name: "Show all 9 notes" }));
+    expect(list()).toHaveLength(9);
   });
 });
