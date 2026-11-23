@@ -103,3 +103,16 @@ def propose_priority(
 
 def is_active(status: FindingStatus) -> bool:
     return status in _ACTIVE
+
+
+def is_lead(status: FindingStatus, confidence: Confidence, manual: bool = False) -> bool:
+    """Whether a finding is a lead: something an engine reported without being
+    sure of it, that no person has looked at.
+
+    A finding is established when the engine is sure (high confidence), when a
+    person wrote it down, or when a person took a decision on it — confirmed
+    it, accepted its risk, called it false, had it fixed. Everything else is a
+    lead. A report's body, its numbers and its risk rating carry what is
+    established; the leads are listed apart, for the tester, until one is
+    confirmed or dismissed."""
+    return status == FindingStatus.OPEN and confidence != Confidence.HIGH and not manual

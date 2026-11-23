@@ -422,6 +422,11 @@ export interface Scan {
        *  itself (`GET /scans/{id}/inputs`): this travels with every scan. */
       inputs?: { found: number; http?: number; script?: number; elsewhere?: number };
       inputs_truncated?: boolean;
+      /** The "crawl" entry of a rendering crawl: how many different calls to
+       *  the application's own API the scan's browser saw its scripts make.
+       *  Their shape is kept on the scan (`POST /scans/{id}/seen-api/import`
+       *  sends them to the Function Catalog). */
+      seen_api?: number;
       /** The "input_validation" entry: each test, and how the server answered it. */
       cases?: InputTestCase[];
       /** …and the forms (by path) whose page's own values were sent again after their tests. */
@@ -717,6 +722,8 @@ export interface Finding {
   risk_accepted_by: string | null;
   /** Set while a false-positive rule (not a person) holds this as false positive. */
   suppressed_by_rule_id?: string | null;
+  /** A lead, not yet a finding (see FindingRow.lead). */
+  lead?: boolean;
   allowed_transitions: FindingStatus[];
   /** The compliance controls a person mapped it to. Absent from older servers. */
   compliance?: ComplianceControl[];
@@ -755,6 +762,10 @@ export interface FindingRow {
   engine: ScanEngine;
   status: FindingStatus;
   is_manual: boolean;
+  /** A lead, not yet a finding: an engine reported it without being sure, and
+   *  no person has looked at it. Reports list it apart and count it in nothing
+   *  until someone confirms it. Absent from a server older than leads. */
+  lead?: boolean;
   last_seen_at: string;
   target_hostname: string;
   /** Still current as of its target's latest completed scan — or, for a
@@ -783,6 +794,8 @@ export interface FindingSummary {
   total: number;
   by_severity: Record<Severity, number>;
   by_status: Record<FindingStatus, number>;
+  /** How many of them are leads. */
+  leads?: number;
 }
 
 /** Remediation advice tailored to one finding (GET /findings/{id}/remediation). */

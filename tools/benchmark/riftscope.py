@@ -178,6 +178,7 @@ def pentest(admin: Api, target_id: str, *, rounds: int, limit: float, say: Any) 
             f"{ended.get('findings_total', 0)} findings"
             + (f" — {ended['partial_reason']}" if ended.get("partial_reason") else "")
         )
+        approve_seen(admin, scan_id, lambda line, n=number: say(f"round {n}: {line}"))
         r = admin.http.post(f"/api/pentests/{doc['id']}/rounds", json={})
         if r.status_code == 422:  # nothing is left that the engine can do
             break
@@ -187,6 +188,21 @@ def pentest(admin: Api, target_id: str, *, rounds: int, limit: float, say: Any) 
         doc = r.json()
     listed = admin.get(f"/api/targets/{target_id}/pentests")
     return listed[0] if listed else doc
+
+
+def approve_seen(admin: Api, scan_id: str, say: Any) -> int:
+    """What a tester does after a round of an application drawn in the
+    browser: send the calls the scan's browser saw its scripts make to the
+    Function Catalog, and approve them — here all of them, as the functions
+    of an application's own description are. How many were approved."""
+    r = admin.http.post(f"/api/scans/{scan_id}/seen-api/import")
+    if r.status_code != 201:  # it saw none, or the catalog holds them all
+        return 0
+    spec = r.json()
+    ids = [f["id"] for f in spec.get("functions") or ()]
+    admin.post(f"/api/specs/{spec['id']}/approve", json={"approved_function_ids": ids})
+    say(f"{len(ids)} call(s) the scan's browser saw approved as functions")
+    return len(ids)
 
 
 def findings(api: Api, target_id: str) -> list[dict[str, Any]]:

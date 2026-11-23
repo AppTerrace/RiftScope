@@ -514,6 +514,9 @@ approved scan, a schedule) is checked again when it starts.
   Queries only, never a mutation, and by GET; an endpoint that takes only POST
   is asked by POST — and about batching — when the scan carries the
   destructive authorization, and is otherwise reported as not looked at.
+  (The check itself still sends no mutation. The mutations a pentest round's
+  plan lists by name are sent by `graphql_mutations.py`: see *A GraphQL API
+  in a pentest*, below.)
   An endpoint that keeps its schema (introspection off) is read from its
   validation errors instead: asked for a list of common field and argument
   names in queries that cannot run, it says which exist — and that it does is
@@ -2123,6 +2126,294 @@ approved scan, a schedule) is checked again when it starts.
     sign-in without a password — left to a person on purpose; registration
     functions that are not in the catalog (an application with no API
     description), and properties beyond the two tried.
+
+- **Confidence before a release** *(done)*: what a customer is shown is what
+  is established, the benchmark says how sure that is, and three things that
+  were claimed and never run were run. Flow: `docs/scan-flow.md`, sections 9
+  ("The calls a page's script makes") and 13.
+  - **A lead is not a finding** (`api/app/triage.py`, `is_lead`). A finding
+    is established when the engine was sure of it (high confidence), when a
+    person wrote it down, or when a person took a decision on it. Everything
+    else is a lead. A report's body, totals, risk rating, compliance tables,
+    OJK annex and tracker carry what is established; the technical report
+    lists the leads in a section of their own (`LEAD-001`…), the executive
+    report and the closure letter say how many there are, the JSON export and
+    the audit pack carry them under their own name, and SARIF — a report's
+    and the CI endpoints' — gives each as a result of kind `review` with no
+    level, so a build that fails on `error` does not fail on one. In the
+    application a finding says whether it is a lead, and the queue shows the
+    leads alone or what is in reports. Confirming a lead makes it a finding;
+    marking it a false positive keeps the decision on record.
+  - **Two kinds of ZAP alert are listed with the run, not filed**
+    (`api/app/scanning/zap.py`, `_filed`): "Timestamp Disclosure", which
+    fires on any run of digits that could be a date; and its two
+    error-disclosure rules where the answer is a document the server hands
+    out as text — a README that quotes an error is not an application that
+    made one. An error page of the application is filed as before.
+  - **The calls a page's script makes, kept for the catalog**
+    (`api/app/scanning/seen_api.py`). An application drawn in the browser has
+    no pages to read its functions from. A rendering crawl now keeps the
+    shape of the calls it saw the pages' scripts make to the application's
+    own API — method, path, the names of query parameters; no value, no
+    body, nothing of an answer, and no guess at who a function is for — and
+    of the writes a script
+    tried, which the scan's browser never sends. `POST /scans/{id}/seen-api/
+    import` (the scan's page has the button) sends the ones the Function
+    Catalog does not hold yet to it, each *pending*: nothing is asked of the
+    target, and nothing is tested until a person approves a function. No new
+    license feature: it is part of Focus, as the import of a served
+    specification is. Migration 0055.
+  - **The benchmark measures what a report would carry**
+    (`tools/benchmark/`). Two more applications: Gitea, which is not
+    vulnerable on purpose — its answer key is empty and every finding of a
+    run is judged — and DVGA, a GraphQL application. Every score now says,
+    beside its totals, what a report would show with no person in between:
+    the weaknesses an established finding showed, and the false reports
+    among the established; more of the latter than the baseline fails a
+    run. `--tag` stores a further run of the same engine and `--against`
+    holds stored runs against each other: the scorecard lists what differs,
+    and a score that differs from run to run fails.
+  - **What a sound application corrected.** Gitea's first run reported two
+    things a report would have carried with no person in between — both
+    false, both fixed before this was released, both in
+    `tools/benchmark/tuning.yaml`:
+    - *A critical SQL injection.* The condition test read a page twice to
+      learn what of it stays put; Gitea prints how long each page took to
+      make, and a figure that read the same both times and differed for two
+      false conditions in a row passed for a part of the page the database
+      had removed. A condition a page seems to follow is now asked four more
+      times — the page as it is, the condition true, the condition false —
+      and must answer the same way every time
+      (`api/app/scanning/attacks.py`, `CONFIRM_ROUNDS`).
+    - *An API function "open to everyone".* The published description of
+      Gitea's API, marked "for signed-in users" because the scan's browser
+      was signed in when the page asked for it. A call the browser saw no
+      longer says who a function is for.
+    - And one lead less on applications built like it: a form with no token
+      field is not reported where the page hands its script a token to send
+      in a request header (`api/app/scanning/checks.py`).
+    - DVGA corrected the GraphQL check: fields that run for a POST only
+      answered every GET with an error, and the endpoint passed for clean.
+      With both keys the fields are asked by POST; without, the run says
+      they were not tested. And SQLite's syntax error is recognised where
+      the text it stopped at holds a quote.
+  - **What an application drawn in the browser corrected** (Juice Shop):
+    - *Its views were never opened.* It keeps them in the fragment
+      (`#/basket`) and names them by its router's attribute
+      (`routerLink="/basket"`), which the crawl read as a path of the
+      server. Where a page's anchors show its views are kept in the
+      fragment, such a name is opened as the route it is; a page may open
+      ten routes and make sixty requests (six and forty before).
+    - *A finding a later round proved stayed "possible".* The
+      reconnaissance suspected the search's SQL injection, the next round
+      showed it, and the stored finding kept the first round's title and
+      medium confidence — a lead, under the proof. A finding seen again by
+      a check that is surer takes that check's title and confidence; seen
+      again by one that is less sure, it keeps what it had
+      (`api/app/scanning/runner.py`, `_refresh`).
+    - *How it is signed in to matters.* A login replayed as a request signs
+      the scan's client in, not its browser; the crawl's browser then opens
+      every view as a visitor. The benchmark signs in to it by a recorded
+      sign-in now, as a tester would set such an application up — which is
+      configuration, not engine, and is said in `tuning.yaml` because it
+      moves the numbers.
+  - **The numbers, run three times** on the engine as it is now (RiftScope's
+    own checks and ZAP; `docs/benchmark/scorecard.md` has every finding).
+    *Found* is of the weaknesses in reach of a scan; *established* is what a
+    report would carry with no person in between; the rest are leads.
+
+    | Application | Found | of them established | False reports | of them established |
+    |---|---|---|---|---|
+    | VAmPI | 7 of 8 | 4 | 0 | 0 |
+    | VAmPI, hardened | 2 of 3 | 0 | 0 | 0 |
+    | DVWA, low | 12 of 13 | 9 | 4 (3 in one run) | 0 |
+    | DVWA, hardened | 1 of 2 | 1 | 3 | 0 |
+    | Juice Shop | 7 of 21 (5 before) | 5 (3 before) | 1 | 0 |
+    | DVGA (GraphQL), new | 3 of 10 | 2 | 0 | 0 |
+    | Gitea, the sound one, new | none to find | — | 2 | 0 |
+
+    - *No false report is established*, on any of the seven, in any of the
+      three runs. The ten that remain are leads: ZAP's reading of a page
+      that quotes error messages and of forms whose token travels in a
+      header, RiftScope's own question about pages served without a
+      session, a translation file taken for a function.
+    - *The three runs found the same weaknesses*, application by
+      application, and the same findings were established each time. What
+      differed: one false lead of ZAP's on DVWA came in two runs of three
+      (its own condition test, on a page that prints how long a ping took —
+      the mistake RiftScope's test made on Gitea and no longer makes), and
+      ZAP files a header it finds missing at whichever page it happened to
+      read first, so nineteen of its findings sit at another address from
+      one run to the next. One of RiftScope's own — a search field that
+      takes more than the page allows, on one of Gitea's pages, an
+      informational lead — came in two runs of three. The scorecard lists
+      each.
+    - *What the new parts found that was on no list*: Juice Shop's
+      `/rest/memories/`, called by its photo wall and linked nowhere, serves
+      every author's e-mail address, password hash and two-factor secret to
+      anyone.
+    - *Still missed, plainly*: fourteen of Juice Shop's twenty-one in reach —
+      among them what takes a write the catalog does not hold (registering
+      as an administrator, changing a product, a negative quantity, an
+      upload), what is behind a menu that is built when it is opened (the
+      list of users), the cross-site scripting in its search route, its
+      metrics and its access log, its open redirect and the library it
+      ships; seven of DVGA's ten — its four mutations (a stored script, a
+      fetch of any address, a command, a file written anywhere), which no
+      check sends, its console at `/graphiql`, field names suggested by its
+      errors (reported only where introspection is off) and stack traces;
+      DVWA's brute-force exercise; the open redirect of DVWA's hardened
+      twin; VAmPI's signing key.
+  - **Run for real, which had only been claimed**:
+    - *ZAP inside the worker image.* The image was built from
+      `api/Dockerfile` and `.github/smoke-zap/check_zap.py` was run in it as
+      its service user: ZAP 2.17.0 took the passive plan, the scoped plan and
+      the active plan with the 52 vetted rules, reported the reflected
+      parameter under its own name, and sent nothing around the scope proxy.
+      The Nuclei and Chromium checks of the same image passed too. (The
+      build here added the build host's proxy and its certificate in a first
+      layer; nothing else differs from the committed file.)
+    - *MobSF with an iOS app.* MobSF v4.6.6 — the release `compose.yaml`
+      pins — analysed its own public sample IPA, and RiftScope read the
+      report through its own client. It read it whole and said nothing of
+      one of its findings: this release keeps the table of what it found in
+      the executable under `findings`. Fixed; the report is a test fixture
+      now (`api/tests/fixtures/`), so the reader is held to a real report
+      and not to one written from the documentation.
+    - *The Bank Indonesia references.* Read again in the regulator's texts:
+      PBI 10/2025 keeps the two 2021 rules in force as far as they do not
+      conflict with it (Ps. 184), so the articles cited stand; its
+      implementing rule PADG 32/2025 states a payment service provider's
+      duty anew (Ps. 169(1)), and that article is cited beside the 2021 one
+      now. Whether the two conflict is a lawyer's question, and
+      `api/app/compliance.py` says so.
+  - **Not built, and not claimed**: (a pentest's rounds did not ask a GraphQL
+    API by POST when this was written; they do now — the next entry.) A client viewer still sees leads in the
+    application, marked as leads — they are set apart in every report, and
+    hidden from nobody who may read findings; no check's confidence was
+    changed, so what is a lead today is what each check always called less
+    than sure; a call a script makes only after a click, a form being filled
+    in or a route opened by hand is not seen, nor the fields of a body, nor
+    the operations of a GraphQL API, which all go to one address; the MobSF
+    run was of one small sample app, not of an app with App Transport
+    Security exceptions or bundled frameworks, whose sections of the report
+    are still read as documented; the image was built and checked on one
+    machine, not by CI, which does not run on this repository at present;
+    and nothing here replaces a pilot against a real application with a
+    tester's own findings as the answer key.
+
+- **A GraphQL API in a pentest** *(done; the file write through a mutation
+  stays with a person)*: the reconnaissance finds a GraphQL endpoint and asks it by GET, and an endpoint
+  whose fields run for a POST alone was then left untested. Flow:
+  `docs/scan-flow.md`, section 7.
+  - **A round that asks by POST** (`api/app/scanning/families.py`, *GraphQL
+    fields, asked by POST*). Offered only where a round found an endpoint,
+    both keys can be turned, and no round has asked it by POST yet. It sends
+    what the GraphQL check sends — the schema, each field of the query type
+    that takes text once as intended and once with a quote in the value, one
+    request that holds two queries — as the application's own pages send it.
+    Queries only: no field of the mutation type, no query field named for
+    what it does. The plan a person approves says so. A reconnaissance that
+    ran with both keys and asked by POST counts as the round, so it is not
+    proposed twice. No new test class, no new request of any kind, and no
+    new license feature: the check is the one there was, run in a round that
+    may send a POST.
+  - **A console left on** (`graphql_check.py`, `consoles`): where an endpoint
+    is found, its address and six usual ones (`/graphiql`, `/playground`, …)
+    are asked for once each as a browser asks for a page, without the scan's
+    session. GraphiQL, GraphQL Playground, Apollo's sandbox, Altair or
+    Voyager served there is a finding (CWE-489, low, high confidence: the
+    page is the console). GET only: it is part of the reconnaissance.
+  - **What it moved on the benchmark**: DVGA from 3 of 10 to 4 of 10, three
+    of them established (the schema given away, two queries taken in one
+    request, the console), the fourth a lead (the filter that breaks its SQL
+    statement). No false report; the same in three runs. The other six
+    applications were not run again — neither change sends anything where no
+    GraphQL endpoint is found — and the scorecard says at which commit each
+    was run. What is left on DVGA is its four mutations, field suggestions
+    (next point) and stack traces, which this build of it did not show by
+    hand either.
+  - **Suggested field names where introspection answers: not a finding, on
+    purpose.** The check reports them where an endpoint keeps its schema to
+    itself — there they undo the hiding. Where introspection answers, the
+    whole schema is handed over in one request and a suggestion adds nothing
+    to it; a second finding would say the first one again. DVGA lists it as a
+    scenario of its own, and the benchmark counts it as missed.
+  - **Mutations: three tests, each mutation named in the plan**
+    (`api/app/scanning/graphql_mutations.py`; family *GraphQL mutations*,
+    both keys). Asked in two rounds. Wherever the GraphQL check reads a
+    schema it notes, by name, the mutations each test would send — nothing is
+    sent for that. A later round lists them in the plan a person approves —
+    at most three mutations a test — and sends those and no other; a
+    mutation that is gone from the schema by then, or that the rules no
+    longer choose, is not sent whatever the plan says.
+    - *Stored markup*: a mutation that makes something (create, add, post, …)
+      is sent **once**, with a marked value in up to two text arguments — a
+      marker, two quotes and an element named `x`; no script. The pages an
+      earlier round was served (twelve at most) are read again, and four of
+      them drawn in the scan's browser. Leaves: the one object, with the
+      marker in it.
+    - *Fetch of an address*: an address of the callback listener in an
+      argument that names one, or in a host, port and path between them;
+      once an argument, two arguments at most. A request arriving at the
+      listener is the finding. Without a callback address these mutations
+      are not listed, and the plan says so. Leaves: whatever the mutation
+      keeps of what it fetched.
+    - *Command in an argument*: an `echo` of the product of two numbers after
+      an argument a tool is run with (`host`, `path`, `cmd`, …), in the eight
+      ways the command-injection class writes one — nineteen sends a mutation
+      at most, stopped at the first argument that shows it. No pause is asked
+      for. Leaves: what the mutation makes, each time it is sent.
+    - *Never sent, whoever lists it*: a mutation whose name does not begin
+      with a word for making or asking for something (so none that updates
+      or deletes); one named for a deletion, a payment, a message to a
+      person, an account, a password, a sign-in or a file; one that takes the
+      name of a file; one with a required argument that cannot be written.
+    - *Nothing is put back*: the mutation that would take back what another
+      made is one of those never sent. That is why each test is capped, why
+      the plan says in capitals that what a mutation makes stays and how
+      often each is sent, and why what is sent is a marker and an echo.
+    - *One write of a page is now asked about*: while a page is drawn for a
+      stored value — and at no other time — a POST its own script sends the
+      GraphQL endpoint is admitted where it is a document of queries
+      (`transport.py`, `admit_query`). Pages over a GraphQL API get what they
+      show that way; DVGA's do. A mutation from a page is refused there, as
+      every other write of a page still is.
+    - *Afterwards*: a later run that sent no mutation does not read these
+      findings as gone; a retest does not send a mutation, and says so.
+    - No new test class and no new license feature: the tests are part of
+      the GraphQL check, in a round that may send a POST.
+  - **What the mutation tests moved on the benchmark**: DVGA from 4 of 10 to
+    7 of 10, five of them established — beside the three that were, the
+    value `createPaste` stores (its title and its content, each seen standing
+    as markup in the page of pastes as the scan's browser drew it) and the
+    command written after `importPaste`'s host. The fetch through
+    `importPaste` is found as a lead: the callback comes from the
+    container's own address, not the one the scan reached it at, so the
+    engine cannot tell that it was the target, and says so. No false report;
+    the same in three runs, but for ZAP's header findings, which it files at
+    whichever page it read first. DVGA was run with a callback listener (the
+    benchmark's stack starts one where `RS_BENCHMARK_CALLBACK` names its
+    address); the other six applications were not run again, and the
+    scorecard says at which commit each was. DVGA's answer key now names the
+    mutation each of its two command injections is in: the finding about
+    `importPaste` had also been counted for `systemDiagnostics`, which is
+    left to a person and was not found. Still missed on DVGA: field
+    suggestions (by decision, above), stack traces, and the file write.
+  - **Not built — the file write through a mutation.** A file left on the
+    server's disk outside the application's folder cannot be taken away by
+    anything of the API: it stays with a person. A mutation that takes the
+    name of a file is sent by none of the three tests either.
+  - **Also not built, of mutations**: an endpoint that gives no schema (its
+    mutations are not guessed at); an input object inside an input object;
+    taking single mutations out of a round's list by hand (a round is
+    approved or rejected whole); deleting what a mutation made through its
+    counterpart; the fetch and the command through a *query* field.
+  - **Also not built**: an endpoint at an address that is not one of the six
+    usual ones is not found unless a page's script was seen calling it (the
+    kept calls say so; the check does not read them yet); fields behind a
+    session are asked as the scan's own account and as nobody else;
+    subscriptions.
 
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the

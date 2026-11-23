@@ -45,6 +45,7 @@ def _adds_up(delta: dict) -> bool:
         - c["closed_other"]
         - c["no_longer_observed"]
         - c["removed"]
+        - c["now_leads"]
     )
     return delta["net_change"] == moved == delta["open_now"] - delta["open_base"]
 
@@ -433,6 +434,7 @@ def test_delta_report_end_to_end(client, make_user, login, make_target, db) -> N
         "other_changes": 1,
         "still_open": 1,
         "removed": 0,
+        "now_leads": 0,
     }
     assert [f["id"] for f in d["new"]] == [str(fresh.id)]
     assert [f["id"] for f in d["closed_other"]] == [str(fp.id)]

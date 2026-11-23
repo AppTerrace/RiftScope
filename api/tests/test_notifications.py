@@ -568,7 +568,10 @@ def test_email_delivery_through_a_fake_sender(client, db, make_user, login, monk
             "target": {"hostname": "shop.example.test"},
             "counts": {"findings_new": 2, "findings_reopened": 0},
             "changes": {
-                "new_findings": [{"id": "f1", "title": "Open redirect", "severity": "medium"}]
+                "new_findings": [
+                    {"id": "f1", "title": "Open redirect", "severity": "medium", "lead": False},
+                    {"id": "f2", "title": "Possible injection", "severity": "high", "lead": True},
+                ]
             },
             "url": "http://localhost:5173/projects/p/targets/t",
         },
@@ -578,7 +581,8 @@ def test_email_delivery_through_a_fake_sender(client, db, make_user, login, monk
     to, subject, body = sent[0]
     assert to == ["lead@example.test", "ciso@example.test"]
     assert subject == "[RiftScope] Scan completed: shop.example.test"
-    assert "findings new: 2" in body and "- Open redirect (medium)" in body
+    assert "findings new: 2" in body and "- Open redirect (medium)\n" in body
+    assert "- Possible injection (high) — a lead, not confirmed" in body
     assert "Open in RiftScope: http://localhost:5173/projects/p/targets/t" in body
     assert _deliveries(db)[0].status == "delivered"
 
@@ -772,7 +776,11 @@ def test_scan_finish_regression_and_retest_events(
     assert 0 < len(listed) <= 10
     assert len(listed) + finished["changes"]["new_findings_not_listed"] == scan["findings_new"]
     assert sum(finished["changes"]["new_by_severity"].values()) == scan["findings_new"]
-    assert all(set(f) == {"id", "title", "severity", "url"} for f in listed)
+    assert all(set(f) == {"id", "title", "severity", "lead", "url"} for f in listed)
+    # Which of the new ones no report counts yet is said, of each and in all.
+    rows = {r["id"]: r for r in client.get(f"/api/targets/{target.id}/findings").json()}
+    assert all(f["lead"] == rows[f["id"]]["lead"] for f in listed)
+    assert finished["changes"]["new_leads"] == sum(1 for r in rows.values() if r["lead"]) > 0
     assert listed[0]["url"].startswith("http://localhost:5173/findings?finding=")
     assert finished["url"].endswith(f"/projects/{target.project_id}/targets/{target.id}")
     assert _deliveries(db, "finding.reopened") == []

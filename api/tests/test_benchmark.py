@@ -56,7 +56,14 @@ KEY = {
 }
 
 
-def _finding(cwe: str, endpoint: str, param: str = "", title: str = "t", engine: str = "builtin"):
+def _finding(
+    cwe: str,
+    endpoint: str,
+    param: str = "",
+    title: str = "t",
+    engine: str = "builtin",
+    confidence: str = "high",
+):
     return {
         "title": title,
         "cwe": cwe,
@@ -64,6 +71,7 @@ def _finding(cwe: str, endpoint: str, param: str = "", title: str = "t", engine:
         "param": param,
         "engine": engine,
         "severity": "high",
+        "confidence": confidence,
     }
 
 
@@ -177,10 +185,75 @@ def test_a_summary_is_what_is_kept_of_a_score() -> None:
         "missed": ["debug", "idor"],
         "in_reach_found": 1,
         "in_reach": 3,
+        "established": ["sqli"],
         "unlisted": 0,
         "false": 0,
+        "false_established": 0,
         "unjudged": 0,
     }
+
+
+def test_what_a_report_would_carry_is_scored_beside_the_totals() -> None:
+    """A finding the engine was not sure of is a lead (api/app/triage.py): it
+    counts as found, and not as found with no person in between."""
+    weaknesses = scoring.weaknesses_of(KEY)
+    judgements = _judged({"title": "Guess*", "verdict": "false", "note": "nothing is there"})
+    findings = [
+        _finding("CWE-89", "/search", "q", confidence="medium"),
+        _finding("CWE-639", "/orders/7", confidence="medium"),
+        _finding("CWE-639", "/orders/7", title="shown"),
+        _finding("CWE-22", "/x", title="Guess one", confidence="low"),
+        _finding("CWE-22", "/y", title="Guess two"),
+    ]
+    s = scoring.score("app", findings, weaknesses, judgements)
+    assert s.rate(weaknesses) == (2, 3)
+    assert s.established(weaknesses) == ["idor"]  # one sure finding is enough
+    assert len(s.false) == 2
+    assert [f["title"] for f, _why in s.false_established()] == ["Guess two"]
+    kept = scoring.summary(s, weaknesses)
+    assert (kept["established"], kept["false"], kept["false_established"]) == (["idor"], 2, 1)
+    # More false reports among the established is worse, whatever the total.
+    was = {"app": {"found": ["sqli", "idor"], "false": 2, "false_established": 0, "unjudged": 0}}
+    said = scoring.regressions({"app": kept}, was)
+    assert len(said) == 1 and "among the established findings" in said[0]
+
+
+def test_runs_of_the_same_engine_are_held_against_each_other() -> None:
+    a = _finding("CWE-89", "/search", "q")
+    b = _finding("CWE-22", "/x", title="Guess", confidence="low")
+    c = _finding("CWE-639", "/orders/7")
+    in_all, some = scoring.differences([[a, b], [a], [a, b, c]])
+    assert in_all == 1
+    assert [(f["title"], n) for f, n in some] == [("Guess", 2), ("t", 1)]
+    assert scoring.differences([[a], [dict(a)]]) == (1, [])
+
+    def run(*findings: dict) -> dict:
+        return {"targets": [{"name": "app", "findings": list(findings)}]}
+
+    lines, unequal = scorecard.repeated(
+        ["one.json", "two.json"],
+        [run(a, b), run(a)],
+        [
+            {"app": {"found": ["sqli"], "in_reach_found": 1, "false": 1}},
+            {"app": {"found": ["sqli"], "in_reach_found": 1, "false": 0}},
+        ],
+    )
+    text = "\n".join(lines)
+    assert "| app | 1 | 1 | 1 · 1 | 1 · 0 |" in text
+    assert "- app, in 1 of 2: Guess" in text and "— a lead" in text
+    assert unequal == ["app: the false reports are not as many in every run"]
+    # The same findings, the same scores: nothing to say.
+    lines, unequal = scorecard.repeated(
+        ["one.json", "two.json"],
+        [run(a), run(a)],
+        [{"app": {"found": ["sqli"], "in_reach_found": 1, "false": 0}}] * 2,
+    )
+    assert unequal == [] and "Every run has the same findings." in lines
+    # A target one of the runs does not hold is said, not passed over.
+    _lines, unequal = scorecard.repeated(
+        ["one.json", "two.json"], [run(a), {"targets": []}], [{"app": {}}, {}]
+    )
+    assert unequal == ["app: not in every one of the runs"]
 
 
 @pytest.mark.parametrize(
@@ -225,7 +298,8 @@ def test_every_answer_key_is_one_the_scorer_takes() -> None:
     assert {"vampi", "dvwa", "juice-shop"} <= set(keys)
     for name, doc in keys.items():
         weaknesses = scoring.weaknesses_of(doc)
-        assert weaknesses, name
+        # A sound application has no list; its key says so by being empty.
+        assert weaknesses or doc.get("weaknesses") == [], name
         assert doc.get("source"), f"{name}: say whose list this is"
         # A weakness that takes a person says why.
         assert all(w.note for w in weaknesses if w.reach == scoring.PERSON), name
@@ -282,7 +356,7 @@ def test_the_scorecard_says_what_was_found_missed_and_false() -> None:
     findings = [
         _finding("CWE-89", "/search", "q", title="SQL injection", engine="zap"),
         _finding("CWE-693", "/", title="Missing header"),
-        _finding("CWE-22", "/x", title="Guess"),
+        _finding("CWE-22", "/x", title="Guess", confidence="low"),
         _finding("CWE-79", "/y", title="Unknown | thing"),
     ]
     s = scoring.score("app", findings, weaknesses, judgements)
@@ -295,10 +369,32 @@ def test_the_scorecard_says_what_was_found_missed_and_false() -> None:
         engines=["RiftScope's own checks", "ZAP"],
         tuning=[],
     )
-    assert "| App | 3 | 1 | 2 | 1 | 1 | 1 | 1 |" in text
+    assert "| App | 3 | 1 | 1 | 2 | 1 | 1 | 1 | 0 | 1 |" in text
+    assert "nothing is there" in text and "(CWE-22, high, RiftScope) — a lead." in text
     assert "| SQL injection in the search | CWE-89 | scan | **found** by ZAP |" in text
     assert "| Order of another user | CWE-639, CWE-862 | scan | missed |" in text
     assert "left to a person: a business rule" in text
     assert "**False reports:**" in text and "nothing is there" in text
     assert "Unknown \\| thing" in text  # a bar in a title does not break a table
+    # An application run with another engine than the run's says so.
+    assert "Run with RiftScope" not in text
+    other = scorecard.render(
+        [
+            {
+                "name": "app",
+                "title": "App",
+                "image": "app@sha256:0",
+                "truth": "k",
+                "rounds": [],
+                "version": "at commit 0ld",
+            }
+        ],
+        {"k": (KEY, weaknesses)},
+        {"app": s},
+        when="2026-11-21",
+        version="at commit abc",
+        engines=["RiftScope's own checks"],
+        tuning=[],
+    )
+    assert "Run with RiftScope at commit 0ld." in other
     assert text.rstrip().endswith("None.")

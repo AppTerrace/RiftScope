@@ -34,9 +34,18 @@ worse than `baseline.json`. Useful beside that:
 | `--score-only FILE` | score a stored run again, after an answer key or a judgement changed |
 | `--jobs N` | scan N targets at the same time (RiftScope runs two scans at once by default) |
 | `--accept` | make this run the baseline |
+| `--tag NAME` | store the run as `history/<date>-NAME.json`: a further run of the same engine |
+| `--against FILE` | hold this run against a stored one of the same engine (may be given again): the scorecard lists the findings only some runs have, and a score that differs from run to run fails |
 
 Where ZAP and Chromium are installed (`RS_ZAP_PATH`, `RS_CHROMIUM_PATH`),
 RiftScope uses them, and the scorecard says which engine found what.
+
+A callback listener is started with the stack where `RS_BENCHMARK_CALLBACK`
+names the address the targets reach this host at (for containers on Docker's
+default bridge, `http://172.17.0.1:8787`). The tests that hand a target an
+address to fetch — the out-of-band check, the fetch test of GraphQL
+mutations — are planned only with one; without it their plans say so and
+nothing of them is sent.
 
 ## What it does to RiftScope, and what it does not
 
@@ -63,9 +72,20 @@ published on loopback only.
 | `vampi` | VAmPI, a REST API with an OpenAPI description | `vampi-hardened` (`vulnerable=0`) |
 | `dvwa` | DVWA at security level low, a server-rendered PHP application | `dvwa-hardened` (level impossible) |
 | `juice-shop` | OWASP Juice Shop, a single-page application over a REST API | none |
+| `dvga` | Damn Vulnerable GraphQL Application: pages over a GraphQL API | none |
+| `gitea` | Gitea, a maintained application that is not vulnerable on purpose: pages, scripts, an API with a description, two accounts | it is the sound one |
 
 Each is a file under `targets/`, its image pinned by digest: an answer key is
 about one build of an application.
+
+A target file is also where an application is set up as a tester would set it
+up, and that is part of what is measured: the paths a scan is kept off
+(DVWA's and DVGA's switch between their vulnerable and hardened modes, the
+pages that empty a database), and how each account signs in. Juice Shop's
+first account signs in by a recorded sign-in the scan's browser repeats —
+the way to sign in to an application drawn in the browser, since it leaves
+the crawl's browser signed in — and its second by the request the page
+sends.
 
 ## The answer keys
 
@@ -87,6 +107,13 @@ the entry says what was seen.
   switches off in a container under `not_counted`. A test holds the key to
   the application's whole list: every challenge is in it once.
 
+`truth/gitea.yaml` is empty on purpose. Gitea publishes no list of
+weaknesses because it is not made to have any: it is in the benchmark for
+what a scan reports on an application that is sound. Every finding of a run
+there is judged in `adjudicated.yaml` — true where it states a plain fact of
+the installation (it is served over HTTP here), false where it reports a
+weakness the application does not have.
+
 ## What counts as what
 
 - **Found**: a finding of the weakness's class at its place.
@@ -98,6 +125,32 @@ the entry says what was seen.
 - **Not judged**: a finding that matches nothing and that nobody has looked
   at. The run does not pass until each is in an answer key or in
   `adjudicated.yaml`, with the reason.
+- **Established** and **lead**: as RiftScope itself has it
+  (`api/app/triage.py`). A run's findings are all open and none is a
+  person's, so a finding is established where the engine was sure of it and
+  a lead otherwise. A report carries what is established. The scorecard
+  gives both numbers: every finding counts as found or false, and beside
+  each total is how much of it is established — what a report would show,
+  rightly or wrongly, with no person in between. More false reports among
+  the established than the baseline has fails a run.
+
+## The same run, again
+
+One run says what was found; it does not say whether the next would find the
+same. `--tag` stores a further run beside the day's, and `--against` holds
+stored runs against each other:
+
+```sh
+python tools/benchmark/run.py … --tag b --no-scorecard
+python tools/benchmark/run.py … --tag c --no-scorecard
+python tools/benchmark/run.py --score-only tools/benchmark/history/<date>.json \
+    --against tools/benchmark/history/<date>-b.json \
+    --against tools/benchmark/history/<date>-c.json
+```
+
+The scorecard then lists, per application, how many findings every run has
+and each finding only some have. A score that differs — other weaknesses
+found, more or fewer false reports — fails.
 
 ## The rule about tuning
 

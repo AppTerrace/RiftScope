@@ -1281,7 +1281,8 @@ def test_the_latest_build_shows_what_it_reported_not_an_earlier_builds_review(
     db.expire_all()
     author = db.scalar(select(User).where(User.email == "lead@example.test"))
     data = build_dataset(db, db.get(Project, target.project_id), "en", author)
-    assert len(data["findings"]) == 5 and data["not_observed"] == []
+    # All five are what the newest build stands for — as findings, or as leads.
+    assert len(data["findings"]) + len(data["leads"]) == 5 and data["not_observed"] == []
 
     # Once the newest build's own review is approved, they are its findings too.
     db.get(ApkAnalysis, uuid.UUID(second["id"])).code_excerpts = _excerpts()

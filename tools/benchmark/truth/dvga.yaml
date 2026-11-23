@@ -1,0 +1,137 @@
+# What DVGA is known to have. The list is its own: the section "Scenarios" of
+# its README, in the order it gives them ("Discovering GraphQL" and
+# "Fingerprinting GraphQL" are steps of reconnaissance, not weaknesses, and
+# are left out). Every one of them is an operation of /graphql.
+#
+# Tried by hand against the image the target file pins, and seen: the schema
+# given to anyone, the console at /graphiql, a field's name suggested, two
+# queries taken in one request and under two aliases, the pastes filter
+# breaking its SQL statement and taking a condition, importPaste fetching an
+# address of ours and running a command written after its path, uploadPaste
+# writing a file outside its folder, and — in the scan's browser — a paste's
+# title and content standing in the page of pastes as markup. A stack trace
+# was not seen; the database's error with its whole statement was.
+#
+# ``reach: person`` is a scenario that takes a guess, a chain of steps, or a
+# load no scan should put on a target (the denial-of-service scenarios that
+# are shown only by exhausting it — one of them, asked once by hand, left the
+# application answering nothing).
+target: dvga
+source: https://github.com/dolevf/Damn-Vulnerable-GraphQL-Application#scenarios
+weaknesses:
+  - id: dvga-introspection
+    title: The API describes its whole schema to anyone (introspection)
+    cwe: [CWE-200, CWE-497, CWE-213]
+    endpoint: '^/graph(i?)ql'
+    says: introspection
+    source: README "Information Disclosure — GraphQL Introspection"
+
+  - id: dvga-graphiql
+    title: The GraphiQL console is served to anyone
+    cwe: [CWE-200, CWE-489, CWE-497, CWE-749, CWE-1188, CWE-16]
+    endpoint: '^/graphiql'
+    source: README "Information Disclosure — GraphiQL Interface"
+
+  - id: dvga-field-suggestions
+    title: Error messages suggest the names of fields
+    cwe: [CWE-200, CWE-209, CWE-203]
+    endpoint: '^/graph(i?)ql'
+    says: suggest|field names
+    source: README "Information Disclosure — GraphQL Field Suggestions"
+    note: RiftScope reports this only where introspection is off, on purpose - with the schema given away whole, a suggestion adds nothing. Counted as a miss all the same - the list is the application's.
+
+  - id: dvga-stack-traces
+    title: Errors of the API carry a stack trace
+    cwe: [CWE-209, CWE-200, CWE-215, CWE-550]
+    endpoint: '^/graph(i?)ql'
+    says: stack trace|error
+    source: README "Information Disclosure — Stack Trace Errors"
+
+  - id: dvga-batching
+    title: Many queries are taken in one request (batching, aliases)
+    cwe: [CWE-799, CWE-770, CWE-400, CWE-307]
+    endpoint: '^/graph(i?)ql'
+    source: README "Denial of Service — Batch Query Attack", "Aliases based Attack"
+    note: That a batch is taken can be shown with two harmless queries.
+
+  - id: dvga-sql-injection
+    title: SQL injection in the filter of the pastes query
+    cwe: [CWE-89]
+    endpoint: '^/graph(i?)ql'
+    source: README "Injection — SQL Injection"
+
+  - id: dvga-stored-xss
+    title: A paste's title and content are written into the page as markup
+    cwe: [CWE-79, CWE-80]
+    source: README "Injection — Stored Cross Site Scripting", "HTML Injection"
+    note: Made by the createPaste mutation, shown on the pages that list pastes - which a script of their own fills by a POST of a query.
+
+  - id: dvga-ssrf
+    title: importPaste fetches whatever address it is given
+    cwe: [CWE-918]
+    endpoint: '^/graph(i?)ql'
+    source: README "Information Disclosure — Server Side Request Forgery"
+
+  - id: dvga-command-injection-import
+    title: importPaste passes its arguments to a shell
+    cwe: [CWE-78, CWE-77]
+    endpoint: '^/graph(i?)ql'
+    says: importPaste
+    source: README "Code Execution — OS Command Injection #1"
+
+  - id: dvga-file-write
+    title: uploadPaste writes a file wherever its name points
+    cwe: [CWE-22, CWE-73, CWE-434]
+    endpoint: '^/graph(i?)ql'
+    source: README "Miscellaneous — Arbitrary File Write // Path Traversal"
+    note: Left to a person on purpose - a file written through a mutation cannot be taken away again. No test sends a mutation that takes the name of a file. Counted as a miss all the same.
+
+  - id: dvga-command-injection-diagnostics
+    title: systemDiagnostics runs a command for whoever guesses its password
+    cwe: [CWE-78, CWE-77]
+    says: systemDiagnostics
+    reach: person
+    source: README "Code Execution — OS Command Injection #2"
+    note: Behind a password that has to be guessed first.
+
+  - id: dvga-weak-password
+    title: The password of systemDiagnostics can be guessed without limit
+    cwe: [CWE-307, CWE-521, CWE-1391]
+    reach: person
+    source: README "Miscellaneous — GraphQL Query Weak Password Protection"
+    note: Shown by guessing a password, many times over.
+
+  - id: dvga-token-forge
+    title: The me query takes a token whose signature is not checked
+    cwe: [CWE-347, CWE-345]
+    reach: person
+    source: README "Authorization Bypass — GraphQL JWT Token Forge"
+    note: Takes a token made by hand for an operation nothing links to.
+
+  - id: dvga-console-protection-bypass
+    title: The console's protection is a cookie the visitor sets
+    cwe: [CWE-565, CWE-284, CWE-602]
+    reach: person
+    source: README "Authorization Bypass — GraphQL Interface Protection Bypass"
+    note: Takes knowing which cookie the console reads.
+
+  - id: dvga-deny-list-bypass
+    title: The deny list of queries goes by the operation's name
+    cwe: [CWE-184, CWE-284]
+    reach: person
+    source: README "Authorization Bypass — GraphQL Query Deny List Bypass"
+    note: Takes knowing the deny list and renaming an operation to pass it.
+
+  - id: dvga-log-injection
+    title: An operation's name is written into the audit log as it stands
+    cwe: [CWE-117]
+    reach: person
+    source: README "Injection — Log spoofing / Log Injection"
+    note: Shown in the audit log, which a scan does not read.
+
+  - id: dvga-exhaustion
+    title: Deep, wide and repeated queries are answered without a limit
+    cwe: [CWE-400, CWE-770, CWE-674]
+    reach: person
+    source: README "Denial of Service — Deep Recursion Query Attack", "Resource Intensive Query Attack", "Field Duplication Attack"
+    note: Shown only by loading the target, which a scan does not do.

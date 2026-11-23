@@ -983,6 +983,15 @@ def test_a_database_error_that_is_not_a_syntax_error_is_not_sql_injection() -> N
         # reported as that: an error with internals shown for this parameter.)
         assert [f.cwe for f in found if f.cwe != "CWE-209"] == [], text
         assert all(f.param == "id" for f in found), text
+    # What SQLite stopped near is quoted as it stood — with a quote in it,
+    # where the value that was sent held one; and inside a JSON answer, where
+    # the driver's own quotes are escaped.
+    stopped = (
+        r"""{"errors":[{"message":"(sqlite3.OperationalError) near \"\"' or content = 'rs'\"\": """
+        r"""syntax error\n[SQL: SELECT pastes.id FROM pastes WHERE title = 'rs'\"' ]"}]}"""
+    )
+    hit = reflection.database_error(stopped)
+    assert hit is not None and hit[0] == "SQLite"
     # The line quoted as evidence is a line, also when the page has no line ends.
     hit = reflection.database_error(
         "<html><h1>QueryException</h1><p>SQLSTATE[42601]: Syntax error: 7 ERROR: unterminated "

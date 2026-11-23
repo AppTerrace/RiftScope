@@ -998,6 +998,8 @@ class FindingOut(BaseModel):
     # Set while a false-positive rule (not a person) holds this finding as
     # false positive; see app/suppressions.py.
     suppressed_by_rule_id: _uuid.UUID | None = None
+    # A lead, not yet a finding (app/triage.py, is_lead).
+    lead: bool = False
     allowed_transitions: list[FindingStatus] = Field(default_factory=list)
     # The compliance controls a person mapped this finding to (empty until
     # someone has), resolved against the catalog.
@@ -1017,6 +1019,8 @@ class FindingSummaryOut(BaseModel):
     total: int
     by_severity: dict[Severity, int]
     by_status: dict[FindingStatus, int]
+    # How many of them are leads (app/triage.py, is_lead).
+    leads: int = 0
 
 
 class FindingExchangeOut(BaseModel):
@@ -1087,6 +1091,10 @@ class FindingRowOut(BaseModel):
     engine: ScanEngine
     status: FindingStatus
     is_manual: bool
+    # A lead (app/triage.py, is_lead): reported by an engine that was not
+    # sure, and not yet looked at by a person. Reports list it apart from the
+    # findings and count it in nothing until it is confirmed.
+    lead: bool = False
     last_seen_at: datetime
     target_hostname: str
     # Still current as of its target's latest completed scan (or, for an app,

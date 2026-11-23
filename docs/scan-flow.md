@@ -445,6 +445,57 @@ injection, the default sign-ins), where the target has approved functions in
 its catalog. A round that holds such a class, or one of the two classes that
 only attack functions, is handed the approved functions: the plan lists them.
 
+A GraphQL API has an endpoint where a site has pages. The reconnaissance
+finds it and asks it by GET, which sends nothing a visitor could not: a query
+in the address. Many endpoints answer that and run their fields for a POST
+alone, and then the reconnaissance says so — "its fields answer an error to an
+ordinary query sent by GET: they were not tested" — instead of calling the
+endpoint clean. A round that asks by POST can be chosen once a round has found
+an endpoint (`families.py`, *GraphQL fields, asked by POST*):
+
+| What | Holds |
+|---|---|
+| When it is offered | a round found a GraphQL endpoint, both keys can be turned, and no round has yet asked the endpoint by POST. A reconnaissance that ran with both keys and asked by POST counts as that round |
+| What it sends | what the GraphQL check sends (`graphql_check.py`), by POST: the schema, each field of the query type that takes text once as intended and once with a quote in the value (fifteen fields, two arguments each at most), and one request that holds two queries |
+| What it never sends | a field of the mutation type, and a query field named for what it does (`deleteDraft`). A query that is asked still does whatever its field does: that is why the round needs both keys |
+| The console | is not this round's: the reconnaissance asks the endpoint's address and six usual ones for a page, once each, without the scan's session, and reports a console that is served (`graphql-console`) |
+| Mutations | are not this round's either: the round below sends them, and only the ones its plan lists |
+
+A GraphQL API does its writing through mutations, which no form sends: what
+a form's field is to a page, an argument of a mutation is to such an API.
+Three of the engine's tests are sent as mutations
+(`graphql_mutations.py`) — in two rounds, so that the plan a person approves
+names every mutation that is sent:
+
+```mermaid
+sequenceDiagram
+    participant R1 as A round that reads the schema
+    participant P as Plan (a person approves)
+    participant R2 as Round "GraphQL mutations"
+    participant T as Target
+    R1->>T: the schema (one query)
+    R1-->>R1: note, by name, the mutations each test would send — nothing is sent
+    R1->>P: the next round is offered (both keys)
+    P-->>P: lists each mutation by name, the arguments written into,<br/>how often it is sent and what stays
+    P->>R2: approved
+    R2->>T: the schema again — a mutation that is gone, or that the rules<br/>no longer choose, is not sent
+    R2->>T: only the listed mutations, each as its test sends it
+    R2->>T: the pages read again (GET), and drawn in the scan's browser
+```
+
+| What | Holds |
+|---|---|
+| When it can be chosen | a round found a GraphQL endpoint and read, in its schema, at least one mutation a test would send, and both keys can be turned. An endpoint that keeps its schema to itself is offered none. The built-in proposer puts it into a round, as every family, while no round has taken it to its end and it has been tried fewer than twice; what it lists is what the newest round that read the schema noted |
+| Stored markup | a mutation whose name begins with a word for making something (create, add, post, …) is sent **once**, with a marked value in up to two of its text arguments: a marker, two quotes and an element named `x` — no script. The plan's pages (twelve at most) are read again for the marker standing unencoded, and the first four are drawn in the scan's browser, where the `x` standing as an element is the finding |
+| Fetch of an address | a mutation with an argument that names an address (`url`, `callback`, `avatarUrl`, …) is sent once for each such argument (two at most) with an address of the callback listener — or, where it takes a host and a path, with the listener's address in those parts. A request arriving at the listener is the finding; without a callback address the mutations are not listed, and the plan says so |
+| Command in an argument | a mutation with an argument a tool is likely run with (`host`, `path`, `cmd`, …) is sent once as it is and then, for up to two such arguments, with an `echo` of the product of two numbers written after the value in each of the eight ways the command-injection class writes one, and once more where one printed: nineteen times a mutation at most. The product in the answer, twice with different numbers, is the finding. No pause is asked for |
+| How many | three mutations a test at most, in the schema's order; how many more there were is kept with the run |
+| What is never sent, whoever lists it | a mutation whose name does not begin with a word for making or asking for something (so none that updates, edits, sets or deletes: it could not be put back); one named anywhere for a deletion, a payment, a message to a person, an account, a password, a sign-in or a file; one with an argument that names a file — **writing a file through a mutation is left to a person: it cannot be undone from here**; one with a required argument that cannot be written (a list, a custom scalar, an input object inside an input object) |
+| What it leaves | what a mutation makes — a post, a comment, an imported document — is made each time it is sent, and stays. Nothing of the engine can take it back, since the mutation that would is one of those never sent. The plan says so in capitals, and how often each mutation is sent |
+| The one write of a page | while a page is drawn for a stored value, and at no other time, a POST the page's own script sends the GraphQL endpoint is asked of the scan, which admits a document that holds queries and nothing else (`transport.py`, `admit_query`; `graphql_check.py`, `only_queries`). A page over a GraphQL API gets what it shows by such a POST. A mutation, a subscription, a batch or a body that cannot be read is refused, as every other write of a page still is |
+| Afterwards | a finding names the mutation and the argument (`mutation:createPaste.title`). A later run that sent no mutation did not ask about it again and does not read it as gone; a retest does not send a mutation and says so — a round that lists the mutation asks again |
+| Not built | mutations of an endpoint that gives no schema; an input object within an input object; choosing single mutations out of a round's list by hand (a round is approved or rejected whole); a mutation's own counterpart that would delete what it made; the fetch and the command through a *query* field's argument; the file-write test |
+
 How far a family has been taken is read from the rounds: *done* when every
 check, class or engine of it that a round planned recorded that it ran to the
 end; *cut short* otherwise, with what the run said. The built-in proposer
@@ -750,6 +801,45 @@ and no claim that the page is safe: a value read from the fragment (the
 route of a single-page application) and a sink that fires on a click are not
 asked.
 
+### The calls a page's script makes, kept for the catalog
+
+`api/app/scanning/seen_api.py`, `api/app/scanning/crawl.py` (`_add_rendered`),
+`api/app/routers/specs.py` (`import_seen_api`)
+
+An application drawn in the browser has no pages to read its functions from:
+its scripts ask its API for what they show, and the attack classes that work
+on functions (section 8, "The same, for the objects of an API") have nothing
+to work on unless the application comes with a description. A rendering crawl
+sees those calls go by. It keeps their shape, and a person decides what
+becomes of them.
+
+```mermaid
+flowchart TD
+    page[A page is rendered<br/>section 9] --> calls[The requests its scripts made:<br/>fetch, XHR — and the writes<br/>the browser did not let through]
+    calls --> shape[Kept by shape: method, path,<br/>names of query parameters]
+    shape --> scan[(On the scan: a recording<br/>without values, 400 calls at most)]
+    scan --> person{A person sends them<br/>to the Function Catalog}
+    person -- no --> rest[They stay on the scan]
+    person -- yes --> catalog[(Functions the catalog does not hold yet,<br/>each *pending*)]
+    catalog --> approve{A person approves<br/>a function}
+    approve -- yes --> tested[A later scan may be scoped to it]
+    approve -- no --> untouched[Nothing is ever sent to it]
+```
+
+| What | Holds |
+|---|---|
+| What is kept of a call | its method, its path, the names of its query parameters. The scan's own secrets are masked in the path |
+| What is not kept | any value of a parameter, any body, any header, anything of an answer |
+| Who a function is for | is not guessed. A browser sends its session to what is public too, so "the scan was signed in" says nothing: a proposed function has no role until a person gives it one |
+| A call that would change something | is never sent by the scan's browser (section 9). That the script tried it is kept, as a function whose body nobody has seen |
+| Which requests count | those a script makes for data, to the target's own origin. A page it navigates to, a script file, a picture, another origin: not kept |
+| Two orders | `/orders/17` and `/orders/18` are one function, `/orders/{id}`: the calls are read by the parser a person's own recording is read by |
+| Sending them to the catalog | asks nothing of the target and tests nothing. A function the catalog holds already — from a description, a recording, an earlier scan — is not added again |
+| Testing | only a function a person approved, by a scan a person approved: the scan proposes, a person approves, the engine sends |
+| A view in the fragment | is opened where the page links to it (`#/orders`) or names it by its router's attribute (`routerLink="/orders"`, on a page whose anchors show that its views are kept in the fragment): ten routes a page at most. What the view asks the API for is seen like any other call |
+| Signed in or not | the crawl's browser starts each page with what a browser sign-in left in the page's storage (section 10). A target signed in to by a replayed request has a signed-in client and a browser that is a visitor: the views of an account are opened as such only with a browser sign-in |
+| What it does not see | what a script calls only after a click or a form being filled in, and the views nothing on the page names (a menu that is built when it is opened); the fields of a body; the operations of a GraphQL API, which all go to one address |
+
 ## 10. Signing in with the scan's browser
 
 `api/app/scanning/auth.py`, `api/app/scanning/transport.py` (`admit_login`),
@@ -886,4 +976,39 @@ flowchart TD
 | An engine's finding | ZAP's carries the request and answer of ZAP's own report; Nuclei's carries none from a scan |
 | A screenshot | only where the project keeps them; taken by the scan's browser of a page it already has, with password fields and the run's secrets blanked in the page first |
 | A model | is shown none of it |
+
+## 13. What a report carries: established findings, and leads
+
+`api/app/triage.py` (`is_lead`), `api/app/reporting/dataset.py`,
+`api/app/sarif.py`, `api/app/scanning/zap.py` (`_filed`, `noted`)
+
+Nothing here sends anything either. It is what becomes of a finding once it
+is stored — and of what an engine said that is not stored as one.
+
+```mermaid
+flowchart TD
+    said[An engine says something] --> zap{ZAP's own "information, no risk",<br/>digits that could be a date,<br/>error words in a text document}
+    zap -- yes --> noted[Listed with the run:<br/>*noted, not filed as findings*]
+    zap -- no --> stored[(A finding is stored: open)]
+    stored --> sure{The engine was sure<br/>(high confidence),<br/>or a person wrote it}
+    sure -- yes --> est[Established]
+    sure -- no --> lead[A lead]
+    lead --> person{A person looks at it}
+    person -- confirms, accepts its risk --> est
+    person -- false positive --> record[Kept as a decision:<br/>part of the record, not a finding]
+    est --> report[The report's body, its figures,<br/>its risk rating, its compliance tables,<br/>the tracker, SARIF with a level]
+    lead --> apart[Listed apart: a section of the technical report,<br/>a sentence in the executive one,<br/>SARIF kind *review*, counted in nothing]
+```
+
+| What | Holds |
+|---|---|
+| A lead | a finding that is open, below high confidence, and not written by a person. Nothing else is one |
+| What makes it a finding | a person's decision on it: confirming it, accepting its risk, assigning it — or a later run whose check is sure of it: a finding seen again by a check that shows what an earlier one suspected takes that check's title and confidence (`runner.py`, `_refresh`). Seen again by a check that is less sure, it keeps what it had |
+| A report | counts what is established. Its totals, severities, risk rating, weakness ranking, compliance tables and the OJK annex do not move for a lead |
+| Where leads are shown | a section of their own in the PDF and Word technical reports (reference `LEAD-001`…), how many in the executive report and the closure letter, `leads` in the JSON export, `leads.json` in the audit pack. The tracker exports hold none |
+| SARIF | a lead is a result of kind `review` with level `none`, in a report and from the CI endpoints: a job that fails a build on `error` does not fail on a lead |
+| A lead the newest scan no longer reports | is in no list of a report. It stays in the application until someone closes it |
+| A delta | against a report made before leads were set apart says which of that report's open findings are leads now, and counts them with what left the open set |
+| In the application | every list says which findings are leads, and the queue can show them alone. A client viewer sees them too, marked: they are not hidden from anyone who may read findings |
+| What ZAP notes | is on the scan (`noted`), not among the findings: an alert ZAP itself rates as information; "Timestamp Disclosure", which fires on any run of digits; and its error-disclosure rules where the answer is a document served as text. An error page of the application is filed as before |
 

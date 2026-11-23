@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
-from app.scanning import inputs, markup
+from app.scanning import inputs, markup, seen_api
 from app.scanning.transport import ScopedResponse, url_port
 
 # robots.txt, and at most four sitemap documents: /sitemap.xml, the ones
@@ -166,6 +166,9 @@ class Crawler:
         self._per_template: dict[str, int] = {}
         # Every control the pages ask a visitor to fill in (app/scanning/inputs.py).
         self.inputs = inputs.Inventory(base_url)
+        # The calls the pages' scripts made to the application's own API, as
+        # the browser saw them (app/scanning/seen_api.py): their shape only.
+        self.seen_api = seen_api.Seen(self._same_origin)
 
     # ── results ──────────────────────────────────────────────────────────────
 
@@ -288,8 +291,12 @@ class Crawler:
             if method == "GET":
                 self._consider(action, page.depth + 1, list(fields))
         for method, url, kind in shown.requests:
+            self.seen_api.add(method, url, kind)
             if method == "GET" and kind in _REQUESTED_AS_PAGES:
                 self._consider(url, page.depth + 1)
+        # What a script tried to send and the browser did not let through.
+        for method, url in getattr(shown, "writes", None) or []:
+            self.seen_api.add(method, url)
 
     def _seed(self) -> None:
         """robots.txt (Sitemap and Allow lines) and sitemap.xml, as depth-1 links."""

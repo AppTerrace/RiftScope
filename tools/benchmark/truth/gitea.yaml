@@ -1,0 +1,12 @@
+# Gitea is not vulnerable on purpose and publishes no list of weaknesses: the
+# list is empty. It is in the benchmark for the other number — what a scan
+# reports on an application that is sound. Every finding of a run is judged
+# in adjudicated.yaml: true where it states a plain fact of this installation
+# (served over HTTP, a header it does not send), false where it reports a
+# weakness the application does not have.
+#
+# The version the target file pins was current when it was added; a weakness
+# published for it since would belong here, with its advisory as the source.
+target: gitea
+source: https://github.com/go-gitea/gitea/security/advisories
+weaknesses: []

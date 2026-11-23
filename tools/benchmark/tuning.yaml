@@ -111,3 +111,184 @@
     and is not filed. Three changes for every target ZAP is run against; they
     remove false reports here, and none adds a finding.
 
+- when: 2026-11-22
+  what: >-
+    The false reports left on DVWA and Juice Shop were all words or digits ZAP
+    matched without knowing what they were. Two of its passive rules are no
+    longer filed as findings and are listed with the run instead:
+    "Timestamp Disclosure", which fires on any run of digits that could be a
+    date (a product id, a Steam community id), and its two error-disclosure
+    rules where the answer is a document the server hands out as text (DVWA's
+    README quotes an error message). An error page of the application is
+    filed as before. For every target ZAP is run against; it removes reports
+    and adds none.
+- when: 2026-11-22
+  what: >-
+    Not a change to what the engine finds, and it moves the numbers a reader
+    looks at: a finding the engine was not sure of is a lead, listed apart
+    from the findings in every report until a person confirms it. The
+    scorecard counts leads as found and as false exactly as before, and says
+    beside each total how much of it is established. No check's confidence
+    was changed to make a number look better.
+- when: 2026-11-22
+  what: >-
+    DVGA was added and its first run found one of its ten weaknesses in reach.
+    Its GraphQL endpoint answers a GET, and its fields run for a POST only:
+    every ordinary query the check sent by GET came back as an error, a quote
+    did nothing to an error, and the check called the endpoint clean. Two
+    general corrections: where a run may send a POST (both keys), the fields
+    are asked by POST, as an application's own pages ask them; and fields
+    that answer nothing but an error to an ordinary GET are said to be
+    untested, in the run's own record, instead of passing for clean. In a
+    pentest the GraphQL check runs in the reconnaissance round, which sends
+    no POST: there the second correction applies and the first does not, so
+    DVGA's number does not move for it.
+- when: 2026-11-22
+  what: >-
+    The calls the scan's browser sees an application's scripts make are kept
+    by their shape, and the benchmark sends them to the Function Catalog and
+    approves them after each round, as a tester would. Built for applications
+    with no description of their API, which Juice Shop is. General; what it
+    moved is in the scorecard.
+- when: 2026-11-22
+  what: >-
+    Gitea was added as an application that is sound, and its first run
+    reported a critical SQL injection with high confidence — the one kind of
+    result a report carries with no person in between. The condition test
+    read the page twice to learn what of it stays put, and Gitea prints how
+    long each page took to make: a figure that read "1ms" both times, and
+    "2ms" for two false conditions in a row, was taken for a part of the page
+    the database had removed. A condition a page seems to follow is now asked
+    four more times — the page as it is, the condition true, the condition
+    false — and has to answer the same way every time; a page that shows it
+    varies by itself is not asked a second kind of condition. For every
+    target; it costs up to twelve requests where a condition was followed,
+    and makes the proof one that chance does not pass.
+- when: 2026-11-22
+  what: >-
+    The same run called Gitea's published API description a function "for
+    signed-in users" that answers without a session — high severity, high
+    confidence. The calls the scan's browser sees were being marked as sent
+    signed in because the scan was, and a browser sends its session to what
+    is public too. A call seen by the scan's browser no longer says who the
+    function is for: that is the person's to say in the catalog. (This was a
+    fault of the change that keeps those calls, made the same day and found
+    before it was released.)
+- when: 2026-11-22
+  what: >-
+    Gitea's forms carry no anti-CSRF field and are refused without a token
+    all the same: its script sends one in a request header. The passive check
+    of a page's forms now reads whether the page hands its script such a
+    token (a meta tag, a variable, the header's name, htmx's attribute) and
+    files nothing for the forms of a page that does. For every target; it
+    removes a lead on applications built this way, and what would refuse a
+    forged form remains the cross-site test's to try.
+- when: 2026-11-22
+  what: >-
+    With the calls of a page's scripts kept, Juice Shop's run showed which
+    calls the scan's browser never saw: those of every view but the first.
+    The application keeps its views in the fragment (#/basket) and names
+    them, on its buttons, by its router's own attribute (routerLink="/basket")
+    — which the crawl read as a path of the server, fetched, and was handed
+    the same shell for. Where a page's anchors show that its views are kept
+    in the fragment, a view a router's attribute names is now opened as the
+    route it is. A page may open ten such routes (it was six) and make sixty
+    requests (it was forty): an application of this kind spends thirty on
+    starting. And the polling of a real-time connection (Engine.IO's, which
+    names itself by its parameters) is not kept as a call to a function. For
+    every application drawn in the browser; the plan's estimate for a
+    rendering crawl grows by half.
+- when: 2026-11-22
+  what: >-
+    Asked by POST, DVGA's filter answered the check's quote with SQLite's
+    syntax error — and the error was not recognised. SQLite quotes the text
+    it stopped at, the value sent held a double quote, and the signature
+    allowed none inside the quoted text. It allows one now. A signature for
+    every target that runs on SQLite; DVGA is where it showed.
+- when: 2026-11-22
+  what: >-
+    Not a change to the engine, and it moves Juice Shop's numbers: the
+    benchmark now signs in to Juice Shop as a tester signs in to an
+    application drawn in the browser — by a recording of the sign-in, which
+    the scan's browser repeats — instead of replaying the login as a request.
+    The replayed login signs the scan's client in and not its browser, so the
+    crawl's browser opened every view as a visitor and never saw what the
+    views of a signed-in customer ask the API for.
+- when: 2026-11-22
+  what: >-
+    On Juice Shop the reconnaissance suspected an SQL injection in the search
+    (a quote, a database error) and the next round showed it (a condition the
+    page follows, six times over) — and the stored finding kept the first
+    round's words: "possible", medium confidence, a lead, under the second
+    round's evidence. A finding seen again by a check that is surer now takes
+    that check's title and confidence; one seen again by a check that is less
+    sure keeps what it had. For every target scanned more than once; it is
+    what lets a finding that has been proven count as established.
+- when: 2026-11-22
+  what: >-
+    DVGA stood at three of ten, and two of the seven it missed were not
+    mutations: its console, and what a pentest does with a GraphQL endpoint
+    at all. A pentest now has a round that asks a GraphQL endpoint by POST —
+    offered where a round found one — and the GraphQL check asks the
+    endpoint's address and six usual ones for a console. General: for every
+    target with a GraphQL API. DVGA was run again for it, three times, into
+    the three stored runs; the other six applications stand as they were run
+    at the commit before, since neither change sends anything to a target
+    without a GraphQL endpoint. Suggested field names are still reported only
+    where introspection is off, on purpose, and DVGA's four mutations are
+    sent by nothing: both remain misses.
+- when: 2026-11-22
+  what: >-
+    DVGA's mutations were sent by nothing, and three of the four are now
+    tested — decided with the owner first, since each is a state-changing
+    test: a marked value in a mutation that makes something, with the pages
+    read again and drawn in the scan's browser; an address of the callback
+    listener in an argument that names one; an echo of a product after an
+    argument a tool is run with. At most three mutations a test, each named
+    in the plan a person approves, none that changes or removes what is
+    there; what a mutation makes stays, and the plan says so. General: for
+    every target whose GraphQL API gives its schema. On DVGA it finds the
+    stored value in createPaste and the command in importPaste, both
+    established, and the fetch through importPaste as a lead (the callback
+    comes from the container's address, not the one the benchmark publishes).
+    The fourth, a file written wherever its name points, is left to a person
+    on purpose: it cannot be undone.
+- when: 2026-11-22
+  what: >-
+    The first run of the mutation tests on DVGA had them in a round that also
+    crawled — and a round that crawls is handed no pages of an earlier round,
+    so its plan named the base address alone for the stored-value test to
+    read again. A round that lists mutations now names, for that test, the
+    pages an earlier round was served, whether or not it crawls; and since
+    only four of them are drawn in the browser, the ones whose own text names
+    the endpoint are drawn first. General: for every target whose pages are
+    filled from its GraphQL API.
+- when: 2026-11-22
+  what: >-
+    To draw DVGA's pages for the stored value, the scan's browser has to let
+    through what their own script asks the API for — a POST of a query. That
+    is a change to a rule the browser kept without exception (a page's
+    script sends no write): while a page is drawn for a stored value, and at
+    no other time, a POST to the GraphQL endpoint the scan found is admitted
+    where it holds queries and nothing else. A mutation from a page is still
+    refused. For every application whose pages are filled by a GraphQL
+    query.
+- when: 2026-11-22
+  what: >-
+    Not a change to the engine: the benchmark's stack can start the callback
+    listener (RS_BENCHMARK_CALLBACK), without which the fetch test is not
+    planned. DVGA was run with it. The other six applications were not run
+    again and had none; with one, their plans would also hold the
+    out-of-band check, which their stored runs do not. And not a change to
+    the engine either: DVGA's answer key now names the mutation each of its
+    two command injections is in. One finding, about importPaste, had been
+    counted for both — the other, systemDiagnostics, is left to a person and
+    was not found.
+- when: 2026-11-22
+  what: >-
+    With the fetch test, ZAP reported a private address given away by DVGA's
+    audit page — the address of the benchmark's own callback listener, which
+    the test had sent and the page lists back. ZAP's "Private IP Disclosure"
+    is now listed for the run, not filed, where the address is the
+    listener's own host; any other private address is filed as before.
+    General: for every target with a page that shows what it was sent.

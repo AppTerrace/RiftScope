@@ -494,8 +494,72 @@ def _is_a_note(alert: dict[str, Any]) -> bool:
     return str(alert.get("riskcode")) == "0"
 
 
+# Passive rules that report a pattern in the text of an answer and cannot say
+# what the text is. "Timestamp Disclosure" (10096) fires on any run of digits
+# that could be a date — an id, a price, a version; ZAP itself gives it its
+# lowest confidence. It is listed for the run, never filed.
+_TIMESTAMP_RULE = 10096
+# "Application Error Disclosure" (90022) and "Information Disclosure - Debug
+# Error Messages" (10023) look for the words of an error page. In a document
+# the server hands out as text — a README, a changelog — the words are the
+# document's own, not an error of the application: such a place is listed
+# for the run, and the alert is filed only for the pages that are left.
+_ERROR_TEXT_RULES = frozenset({90022, 10023})
+_DOCUMENT_TYPES = ("text/plain", "text/markdown", "text/x-markdown")
+# "Private IP Disclosure" (2) reads an answer for an address of a private
+# network. Where the address is the scan's own callback listener's, the scan
+# put it there — in a parameter, in a mutation's argument — and a page that
+# shows back what it was sent (a log, a search) is not giving away the
+# network it runs in: such a place is listed for the run, not filed.
+_PRIVATE_IP_RULE = 2
+_DOCUMENT_ENDINGS = (".md", ".markdown", ".txt", ".rst")
+
+
+def _rule_number(ref: str) -> int:
+    head = str(ref).split("-", 1)[0]
+    return int(head) if head.isdigit() else 0
+
+
+def _is_a_document(instance: dict[str, Any]) -> bool:
+    """Whether the answer an alert fired on is a text document the server
+    hands out as it is: by the type the answer names, or — where the report
+    kept no headers — by the ending of its path."""
+    _line, headers = _header_lines(str(instance.get("response-header") or ""))
+    kind = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+    kind = kind.split(";", 1)[0].strip().lower()
+    if kind:
+        return kind in _DOCUMENT_TYPES
+    path = urlsplit(str(instance.get("uri") or "")).path.lower()
+    return path.endswith(_DOCUMENT_ENDINGS)
+
+
+def _is_the_listener(instance: dict[str, Any]) -> bool:
+    """Whether the address an alert fired on is the host of RiftScope's own
+    callback listener (False where none is configured)."""
+    from app.oast import tokens
+
+    listener = (urlsplit(tokens.public_url()).hostname or "").lower()
+    evidence = str(instance.get("evidence") or "").strip().lower()
+    return bool(listener) and evidence.split(":", 1)[0] == listener
+
+
+def _filed(ref: str, alert: dict[str, Any], fired: list[dict[str, Any]]) -> list[Any] | None:
+    """The places of a passive alert that are filed as a finding. ``None``:
+    the alert is only listed for the run (:func:`noted`)."""
+    if _is_a_note(alert):
+        return None
+    rule = _rule_number(ref)
+    if rule == _TIMESTAMP_RULE:
+        return None
+    if rule in _ERROR_TEXT_RULES and fired:
+        return [i for i in fired if not _is_a_document(i)] or None
+    if rule == _PRIVATE_IP_RULE and fired:
+        return [i for i in fired if not _is_the_listener(i)] or None
+    return fired
+
+
 def noted(text: str, base_url: str | None = None) -> list[str]:
-    """What ZAP rated as information in its report, for the run's own record:
+    """What of ZAP's report is not filed (:func:`_filed`), for the run's own record:
     each kind of note once, with how many places it was made at. Read with
     the rules of :func:`parse_report` about whose host an alert is on."""
     try:
@@ -517,15 +581,19 @@ def noted(text: str, base_url: str | None = None) -> list[str]:
             if not isinstance(alert, dict) or str(alert.get("confidence")) == "0":
                 continue
             ref = str(alert.get("alertRef") or alert.get("pluginid") or "")
-            if not _is_a_note(alert) or zap_rules.is_active(ref):
+            if zap_rules.is_active(ref):
                 continue
             fired = [i for i in alert.get("instances") or [] if isinstance(i, dict)]
             if own and not named:
                 fired = [i for i in fired if _host(str(i.get("uri") or "")) == own]
                 if not fired:
                     continue
+            filed = _filed(ref, alert, fired)
+            aside = len(fired) - len(filed or [])
+            if filed is not None and aside <= 0:
+                continue
             name = _text(alert.get("name") or alert.get("alert")) or f"ZAP alert {ref}"
-            places[name[:120]] = places.get(name[:120], 0) + max(len(fired), 1)
+            places[name[:120]] = places.get(name[:120], 0) + max(aside, 1)
     return [f"{name} ({count})" for name, count in sorted(places.items())][:MAX_NOTED]
 
 
@@ -539,8 +607,9 @@ def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
     of times; the rule is the finding. Its endpoint is the shortest path it
     fired on, which stays the same from scan to scan while that page exists.
 
-    What ZAP itself rates as information and no risk is not a finding: it is
-    listed for the run (:func:`noted`).
+    What ZAP itself rates as information and no risk is not a finding, and
+    neither is a match of words or digits that says nothing about what they
+    are (:func:`_filed`): both are listed for the run (:func:`noted`).
 
     With ``base_url``, only what ZAP saw on the target's own host is read: the
     report has a site for every host a page led to, and an alert about a
@@ -580,8 +649,10 @@ def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
         if zap_rules.is_active(ref):
             findings += _attack_findings(ref, alert, instances)
             continue
-        if _is_a_note(alert):
-            continue  # what ZAP noted is said of the run (:func:`noted`), not filed
+        filed = _filed(ref, alert, instances)
+        if filed is None:
+            continue  # said of the run (:func:`noted`), not filed
+        instances = filed
         paths = sorted(
             {_path(str(i.get("uri") or "")) for i in instances}, key=lambda p: (len(p), p)
         )

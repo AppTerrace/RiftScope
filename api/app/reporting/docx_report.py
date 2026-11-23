@@ -34,7 +34,7 @@ from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 
-from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN
+from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN, left_the_body
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.i18n import (
     closure_summary,
@@ -929,12 +929,14 @@ def _priority_badge(cell: _Cell, priority: str | None, *, keep: bool = False) ->
     _run(p, priority.upper(), size=8, bold=True, mono=True, colour=colour)
 
 
-def _findings_table(ctx: _Ctx, findings: list[dict]) -> None:
-    """One row per finding under a dark header that repeats on every page."""
+def _findings_table(ctx: _Ctx, findings: list[dict], *, leads: bool = False) -> None:
+    """One row per finding under a dark header that repeats on every page.
+    ``leads``: in place of a status, how sure the engine that reported it was."""
     doc, lang = ctx.doc, ctx.lang
     table = _table(doc, [800, 1250, 3400, 2050, 950, 1450])
     head = _row(table, header=True, height=20)
-    keys = ("fld.ref", "fld.severity", "fld.finding", "fld.target", "fld.priority", "fld.status")
+    last = "col.confidence" if leads else "fld.status"
+    keys = ("fld.ref", "fld.severity", "fld.finding", "fld.target", "fld.priority", last)
     for cell, key in zip(head, keys, strict=True):
         _shade(cell, INK)
         _label(_cp(cell, pad=90), t(lang, key), colour=CARD)
@@ -968,6 +970,10 @@ def _findings_table(ctx: _Ctx, findings: list[dict]) -> None:
 
         _edges(status, bottom=rule)
         p = _cp(status, pad=90)
+        if leads:
+            sure = f"{t(lang, 'conf.' + f['confidence'])} · {t(lang, 'engine.' + f['engine'])}"
+            _run(p, sure, size=8)
+            continue
         _swatch(p, _status_colours(f["status"])[0], size=7)
         _run(p, status_label(lang, f["status"]), size=8.5)
     _gap(doc, 6)
@@ -1405,6 +1411,8 @@ def render_docx(
         _heading(ctx, t(lang, "sec.overview"))
         _rating_card(ctx, stats)
         _body(doc, intro, after=10)
+        if stats.get("leads"):
+            _body(doc, t(lang, "exec.leads", n=stats["leads"]), after=10)
         _kpi_tiles(ctx, dataset)
         _charts(ctx, dataset)
         top = [f for f in dataset["findings"] if f["priority"] in ("p1", "p2")][:10]
@@ -1427,6 +1435,10 @@ def render_docx(
             _run(_body(doc), t(lang, "chart.none_open"), colour=MUTED)
         for f in dataset["findings"]:
             _finding_block(ctx, f)
+        if dataset.get("leads"):
+            _heading(ctx, f"{t(lang, 'sec.leads')} ({len(dataset['leads'])})")
+            _body(doc, t(lang, "leads.text"), after=8)
+            _findings_table(ctx, dataset["leads"], leads=True)
         _methodology_tables(ctx, dataset)
     elif kind == "delta":
         d = delta or {}
@@ -1447,9 +1459,9 @@ def render_docx(
             after=4,
         )
         groups = [(key, d.get(name, [])) for key, name in DELTA_GROUPS]
-        removed = d.get("removed", [])
+        left = left_the_body(d)
         # Everything but "still open" is a change.
-        if not removed and not any(items for key, items in groups if key != "delta.still_open"):
+        if not left and not any(items for key, items in groups if key != "delta.still_open"):
             _body(doc, t(lang, "delta.none"))
         _heading(ctx, t(lang, "sec.changes"))
         _delta_tiles(ctx, d)
@@ -1457,9 +1469,10 @@ def render_docx(
             if items:
                 _heading(ctx, f"{t(lang, key)} ({len(items)})")
                 _findings_table(ctx, items)
-            if key == "delta.closed_other" and removed:
-                titles = "; ".join(str(r.get("title") or r.get("id")) for r in removed)
-                _body(doc, t(lang, "delta.removed", n=len(removed), titles=titles), before=6)
+            if key == "delta.closed_other":
+                for left_key, rows in left:
+                    titles = "; ".join(str(r.get("title") or r.get("id")) for r in rows)
+                    _body(doc, t(lang, left_key, n=len(rows), titles=titles), before=6)
     elif kind == "closure":
         eng = dataset["project"]
         p = _body(doc, before=16, after=10)

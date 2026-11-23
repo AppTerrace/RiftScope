@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.apk.scope import ApkScope
 from app.enums import DestructiveClass, LatestRun, ScanEngine, ScanStatus, Severity, TestClass
 from app.models import Finding, Scan
-from app.scanning import input_tests, netscan, zap
+from app.scanning import graphql_mutations, input_tests, netscan, zap
 from app.urls import endpoint_identity
 
 _SEVERITY_RANK = {
@@ -288,6 +288,14 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         return isinstance(asked, dict) and any(
             _path(str(page).split("?", 1)[0]) == where for page in asked
         )
+    if tc == TestClass.GRAPHQL.value and (f.param or "").startswith(graphql_mutations.PARAM_PREFIX):
+        # Found by sending a mutation, which a run does only for a plan that
+        # lists it: only a run that wrote into the same argument for the same
+        # test asked again.
+        test = graphql_mutations.TEST_OF_CWE.get(f.cwe or "", "")
+        written = (f.param or "")[len(graphql_mutations.PARAM_PREFIX) :]
+        sent = entry.get(graphql_mutations.SENT_UNDER)
+        return isinstance(sent, list) and f"{test} {written}" in sent
     if tc in _HOST_LEVEL:
         return True
     if tc == TestClass.ZAP.value and not _zap_looked(scan, entry, f):

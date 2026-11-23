@@ -13,13 +13,20 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import String, case, cast, func, or_, select
+from sqlalchemy import String, and_, case, cast, func, not_, or_, select
 
 from app import audit, entitlements, notify, sarif, triage
 from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
-from app.enums import FindingStatus, Priority, ResolutionStack, ScanEngine, Severity
+from app.enums import (
+    Confidence,
+    FindingStatus,
+    Priority,
+    ResolutionStack,
+    ScanEngine,
+    Severity,
+)
 from app.findings_scope import latest_run, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import (
@@ -139,8 +146,26 @@ def _like(text: str) -> str:
     return f"%{escaped}%"
 
 
-def _queue(user: User, severity, status_filter, priority, unresolved: bool, q: str):
-    """The findings ``user`` can see that pass the filters, joined to their target."""
+def _is_lead():
+    """``triage.is_lead`` as a condition of a query."""
+    return and_(
+        Finding.status == FindingStatus.OPEN,
+        Finding.confidence != Confidence.HIGH,
+        Finding.is_manual.is_(False),
+    )
+
+
+def _queue(
+    user: User,
+    severity,
+    status_filter,
+    priority,
+    unresolved: bool,
+    q: str,
+    lead: bool | None = None,
+):
+    """The findings ``user`` can see that pass the filters, joined to their
+    target. ``lead``: only the leads, or only what is established."""
     from app.models import Project
 
     eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
@@ -154,6 +179,8 @@ def _queue(user: User, severity, status_filter, priority, unresolved: bool, q: s
     )
     if unresolved:
         stmt = stmt.where(Finding.status.in_(UNRESOLVED))
+    if lead is not None:
+        stmt = stmt.where(_is_lead() if lead else not_(_is_lead()))
     if q.strip():
         pattern = _like(q.strip())
         stmt = stmt.where(
@@ -211,6 +238,7 @@ def list_all_findings(
     status_filter: FindingStatus | None = Query(default=None, alias="status"),
     priority: Priority | None = None,
     unresolved: bool = False,
+    lead: bool | None = None,
     q: Annotated[str, Query(max_length=200)] = "",
     sort: FindingSort | None = None,
     direction: SortDir | None = Query(default=None, alias="dir"),
@@ -219,9 +247,10 @@ def list_all_findings(
 ) -> list[FindingRowOut]:
     """Findings across the projects the user can see — the triage queue.
 
-    ``unresolved`` keeps the statuses that still need work; ``q`` searches the
-    title, CWE, CVE, endpoint, parameter, OWASP category and target host."""
-    stmt = _queue(user, severity, status_filter, priority, unresolved, q)
+    ``unresolved`` keeps the statuses that still need work; ``lead`` keeps the
+    leads (true) or what is established (false); ``q`` searches the title, CWE,
+    CVE, endpoint, parameter, OWASP category and target host."""
+    stmt = _queue(user, severity, status_filter, priority, unresolved, q, lead)
     total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
     response.headers["X-Total-Count"] = str(total)
     page = db.scalars(stmt.order_by(*_order(sort, direction)).limit(limit).offset(offset))
@@ -236,11 +265,14 @@ def summarize_findings(
     status_filter: FindingStatus | None = Query(default=None, alias="status"),
     priority: Priority | None = None,
     unresolved: bool = False,
+    lead: bool | None = None,
     q: Annotated[str, Query(max_length=200)] = "",
 ) -> FindingSummaryOut:
     """How many findings pass the same filters as the list, by severity and by
-    status: the numbers a page shows without loading the findings themselves."""
-    matching = _queue(user, severity, status_filter, priority, unresolved, q).order_by(None)
+    status: the numbers a page shows without loading the findings themselves.
+    ``leads`` is how many of them are leads."""
+    matching = _queue(user, severity, status_filter, priority, unresolved, q, lead).order_by(None)
+    leads = db.scalar(select(func.count()).select_from(matching.where(_is_lead()).subquery()))
     counts = matching.with_only_columns(Finding.severity, Finding.status, func.count()).group_by(
         Finding.severity, Finding.status
     )
@@ -250,7 +282,10 @@ def summarize_findings(
         by_severity[sev] += n
         by_status[state] += n
     return FindingSummaryOut(
-        total=sum(by_severity.values()), by_severity=by_severity, by_status=by_status
+        total=sum(by_severity.values()),
+        by_severity=by_severity,
+        by_status=by_status,
+        leads=leads or 0,
     )
 
 

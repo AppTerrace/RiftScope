@@ -10,6 +10,13 @@
 # installed (RS_ZAP_PATH, RS_CHROMIUM_PATH). The stack made by compose.yaml
 # serves as well: give run.py its address and the administrator's password.
 #
+# A callback listener, for the tests that hand a target an address to fetch
+# (the out-of-band check, the fetch test of GraphQL mutations): set
+# RS_BENCHMARK_CALLBACK to the address the targets reach this host at — for
+# containers on Docker's default bridge, http://172.17.0.1:8787 — and the
+# listener is started and stopped with the API. Without it there is none, the
+# plans say so, and those tests are not sent.
+#
 # The license: an install without one runs as Community, which has neither
 # the destructive classes nor a login. This script installs an Enterprise
 # license signed with the development vendor key, which an instance trusts
@@ -30,6 +37,10 @@ export RS_TRUST_DEV_VENDOR_KEY=true
 export RS_PUBLIC_URL="http://127.0.0.1:$port"
 export RS_OFFLINE_DATA_DIR="$run/offline-data"
 export RS_SCAN_WORKER=embedded
+if [ -n "${RS_BENCHMARK_CALLBACK:-}" ]; then
+    export RS_OAST_PUBLIC_URL="$RS_BENCHMARK_CALLBACK"
+    export RS_OAST_PORT="${RS_BENCHMARK_CALLBACK##*:}"
+fi
 
 case "${1:-}" in
 start)
@@ -41,6 +52,10 @@ start)
     uv run python -m app.seed >>"$run/migrate.log" 2>&1
     nohup uv run uvicorn app.main:app --host 127.0.0.1 --port "$port" >"$run/api.log" 2>&1 &
     echo $! >"$run/api.pid"
+    if [ -n "${RS_BENCHMARK_CALLBACK:-}" ]; then
+        nohup uv run python -m app.oast >"$run/oast.log" 2>&1 &
+        echo $! >"$run/oast.pid"
+    fi
     i=0
     until curl -fsS --noproxy '*' "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; do
         i=$((i + 1))
@@ -53,7 +68,8 @@ start)
     ;;
 stop)
     [ -f "$run/api.pid" ] && kill "$(cat "$run/api.pid")" 2>/dev/null || true
-    rm -f "$run/api.pid"
+    [ -f "$run/oast.pid" ] && kill "$(cat "$run/oast.pid")" 2>/dev/null || true
+    rm -f "$run/api.pid" "$run/oast.pid"
     ;;
 *)
     echo "usage: $0 start|stop" >&2

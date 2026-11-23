@@ -108,6 +108,8 @@ class Target:
     tokens: dict[str, str] = field(default_factory=dict)
     forged: int = 0  # requests refused for not coming from this site
     trapped: int = 0  # …and submissions that filled in the field no visitor sees
+    # How often /safe-clock was asked: what it says it took follows from it.
+    clocked: int = 0
     # What /preferences was sent, each time, and where each POST said it came from.
     preferences: list[list[tuple[str, str]]] = field(default_factory=list)
     came_from: list[tuple[str, str, str]] = field(default_factory=list)
@@ -209,6 +211,26 @@ def _handler(target: Target) -> type[http.server.BaseHTTPRequestHandler]:
                 if rows is None:
                     return None
                 return self._page(f"<p>Results for {html.escape(q)}</p>\n<ul>\n{rows}\n</ul>")
+            if path == "/safe-clock":
+                # Sound: the value goes nowhere near a query. The page says how
+                # long it took to make, which changes by itself — here in the
+                # order that looks, to its first eight readers, like a
+                # condition being followed: the same for the page as it is
+                # (read once for its parameters, then twice), the quote and
+                # each true condition, another for the first two false ones.
+                # After that it is plainly a clock.
+                target.clocked += 1
+                order = ("1ms", "1ms", "1ms", "1ms", "1ms", "2ms", "1ms", "2ms")
+                took = (
+                    order[target.clocked - 1]
+                    if target.clocked <= len(order)
+                    else ("2ms" if target.clocked % 2 else "3ms")
+                )
+                rows = self._rows("SELECT name FROM items WHERE name LIKE ?", ("%app%",))
+                return self._page(
+                    f"<p>Notifications</p>\n<ul>\n{rows}\n</ul>\n"
+                    f"<footer>Page: <strong>{took}</strong></footer>"
+                )
             if path == "/login":
                 if "session=s3ss" in self.headers.get("Cookie", ""):
                     # Someone who is signed in is not shown the form.

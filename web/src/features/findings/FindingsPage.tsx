@@ -29,8 +29,10 @@ import { FINDING_SORT_DESC_FIRST, FINDING_SORT_PARAM, type FindingSortKey } from
 import { ManualFindingDialog } from "./ManualFindingDialog";
 
 type SevFilter = Severity | "all";
-/** "unresolved" is every status that still needs work; the rest are single statuses. */
-type StatusFilter = FindingStatus | "all" | "unresolved";
+/** "unresolved" is every status that still needs work; "leads" is what no
+ *  engine was sure of and nobody has looked at, "established" everything
+ *  else; the rest are single statuses. */
+type StatusFilter = FindingStatus | "all" | "unresolved" | "leads" | "established";
 type PriorityFilter = Priority | "all";
 
 const STATUS_FILTERS: FindingStatus[] = [
@@ -56,6 +58,8 @@ function filterParams({ q, sev, status, priority }: Filters): URLSearchParams {
   if (q.trim()) p.set("q", q.trim());
   if (sev !== "all") p.set("severity", sev);
   if (status === "unresolved") p.set("unresolved", "true");
+  else if (status === "leads") p.set("lead", "true");
+  else if (status === "established") p.set("lead", "false");
   else if (status !== "all") p.set("status", status);
   if (priority !== "all") p.set("priority", priority);
   return p;
@@ -111,7 +115,7 @@ export function FindingsPage() {
     q: "", sev: "all", status: "all", priority: "all", finding: "", size: "25",
   });
   const sev = oneOf<SevFilter>(params.sev, ["all", ...SEVERITY_ORDER], "all");
-  const status = oneOf<StatusFilter>(params.status, ["all", "unresolved", ...STATUS_FILTERS], "all");
+  const status = oneOf<StatusFilter>(params.status, ["all", "unresolved", "leads", "established", ...STATUS_FILTERS], "all");
   const priority = oneOf<PriorityFilter>(params.priority, ["all", ...PRIORITIES], "all");
   const pageSize = Number(oneOf(params.size, PAGE_SIZES.map(String), "25"));
   const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
@@ -225,6 +229,8 @@ export function FindingsPage() {
               <SelectContent>
                 <SelectItem value="all">Any status</SelectItem>
                 <SelectItem value="unresolved">Needs work</SelectItem>
+                <SelectItem value="established">In reports</SelectItem>
+                <SelectItem value="leads">Leads, not confirmed</SelectItem>
                 <SelectSeparator />
                 {STATUS_FILTERS.map((s) => (
                   <SelectItem key={s} value={s}>{FINDING_STATUS[s].label}</SelectItem>

@@ -352,6 +352,63 @@ async function serveLogin(route, page) {
   return route.abort("blockedbyclient");
 }
 
+// A POST a page's own script sends the GraphQL endpoint while the page is
+// drawn for a value a mutation stored (shown(), below). It is asked of the
+// scan with its body, and the scan admits a document that holds queries and
+// nothing else (transport.py, admit_query): a mutation is refused there, as
+// every other write of a page is here. A redirect of it is not followed.
+async function serveQuery(route, page) {
+  const request = route.request();
+  const url = request.url();
+  const type = request.resourceType();
+  const body = request.postData();
+  const refuse = () => {
+    if (page.writes.length < 50) page.writes.push({ method: "POST", url });
+    page.writesTotal += 1;
+    return route.abort("blockedbyclient");
+  };
+  if (typeof body !== "string" || body.length > 100000) return refuse();
+  if (page.asked >= page.cap) {
+    page.overCap += 1;
+    return route.abort("blockedbyclient");
+  }
+  page.asked += 1;
+  const answer = await ask({ method: "POST", url, type, nav: false, query: true, body });
+  if (!answer.allow) {
+    page.refused += 1;
+    return refuse();
+  }
+  const ownHeaders = await request.allHeaders().catch(() => request.headers());
+  const headers = {};
+  for (const [name, value] of Object.entries(ownHeaders)) {
+    if (!name.startsWith(":") && !NOT_FORWARDED.has(name.toLowerCase())) headers[name] = value;
+  }
+  for (const [name, value] of Object.entries(answer.headers || {})) {
+    const lower = name.toLowerCase();
+    if (lower === "cookie") headers.cookie = mergeCookies(ownHeaders.cookie, value);
+    else headers[lower] = value;
+  }
+  const started = Date.now();
+  let response;
+  try {
+    response = await api.fetch(answer.url || url, {
+      method: "POST",
+      headers,
+      data: body,
+      maxRedirects: 0,
+      timeout: config.requestTimeoutMs,
+    });
+  } catch (error) {
+    out({ done: answer.id, status: null, error: String(error.message || error).split("\n")[0] });
+    return route.abort("failed").catch(() => {});
+  }
+  const status = response.status();
+  out({ done: answer.id, status, ms: Date.now() - started });
+  if (page.requests.length < 400) page.requests.push({ method: "POST", url, type, status });
+  if (status >= 300 && status < 400) return route.abort("blockedbyclient");
+  return route.fulfill({ response }).catch(() => {});
+}
+
 async function serve(route) {
   const request = route.request();
   const method = request.method();
@@ -384,6 +441,9 @@ async function serve(route) {
     // script's doing. Said, and stopped — the scan sends its forms itself.
     page.navigated = url;
     return route.abort("blockedbyclient");
+  }
+  if (page.queries && method === "POST" && new URL(url).pathname === page.queries) {
+    return serveQuery(route, page);
   }
   if (!SAFE.has(method)) {
     if (page.writes.length < 50) page.writes.push({ method, url });
@@ -497,7 +557,22 @@ function collect() {
   add("iframe[src], frame[src]", "src");
   add("[data-href]", "data-href");
   add("[data-url]", "data-url");
-  add("[routerlink]", "routerlink");
+  // A router's own attribute names a view. Where the application keeps its
+  // views in the fragment — its anchors say so, by pointing at "#/…" — the
+  // view named is a route of this document, not a path of the server: read
+  // as a path it would be fetched, answered with the same shell, and the
+  // view itself never opened.
+  const inFragment =
+    /^#[!/]/.test(location.hash) || document.querySelector('a[href^="#/"], a[href^="#!/"]') !== null;
+  for (const element of document.querySelectorAll("[routerlink]")) {
+    if (links.size >= 3000) break;
+    const named = element.getAttribute("routerlink") || "";
+    const href =
+      inFragment && named.startsWith("/")
+        ? document.baseURI.split("#")[0] + "#" + named
+        : absolute(named);
+    if (href) links.add(href);
+  }
   const forms = [];
   for (const form of document.querySelectorAll("form")) {
     if (forms.length >= 100) break;
@@ -616,7 +691,7 @@ function freshTally(cap, only) {
     asked: 0, refused: 0, offOrigin: 0, offOriginScripts: 0, overCap: 0,
     writes: [], writesTotal: 0, requests: [], redirects: [], cap, only,
     capturing: false, captured: null, navigated: null, pressing: false, attempts: 0,
-    login: null, flow: null,
+    login: null, flow: null, queries: "",
   };
 }
 
@@ -1197,6 +1272,61 @@ async function confirm(context, url, token) {
   return { ...result, requests: page.requests.length, refused: page.refused };
 }
 
+// In the page: which of the marked values the scan stored stand in the
+// document as markup — the element named "x" each was sent with is an
+// element here, directly after the text of its marker and holding the
+// marker's closing half. By marker: the tag the element stands in.
+function MARKED(markers) {
+  const found = {};
+  for (const element of document.querySelectorAll("x")) {
+    const before = element.previousSibling;
+    const text = before && before.nodeType === 3 ? before.textContent.toLowerCase() : "";
+    const inside = (element.textContent || "").toLowerCase();
+    for (const marker of markers) {
+      const closing = marker.split("").reverse().join("");
+      if (!(marker in found) && text.includes(marker) && inside.startsWith(closing)) {
+        const parent = element.parentElement;
+        found[marker] = parent ? parent.tagName.toLowerCase() : "";
+      }
+    }
+  }
+  return found;
+}
+
+// Draw one page as a visitor's browser does and say which of the marked
+// values the scan stored stand in it as markup. For this, and only this, a
+// POST the page's own script sends the GraphQL endpoint is asked of the scan
+// (serveQuery): a page over a GraphQL API gets what it shows that way.
+async function shown(context, url, wanted) {
+  tally = freshTally(config.maxRequestsPerPage, null);
+  const page = tally;
+  page.queries = typeof wanted.endpoint === "string" ? wanted.endpoint : "";
+  const markers = (Array.isArray(wanted.markers) ? wanted.markers : [])
+    .filter((marker) => typeof marker === "string" && /^[a-z0-9]{4,40}$/.test(marker))
+    .slice(0, 20);
+  const result = { url, status: null, error: "", found: {} };
+  const tab = await openTab(context);
+  tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  try {
+    const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
+    result.status = response ? response.status() : null;
+    await settle(tab, config.settleMs);
+    result.found = await tab.evaluate(MARKED, markers);
+  } catch (error) {
+    result.error = String(error.message || error).split("\n")[0].slice(0, 300);
+  } finally {
+    tally = null;
+    await tab.close().catch(() => {});
+  }
+  return {
+    ...result,
+    requests: page.requests.length,
+    refused: page.refused,
+    writes_total: page.writesTotal,
+    over_cap: page.overCap,
+  };
+}
+
 async function render(context, url) {
   tally = freshTally(config.maxRequestsPerPage, null);
   const page = tally;
@@ -1355,6 +1485,8 @@ async function render(context, url) {
         renewed = { local: left("local"), session: left("session") };
         out({ result: { ok: true } });
       });
+    } else if (message.cmd === "shown") {
+      busy = busy.then(async () => out({ result: await shown(context, message.url, message) }));
     } else if (message.cmd === "probe") {
       busy = busy.then(async () => out({ result: await probe(context, message.url, message) }));
     } else if (message.cmd === "quit") {

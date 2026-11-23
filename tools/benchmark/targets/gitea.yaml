@@ -1,0 +1,50 @@
+# Gitea: a maintained application that is not vulnerable on purpose — pages
+# drawn by the server, scripts of its own, an API with a description, two
+# kinds of account. What a scan reports here beyond plain facts of its
+# configuration is a false report.
+# https://about.gitea.com
+name: gitea
+title: Gitea 1.24 (a sound application)
+kind: web_app
+image: gitea/gitea@sha256:918955f16b1e91732af6c449bb2db3a34271748dbed1ccfbae48f8a2fb5480b8
+port: 3000
+publish: 5106
+truth: gitea
+env:
+  GITEA__database__DB_TYPE: sqlite3
+  GITEA__security__INSTALL_LOCK: "true"
+  GITEA__service__DISABLE_REGISTRATION: "true"
+  GITEA__server__ROOT_URL: http://127.0.0.1:5106/
+ready: /user/login
+prepare: gitea
+# Three rounds: a reconnaissance, every class that attacks (ZAP's active scan
+# of it alone takes twenty minutes), and what is left with ZAP reading.
+rounds: 3
+# The accounts the preparation makes: an administrator and an ordinary user,
+# each with a private repository of their own.
+login:
+  kind: form
+  login_url: /user/login
+  username_field: user_name
+  password_field: password
+  username: rsadmin
+  secret: Bench-Mark-9431
+  logged_in_url: /user/settings
+  logged_in_contains: rsadmin
+  rank: 100
+identities:
+  - label: ordinary-user
+    kind: form
+    login_url: /user/login
+    username_field: user_name
+    password_field: password
+    username: rsuser
+    secret: Bench-Mark-2718
+    logged_in_url: /user/settings
+    logged_in_contains: rsuser
+    rank: 10
+# What a tester keeps a scan off: signing out, and the pages that delete an
+# account or change its password.
+excluded_paths:
+  - /user/logout
+  - /user/settings/account

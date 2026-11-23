@@ -44,6 +44,21 @@ compliance_frameworks``): a bank is not a payment provider, and a mapping to
 rules that do not bind a client is noise. Nothing changes for a project that
 chose nothing: the four that were always there are the default.
 
+The Bank Indonesia payment rules were read again on 22 November 2026. PBI
+10/2025 (Pengaturan Industri Sistem Pembayaran, in force 31 March 2026) keeps
+PBI 23/6/PBI/2021 and PBI 23/7/PBI/2021 in force as far as they do not conflict
+with it (its Ps. 184), and revokes neither. Its implementing rule, PADG 32/2025,
+states the duty for a payment service provider anew (Ps. 169) — without the
+"once a year" of the 2021 article, and with the test report due at Bank
+Indonesia (Ps. 206) — and revokes the 2021 rules' own implementing rule, PADG
+24/7/PADG/2022 (Ps. 239). So a provider's duty is cited under both, and an
+infrastructure operator's under PBI 23/7 alone: PADG 32/2025 has no article of
+that kind for one. Whether the two differ enough to "conflict" is a lawyer's
+question. PBI 10/2025 also renames the classes of provider the 2021 articles
+are written for (systemic, critical, general) to "PSP utama" and the rest (its
+Ps. 176). PADG 29/2026 amends PADG 24/2024 in its reporting articles and leaves
+Ps. 29 as it was.
+
 None of this is legal advice. Two changes are already dated: POJK 34/2025
 (rural banks) from mid-December 2026, and PP 33/2026 implementing the personal
 data protection law from 16 January 2027 — neither is mapped.
@@ -121,7 +136,7 @@ FRAMEWORKS: dict[str, Framework] = {
     BI: Framework(
         BI,
         "Bank Indonesia — payment system (PBI 2/2024, PADG 24/2024, PBI 23/6/PBI/2021, "
-        "PBI 23/7/PBI/2021, SNAP v1.0.2)",
+        "PBI 23/7/PBI/2021, PADG 32/2025, SNAP v1.0.2)",
         "BI",
         citation=(
             (
@@ -144,12 +159,22 @@ FRAMEWORKS: dict[str, Framework] = {
                 f"{_BI}/PBI_230721.pdf",
             ),
             (
+                "PADG 32/2025 — Pengaturan Industri Sistem Pembayaran (implements PBI 10/2025; "
+                "in force 31 March 2026)",
+                f"{_BI}/PADG-322025.pdf",
+            ),
+            (
                 "SNAP — Standar Nasional Open API Pembayaran, Standar Teknis dan Keamanan "
                 "v1.0.2 (ASPI, September 2024)",
                 "https://apidevportal.aspi-indonesia.or.id/docs/standar-teknis-keamanan",
             ),
         ),
-        testing=("PADG 24/2024 Ps. 29", "PBI 23/6/2021 Ps. 71", "PBI 23/7/2021 Ps. 88"),
+        testing=(
+            "PADG 24/2024 Ps. 29",
+            "PBI 23/6/2021 Ps. 71",
+            "PBI 23/7/2021 Ps. 88",
+            "PADG 32/2025 Ps. 169(1)",
+        ),
     ),
     PDP: Framework(
         PDP,
@@ -318,6 +343,11 @@ CONTROLS: dict[str, dict[str, str]] = {
         "PBI 23/7/2021 Ps. 88": "A payment infrastructure operator has its security tested "
         "in full (a penetration test) by a registered independent external IT auditor at "
         "least once a year",
+        "PADG 32/2025 Ps. 169(1)": "A payment service provider of activity bundle 1 or 2 "
+        "has its information technology audited, and its security tested end to end (a "
+        "penetration test), by external auditors registered with the authority or the "
+        "self-regulatory organization; the report of the test goes to Bank Indonesia "
+        "within ten working days of its completion (Ps. 206)",
         "SNAP 1.0.2 §2.1.10": "A payment API is reached over TLS 1.3 (the allowance for "
         "TLS 1.2 with the listed cipher suites ended on 30 June 2026)",
         "SNAP 1.0.2 §2.1.5": "An access token is asked for with a signed request "

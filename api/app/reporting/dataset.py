@@ -615,7 +615,13 @@ def build_dataset(
     Findings follow each target's latest completed scan: a finding the newest run
     no longer reports leaves the body and the statistics and is listed under
     ``not_observed`` (to verify and close) unless its lifecycle already ended
-    (resolved, accepted, false positive), which stays part of the record."""
+    (resolved, accepted, false positive), which stays part of the record.
+
+    The body, the statistics, the risk rating and the compliance tables carry
+    what is established (``triage.is_lead``). A lead — what an engine reported
+    without being sure, and nobody has looked at — is listed under ``leads``
+    and counted nowhere else; one the newest run no longer reports is left
+    out altogether."""
     all_targets = list(
         db.scalars(
             select(Target).where(Target.project_id == project.id).order_by(Target.hostname)
@@ -637,7 +643,12 @@ def build_dataset(
 
     current: list[dict] = []
     not_observed: list[dict] = []
+    leads: list[dict] = []
     for f in findings:
+        observed = in_latest_scan(f, latest, apk)
+        lead = triage.is_lead(f.status, f.confidence, f.is_manual)
+        if lead and not observed:
+            continue
         d = _finding_dict(
             f,
             host_by_id.get(f.target_id, ""),
@@ -645,7 +656,9 @@ def build_dataset(
             idx,
             url_by_id.get(f.target_id, ""),
         )
-        if in_latest_scan(f, latest, apk) or not triage.is_active(f.status):
+        if lead:
+            leads.append(d)
+        elif observed or not triage.is_active(f.status):
             current.append(d)
         else:
             not_observed.append(d)
@@ -663,8 +676,13 @@ def build_dataset(
 
     current.sort(key=order)
     not_observed.sort(key=order)
+    leads.sort(key=order)
     for i, row in enumerate(current + not_observed, start=1):
         row["ref"] = f"RS-{i:03d}"
+    # A lead has a reference of its own kind: it is not one of the findings.
+    for i, row in enumerate(leads, start=1):
+        row["ref"] = f"LEAD-{i:03d}"
+    for row in current + not_observed + leads:
         row["mitigation"] = mitigation_for(row, row.pop("guide"), lang, row["stack"])
         # Kept under its old name: the DOCX, tracker and machine renderers read it.
         row["resolution"] = row["mitigation"]
@@ -678,6 +696,7 @@ def build_dataset(
     stats = _stats(current)
     stats["risk_rating"] = _risk_rating(stats)
     stats["not_observed"] = len(not_observed)
+    stats["leads"] = len(leads)
 
     return {
         "meta": {
@@ -730,6 +749,9 @@ def build_dataset(
         ),
         "findings": current,
         "not_observed": not_observed,
+        # Reported by an engine that was not sure, and not yet looked at by a
+        # person: listed for the tester, counted in nothing above.
+        "leads": leads,
         "categories": _categories(current),
         "compliance_summary": _compliance_summary(current),
         "matrix": _matrix(current),
@@ -740,6 +762,9 @@ def build_dataset(
         # Which test cases of the method were run, found something, or are
         # left for a person — per target.
         "methodology": _methodology(
-            db, targets, lang, {row["id"]: row["ref"] for row in current + not_observed}
+            db,
+            targets,
+            lang,
+            {row["id"]: row["ref"] for row in current + not_observed + leads},
         ),
     }

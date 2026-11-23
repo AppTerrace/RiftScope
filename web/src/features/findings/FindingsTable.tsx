@@ -139,6 +139,15 @@ export function FindingsTable({
                 <div className="flex items-center gap-1.5">
                   <span className="font-medium text-fg">{f.title}</span>
                   {f.is_manual && <Badge tone="outline" mono>manual</Badge>}
+                  {f.lead && (
+                    <Badge
+                      tone="outline"
+                      mono
+                      title="Reported by an engine that was not sure, and not yet looked at. Reports list it apart from the findings until someone confirms it."
+                    >
+                      lead
+                    </Badge>
+                  )}
                   {f.latest_run === "no_longer_observed" &&
                     (f.engine === "apk" ? (
                       <Badge tone="outline" mono title="The latest analysed build of this app did not report it">

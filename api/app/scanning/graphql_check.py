@@ -10,8 +10,12 @@ SQL injection); a stack trace means the errors give the implementation away.
 
 What it sends, and how:
 
-  - **queries only.** A field of the mutation type is never sent, and a query
-    field named for what it does (``deleteDraft``) is left alone too;
+  - **queries only.** A field of the mutation type is never sent by this
+    check itself, and a query field named for what it does (``deleteDraft``)
+    is left alone too. (The mutations a plan lists by name are sent by
+    app/scanning/graphql_mutations.py, which this check hands the schema: it
+    notes which mutations its three tests would send wherever a schema is
+    read, and sends them only for a plan that lists them.)
   - **by GET** where the endpoint answers a GET — which the GraphQL-over-HTTP
     convention allows for queries and for nothing else. An endpoint that takes
     only POST is asked by POST when the scan carries the destructive
@@ -31,6 +35,23 @@ query that cannot run, reads the errors, and does the same once per field
 for common argument names (:func:`discover`). The fields found that way are
 asked like any other, and that the errors give them away is reported.
 
+Where an endpoint was found, the usual addresses of a console for trying
+queries by hand — GraphiQL, GraphQL Playground, Apollo's sandbox, Altair,
+Voyager — are asked once each, as a browser asks for a page and without the
+scan's session (:func:`consoles`). A console that is served to anyone is a
+development tool left on: it documents the API and sends whatever is typed
+into it.
+
+That an endpoint's errors suggest the names of its fields is reported only
+where it keeps its schema to itself. Where introspection answers, the whole
+schema is handed over in one request and the suggestions add nothing to it:
+the finding that says so is the one about introspection.
+
+What a run found — the endpoint, and whether its fields were asked by GET or
+by POST — is left on the check's context (``ctx.graphql``), for the run's own
+record: a pentest offers a round that asks by POST only where an endpoint was
+found and no round has yet asked it that way (app/scanning/families.py).
+
 Nothing is read out of a database: a quote is sent, and an error is read.
 """
 
@@ -43,7 +64,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
 from app.enums import Confidence, Severity
-from app.scanning import reflection
+from app.scanning import exchanges, graphql_mutations, reflection
 from app.scanning.normalize import RawFinding
 
 if TYPE_CHECKING:
@@ -59,6 +80,7 @@ MAX_SCHEMA_BYTES = 2 * 1024 * 1024
 _TYPE_REF = "kind name ofType{kind name ofType{kind name ofType{kind name ofType{kind name}}}}"
 _SCHEMA_QUERY = (
     "{__schema{queryType{name} mutationType{name} types{name kind enumValues{name} "
+    "inputFields{name type{" + _TYPE_REF + "}} "
     "fields{name args{name type{" + _TYPE_REF + "}} type{" + _TYPE_REF + "}}}}}"
 )
 _PROBE = "rs'\""
@@ -68,14 +90,47 @@ _ACTS = re.compile(
     r"^(?:delete|remove|destroy|create|update|set|add|send|reset|cancel|revoke|approve|"
     r"reject|publish|purge|import|execute|run|trigger)(?=[A-Z_]|$)"
 )
+# Where a console for trying queries is served, beside the endpoint itself
+# (which many servers answer with one when a browser asks for a page).
+CONSOLE_PATHS: tuple[str, ...] = (
+    "/graphiql",
+    "/playground",
+    "/graphql/playground",
+    "/graphql/console",
+    "/altair",
+    "/voyager",
+)
+# What each console's own page holds: its title, its script, the call that starts it.
+_CONSOLES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (name, re.compile(pattern, re.IGNORECASE))
+    for name, pattern in (
+        (
+            "GraphiQL",
+            r"<title>\s*GraphiQL\b|graphiql(?:\.min)?\.(?:js|css)|GraphiQL\.createFetcher"
+            r"|createElement\(\s*GraphiQL\b",
+        ),
+        (
+            "GraphQL Playground",
+            r"<title>\s*GraphQL Playground\b|GraphQLPlayground\.init|graphql-playground-react",
+        ),
+        ("Apollo Sandbox", r"embeddable-sandbox|new\s+window\.EmbeddedSandbox|EmbeddedSandbox\("),
+        (
+            "Altair",
+            r"<title>\s*Altair\b|altair-graphql|<app-root[^>]*>\s*</app-root>\s*<!--\s*altair",
+        ),
+        ("GraphQL Voyager", r"GraphQLVoyager\.init|graphql-voyager"),
+    )
+)
+MAX_CONSOLE_BYTES = 256 * 1024
 _STACK = re.compile(r'"(?:stacktrace|stackTrace|stack_trace)"\s*:|\bat [\w$.]+\([\w$]+\.\w+:\d+\)')
 
 
 def request_bound(paths: int) -> int:
     """The most one run sends: each path by GET and by POST; the schema, or
     without one the two lists of names and each field's arguments; each field
-    as intended and with each probed argument; and the batch."""
-    return 2 * paths + 1 + 2 + MAX_FIELDS * (2 + MAX_ARGS) + 1
+    as intended and with each probed argument; the batch; and the endpoint and
+    the usual addresses of a console, each asked for once as a page."""
+    return 2 * paths + 1 + 2 + MAX_FIELDS * (2 + MAX_ARGS) + 1 + 1 + len(CONSOLE_PATHS)
 
 
 class _Endpoint:
@@ -133,6 +188,14 @@ def _answers_graphql(data: Any) -> bool:
     )
 
 
+def _only_an_error(data: Any) -> bool:
+    """Whether an answer to a query holds errors and nothing of the field."""
+    if not isinstance(data, dict) or not data.get("errors"):
+        return False
+    inner = data.get("data")
+    return inner is None or (isinstance(inner, dict) and all(v is None for v in inner.values()))
+
+
 def _find(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> _Endpoint | None:
     """The first of the usual paths that answers a GraphQL question."""
     from app.scanning import checks
@@ -144,6 +207,16 @@ def _find(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> _Endpoi
         endpoint = _Endpoint(client, origin + path, by_post=False)
         resp, data = endpoint.ask("{__typename}")
         if _answers_graphql(data):
+            if may_post:
+                # An application's own pages ask by POST, and an endpoint that
+                # answers a GET need not run its fields for one: where the run
+                # may send a POST, the fields are asked as the pages ask them.
+                posted = _Endpoint(client, origin + path, by_post=True)
+                _resp, again = posted.ask("{__typename}")
+                if _answers_graphql(again):
+                    ctx.graphql.update(path=path, asked_by="POST")
+                    return posted
+            ctx.graphql.update(path=path, asked_by="GET")
             return endpoint
         if resp is not None and checks._refuses_get_graphql(resp, path):
             post_only.append(path)
@@ -153,12 +226,130 @@ def _find(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> _Endpoi
                 f"the GraphQL endpoint at {path} answers POST only: its fields were not "
                 "asked, since a POST is not sent without the destructive authorization"
             )
+            # Found, and not asked: what a later round can do something about.
+            if not ctx.graphql:
+                ctx.graphql.update(path=path, asked_by="")
             continue
         endpoint = _Endpoint(client, origin + path, by_post=True)
         _resp, data = endpoint.ask("{__typename}")
         if _answers_graphql(data):
+            ctx.graphql.update(path=path, asked_by="POST")
             return endpoint
     return None
+
+
+def consoles(client: ScopedHttpClient, base_url: str, endpoint_path: str) -> Iterator[RawFinding]:
+    """A console for trying queries by hand, served to anyone: the endpoint
+    itself and the usual addresses, each asked for once as a browser asks for
+    a page, without the scan's session. One finding an address."""
+    from app.scanning import checks
+    from app.scanning.transport import EgressDenied, RequestFailed
+
+    origin = checks._origin(base_url)
+    for path in dict.fromkeys((endpoint_path, *CONSOLE_PATHS)):
+        if not path:
+            continue
+        try:
+            resp = client.request(
+                "GET",
+                origin + path,
+                {"Accept": "text/html"},
+                max_body=MAX_CONSOLE_BYTES,
+                anonymous=True,
+            )
+        except (RequestFailed, EgressDenied):
+            continue
+        if resp.status != 200 or "html" not in resp.headers.get("content-type", "").lower():
+            continue
+        text = resp.text or ""
+        named = next((name for name, pattern in _CONSOLES if pattern.search(text)), "")
+        if not named:
+            continue
+        yield RawFinding(
+            title=f"GraphQL console is served to anyone: {path} ({named})",
+            description=(
+                f"{path} answers a browser that is not signed in with {named}, a console "
+                "for writing queries by hand. It documents the API to whoever opens it, "
+                "completes field names as they are typed and sends what is written — "
+                "mutations included — from the visitor's browser. It is a development "
+                "tool: an API in production is served without it, or serves it only to "
+                "who is signed in to maintain it. Nothing was sent through it."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-489",
+            owasp_category="A05:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+            endpoint=path,
+            param="graphql-console",
+            evidence=(
+                f"GET {path} with Accept: text/html and no session -> HTTP 200, a page of {named}"
+            ),
+            proof=exchanges.proof(resp, "asked as a browser asks for a page, with no session"),
+        )
+
+
+# ── A document somebody else wrote ───────────────────────────────────────────
+
+MAX_DOCUMENT_CHARS = 20_000
+_STRINGS = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"')
+_COMMENTS = re.compile(r"#[^\n]*")
+_OPERATION = re.compile(r"[A-Za-z_]\w*")
+
+
+def only_queries(body: str) -> bool:
+    """Whether ``body`` — the JSON a page's script would post to a GraphQL
+    endpoint — holds one document whose operations are all queries. A
+    mutation, a subscription, a batch, a document that is too long or cannot
+    be read: False. Read without a parser, and so strictly: outside every
+    brace a document may hold the words ``query`` and ``fragment`` (with
+    their names, variables and directives) and nothing that is not accounted
+    for."""
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    document = payload.get("query")
+    if not isinstance(document, str) or not 0 < len(document) <= MAX_DOCUMENT_CHARS:
+        return False
+    text = _COMMENTS.sub(" ", _STRINGS.sub('""', document))
+    depth = round_ = 0
+    outside: list[str] = []
+    selections = 0
+    for ch in text:
+        if ch == "{":
+            selections += depth == 0 and round_ == 0
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+            if depth == 0 and round_ == 0:
+                outside.append(" ; ")  # a definition's selection is over
+        elif ch == "(":
+            round_ += 1
+        elif ch == ")":
+            round_ -= 1
+            if round_ < 0:
+                return False
+        elif depth == 0 and round_ == 0:
+            outside.append(ch)
+    if depth or round_ or not selections:
+        return False
+    # Outside every bracket: each definition begins with its kind. One that
+    # begins with a selection is a query written short.
+    for definition in "".join(outside).split(" ; "):
+        words = _OPERATION.findall(definition)
+        if not words:
+            continue
+        if words[0] not in ("query", "fragment"):
+            return False  # a mutation, a subscription, or nothing this knows
+        # Either word may be an operation's name and stand nowhere else.
+        if any(w in ("mutation", "subscription") for w in (words[0], *words[2:])):
+            return False
+    return True
 
 
 # ── The schema ───────────────────────────────────────────────────────────────
@@ -447,12 +638,15 @@ def check_graphql(
     from app.scanning import checks
 
     endpoint = _find(client, base_url, ctx)
-    if endpoint is None:
-        return
-    path = endpoint.path
     # A retest asks about one finding: its field and argument, or what is said
     # of the endpoint as a whole.
     only = {p for p in ctx.found_params if p} if not ctx.page_params else set()
+    found_at = endpoint.path if endpoint is not None else str(ctx.graphql.get("path") or "")
+    if found_at and (not only or "graphql-console" in only):
+        yield from consoles(client, base_url, found_at)
+    if endpoint is None:
+        return
+    path = endpoint.path
     resp, data = endpoint.ask(_SCHEMA_QUERY, MAX_SCHEMA_BYTES)
     schema = data["data"].get("__schema") if isinstance((data or {}).get("data"), dict) else None
     fields: list[_Field]
@@ -496,6 +690,9 @@ def check_graphql(
             )
     else:
         fields, mutations = fields_of(schema)
+        if not only:
+            # Which mutations a later plan could list: names, kept with the run.
+            graphql_mutations.note(schema, ctx)
         if resp is not None and checks._filled(resp, MAX_SCHEMA_BYTES):
             ctx.gaps.append(
                 f"the schema at {path} is longer than {MAX_SCHEMA_BYTES // 1024} kB: fields "
@@ -523,13 +720,16 @@ def check_graphql(
             f"{resp.status if resp is not None else '?'}; the answer holds the schema.",
         )
     traced = False
+    asked = refused = 0
     for field in fields[:MAX_FIELDS]:
         wanted = [a for a in field.strings if not only or f"{field.name}.{a}" in only]
         if not wanted:
             continue
-        plain_resp, _plain = endpoint.ask(field.query())
+        plain_resp, plain = endpoint.ask(field.query())
         if plain_resp is None:
             continue
+        asked += 1
+        refused += _only_an_error(plain)
         plain_text = plain_resp.text or ""
         for arg in wanted:
             probed, _data = endpoint.ask(field.query(**{arg: _PROBE}))
@@ -596,6 +796,16 @@ def check_graphql(
                         f"{probed.status}:\n{text[start : start + 300]}"
                     ),
                 )
+    if not endpoint.by_post and asked > 1 and refused == asked:
+        # Every field answered an ordinary value with an error: what a quote
+        # did to it says nothing. An endpoint whose fields run for a POST only
+        # looks like this, and so the check is not clean for it.
+        ctx.gaps.append(
+            f"the fields of the GraphQL endpoint at {path} answer an error to an ordinary "
+            f"query sent by GET ({asked} of {asked} asked): they were not tested. The "
+            "application's own pages may ask by POST, which is not sent without the "
+            "destructive authorization"
+        )
     if endpoint.by_post and (not only or "batching" in only):
         batch = endpoint.send([{"query": "{__typename}"}, {"query": "{__typename}"}])
         answers = _json(batch)
@@ -625,3 +835,13 @@ def check_graphql(
                     f"{batch.status if batch is not None else '?'}; two answers came back."
                 ),
             )
+    listed = ctx.graphql_listed.get("mutations") if not only else None
+    if listed:
+        if not isinstance(schema, dict):
+            ctx.gaps.append(
+                f"the mutations this plan lists were not sent: the endpoint at {path} no "
+                "longer gives its schema, and a mutation is sent only as the schema has it"
+            )
+            return
+        pages = [str(p) for p in ctx.graphql_listed.get("pages") or [] if isinstance(p, str)]
+        yield from graphql_mutations.check(endpoint, schema, listed, pages, ctx)

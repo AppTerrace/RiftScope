@@ -167,7 +167,7 @@ _MACHO_PROBLEM = {
     "rpath": ("with a run-time search path (@rpath)", ""),
     "code_signature": ("without a code signature", ""),
     "encrypted": ("not encrypted", ""),
-    "symbol": ("with their debug symbols not stripped", ""),
+    "symbol": ("not stripped of debug symbols", ""),
 }
 
 
@@ -647,7 +647,11 @@ class _Reader:
         section = self._section("binary_analysis", dict)
         if section is None:
             return
-        for said, item in section.items():
+        # MobSF 4.6 puts the table under "findings", beside a "summary" of
+        # counts (seen in a report of v4.6.6); a table that is the section
+        # itself is read as well.
+        table = section.get("findings") if isinstance(section.get("findings"), dict) else section
+        for said, item in table.items():
             if not isinstance(item, dict):
                 continue
             severity = _SEVERITY.get(str(item.get("severity", "")).lower())

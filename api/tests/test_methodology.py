@@ -671,7 +671,8 @@ def test_the_report_carries_the_matrix(client, make_user, login, make_target, db
     rows = {r["id"]: r for r in matrix["items"]}
     assert rows["WSTG-INFO-02"]["tested_by"] == ["banner_disclosure"]
     # The report's own reference of the finding behind a case.
-    assert rows["WSTG-INPV-01"]["refs"] == ["RS-001"]
+    # (Reported without certainty and looked at by nobody: a lead, cited as one.)
+    assert rows["WSTG-INPV-01"]["refs"] == ["LEAD-001"]
     assert rows["WSTG-SESS-06"]["mark"]["by"] == lead.name
     json.dumps(data)  # the machine-readable report is this dataset
 
@@ -679,7 +680,7 @@ def test_the_report_carries_the_matrix(client, make_user, login, make_target, db
     assert "Test coverage" in page and "WSTG-INPV-01" in page
     assert "Scan: banner disclosure" in page
     assert f"By hand: {lead.name}" in page and "Session ends at logout." in page
-    assert "Findings: RS-001" in page
+    assert "Findings: LEAD-001" in page
     assert "For a person: Search the engines" in page
     # The executive report is not where the matrix goes.
     assert "WSTG-INPV-01" not in html_r.render_html(data, "executive", "en")

@@ -573,11 +573,13 @@ def test_reports_follow_the_latest_build(tester, db, make_app):
     db.expire_all()
     author = db.scalar(select(User).where(User.role == Role.TESTER))
     data = build_dataset(db, db.get(Project, target.project_id), "en", author)
-    current = {f["title"] for f in data["findings"]}
+    # What the latest build reported: its findings, and its leads (a
+    # component that is exported is a place to look, not yet a finding).
+    current = {f["title"] for f in data["findings"] + data["leads"]}
     gone = {f["title"] for f in data["not_observed"]}
     assert "Android app is debuggable" in gone and "Android app is debuggable" not in current
     assert any(t.startswith("Exported service") for t in current)
-    assert all(f["engine"] == "apk" for f in data["findings"])
+    assert all(f["engine"] == "apk" for f in data["findings"] + data["leads"])
     # The app's builds stand where another target's scans would.
     (row,) = data["coverage"]["targets"]
     assert (row["hostname"], row["scans"], row["latest_profile"]) == ("com.example.app", 2, "apk")

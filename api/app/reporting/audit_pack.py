@@ -563,9 +563,35 @@ def _coverage_and_findings(
             ext = "png" if "png" in str(shot.get("content_type")) else "jpg"
             pack.add(f"05-findings/{ref}.{ext}", base64.b64decode(shot["data"]))
     pack.json("05-findings/findings.json", index)
+    # What an engine reported without being sure and nobody has looked at
+    # (triage.is_lead): on record, and not among the findings.
+    leads = dataset.get("leads") or []
+    pack.json(
+        "05-findings/leads.json",
+        [
+            {
+                key: row.get(key)
+                for key in (
+                    "ref",
+                    "id",
+                    "title",
+                    "severity",
+                    "confidence",
+                    "engine",
+                    "cwe",
+                    "endpoint",
+                    "param",
+                    "target_hostname",
+                    "last_seen_at",
+                )
+            }
+            for row in leads
+        ],
+    )
     return {
         "findings": len(dataset["findings"]),
         "findings_no_longer_observed": len(dataset["not_observed"]),
+        "leads_not_confirmed": len(leads),
         "proof_exchanges": proofs,
     }
 

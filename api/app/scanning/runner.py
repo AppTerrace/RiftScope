@@ -94,12 +94,14 @@ from app.scanning import (
     exchanges,
     flows,
     focus,
+    graphql_mutations,
     header_rules,
     input_tests,
     killswitch,
     netscan,
     nuclei,
     render,
+    seen_api,
     signin_tests,
     target_settings,
     wordlists,
@@ -405,6 +407,10 @@ class ScanOutcome:
     # The description of its own API the target served this run (checks.py,
     # ``found_specs``); None when it served none.
     found_spec: dict | None = None
+    # The calls the scan's browser saw the pages' scripts make to the
+    # application's own API, without their values (app/scanning/seen_api.py);
+    # None for a run whose browser saw none.
+    seen_api: dict | None = None
     # What walking a recorded flow learned (app/scanning/flows.py): the
     # flow's id, its chain and what its last page said. None for a run that
     # walked none.
@@ -1237,11 +1243,17 @@ def _run_scan(
         network=target.base_url if target.type == TargetType.NETWORK_RANGE else "",
         # Addresses of the callback listener to hand the target, when the plan
         # has the out-of-band check and a callback address is (still) set.
+        # …or lists a mutation that is handed one (graphql_mutations.py).
         oob=(
             oob_session.from_database(get_sessionmaker(), halted=halted_now)
             if TestClass.OUT_OF_BAND in baseline_classes
+            or graphql_mutations.lists(scan.plan.get("graphql_mutations"), graphql_mutations.FETCH)
             else None
         ),
+        # The mutations this plan lists by name, and the pages read again for
+        # what one of them stored. Without the destructive authorization the
+        # transport sends none of them, whatever the plan says.
+        graphql_listed=dict(scan.plan.get("graphql_mutations") or {}),
         # The input tests a person approved with this plan (app/scanning/input_tests.py).
         input_tests=dict(scan.plan.get("input_tests") or {}),
         # How far the site is crawled as each account by the checks that ask
@@ -1647,6 +1659,12 @@ def _run_scan(
                     else:
                         renderer.close()
                     crawl_detail = "; ".join(p for p in (crawl_detail, renderer.stats.note()) if p)
+                    if crawler.seen_api.calls:
+                        # What a person can send to the Function Catalog.
+                        crawl_detail += (
+                            f"; {len(crawler.seen_api.calls)} call(s) of the pages' scripts to "
+                            "the application's own API kept by their shape (no values)"
+                        )
                     if renderer.stats.error:
                         partial.append("the crawl's pages were not all rendered in a browser")
                 stages.end(
@@ -1701,6 +1719,31 @@ def _run_scan(
                         "forms a page's script sends, and rules only a page's script "
                         f"knows, were not tested: the scan's browser did not start ({str(e)[:200]})"
                     )
+            drawing: render.Renderer | None = None
+            if (
+                tc == TestClass.GRAPHQL
+                and allow_destructive
+                and graphql_mutations.lists(check_ctx.graphql_listed, graphql_mutations.STORED)
+                and render.available()
+            ):
+                # A value a mutation stored is looked for on the pages as a
+                # visitor's browser draws them: a browser for this check
+                # alone. One that does not start costs that look, which then
+                # says so, and nothing else.
+                drawing = render.Renderer(
+                    client,
+                    target.base_url,
+                    user_agent=user_agent,
+                    verify_tls=not tsettings.accept_invalid_certificate,
+                    halt_check=halted_now,
+                    request_timeout=timeout,
+                )
+                cleanup.callback(drawing.close)
+                try:
+                    drawing.start()
+                    check_ctx.browser.insert(0, drawing)
+                except render.RenderUnavailable:
+                    drawing = None
             try:
                 run_baseline(tc)
                 finished.add(tc.value)
@@ -1740,6 +1783,10 @@ def _run_scan(
                 check_failed.add(tc.value)
                 partial.append(f"the {tc.value} check failed")
             finally:
+                if drawing is not None:
+                    if drawing in check_ctx.browser:
+                        check_ctx.browser.remove(drawing)
+                    drawing.close()
                 check_requests[tc.value] = client.request_count - before
                 stages.end(
                     tc.value,
@@ -2156,6 +2203,22 @@ def _run_scan(
             # The forms that keep something (a profile, settings) and got
             # their page's own values back once their tests were done.
             coverage[tc.value]["put_back"] = list(check_ctx.input_put_back)
+        if tc == TestClass.GRAPHQL and check_ctx.graphql:
+            # Where the endpoint is and how its fields were asked: what a
+            # pentest reads to offer a round that asks by POST.
+            coverage[tc.value]["endpoint"] = str(check_ctx.graphql.get("path") or "")[:300]
+            coverage[tc.value]["asked_by"] = str(check_ctx.graphql.get("asked_by") or "")[:8]
+            # The mutations its three tests would send (names only), for a
+            # later plan to list; how many it left alone; and, where this
+            # plan listed some, which arguments were written into
+            # (app/scanning/graphql_mutations.py).
+            for key in (
+                graphql_mutations.KEPT_UNDER,
+                graphql_mutations.LEFT_UNDER,
+                graphql_mutations.SENT_UNDER,
+            ):
+                if key in check_ctx.graphql:
+                    coverage[tc.value][key] = _storable(check_ctx.graphql[key])
         if tc == TestClass.API_EXPOSURE and check_ctx.found_specs:
             # A specification was served: the scan keeps it, and says where.
             coverage[tc.value]["spec"] = str(check_ctx.found_specs[0]["path"])[:300]
@@ -2231,8 +2294,10 @@ def _run_scan(
             # The page cap was reached with links still unvisited.
             "truncated": crawler.truncated,
             "skipped": dict(crawler.skipped),
-            # A rendering crawl: how many pages a browser opened.
+            # A rendering crawl: how many pages a browser opened, and how many
+            # different calls to the application's own API their scripts made.
             **({"rendered": renderer.stats.pages} if renderer is not None else {}),
+            **({"seen_api": len(crawler.seen_api.calls)} if crawler.seen_api.calls else {}),
         }
 
     requests_blocked = sum(1 for r in client.records if not r.allowed)
@@ -2261,6 +2326,11 @@ def _run_scan(
         inputs=_storable(crawler.inputs.as_document()) if crawler is not None else None,
         site_map=_storable(_site_map(crawler)) if crawler is not None else None,
         found_spec=_found_spec(client, check_ctx.found_specs),
+        seen_api=(
+            _storable(seen_api.document(crawler.seen_api, masked=client.masked))
+            if crawler is not None
+            else None
+        ),
         flow=learned_flow,
     )
 
@@ -2596,8 +2666,24 @@ def _refresh(
         existing.owasp_category = n.owasp_category[:32]
     existing.cvss_vector = n.cvss_vector[:100]
     existing.cvss_score = n.cvss_score
-    existing.evidence = n.evidence
-    if n.description:
+    # Two checks can file one finding: one that suspects it ("…causes a
+    # database error (possible SQL injection)") and one that shows it. Which
+    # ran first is an accident of the plan. What showed more is what the
+    # finding says: a later run that is surer takes its title and its
+    # confidence over — so a finding that has been proven is not left called
+    # possible, and is not left a lead (app/triage.py) — and a later run that
+    # is less sure adds to how often it was seen, and takes nothing away.
+    was, now_ = _CONFIDENCE_RANK.get(existing.confidence, 0), _CONFIDENCE_RANK.get(n.confidence, 0)
+    if now_ > was and not existing.is_manual:
+        if existing.priority == triage.propose_priority(existing.severity, existing.confidence):
+            existing.priority = triage.propose_priority(existing.severity, n.confidence)
+        existing.title = n.title[:300]
+        existing.confidence = n.confidence
+        if n.test_class:
+            existing.test_class = n.test_class
+    if now_ >= was:
+        existing.evidence = n.evidence
+    if n.description and now_ >= was:
         # Nobody can edit an engine's description, so it follows the engine
         # like the evidence: one that names what was seen (which cookies lack
         # which flag) is otherwise the first scan's, under today's evidence.
@@ -2980,6 +3066,8 @@ def execute(
         scan.site_map = outcome.site_map
     if outcome.found_spec is not None:
         scan.found_spec = outcome.found_spec
+    if outcome.seen_api is not None:
+        scan.seen_api = outcome.seen_api
     if outcome.flow is not None:
         # What a walk learned replaces the flow's chain, and what was said
         # and approved of the earlier one goes with it.

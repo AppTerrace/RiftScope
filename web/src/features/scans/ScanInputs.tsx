@@ -96,6 +96,54 @@ export function FoundSpecification({ scan }: { scan: Scan }) {
   );
 }
 
+/** A scan that rendered pages saw the calls their scripts make to the
+ *  application's own API, and kept their shape — no value of any of them.
+ *  One click sends the ones the Function Catalog does not hold yet to it,
+ *  where a person approves each. Nothing is tested until then. */
+export function SeenApi({ scan }: { scan: Scan }) {
+  const { can } = useAuth();
+  const queryClient = useQueryClient();
+  const [sent, setSent] = useState<SpecDocumentDetail | null>(null);
+  const [nothingNew, setNothingNew] = useState(false);
+  const seen = scan.engines.crawl?.seen_api ?? 0;
+  const send = useMutation({
+    mutationFn: () => api.post<SpecDocumentDetail>(`/scans/${scan.id}/seen-api/import`),
+    onSuccess: (spec) => {
+      setSent(spec);
+      void queryClient.invalidateQueries({ queryKey: ["specs", scan.target_id] });
+      toast("Calls sent to the Function Catalog", {
+        tone: "success",
+        description: `${spec.function_count} function(s) wait for approval`,
+      });
+    },
+    onError: (e) => {
+      // 409: the catalog holds every one of them already.
+      if ((e as ApiError).status === 409) setNothingNew(true);
+      else toast("Couldn't send the calls", { tone: "error", description: (e as ApiError).message });
+    },
+  });
+  if (!seen) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs">
+      <p className="min-w-0 text-fg-muted">
+        This scan&apos;s browser saw the application&apos;s scripts make{" "}
+        <span className="font-medium text-fg">{seen}</span> different call(s) to its own API, and kept their
+        shape: method, path and parameter names, no values.{" "}
+        {sent
+          ? `${sent.function_count} function(s) are in the Function Catalog, waiting for approval.`
+          : nothingNew
+            ? "The Function Catalog holds every one of them already."
+            : "Send them to the Function Catalog to have the tests that work on API functions run against them — each waits for approval first, and nothing is asked of the target now."}
+      </p>
+      {can("scans:run") && !sent && !nothingNew && (
+        <Button size="sm" loading={send.isPending} onClick={() => send.mutate()}>
+          <FileUp /> Send to Function Catalog
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function ScanInputs({ scan }: { scan: Scan }) {
   const { can } = useAuth();
   const counted = scan.engines.crawl?.inputs;

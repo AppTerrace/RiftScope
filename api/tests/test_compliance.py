@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from app import compliance
 from app.ai import service
-from app.enums import FindingStatus, Severity, TargetType
+from app.enums import Confidence, FindingStatus, Severity, TargetType
 from app.models import AiProposal, AuditLog, Finding, Project, User
 from app.rbac import Role
 from app.reporting import html as html_r
@@ -422,9 +422,13 @@ def mapped(client, make_user, login, make_target, db) -> dict:
     to an overlapping control (low, XSS) and one not mapped at all."""
     c = login(make_user(Role.LEAD))
     target = make_target(ready=True)
-    sqli = _finding(db, target, severity=Severity.CRITICAL)
-    xss = _finding(db, target, title="Reflected XSS in search", severity=Severity.LOW, cwe="CWE-79")
-    _finding(db, target, title="Verbose error page", cwe="CWE-209")
+    # Findings the engine was sure of: a report carries those (a lead is listed apart).
+    sure = {"confidence": Confidence.HIGH}
+    sqli = _finding(db, target, severity=Severity.CRITICAL, **sure)
+    xss = _finding(
+        db, target, title="Reflected XSS in search", severity=Severity.LOW, cwe="CWE-79", **sure
+    )
+    _finding(db, target, title="Verbose error page", cwe="CWE-209", **sure)
     for f in (sqli, xss):
         p = _propose(c, f.id)
         assert c.post(f"/api/ai/proposals/{p['id']}/approve").status_code == 200
@@ -584,8 +588,10 @@ def test_a_periodic_test_is_due_under_provisions_a_report_can_name() -> None:
         (BI, "PADG 24/2024 Ps. 29"),
         (BI, "PBI 23/6/2021 Ps. 71"),
         (BI, "PBI 23/7/2021 Ps. 88"),
+        (BI, "PADG 32/2025 Ps. 169(1)"),
     ]
     assert "penetration test" in duties[0]["title"]
+    assert "end to end" in duties[-1]["title"]
     assert "sedikitnya setahun sekali" in compliance.testing_duties((BI,), "id")[1]["title"]
     assert compliance.testing_duties(compliance.DEFAULT_FRAMEWORKS) == []
 
@@ -616,7 +622,7 @@ def test_a_projects_choice_limits_what_is_proposed_and_what_a_report_lists(
             "rationale": "…",
         }
     )
-    finding = _finding(db, target, severity=Severity.HIGH)
+    finding = _finding(db, target, severity=Severity.HIGH, confidence=Confidence.HIGH)
     proposal = _propose(c, finding.id)
     sent = provider.calls[0].user
     assert "[ojk_bank]" in sent and "[uu_pdp]" in sent and "[iso_27001]" in sent

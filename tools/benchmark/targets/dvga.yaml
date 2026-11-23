@@ -1,0 +1,20 @@
+# Damn Vulnerable GraphQL Application: pages drawn by the server over a
+# GraphQL API, with no description but the one the API gives of itself.
+# https://github.com/dolevf/Damn-Vulnerable-GraphQL-Application
+name: dvga
+title: DVGA (GraphQL)
+kind: web_app
+image: dolevf/dvga@sha256:040aa33c199d99f3380c9ff9a1ee5d725e9abca7b189c63a35a2a73bda79c957
+port: 5013
+publish: 5107
+truth: dvga
+env:
+  WEB_HOST: 0.0.0.0
+ready: /
+# What a tester keeps a scan off in such an application, as with DVWA's
+# setup and security pages: the link that switches it to its hardened mode
+# for whoever follows it (the first runs followed it, and scanned the
+# hardened application from then on), and the one that empties its database.
+excluded_paths:
+  - /difficulty
+  - /start_over

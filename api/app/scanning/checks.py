@@ -149,6 +149,14 @@ class CheckContext:
     # API-exposure check (``{"path", "text"}``, the first one): kept with the
     # scan, for a person to send to the Function Catalog.
     found_specs: list = dc_field(default_factory=list, compare=False)
+    # The GraphQL endpoint the GraphQL check found, and how it asked its
+    # fields (``{"path", "asked_by"}``: "GET", "POST", or "" where it could
+    # only be asked by POST and the run may send none). Empty: none found.
+    graphql: dict = dc_field(default_factory=dict, compare=False)
+    # The mutations this run's plan lists, and the pages read again for what
+    # one of them stored (``{"mutations", "pages"}``,
+    # app/scanning/graphql_mutations.py). Empty: no mutation is sent.
+    graphql_listed: dict = dc_field(default_factory=dict, compare=False)
     # The network checks (netscan.py). The TCP ports the plan lists; for a
     # target that is a network range, the range; and what host discovery
     # found in it ("live": the hosts) — absent until it has run, which the
@@ -2514,6 +2522,18 @@ _ACTIVE_MIXED = frozenset({"script", "iframe", "frame", "object", "embed", "form
 # (csrfmiddlewaretoken, authenticity_token, __RequestVerificationToken,
 # _wpnonce, _csrf, XSRF-TOKEN …).
 _CSRF_TOKEN_WORDS = ("csrf", "xsrf", "token", "nonce", "authenticity")
+# A page that hands its script an anti-CSRF token to send in a request header:
+# a meta tag of the kind Rails, Laravel and Django's documentation use, a
+# variable of that name in an inline script, the header's own name, or htmx's
+# attribute for headers. A form of such a page that has no token field is
+# sent with the token all the same, by the script.
+_CSRF_TOKEN_ELSEWHERE = re.compile(
+    r"""<meta[^>]+name\s*=\s*["']?(?:csrf-token|csrf_token|_csrf|csrf-param|xsrf-token)\b"""
+    r"""|\bcsrf_?token["']?\s*[:=]\s*["'][^"']{8,}"""
+    r"""|\bX-(?:CSRF|XSRF)-Token\b"""
+    r"""|\bhx-headers\s*=\s*["'][^"'>]*csrf""",
+    re.IGNORECASE,
+)
 
 
 def _without_query(url: str) -> str:
@@ -2649,7 +2669,12 @@ def check_page_content(
             )
 
         unprotected: list[str] = []
-        for form in doc.forms:
+        # A page that gives its script a token to send in a header says which
+        # way its forms are protected: a passive check has nothing to add to
+        # that, and what would refuse a forged form is the cross-site test's
+        # to try (app/scanning/input_tests.py), which sends one.
+        by_header = bool(_CSRF_TOKEN_ELSEWHERE.search(resp.text or ""))
+        for form in doc.forms if not by_header else ():
             if form.method != "POST":
                 continue  # a GET form changes nothing (or should not)
             action = _resource_url(page_url, doc, form.action or page_url)

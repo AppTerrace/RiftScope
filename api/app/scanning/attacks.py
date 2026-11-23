@@ -88,10 +88,16 @@ MAX_POINTS_PER_RUN = 30
 # stand out from a page's own time, short enough to stay inside one request's
 # timeout — a probe is left out when the scan's timeout would not cover it.
 DELAY_SECONDS = 3
+# How often a condition the page seemed to follow is asked again before it is
+# believed: each time the page as it is, the condition true, the condition
+# false. A page can vary by itself in a piece its first readings happened to
+# agree on — the time it took to make, a counter — and a false condition that
+# "took it away" twice did nothing of the kind.
+CONFIRM_ROUNDS = 4
 # The most one parameter costs: the page twice as it is, the quote, three
-# true and false pairs and the repeat of one, six pauses and the two requests
-# that confirm one.
-SQL_REQUESTS_PER_POINT = 2 + 1 + 6 + 2 + 6 + 2
+# true and false pairs and the repeat of one, the confirmation of one that
+# was followed, six pauses and the two requests that confirm one.
+SQL_REQUESTS_PER_POINT = 2 + 1 + 6 + 2 + 3 * CONFIRM_ROUNDS + 6 + 2
 # …the page as it is, eight commands that print, the repeat, six that pause
 # and the two that confirm one.
 COMMAND_REQUESTS_PER_POINT = 1 + 8 + 1 + 6 + 2
@@ -742,12 +748,17 @@ def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
     if usual is not None:
         for true, false in _sql_conditions(point):
             seen = _follows_the_condition(client, point, usual, true, false)
+            if seen is _VARIES:
+                # The page changes by itself in what a condition seemed to
+                # take away: another condition would only be another chance.
+                break
             if seen is not None:
                 return _sql_finding(
                     point,
                     "A condition written into the value is evaluated by the database: with "
                     "one that is true the page is the one the value alone gives, with one "
-                    "that is false it is another, twice over with different numbers. Whoever "
+                    f"that is false it is another — {2 + CONFIRM_ROUNDS} times over with "
+                    "different numbers, the page asked as it is in between. Whoever "
                     "can write a condition can ask the database anything, one answer at a "
                     "time. Nothing was read from it.",
                     seen,
@@ -781,31 +792,51 @@ def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
     return suspected
 
 
+# What :func:`_follows_the_condition` answers for a page that seemed to follow
+# a condition and, asked again, turned out to vary by itself.
+_VARIES = "\x00the page varies by itself"
+
+
 def _follows_the_condition(
     client: ScopedHttpClient, point: Point, usual: _Usual, true: str, false: str
 ) -> str | None:
     """Evidence that the page follows a condition written after the value, or
     None. Asked twice, with different numbers: the first pair may differ by
-    chance, the second must differ the same way."""
+    chance, the second must differ the same way. A page that did both is then
+    asked ``CONFIRM_ROUNDS`` times more — as it is, with the condition true,
+    with it false — and has to answer the same way every time: a piece the
+    page changes by itself shows itself there, in the page as it is or in the
+    one whose condition is true, and what was taken for the database's answer
+    is no finding."""
     plain = point.value
     before: tuple[int, frozenset[str]] | None = None
     shown = ""
-    for _round in range(2):
+    for round_ in range(2 + CONFIRM_ROUNDS):
+        # Past the first two pairs, an answer that does not fit is the page
+        # varying by itself — which ends the questions about this parameter.
+        no_finding = _VARIES if round_ >= 2 else None
         n = _number()
         m = n + 1 + secrets.randbelow(1000)
         yes, no = plain + true.format(n=n, m=m), plain + false.format(n=n, m=m)
+        if round_ >= 2:
+            # The page as it is, once more: it must still be the page it was.
+            unattacked = point.send(client, plain)
+            if unattacked is None or not usual.same(unattacked, plain, plain):
+                return no_finding
         with_true = point.send(client, yes)
         if with_true is None or not usual.same(with_true, yes, plain):
-            return None
+            return no_finding
         with_false = point.send(client, no)
         if with_false is None or usual.same(with_false, no, plain):
-            return None
+            return no_finding
         gone = usual.missing(with_false, no, plain)
         if with_false.status == usual.status and not gone:
-            return None  # it differs, but by nothing of the page that can be named
+            return no_finding  # it differs, but by nothing of the page that can be named
         if before is not None and before != (with_false.status, gone):
-            return None
+            return no_finding
         before = (with_false.status, gone)
+        if round_ >= 2:
+            continue  # the evidence is what the first two pairs showed
         shown = (
             f"{point.where()} with {point.name}={yes!r} -> the page as it is "
             f"(HTTP {with_true.status}); with {point.name}={no!r} -> "

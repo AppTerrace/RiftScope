@@ -69,6 +69,17 @@ def _login(doc: dict[str, Any], base: str) -> dict[str, Any]:
     for key in ("login_url", "logged_in_url", "password_url", "totp_url", "logout_url"):
         if str(out.get(key) or "").startswith("/"):
             out[key] = base + out[key]
+    recording = out.get("recorded_login")
+    if isinstance(recording, dict):
+        # A recording of the sign-in, written out in the target file: sent as
+        # the export of a browser's recorder is, its addresses the target's.
+        steps = [
+            {**step, "url": base + step["url"]}
+            if str(step.get("url") or "").startswith("/")
+            else step
+            for step in recording.get("steps") or ()
+        ]
+        out["recorded_login"] = json.dumps({**recording, "steps": steps})
     return out
 
 
@@ -138,6 +149,19 @@ def main() -> int:
         help="targets scanned at the same time (no more than RiftScope runs scans at once)",
     )
     ap.add_argument("--score-only", metavar="FILE", help="score a stored run again")
+    ap.add_argument(
+        "--tag",
+        default="",
+        help="store the run as history/<date>-<tag>.json: a further run of the same engine",
+    )
+    ap.add_argument(
+        "--against",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="a stored run of the same engine to hold this one against (may be given again):\n"
+        "the scorecard says what differs, and a score that differs fails the run",
+    )
     ap.add_argument("--accept", action="store_true", help="make this run the baseline")
     ap.add_argument("--no-scorecard", action="store_true", help="do not rewrite the scorecard")
     args = ap.parse_args()
@@ -161,9 +185,36 @@ def main() -> int:
         now[entry["name"]] = scoring.summary(s, weaknesses)
         found, of = s.rate(weaknesses)
         say(
-            f"{entry['name']}: {found} of {of} in reach found; {len(s.unlisted)} beside the "
-            f"list, {len(s.false)} false, {len(s.unjudged)} not judged"
+            f"{entry['name']}: {found} of {of} in reach found "
+            f"({len(s.established(weaknesses))} established); {len(s.unlisted)} beside the "
+            f"list, {len(s.false)} false ({len(s.false_established())} established), "
+            f"{len(s.unjudged)} not judged"
         )
+    repeats: list[str] = []
+    unequal: list[str] = []
+    if args.against:
+        others = []
+        for path in args.against:
+            with open(path, encoding="utf-8") as fh:
+                others.append(json.load(fh))
+        stored = [run, *others]
+        summaries = [now] + [
+            {
+                e["name"]: scoring.summary(
+                    scoring.score(
+                        e["name"], e["findings"], truth[e["truth"]][1], judgements, twin=e["twin"]
+                    ),
+                    truth[e["truth"]][1],
+                )
+                for e in other["targets"]
+            }
+            for other in others
+        ]
+        names = [
+            os.path.basename(args.score_only or "this run"),
+            *map(os.path.basename, args.against),
+        ]
+        repeats, unequal = scorecard.repeated(names, stored, summaries)
     if not args.no_scorecard:
         os.makedirs(os.path.dirname(SCORECARD), exist_ok=True)
         with open(SCORECARD, "w", encoding="utf-8") as fh:
@@ -176,6 +227,7 @@ def main() -> int:
                     version=run["version"],
                     engines=run["engines"],
                     tuning=_yaml(os.path.join(HERE, "tuning.yaml")),
+                    repeats=repeats,
                 )
             )
         say(f"scorecard: {os.path.relpath(SCORECARD, ROOT)}")
@@ -198,9 +250,9 @@ def main() -> int:
     if args.only:  # a part of the targets is held to its part of the baseline
         baseline = {k: v for k, v in baseline.items() if k in now}
     worse = scoring.regressions(now, baseline)
-    for line in worse:
+    for line in [*worse, *(f"from run to run, {line}" for line in unequal)]:
         say(f"WORSE: {line}")
-    return 1 if worse or missing else 0
+    return 1 if worse or missing or unequal else 0
 
 
 def execute(args: argparse.Namespace) -> dict[str, Any]:
@@ -243,6 +295,9 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             "twin": t.twin,
             "rounds": rounds,
             "findings": found,
+            # The engine this application was run with: a run of a part of
+            # the targets is merged into the day's, and the others keep theirs.
+            "version": version,
         }
 
     # A target that could not be run does not take the others with it: what
@@ -267,7 +322,8 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
     run["targets"] = [r for r in results if r is not None]
     run["not_run"] = failed
     os.makedirs(os.path.join(HERE, "history"), exist_ok=True)
-    path = os.path.join(HERE, "history", f"{when}.json")
+    tag = f"-{args.tag}" if args.tag else ""
+    path = os.path.join(HERE, "history", f"{when}{tag}.json")
     if args.only and os.path.exists(path):  # a part of the targets: keep the others' results
         with open(path, encoding="utf-8") as fh:
             before = json.load(fh)
