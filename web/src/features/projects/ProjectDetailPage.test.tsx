@@ -40,7 +40,7 @@ const FRAMEWORKS = [
   { key: "iso_27001", label: "ISO/IEC 27001:2022 Annex A", short: "ISO 27001", default: true, controls: 14, instruments: [] },
   {
     key: "ojk_bank",
-    label: "OJK — commercial banks",
+    label: "OJK — commercial banks (POJK 11/POJK.03/2022)",
     short: "OJK",
     default: false,
     controls: 13,
@@ -364,7 +364,8 @@ describe("ProjectDetailPage · the frameworks a project is held to", () => {
     expect(await screen.findByRole("switch", { name: "PCI DSS v4.0.1" })).toBeChecked();
     const ojk = screen.getByRole("switch", { name: "OJK — commercial banks" });
     expect(ojk).not.toBeChecked();
-    expect(screen.getByText(/13 controls · read in 1 published instruments/)).toBeInTheDocument();
+    const count = screen.getByText("13 controls · 1 regulation");
+    expect(count).toHaveAttribute("title", "Read in: POJK 11/POJK.03/2022");
     await userEvent.click(ojk);
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({ compliance_frameworks: ["pci_dss", "iso_27001", "ojk_bank"] });

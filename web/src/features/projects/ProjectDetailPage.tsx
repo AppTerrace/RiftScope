@@ -423,13 +423,13 @@ type NetworkGrant = "allow_private_ips" | "allow_port_scan";
 const NETWORK_GRANT: Record<NetworkGrant, { label: string; hint: string; on: string; off: string }> = {
   allow_private_ips: {
     label: "Allow private and internal addresses",
-    hint: "Needed to scan anything inside your own network: 10.x, 172.16–31.x, 192.168.x and loopback addresses.",
+    hint: "10.x, 172.16–31.x, 192.168.x and loopback",
     on: "Private and internal addresses allowed",
     off: "Private and internal addresses no longer allowed",
   },
   allow_port_scan: {
     label: "Allow port scans",
-    hint: "A scan may then ask a target's host on a list of TCP ports, and a network range can be scanned at all.",
+    hint: "TCP ports of a target's host, and network ranges",
     on: "Port scans allowed",
     off: "Port scans no longer allowed",
   },
@@ -458,28 +458,24 @@ function NetworkAuthPanel({ project: e }: { project: Project }) {
   return (
     <Panel>
       <PanelHeader eyebrow="Authorization" title="Network" />
-      <PanelBody className="space-y-3">
-        <p className="text-sm text-fg-muted">
-          Both are off by default. Switch one on only when the signed RoE authorizes it.
-        </p>
-        {(Object.keys(NETWORK_GRANT) as NetworkGrant[]).map((grant) => (
-          <div
-            key={grant}
-            className="flex items-start justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2.5"
-          >
-            <span>
-              <span className="block text-sm text-fg">{NETWORK_GRANT[grant].label}</span>
-              <span className="mt-0.5 block text-xs text-fg-muted">{NETWORK_GRANT[grant].hint}</span>
-            </span>
-            <Switch
-              checked={e[grant]}
-              onCheckedChange={(on) => toggle.mutate({ grant, on })}
-              disabled={!editable || toggle.isPending}
-              aria-label={NETWORK_GRANT[grant].label}
-              className="mt-0.5"
-            />
-          </div>
-        ))}
+      <PanelBody className="space-y-2">
+        <p className="text-xs text-fg-muted">Off by default. Turn on only what the signed RoE authorizes.</p>
+        <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
+          {(Object.keys(NETWORK_GRANT) as NetworkGrant[]).map((grant) => (
+            <li key={grant} className="flex items-center justify-between gap-3 px-3 py-2">
+              <span className="min-w-0">
+                <span className="block text-sm text-fg">{NETWORK_GRANT[grant].label}</span>
+                <span className="block text-xs text-fg-subtle">{NETWORK_GRANT[grant].hint}</span>
+              </span>
+              <Switch
+                checked={e[grant]}
+                onCheckedChange={(on) => toggle.mutate({ grant, on })}
+                disabled={!editable || toggle.isPending}
+                aria-label={NETWORK_GRANT[grant].label}
+              />
+            </li>
+          ))}
+        </ul>
         {!canManage ? (
           <p className="text-xs text-fg-subtle">Only a manager can change what is authorized on the network.</p>
         ) : !editable ? (
@@ -542,6 +538,11 @@ function EvidencePanel({ project: e }: { project: Project }) {
   );
 }
 
+/** A framework's name without the list of instruments a report cites in
+ *  brackets ("OJK — commercial banks (POJK …)" reads "OJK — commercial
+ *  banks"): the list is shown when the count beside it is pointed at. */
+const plainName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
+
 /** Which compliance frameworks the project is held to: what a finding of it
  *  may be mapped to, and what its reports list. A bank is not a payment
  *  provider — a mapping to rules that do not bind the client is noise. */
@@ -583,31 +584,39 @@ function CompliancePanel({ project: e }: { project: Project }) {
       <PanelHeader eyebrow="Compliance" title="Frameworks" />
       <PanelBody className="space-y-2">
         <p className="text-xs text-fg-muted">
-          What a finding of this project may be mapped to, and what its reports list. The
-          Indonesian regulators&apos; rules were read in their published texts; a mapping is an aid
-          to judgement, not legal advice.
+          Findings are mapped to these, and reports list them. A mapping aids judgement; it is not
+          legal advice.
         </p>
-        {(catalog.data ?? []).map((f) => (
-          <div
-            key={f.key}
-            className="flex items-start justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2"
-          >
-            <span className="min-w-0">
-              <span className="block text-sm text-fg">{f.label}</span>
-              <span className="mt-0.5 block text-xs text-fg-subtle">
-                {f.controls} controls
-                {f.instruments.length > 0 && ` · read in ${f.instruments.length} published instruments`}
-              </span>
-            </span>
-            <Switch
-              checked={chosen.has(f.key)}
-              onCheckedChange={(on) => toggle(f.key, on)}
-              disabled={!editable || choose.isPending}
-              aria-label={f.label}
-              className="mt-0.5"
-            />
-          </div>
-        ))}
+        <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
+          {(catalog.data ?? []).map((f) => {
+            const name = plainName(f.label);
+            return (
+              <li key={f.key} className="flex items-center justify-between gap-3 px-3 py-2">
+                <span className="min-w-0 text-sm text-fg">
+                  {name}
+                  <span
+                    className="ml-2 text-xs text-fg-subtle"
+                    title={
+                      f.instruments.length
+                        ? `Read in: ${f.instruments.map((i) => i.title).join("; ")}`
+                        : undefined
+                    }
+                  >
+                    {f.controls} controls
+                    {f.instruments.length > 0 &&
+                      ` · ${f.instruments.length} regulation${f.instruments.length === 1 ? "" : "s"}`}
+                  </span>
+                </span>
+                <Switch
+                  checked={chosen.has(f.key)}
+                  onCheckedChange={(on) => toggle(f.key, on)}
+                  disabled={!editable || choose.isPending}
+                  aria-label={name}
+                />
+              </li>
+            );
+          })}
+        </ul>
         {!canManage ? (
           <p className="text-xs text-fg-subtle">Only a manager can change which frameworks apply.</p>
         ) : !editable ? (
