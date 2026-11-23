@@ -13,6 +13,10 @@ import {
   Panel,
   PanelHeader,
   StatusDot,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from "@/components/ui";
 import { ApkBuildsPanel, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel";
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
@@ -32,20 +36,26 @@ import { displayAddress } from "@/lib/format";
 import { TARGET_TYPE, VERIFICATION_STATUS } from "@/lib/labels";
 import type { SpecDocument } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
+import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { DeleteTargetButton } from "./DeleteTargetDialog";
 import { SchedulesPanel } from "./SchedulesPanel";
 import { TargetAuthPanel } from "./TargetAuthPanel";
 import { TargetScanSettingsPanel } from "./TargetScanSettingsPanel";
 import { TargetVerificationPanel } from "./TargetVerificationPanel";
 
-/** One target's workspace: whether it may be tested and why, its verification,
- *  and everything that has happened to it (scans, findings, audit trail). */
+type Tab = "overview" | "coverage" | "activity" | "settings";
+
+/** One target's workspace, in tabs: what was run and found beside whether it
+ *  may be tested (Overview), what was tested (Coverage), its audit trail
+ *  (Activity), and how it is scanned — login, scan settings, catalog, flows
+ *  (Settings). The tab is in the URL (?tab=…), so it can be linked to. */
 export function TargetPage() {
   const { projectId = "", targetId = "" } = useParams();
   const [params] = useSearchParams();
   const attack = params.get("scan") === "attack";
   const { can } = useAuth();
   const navigate = useNavigate();
+  const [state, setState] = useQueryState({ tab: "overview" });
 
   const query = useQuery({
     queryKey: ["target", targetId],
@@ -89,8 +99,20 @@ export function TargetPage() {
   // verified like another target, but has no login, catalog or web settings.
   const range = t.type === "network_range";
 
+  // Which tabs this target has, for this user: a mobile app and a network
+  // range keep no coverage; Settings is there when there is something in it.
+  const shown: Tab[] = [
+    "overview",
+    ...(!app && !range && can("targets:read") ? (["coverage"] as const) : []),
+    ...(can("audit:read") ? (["activity"] as const) : []),
+    // A web target's scan settings are read by anyone who reads it; an app
+    // has only its Delete here.
+    ...((!app && can("targets:read")) || can("targets:manage") ? (["settings"] as const) : []),
+  ];
+  const tab = oneOf<Tab>(state.tab, shown, "overview");
+
   return (
-    <div>
+    <Tabs value={tab} onValueChange={(v) => setState({ tab: v })}>
       {/* Header */}
       <div className="border-b border-border bg-surface px-4 pt-4 sm:px-6">
         <Link
@@ -99,7 +121,7 @@ export function TargetPage() {
         >
           <ArrowLeft className="size-3.5" /> {t.project_name}
         </Link>
-        <div className="mt-2 flex flex-wrap items-start justify-between gap-4 pb-4">
+        <div className="mt-2 flex flex-wrap items-start justify-between gap-4 pb-3">
           <div className="min-w-0">
             {/* A label reads as prose; a bare address reads as code. */}
             <h1
@@ -159,56 +181,94 @@ export function TargetPage() {
             />
           )}
         </div>
+        <TabsList aria-label="Target sections">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          {shown.includes("coverage") && <TabsTrigger value="coverage">Coverage</TabsTrigger>}
+          {shown.includes("activity") && <TabsTrigger value="activity">Activity</TabsTrigger>}
+          {shown.includes("settings") && <TabsTrigger value="settings">Settings</TabsTrigger>}
+        </TabsList>
       </div>
 
-      <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
-        {/* What happened to this target. */}
-        <div className="space-y-5">
-          {app
-            ? // Keyed: an upload under way on one app's page is not another's.
-              can("targets:read") && <ApkBuildsPanel key={t.id} target={t} />
-            : can("targets:read") && (
-                <>
-                  {/* The rounds of a pentest are scans: they are approved and followed below. */}
-                  {!range && <PentestPanel target={t} />}
-                  <ScansPanel targetId={t.id} />
-                  <SchedulesPanel targetId={t.id} range={range} />
-                  {!range && <EarlierApkBuilds key={t.id} target={t} />}
-                </>
-              )}
-          {can("findings:read") && <FindingsPanel targetId={t.id} app={app} />}
-          {/* What was tested, beside what was found. Not kept for an app or a range. */}
-          {!app && !range && can("targets:read") && <CoveragePanel target={t} />}
-          {can("audit:read") && <ActivityPanel targetId={t.id} />}
-        </div>
+      {/* Only the open tab is mounted, so only it asks the API for anything. */}
+      <TabsContent value="overview">
+        <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
+          {/* What was run against this target, and what it found. */}
+          <div className="space-y-5">
+            {app
+              ? // Keyed: an upload under way on one app's page is not another's.
+                can("targets:read") && <ApkBuildsPanel key={t.id} target={t} />
+              : can("targets:read") && (
+                  <>
+                    {/* The rounds of a pentest are scans: they are approved and followed below. */}
+                    {!range && <PentestPanel target={t} />}
+                    <ScansPanel targetId={t.id} />
+                    <SchedulesPanel targetId={t.id} range={range} />
+                    {!range && <EarlierApkBuilds key={t.id} target={t} />}
+                  </>
+                )}
+            {can("findings:read") && <FindingsPanel targetId={t.id} app={app} />}
+          </div>
 
-        {/* Whether it may be tested, and the controls that change that. */}
-        <div className="space-y-5">
-          {app ? (
-            <AppPanel ios={t.base_url.startsWith("ios://")} />
-          ) : (
-            <>
-              <GatePanel target={t} />
-              {range && <RangePanel />}
-              <TargetVerificationPanel target={t} />
-              {!range && can("targets:manage") && <TargetAuthPanel target={t} />}
-              {can("targets:read") && <TargetScanSettingsPanel target={t} />}
-              {!range && can("scans:run") && <CatalogPanel target={t} />}
-              {!range && can("targets:read") && <FlowsPanel target={t} />}
-            </>
-          )}
-          {can("targets:manage") && (
-            <Panel>
-              <PanelHeader eyebrow="Danger zone" title="Delete target" />
-              <div className="flex items-center justify-between gap-3 px-3.5 py-3">
-                <p className="text-xs text-fg-subtle">Removes it with its scans, findings and history.</p>
-                <DeleteTargetButton target={t} onDeleted={() => navigate(`/projects/${t.project_id}`)} />
+          {/* Whether it may be tested, and why. */}
+          <div className="space-y-5">
+            {app ? (
+              <AppPanel ios={t.base_url.startsWith("ios://")} />
+            ) : (
+              <>
+                <GatePanel target={t} />
+                {range && <RangePanel />}
+                <TargetVerificationPanel target={t} />
+              </>
+            )}
+          </div>
+        </PageBody>
+      </TabsContent>
+
+      {/* What was tested, beside what was found. Not kept for an app or a range. */}
+      {shown.includes("coverage") && (
+        <TabsContent value="coverage">
+          <PageBody>
+            <CoveragePanel target={t} />
+          </PageBody>
+        </TabsContent>
+      )}
+
+      {shown.includes("activity") && (
+        <TabsContent value="activity">
+          <PageBody>
+            <ActivityPanel targetId={t.id} />
+          </PageBody>
+        </TabsContent>
+      )}
+
+      {/* How it is scanned: the login, the scan settings, the catalog and the
+          flows a scan goes by — and taking the target away. */}
+      {shown.includes("settings") && (
+        <TabsContent value="settings">
+          <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
+            {!app && (
+              <div className="space-y-5">
+                {!range && can("targets:manage") && <TargetAuthPanel target={t} />}
+                {can("targets:read") && <TargetScanSettingsPanel target={t} />}
               </div>
-            </Panel>
-          )}
-        </div>
-      </PageBody>
-    </div>
+            )}
+            <div className="space-y-5">
+              {!app && !range && can("scans:run") && <CatalogPanel target={t} />}
+              {!app && !range && can("targets:read") && <FlowsPanel target={t} />}
+              {can("targets:manage") && (
+                <Panel>
+                  <PanelHeader eyebrow="Danger zone" title="Delete target" />
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                    <p className="text-xs text-fg-subtle">Removes it with its scans, findings and history.</p>
+                    <DeleteTargetButton target={t} onDeleted={() => navigate(`/projects/${t.project_id}`)} />
+                  </div>
+                </Panel>
+              )}
+            </div>
+          </PageBody>
+        </TabsContent>
+      )}
+    </Tabs>
   );
 }
 

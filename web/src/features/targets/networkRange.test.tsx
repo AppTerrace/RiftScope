@@ -116,7 +116,7 @@ describe("adding a network range", () => {
 });
 
 describe("a network range's target page", () => {
-  function serve(target: TargetRow = RANGE) {
+  function serve(target: TargetRow = RANGE, url = "/projects/p1/targets/t3") {
     vi.stubGlobal("ResizeObserver", NoopResizeObserver);
     const schedules: Record<string, unknown>[] = [];
     const calls = stubApi((method, path, body) => {
@@ -139,7 +139,7 @@ describe("a network range's target page", () => {
       </Routes>,
       {
         permissions: ["targets:read", "targets:manage", "targets:verify", "scans:run", "findings:read"],
-        url: "/projects/p1/targets/t3",
+        url,
       },
     );
     return { calls, schedules };
@@ -155,20 +155,25 @@ describe("a network range's target page", () => {
     // Its type, in the header and over the panel that says how it is tested.
     expect(screen.getAllByText("Network range")).toHaveLength(2);
 
-    for (const present of ["Scans", "Schedules", "Gate", "Verification", "How it is tested", "This target"]) {
+    for (const present of ["Scans", "Schedules", "Gate", "Verification", "How it is tested"]) {
       expect(await screen.findByRole("heading", { name: present })).toBeInTheDocument();
     }
-    for (const absent of ["Login", "Function catalog"]) {
+    expect(screen.getByText(/there is no login, function catalog, Focus scan, crawl or\s+external engine for it/)).toBeInTheDocument();
+    // A range keeps no coverage; its settings are a tab of their own.
+    expect(screen.queryByRole("tab", { name: "Coverage" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(await screen.findByRole("heading", { name: "This target" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Delete target" })).toBeInTheDocument();
+    for (const absent of ["Login", "Function catalog", "Flows"]) {
       expect(screen.queryByRole("heading", { name: absent })).not.toBeInTheDocument();
     }
-    expect(screen.getByText(/there is no login, function catalog, Focus scan, crawl or\s+external engine for it/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Run scan/ })).toBeInTheDocument();
     // Neither the login nor the catalog asked the API for anything: both would be refused.
     expect(calls.some((c) => /\/auth|\/specs|\/catalog|\/apk/.test(c))).toBe(false);
   });
 
   it("keeps the rate ceiling of its scan settings, and drops the paths, headers and certificate", async () => {
-    serve({ ...RANGE, scan_settings: { max_rate_per_second: 5 } } as TargetRow);
+    serve({ ...RANGE, scan_settings: { max_rate_per_second: 5 } } as TargetRow, "/projects/p1/targets/t3?tab=settings");
     const rate = await screen.findByLabelText("Maximum connection attempts per second");
     expect(rate).toHaveValue(5);
     expect(screen.queryByLabelText("Excluded paths")).not.toBeInTheDocument();

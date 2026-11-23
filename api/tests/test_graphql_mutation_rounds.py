@@ -157,14 +157,16 @@ def test_a_round_sends_the_mutations_an_earlier_round_noted_each_named_in_its_pl
         assert len(app.mutations) == before
 
         # A later round that asks the fields and sends no mutation did not
-        # ask about these again: they are not read as gone.
+        # ask about these again: they are not read as gone. Both rounds are
+        # the same pentest, so what the earlier one reported is still the
+        # latest run's (app/findings_scope.py).
         fields = _round(c, _open(c, target.id), "graphql_fields")
         assert c.post(f"/api/scans/{fields['scan_id']}/approve", json={}).status_code == 200
         assert _finished(c, fields["scan_id"])["status"] == "completed"
         assert len(app.mutations) == before
         later = _findings(c, target)
         for key in (("mutation:createNote.title", "CWE-79"), ("mutation:pingHost.host", "CWE-78")):
-            assert later[key]["latest_run"] == "not_checked", later[key]
+            assert later[key]["latest_run"] == "reported", later[key]
             assert later[key]["status"] == "open"
 
 
