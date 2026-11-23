@@ -651,6 +651,9 @@ class ScanOut(BaseModel):
 
 class ScanRowOut(ScanOut):
     target_hostname: str
+    # For a round of a pentest: how many findings its rounds reported between
+    # them, each counted once (a finding two rounds report is one finding).
+    pentest_findings: int | None = None
 
 
 class ScanInputsOut(BaseModel):

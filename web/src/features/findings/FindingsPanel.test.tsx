@@ -109,3 +109,23 @@ describe("a target's findings", () => {
     expect(screen.queryByText(/not re-checked/)).not.toBeInTheDocument();
   });
 });
+
+describe("a target's findings · after a pentest", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("calls the latest run a pentest when its newest round is the newest scan", async () => {
+    const done = { status: "completed", pentest_id: "pt1", created_at: "2026-11-23T10:56:00Z", finished_at: "2026-11-23T11:05:00Z" };
+    stubApi((method, path) => {
+      if (method !== "GET") return undefined;
+      if (path === "/targets/t2/findings")
+        return [row({ id: "a", endpoint: "/a" }), row({ id: "b", endpoint: "/b", latest_run: "not_checked" })];
+      if (path.split("?")[0] === "/targets/t2/scans") return [{ id: "r3", round: 3, ...done }];
+      return undefined;
+    });
+    renderApp(<FindingsPanel targetId="t2" />, { permissions: ["findings:read"] });
+    expect(await screen.findByRole("radio", { name: /Latest pentest/ })).toBeInTheDocument();
+    expect(
+      screen.getByText(/1 finding from an earlier scan was not re-checked by the latest pentest/),
+    ).toBeInTheDocument();
+  });
+});

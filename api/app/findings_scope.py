@@ -12,6 +12,12 @@ finding the latest scan could not have re-observed is *not checked*
 (:class:`LatestRun`): the Results panel's "Latest scan" leaves it out — that
 run did not report it — but it is not taken as fixed, and reports keep it
 among the current findings, or a narrower scan would silently empty them.
+
+A pentest is one run told in rounds (app/pentests.py): each round looks at
+something else, so the newest round alone is not "the latest run". Where a
+target's newest completed scan is a round of a pentest, the latest run is the
+pentest — what any of its rounds reported counts as reported, unless a later
+round of it looked again and no longer saw it (:class:`LatestScans`).
 """
 
 from __future__ import annotations
@@ -68,17 +74,57 @@ _ATTACKS_BY_PARAMETER = frozenset(
 )
 
 
-def latest_scans(db: Session, target_ids: set[uuid.UUID]) -> dict[uuid.UUID, Scan]:
-    """Each target's most recent completed scan."""
+class LatestScans(dict[uuid.UUID, Scan]):
+    """Each target's most recent completed scan (the row itself), and — where
+    that scan is a round of a pentest — every round of the pentest, oldest
+    first (``rounds``). A plain ``dict`` of scans reads as a run of one scan."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        self.rounds: dict[uuid.UUID, list[Scan]] = {}
+
+
+def latest_scans(db: Session, target_ids: set[uuid.UUID]) -> LatestScans:
+    """Each target's most recent completed scan, and the rounds of its pentest."""
+    latest = LatestScans()
     if not target_ids:
-        return {}
+        return latest
     stmt = (
         select(Scan)
         .where(Scan.target_id.in_(target_ids), Scan.status == ScanStatus.COMPLETED)
         .ext(distinct_on(Scan.target_id))
         .order_by(Scan.target_id, Scan.finished_at.desc().nulls_last(), Scan.created_at.desc())
     )
-    return {scan.target_id: scan for scan in db.scalars(stmt)}
+    latest.update({scan.target_id: scan for scan in db.scalars(stmt)})
+    pentest_ids = {s.pentest_id for s in latest.values() if s.pentest_id is not None}
+    if pentest_ids:
+        rounds = db.scalars(
+            select(Scan)
+            .where(Scan.pentest_id.in_(pentest_ids))
+            .order_by(Scan.round.asc().nulls_last(), Scan.created_at.asc())
+        )
+        for r in rounds:
+            latest.rounds.setdefault(r.target_id, []).append(r)
+    return latest
+
+
+def _the_run(latest: dict[uuid.UUID, Scan], scan: Scan) -> list[Scan]:
+    """The scans that make up the latest run of ``scan``'s target, oldest
+    first: the rounds of its pentest, or the scan alone."""
+    rounds = getattr(latest, "rounds", {}).get(scan.target_id) or []
+    if scan.pentest_id is not None and any(r.id == scan.id for r in rounds):
+        return rounds
+    return [scan]
+
+
+def _looked_again(scan: Scan, f: Finding) -> bool:
+    """Did ``scan`` — a run after the one that last reported ``f`` — look for
+    it and not see it? Not when the finding was seen since (a retest)."""
+    if scan.status != ScanStatus.COMPLETED:
+        return False
+    if scan.finished_at is not None and f.last_seen_at > scan.finished_at:
+        return False
+    return could_reobserve(scan, f)
 
 
 def _path(url_or_path: str) -> str:
@@ -316,7 +362,8 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
 
 
 def latest_run(f: Finding, latest: dict[uuid.UUID, Scan], apk: ApkScope | None = None) -> LatestRun:
-    """How ``f`` stands with its target's latest completed scan: reported by
+    """How ``f`` stands with its target's latest completed scan — or, where
+    that scan is a round of a pentest, with the pentest: reported by
     it, not checked by it (not something it could have re-observed), or no
     longer observed. A manual finding, and one of a target with no completed
     scan, has no run to go by and counts as reported; so does one seen since
@@ -329,11 +376,21 @@ def latest_run(f: Finding, latest: dict[uuid.UUID, Scan], apk: ApkScope | None =
     if f.engine == ScanEngine.APK:
         return apk.latest_run(f) if apk is not None else LatestRun.REPORTED
     scan = latest.get(f.target_id)
-    if f.is_manual or scan is None or f.last_scan_id == scan.id:
+    if f.is_manual or scan is None:
+        return LatestRun.REPORTED
+    # A pentest's rounds are one run: what any of them reported counts, unless
+    # a later round looked for it again and no longer saw it.
+    run = _the_run(latest, scan)
+    ids = [s.id for s in run]
+    if f.last_scan_id in ids:
+        later = run[ids.index(f.last_scan_id) + 1 :]
+        if any(_looked_again(s, f) for s in later):
+            return LatestRun.NO_LONGER_OBSERVED
         return LatestRun.REPORTED
     if scan.finished_at is not None and f.last_seen_at > scan.finished_at:
         return LatestRun.REPORTED  # seen since then
-    return LatestRun.NO_LONGER_OBSERVED if could_reobserve(scan, f) else LatestRun.NOT_CHECKED
+    looked = any(s.status == ScanStatus.COMPLETED and could_reobserve(s, f) for s in run)
+    return LatestRun.NO_LONGER_OBSERVED if looked else LatestRun.NOT_CHECKED
 
 
 def in_latest_scan(f: Finding, latest: dict[uuid.UUID, Scan], apk: ApkScope | None = None) -> bool:
