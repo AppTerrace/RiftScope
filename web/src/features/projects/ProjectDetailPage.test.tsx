@@ -62,12 +62,12 @@ function serve(initial: Project, extra: (method: string, path: string) => unknow
   });
 }
 
-const renderPage = (permissions: string[]) =>
+const renderPage = (permissions: string[], tab: "overview" | "settings" = "overview") =>
   renderApp(
     <Routes>
       <Route path="/projects/:id" element={<ProjectDetailPage />} />
     </Routes>,
-    { permissions, url: "/projects/p1" },
+    { permissions, url: tab === "settings" ? "/projects/p1?tab=settings" : "/projects/p1" },
   );
 
 const count = (calls: string[], call: string) => calls.filter((c) => c === call).length;
@@ -90,6 +90,18 @@ describe("ProjectDetailPage", () => {
     const shown = within(opens).getByTitle("2026-01-01 09:30 UTC");
     // The zone is the test machine's; what matters is that one is named.
     expect(shown).toHaveTextContent(/:30:00.* (GMT[+-][\d:]+|[A-Z]{3,5})$/);
+  });
+
+  it("opens on the overview, sums up the settings there, and shows them under a tab of their own", async () => {
+    serve(project({ allow_port_scan: true, allow_private_ips: true }));
+    renderPage(["projects:read", "projects:manage"]);
+    const allowed = (await screen.findByText("Allowed")).parentElement!;
+    expect(allowed).toHaveTextContent("Private addresses · Port scans");
+    expect(screen.queryByRole("heading", { name: "Network" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("heading", { name: "Network" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByText("Allowed")).not.toBeInTheDocument();
   });
 
   it("shows the targets to someone who may read them", async () => {
@@ -145,7 +157,7 @@ describe("ProjectDetailPage · what the RoE authorizes on the network", () => {
 
   it("switches port scans on with a PATCH, says so, and reads the project again", async () => {
     const { sent, calls } = serveGrants(project());
-    renderPage(["projects:read", "projects:manage", "targets:read"]);
+    renderPage(["projects:read", "projects:manage", "targets:read"], "settings");
     expect(await screen.findByRole("heading", { name: "Network" })).toBeInTheDocument();
     const portScans = screen.getByRole("switch", { name: "Allow port scans" });
     expect(portScans).not.toBeChecked();
@@ -156,13 +168,13 @@ describe("ProjectDetailPage · what the RoE authorizes on the network", () => {
     expect(toastStore.getSnapshot()).toContainEqual(
       expect.objectContaining({ title: "Port scans allowed", tone: "success" }),
     );
-    // A target's gate depends on what the project allows.
-    await vi.waitFor(() => expect(count(calls, "GET /projects/p1/targets")).toBe(2));
+    // Only the open tab is mounted: the targets are not asked for here.
+    expect(calls).not.toContain("GET /projects/p1/targets");
   });
 
   it("switches private and internal addresses off with a PATCH of that field alone", async () => {
     const { sent } = serveGrants(project({ allow_private_ips: true }));
-    renderPage(["projects:read", "projects:manage"]);
+    renderPage(["projects:read", "projects:manage"], "settings");
     const internal = await screen.findByRole("switch", { name: "Allow private and internal addresses" });
     expect(internal).toBeChecked();
     await userEvent.click(internal);
@@ -176,7 +188,7 @@ describe("ProjectDetailPage · what the RoE authorizes on the network", () => {
 
   it("does not wait for the RoE: a draft project without one can be changed", async () => {
     serveGrants(project({ status: "draft", roe_document: null, roe_signed_by: "", roe_signed_on: null }));
-    renderPage(["projects:read", "projects:manage"]);
+    renderPage(["projects:read", "projects:manage"], "settings");
     expect(await screen.findByRole("switch", { name: "Allow port scans" })).toBeEnabled();
     // The destructive grant still does.
     expect(screen.getByText("Complete the signed Rules of Engagement first.")).toBeInTheDocument();
@@ -184,7 +196,7 @@ describe("ProjectDetailPage · what the RoE authorizes on the network", () => {
 
   it("shows someone who is not a manager what is allowed, and why they cannot change it", async () => {
     const { sent } = serveGrants(project({ allow_port_scan: true }));
-    renderPage(["projects:read"]);
+    renderPage(["projects:read"], "settings");
     const portScans = await screen.findByRole("switch", { name: "Allow port scans" });
     expect(portScans).toBeChecked();
     expect(portScans).toBeDisabled();
@@ -195,7 +207,7 @@ describe("ProjectDetailPage · what the RoE authorizes on the network", () => {
 
   it("leaves a closed project as it is", async () => {
     serveGrants(project({ status: "closed" }));
-    renderPage(["projects:read", "projects:manage"]);
+    renderPage(["projects:read", "projects:manage"], "settings");
     const panel = within((await screen.findByRole("heading", { name: "Network" })).closest("section")!);
     expect(panel.getByRole("switch", { name: "Allow port scans" })).toBeDisabled();
     expect(panel.getByText("A closed project can't be changed.")).toBeInTheDocument();
@@ -205,7 +217,7 @@ describe("ProjectDetailPage · what the RoE authorizes on the network", () => {
     serve(project(), (method, path) =>
       path === "/projects/p1" && method === "PATCH" ? apiError(409, "A closed project cannot be changed") : undefined,
     );
-    renderPage(["projects:read", "projects:manage"]);
+    renderPage(["projects:read", "projects:manage"], "settings");
     await userEvent.click(await screen.findByRole("switch", { name: "Allow port scans" }));
     await vi.waitFor(() =>
       expect(toastStore.getSnapshot()).toContainEqual(
@@ -360,7 +372,7 @@ describe("ProjectDetailPage · the frameworks a project is held to", () => {
 
   it("shows the catalog with what is chosen, and adds a regulator's rules with a PATCH", async () => {
     const { sent } = serveFrameworks(project());
-    renderPage(["projects:read", "projects:manage"]);
+    renderPage(["projects:read", "projects:manage"], "settings");
     expect(await screen.findByRole("switch", { name: "PCI DSS v4.0.1" })).toBeChecked();
     const ojk = screen.getByRole("switch", { name: "OJK — commercial banks" });
     expect(ojk).not.toBeChecked();
@@ -373,14 +385,14 @@ describe("ProjectDetailPage · the frameworks a project is held to", () => {
 
   it("does not let the last framework be switched off", async () => {
     const { sent } = serveFrameworks(project({ compliance_frameworks: ["iso_27001"] }));
-    renderPage(["projects:read", "projects:manage"]);
+    renderPage(["projects:read", "projects:manage"], "settings");
     await userEvent.click(await screen.findByRole("switch", { name: "ISO/IEC 27001:2022 Annex A" }));
     expect(sent).toHaveLength(0);
   });
 
   it("is read-only for someone who is not a manager", async () => {
     serveFrameworks(project());
-    renderPage(["projects:read"]);
+    renderPage(["projects:read"], "settings");
     expect(await screen.findByRole("switch", { name: "PCI DSS v4.0.1" })).toBeDisabled();
     expect(screen.getByText("Only a manager can change which frameworks apply.")).toBeInTheDocument();
   });

@@ -35,6 +35,10 @@ import {
   StatusDot,
   Switch,
   Table,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   TableSkeleton,
   Tbody,
   Td,
@@ -60,6 +64,12 @@ import { targetPath } from "@/lib/nav";
 import type { ComplianceFramework, Project } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 import { usePagination } from "@/lib/usePagination";
+import { oneOf, useQueryState } from "@/lib/useQueryState";
+
+// The page's two tabs: what the project is (its targets, reports, window and
+// Rules of Engagement), and how it is set up. The open one is in the URL.
+const TABS = ["overview", "settings"] as const;
+type Tab = (typeof TABS)[number];
 
 /** Whether a target can be acted on depends on its project (active, RoE on
  *  file), so a change to the project refreshes its targets too: the list on
@@ -84,6 +94,9 @@ export function ProjectDetailPage() {
   const navigate = useNavigate();
   const canTargets = can("targets:read");
   const canReports = can("reports:read");
+
+  const [params, setParams] = useQueryState({ tab: "overview" });
+  const tab = oneOf<Tab>(params.tab, TABS, "overview");
 
   const eng = useQuery({
     queryKey: ["project", id],
@@ -118,7 +131,7 @@ export function ProjectDetailPage() {
   const st = PROJECT_STATUS[e.status];
 
   return (
-    <div>
+    <Tabs value={tab} onValueChange={(v) => setParams({ tab: v })}>
       {/* Header */}
       <div className="border-b border-border bg-surface px-4 pt-4 sm:px-6">
         <Link
@@ -127,7 +140,7 @@ export function ProjectDetailPage() {
         >
           <ArrowLeft className="size-3.5" /> Projects
         </Link>
-        <div className="mt-2 flex flex-wrap items-start justify-between gap-4 pb-4">
+        <div className="mt-2 flex flex-wrap items-start justify-between gap-4 pb-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl font-semibold tracking-[-0.015em] text-fg">{e.name}</h1>
@@ -143,56 +156,113 @@ export function ProjectDetailPage() {
             </div>
           )}
         </div>
+        <TabsList aria-label="Project sections">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="settings">Settings</TabsTrigger>
+        </TabsList>
       </div>
 
-      <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
-        {/* What's in scope, then the deliverables reporting on it. Each target's scans and
-            findings live on its own page. A client viewer has no targets:read, so their
-            reports lead this column. */}
-        <div className="space-y-5">
-          {canTargets && <TargetsPanel project={e} />}
-          {canReports && <ReportsPanel projectId={e.id} />}
-        </div>
+      {/* Only the open tab is mounted, so only it asks the API for anything. */}
+      <TabsContent value="overview">
+        <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
+          {/* What's in scope, then the deliverables reporting on it. Each target's scans and
+              findings live on its own page. A client viewer has no targets:read, so their
+              reports lead this column. */}
+          <div className="space-y-5">
+            {canTargets && <TargetsPanel project={e} />}
+            {canReports && <ReportsPanel projectId={e.id} />}
+          </div>
 
-        {/* Side column: the project facts and RoE. */}
-        <div className="space-y-5">
-          <Panel>
-            <PanelHeader eyebrow="Scope" title="Details" />
-            <dl className="divide-y divide-border text-sm">
-              <Row label="Criticality">
-                <SeverityBadge severity={CRITICALITY[e.criticality].severity} />
-              </Row>
-              <Row label="Window opens">
-                <span title={utcTime(e.window_start)} className="font-mono text-xs text-fg tabular-nums">
-                  {zonedTime(e.window_start)}
-                </span>
-              </Row>
-              <Row label="Window closes">
-                <span title={utcTime(e.window_end)} className="font-mono text-xs text-fg tabular-nums">
-                  {zonedTime(e.window_end)}
-                </span>
-              </Row>
-              <Row label="Window state">
-                {e.window_open ? (
-                  <Badge tone="accent">Open now</Badge>
-                ) : new Date(e.window_start) > new Date() ? (
-                  <Badge tone="outline">Not yet open</Badge>
-                ) : (
-                  <Badge tone="outline">Closed</Badge>
-                )}
-              </Row>
-            </dl>
-          </Panel>
+          {/* Side column: what the project is — its window, what it allows, its RoE. */}
+          <div className="space-y-5">
+            <DetailsPanel project={e} onSettings={() => setParams({ tab: "settings" })} />
+            <RoePanel project={e} />
+          </div>
+        </PageBody>
+      </TabsContent>
 
-          <RoePanel project={e} />
-          <DestructiveAuthPanel project={e} />
-          <NetworkAuthPanel project={e} />
-          <EvidencePanel project={e} />
-          <CompliancePanel project={e} />
-          <TrackerPanel projectId={e.id} />
-        </div>
-      </PageBody>
-    </div>
+      {/* How the project is set up: what a scan may do, what it keeps, what its
+          findings are mapped to, where they are sent. */}
+      <TabsContent value="settings">
+        <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
+          <div className="space-y-5">
+            <DestructiveAuthPanel project={e} />
+            <NetworkAuthPanel project={e} />
+            <EvidencePanel project={e} />
+          </div>
+          <div className="space-y-5">
+            <CompliancePanel project={e} />
+            <TrackerPanel projectId={e.id} />
+          </div>
+        </PageBody>
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+/** The project's facts at a glance: its window, and — in a line each — what
+ *  it allows a scan to do and the frameworks it is held to. They are changed
+ *  under Settings. */
+function DetailsPanel({ project: e, onSettings }: { project: Project; onSettings: () => void }) {
+  const catalog = useQuery({
+    queryKey: ["compliance-frameworks"],
+    queryFn: () => api.get<ComplianceFramework[]>("/system/compliance-frameworks"),
+    staleTime: Infinity,
+  });
+  const allowed = [
+    e.allow_destructive && "Destructive tests",
+    e.allow_private_ips && "Private addresses",
+    e.allow_port_scan && "Port scans",
+  ].filter((x): x is string => !!x);
+  const frameworks = (catalog.data ?? [])
+    .filter((f) => e.compliance_frameworks.includes(f.key))
+    .map((f) => f.short);
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Scope"
+        title="Details"
+        actions={
+          <Button size="sm" variant="ghost" onClick={onSettings}>
+            Settings
+          </Button>
+        }
+      />
+      <dl className="divide-y divide-border text-sm">
+        <Row label="Criticality">
+          <SeverityBadge severity={CRITICALITY[e.criticality].severity} />
+        </Row>
+        <Row label="Window opens">
+          <span title={utcTime(e.window_start)} className="font-mono text-xs text-fg tabular-nums">
+            {zonedTime(e.window_start)}
+          </span>
+        </Row>
+        <Row label="Window closes">
+          <span title={utcTime(e.window_end)} className="font-mono text-xs text-fg tabular-nums">
+            {zonedTime(e.window_end)}
+          </span>
+        </Row>
+        <Row label="Window state">
+          {e.window_open ? (
+            <Badge tone="accent">Open now</Badge>
+          ) : new Date(e.window_start) > new Date() ? (
+            <Badge tone="outline">Not yet open</Badge>
+          ) : (
+            <Badge tone="outline">Closed</Badge>
+          )}
+        </Row>
+        <Row label="Allowed">
+          <span className="text-right text-xs text-fg">
+            {allowed.length ? allowed.join(" · ") : "Non-destructive, public addresses"}
+          </span>
+        </Row>
+        <Row label="Frameworks">
+          <span className="text-right text-xs text-fg">
+            {frameworks.length ? frameworks.join(" · ") : `${e.compliance_frameworks.length}`}
+          </span>
+        </Row>
+      </dl>
+    </Panel>
   );
 }
 
@@ -382,17 +452,19 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
           </>
         }
       />
-      <PanelBody className="space-y-3">
-        <p className="text-sm text-fg-muted">
-          Attacks on the target (SQL and command injection, default passwords on its login, script
-          files sent to its upload forms, Nuclei templates marked intrusive, and on an API&apos;s
-          functions who is answered for whose objects) are off by default.
-          Enable only when the signed RoE authorizes destructive testing — each scan still opts in
-          and a reviewer approves the plan.
+      <PanelBody className="space-y-2">
+        <p className="text-xs text-fg-muted">
+          Off by default. Turn on only when the signed RoE authorizes it; each scan still opts in, and a
+          reviewer approves its plan.
         </p>
         {editable ? (
-          <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2.5">
-            <span className="text-sm text-fg">Allow destructive scans</span>
+          <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
+            <span className="min-w-0">
+              <span className="block text-sm text-fg">Allow destructive scans</span>
+              <span className="block text-xs text-fg-subtle">
+                Injection, default passwords, file uploads, intrusive templates, API access tests
+              </span>
+            </span>
             <Switch
               checked={e.allow_destructive}
               onCheckedChange={(on) => toggle.mutate(on)}
@@ -510,14 +582,13 @@ function EvidencePanel({ project: e }: { project: Project }) {
   return (
     <Panel>
       <PanelHeader eyebrow="Evidence" title="Screenshots" />
-      <PanelBody className="space-y-3">
-        <div className="flex items-start justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2.5">
-          <span>
+      <PanelBody className="space-y-2">
+        <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
+          <span className="min-w-0">
             <span className="block text-sm text-fg">{label}</span>
-            <span className="mt-0.5 block text-xs text-fg-muted">
-              Where the scan&apos;s browser witnesses a finding, keep a picture of the page with it. Password fields
-              and the scan&apos;s own session are blanked first; anything else the page shows — a name, an address —
-              is in the picture. The request and the answer are kept either way, masked.
+            <span className="block text-xs text-fg-subtle">
+              A picture of the page where a finding is seen. Passwords and the session are blanked; names
+              and addresses on the page are not.
             </span>
           </span>
           <Switch
@@ -525,7 +596,6 @@ function EvidencePanel({ project: e }: { project: Project }) {
             onCheckedChange={(on) => toggle.mutate(on)}
             disabled={!editable || toggle.isPending}
             aria-label={label}
-            className="mt-0.5"
           />
         </div>
         {!canManage ? (
