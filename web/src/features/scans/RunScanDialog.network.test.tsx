@@ -139,7 +139,7 @@ describe("RunScanDialog · the port-scan opt-in", () => {
     await vi.waitFor(() => expect(planned).toHaveLength(1));
     expect(planned[0]).toMatchObject({ port_scan: true, ports: "common" });
     // The plan that comes back names the check by its label.
-    expect(await dialog.findByText("Network services")).toBeInTheDocument();
+    expect((await dialog.findAllByText("Network services"))[0]).toBeInTheDocument();
   });
 
   it("sends no port scan, and no ports, when it is left off", async () => {
@@ -305,11 +305,11 @@ describe("RunScanDialog · a network range", () => {
 
     // The plan, as for any scan: what runs, the notes, and the approval.
     expect(await dialog.findByText("Host discovery")).toBeInTheDocument();
-    expect(dialog.getByText("Network services")).toBeInTheDocument();
+    expect(dialog.getAllByText("Network services")[0]).toBeInTheDocument();
     expect(dialog.getByText("Ports per host").previousElementSibling).toHaveTextContent("3");
     expect(dialog.getByText("Est. attempts")).toBeInTheDocument();
     expect(dialog.queryByText("Intensity")).not.toBeInTheDocument();
-    expect(dialog.getByText(/each host found is asked on 22, 80, 443/)).toBeInTheDocument();
+    expect(dialog.getByText(/each host found is asked on 22, 80, 443/i)).toBeInTheDocument();
     expect(dialog.getByRole("button", { name: /Approve & run/ })).toBeEnabled();
   });
 

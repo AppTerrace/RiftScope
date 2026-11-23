@@ -11,6 +11,7 @@ import type { FindingRow, Scan, ScanProgress, ScanRequest, TestClass } from "@/l
 import { useNow } from "@/lib/useNow";
 import { usePagination } from "@/lib/usePagination";
 import { isInFlight, scanStatusLabel } from "./queue";
+import { PlanNotes } from "./PlanNotes";
 import { PlanAgainButton, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
 import { FoundSpecification, SeenApi, InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
@@ -688,13 +689,7 @@ export function ScanDetailDialog({
                 {scan.status === "awaiting_approval" && (plan.notes ?? []).length > 0 && (
                   <div className="border-t border-border px-3 py-2">
                     <div className="label-mono mb-1.5">What this plan does</div>
-                    <ul aria-label="Plan notes" className="space-y-1">
-                      {(plan.notes ?? []).map((n) => (
-                        <li key={n} className="text-xs text-fg-muted">
-                          — {n}
-                        </li>
-                      ))}
-                    </ul>
+                    <PlanNotes notes={plan.notes ?? []} />
                   </div>
                 )}
               </div>

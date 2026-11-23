@@ -48,6 +48,7 @@ import type {
 } from "@/lib/types";
 import type { ScanSettingsPayload } from "@/lib/types_ext";
 import type { ScanPreset } from "@/lib/types_scans";
+import { PlanNotes } from "./PlanNotes";
 import { DEFAULT_PORTS, portsFrom, portsProblem } from "./ports";
 import { PortsField } from "./PortsField";
 import { PresetPicker } from "./PresetPicker";
@@ -996,22 +997,9 @@ function PlanReview({
         <Stat label="Rate" value={`${scan.plan.rate_per_second ?? "—"} ${range ? "attempts/s" : "req/s"}`} />
       </div>
 
-      <div className="flex flex-wrap gap-1">
-        {checks.map((tc) => (
-          <Badge key={tc} tone="outline" mono>
-            {TEST_CLASS[tc as TestClass]?.label ?? tc}
-          </Badge>
-        ))}
-      </div>
+      <CheckBadges checks={checks} />
 
-      <ul className="space-y-1 rounded-[var(--radius-md)] border border-border p-2.5">
-        {(scan.plan.notes ?? []).map((n) => (
-          <li key={n} className="flex items-start gap-1.5 text-xs text-fg-muted">
-            <Check className="mt-0.5 size-3 shrink-0 text-accent-text" />
-            {n}
-          </li>
-        ))}
-      </ul>
+      <PlanNotes notes={scan.plan.notes ?? []} />
 
       {needsOther ? (
         <div className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
@@ -1120,6 +1108,31 @@ function Stat({ label, value }: { label: string; value: string }) {
     <div className="bg-surface px-3 py-2">
       <div className="text-sm font-medium text-fg">{value}</div>
       <div className="label-mono mt-0.5">{label}</div>
+    </div>
+  );
+}
+
+/** The checks a plan runs, the first few as badges and the rest a click
+ *  away: a full plan runs twenty and more. */
+function CheckBadges({ checks, first = 8 }: { checks: string[]; first?: number }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? checks : checks.slice(0, first);
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {shown.map((tc) => (
+        <Badge key={tc} tone="outline" mono>
+          {TEST_CLASS[tc as TestClass]?.label ?? tc}
+        </Badge>
+      ))}
+      {checks.length > shown.length && (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className="px-1 text-xs text-fg-subtle underline-offset-2 hover:text-fg hover:underline"
+        >
+          +{checks.length - shown.length} more
+        </button>
+      )}
     </div>
   );
 }

@@ -49,7 +49,7 @@ export function SelectContent({
         position="popper"
         sideOffset={4}
         className={cn(
-          "z-50 max-h-[var(--radix-select-content-available-height)] min-w-[var(--radix-select-trigger-width)] overflow-hidden",
+          "z-50 max-h-[var(--radix-select-content-available-height)] min-w-[var(--radix-select-trigger-width)] max-w-[max(var(--radix-select-trigger-width),24rem)] overflow-hidden",
           "rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-pop)]",
           "animate-[rs-drop-in_var(--dur-base)_var(--ease-out)]",
           "data-[state=closed]:animate-[rs-drop-out_var(--dur-fast)_var(--ease-in)_forwards]",
@@ -79,7 +79,12 @@ export const SelectItem = forwardRef<
       {...props}
     >
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-      {hint && <span className="text-xs text-fg-subtle">{hint}</span>}
+      {/* A long hint is cut at two lines; all of it on hover. */}
+      {hint && (
+        <span className="line-clamp-2 text-xs text-fg-subtle" title={hint}>
+          {hint}
+        </span>
+      )}
       <span className="absolute top-1/2 right-2 inline-flex -translate-y-1/2">
         <SelectPrimitive.ItemIndicator>
           <Check className="size-3.5 text-fg" />
