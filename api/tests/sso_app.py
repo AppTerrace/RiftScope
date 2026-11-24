@@ -9,6 +9,9 @@ provider at ``localhost``.
     the instance asks for one) a one-time code after it. The script sends
     them as JSON and keeps the token it is given in the page's storage, not
     in a cookie. ``/app`` and ``/api/me`` want that token.
+  - ``/signin/choice``: a page that offers two ways in, as tabs — single
+    sign-on, shown first, and an e-mail and password, whose form shows only
+    once its tab is chosen. The form sends what ``/signin``'s does.
   - ``/sso/start``: sends the visitor to the identity provider, whose form
     sends them back with a code the application trades for a cookie.
     ``/portal`` wants that cookie.
@@ -66,6 +69,40 @@ form.addEventListener("submit", async (event) => {
     location.href = "/app";
   } else {
     say("Wrong e-mail or password");
+  }
+});
+</script></body></html>"""
+
+CHOICE = """<!doctype html><html><head><title>Sign in</title></head><body>
+<h1>Sign in</h1><p>Choose how you want to sign in</p>
+<div><button type="button" id="tab-password">Credentials</button>
+<button type="button" id="tab-sso">Company SSO</button></div>
+<div id="sso"><a id="go-sso" href="/sso/start">Login using Company SSO</a></div>
+<div id="password" hidden><form id="form">
+<label>Email address <input id="email" type="email"></label>
+<label>Password <input id="pw" type="password"></label>
+<button type="submit">Sign in</button></form></div>
+<p id="said"></p>
+<script>
+const show = (which) => {
+  document.getElementById("sso").hidden = which !== "sso";
+  document.getElementById("password").hidden = which !== "password";
+};
+document.getElementById("tab-password").addEventListener("click", () => show("password"));
+document.getElementById("tab-sso").addEventListener("click", () => show("sso"));
+document.getElementById("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const value = (id) => document.getElementById(id).value;
+  const body = { email: value("email"), password: value("pw") };
+  const r = await fetch("/api/session", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const said = await r.json();
+  if (said.token) {
+    localStorage.setItem("token", said.token);
+    location.href = "/app";
+  } else {
+    document.getElementById("said").textContent = "Wrong e-mail or password";
   }
 });
 </script></body></html>"""
@@ -181,6 +218,8 @@ def _handler(sso: Sso, role: str) -> type[http.server.BaseHTTPRequestHandler]:
                 return self._send(200, '<a href="/signin">Sign in</a> <a href="/sso/start">SSO</a>')
             if parts.path == "/signin":
                 return self._send(200, SIGNIN)
+            if parts.path == "/signin/choice":
+                return self._send(200, CHOICE)
             if parts.path == "/app":
                 return self._send(200, APP)
             if parts.path in ("/app/settings", "/app/invoices"):

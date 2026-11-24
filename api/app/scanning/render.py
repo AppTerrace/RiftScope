@@ -233,6 +233,22 @@ class RenderStats:
         return "; ".join(parts)
 
 
+def _start_failure(why: str, *, no_sandbox: bool) -> str:
+    """What is said when Chromium does not start. Where its sandbox is the
+    cause — the usual one, in a container — the fix comes first and short:
+    callers quote the start of this, and Playwright's own account of it runs
+    to several hundred characters of advice for another setting. That account
+    goes to the log."""
+    if "sandbox" in why.lower() and not no_sandbox:
+        log.warning("Chromium did not start with its sandbox: %s", why[:900])
+        return (
+            "Chromium did not start: its sandbox is not allowed in this container — "
+            "allow user namespaces for it, or set RS_RENDER_NO_SANDBOX=true "
+            '(deploy/README.md, "The sandbox")'
+        )
+    return f"Chromium did not start: {why[:400]}"
+
+
 def _environment(home: str, tmp: str) -> dict[str, str]:
     """What the browser is started with: nothing of this process's own
     environment but what Node needs to find Playwright and Chromium. The pages
@@ -430,13 +446,7 @@ class Renderer:
         if first is None or not first.get("ready"):
             why = (first or {}).get("fatal") or self._last_error() or "it gave no sign of life"
             self.close()
-            hint = (
-                " — its sandbox may not be allowed in this container: allow user namespaces, "
-                "or set RS_RENDER_NO_SANDBOX=true to run it without"
-                if "sandbox" in why.lower() and not settings.render_no_sandbox
-                else ""
-            )
-            raise RenderUnavailable(f"Chromium did not start: {why[:400]}{hint}")
+            raise RenderUnavailable(_start_failure(why, no_sandbox=settings.render_no_sandbox))
 
     def _read_stdout(self) -> None:
         proc = self._proc

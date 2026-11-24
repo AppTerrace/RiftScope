@@ -735,6 +735,12 @@ Chromium for PDF reports; nothing is installed for this.
   and the only time it may reach a host other than the target's: the
   sign-in hosts its login names, for the login alone. Without a browser on
   the host that runs the scan, such a scan fails at its login and says so.
+  The browser finds the user name and password fields by looking. Where a
+  login page offers more than one way in and shows its password form only
+  once that way is chosen (a *Credentials* or *Email* tab beside single
+  sign-on), it clicks that choice first, once. It never clicks a choice that
+  names single sign-on, a provider, signing up or a forgotten password. A
+  login it still cannot find can be recorded (*Recorded login*).
 - **Typing and submitting.** The same browser is used by the input tests:
   to ask a page what its script says of a value, and to see the request a
   script-sent form makes. For both it fills a form and submits it — and

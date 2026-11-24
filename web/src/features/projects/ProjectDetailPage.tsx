@@ -51,7 +51,7 @@ import { TrackerPanel } from "@/features/projects/TrackerPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
 import { PendingLetters, VerifyWithLetterDialog } from "@/features/targets/SharedLetter";
-import { TargetAddress } from "@/features/targets/TargetAddress";
+import { TARGET_CELL, TargetAddress } from "@/features/targets/TargetAddress";
 import { TargetSubtitle, TargetTypeLabel } from "@/features/targets/TargetTypeLabel";
 import { useAuth } from "@/features/auth/useAuth";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
@@ -935,11 +935,11 @@ function TargetsPanel({ project: e }: { project: Project }) {
                         />
                       </Td>
                     )}
-                    <Td>
+                    <Td className={TARGET_CELL}>
                       {/* A real link too, so it can be opened in a new tab or reached by keyboard. */}
                       <Link
                         to={to}
-                        className="font-mono text-xs text-fg hover:underline"
+                        className="block font-mono text-xs text-fg hover:underline"
                         onClick={(ev) => ev.stopPropagation()}
                       >
                         <TargetAddress baseUrl={t.base_url} />
@@ -949,7 +949,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
                     <Td>
                       <TargetTypeLabel type={t.type} />
                     </Td>
-                    <Td>
+                    <Td className="whitespace-nowrap">
                       {app ? (
                         <span className="text-xs text-fg-subtle" title="An app is analysed from its file; there is no address to prove ownership of">
                           Not needed
@@ -959,9 +959,9 @@ function TargetsPanel({ project: e }: { project: Project }) {
                       )}
                     </Td>
                     <Td>
-                      <SeverityCounts counts={t.open_findings} />
+                      <SeverityCounts counts={t.open_findings} className="flex-nowrap!" />
                     </Td>
-                    <Td>
+                    <Td className="whitespace-nowrap">
                       {t.last_scan_at && t.last_scan_status ? (
                         <div>
                           <div className="text-xs text-fg">
