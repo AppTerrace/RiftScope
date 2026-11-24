@@ -101,6 +101,22 @@ def test_a_login_built_by_script_is_signed_in_to_and_its_token_carried(chromium)
         assert "[REDACTED:credential]" in client.masked(session.bearer_token())
 
 
+def test_a_login_that_offers_a_choice_is_signed_in_to_by_the_password(chromium) -> None:
+    """Single sign-on shown first, the password form behind a tab of its own:
+    the tab is chosen, and single sign-on is never clicked."""
+    with serving() as sso:
+        client = _client(sso, _spec(sso, "/signin/choice", "/api/me", USER))
+        _prepared(client)
+        session = client.auth
+        assert session.verified and session.bearer_token() in sso.tokens
+        assert [s.split(" at ")[0] for s in session.browser_steps] == [
+            'chose "Credentials" to show the sign-in form',
+            "typed the user name, password and sent the form",
+        ]
+        assert not [r for r in sso.requests if r[2].startswith("/sso/")]
+        assert [r for r in sso.requests if r[1] == "POST"] == [("app", "POST", "/api/session")]
+
+
 def _links(rendered) -> set[str]:
     from urllib.parse import urlsplit
 

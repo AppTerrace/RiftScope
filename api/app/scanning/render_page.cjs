@@ -1028,15 +1028,59 @@ async function submitted(tab, field) {
   await tab.waitForTimeout(300);
 }
 
+// A login page that offers more than one way in — single sign-on beside a
+// password, say — may show its password form only once that way is chosen,
+// as a tab or a button. What names a way in by a password or an e-mail is
+// such a choice; one that names single sign-on, a provider, signing up or a
+// forgotten password is not, and is never clicked.
+const WAY_IN = /credential|password|passwort|contrase|kata\s*sandi|e-?mail|user\s*name|username|nama\s+pengguna|local\s+(?:account|login|sign)/i;
+const NOT_A_WAY_IN = /\bsso\b|single\s*sign|google|microsoft|azure|okta|github|gitlab|apple|facebook|linkedin|saml|oauth|openid|passkey|magic\s*link|sign\s*up|register|create|daftar|forgot|lupa|reset/i;
+const CHOICE = '[role="tab"], [role="button"], button[type="button"], button:not([type]), a[href^="#"], a:not([href])';
+
+// Choose the way in by a password where the page shows such a choice and no
+// password field: click it, once. True when one was chosen.
+async function choseWayIn(tab, result) {
+  const choices = tab.locator(CHOICE);
+  const count = Math.min(await choices.count().catch(() => 0), 40);
+  for (let index = 0; index < count; index += 1) {
+    const one = choices.nth(index);
+    if (!(await one.isVisible().catch(() => false))) continue;
+    const label = (
+      (await one.innerText({ timeout: 1000 }).catch(() => "")) ||
+      (await one.getAttribute("aria-label").catch(() => "")) || ""
+    ).replace(/\s+/g, " ").trim();
+    if (!label || label.length > 40 || !WAY_IN.test(label) || NOT_A_WAY_IN.test(label)) continue;
+    // A button with no type sends the form it is in: that is not a choice.
+    const sends = await one
+      .evaluate((element) => element.tagName === "BUTTON" && !element.getAttribute("type") && !!element.closest("form"))
+      .catch(() => true);
+    if (sends) continue;
+    const at = place(tab);
+    if (!(await one.click({ timeout: 5000 }).then(() => true).catch(() => false))) continue;
+    await settle(tab, config.settleMs);
+    await tab.waitForTimeout(300);
+    result.steps.push({ did: `chose "${label}" to show the sign-in form`, at });
+    return true;
+  }
+  return false;
+}
+
 // Sign in by what the pages show: a user name, a password, a one-time code —
 // together or a page each, in whatever order they are asked for.
 async function signInByLooking(tab, wanted, result) {
   const done = { user: false, password: false, code: false };
+  let chose = false;
   for (let pageNumber = 0; pageNumber < 5; pageNumber += 1) {
     const password = done.password ? null : await firstVisible(tab, 'input[type="password"]');
     const user = done.user ? null : await firstVisible(tab, USER_FIELD);
     const code = done.code || !wanted.code ? null : await firstVisible(tab, CODE_FIELD);
     const at = place(tab);
+    if (!password && !user && !code && !done.user && !chose) {
+      // Nothing to type into yet: the page may want its way in chosen first.
+      chose = true;
+      if (await choseWayIn(tab, result)) continue;
+      break;
+    }
     if (password) {
       const did = [];
       if (user) {

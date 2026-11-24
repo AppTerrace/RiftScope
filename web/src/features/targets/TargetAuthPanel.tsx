@@ -832,7 +832,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-recorded-login"
                   label="Recorded login (optional)"
-                  hint="For a login that cannot be found by looking at its pages: record signing in once in Chrome DevTools → Recorder, export it as JSON, and choose the file. Only plain steps are repeated (go to, click, type, a key, wait for an element); what was typed while recording is not kept — the user name and the password above are typed instead."
+                  hint="For a login that cannot be found by looking at its pages (a password form behind a Credentials or Email tab is found: that tab is chosen first): record signing in once in Chrome DevTools → Recorder, export it as JSON, and choose the file. Only plain steps are repeated (go to, click, type, a key, wait for an element); what was typed while recording is not kept — the user name and the password above are typed instead."
                 >
                   <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
                     <input
