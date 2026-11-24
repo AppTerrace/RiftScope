@@ -570,6 +570,30 @@ def test_a_browser_that_cannot_start_says_why(spa, monkeypatch) -> None:
     assert renderer.render(spa.url + "/") is None
 
 
+_PLAYWRIGHT_SANDBOX = (
+    "Chromium sandboxing failed! | To avoid the sandboxing issue, do either of the following: "
+    "| - (preferred): Configure your environment to support sandboxing "
+    "| - (alternative): Launch Chromium without sandbox using 'chromiumSandbox: false' option"
+)
+
+
+def test_a_sandbox_that_is_not_allowed_is_said_with_its_fix_first() -> None:
+    said = render._start_failure(_PLAYWRIGHT_SANDBOX, no_sandbox=False)
+    # Callers quote the first 200 characters; the fix must be in them.
+    assert "RS_RENDER_NO_SANDBOX=true" in said[:200]
+    assert "user namespaces" in said[:200]
+    assert "chromiumSandbox" not in said
+
+
+def test_another_start_failure_is_said_as_chromium_said_it() -> None:
+    assert render._start_failure("Executable doesn't exist", no_sandbox=False) == (
+        "Chromium did not start: Executable doesn't exist"
+    )
+    # Already without the sandbox: telling them to turn it off would not help.
+    said = render._start_failure(_PLAYWRIGHT_SANDBOX, no_sandbox=True)
+    assert "RS_RENDER_NO_SANDBOX" not in said
+
+
 # ── All of it: a scan of the application ─────────────────────────────────────
 
 
