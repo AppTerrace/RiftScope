@@ -47,7 +47,8 @@ export function OrganizationsPage() {
       <PageHeader
         eyebrow="Govern"
         title="Organizations"
-        description="The client organizations you run projects for. Client viewers only ever see their own."
+        description="The client organizations you run projects for."
+        info="Client viewers only ever see their own."
         actions={
           canManage && (
             <>

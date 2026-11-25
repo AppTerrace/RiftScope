@@ -147,6 +147,15 @@ const detail = (label: string) => screen.getByText(label, { selector: "dt" }).ne
 /** A panel of the page, by its title. */
 const panel = async (title: string) => within((await screen.findByRole("heading", { name: title })).closest("section")!);
 
+/** What an ⓘ tip says: it is opened, read and closed again. */
+async function tipText(name: string): Promise<string> {
+  await userEvent.click(screen.getByRole("button", { name }));
+  const text = (await screen.findByRole("dialog", { name })).textContent ?? "";
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name })).not.toBeInTheDocument());
+  return text;
+}
+
 /** The files the page hands the browser to save: their names and contents. */
 function catchDownloads() {
   const saved: { name: string; blob: Blob }[] = [];
@@ -521,8 +530,9 @@ describe("OfflinePage activation", () => {
     renderApp(<OfflinePage />, { permissions: ["system:manage"] });
 
     const activate = await panel("Activate");
-    // It says what leaves the installation before anyone presses it.
-    expect(await activate.findByText(/Nothing about targets, scans or findings/)).toBeInTheDocument();
+    // It says what leaves the installation before anyone presses it: the tip beside the button.
+    await activate.findByRole("button", { name: "Activate online" });
+    expect(await tipText("About Activate online")).toMatch(/Nothing about targets, scans or findings/);
     await userEvent.click(activate.getByRole("button", { name: "Activate online" }));
     expect(await activate.findByRole("alert")).toHaveTextContent("Every installation this license allows is in use");
     // The offline way is still there.
@@ -740,7 +750,8 @@ describe("OfflinePage package bundles", () => {
     const packages = await panel("Definition packages");
     // Manual is what a new install does, and the page says so.
     expect(await packages.findByRole("radio", { name: "Manual" })).toBeChecked();
-    expect(screen.getByText(/only when an administrator asks, to activate the license or check/)).toBeInTheDocument();
+    expect(screen.getByText("RiftScope contacts the vendor's Update Server only when an administrator asks.")).toBeInTheDocument();
+    expect(await tipText("About Licensing & Offline")).toMatch(/only when an administrator asks, to activate the license or check/);
     // A check nobody is looking at any more still says how it ended.
     expect(packages.getByText(/Last checked/)).toHaveTextContent(
       `Last checked ${dateTime("2026-11-13T02:00:00Z")} by an administrator · Update failed: The vendor's server could not be reached`,
@@ -767,10 +778,14 @@ describe("OfflinePage package bundles", () => {
       expect.objectContaining({ title: "Automatic updates are on", tone: "success" }),
     );
     // The page no longer says "only when an administrator asks": that would not be true.
-    expect(await screen.findByText(/An administrator switched on automatic updates/)).toHaveTextContent(
-      /about every 6 hours with nobody asking/,
-    );
-    expect(screen.queryByText(/only when an administrator asks, to activate the license or check/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("Automatic updates: RiftScope asks the vendor's Update Server for definitions about every 6 hours."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/only when an administrator asks/)).not.toBeInTheDocument();
+    const statement = await tipText("About Licensing & Offline");
+    expect(statement).toMatch(/An administrator switched on automatic updates/);
+    expect(statement).toMatch(/about every 6 hours with nobody asking/);
+    expect(statement).not.toMatch(/only when an administrator asks, to activate the license or check/);
     expect(packages.getByText(/Next check/)).toHaveTextContent(dateTime("2026-11-13T08:00:00Z"));
 
     // The interval is a second choice, there once the mode is automatic.
@@ -778,10 +793,11 @@ describe("OfflinePage package bundles", () => {
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toEqual({ mode: "automatic", interval_hours: 12 });
     await waitFor(() =>
-      expect(screen.getByText(/An administrator switched on automatic updates/)).toHaveTextContent(
-        /about every 12 hours with nobody asking/,
-      ),
+      expect(
+        screen.getByText("Automatic updates: RiftScope asks the vendor's Update Server for definitions about every 12 hours."),
+      ).toBeInTheDocument(),
     );
+    expect(await tipText("About Licensing & Offline")).toMatch(/about every 12 hours with nobody asking/);
 
     // Switching it off takes one click, and takes the button with it.
     expect(packages.getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
@@ -789,7 +805,8 @@ describe("OfflinePage package bundles", () => {
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent[2]).toEqual({ mode: "off", interval_hours: 12 });
     await waitFor(() => expect(packages.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument());
-    expect(screen.getByText(/Checking the vendor's Update Server for definitions is switched off/)).toBeInTheDocument();
+    expect(screen.getByText("Update checks are off: definitions arrive as signed bundles.")).toBeInTheDocument();
+    expect(await tipText("About Licensing & Offline")).toMatch(/Checking the vendor's Update Server for definitions is switched off/);
     expect(packages.queryByText(/Next check/)).not.toBeInTheDocument();
     expect(calls).not.toContain("POST /system/definitions/check");
   });

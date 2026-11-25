@@ -24,6 +24,7 @@ import {
   DialogContent,
   EmptyState,
   ErrorState,
+  InfoTip,
   Panel,
   PanelBody,
   PanelHeader,
@@ -112,6 +113,17 @@ function vendorContact(online: boolean, mode: UpdateMode, hours: number): string
   return `${verified} RiftScope contacts the vendor's Update Server only when an administrator asks, to activate the license or check for definitions; it sends ${SENT}. Bundles and license files work without it.`;
 }
 
+/** The same, in a line: when the vendor is contacted. vendorContact() is
+ *  behind the ⓘ beside the title. */
+function vendorSummary(online: boolean, mode: UpdateMode, hours: number): string {
+  if (!online) return "Verified offline against the vendor's signature — RiftScope never phones home.";
+  if (mode === "automatic") {
+    return `Automatic updates: RiftScope asks the vendor's Update Server for definitions about every ${hoursLabel(hours)}.`;
+  }
+  if (mode === "off") return "Update checks are off: definitions arrive as signed bundles.";
+  return "RiftScope contacts the vendor's Update Server only when an administrator asks.";
+}
+
 function hoursLabel(hours: number): string {
   return hours === 1 ? "hour" : `${hours} hours`;
 }
@@ -193,7 +205,8 @@ export function OfflinePage() {
       <PageHeader
         eyebrow="System"
         title="Licensing & Offline"
-        description={vendorContact(online, mode, intervalHours)}
+        description={vendorSummary(online, mode, intervalHours)}
+        info={vendorContact(online, mode, intervalHours)}
         actions={
           data?.air_gapped ? (
             <Badge tone="outline" mono>
@@ -332,6 +345,7 @@ export function OfflinePage() {
               <PanelHeader
                 eyebrow="Offline content"
                 title="Bundles"
+                info="A bundle is a dated, Ed25519-signed archive from the vendor. A package bundle carries definition packages (the CVE database, Nuclei templates, header rules, probe lists and APK rules), each installed on its own. A v1 bundle carries the CVE feed and Nuclei templates under one version. Import verifies the signature, rejects downgrades and re-hashes every file."
                 actions={
                   canManage && (
                     <>
@@ -355,8 +369,8 @@ export function OfflinePage() {
                     title="No bundles imported"
                     description={
                       (definitions.data?.length ?? 0) > 0
-                        ? "No v1 bundle has been imported. Definition packages, above, came from a package bundle or from the vendor's Update Server."
-                        : "A bundle is a dated, Ed25519-signed archive from the vendor. A package bundle carries definition packages (the CVE database, Nuclei templates, header rules, probe lists and APK rules), each installed on its own. A v1 bundle carries the CVE feed and Nuclei templates under one version. Import verifies the signature, rejects downgrades and re-hashes every file."
+                        ? "Definition packages, above, came from a package bundle or from the vendor's Update Server."
+                        : "Import a signed bundle to load content."
                     }
                   />
                 </PanelBody>
@@ -658,7 +672,11 @@ function TrustRoot({ status }: { status: OfflineStatus }) {
     status.vendor_keys ?? (status.vendor_key_id ? [{ key_id: status.vendor_key_id, source: "configured" as const }] : []);
   return (
     <Panel>
-      <PanelHeader eyebrow="Trust root" title="Vendor signing key" />
+      <PanelHeader
+        eyebrow="Trust root"
+        title="Vendor signing key"
+        info="Ed25519 public key fingerprints. Every bundle and license must verify against one of them."
+      />
       <PanelBody className="space-y-3">
         {keys.length === 0 ? (
           <div className="flex items-start gap-2.5">
@@ -682,11 +700,6 @@ function TrustRoot({ status }: { status: OfflineStatus }) {
               </div>
             </div>
           ))
-        )}
-        {keys.length > 0 && (
-          <p className="text-xs text-fg-subtle">
-            Ed25519 public key fingerprints. Every bundle and license must verify against one of them.
-          </p>
         )}
         {status.dev_vendor_key && (
           <p className="flex items-start gap-2 border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
@@ -938,7 +951,10 @@ function UpdateSettings({ status }: { status: UpdateStatus }) {
   return (
     <PanelBody className="space-y-2.5 border-b border-border">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="label-mono">Updates</span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="label-mono">Updates</span>
+          <InfoTip label="About updates">{modeHelp(status.mode, hours)}</InfoTip>
+        </span>
         <Segmented
           label="How definitions are checked for"
           value={status.mode}
@@ -963,7 +979,6 @@ function UpdateSettings({ status }: { status: UpdateStatus }) {
           </>
         )}
       </div>
-      <p className="text-xs text-fg-muted">{modeHelp(status.mode, hours)}</p>
       <LastCheck status={status} />
 
       <Dialog open={confirming} onOpenChange={(o) => !save.isPending && setConfirming(o)}>

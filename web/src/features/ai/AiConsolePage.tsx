@@ -37,6 +37,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  InfoTip,
   inputClass,
   Panel,
   PanelBody,
@@ -94,6 +95,9 @@ const AGENT_ICON: Record<AgentKind, typeof Bot> = {
   round_designer: Route,
 };
 
+/** About what an agent card's two lines of description hold. */
+const AGENT_LINES = 100;
+
 const STATUS_META: Record<
   ProposalStatus,
   { label: string; dot: "accent" | "neutral" | "danger" | "pending"; badge: "accent" | "outline" | "danger" }
@@ -150,7 +154,8 @@ export function AiConsolePage() {
       <PageHeader
         eyebrow="System"
         title="AI Console"
-        description="The AI only proposes — every suggestion is reviewed and approved by a human before the deterministic engine acts. Target content is passed as data, never instructions, and evidence is redacted before any model sees it."
+        description="The AI only proposes; a person approves every change."
+        info="The AI only proposes — every suggestion is reviewed and approved by a human before the deterministic engine acts. Target content is passed as data, never instructions, and evidence is redacted before any model sees it."
         actions={<NewProposalButton agents={agentsQ.data ?? []} enabled={!!s?.enabled && s.mode !== "misconfigured"} />}
       />
       <PageBody className="space-y-4">
@@ -240,8 +245,10 @@ export function AiConsolePage() {
                       <div className="flex items-center gap-1.5">
                         <span className="text-sm font-medium text-fg">{a.title}</span>
                         <Badge tone="outline" mono>{a.subject_type}</Badge>
+                        {/* Two lines on the card; a longer description is all in the tip. */}
+                        {a.description.length > AGENT_LINES && <InfoTip label={`About ${a.title}`}>{a.description}</InfoTip>}
                       </div>
-                      <p className="mt-0.5 text-xs text-fg-muted">{a.description}</p>
+                      <p className="mt-0.5 line-clamp-2 text-xs text-fg-muted">{a.description}</p>
                       <AgentRecord agent={a} stats={agentStats.get(a.kind)} days={days} />
                     </div>
                   </div>
@@ -435,9 +442,11 @@ function ProposedInputTests({ proposed }: { proposed: Record<string, unknown> })
         ))}
       </ul>
       <p className="text-xs text-fg-subtle">
-        The engine makes the values it sends from the page's own rules; a proposal's own values are listed above,
-        each checked against the rule it is for. Approving plans a scan, which waits for a person's approval before
-        anything is sent.
+        Approving plans a scan, which waits for a person's approval before anything is sent.{" "}
+        <InfoTip label="About the values sent">
+          The engine makes the values it sends from the page's own rules; a proposal's own values are listed above,
+          each checked against the rule it is for.
+        </InfoTip>
       </p>
       {Number(proposed.post_forms) > 0 &&
         (proposed.post_forms_authorized ? (
@@ -541,8 +550,10 @@ function ProposedRound({ proposed }: { proposed: Record<string, unknown> }) {
         </p>
       )}
       <p className="text-xs text-fg-subtle">
-        The designer chooses from a fixed list; every address, parameter and value is the engine's own. Approving plans
-        this round as a scan, which waits for a person's approval before anything is sent.
+        Approving plans this round as a scan, which waits for a person's approval before anything is sent.{" "}
+        <InfoTip label="About the round designer">
+          The designer chooses from a fixed list; every address, parameter and value is the engine's own.
+        </InfoTip>
       </p>
     </div>
   );

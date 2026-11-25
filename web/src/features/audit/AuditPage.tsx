@@ -208,7 +208,8 @@ export function AuditPage() {
       <PageHeader
         eyebrow="Govern"
         title="Audit log"
-        description="Append-only, hash-chained record of every privileged action. Rows cannot be edited or deleted."
+        description="Append-only, hash-chained record of every privileged action."
+        info="Rows cannot be edited or deleted."
         actions={
           <ChainStatus
             verify={verify.data}

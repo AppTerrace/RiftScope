@@ -13,6 +13,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  InfoTip,
   Input,
   Label,
   Panel,
@@ -81,7 +82,8 @@ export function ApiTokensPage() {
       <PageHeader
         eyebrow="Account"
         title="API tokens"
-        description="Personal tokens for CI and scripts. A token acts as you, with your role's permissions — it can plan scans and read results, but approvals and grants always need a signed-in person."
+        description="Personal tokens for CI and scripts."
+        info="A token acts as you, with your role's permissions — it can plan scans and read results, but approvals and grants always need a signed-in person."
         actions={<CreateTokenDialog />}
       />
       <PageBody className="space-y-4">
@@ -371,19 +373,16 @@ function CreateTokenDialog() {
                 </SelectContent>
               </Select>
             </Field>
-            <div className="flex items-start gap-2.5">
-              <Checkbox
-                id="token-read-only"
-                checked={readOnly}
-                onCheckedChange={(v) => setReadOnly(v === true)}
-                className="mt-0.5"
-              />
-              <div>
+            <div className="flex items-center gap-2.5">
+              <Checkbox id="token-read-only" checked={readOnly} onCheckedChange={(v) => setReadOnly(v === true)} />
+              <span className="inline-flex items-center gap-1.5">
                 <Label htmlFor="token-read-only" className="text-sm text-fg">
                   Read-only
                 </Label>
-                <p className="text-xs text-fg-subtle">Can only make GET requests: read results, never plan a scan or change anything.</p>
-              </div>
+                <InfoTip label="About Read-only">
+                  Can only make GET requests: read results, never plan a scan or change anything.
+                </InfoTip>
+              </span>
             </div>
             {create.isError && (
               <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
