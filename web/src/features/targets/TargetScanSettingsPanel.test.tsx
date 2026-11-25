@@ -92,8 +92,8 @@ describe("TargetScanSettingsPanel", () => {
     expect(screen.getByText(/needs all three/)).toBeInTheDocument();
     expect(save).toBeDisabled();
     expect(screen.getByRole("switch", { name: "Send the reset form as JSON" })).toBeDisabled();
-    await userEvent.type(screen.getByLabelText("Field for the account"), "email");
-    await userEvent.type(screen.getByLabelText("Account you own the mailbox of"), "me@example.com");
+    await userEvent.type(screen.getByLabelText("Account field"), "email");
+    await userEvent.type(screen.getByLabelText("Account you own"), "me@example.com");
     expect(screen.queryByText(/needs all three/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("switch", { name: "Send the reset form as JSON" }));
     await userEvent.click(save);
@@ -131,7 +131,7 @@ describe("TargetScanSettingsPanel", () => {
   it("shows a stored reset test", () => {
     renderPanel(target({ reset_url: "/forgot", reset_field: "email", reset_account: "me@example.com" }));
     expect(screen.getByLabelText("Reset form path")).toHaveValue("/forgot");
-    expect(screen.getByLabelText("Account you own the mailbox of")).toHaveValue("me@example.com");
+    expect(screen.getByLabelText("Account you own")).toHaveValue("me@example.com");
   });
 
   it("refuses input the server would reject", async () => {

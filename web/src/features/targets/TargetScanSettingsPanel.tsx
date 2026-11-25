@@ -268,38 +268,43 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
             Filled in, it <strong>sends one reset mail to the account</strong>, so name one whose
             mailbox you own.
           </p>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field id="ts-reset-url" label="Reset form path" error={resetError}>
-              <Input
-                id="ts-reset-url"
-                disabled={!canManage}
-                aria-invalid={!!resetError}
-                value={form.resetUrl}
-                onChange={(e) => set("resetUrl", e.target.value)}
-                placeholder="/forgot-password"
-                className="font-mono text-xs"
-              />
-            </Field>
-            <Field id="ts-reset-field" label="Field for the account">
-              <Input
-                id="ts-reset-field"
-                disabled={!canManage}
-                value={form.resetField}
-                onChange={(e) => set("resetField", e.target.value)}
-                placeholder="email"
-                className="font-mono text-xs"
-              />
-            </Field>
-            <Field id="ts-reset-account" label="Account you own the mailbox of">
-              <Input
-                id="ts-reset-account"
-                disabled={!canManage}
-                value={form.resetAccount}
-                onChange={(e) => set("resetAccount", e.target.value)}
-                placeholder="pentest@example.com"
-                className="font-mono text-xs"
-              />
-            </Field>
+          {/* Three across only where the group is wide enough for each label
+              on one line — the panel is half the page on a wide screen — so
+              the three boxes line up; narrower, they stack. */}
+          <div className="@container">
+            <div className="grid gap-3 @sm:grid-cols-3">
+              <Field id="ts-reset-url" label="Reset form path" error={resetError}>
+                <Input
+                  id="ts-reset-url"
+                  disabled={!canManage}
+                  aria-invalid={!!resetError}
+                  value={form.resetUrl}
+                  onChange={(e) => set("resetUrl", e.target.value)}
+                  placeholder="/forgot-password"
+                  className="font-mono text-xs"
+                />
+              </Field>
+              <Field id="ts-reset-field" label="Account field">
+                <Input
+                  id="ts-reset-field"
+                  disabled={!canManage}
+                  value={form.resetField}
+                  onChange={(e) => set("resetField", e.target.value)}
+                  placeholder="email"
+                  className="font-mono text-xs"
+                />
+              </Field>
+              <Field id="ts-reset-account" label="Account you own">
+                <Input
+                  id="ts-reset-account"
+                  disabled={!canManage}
+                  value={form.resetAccount}
+                  onChange={(e) => set("resetAccount", e.target.value)}
+                  placeholder="pentest@example.com"
+                  className="font-mono text-xs"
+                />
+              </Field>
+            </div>
           </div>
           <div className="mt-3 flex items-center gap-2 text-xs text-fg-muted">
             <Switch
