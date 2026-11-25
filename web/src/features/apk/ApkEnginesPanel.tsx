@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { Badge, ErrorState, Panel, PanelBody, PanelHeader, TableSkeleton } from "@/components/ui";
+import { Badge, ErrorState, InfoTip, Panel, PanelBody, PanelHeader, TableSkeleton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { APK_STAGE } from "@/lib/labels";
 import type { ApkEngines } from "@/lib/types_apk";
@@ -16,7 +16,11 @@ export function ApkEnginesPanel() {
   const e = query.data;
   return (
     <Panel className="overflow-hidden">
-      <PanelHeader eyebrow="Mobile apps" title="Deep analysis" />
+      <PanelHeader
+        eyebrow="Mobile apps"
+        title="Deep analysis"
+        info="After the built-in checks, an uploaded APK goes through these stages in the background, on the scan executor. Each is optional; one that is not set up is skipped and says so on the analysis."
+      />
       {query.isPending ? (
         <PanelBody>
           <TableSkeleton rows={3} cols={2} />
@@ -25,11 +29,6 @@ export function ApkEnginesPanel() {
         <ErrorState message={(query.error as Error | null)?.message} onRetry={() => void query.refetch()} />
       ) : (
         <>
-          <p className="border-b border-border px-3.5 py-2.5 text-xs text-fg-muted">
-            After the built-in checks, an uploaded APK goes through these stages in the background, on
-            the scan executor. Each is optional; one that is not set up is skipped and says so on the
-            analysis.
-          </p>
           <ul className="divide-y divide-border text-xs">
             {APK_STAGE.map(({ id, label, hint }) => {
               const stage = e.stages[id];
@@ -38,8 +37,10 @@ export function ApkEnginesPanel() {
               return (
                 <li key={id} className="flex items-start justify-between gap-3 px-3.5 py-2.5">
                   <div className="min-w-0">
-                    <div className="text-sm text-fg">{label}</div>
-                    <div className="text-fg-subtle">{hint}</div>
+                    <div className="flex items-center gap-1.5 text-sm text-fg">
+                      {label}
+                      <InfoTip label={`About ${label}`}>{hint}.</InfoTip>
+                    </div>
                     {!ready && stage?.detail && <div className="mt-1 text-fg-muted">{stage.detail}</div>}
                     {unreachable && <div className="mt-1 text-fg-muted">{e.mobsf.detail}</div>}
                     {id === "decompile" && ready && !e.apktool && (

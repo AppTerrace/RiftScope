@@ -1,6 +1,7 @@
 import type { HTMLAttributes, ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
+import { InfoTip } from "./InfoTip";
 
 /** A bordered region. Flat by design: 1px hairline, no drop shadow. */
 export function Panel({ className, ...props }: HTMLAttributes<HTMLElement>) {
@@ -12,17 +13,22 @@ export function Panel({ className, ...props }: HTMLAttributes<HTMLElement>) {
   );
 }
 
+/** `info` is what the panel is for and how it works: an ⓘ beside the title
+ *  opens it, so the panel's body holds the panel's content. */
 export function PanelHeader({
   title,
   eyebrow,
   actions,
+  info,
   className,
 }: {
   title: ReactNode;
   eyebrow?: string;
   actions?: ReactNode;
+  info?: ReactNode;
   className?: string;
 }) {
+  const about = typeof title === "string" ? title : eyebrow ? eyebrow.toLowerCase() : "this panel";
   return (
     <header
       className={cn(
@@ -32,7 +38,10 @@ export function PanelHeader({
     >
       <div className="flex min-w-0 items-baseline gap-2.5">
         {eyebrow && <span className="label-mono">{eyebrow}</span>}
-        <h2 className="truncate text-sm font-medium text-fg">{title}</h2>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h2 className="truncate text-sm font-medium text-fg">{title}</h2>
+          {info && <InfoTip label={`About ${about}`}>{info}</InfoTip>}
+        </div>
       </div>
       {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
     </header>

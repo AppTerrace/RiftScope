@@ -7,8 +7,10 @@ import {
   Badge,
   Button,
   Field,
+  InfoTip,
   Input,
   Pagination,
+  PanelHeader,
   Segmented,
   Select,
   SelectContent,
@@ -102,6 +104,72 @@ describe("Field", () => {
     expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "false");
     expect(screen.getByLabelText("Password")).toHaveAccessibleDescription("Caps Lock is on");
     expect(screen.getByTestId("row")).not.toHaveAttribute("aria-describedby");
+  });
+});
+
+describe("InfoTip", () => {
+  it("opens the explanation on a click and closes it on Escape", async () => {
+    const user = userEvent.setup();
+    render(<InfoTip label="About passive rate">Requests per second while the scan only watches.</InfoTip>);
+    expect(screen.queryByText("Requests per second while the scan only watches.")).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "About passive rate" });
+    await user.click(button);
+    expect(screen.getByRole("dialog", { name: "About passive rate" })).toHaveTextContent(
+      "Requests per second while the scan only watches.",
+    );
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+  });
+
+  it("does not click the row it sits in", async () => {
+    const user = userEvent.setup();
+    const onRow = vi.fn();
+    render(
+      // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+      <div onClick={onRow}>
+        Row <InfoTip label="About the row">What the row is.</InfoTip>
+      </div>,
+    );
+    await user.click(screen.getByRole("button", { name: "About the row" }));
+    await user.click(screen.getByRole("dialog", { name: "About the row" }));
+    expect(onRow).not.toHaveBeenCalled();
+  });
+});
+
+describe("Field tip / PanelHeader info", () => {
+  it("puts a field's tip beside its label and keeps it as the control's description", async () => {
+    const user = userEvent.setup();
+    render(
+      <Field id="f-ua" label="User-Agent" hint="Optional" tip="Sent on every request.">
+        <Input id="f-ua" />
+      </Field>,
+    );
+    const input = screen.getByLabelText("User-Agent");
+    expect(input).toHaveAttribute("aria-describedby", "f-ua-hint f-ua-tip");
+    expect(input).toHaveAccessibleDescription("Optional Sent on every request.");
+    await user.click(screen.getByRole("button", { name: "About User-Agent" }));
+    expect(screen.getByRole("dialog", { name: "About User-Agent" })).toHaveTextContent("Sent on every request.");
+  });
+
+  it("keeps the tip after an error replaces the hint", () => {
+    render(
+      <Field id="f-n" label="Rate" hint="Requests per second" tip="How fast." error="Between 1 and 50">
+        <Input id="f-n" />
+      </Field>,
+    );
+    expect(screen.getByLabelText("Rate")).toHaveAttribute("aria-describedby", "f-n-error f-n-tip");
+  });
+
+  it("opens a panel's explanation from beside its title", async () => {
+    const user = userEvent.setup();
+    render(<PanelHeader eyebrow="Engine" title="Engine settings" info="How every scan behaves on the wire." />);
+    expect(screen.getByRole("heading", { name: "Engine settings" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "About Engine settings" }));
+    expect(screen.getByRole("dialog", { name: "About Engine settings" })).toHaveTextContent(
+      "How every scan behaves on the wire.",
+    );
   });
 });
 

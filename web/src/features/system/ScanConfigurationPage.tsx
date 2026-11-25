@@ -1,16 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Download,
-  FileUp,
-  Gauge,
-  ListPlus,
-  Plus,
-  Radar,
-  RotateCcw,
-  ShieldAlert,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import { Download, FileUp, ListPlus, Plus, RotateCcw, Trash2, Upload } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
@@ -24,6 +13,7 @@ import {
   DialogTrigger,
   ErrorState,
   Field,
+  InfoTip,
   Input,
   inputClass,
   Panel,
@@ -383,19 +373,28 @@ type NumericKey =
   | "crawl_max_pages"
   | "crawl_max_depth";
 
-const NUMERIC: { key: NumericKey; label: string; hint: string; min: number; max: number; step: number }[] = [
-  { key: "rate_passive", label: "Passive rate", hint: "Requests per second", min: 0.1, max: 50, step: 0.5 },
-  { key: "rate_active", label: "Active rate", hint: "Requests per second", min: 0.1, max: 50, step: 0.5 },
-  { key: "rate_thorough", label: "Thorough rate", hint: "Requests per second", min: 0.1, max: 50, step: 0.5 },
-  { key: "request_timeout_seconds", label: "Request timeout", hint: "Seconds before a request is abandoned", min: 1, max: 60, step: 1 },
-  { key: "max_requests_per_scan", label: "Request budget", hint: "Most requests the built-in checks send in one scan; 0 = no cap", min: 0, max: 1000000, step: 100 },
-  { key: "nuclei_rate_limit", label: "Nuclei rate", hint: "Requests per second for the Nuclei engine", min: 1, max: 500, step: 1 },
-  { key: "nuclei_timeout_seconds", label: "Nuclei time limit", hint: "Seconds before a Nuclei run is stopped and its findings kept; rate × limit caps its requests", min: 60, max: 86400, step: 60 },
-  { key: "zap_timeout_seconds", label: "ZAP time limit", hint: "Seconds one ZAP passive scan may take: its spider gets part of it, and at the limit ZAP is stopped", min: 180, max: 86400, step: 60 },
-  { key: "zap_active_timeout_seconds", label: "ZAP active time limit", hint: "Seconds one ZAP active scan may take: the requests it starts from, the attack and the report", min: 300, max: 86400, step: 60 },
-  { key: "max_concurrent_scans", label: "Max concurrent scans", hint: "Scans running at once, one per target; the rest wait in the queue", min: 1, max: 20, step: 1 },
-  { key: "crawl_max_pages", label: "Crawl page cap", hint: "Most pages an opted-in crawl fetches; each gets the per-page checks", min: 1, max: 500, step: 5 },
-  { key: "crawl_max_depth", label: "Crawl depth", hint: "Links followed from the base URL; 0 = the base page only", min: 0, max: 10, step: 1 },
+/** `unit` stays under the field with the default; `tip` is behind the ⓘ. */
+const NUMERIC: {
+  key: NumericKey;
+  label: string;
+  unit: string;
+  tip?: string;
+  min: number;
+  max: number;
+  step: number;
+}[] = [
+  { key: "rate_passive", label: "Passive rate", unit: "Requests per second", min: 0.1, max: 50, step: 0.5 },
+  { key: "rate_active", label: "Active rate", unit: "Requests per second", min: 0.1, max: 50, step: 0.5 },
+  { key: "rate_thorough", label: "Thorough rate", unit: "Requests per second", min: 0.1, max: 50, step: 0.5 },
+  { key: "request_timeout_seconds", label: "Request timeout", unit: "Seconds", tip: "Seconds before a request is abandoned.", min: 1, max: 60, step: 1 },
+  { key: "max_requests_per_scan", label: "Request budget", unit: "Requests · 0 = no cap", tip: "Most requests the built-in checks send in one scan; 0 = no cap.", min: 0, max: 1000000, step: 100 },
+  { key: "nuclei_rate_limit", label: "Nuclei rate", unit: "Requests per second", tip: "Requests per second for the Nuclei engine.", min: 1, max: 500, step: 1 },
+  { key: "nuclei_timeout_seconds", label: "Nuclei time limit", unit: "Seconds", tip: "Seconds before a Nuclei run is stopped and its findings kept; rate × limit caps its requests.", min: 60, max: 86400, step: 60 },
+  { key: "zap_timeout_seconds", label: "ZAP time limit", unit: "Seconds", tip: "Seconds one ZAP passive scan may take: its spider gets part of it, and at the limit ZAP is stopped.", min: 180, max: 86400, step: 60 },
+  { key: "zap_active_timeout_seconds", label: "ZAP active time limit", unit: "Seconds", tip: "Seconds one ZAP active scan may take: the requests it starts from, the attack and the report.", min: 300, max: 86400, step: 60 },
+  { key: "max_concurrent_scans", label: "Max concurrent scans", unit: "Scans", tip: "Scans running at once, one per target; the rest wait in the queue.", min: 1, max: 20, step: 1 },
+  { key: "crawl_max_pages", label: "Crawl page cap", unit: "Pages", tip: "Most pages an opted-in crawl fetches; each gets the per-page checks.", min: 1, max: 500, step: 5 },
+  { key: "crawl_max_depth", label: "Crawl depth", unit: "Links · 0 = base page only", tip: "Links followed from the base URL; 0 = the base page only.", min: 0, max: 10, step: 1 },
 ];
 
 /** How every scan behaves on the wire, which checks are off, and who approves. */
@@ -475,6 +474,7 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
       <PanelHeader
         eyebrow="Engine"
         title="Engine settings"
+        info="How every scan behaves on the wire. The values are frozen into each plan, so a reviewer approves exactly what will run; a single scan can still set its own rate and checks."
         actions={
           <div className="flex items-center gap-2">
             {customised ? <Badge tone="accent">customised</Badge> : <Badge tone="outline" mono>defaults</Badge>}
@@ -487,12 +487,6 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
         }
       />
       <PanelBody className="space-y-4">
-        <p className="flex items-start gap-1.5 text-sm text-fg-muted">
-          <Gauge className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" />
-          How every scan behaves on the wire. The values are frozen into each plan, so a reviewer
-          approves exactly what will run; a single scan can still set its own rate and checks.
-        </p>
-
         {query.isPending ? (
           <TableSkeleton rows={3} cols={3} />
         ) : query.isError ? (
@@ -505,7 +499,8 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
                   key={f.key}
                   id={`es-${f.key}`}
                   label={f.label}
-                  hint={`${f.hint} · default ${defaults?.[f.key].toLocaleString()}`}
+                  hint={`${f.unit} · default ${defaults?.[f.key].toLocaleString()}`}
+                  tip={f.tip}
                   error={draft && f.key in draft ? errors[f.key] : undefined}
                 >
                   <Input
@@ -527,7 +522,7 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
             <Field
               id="es-user-agent"
               label="User-Agent"
-              hint="Sent on every request, so the target's owner can recognise or allow-list assessment traffic."
+              tip="Sent on every request, so the target's owner can recognise or allow-list assessment traffic."
               error={draft && "user_agent" in draft ? errors.user_agent : undefined}
             >
               <Input
@@ -541,7 +536,13 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
             </Field>
 
             <div>
-              <div className="label-mono mb-1.5">Built-in checks</div>
+              <div className="mb-1.5 flex items-center gap-1.5">
+                <span className="label-mono">Built-in checks</span>
+                <InfoTip label="About built-in checks">
+                  An unticked check is left out of every scan, whatever intensity or selection is chosen.
+                  Findings it reported earlier are kept and are not treated as fixed.
+                </InfoTip>
+              </div>
               <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
                 {query.data.checks.map((c) => {
                   const on = !disabledChecks.includes(c.id);
@@ -563,10 +564,6 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
                   );
                 })}
               </div>
-              <p className="mt-1.5 text-xs text-fg-subtle">
-                An unticked check is left out of every scan, whatever intensity or selection is chosen.
-                Findings it reported earlier are kept and are not treated as fixed.
-              </p>
             </div>
 
             <div>
@@ -595,12 +592,17 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
                   className="mt-0.5"
                 />
                 <span className="text-sm text-fg">
-                  Run ZAP&apos;s persistent cross-site-scripting rules
+                  <span className="inline-flex items-center gap-1.5">
+                    Run ZAP&apos;s persistent cross-site-scripting rules
+                    <InfoTip label="About ZAP's persistent cross-site-scripting rules">
+                      Off by default. These rules write script text into whatever the target keeps — a
+                      comment, a profile — and it stays there. Every other rule of an active scan is on a
+                      vetted list; the rules that try to crash or exhaust a target never run, whatever is
+                      set here. A plan freezes this switch as it stood when the plan was made.
+                    </InfoTip>
+                  </span>
                   <span className="mt-0.5 block text-xs text-fg-subtle">
-                    Off by default. These rules write script text into whatever the target keeps — a
-                    comment, a profile — and it stays there. Every other rule of an active scan is on a
-                    vetted list; the rules that try to crash or exhaust a target never run, whatever is
-                    set here. A plan freezes this switch as it stood when the plan was made.
+                    Writes script text into what the target keeps, and it stays there.
                   </span>
                 </span>
               </div>
@@ -678,6 +680,14 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
       <PanelHeader
         eyebrow="Engine"
         title="Nuclei templates"
+        info={
+          <>
+            Nuclei templates run thousands of non-destructive CVE and misconfiguration checks; all traffic
+            stays scope-enforced. The vendor's vetted set arrives with a signed bundle, imported under
+            System → Licensing &amp; Offline. A set of your own (a .zip or .tar.gz) can be uploaded here
+            and is then used instead.
+          </>
+        }
         actions={
           <>
             <EditionBadge feature="scan.nuclei" />
@@ -692,14 +702,6 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
         }
       />
       <PanelBody className="space-y-3">
-        <p className="flex items-center gap-1.5 text-sm text-fg-muted">
-          <Radar className="size-3.5 shrink-0 text-fg-subtle" />
-          Nuclei templates run thousands of non-destructive CVE and misconfiguration checks; all traffic
-          stays scope-enforced. The vendor's vetted set arrives with a signed bundle, imported under
-          System → Licensing &amp; Offline. A set of your own (a .zip or .tar.gz) can be uploaded here
-          and is then used instead.
-        </p>
-
         {n && (
           <div className="rounded-[var(--radius-md)] border border-border px-3 py-2 text-xs">
             {n.templates ? (
@@ -769,10 +771,14 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
               className="text-xs text-fg-muted underline hover:text-fg"
               target="_blank"
               rel="noreferrer"
-              title="The whole upstream library, not the vendor's vetted set. RiftScope still runs only its HTTP templates, none tagged dos or fuzz, and those tagged intrusive only in a scan that carries the destructive authorization."
             >
               Upstream library (unvetted)
             </a>
+            <InfoTip label="About the upstream library">
+              The whole upstream library, not the vendor's vetted set. RiftScope still runs only its HTTP
+              templates, none tagged dos or fuzz, and those tagged intrusive only in a scan that carries the
+              destructive authorization.
+            </InfoTip>
           </div>
         )}
         {upload.isPending && (
@@ -867,6 +873,14 @@ function SecurityHeaderRulesPanel({ canManage }: { canManage: boolean }) {
       <PanelHeader
         eyebrow="Checks"
         title="Security header rules"
+        info={
+          <>
+            Each rule reports a missing response header with the severity, CWE, OWASP category and CVSS
+            you set here — the data behind the “Missing security header” findings. Edit a rule, turn one
+            off, or add your own; changes apply to the next scan. A field you changed stays yours when the
+            vendor's rules are updated; the others follow the update.
+          </>
+        }
         actions={
           <div className="flex items-center gap-2">
             {query.data && <SourceBadge source={query.data.source} />}
@@ -878,14 +892,6 @@ function SecurityHeaderRulesPanel({ canManage }: { canManage: boolean }) {
         }
       />
       <PanelBody className="space-y-3">
-        <p className="flex items-start gap-1.5 text-sm text-fg-muted">
-          <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" />
-          Each rule reports a missing response header with the severity, CWE, OWASP category and CVSS
-          you set here — the data behind the “Missing security header” findings. Edit a rule, turn one
-          off, or add your own; changes apply to the next scan. A field you changed stays yours when the
-          vendor's rules are updated; the others follow the update.
-        </p>
-
         {query.isPending ? (
           <TableSkeleton rows={4} cols={3} />
         ) : query.isError ? (
@@ -1244,6 +1250,7 @@ function CategoryPanel({
       <PanelHeader
         eyebrow="Probe list"
         title={cat.label}
+        info={cat.hint || undefined}
         actions={
           <div className="flex items-center gap-2">
             <SourceBadge source={source} />
@@ -1255,7 +1262,6 @@ function CategoryPanel({
         }
       />
       <PanelBody className="space-y-3">
-        {cat.hint && <p className="text-sm text-fg-muted">{cat.hint}</p>}
         {canManage && (
           <form
             className="flex flex-wrap items-center gap-2"

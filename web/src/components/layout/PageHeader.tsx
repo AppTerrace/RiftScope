@@ -1,15 +1,21 @@
 import type { ReactNode } from "react";
 
+import { InfoTip } from "@/components/ui/InfoTip";
+
+/** `description` is one line under the title; `info` is the rest — how the
+ *  page works, what it will not do — behind an ⓘ beside the title. */
 export function PageHeader({
   eyebrow,
   title,
   description,
+  info,
   actions,
   children,
 }: {
   eyebrow?: string;
   title: string;
   description?: ReactNode;
+  info?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
 }) {
@@ -18,7 +24,14 @@ export function PageHeader({
       <div className="flex flex-col gap-3 pb-4 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
         <div className="min-w-0">
           {eyebrow && <div className="label-mono mb-1.5">{eyebrow}</div>}
-          <h1 className="text-xl font-semibold tracking-[-0.015em] text-fg">{title}</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-semibold tracking-[-0.015em] text-fg">{title}</h1>
+            {info && (
+              <InfoTip label={`About ${title}`} side="bottom" align="start">
+                {info}
+              </InfoTip>
+            )}
+          </div>
           {description && <p className="mt-1 max-w-2xl text-sm text-fg-muted">{description}</p>}
         </div>
         {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
