@@ -926,7 +926,7 @@ def test_the_plan_of_a_form_login_target_says_what_it_allows_for(make_target) ->
     assert plan.estimated_requests == (
         anonymous.estimated_requests + login + again * (login + 1) + MAX_LOGIN_PAGE_LOOKUPS
     )
-    assert any(n.startswith("Login: the estimate allows for logging in") for n in plan.notes)
+    assert any(n.startswith("Login: the estimate allows up to") for n in plan.notes)
 
 
 # ── A script whose name changes with every build ─────────────────────────────

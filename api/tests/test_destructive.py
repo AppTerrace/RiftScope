@@ -177,10 +177,10 @@ def test_destructive_scan_plans_and_runs_when_authorized(
         assert notes[0].startswith("Destructive: 4 authorized attack class(es) — ")
         # …and of the target's own sign-in: this scan does not sign in, so
         # there is no account to ask about, and no reset form was named.
-        assert "the target's own sign-in is not tested for telling user names apart" in notes[2]
+        assert "the sign-in is not tested for telling user names apart" in notes[2]
         assert "No password-reset form is sent" in notes[2]
         # What whoever approves the plan is told the attacks do to the target.
-        assert "they read nothing out of a database and remove nothing" in notes[1]
+        assert "they read nothing out of a database, remove nothing" in notes[1]
         assert "whatever sending it does (a comment posted, a message mailed)" in notes[1]
         assert "an account that locks after a few may be locked" in notes[1]
         assert "small files per upload form are left on the target" in notes[1]

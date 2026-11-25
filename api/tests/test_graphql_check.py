@@ -533,8 +533,7 @@ def test_the_plan_says_what_the_check_does(make_target) -> None:
     assert any(n.startswith("GraphQL:") and "never a mutation" in n for n in plan.notes)
     assert any("by GET only" in n for n in plan.notes)
     assert any(
-        "a console for trying queries" in n and "without the scan's session" in n
-        for n in plan.notes
+        "query-console addresses" in n and "without the scan's session" in n for n in plan.notes
     )
     passive = build_plan(ScanProfile.FULL, ScanIntensity.PASSIVE, t)
     assert TestClass.GRAPHQL not in passive.test_classes

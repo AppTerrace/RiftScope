@@ -236,7 +236,7 @@ def test_a_scan_asks_as_each_account_and_as_nobody(
         ]
         notes = " ".join(plan["notes"])
         assert "as each account ('primary', 'alice', 'bob')" in notes
-        assert "signed out by the target's own logout address" in notes
+        assert "signed out by the target's logout address" in notes
         assert shop.requests == []  # a plan sends nothing
 
         assert c.post(f"/api/scans/{planned['id']}/approve", json={}).status_code == 200

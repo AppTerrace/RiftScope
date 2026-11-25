@@ -365,7 +365,7 @@ def test_the_plan_says_what_holds_nuclei_to_safe_methods() -> None:
     assert "GET/HEAD/OPTIONS only, all traffic scope-enforced" not in notes
     assert "the built-in checks send GET/HEAD/OPTIONS only" in notes
     # …and Nuclei's own note says what it rests on.
-    assert "only templates whose requests are GET, HEAD or OPTIONS are run" in notes
+    assert "only templates whose requests are GET, HEAD or OPTIONS run" in notes
     assert "over HTTPS nothing below Nuclei can see a request's method" in notes
 
     destructive = build_plan(
@@ -377,7 +377,7 @@ def test_the_plan_says_what_holds_nuclei_to_safe_methods() -> None:
         nuclei_available=True,
     )
     notes = "\n".join(destructive.notes)
-    assert "templates that send POST, PUT, PATCH or DELETE run too" in notes
+    assert "templates that send POST, PUT, PATCH or DELETE run, and so do intrusive ones" in notes
     assert "only templates whose requests are GET" not in notes
 
 
@@ -1058,8 +1058,8 @@ def test_the_plan_says_what_nuclei_may_send_and_what_does_not_bind_it() -> None:
     assert plan.estimated_requests == base.estimated_requests + 20 * 3600
     note = next(n for n in plan.notes if n.startswith("Nuclei: template-driven"))
     assert "about 72,000 requests" in note
-    assert "not counted against this plan's request budget of 5,000" in note
-    assert not any("fewer than 1 request/second" in n for n in plan.notes)
+    assert "Not counted against this plan's request budget of 5,000" in note
+    assert not any("below 1 request/second" in n for n in plan.notes)
 
     slow = build_plan(
         ScanProfile.FULL,
@@ -1075,7 +1075,7 @@ def test_the_plan_says_what_nuclei_may_send_and_what_does_not_bind_it() -> None:
     )
     assert slow.nuclei_rate_limit == 1 and slow.estimated_requests == base.estimated_requests + 3600
     assert (
-        "Nuclei cannot send fewer than 1 request/second: it runs at 1, above this target's "
+        "Nuclei cannot go below 1 request/second: it runs at 1, above this target's "
         "ceiling of 0.2 — leave Nuclei out if that is too fast for this target"
     ) in slow.notes
 

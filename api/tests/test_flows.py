@@ -687,7 +687,7 @@ def test_a_flow_is_recorded_learned_reviewed_approved_and_tested(
         assert learn["plan"]["test_classes"] == []
         notes = "\n".join(learn["plan"]["notes"])
         assert "'Checkout' is walked once by the scan's browser" in notes
-        assert "IS MADE, ONCE, AND STAYS" in notes and "nothing is tested by this scan" in notes
+        assert "IS MADE, ONCE, AND STAYS" in notes and "nothing is tested" in notes
         assert client.post(f"/api/scans/{learn['id']}/approve", json={}).status_code == 200
         done = _wait(client, learn["id"], 180)
         if done["status"] != "completed" and "did not start" in json.dumps(done):
@@ -752,10 +752,10 @@ def test_a_flow_is_recorded_learned_reviewed_approved_and_tested(
         assert r.status_code == 201, r.text
         test = r.json()
         notes = "\n".join(test["plan"]["notes"])
-        assert "'Checkout' is run 7 time(s), each to its end" in notes
+        assert "'Checkout' is run 7 time(s) to its end" in notes
         assert "IS MADE EACH TIME AND STAYS" in notes
         assert "Flow test — Without POST /checkout/pay: GET /shop → POST /cart/add" in notes
-        assert "sent in the same instant" in notes and "waits two intervals" in notes
+        assert "sent at the same instant" in notes and "waits two intervals" in notes
         assert "only if that did not go through" in notes
         assert test["plan"]["estimated_requests"] >= sum(
             len(t["sends"]) for t in test["plan"]["flow"]["tests"]

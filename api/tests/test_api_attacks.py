@@ -450,8 +450,7 @@ def test_a_focus_scan_with_both_keys_attacks_the_functions_an_app_names(
         assert "a finding names its fields only" in notes[1]
         # …and how the functions are attacked: 8 of them, the 5 that are read.
         assert (
-            "the 8 approved function(s) are attacked as an API's — the 5 that are read"
-            in (notes[2])
+            "the 8 approved function(s) are attacked as an API — the 5 GET functions" in (notes[2])
         )
         # …and counts it: what a scan of pages sends, and what functions add.
         unscoped = client.post(
@@ -690,7 +689,7 @@ def test_a_specification_a_scan_is_served_becomes_functions_a_scan_then_tests(
         ]
         notes = " ".join(n for n in scan["plan"]["notes"] if n.startswith("Destructive:"))
         assert "api input validation: each function that writes" in notes
-        assert "the 3 whose specification states their body" in notes
+        assert "The 3 writing functions (POST, PUT, PATCH) with a stated body" in notes
         assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
         s = _wait(client, scan["id"], seconds=240)
         assert s["status"] == "completed", s

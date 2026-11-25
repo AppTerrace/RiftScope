@@ -671,9 +671,9 @@ def test_planner_includes_zap_only_when_requested_and_available() -> None:
     assert on.estimated_requests > plain.estimated_requests
     assert on.as_dict()["zap_timeout_seconds"] == 900
     note = next(n for n in on.notes if n.startswith("ZAP:"))
-    assert "POST forms are not submitted" in note and "no attack requests" in note
+    assert "no POST forms" in note and "no attack requests" in note
     assert "At most 4 request(s)/second for at most 15 min" in note
-    assert not any("excluded paths" in n or "fewer than 1" in n for n in on.notes)
+    assert not any("excluded paths" in n or "below 1" in n for n in on.notes)
 
 
 def test_the_plan_says_what_zap_cannot_promise() -> None:
@@ -688,8 +688,8 @@ def test_the_plan_says_what_zap_cannot_promise() -> None:
     )
     notes = "\n".join(plan.notes)
     assert "At most 1 request(s)/second for at most 10 min" in notes
-    assert "ZAP cannot send fewer than 1 request/second" in notes and "rate of 0.5" in notes
-    assert "ZAP is told to leave this target's excluded paths alone" in notes
+    assert "ZAP cannot go below 1 request/second" in notes and "rate of 0.5" in notes
+    assert "ZAP is told to skip this target's excluded paths" in notes
 
     focus = build_plan(
         ScanProfile.FOCUS,
@@ -700,7 +700,7 @@ def test_the_plan_says_what_zap_cannot_promise() -> None:
         zap_available=True,
     )
     note = next(n for n in focus.notes if n.startswith("ZAP:"))
-    assert "its spider does not run" in note and "requested once (GET)" in note
+    assert "no spider" in note and "requested once (GET)" in note
 
 
 def test_scan_engines_endpoint_says_whether_zap_can_run(client, make_user, login, monkeypatch):
@@ -892,7 +892,7 @@ def test_the_plan_of_an_active_scan_needs_both_keys_and_says_what_zap_will_do() 
     # Without the destructive authorization ZAP reads, and does not attack.
     without = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, _target(), **asked)
     assert "zap_active" not in without.as_dict()
-    assert any("no attack requests are sent" in n for n in without.notes)
+    assert any("no attack requests" in n for n in without.notes)
 
     plan = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, _target(), destructive=True, **asked)
     frozen = plan.as_dict()
@@ -901,9 +901,9 @@ def test_the_plan_of_an_active_scan_needs_both_keys_and_says_what_zap_will_do() 
     assert frozen["zap_timeout_seconds"] == 1800
     notes = "\n".join(n for n in plan.notes if n.startswith("ZAP:"))
     assert "an ACTIVE scan — ZAP sends attack requests" in notes
-    assert "its spider does not run" in notes and "only vetted rules run" in notes
-    assert "Persistent cross-site scripting is not among them" in notes
-    assert "the scope proxy sees which host ZAP talks to, not which path" in notes
+    assert "Its spider does not run" in notes and "vetted rules run" in notes
+    assert "Persistent cross-site scripting is off" in notes
+    assert "the proxy sees the host, not the path" in notes
 
     switched = build_plan(
         ScanProfile.FULL,
@@ -916,7 +916,7 @@ def test_the_plan_of_an_active_scan_needs_both_keys_and_says_what_zap_will_do() 
     frozen = switched.as_dict()
     assert frozen["zap_active_stored_xss"] is True and 40014 in frozen["zap_active_rules"]
     assert frozen["zap_timeout_seconds"] == 600
-    assert any("Persistent cross-site scripting IS among the rules" in n for n in switched.notes)
+    assert any("Persistent cross-site scripting IS among them" in n for n in switched.notes)
 
 
 def test_zap_is_handed_what_the_attack_classes_would_attack_and_no_more() -> None:

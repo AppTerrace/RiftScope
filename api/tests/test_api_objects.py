@@ -363,7 +363,7 @@ def test_a_scan_of_approved_functions_asks_and_writes_as_another_account(
         # The plan is for these accounts, and says what it sends as them.
         assert [a["label"] for a in plan["accounts"]] == ["primary", "bob"]
         notes = "\n".join(plan["notes"])
-        assert "Access matrix: of the approved functions, the 6 that name an object" in notes
+        assert "Access matrix: 6 approved GET function(s) that name an object" in notes
         assert "Destructive: as another account ('primary', 'bob')" in notes
         assert "only for an object this run made itself" in notes
         assert "PUT /notes/{id}" in notes
@@ -480,7 +480,7 @@ def test_a_round_of_a_pentest_asks_for_the_objects_of_the_approved_functions(
         # Scoped to nothing — and the account checks are handed the functions.
         assert plan["scoped_endpoints"] == [] and plan.get("destructive_classes") == []
         assert {e["path"] for e in plan["account_functions"]} >= {"/notes/{id}", "/orders/{id}"}
-        assert "Access matrix: of the approved functions" in "\n".join(plan["notes"])
+        assert "approved GET function(s) that name an object" in "\n".join(plan["notes"])
         assert client.post(f"/api/scans/{scan_id}/approve", json={}).status_code == 200
         deadline = time.time() + 180
         while time.time() < deadline:
