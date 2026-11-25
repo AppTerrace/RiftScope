@@ -68,7 +68,7 @@ export function VerifyWithLetterDialog({
     >
       <DialogContent
         title="Verify with one letter"
-        description="Upload the signed authorization letter that covers these targets. A reviewer who neither uploaded it nor registered the targets must approve it."
+        description="Upload the signed authorization letter that covers these targets."
         footer={
           <>
             <DialogClose asChild>
@@ -99,7 +99,12 @@ export function VerifyWithLetterDialog({
               ))}
             </ul>
           </div>
-          <Field id="sl-file" label="Signed letter" hint="PDF, PNG, JPEG or plain text.">
+          <Field
+            id="sl-file"
+            label="Signed letter"
+            hint="PDF, PNG, JPEG or plain text."
+            tip="A reviewer who neither uploaded it nor registered the targets must approve it."
+          >
             <input
               id="sl-file"
               type="file"

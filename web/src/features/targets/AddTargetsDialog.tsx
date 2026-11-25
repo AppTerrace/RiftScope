@@ -266,8 +266,13 @@ export function AddTargetsDialog({ project }: { project: Project }) {
             label={range ? "Ranges" : "Targets"}
             hint={
               range
-                ? "One IPv4 range in CIDR form per line, optionally followed by a label: the network's own address, /22 or longer (at most 1024 addresses). Lines starting with # are ignored."
-                : "An IP, IP:port, hostname or full URL per line, optionally followed by a label. Lines starting with # are ignored."
+                ? "One IPv4 range in CIDR form per line, optionally followed by a label"
+                : "An IP, IP:port, hostname or full URL per line, optionally followed by a label"
+            }
+            tip={
+              range
+                ? "Each range is the network's own address, /22 or longer (at most 1024 addresses). Lines starting with # are ignored."
+                : "Lines starting with # are ignored."
             }
           >
             <textarea

@@ -176,7 +176,10 @@ describe("SchedulesPanel", () => {
   it("is read-only for someone who cannot run scans", async () => {
     renderPanel([APPROVED], "u9", (p) => p !== "scans:run");
     const row = (await screen.findByText("Nightly")).closest("li")!;
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    // Nothing to act on: the one button left is the tip that explains the approval.
+    expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "About standing approval",
+    ]);
     expect(screen.queryByRole("button", { name: /New schedule/ })).not.toBeInTheDocument();
   });
 

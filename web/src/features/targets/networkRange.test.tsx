@@ -158,7 +158,14 @@ describe("a network range's target page", () => {
     for (const present of ["Scans", "Schedules", "Gate", "Verification", "How it is tested"]) {
       expect(await screen.findByRole("heading", { name: present })).toBeInTheDocument();
     }
-    expect(screen.getByText(/there is no login, function catalog, Focus scan, crawl or\s+external engine for it/)).toBeInTheDocument();
+    // Why it has none of them is a click away, beside the panel's title.
+    await userEvent.click(screen.getByRole("button", { name: "About How it is tested" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "About How it is tested" })).getByText(
+        /there is no login, function catalog, Focus scan, crawl or\s+external engine for it/,
+      ),
+    ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     // A range keeps no coverage; its settings are a tab of their own.
     expect(screen.queryByRole("tab", { name: "Coverage" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Settings" }));

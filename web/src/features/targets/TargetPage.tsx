@@ -276,19 +276,31 @@ export function TargetPage() {
 function AppPanel({ ios }: { ios: boolean }) {
   return (
     <Panel>
-      <PanelHeader eyebrow="Mobile app" title="How it is tested" />
-      <div className="space-y-2 px-3.5 py-3 text-xs text-fg-muted">
+      <PanelHeader
+        eyebrow="Mobile app"
+        title="How it is tested"
+        info={
+          <>
+            <p>
+              What is found is filed below with this target&apos;s findings.{" "}
+              {ios
+                ? "Where MobSF and the AI review are set up, they follow the built-in checks in the background."
+                : "Where MobSF, the decompilers and the AI review are set up, they follow the built-in checks in the background."}
+            </p>
+            <p>
+              Nothing is sent over the network for it, so there is no ownership check, authorization gate,
+              scan or schedule. Its backends are tested as the project&apos;s web and API targets: the paths
+              the app names can be sent to their Function Catalog from a build&apos;s analysis.
+            </p>
+          </>
+        }
+      />
+      <div className="px-3.5 py-3 text-xs text-fg-muted">
         <p>
           This target is an {ios ? "iOS" : "Android"} app. Each build you upload is analysed here — never
-          installed or run — and what is found is filed below with this target's findings.{" "}
-          {ios
-            ? "Where MobSF and the AI review are set up, they follow the built-in checks in the background. An iOS app is not decompiled: an executable still encrypted by the App Store cannot be read, so upload the build your team made."
-            : "Where MobSF, the decompilers and the AI review are set up, they follow the built-in checks in the background."}
-        </p>
-        <p>
-          Nothing is sent over the network for it, so there is no ownership check, authorization gate,
-          scan or schedule. Its backends are tested as the project's web and API targets: the paths
-          the app names can be sent to their Function Catalog from a build's analysis.
+          installed or run.
+          {ios &&
+            " An iOS app is not decompiled: an executable still encrypted by the App Store cannot be read, so upload the build your team made."}
         </p>
       </div>
     </Panel>
@@ -299,18 +311,29 @@ function AppPanel({ ios }: { ios: boolean }) {
 function RangePanel() {
   return (
     <Panel>
-      <PanelHeader eyebrow="Network range" title="How it is tested" />
-      <div className="space-y-2 px-3.5 py-3 text-xs text-fg-muted">
+      <PanelHeader
+        eyebrow="Network range"
+        title="How it is tested"
+        info={
+          <>
+            <p>
+              A scan finds the hosts in it, then asks each host found on a list of TCP ports: a connection
+              is opened, what the service says first is read for a moment, and it is closed. Nothing is
+              sent and no login is tried.
+            </p>
+            <p>
+              A range has no application, so there is no login, function catalog, Focus scan, crawl or
+              external engine for it.
+            </p>
+          </>
+        }
+      />
+      <div className="px-3.5 py-3 text-xs text-fg-muted">
         <p>
-          This target is a range of addresses. A scan finds the hosts in it, then asks each host
-          found on a list of TCP ports: a connection is opened, what the service says first is read
-          for a moment, and it is closed. Nothing is sent and no login is tried.
-        </p>
-        <p>
-          A range has no application, so there is no login, function catalog, Focus scan, crawl or
-          external engine for it. Scanning it needs <span className="font-medium text-fg">Allow port scans</span>{" "}
-          on the project, and <span className="font-medium text-fg">Allow private and internal addresses</span>{" "}
-          when the range is inside a private network.
+          This target is a range of addresses. Scanning it needs{" "}
+          <span className="font-medium text-fg">Allow port scans</span> on the project, and{" "}
+          <span className="font-medium text-fg">Allow private and internal addresses</span> when the range
+          is inside a private network.
         </p>
       </div>
     </Panel>
