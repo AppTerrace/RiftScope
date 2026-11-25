@@ -110,11 +110,14 @@ describe("TargetVerificationPanel", () => {
       { permissions: ["targets:read", "targets:verify"] },
     );
     const letter = await screen.findByLabelText("Authorization letter");
+    expect(screen.getByText("A range is verified by a signed authorization letter that names it.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "About verifying a range" }));
     expect(
-      screen.getByText(
-        "A range is verified by a signed authorization letter that names it: a DNS record or a file on one host says nothing about the others.",
+      within(screen.getByRole("dialog", { name: "About verifying a range" })).getByText(
+        "A DNS record or a file on one host says nothing about the others.",
       ),
     ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     // No choice of method, and neither check that the API would refuse.
     expect(screen.queryByRole("radiogroup", { name: "Verification method" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check DNS record" })).not.toBeInTheDocument();

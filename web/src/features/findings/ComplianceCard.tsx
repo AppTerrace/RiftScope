@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ClipboardCheck, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { Button } from "@/components/ui";
+import { Button, InfoTip } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
@@ -37,6 +37,10 @@ export function ComplianceCard({ finding: f }: { finding: Finding }) {
         <div className="flex items-center gap-1.5">
           <ClipboardCheck className="size-3.5 text-fg-muted" aria-hidden />
           <span className="label-mono">Compliance</span>
+          <InfoTip label="About Compliance">
+            Whether a requirement applies depends on the system&apos;s scope. This is the assessment team&apos;s
+            mapping.
+          </InfoTip>
         </div>
         {can("ai:propose") && (
           <Button size="sm" loading={propose.isPending} onClick={() => propose.mutate()}>
@@ -67,9 +71,6 @@ export function ComplianceCard({ finding: f }: { finding: Finding }) {
               </ul>
             </div>
           ))}
-          <p className="text-2xs text-fg-subtle">
-            Whether a requirement applies depends on the system's scope. This is the assessment team's mapping.
-          </p>
         </div>
       )}
     </section>

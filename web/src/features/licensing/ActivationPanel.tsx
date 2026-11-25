@@ -1,7 +1,7 @@
 import { AlertTriangle, Download, Hourglass, Wifi } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { Button, CopyField, Panel, PanelBody, PanelHeader, Skeleton } from "@/components/ui";
+import { Button, CopyField, InfoTip, Panel, PanelBody, PanelHeader, Skeleton } from "@/components/ui";
 import { downloadText } from "@/lib/csv";
 import type { LicenseStatus } from "@/lib/types_ext";
 import { days } from "./editions";
@@ -47,14 +47,14 @@ export function ActivationPanel({ license }: { license: LicenseStatus }) {
 
         {a?.online && (
           <div className="space-y-2 border-b border-border pb-4">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="primary" onClick={() => online.mutate()} loading={online.isPending}>
                 <Wifi /> Activate online
               </Button>
-              <span className="min-w-0 flex-1 text-xs text-fg-subtle">
+              <InfoTip label="About Activate online" side="right">
                 Sends the license, this installation&rsquo;s ID and the RiftScope version to your vendor&rsquo;s server.
                 Nothing about targets, scans or findings.
-              </span>
+              </InfoTip>
             </div>
             {online.isError && (
               <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">

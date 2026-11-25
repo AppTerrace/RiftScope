@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, Download, FileSearch } from "lucide-react";
 import { useState } from "react";
 
-import { Button } from "@/components/ui";
+import { Button, InfoTip } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { Finding, FindingExchange, FindingProof } from "@/lib/types";
 
@@ -107,6 +107,10 @@ export function ProofCard({ finding: f }: { finding: Pick<Finding, "id"> }) {
         <div className="flex items-center gap-1.5">
           <FileSearch className="size-3.5 text-fg-muted" aria-hidden />
           <span className="label-mono">Proof</span>
+          <InfoTip label="About Proof">
+            What the scan sent and what it was answered. Sessions and secrets are masked: to send a request again,
+            put your own session in the masked place.
+          </InfoTip>
         </div>
         {kept.length > 0 && (
           <Button size="sm" asChild>
@@ -116,10 +120,6 @@ export function ProofCard({ finding: f }: { finding: Pick<Finding, "id"> }) {
           </Button>
         )}
       </div>
-      <p className="mt-1.5 text-xs text-fg-muted">
-        What the scan sent and what it was answered. Sessions and secrets are masked: to send a request again, put
-        your own session in the masked place.
-      </p>
       {kept.length > 0 && (
         <ul aria-label="Requests kept" className="mt-2 space-y-2">
           {kept.map((ex) => (

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookMarked, Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import {
@@ -48,6 +48,7 @@ export function ScanPresetsPanel({ canManage }: { canManage: boolean }) {
       <PanelHeader
         eyebrow="Run"
         title="Scan presets"
+        info="A preset is a saved combination of profile, intensity, checks, rate and Nuclei. Picking one in the Run-scan dialog fills the form; the scan is still planned, reviewed and approved like any other, and a preset never includes destructive checks."
         actions={
           <div className="flex items-center gap-2">
             <Badge tone="outline" mono>
@@ -67,12 +68,6 @@ export function ScanPresetsPanel({ canManage }: { canManage: boolean }) {
         }
       />
       <PanelBody className="space-y-3">
-        <p className="flex items-start gap-1.5 text-sm text-fg-muted">
-          <BookMarked className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" />
-          A preset is a saved combination of profile, intensity, checks, rate and Nuclei. Picking one in
-          the Run-scan dialog fills the form; the scan is still planned, reviewed and approved like any
-          other, and a preset never includes destructive checks.
-        </p>
         {query.isPending ? (
           <TableSkeleton rows={2} cols={3} />
         ) : query.isError ? (

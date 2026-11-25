@@ -172,7 +172,15 @@ describe("RunScanDialog · ZAP's active scan", () => {
     await userEvent.click(screen.getByRole("switch", { name: "Include destructive checks" }));
     expect(attack).toBeEnabled();
     await userEvent.click(attack);
-    expect(screen.getByText(/nothing it finds by itself — with a vetted list of rules/)).toBeInTheDocument();
+    // That a form is sent many times stays on the screen; how the attack works is behind its ⓘ.
+    expect(screen.getByText("A form sent by POST is sent many times, each time doing what it does.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "About Have ZAP attack (active scan)" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "About Have ZAP attack (active scan)" })).getByText(
+        /nothing it finds by itself — with a vetted list of rules/,
+      ),
+    ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "Build plan" }));
     await vi.waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ use_zap: true, zap_active: true, destructive: true });

@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Save, ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
-import { Button, Field, Input, Panel, PanelHeader, StatusDot, Switch, inputClass } from "@/components/ui";
+import { Button, Field, InfoTip, Input, Panel, PanelHeader, StatusDot, Switch, inputClass } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -67,6 +67,7 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
   const canManage = can("targets:manage");
   const saved = target.scan_settings;
   const range = target.type === "network_range";
+  const resetLegendId = useId();
 
   const [form, setForm] = useState<FormState>(() => toForm(saved));
   // Re-seed when the stored settings change (saved here or elsewhere); the key
@@ -129,6 +130,11 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
       <PanelHeader
         eyebrow="Scan settings"
         title="This target"
+        info={
+          range
+            ? "What every scan of this range must respect. Paths, request headers and certificates are about an application, and a range has none."
+            : "What every scan of this target must respect. A retest and a test login follow them too."
+        }
         actions={
           saved?.accept_invalid_certificate ? (
             <StatusDot tone="danger" label="Certificate not verified" />
@@ -138,17 +144,12 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
         }
       />
       <div className="space-y-4 px-3.5 py-3">
-        <p className="text-xs text-fg-muted">
-          {range
-            ? "What every scan of this range must respect. Paths, request headers and certificates are about an application, and a range has none."
-            : "What every scan of this target must respect. A retest and a test login follow them too."}
-        </p>
-
         {!range && (
         <Field
           id="ts-excluded"
           label="Excluded paths"
-          hint="One path prefix per line. The scanner never requests them; each refusal is in the scan's request log."
+          hint="One path prefix per line"
+          tip="The scanner never requests them; each refusal is in the scan's request log."
           error={pathError}
         >
           <textarea
@@ -168,10 +169,11 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
         <Field
           id="ts-rate"
           label={range ? "Maximum connection attempts per second" : "Maximum requests per second"}
-          hint={
+          hint="Empty = no ceiling"
+          tip={
             range
-              ? "Caps every plan's rate for the whole range. Empty = no ceiling."
-              : "Caps every plan's rate for this target (and Nuclei's). Empty = no ceiling."
+              ? "Caps every plan's rate for the whole range."
+              : "Caps every plan's rate for this target (and Nuclei's)."
           }
           error={rateError}
         >
@@ -197,7 +199,8 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
         <Field
           id="ts-headers"
           label="Extra request headers"
-          hint="One “Name: value” per line, sent on every request. Not for secrets: credentials go under Login, where they are encrypted, and always win."
+          hint="One “Name: value” per line. Not for secrets."
+          tip="Sent on every request. Credentials go under Login, where they are encrypted, and always win."
           error={parsed.error}
         >
           <textarea
@@ -229,22 +232,21 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
               aria-label="Accept this target's certificate"
               className="mt-0.5"
             />
-            <span>
-              <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
-                {form.acceptCertificate && <ShieldAlert className="size-3.5 text-danger" />}
-                Accept this target&apos;s certificate
-              </span>
-              <span className="mt-1 block text-xs text-fg-muted">
+            <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
+              {form.acceptCertificate && <ShieldAlert className="size-3.5 text-danger" />}
+              Accept this target&apos;s certificate
+              <InfoTip label="About Accept this target's certificate">
                 The scanner&apos;s requests to this target skip certificate verification, so a target
                 with a self-signed or internal-CA certificate can be scanned. Scope, window and
                 address checks still apply, the TLS check still reports what is wrong with the
                 certificate, and the change is recorded in the audit log.
-              </span>
+              </InfoTip>
             </span>
           </div>
         </div>
 
         <fieldset
+          aria-labelledby={resetLegendId}
           className={cn(
             "rounded-[var(--radius-md)] border p-3",
             resetGiven === 3
@@ -252,46 +254,57 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
               : "border-border",
           )}
         >
-          <legend className="px-1 text-sm font-medium text-fg">Password-reset test</legend>
+          {/* The group is named by the words alone, not by the tip's button. */}
+          <legend className="flex items-center gap-1.5 px-1 text-sm font-medium text-fg">
+            <span id={resetLegendId}>Password-reset test</span>
+            <InfoTip label="About Password-reset test">
+              Empty, no scan sends a reset form. Filled in, a scan that holds both destructive keys
+              and runs the default-passwords class sends the form twice: once for a name that does
+              not exist, once for the account below. The scan reads no mail; it only compares the
+              two answers.
+            </InfoTip>
+          </legend>
           <p className="mb-3 text-xs text-fg-muted">
-            Empty, no scan sends a reset form. Filled in, a scan that holds both destructive keys
-            and runs the default-passwords class sends the form twice: once for a name that does
-            not exist, once for the account below. <strong>That sends one reset mail to the
-            account</strong>, so name one whose mailbox you own. The scan reads no mail; it only
-            compares the two answers.
+            Filled in, it <strong>sends one reset mail to the account</strong>, so name one whose
+            mailbox you own.
           </p>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field id="ts-reset-url" label="Reset form path" error={resetError}>
-              <Input
-                id="ts-reset-url"
-                disabled={!canManage}
-                aria-invalid={!!resetError}
-                value={form.resetUrl}
-                onChange={(e) => set("resetUrl", e.target.value)}
-                placeholder="/forgot-password"
-                className="font-mono text-xs"
-              />
-            </Field>
-            <Field id="ts-reset-field" label="Field for the account">
-              <Input
-                id="ts-reset-field"
-                disabled={!canManage}
-                value={form.resetField}
-                onChange={(e) => set("resetField", e.target.value)}
-                placeholder="email"
-                className="font-mono text-xs"
-              />
-            </Field>
-            <Field id="ts-reset-account" label="Account you own the mailbox of">
-              <Input
-                id="ts-reset-account"
-                disabled={!canManage}
-                value={form.resetAccount}
-                onChange={(e) => set("resetAccount", e.target.value)}
-                placeholder="pentest@example.com"
-                className="font-mono text-xs"
-              />
-            </Field>
+          {/* Three across only where the group is wide enough for each label
+              on one line — the panel is half the page on a wide screen — so
+              the three boxes line up; narrower, they stack. */}
+          <div className="@container">
+            <div className="grid gap-3 @sm:grid-cols-3">
+              <Field id="ts-reset-url" label="Reset form path" error={resetError}>
+                <Input
+                  id="ts-reset-url"
+                  disabled={!canManage}
+                  aria-invalid={!!resetError}
+                  value={form.resetUrl}
+                  onChange={(e) => set("resetUrl", e.target.value)}
+                  placeholder="/forgot-password"
+                  className="font-mono text-xs"
+                />
+              </Field>
+              <Field id="ts-reset-field" label="Account field">
+                <Input
+                  id="ts-reset-field"
+                  disabled={!canManage}
+                  value={form.resetField}
+                  onChange={(e) => set("resetField", e.target.value)}
+                  placeholder="email"
+                  className="font-mono text-xs"
+                />
+              </Field>
+              <Field id="ts-reset-account" label="Account you own">
+                <Input
+                  id="ts-reset-account"
+                  disabled={!canManage}
+                  value={form.resetAccount}
+                  onChange={(e) => set("resetAccount", e.target.value)}
+                  placeholder="pentest@example.com"
+                  className="font-mono text-xs"
+                />
+              </Field>
+            </div>
           </div>
           <div className="mt-3 flex items-center gap-2 text-xs text-fg-muted">
             <Switch

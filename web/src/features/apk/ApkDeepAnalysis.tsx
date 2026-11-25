@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import {
   Badge,
   Button,
+  InfoTip,
   Select,
   SelectContent,
   SelectItem,
@@ -314,18 +315,19 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
         <div className="flex items-baseline justify-between gap-2">
           <span className="flex items-center gap-2">
             <span className="label-mono">Endpoints the app names</span>
+            <InfoTip label="About Endpoints the app names">
+              Send a host&apos;s paths to the Function Catalog of one of this project&apos;s targets; approved there,
+              they scope a Focus scan of that target and are handed to Nuclei and ZAP. An attack scan of that target
+              — where the project&apos;s Rules of Engagement authorize destructive testing — attacks the approved
+              paths as an API&apos;s functions.
+            </InfoTip>
             {canImport && <EditionBadge feature="focus" />}
           </span>
           <span className="font-mono text-xs tabular-nums text-fg-muted">
             {found.path_count} paths · {found.host_count} hosts
           </span>
         </div>
-        <p className="mt-1 text-xs text-fg-subtle">
-          Nothing here is scanned. Send a host's paths to the Function Catalog of one of this project's targets;
-          approved there, they scope a Focus scan of that target and are handed to Nuclei and ZAP. An attack
-          scan of that target — where the project's Rules of Engagement authorize destructive testing — attacks
-          the approved paths as an API's functions.
-        </p>
+        <p className="mt-1 text-xs text-fg-subtle">Nothing here is scanned.</p>
       </header>
       <ul className="divide-y divide-border text-xs">
         {ours.map(row)}

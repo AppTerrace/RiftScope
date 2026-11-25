@@ -165,7 +165,8 @@ export function UsersPage() {
       <PageHeader
         eyebrow="Govern"
         title="Users"
-        description="Who can sign in and what they can do. Role changes take effect immediately — affected sessions are signed out."
+        description="Who can sign in and what they can do."
+        info="Role changes take effect immediately — affected sessions are signed out."
         actions={
           canManage && (
             <>
@@ -478,11 +479,8 @@ function OrganizationField({
     <Field
       id={id}
       label="Organization"
-      hint={
-        none
-          ? "Add the client under Organizations first."
-          : "A client viewer sees this organization's projects, findings and reports — nothing else."
-      }
+      hint={none ? "Add the client under Organizations first." : undefined}
+      tip={none ? undefined : "A client viewer sees this organization's projects, findings and reports — nothing else."}
       error={orgs.isError ? (orgs.error as Error).message : error}
     >
       <Select value={value} onValueChange={onChange} disabled={!orgs.data || none}>

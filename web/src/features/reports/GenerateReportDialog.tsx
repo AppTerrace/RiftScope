@@ -144,7 +144,15 @@ export function GenerateReportDialog({
         }
       >
         <div className="space-y-3">
-          <Field id="r-kind" label="Report">
+          <Field
+            id="r-kind"
+            label="Report"
+            tip={
+              kind === "closure"
+                ? "A formal letter stating the assessment is complete. Best generated once findings are resolved or risk-accepted."
+                : undefined
+            }
+          >
             <Select value={kind} onValueChange={(v) => pickKind(v as ReportKind)}>
               <SelectTrigger id="r-kind"><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -233,7 +241,7 @@ export function GenerateReportDialog({
             <Field
               id="r-base"
               label="Compare against"
-              hint={
+              tip={
                 allTargets
                   ? "The delta diffs against this prior report."
                   : "The delta diffs against this prior report. Only reports that cover the selected targets are listed."
@@ -259,12 +267,6 @@ export function GenerateReportDialog({
               <Stamp className="size-3 shrink-0 text-fg-subtle" aria-hidden />
               Every page will carry the watermark “{watermark}”.
               {ent.data?.term !== "trial" && <EditionBadge feature="reports.unwatermarked" />}
-            </p>
-          )}
-          {kind === "closure" && (
-            <p className="text-xs text-fg-subtle">
-              A formal letter stating the assessment is complete. Best generated once findings are
-              resolved or risk-accepted.
             </p>
           )}
         </div>

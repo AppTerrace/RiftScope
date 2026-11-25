@@ -79,7 +79,17 @@ export function SuppressionRulesPage() {
       <PageHeader
         eyebrow="Assess"
         title="False-positive rules"
-        description="What the team has already judged to be a false alarm. A rule matches findings by check, CWE, parameter and title within its scope — one target, one project or the whole organization; new matches are created as false positive, each with its own audit entry (High and Critical ones stay open, with a note). When a rule expires, the findings it marked are open again. Create one from a finding's detail."
+        description="What the team has already judged to be a false alarm. Create one from a finding's detail."
+        info={
+          <>
+            <p>
+              A rule matches findings by check, CWE, parameter and title within its scope — one target, one
+              project or the whole organization; new matches are created as false positive, each with its own
+              audit entry (High and Critical ones stay open, with a note).
+            </p>
+            <p>When a rule expires, the findings it marked are open again.</p>
+          </>
+        }
       />
       <PageBody>
         <Panel className="overflow-hidden">

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -92,8 +92,8 @@ describe("TargetScanSettingsPanel", () => {
     expect(screen.getByText(/needs all three/)).toBeInTheDocument();
     expect(save).toBeDisabled();
     expect(screen.getByRole("switch", { name: "Send the reset form as JSON" })).toBeDisabled();
-    await userEvent.type(screen.getByLabelText("Field for the account"), "email");
-    await userEvent.type(screen.getByLabelText("Account you own the mailbox of"), "me@example.com");
+    await userEvent.type(screen.getByLabelText("Account field"), "email");
+    await userEvent.type(screen.getByLabelText("Account you own"), "me@example.com");
     expect(screen.queryByText(/needs all three/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("switch", { name: "Send the reset form as JSON" }));
     await userEvent.click(save);
@@ -106,10 +106,32 @@ describe("TargetScanSettingsPanel", () => {
     });
   });
 
+  it("keeps how each setting works a click away", async () => {
+    renderPanel(target());
+    // A field's explanation is still what a reader hears on it.
+    expect(screen.getByLabelText("Excluded paths")).toHaveAccessibleDescription(
+      "One path prefix per line The scanner never requests them; each refusal is in the scan's request log.",
+    );
+    expect(screen.queryByText(/skip certificate verification/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "About Accept this target's certificate" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "About Accept this target's certificate" })).getByText(
+        /skip certificate verification/,
+      ),
+    ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    // The reset test is named by its legend alone; how it runs is in its tip.
+    expect(screen.getByRole("group", { name: "Password-reset test" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "About Password-reset test" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "About Password-reset test" })).getByText(/sends the form twice/),
+    ).toBeInTheDocument();
+  });
+
   it("shows a stored reset test", () => {
     renderPanel(target({ reset_url: "/forgot", reset_field: "email", reset_account: "me@example.com" }));
     expect(screen.getByLabelText("Reset form path")).toHaveValue("/forgot");
-    expect(screen.getByLabelText("Account you own the mailbox of")).toHaveValue("me@example.com");
+    expect(screen.getByLabelText("Account you own")).toHaveValue("me@example.com");
   });
 
   it("refuses input the server would reject", async () => {

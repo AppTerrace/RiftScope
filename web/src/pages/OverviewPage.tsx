@@ -217,6 +217,7 @@ function AuthorizationChain({ actionable }: { actionable: number | undefined }) 
       <PanelHeader
         eyebrow="Gate"
         title="Authorization chain"
+        info="A target is actionable only when every gate holds. Until then the engine has nothing it is allowed to reach."
         actions={
           actionable ? (
             <StatusDot tone="accent" label={`${actionable} target${actionable !== 1 ? "s" : ""} actionable`} />
@@ -239,9 +240,6 @@ function AuthorizationChain({ actionable }: { actionable: number | undefined }) 
           </li>
         ))}
       </ol>
-      <p className="border-t border-border px-3.5 py-2.5 text-xs text-fg-muted">
-        A target is actionable only when every gate holds. Until then the engine has nothing it is allowed to reach.
-      </p>
     </Panel>
   );
 }
@@ -619,10 +617,10 @@ export function OverviewPage() {
         title="Overview"
         description={
           <>
-            Signed in as <span className="text-fg">{user.name || user.email}</span>. Nothing can be scanned until a target
-            clears the full authorization chain.
+            Signed in as <span className="text-fg">{user.name || user.email}</span>.
           </>
         }
+        info="Nothing can be scanned until a target clears the full authorization chain."
       />
       <PageBody className="space-y-5">
         <Panel className="grid grid-cols-2 gap-px overflow-hidden bg-border lg:grid-cols-4">

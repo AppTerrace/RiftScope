@@ -10,6 +10,7 @@ import {
   DialogContent,
   ErrorState,
   Field,
+  InfoTip,
   Input,
   Panel,
   PanelHeader,
@@ -77,10 +78,13 @@ export function ApkRulesPanel({ canManage }: { canManage: boolean }) {
 
   return (
     <div className="space-y-3">
-      <p className="rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
-        These rules decide how a mobile app's findings are classified. A change applies to the next APK
-        analysed. A finding the rule already made keeps its history and takes the new CWE when its app is
-        analysed again.
+      <p className="flex items-center gap-1.5 text-xs text-fg-muted">
+        How a mobile app's findings are classified.
+        <InfoTip label="About APK rules">
+          These rules decide how a mobile app's findings are classified. A change applies to the next APK
+          analysed. A finding the rule already made keeps its history and takes the new CWE when its app is
+          analysed again.
+        </InfoTip>
       </p>
       {checks.map((check) => {
         const mine = rules.filter((r) => r.check === check);

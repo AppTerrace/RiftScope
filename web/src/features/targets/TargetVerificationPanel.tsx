@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import {
   Button,
   CopyField,
+  InfoTip,
   LoadingState,
   Panel,
   PanelHeader,
@@ -125,8 +126,10 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
           <div className="space-y-3">
             {range ? (
               <p className="text-xs text-fg-muted">
-                A range is verified by a signed authorization letter that names it: a DNS record or a
-                file on one host says nothing about the others.
+                A range is verified by a signed authorization letter that names it.{" "}
+                <InfoTip label="About verifying a range">
+                  A DNS record or a file on one host says nothing about the others.
+                </InfoTip>
               </p>
             ) : (
               <Segmented<VerificationMethod>
@@ -146,7 +149,8 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
             ) : method === "dns_txt" ? (
               <div className="space-y-3">
                 <p className="text-xs text-fg-muted">
-                  Add this TXT record, then run the check. We look it up and never touch the application itself.
+                  Add this TXT record, then run the check.{" "}
+                  <InfoTip label="About the DNS check">We look it up and never touch the application itself.</InfoTip>
                 </p>
                 <CopyField label="Record name" value={instructions.data?.dns_record_name ?? ""} />
                 <CopyField label="Record value" value={instructions.data?.dns_record_value ?? ""} />
@@ -176,9 +180,11 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
             ) : (
               <div className="space-y-3">
                 <p className="text-xs text-fg-muted">
-                  Upload a signed authorization letter. A second reviewer must approve it — the person who
-                  registered the target cannot. To cover several targets with one letter, use{" "}
-                  <span className="font-medium text-fg">Verify with letter</span> on the project page.
+                  Upload a signed authorization letter. A second reviewer must approve it.{" "}
+                  <InfoTip label="About the authorization letter">
+                    The person who registered the target cannot approve it. To cover several targets with one
+                    letter, use <span className="font-medium text-fg">Verify with letter</span> on the project page.
+                  </InfoTip>
                 </p>
                 <input
                   ref={fileRef}

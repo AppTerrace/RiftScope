@@ -228,6 +228,7 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
       <PanelHeader
         eyebrow="Deliverables"
         title="Reports"
+        info="An executive summary, a technical report, a tracker export, a delta or a closure letter — all built from the stored findings."
         actions={
           <span className="flex items-center gap-3">
             {newest && (
@@ -295,7 +296,7 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
           className="px-4 py-10"
           description={
             canGenerate
-              ? "Generate an executive summary, a technical report, a tracker export, a delta or a closure letter — all from the stored findings."
+              ? "Generate one from the stored findings."
               : "Reports generated for this project will appear here to download."
           }
         />

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { Badge, Dialog, DialogContent, Pagination, SeverityBadge, Spinner, StatusDot } from "@/components/ui";
+import { Badge, Dialog, DialogContent, InfoTip, Pagination, SeverityBadge, Spinner, StatusDot } from "@/components/ui";
 import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
 import { absoluteTime, isNetworkFinding } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/labels";
@@ -513,15 +513,15 @@ export function ScanDetailDialog({
 
           {queued && (
             <div role="status" className="rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
-              <div className="text-sm font-medium text-fg">
+              <div className="flex items-center gap-1.5 text-sm font-medium text-fg">
                 Waiting in the queue
                 {scan.queue_position ? ` — number ${scan.queue_position} in line` : ""}
+                <InfoTip label="About the queue">
+                  It starts when a slot is free and no other scan is running on this target. The gate and
+                  the kill switch are checked again at that moment. Stop takes it out of the queue; it
+                  will not run.
+                </InfoTip>
               </div>
-              <p className="mt-1 text-xs text-fg-muted">
-                It starts when a slot is free and no other scan is running on this target. The gate and
-                the kill switch are checked again at that moment. Stop takes it out of the queue; it
-                will not run.
-              </p>
             </div>
           )}
 
@@ -570,12 +570,14 @@ export function ScanDetailDialog({
             <>
               {scan.partial_reason && !ended && (
                 <div className="rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-danger-weak p-3">
-                  <div className="text-sm font-medium text-fg">Partial results</div>
-                  <p className="mt-1 text-xs text-fg-muted">
-                    This run did not finish its plan: {scan.partial_reason}. What it found is kept
-                    below; checks that did not finish are marked in Coverage, and their earlier
-                    findings are not treated as fixed.
-                  </p>
+                  <div className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                    Partial results
+                    <InfoTip label="About partial results">
+                      What it found is kept below; checks that did not finish are marked in Coverage, and
+                      their earlier findings are not treated as fixed.
+                    </InfoTip>
+                  </div>
+                  <p className="mt-1 text-xs text-fg-muted">This run did not finish its plan: {scan.partial_reason}.</p>
                 </div>
               )}
               <div className="grid grid-cols-5 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border">

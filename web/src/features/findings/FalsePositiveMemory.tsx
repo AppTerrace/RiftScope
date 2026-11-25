@@ -3,7 +3,7 @@ import { BrainCircuit } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { Badge, Button, Checkbox, Input, Label, Segmented } from "@/components/ui";
+import { Badge, Button, Checkbox, InfoTip, Input, Label, Segmented } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
@@ -92,14 +92,14 @@ export function FalsePositiveMemory({ finding: f }: { finding: Finding }) {
               onCheckedChange={(v) => setRemember(v === true)}
               className="mt-0.5"
             />
-            <div>
+            <div className="flex items-center gap-1.5">
               <Label htmlFor="fp-remember" className="text-sm text-fg">
                 Also apply to matching findings
               </Label>
-              <p className="text-xs text-fg-subtle">
+              <InfoTip label="About Also apply to matching findings">
                 Same check, CWE, parameter and title, {where}: the open ones now, and new ones as scans find them.
                 High and Critical findings are never marked by a rule; they stay open with a note.
-              </p>
+              </InfoTip>
             </div>
           </div>
           {remember && (

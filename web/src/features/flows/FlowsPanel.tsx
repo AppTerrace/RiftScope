@@ -99,12 +99,14 @@ export function FlowsPanel({ target }: { target: TargetRow }) {
 
   return (
     <Panel>
-      <PanelHeader eyebrow="Business logic" title="Flows" actions={<EditionBadge feature="scan.destructive" />} />
+      <PanelHeader
+        eyebrow="Business logic"
+        title="Flows"
+        info="Record a flow once in Chrome (DevTools → Recorder → export as JSON). A scan walks it to learn its requests; you say which step must not be skipped, which may happen only once and which value is settled; then a scan runs it again with one thing wrong each time."
+        actions={<EditionBadge feature="scan.destructive" />}
+      />
       <div className="space-y-3 px-3.5 py-3">
         <p className="text-xs text-fg-muted">
-          Record a flow once in Chrome (DevTools → Recorder → export as JSON). A scan walks it to
-          learn its requests; you say which step must not be skipped, which may happen only once
-          and which value is settled; then a scan runs it again with one thing wrong each time.{" "}
           <strong>Walking and testing do what the flow does — an order is placed each time.</strong>
         </p>
         {list.length === 0 && !flows.isLoading && (
@@ -346,11 +348,8 @@ function FlowReviewDialog({
           <Field
             id="flow-success"
             label="What success looks like"
-            hint={
-              shown.shows
-                ? `A few words the flow's end shows when it went through, and not otherwise. When it was walked, its last page said: “${shown.shows.slice(0, 160)}”`
-                : "A few words the flow's end shows when it went through, and not otherwise."
-            }
+            hint={shown.shows ? `When it was walked, its last page said: “${shown.shows.slice(0, 160)}”` : undefined}
+            tip="A few words the flow's end shows when it went through, and not otherwise."
           >
             <Input
               id="flow-success"

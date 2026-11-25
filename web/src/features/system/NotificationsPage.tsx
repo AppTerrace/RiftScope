@@ -121,7 +121,8 @@ export function NotificationsPage() {
       <PageHeader
         eyebrow="System"
         title="Notifications"
-        description="Tell people when a scan finishes or waits for approval, when a fixed finding comes back, and when a risk acceptance is about to run out. Messages carry ids, titles, counts and links — never evidence or credentials."
+        description="Tell people when a scan, a finding or a risk acceptance needs them."
+        info="Tell people when a scan finishes or waits for approval, when a fixed finding comes back, and when a risk acceptance is about to run out. Messages carry ids, titles, counts and links — never evidence or credentials."
         actions={
           <>
             <EditionBadge feature="notifications" />
@@ -143,7 +144,11 @@ export function NotificationsPage() {
         )}
 
         <Panel className="overflow-hidden">
-          <PanelHeader eyebrow="Channels" title="Where notifications go" />
+          <PanelHeader
+            eyebrow="Channels"
+            title="Where notifications go"
+            info="A webhook — your own endpoint, or a chat tool's incoming webhook — or an email list. Each channel receives the events you choose for it."
+          />
           {channels.isPending ? (
             <TableSkeleton rows={2} cols={5} />
           ) : channels.isError ? (
@@ -152,7 +157,7 @@ export function NotificationsPage() {
             <EmptyState
               icon={Bell}
               title="No notification channels"
-              description="Add a webhook (your own endpoint, or a chat tool's incoming webhook) or an email list, and choose which events it receives."
+              description="Add a webhook or an email list, and choose which events it receives."
               action={
                 <Button size="sm" disabled={!licensed} onClick={() => setEditing("new")}>
                   <Plus /> Add channel
@@ -256,6 +261,7 @@ export function NotificationsPage() {
           <PanelHeader
             eyebrow="Log"
             title="Recent deliveries"
+            info="A failed attempt is retried up to five times, with longer pauses in between."
             actions={
               <Button size="sm" variant="ghost" onClick={() => void deliveries.refetch()} loading={deliveries.isFetching}>
                 <RefreshCw />
@@ -271,7 +277,7 @@ export function NotificationsPage() {
             <EmptyState
               icon={Send}
               title="Nothing sent yet"
-              description="Each notification appears here with its outcome. A failed attempt is retried up to five times, with longer pauses in between."
+              description="Each notification appears here with its outcome."
               className="py-10"
             />
           ) : (
@@ -425,7 +431,7 @@ function ChannelDialog({
         title={channel ? `Edit ${channel.name}` : "Add notification channel"}
         description={
           kind === "webhook"
-            ? "RiftScope POSTs a JSON document to the URL. With a signing secret, each request carries X-RiftScope-Signature: sha256=<HMAC of the body>."
+            ? "RiftScope POSTs a JSON document to the URL."
             : "Plain-text email through the server's SMTP relay."
         }
         footer={
@@ -482,6 +488,12 @@ function ChannelDialog({
                 id="channel-secret"
                 label="Signing secret"
                 aside={<span className="text-xs text-fg-subtle">Optional</span>}
+                tip={
+                  <>
+                    With a signing secret, each request carries{" "}
+                    <code className="font-mono text-xs">X-RiftScope-Signature: sha256=&lt;HMAC of the body&gt;</code>.
+                  </>
+                }
                 hint={
                   channel?.has_secret
                     ? "A secret is set. It is never shown; leave blank to keep it, or type a new one."

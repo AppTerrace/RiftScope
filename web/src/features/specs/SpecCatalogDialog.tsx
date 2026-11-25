@@ -9,6 +9,7 @@ import {
   Dialog,
   DialogContent,
   EmptyState,
+  InfoTip,
   Input,
   Label,
   LoadingState,
@@ -277,8 +278,11 @@ function IngestForm({
           <div className="flex flex-col items-center gap-2 py-4 text-center">
             <p className="text-sm text-fg-muted">
               Markdown, OpenAPI (JSON/YAML), Postman, DOCX or PDF — or a browser&apos;s recording of the target
-              (HAR): only its requests to this target are read, for their shape; no value in it is kept, and
-              neither is the file.
+              (HAR).{" "}
+              <InfoTip label="About a recording (HAR)">
+                Only its requests to this target are read, for their shape; no value in it is kept, and neither is
+                the file.
+              </InfoTip>
             </p>
             <div className="flex items-center gap-2">
               {canCancel && <Button size="sm" onClick={onCancel}>Cancel</Button>}
@@ -388,10 +392,10 @@ function Catalog({
       </Table>
 
       {canRun && (
-        <div className="flex items-center justify-between border-t border-border pt-3">
-          <p className="max-w-sm text-xs text-fg-subtle">
+        <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+          <InfoTip label="About approving functions">
             Approved functions become the scope a Focus scan can target. Unchecked functions are excluded.
-          </p>
+          </InfoTip>
           <Button
             size="sm"
             variant="primary"

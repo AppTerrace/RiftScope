@@ -17,16 +17,19 @@ export function ApkFileField({
   onChange,
   disabled,
   hint,
+  tip,
 }: {
   id: string;
   file: File | null;
   onChange: (file: File | null) => void;
   disabled?: boolean;
   hint?: string;
+  /** How the upload is taken, behind an ⓘ beside the label. */
+  tip?: string;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   return (
-    <Field id={id} label="APK or IPA file" hint={hint}>
+    <Field id={id} label="APK or IPA file" hint={hint} tip={tip}>
       <input
         ref={ref}
         id={id}

@@ -13,6 +13,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  InfoTip,
   Input,
   Label,
   Panel,
@@ -120,6 +121,7 @@ export function SchedulesPanel({ targetId, range = false }: { targetId: string; 
       <PanelHeader
         eyebrow="Recurring"
         title="Schedules"
+        info="Run a non-destructive scan of this target on a timetable. A schedule needs a reviewer's standing approval before it runs."
         actions={
           canRun ? (
             <>
@@ -149,7 +151,7 @@ export function SchedulesPanel({ targetId, range = false }: { targetId: string; 
         <EmptyState
           icon={CalendarClock}
           title="No schedules"
-          description="Run a non-destructive scan of this target on a timetable. A schedule needs a reviewer's standing approval before it runs."
+          description="Run a non-destructive scan of this target on a timetable."
         />
       ) : (
         <ul className="divide-y divide-border">
@@ -251,11 +253,16 @@ export function SchedulesPanel({ targetId, range = false }: { targetId: string; 
                   </div>
                 </dl>
                 <p className="text-xs text-fg-subtle">
-                  {approval.approved
-                    ? `Standing approval by ${s.approved_by_name ?? "a reviewer"}, ${absoluteTime(s.approved_at)}. Each run is approved under it; changing what or when it runs clears it.`
-                    : approval.reason ||
-                      s.approval_problem ||
-                      "It will not run until a reviewer approves it."}
+                  {approval.approved ? (
+                    <>
+                      {`Standing approval by ${s.approved_by_name ?? "a reviewer"}, ${absoluteTime(s.approved_at)}.`}{" "}
+                      <InfoTip label="About standing approval">
+                        Each run is approved under it; changing what or when it runs clears it.
+                      </InfoTip>
+                    </>
+                  ) : (
+                    approval.reason || s.approval_problem || "It will not run until a reviewer approves it."
+                  )}
                 </p>
               </li>
             );
@@ -464,9 +471,11 @@ function ScheduleDialog({
             {editing && schedule.approved_by
               ? "Changing what or when it runs clears the standing approval: it must be approved again before the next run. Renaming or pausing does not."
               : "A schedule does not run until a reviewer records a standing approval on it."}{" "}
-            Runs are skipped while the kill switch is engaged, when the target does not pass the gate, or
-            while the previous run is still active; the schedule disables itself when the project's
-            window closes.
+            <InfoTip label="About when runs are skipped">
+              Runs are skipped while the kill switch is engaged, when the target does not pass the gate, or
+              while the previous run is still active; the schedule disables itself when the project&apos;s
+              window closes.
+            </InfoTip>
           </p>
         </div>
       </DialogContent>

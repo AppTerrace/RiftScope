@@ -20,6 +20,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  InfoTip,
   Input,
   Kbd,
   LoadingState,
@@ -285,7 +286,11 @@ export function GalleryPage() {
               <Field id="g-search" label="Search">
                 <Input id="g-search" leading={<Search />} placeholder="Filter targets" trailing={<Kbd className="mr-1.5">/</Kbd>} />
               </Field>
-              <Field id="g-select" label="Criticality">
+              <Field
+                id="g-select"
+                label="Criticality"
+                tip="Drives how intensely a target is tested. A hint under a field is a few words; the explanation is here, a click away."
+              >
                 <Select defaultValue="high">
                   <SelectTrigger id="g-select">
                     <SelectValue />
@@ -352,6 +357,13 @@ export function GalleryPage() {
               <Tooltip content="Tooltips use the inverse surface">
                 <Button>Hover me</Button>
               </Tooltip>
+              <span className="inline-flex items-center gap-1.5 px-1 text-sm text-fg">
+                Info tip
+                <InfoTip label="About info tips">
+                  A label, a panel title or a page title keeps its name on screen; how the thing works opens
+                  here on a click, and closes on a click outside or Escape.
+                </InfoTip>
+              </span>
               <Button onClick={() => toast("Project saved", { tone: "success", description: "Window opens Mon 09:00 UTC." })}>
                 Success toast
               </Button>

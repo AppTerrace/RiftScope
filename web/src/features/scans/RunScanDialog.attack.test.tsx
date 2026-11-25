@@ -79,7 +79,14 @@ describe("RunScanDialog · attack scan of an app's backend", () => {
     // Open without a click — and nothing has been planned by that.
     const dialog = within(await screen.findByRole("dialog"));
     expect(await dialog.findByRole("switch", { name: "Include destructive checks" })).toBeChecked();
-    expect(dialog.getByText(/attacks its approved functions as an API's/)).toBeInTheDocument();
+    // What a Focus attack does is behind the switch's ⓘ.
+    await userEvent.click(dialog.getByRole("button", { name: "About Include destructive checks" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "About Include destructive checks" })).getByText(
+        /attacks its approved functions as an API's/,
+      ),
+    ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     expect(await dialog.findByText("/v1/users/{id}")).toBeInTheDocument();
     expect(planned).toEqual([]);
 

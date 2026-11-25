@@ -75,6 +75,7 @@ export function ScanConfigHistoryPanel({ canManage }: { canManage: boolean }) {
       <PanelHeader
         eyebrow="History"
         title="Configuration history"
+        info="Every change to the engine settings, probe lists and header rules is kept here, with who made it and a way to go back."
         actions={
           rows.length > 0 ? (
             <span className="font-mono text-2xs text-fg-subtle uppercase tabular-nums">
@@ -91,7 +92,6 @@ export function ScanConfigHistoryPanel({ canManage }: { canManage: boolean }) {
         <EmptyState
           icon={History}
           title="No changes recorded yet"
-          description="Every change to the engine settings, probe lists and header rules is kept here, with who made it and a way to go back."
           className="py-10"
         />
       ) : (

@@ -19,7 +19,7 @@ const finding = (compliance?: ComplianceControl[]) => ({ id: "f1", compliance })
 describe("ComplianceCard", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("lists the mapped controls under their framework", () => {
+  it("lists the mapped controls under their framework", async () => {
     renderApp(
       <ComplianceCard
         finding={finding([
@@ -35,9 +35,12 @@ describe("ComplianceCard", () => {
     // A control the catalog dropped since is still shown, and says so.
     expect(pci[1]).toHaveTextContent("9.9.9No longer in the catalog");
     expect(within(screen.getByRole("list", { name: "ISO/IEC 27001:2022 Annex A" })).getByText("Secure coding")).toBeInTheDocument();
-    expect(screen.getByText(/depends on the system's scope/)).toBeInTheDocument();
-    // Without ai:propose there is nothing to press.
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    // Without ai:propose there is nothing to press but the card's ⓘ, which says what a mapping is worth.
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["About Compliance"]);
+    await userEvent.click(screen.getByRole("button", { name: "About Compliance" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "About Compliance" })).getByText(/depends on the system's scope/),
+    ).toBeInTheDocument();
   });
 
   it("proposes a mapping, which changes nothing until it is approved", async () => {

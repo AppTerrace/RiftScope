@@ -5,6 +5,7 @@ import { useState } from "react";
 import {
   Button,
   Field,
+  InfoTip,
   Input,
   LoadingState,
   Panel,
@@ -209,7 +210,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
       <Field
         id="auth-logged-in-url"
         label="Logged-in check URL"
-        hint="A page that only works when logged in (optional but recommended): without it nothing shows that the credentials are accepted"
+        hint="A page that only works when logged in"
+        tip="Optional but recommended: without it nothing shows that the credentials are accepted."
       >
         <Input
           id="auth-logged-in-url"
@@ -392,6 +394,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
       <PanelHeader
         eyebrow="Authenticated scanning"
         title="Login"
+        info="Give the scanner credentials to reach this target's authenticated surface. Secrets are encrypted at rest, never shown again, and kept out of findings and request logs."
         actions={
           <>
             <EditionBadge feature="scan.authenticated" />
@@ -403,10 +406,6 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
         }
       />
       <div className="space-y-4 px-3.5 py-3">
-        <p className="text-xs text-fg-muted">
-          Give the scanner credentials to reach this target&apos;s authenticated surface. Secrets
-          are encrypted at rest, never shown again, and kept out of findings and request logs.
-        </p>
         <FeatureNote feature="scan.authenticated">
           {configured ? "Scans of this target are refused while it has credentials: Clear removes them." : null}
         </FeatureNote>
@@ -420,11 +419,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-account"
                   label="Account"
-                  hint={
-                    account
-                      ? "A further account: never what a scan runs as. A scan asks, with GET, for what another account is shown as this one."
-                      : "The account every scan runs as."
-                  }
+                  hint={account ? "A further account: never what a scan runs as." : "The account every scan runs as."}
+                  tip={account ? "A scan asks, with GET, for what another account is shown as this one." : undefined}
                 >
                   <div className="flex items-center gap-2">
                     <Select value={account ?? "primary"} onValueChange={(v) => setAccount(v === "primary" ? null : v)}>
@@ -452,7 +448,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                   <Field
                     id="auth-new-account"
                     label="Name of the new account"
-                    hint="What it is called in plans, logs and findings: a role, or a test user (customer, auditor)."
+                    hint="A role, or a test user (customer, auditor)"
+                    tip="What it is called in plans, logs and findings."
                   >
                     <div className="flex items-center gap-2">
                       <Input
@@ -479,7 +476,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 )}
               </div>
             )}
-            <Field id="auth-kind" label="Method" hint={TARGET_AUTH_KIND[form.kind].hint}>
+            <Field id="auth-kind" label="Method" tip={TARGET_AUTH_KIND[form.kind].hint}>
               <Select
                 value={form.kind}
                 onValueChange={(v) => set("kind", v as Kind)}
@@ -544,10 +541,11 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-login-format"
                   label="Credentials sent as"
-                  hint={
+                  hint={asJson ? "For a sign-in page built with JavaScript" : "For a login page with an HTML form"}
+                  tip={
                     asJson
-                      ? "For a sign-in page built with JavaScript: the scanner calls the same API the page does, and carries the cookie or bearer token it answers with."
-                      : "For a login page with an HTML form. If the page is built with JavaScript, choose JSON."
+                      ? "The scanner calls the same API the page does, and carries the cookie or bearer token it answers with."
+                      : "If the page is built with JavaScript, choose JSON."
                   }
                 >
                   <Select
@@ -567,11 +565,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-login-url"
                   label="Login URL"
-                  hint={
-                    asJson
-                      ? "The URL the sign-in calls: browser dev tools → Network, sign in, the POST request"
-                      : "The page with the login form, or the URL the form posts to"
-                  }
+                  hint={asJson ? "The URL the sign-in calls" : "The page with the login form, or the URL the form posts to"}
+                  tip={asJson ? "Browser dev tools → Network, sign in, the POST request." : undefined}
                 >
                   <Input
                     id="auth-login-url"
@@ -618,12 +613,12 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                       onCheckedChange={(v) => set("prefetch_login", v)}
                       aria-label="Fetch the login page first"
                     />
-                    <span>
+                    <span className="flex items-center gap-1.5">
                       Fetch the login page first
-                      <span className="block text-xs text-fg-subtle">
+                      <InfoTip label="About Fetch the login page first">
                         Picks up hidden fields (CSRF tokens) and session cookies. Leave on unless the
                         login is a plain API endpoint.
-                      </span>
+                      </InfoTip>
                     </span>
                   </div>
                 )}
@@ -634,20 +629,20 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     onCheckedChange={(v) => set("two_page_login", v)}
                     aria-label="The password is asked for on a second page"
                   />
-                  <span>
+                  <span className="flex items-center gap-1.5">
                     The password is asked for on a second page
-                    <span className="block text-xs text-fg-subtle">
+                    <InfoTip label="About The password is asked for on a second page">
                       {asJson
                         ? "The username is sent first, then the password in a request of its own."
                         : "The username is sent first; the password goes into the form the answer shows, with that form's hidden fields."}
-                    </span>
+                    </InfoTip>
                   </span>
                 </div>
                 {form.two_page_login && (
                   <Field
                     id="auth-password-url"
                     label={asJson ? "Address the password is sent to" : "Address the password is sent to (optional)"}
-                    hint={
+                    tip={
                       asJson
                         ? "A JSON login has no page that says where the second step goes."
                         : "Only when the page after the username does not show a form with the password field."
@@ -666,7 +661,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-totp-field"
                   label="One-time code field (two-factor)"
-                  hint="The name of the field a 6-digit authenticator code goes in. Leave empty when the login has no second factor."
+                  hint="Optional"
+                  tip="The name of the field a 6-digit authenticator code goes in. Leave empty when the login has no second factor."
                 >
                   <Input
                     id="auth-totp-field"
@@ -685,7 +681,12 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                       hint={
                         totpKept
                           ? "A secret is stored. Leave blank to keep it, or enter a new one."
-                          : "Enrol the scanner as an authenticator and paste the key shown (base32, or the otpauth:// address). Stored encrypted; never shown again."
+                          : "Base32, or the otpauth:// address"
+                      }
+                      tip={
+                        totpKept
+                          ? undefined
+                          : "Enrol the scanner as an authenticator and paste the key shown. Stored encrypted; never shown again."
                       }
                     >
                       <Input
@@ -704,18 +705,18 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                         onCheckedChange={(v) => set("totp_step", v ? "with_password" : "next")}
                         aria-label="Send the code together with the password"
                       />
-                      <span>
+                      <span className="flex items-center gap-1.5">
                         Send the code together with the password
-                        <span className="block text-xs text-fg-subtle">
+                        <InfoTip label="About Send the code together with the password">
                           Off: the code goes into the form on the page after the password.
-                        </span>
+                        </InfoTip>
                       </span>
                     </div>
                     {form.totp_step === "next" && (
                       <Field
                         id="auth-totp-url"
                         label={asJson ? "Address the code is sent to" : "Address the code is sent to (optional)"}
-                        hint={
+                        tip={
                           asJson
                             ? "A JSON login has no page that says where the code goes."
                             : "Only when the page after the password does not show a form with that field."
@@ -736,7 +737,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-extra-fields"
                   label="Extra form fields"
-                  hint="One “name=value” per line, sent with the login (a tenant, a fixed hidden field). Not for secrets: these are stored unencrypted and shown here."
+                  hint="One “name=value” per line. Not for secrets."
+                  tip="Sent with the login (a tenant, a fixed hidden field). These are stored unencrypted and shown here."
                   error={extra.error}
                 >
                   <textarea
@@ -759,7 +761,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-browser-login-url"
                   label="Login page"
-                  hint="Where signing in starts. The scanner's browser opens it and types the user name, the password and — where a page asks — a one-time code, as a person would."
+                  hint="Where signing in starts"
+                  tip="The scanner's browser opens it and types the user name, the password and — where a page asks — a one-time code, as a person would."
                 >
                   <Input
                     id="auth-browser-login-url"
@@ -786,11 +789,14 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     aria-label="The login asks for a one-time code"
                   />
                   <span>
-                    The login asks for a one-time code
-                    <span className="block text-xs text-fg-subtle">
-                      From an authenticator app (TOTP). A code sent by SMS or e-mail, a push approval, a passkey
-                      and a CAPTCHA are not something the browser can answer by itself.
+                    <span className="flex items-center gap-1.5">
+                      The login asks for a one-time code
+                      <InfoTip label="About The login asks for a one-time code">
+                        A code sent by SMS or e-mail, a push approval, a passkey and a CAPTCHA are not
+                        something the browser can answer by itself.
+                      </InfoTip>
                     </span>
+                    <span className="block text-xs text-fg-subtle">From an authenticator app (TOTP).</span>
                   </span>
                 </div>
                 {form.totp_field.trim() && (
@@ -800,7 +806,12 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     hint={
                       totpKept
                         ? "A secret is stored. Leave blank to keep it, or enter a new one."
-                        : "Enrol the scanner as an authenticator and paste the key shown (base32, or the otpauth:// address). Stored encrypted; never shown again."
+                        : "Base32, or the otpauth:// address"
+                    }
+                    tip={
+                      totpKept
+                        ? undefined
+                        : "Enrol the scanner as an authenticator and paste the key shown. Stored encrypted; never shown again."
                     }
                   >
                     <Input
@@ -816,7 +827,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-sign-in-hosts"
                   label="Sign-in hosts"
-                  hint="For single sign-on: the hosts beside the target's own that the browser may reach while it signs in, one a line (login.example.com, or login.example.com:8443). The password is sent there. They are reachable for the login only — never by a scan's checks — and every plan names them."
+                  hint="One host a line. The password is sent there."
+                  tip="For single sign-on: the hosts beside the target's own that the browser may reach while it signs in (login.example.com, or login.example.com:8443). They are reachable for the login only — never by a scan's checks — and every plan names them."
                 >
                   <textarea
                     id="auth-sign-in-hosts"
@@ -832,7 +844,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-recorded-login"
                   label="Recorded login (optional)"
-                  hint="For a login that cannot be found by looking at its pages (a password form behind a Credentials or Email tab is found: that tab is chosen first): record signing in once in Chrome DevTools → Recorder, export it as JSON, and choose the file. Only plain steps are repeated (go to, click, type, a key, wait for an element); what was typed while recording is not kept — the user name and the password above are typed instead."
+                  hint="Chrome DevTools → Recorder, exported as JSON"
+                  tip="For a login that cannot be found by looking at its pages (a password form behind a Credentials or Email tab is found: that tab is chosen first): record signing in once in Chrome DevTools → Recorder, export it as JSON, and choose the file. Only plain steps are repeated (go to, click, type, a key, wait for an element); what was typed while recording is not kept — the user name and the password above are typed instead."
                 >
                   <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
                     <input
@@ -900,7 +913,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-rank"
                   label="Rank among this target's accounts"
-                  hint="0 to 1000; a higher number may do more. A scan asks for what a higher account is shown as each lower one, and as accounts of the same rank."
+                  hint="0 to 1000; a higher number may do more"
+                  tip="A scan asks for what a higher account is shown as each lower one, and as accounts of the same rank."
                   error={rankInvalid ? "A whole number from 0 to 1000" : undefined}
                 >
                   <Input
@@ -914,7 +928,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-logout-url"
                   label="Logout address"
-                  hint="Optional. Never requested as the scan's own session: a second session is signed out there, to see whether logging out ends it. Left empty, a logout link a crawl finds is used."
+                  hint="Optional"
+                  tip="Never requested as the scan's own session: a second session is signed out there, to see whether logging out ends it. Left empty, a logout link a crawl finds is used."
                 >
                   <Input
                     id="auth-logout-url"
