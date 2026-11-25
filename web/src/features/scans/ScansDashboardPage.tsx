@@ -120,7 +120,8 @@ export function ScansDashboardPage() {
       <PageHeader
         eyebrow="Assess"
         title="Scans"
-        description="Every scan plans first and pauses for human approval before the engine runs. The kill switch halts all traffic at once."
+        description="Every scan plans first and pauses for human approval before the engine runs."
+        info="The kill switch halts all traffic at once."
         actions={<KillSwitch />}
       />
       <PageBody className="space-y-3">

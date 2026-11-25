@@ -3,7 +3,7 @@ import { FileUp, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { Badge, Button, Pagination, Spinner } from "@/components/ui";
+import { Badge, Button, InfoTip, Pagination, Spinner } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { INPUT_SUBMIT, INPUT_TEST, INPUT_TEST_OUTCOME, KEPT_FIELD_TESTS } from "@/lib/labels";
@@ -83,9 +83,14 @@ export function FoundSpecification({ scan }: { scan: Scan }) {
       <p className="min-w-0 text-fg-muted">
         This scan was served the target&apos;s own API specification at{" "}
         <span className="font-mono text-fg">{path}</span> and kept it.{" "}
-        {sent
-          ? `Its ${sent.function_count} function(s) are in the Function Catalog, waiting for approval.`
-          : "Send it to the Function Catalog to scope a Focus scan to its functions — nothing is asked of the target again."}
+        {sent ? (
+          `Its ${sent.function_count} function(s) are in the Function Catalog, waiting for approval.`
+        ) : (
+          <InfoTip label="About the API specification">
+            Send it to the Function Catalog to scope a Focus scan to its functions — nothing is asked of the
+            target again.
+          </InfoTip>
+        )}
       </p>
       {can("scans:run") && !sent && (
         <Button size="sm" loading={send.isPending} onClick={() => send.mutate()}>
@@ -129,11 +134,16 @@ export function SeenApi({ scan }: { scan: Scan }) {
         This scan&apos;s browser saw the application&apos;s scripts make{" "}
         <span className="font-medium text-fg">{seen}</span> different call(s) to its own API, and kept their
         shape: method, path and parameter names, no values.{" "}
-        {sent
-          ? `${sent.function_count} function(s) are in the Function Catalog, waiting for approval.`
-          : nothingNew
-            ? "The Function Catalog holds every one of them already."
-            : "Send them to the Function Catalog to have the tests that work on API functions run against them — each waits for approval first, and nothing is asked of the target now."}
+        {sent ? (
+          `${sent.function_count} function(s) are in the Function Catalog, waiting for approval.`
+        ) : nothingNew ? (
+          "The Function Catalog holds every one of them already."
+        ) : (
+          <InfoTip label="About the calls the browser saw">
+            Send them to the Function Catalog to have the tests that work on API functions run against them —
+            each waits for approval first, and nothing is asked of the target now.
+          </InfoTip>
+        )}
       </p>
       {can("scans:run") && !sent && !nothingNew && (
         <Button size="sm" loading={send.isPending} onClick={() => send.mutate()}>
@@ -173,9 +183,16 @@ export function ScanInputs({ scan }: { scan: Scan }) {
   return (
     <div>
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="label-mono">
-          Inputs · {found}
-          {scan.engines.crawl?.inputs_truncated ? "+" : ""}
+        <div className="label-mono flex items-center gap-1.5">
+          <span>
+            Inputs · {found}
+            {scan.engines.crawl?.inputs_truncated ? "+" : ""}
+          </span>
+          <InfoTip label="About Inputs">
+            What this crawl&apos;s pages ask a visitor to fill in, and the rules each page states. For the ones a
+            form the engine can send as a visitor would sends, the AI designs tests — does the server keep the
+            rules the page states? Nothing is sent until a person approves the plan.
+          </InfoTip>
         </div>
         {can("ai:propose") && testable > 0 && (
           <Button size="sm" loading={propose.isPending} onClick={() => propose.mutate()}>
@@ -192,10 +209,8 @@ export function ScanInputs({ scan }: { scan: Scan }) {
       ) : (
         <>
           <p className="mb-1.5 text-xs text-fg-muted">
-            What this crawl's pages ask a visitor to fill in, and the rules each page states. {testable} of them
-            {testable === 1 ? " is" : " are"} sent by a form the engine can send as a visitor would: the AI designs
-            tests for those — does the server keep the rules the page states? Nothing is sent until a person
-            approves the plan.
+            {testable} of them{testable === 1 ? " is" : " are"} sent by a form the engine can send as a visitor
+            would.
           </p>
           {proposal && (
             <p role="status" className="mb-1.5 border-l-2 border-accent-line px-3 py-1.5 text-xs text-fg">
@@ -274,22 +289,29 @@ export function InputTestResults({ scan }: { scan: Scan }) {
   const putBack = scan.engines.input_validation?.put_back ?? [];
   return (
     <div>
-      <div className="label-mono mb-1.5">Input tests · {cases.length}</div>
+      <div className="label-mono mb-1.5 flex items-center gap-1.5">
+        <span>Input tests · {cases.length}</span>
+        <InfoTip label="About Input tests">
+          <p>
+            An answer the page would not give: the server took a value its page refuses, failed on it, or wrote it
+            back unencoded. Each test is held up against the same form sent with valid values; “No effect” is a
+            test that breaks no rule of the page and changed nothing.
+          </p>
+          <p>A test that could not be judged: the form refused valid values too, or was left alone.</p>
+        </InfoTip>
+      </div>
       <p className="mb-1.5 text-xs text-fg-muted">
         {cases.length - unsent} of {cases.length} test{cases.length === 1 ? "" : "s"} judged; {taken} got an answer
-        the page would not give — the server took a value its page refuses, failed on it, or wrote it back
-        unencoded. Each test is held up against the same form sent with valid values; “No effect” is a test that
-        breaks no rule of the page and changed nothing
-        {unsent > 0
-          ? `; ${unsent} could not be judged (the form refused valid values too, or was left alone)`
-          : ""}
-        .
+        the page would not give
+        {unsent > 0 ? `; ${unsent} could not be judged` : ""}.
       </p>
       {putBack.length > 0 && (
         <p className="mb-1.5 text-xs text-fg-muted">
-          Put back after the tests: <span className="font-mono text-fg">{putBack.join(", ")}</span> — a form that
-          keeps what it is sent (a profile, settings) was sent once more with the values its page first had, and its
-          page read again to see them there.
+          Put back after the tests: <span className="font-mono text-fg">{putBack.join(", ")}</span>{" "}
+          <InfoTip label="About putting forms back">
+            A form that keeps what it is sent (a profile, settings) was sent once more with the values its page first
+            had, and its page read again to see them there.
+          </InfoTip>
         </p>
       )}
       <div className="overflow-hidden rounded-[var(--radius-md)] border border-border text-xs">

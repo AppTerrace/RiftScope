@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { Checkbox, Field, Input, Label, Segmented, Switch } from "@/components/ui";
+import { Checkbox, Field, InfoTip, Input, Label, Segmented, Switch } from "@/components/ui";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -92,10 +92,13 @@ export function ScanRecipeFields({
     return (
       <div className="space-y-3">
         {profileField}
-        <p className="text-xs text-fg-muted">
-          Each run finds the hosts in the range, then asks each host found on these TCP ports. Nothing is
-          sent and no login is tried. Quick leaves out the lists of hosts and open ports.
-        </p>
+        <div className="flex items-center gap-1.5 text-xs text-fg-muted">
+          Host discovery, then the network services of each host found.
+          <InfoTip label="About scanning a range">
+            Each run finds the hosts in the range, then asks each host found on these TCP ports. Nothing is
+            sent and no login is tried. Quick leaves out the lists of hosts and open ports.
+          </InfoTip>
+        </div>
         <PortsField
           id={`${idPrefix}-ports`}
           value={draftPorts(value.options)}

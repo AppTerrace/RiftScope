@@ -23,6 +23,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  InfoTip,
   Input,
   LoadingState,
   Panel,
@@ -437,6 +438,7 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
       <PanelHeader
         eyebrow="Authorization"
         title="Destructive testing"
+        info="Off by default. Turn on only when the signed RoE authorizes it; each scan still opts in, and a reviewer approves its plan."
         actions={
           <>
             <EditionBadge feature="scan.destructive" />
@@ -453,10 +455,6 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
         }
       />
       <PanelBody className="space-y-2">
-        <p className="text-xs text-fg-muted">
-          Off by default. Turn on only when the signed RoE authorizes it; each scan still opts in, and a
-          reviewer approves its plan.
-        </p>
         {editable ? (
           <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
             <span className="min-w-0">
@@ -529,9 +527,12 @@ function NetworkAuthPanel({ project: e }: { project: Project }) {
 
   return (
     <Panel>
-      <PanelHeader eyebrow="Authorization" title="Network" />
+      <PanelHeader
+        eyebrow="Authorization"
+        title="Network"
+        info="Off by default. Turn on only what the signed RoE authorizes."
+      />
       <PanelBody className="space-y-2">
-        <p className="text-xs text-fg-muted">Off by default. Turn on only what the signed RoE authorizes.</p>
         <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
           {(Object.keys(NETWORK_GRANT) as NetworkGrant[]).map((grant) => (
             <li key={grant} className="flex items-center justify-between gap-3 px-3 py-2">
@@ -585,11 +586,14 @@ function EvidencePanel({ project: e }: { project: Project }) {
       <PanelBody className="space-y-2">
         <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
           <span className="min-w-0">
-            <span className="block text-sm text-fg">{label}</span>
-            <span className="block text-xs text-fg-subtle">
-              A picture of the page where a finding is seen. Passwords and the session are blanked; names
-              and addresses on the page are not.
+            <span className="flex items-center gap-1.5 text-sm text-fg">
+              {label}
+              <InfoTip label={`About ${label}`}>
+                A picture of the page where a finding is seen. Passwords and the session are blanked; names
+                and addresses on the page are not.
+              </InfoTip>
             </span>
+            <span className="block text-xs text-fg-subtle">Names and addresses on the page are not blanked.</span>
           </span>
           <Switch
             checked={e.keep_screenshots}
@@ -651,12 +655,12 @@ function CompliancePanel({ project: e }: { project: Project }) {
 
   return (
     <Panel>
-      <PanelHeader eyebrow="Compliance" title="Frameworks" />
+      <PanelHeader
+        eyebrow="Compliance"
+        title="Frameworks"
+        info="Findings are mapped to these, and reports list them. A mapping aids judgement; it is not legal advice."
+      />
       <PanelBody className="space-y-2">
-        <p className="text-xs text-fg-muted">
-          Findings are mapped to these, and reports list them. A mapping aids judgement; it is not
-          legal advice.
-        </p>
         <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
           {(catalog.data ?? []).map((f) => {
             const name = plainName(f.label);

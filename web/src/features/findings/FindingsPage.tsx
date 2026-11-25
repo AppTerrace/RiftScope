@@ -185,7 +185,8 @@ export function FindingsPage() {
       <PageHeader
         eyebrow="Assess"
         title="Findings & remediation"
-        description="Triage, rate and drive findings to closed. Severity is CVSS 4.0 — the engine proposes a vector, a human confirms it. The AI never produces findings."
+        description="Triage, rate and drive findings to closed."
+        info="Severity is CVSS 4.0 — the engine proposes a vector, a human confirms it. The AI never produces findings."
         actions={
           <>
             <Button size="sm" disabled={total === 0} loading={exporting} onClick={() => void runExport()}>

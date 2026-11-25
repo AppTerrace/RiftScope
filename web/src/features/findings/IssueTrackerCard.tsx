@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, RefreshCw, Ticket } from "lucide-react";
 import { useState } from "react";
 
-import { Badge, Button, Checkbox, Label } from "@/components/ui";
+import { Badge, Button, Checkbox, InfoTip, Label } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
@@ -122,14 +122,14 @@ export function IssueTrackerCard({ finding: f }: { finding: Finding }) {
               onCheckedChange={(v) => setIncludeEvidence(v === true)}
               className="mt-0.5"
             />
-            <div>
+            <div className="flex items-center gap-1.5">
               <Label htmlFor="issue-evidence" className="text-sm text-fg">
                 Include evidence
               </Label>
-              <p className="text-xs text-fg-subtle">
+              <InfoTip label="About Include evidence">
                 Off by default: the issue gets the title, severity, description, remediation summary and a link back —
                 not the captured evidence.
-              </p>
+              </InfoTip>
             </div>
           </div>
           <Button size="sm" loading={create.isPending} disabled={!licensed} onClick={() => create.mutate()}>

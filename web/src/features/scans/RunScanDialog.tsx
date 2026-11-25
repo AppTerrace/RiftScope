@@ -24,6 +24,7 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
+  InfoTip,
   Input,
   Label,
   Segmented,
@@ -646,14 +647,14 @@ export function RunScanDialog({
                   <span>
                     <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
                       <Network className="size-3.5 text-fg-muted" /> Crawl the site first
-                    </span>
-                    <span className="mt-1 block text-xs text-fg-muted">
-                      Follows links, GET forms, robots.txt and sitemap.xml on this origin
-                      {settings.data
-                        ? ` — up to ${settings.data.settings.crawl_max_pages} pages, ${settings.data.settings.crawl_max_depth} links deep`
-                        : ""}
-                      . The per-page checks then run on every page found, not just the base URL.
-                      GET only; excluded paths and logout links are left alone.
+                      <InfoTip label="About Crawl the site first">
+                        Follows links, GET forms, robots.txt and sitemap.xml on this origin
+                        {settings.data
+                          ? ` — up to ${settings.data.settings.crawl_max_pages} pages, ${settings.data.settings.crawl_max_depth} links deep`
+                          : ""}
+                        . The per-page checks then run on every page found, not just the base URL.
+                        GET only; excluded paths and logout links are left alone.
+                      </InfoTip>
                     </span>
                   </span>
                 </div>
@@ -665,14 +666,14 @@ export function RunScanDialog({
                       aria-label="Render pages in a browser"
                       className="mt-0.5"
                     />
-                    <span>
-                      <span className="text-sm font-medium text-fg">Render pages in a browser</span>
-                      <span className="mt-1 block text-xs text-fg-muted">
+                    <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                      Render pages in a browser
+                      <InfoTip label="About Render pages in a browser">
                         For JavaScript applications: each page is also opened in Chromium, so links and
                         API calls its scripts make are found. The browser sends nothing by itself — every
                         request a page makes is held to this scan&apos;s scope, rate and budget, and only
                         GET requests are sent. Nothing is clicked. Adds requests to the estimate.
-                      </span>
+                      </InfoTip>
                     </span>
                   </div>
                 )}
@@ -692,12 +693,12 @@ export function RunScanDialog({
                   <span>
                     <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
                       <Radar className="size-3.5 text-fg-muted" /> Include Nuclei templates (CVE)
+                      <InfoTip label="About Include Nuclei templates (CVE)">
+                        Runs the imported Nuclei template library on top of the baseline — thousands of
+                        non-destructive CVE and misconfiguration checks. All traffic goes through the
+                        same scope-enforced egress proxy.
+                      </InfoTip>
                       <EditionBadge feature="scan.nuclei" />
-                    </span>
-                    <span className="mt-1 block text-xs text-fg-muted">
-                      Runs the imported Nuclei template library on top of the baseline — thousands of
-                      non-destructive CVE and misconfiguration checks. All traffic goes through the
-                      same scope-enforced egress proxy.
                     </span>
                   </span>
                 </div>
@@ -717,12 +718,12 @@ export function RunScanDialog({
                   <span>
                     <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
                       <ScanSearch className="size-3.5 text-fg-muted" /> Include ZAP passive scan
+                      <InfoTip label="About Include ZAP passive scan">
+                        ZAP&apos;s spider follows the site&apos;s links (GET only; forms are not submitted) and
+                        ZAP reads every response for what it gives away. No attack requests are sent. All
+                        traffic goes through the same scope-enforced egress proxy.
+                      </InfoTip>
                       <EditionBadge feature="scan.zap" />
-                    </span>
-                    <span className="mt-1 block text-xs text-fg-muted">
-                      ZAP's spider follows the site's links (GET only; forms are not submitted) and ZAP
-                      reads every response for what it gives away. No attack requests are sent. All
-                      traffic goes through the same scope-enforced egress proxy.
                     </span>
                   </span>
                 </div>
@@ -736,10 +737,18 @@ export function RunScanDialog({
                       className="mt-0.5"
                     />
                     <span>
-                      <span className="text-sm font-medium text-fg">Have ZAP attack (active scan)</span>
+                      <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                        Have ZAP attack (active scan)
+                        <InfoTip label="About Have ZAP attack (active scan)">
+                          Instead of reading: ZAP writes attack values into the parameters of the pages,
+                          forms and approved functions this run hands it — nothing it finds by itself — with
+                          a vetted list of rules. A form sent by POST is sent many times, each time doing
+                          what it does. The plan lists the rules.
+                        </InfoTip>
+                      </span>
                       <span className="mt-1 block text-xs text-fg-muted">
                         {mayAttack
-                          ? "Instead of reading: ZAP writes attack values into the parameters of the pages, forms and approved functions this run hands it — nothing it finds by itself — with a vetted list of rules. A form sent by POST is sent many times, each time doing what it does. The plan lists the rules."
+                          ? "A form sent by POST is sent many times, each time doing what it does."
                           : "Needs destructive testing switched on below, and the project's authorization for it: an active scan sends attack requests."}
                       </span>
                     </span>
@@ -760,13 +769,13 @@ export function RunScanDialog({
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
                     <EthernetPort className="size-3.5 text-fg-muted" /> Include network services (port scan)
-                  </span>
-                  <span className="mt-1 block text-xs text-fg-muted">
-                    For each listed TCP port of this target&apos;s host a connection is opened, what the
-                    service says first is read for a moment, and it is closed. Nothing is sent and no
-                    login is tried. Reports the open ports, services that should not be reachable
-                    (Telnet, FTP, databases, remote desktop, container control ports) and
-                    known-vulnerable versions a service announces.
+                    <InfoTip label="About Include network services (port scan)">
+                      For each listed TCP port of this target&apos;s host a connection is opened, what the
+                      service says first is read for a moment, and it is closed. Nothing is sent and no
+                      login is tried. Reports the open ports, services that should not be reachable
+                      (Telnet, FTP, databases, remote desktop, container control ports) and
+                      known-vulnerable versions a service announces.
+                    </InfoTip>
                   </span>
                   {portScanRefused && <PortScanNotAuthorized projectId={target.project_id} className="mt-1.5" />}
                 </span>
@@ -857,18 +866,21 @@ function RangeScanForm({
 }) {
   return (
     <div className="space-y-4">
-      <div className="space-y-1.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3 text-xs text-fg-muted">
-        <p>
-          <span className="font-medium text-fg">Host discovery.</span> Each address of the range is
-          asked for a TCP connection on ports 22, 80, 135, 443, 445 and 3389. An address that accepts
-          or refuses any of them is taken as a host. A host that drops them all is not found; ICMP is
-          not used.
-        </p>
-        <p>
-          <span className="font-medium text-fg">Network services.</span> Each host found is then asked
-          on the ports chosen below: a connection is opened, what the service says first is read for a
-          moment, and it is closed. Nothing is sent and no login is tried.
-        </p>
+      <div className="flex items-center gap-1.5 text-xs text-fg-muted">
+        Host discovery, then the network services of each host found.
+        <InfoTip label="About scanning a range">
+          <p>
+            <span className="font-medium text-fg">Host discovery.</span> Each address of the range is
+            asked for a TCP connection on ports 22, 80, 135, 443, 445 and 3389. An address that accepts
+            or refuses any of them is taken as a host. A host that drops them all is not found; ICMP is
+            not used.
+          </p>
+          <p>
+            <span className="font-medium text-fg">Network services.</span> Each host found is then asked
+            on the ports chosen below: a connection is opened, what the service says first is read for a
+            moment, and it is closed. Nothing is sent and no login is tried.
+          </p>
+        </InfoTip>
       </div>
 
       {refused && (
@@ -1063,11 +1075,14 @@ function DestructiveOptIn({
         <div className="flex items-center gap-2">
           <Ban className="size-3.5 text-fg-subtle" />
           <span className="text-sm font-medium text-fg-muted">Destructive tests</span>
+          <InfoTip label="About Destructive tests">
+            Active SQL injection, brute force and similar require a second authorization. A manager must
+            enable destructive testing on the project (after the RoE authorizes it) first.
+          </InfoTip>
           <Badge tone="outline" mono>not authorized</Badge>
         </div>
         <p className="mt-1.5 text-xs text-fg-subtle">
-          Active SQL injection, brute force and similar require a second authorization. A manager
-          must enable destructive testing on the project (after the RoE authorizes it) first.
+          A manager must enable destructive testing on the project (after the RoE authorizes it) first.
         </p>
       </div>
     );
@@ -1086,16 +1101,19 @@ function DestructiveOptIn({
         <span>
           <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
             <Swords className="size-3.5 text-danger" /> Include destructive checks
+            <InfoTip label="About Include destructive checks">
+              Attacks run on top of the baseline: SQL and command injection on the target&apos;s
+              parameters and forms, default passwords on its login, script files sent to its upload
+              forms (they stay on the target), and Nuclei templates that post or are marked
+              intrusive. A Focus scan also attacks its approved functions as an API&apos;s — a
+              mobile app&apos;s backend: injection in the placeholders of a path, default passwords
+              on a sign-in function, and who is answered (without the session, for another
+              account&apos;s object numbers, with a forged token). Still scope-, window- and
+              kill-switch-enforced, and a reviewer must approve the plan.
+            </InfoTip>
           </span>
           <span className="mt-1 block text-xs text-fg-muted">
-            Attacks run on top of the baseline: SQL and command injection on the target&apos;s
-            parameters and forms, default passwords on its login, script files sent to its upload
-            forms (they stay on the target), and Nuclei templates that post or are marked
-            intrusive. A Focus scan also attacks its approved functions as an API&apos;s — a
-            mobile app&apos;s backend: injection in the placeholders of a path, default passwords
-            on a sign-in function, and who is answered (without the session, for another
-            account&apos;s object numbers, with a forged token). Still scope-, window- and
-            kill-switch-enforced, and a reviewer must approve the plan.
+            Attacks run on top of the baseline; script files sent to its upload forms stay on the target.
           </span>
         </span>
       </div>

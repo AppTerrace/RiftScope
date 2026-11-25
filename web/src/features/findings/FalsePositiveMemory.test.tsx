@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -75,9 +75,17 @@ describe("FalsePositiveMemory", () => {
     const user = userEvent.setup();
     const calls = renderCard(OPEN);
     await user.click(screen.getByRole("checkbox", { name: "Also apply to matching findings" }));
-    expect(screen.getByText(/on this target: the open ones now/)).toBeInTheDocument();
+    // How far a rule reaches is said behind the checkbox's ⓘ, and follows the choice.
+    const reach = async () => {
+      await user.click(screen.getByRole("button", { name: "About Also apply to matching findings" }));
+      const tip = within(screen.getByRole("dialog", { name: "About Also apply to matching findings" }));
+      const text = tip.getByText(/the open ones now/).textContent;
+      await user.keyboard("{Escape}");
+      return text;
+    };
+    expect(await reach()).toMatch(/on this target: the open ones now/);
     await user.click(screen.getByRole("radio", { name: "Whole organization" }));
-    expect(screen.getByText(/on any of the organization's targets: the open ones now/)).toBeInTheDocument();
+    expect(await reach()).toMatch(/on any of the organization's targets: the open ones now/);
     await user.type(screen.getByLabelText("Reason (required)"), "Blocked at the CDN");
     await user.click(screen.getByRole("button", { name: "Reject and remember" }));
     await waitFor(() => expect(calls).toHaveLength(1));

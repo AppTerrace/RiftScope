@@ -263,10 +263,15 @@ describe("RunScanDialog · a network range", () => {
     serve({ target: RANGE, presets: [PRESET] });
     const dialog = await open();
     expect(dialog.getByText("10.0.0.0/24")).toBeInTheDocument();
-    // What the scan does, before anything is chosen.
-    expect(dialog.getByText(/ports 22, 80, 135, 443, 445 and 3389/)).toBeInTheDocument();
-    expect(dialog.getByText(/ICMP is\s+not used/)).toBeInTheDocument();
-    expect(dialog.getByText(/Nothing is sent and no login is tried/)).toBeInTheDocument();
+    // What the scan does, before anything is chosen: a line, and the rest behind its ⓘ.
+    expect(dialog.getByText(/Host discovery, then the network services of each host found/)).toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("button", { name: "About scanning a range" }));
+    const how = within(screen.getByRole("dialog", { name: "About scanning a range" }));
+    expect(how.getByText(/ports 22, 80, 135, 443, 445 and 3389/)).toBeInTheDocument();
+    expect(how.getByText(/ICMP is\s+not used/)).toBeInTheDocument();
+    expect(how.getByText(/Nothing is sent and no login is tried/)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "About scanning a range" })).not.toBeInTheDocument();
 
     const profiles = within(dialog.getByRole("radiogroup", { name: "Scan profile" })).getAllByRole("radio");
     expect(profiles.map((p) => p.textContent)).toEqual(["Quick", "Full"]);

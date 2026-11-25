@@ -87,6 +87,15 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
       <PanelHeader
         eyebrow="Integration"
         title="Issue tracker"
+        info={
+          <>
+            <p>Connect Jira or GitHub Issues to file findings as issues and follow their state from here.</p>
+            <p>
+              Linked issues are checked hourly. An issue closed there moves a finding in remediation to “fix
+              claimed” — a retest is still what closes it.
+            </p>
+          </>
+        }
         actions={
           <>
             <EditionBadge feature="trackers" />
@@ -124,10 +133,6 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
               )}
               <Line label="Linked findings" value={String(conn.linked_findings)} />
             </dl>
-            <p className="text-xs text-fg-subtle">
-              Linked issues are checked hourly. An issue closed there moves a finding in remediation to “fix
-              claimed” — a retest is still what closes it.
-            </p>
             <div className="flex flex-wrap gap-2">
               {canTriage && (
                 <Button size="sm" loading={sync.isPending} disabled={!licensed} onClick={() => sync.mutate()}>
@@ -149,9 +154,6 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
           </>
         ) : (
           <>
-            <p className="text-sm text-fg-muted">
-              Connect Jira or GitHub Issues to file findings as issues and follow their state from here.
-            </p>
             {canManage ? (
               <Button size="sm" disabled={!licensed} onClick={() => setEditing(true)}>
                 Connect a tracker
@@ -279,7 +281,12 @@ function TrackerDialog({
           />
           {provider === "jira" ? (
             <>
-              <Field id="tracker-base-url" label="Jira base URL" hint="https only, and it must be reachable on a public address unless the server allows internal ones.">
+              <Field
+                id="tracker-base-url"
+                label="Jira base URL"
+                hint="https only"
+                tip="It must be reachable on a public address unless the server allows internal ones."
+              >
                 <Input
                   id="tracker-base-url"
                   type="url"
@@ -310,7 +317,8 @@ function TrackerDialog({
               <Field
                 id="tracker-email"
                 label="Account email"
-                hint="Jira Cloud: the account the API token belongs to. Leave blank for a Data Center personal access token."
+                hint="Jira Cloud only"
+                tip="Jira Cloud: the account the API token belongs to. Leave blank for a Data Center personal access token."
               >
                 <Input
                   id="tracker-email"
@@ -323,7 +331,12 @@ function TrackerDialog({
               </Field>
             </>
           ) : (
-            <Field id="tracker-repo" label="Repository" hint="owner/name on github.com. The token needs read and write access to Issues.">
+            <Field
+              id="tracker-repo"
+              label="Repository"
+              hint="owner/name on github.com"
+              tip="The token needs read and write access to Issues."
+            >
               <Input
                 id="tracker-repo"
                 required

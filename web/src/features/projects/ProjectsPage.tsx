@@ -110,7 +110,8 @@ export function ProjectsPage() {
       <PageHeader
         eyebrow="Assess"
         title="Projects"
-        description="Scoped assessments under a signed Rules of Engagement. Nothing runs outside an active project's window."
+        description="Scoped assessments under a signed Rules of Engagement."
+        info="Nothing runs outside an active project's window."
         actions={canManage && <CreateProjectDialog />}
       />
       <PageBody className="space-y-3">
@@ -395,7 +396,7 @@ function CreateProjectDialog() {
               onChange={(e) => setForm({ ...form, pic: e.target.value })}
             />
           </Field>
-          <Field id="eng-crit" label="Project criticality" hint="Drives how intensely targets are tested later.">
+          <Field id="eng-crit" label="Project criticality" tip="Drives how intensely targets are tested later.">
             <Select
               value={form.criticality}
               onValueChange={(v) => setForm({ ...form, criticality: v as Criticality })}

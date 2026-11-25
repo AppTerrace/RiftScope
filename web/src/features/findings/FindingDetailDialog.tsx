@@ -8,6 +8,7 @@ import {
   Dialog,
   DialogContent,
   ErrorState,
+  InfoTip,
   Input,
   Label,
   LoadingState,
@@ -153,9 +154,12 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
           role="note"
           className="rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted"
         >
-          <span className="font-medium text-fg">A lead, not yet a finding.</span> The engine that reported it
-          was not sure, and nobody has looked at it. Reports list it apart from the findings and count it in
-          nothing. Confirm it to make it a finding, or mark it a false positive.
+          <span className="font-medium text-fg">A lead, not yet a finding.</span> Confirm it to make it a
+          finding, or mark it a false positive.{" "}
+          <InfoTip label="About leads">
+            The engine that reported it was not sure, and nobody has looked at it. Reports list it apart from the
+            findings and count it in nothing.
+          </InfoTip>
         </p>
       )}
       <SeverityCard finding={f} canTriage={canTriage} qc={qc} />

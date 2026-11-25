@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { Badge, Dialog, DialogContent, ErrorState, SeverityBadge, Spinner } from "@/components/ui";
+import { Badge, Dialog, DialogContent, ErrorState, InfoTip, SeverityBadge, Spinner } from "@/components/ui";
 import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
 import { api } from "@/lib/api";
 import { absoluteTime } from "@/lib/format";
@@ -129,10 +129,13 @@ export function ScanCompareDialog({
                 onOpen={setFindingId}
               />
               <Group title="In both" hint="Still reported" findings={query.data.both} onOpen={setFindingId} />
-              <p className="text-xs text-fg-muted">
-                “Only in the earlier scan” is not proof of a fix: a later scan with a narrower profile,
-                selection or scope did not look for everything the earlier one did. A completed scan's own
-                “What changed” counts only what it could have seen again.
+              <p className="flex items-center gap-1.5 text-xs text-fg-muted">
+                “Only in the earlier scan” is not proof of a fix.
+                <InfoTip label="About comparing scans">
+                  A later scan with a narrower profile, selection or scope did not look for everything the
+                  earlier one did. A completed scan&apos;s own “What changed” counts only what it could have
+                  seen again.
+                </InfoTip>
               </p>
             </>
           )}

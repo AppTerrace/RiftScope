@@ -243,7 +243,8 @@ export function AddTargetsDialog({ project }: { project: Project }) {
                 file={apk}
                 onChange={setApk}
                 disabled={addApp.isPending}
-                hint="An Android APK or an iOS IPA. If this project already has the app, the upload is analysed as its next build."
+                hint="An Android APK or an iOS IPA"
+                tip="If this project already has the app, the upload is analysed as its next build."
               />
               {addApp.isPending && (
                 <UploadStatus
