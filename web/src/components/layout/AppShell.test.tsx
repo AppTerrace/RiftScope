@@ -19,6 +19,7 @@ function renderShell(
   page = <p>Overview page</p>,
   permissions: string[] = [],
   respond: Parameters<typeof stubApi>[0] = () => undefined,
+  url = "/",
 ) {
   const calls = stubApi(respond);
   const auth: AuthValue = {
@@ -33,10 +34,11 @@ function renderShell(
       <AuthContext value={auth}>
         <ThemeProvider>
           <TooltipProvider>
-            <MemoryRouter>
+            <MemoryRouter initialEntries={[url]}>
               <Routes>
                 <Route element={<AppShell />}>
                   <Route index element={page} />
+                  <Route path="*" element={page} />
                 </Route>
               </Routes>
             </MemoryRouter>
@@ -156,5 +158,29 @@ describe("AppShell · the Findings badge", () => {
     );
     const findings = screen.getAllByRole("link", { name: /Findings/ })[0]!;
     expect(await within(findings).findByText("61")).toBeInTheDocument();
+  });
+});
+
+describe("AppShell · the trail", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks nothing about a record the role may not read", async () => {
+    const calls = renderShell(
+      { ...ME, role: "ClientViewer" } as Me,
+      <p>Not available</p>,
+      ["findings:read", "projects:read"],
+      () => undefined,
+      "/targets/t1",
+    );
+    expect(await screen.findByText("Not available")).toBeInTheDocument();
+    expect(calls.some((c) => c.startsWith("GET /targets/t1"))).toBe(false);
+  });
+
+  it("names a target for whoever may read it", async () => {
+    const calls = renderShell(ME, <p>Target page</p>, ["targets:read"], (_m, path) =>
+      path === "/targets/t1" ? { id: "t1", label: "Patient portal", hostname: "portal.example" } : undefined,
+    "/targets/t1");
+    expect(await screen.findByText("Patient portal")).toBeInTheDocument();
+    expect(calls).toContain("GET /targets/t1");
   });
 });

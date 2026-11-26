@@ -97,6 +97,7 @@ interface Crumb {
  *  they show; they read the same cached queries those pages load, so this
  *  costs no extra request. */
 function useBreadcrumbs(pathname: string): Crumb[] {
+  const { can } = useAuth();
   const projectMatch = useMatch("/projects/:id");
   const targetMatch = useMatch("/targets/:targetId");
   const scanMatch = useMatch("/scans/:scanId");
@@ -114,13 +115,14 @@ function useBreadcrumbs(pathname: string): Crumb[] {
   const target = useQuery({
     queryKey: ["target", targetId],
     queryFn: () => api.get<TargetRow>(`/targets/${targetId}`),
-    enabled: !!targetId,
+    // A role that may not read targets is told so by the page; the trail asks nothing.
+    enabled: !!targetId && can("targets:read"),
     retry: false,
   });
   const scan = useQuery({
     queryKey: ["scan", scanId],
     queryFn: () => api.get<ScanRow>(`/scans/${scanId}`),
-    enabled: !!scanId,
+    enabled: !!scanId && can("targets:read"),
     retry: false,
   });
   const finding = useQuery({
