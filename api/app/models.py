@@ -465,6 +465,11 @@ class Scan(TimestampMixin, Base):
     # n}`` — where each is and what kind of value was seen there, never a
     # value. NULL for a run that knew none. Loaded only when asked for.
     places: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # The engagement this round was started inside (app/engagements.py);
+    # NULL for a scan a person approved by itself.
+    engagement_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("engagements.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     # What the run's facts made due and the run did not take
     # (app/scanning/followups.py): ``[{"rule", "then", "place", "because",
     # "tier", "family", "needs"}, …]``. NULL for a run that had none, and for
@@ -986,6 +991,55 @@ class CatalogFunction(TimestampMixin, Base):
     reads_only_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     spec: Mapped[SpecDocument] = relationship(back_populates="functions")
+
+
+class Engagement(TimestampMixin, Base):
+    """The limits of a pentest, approved once (app/engagements.py): how many
+    rounds, how many requests in all, whether a round may carry both keys,
+    which families, how much AI, when it stops by itself. Inside them the
+    next round is designed and started by the system; a round that needs
+    anything outside them pauses the engagement."""
+
+    __tablename__ = "engagements"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'approved', 'paused', 'done', 'cancelled')",
+            name="ck_engagement_status",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    pentest_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("pentests.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="draft", server_default="draft"
+    )
+    # Why it is paused, or how it ended.
+    paused_reason: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    max_rounds: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    max_requests: Mapped[int] = mapped_column(Integer, nullable=False, default=20000)
+    both_keys: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The families a round may hold; [] = whichever the tier allows.
+    families: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    ai_level: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    stop_on_critical: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The target's addresses when it was approved: what was approved was that host.
+    resolved_ips: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Report(TimestampMixin, Base):

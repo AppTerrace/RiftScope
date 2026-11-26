@@ -125,6 +125,23 @@ def test_with_the_built_in_proposer_there_is_no_level_to_speak_of(
     assert (p["mode"], p["level"], p["note"]) == ("heuristic", "", "")
 
 
+def test_whoever_asks_may_state_a_lower_level_for_one_proposal(
+    model, make_user, make_target, db
+) -> None:
+    """An engagement states its own level (app/engagements.py): never more
+    than the project's, and what it says is what the proposal records."""
+    provider = model(level="full")
+    lead = make_user(Role.LEAD)
+    finding = _finding(db, make_target(ready=True))
+    capped = service.propose(db, service.AgentKind.TRIAGE, finding.id, lead, level_cap="less")
+    assert (capped.mode, capped.level) == ("heuristic", "less") and "Less" in capped.note
+    assert provider.calls == []
+    # A cap above the level in force changes nothing.
+    model(level="less")
+    still = service.propose(db, service.AgentKind.TRIAGE, finding.id, lead, level_cap="full")
+    assert (still.mode, still.level) == ("heuristic", "less")
+
+
 # ── a project's own level ────────────────────────────────────────────────────
 
 

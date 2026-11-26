@@ -868,6 +868,17 @@ class ExecutorLoop:
             dispatch(self.sm, self.owner)
         return results
 
+    def tick_engagements(self) -> list[str]:
+        """Take every approved engagement one step (app/engagements.py): the
+        next round of its pentest is designed and started inside its limits,
+        or it ends or pauses."""
+        from app import engagements
+
+        done = engagements.tick(self.sm)
+        if any("started" in said for said in done):
+            dispatch(self.sm, self.owner)
+        return done
+
     def tick_updates(self) -> threading.Thread | None:
         """Start the automatic check for definitions when one is due and no
         other process has taken it (app/offline/agent.py). It runs in a thread
@@ -900,6 +911,7 @@ class ExecutorLoop:
             if time.monotonic() >= next_tick:
                 next_tick = time.monotonic() + self.tick_seconds
                 self._step("schedule tick", self.tick_schedules)
+                self._step("engagement tick", self.tick_engagements)
                 self._step("definition update tick", self.tick_updates)
             if time.monotonic() >= next_watch:
                 next_watch = time.monotonic() + WATCH_SECONDS

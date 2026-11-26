@@ -340,8 +340,13 @@ def propose(
     *,
     deadline: float | None = None,
     batch: bool = False,
+    level_cap: str | None = None,
 ) -> AiProposal:
     """Produce one proposal (model- or heuristic-backed) and store it as PENDING.
+
+    ``level_cap``: the most a model does for whoever asks here, where that
+    is less than the project's level (an engagement states its own:
+    app/engagements.py).
 
     ``batch``: it is one of many asked for at once. Which of the two answers
     is the mode's, the license's and the AI level's to say (see
@@ -372,6 +377,15 @@ def propose(
         in_force, answer = model_answers(
             db, settings, agent_kind, subject_id, inp.project_id, actor, batch=batch
         )
+        if level_cap and levels.rank(levels.parse(level_cap, in_force)) < levels.rank(in_force):
+            in_force = levels.parse(level_cap, in_force)
+            if answer.model:
+                answer = levels.decide(
+                    in_force,
+                    agent_kind,
+                    finding=_finding_facts(db, agent_kind, subject_id),
+                    batch=batch,
+                )
         level = in_force.value
         if not answer.model:
             mode, note = AiMode.HEURISTIC, answer.why

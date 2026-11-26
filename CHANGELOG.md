@@ -7,6 +7,21 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **An engagement: the limits of a pentest, approved once**
+  (`GET`/`PUT /api/pentests/{id}/engagement`, `POST …/approve`,
+  `POST …/cancel`). A pentest's rounds were each approved by a person. An
+  engagement states how far one pentest may go — the most rounds, the most
+  requests in all, whether a round may carry both keys, which families, how
+  much AI, whether a proven Critical finding stops it, its last day — and a
+  person who may approve rounds approves that once, in person (an API token
+  cannot). Inside it the next round is designed and started by the system,
+  each still an ordinary scan: the gate, the license, the destructive grant
+  and the approval policy are asked again for every one. A round that needs
+  anything outside the limits pauses the engagement and says why; so does a
+  target whose name resolves to other addresses than when it was approved.
+  Stating the limits anew clears the approval. With no model set, the
+  built-in round designer runs it. Upgrading adds one table (`engagements`)
+  and a column to `scans`.
 - **What a scan learns about a target is kept** (`GET /api/targets/{id}/facts`):
   a technology a response named, the database an error named, a filter in
   front, where a value is written back or run, an address a script named
