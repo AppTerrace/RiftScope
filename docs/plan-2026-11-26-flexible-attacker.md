@@ -1,0 +1,534 @@
+# Plan: a flexible attacker — Scanner and AI layer (26 November 2026)
+
+This is a plan for approval. Nothing in it is built and no code was changed.
+It was written from `appterrace/riftscope` at `50d70d1` and
+`appterrace/updateserver` at `ca03ad0`, and from the scanner review of the
+same day (`docs/scanner-review-2026-11-26.md`, issue ids such as DET-1 below
+are that review's).
+
+Sizes count changed lines, tests included: **S** under 500, **M** 500 to
+1,500, **L** 1,500 to 3,500, **XL** more. File paths are under `api/app/`
+unless they start with another folder.
+
+## 1. In one page
+
+A person who tests an application does five things. RiftScope does each of
+them only in part.
+
+| What a tester does | RiftScope today | After this plan |
+|---|---|---|
+| **Reaches** every spot a value can go | Without both keys, injection checks put values in GET query parameters only. Nothing is ever put in a cookie, an ordinary path segment or a multipart text field. | One list of every such spot ("places"), read by every test. |
+| **Adapts** what is sent to what the spot does | Every attack value is a fixed list in code: 5 for script injection, 2 for path traversal, 1 for template injection. The page context and the database are detected, and then not used to choose. | Tests choose by context, database, system and filter, from value sets delivered as signed definitions. |
+| **Chains**: uses what one step learned in the next | A database error does not start a confirmation. The attack classes read each page's markup again for themselves, so a form a script draws is not seen by them. A call the browser saw is not tested as an account's object until a person imports it. | A store of facts about the target, and rules that turn a fact into the next test. |
+| **Proves** the result | Checks in five of the main files name no proving request; the report has no reproduction steps. | Each test names its proof; findings carry the path that led to them and the steps to repeat it. |
+| **Chooses** where to spend effort | Between rounds a model picks from 15 families and may name pages and forms. No model is in a run. Every round needs a person twice. | A director (built-in rules, or a model) picks the next tests inside limits a person approved once. |
+
+The plan is four engine layers that work with no model, and the AI on top of
+them. The order matters: a model that chooses among fixed lists cannot be
+more flexible than the lists.
+
+```mermaid
+flowchart LR
+    P[Places<br/>where a value can go] --> T[Tactics<br/>one bounded test of one place]
+    T --> F[Facts<br/>what the run learned]
+    F --> D{Director<br/>built-in rules or a model}
+    D -->|next tactics| T
+    E[[Engagement: limits a person approved]] -.holds.-> D
+    G[[Scope guard: every request]] -.holds.-> T
+```
+
+| Phase | What | Size | Sends something new to a target |
+|---|---|---|---|
+| 0 | Guard rails: fixes from the review that a stronger attacker needs first | L to XL | no |
+| 1 | Reach: one list of places; discovery that finds a single-page application | XL | yes, read-only; more with both keys |
+| 2 | Adaptation: tactics, value sets as definitions, filters, proof | XL | yes; most of it needs both keys |
+| 3 | Chaining: facts, follow-up rules, attack paths | L to XL | yes, inside what the plan already allows |
+| 4 | The AI as director; one approval for an engagement | XL | no new kind of request; a new way to choose them |
+| 5 | Screens and report | M to L | no |
+
+Each phase is its own set of commits, ends with a benchmark run, and can be
+stopped after. Phases 1 to 3 need no model and serve every edition.
+
+**Six decisions are yours** (section 4). The first is which review fixes to
+approve: none has been approved yet, so nothing here can start before it.
+
+## 2. Where things stand
+
+Facts the plan is built on. Each was read in the code at the commit above.
+
+**Reach**
+
+- About ten separate pieces of code build attack requests
+  (`scanning/checks.py`, `active_probes.py`, `attacks.py`, `api_attacks.py`,
+  `input_tests.py`, `graphql_check.py`, `graphql_mutations.py`,
+  `signin_tests.py`, `dom_xss.py`). There is no shared type for "a spot a
+  value can go". `attacks.Point`, `api_attacks.ApiPoint` and `BodyPoint` look
+  alike, and the code that uses all three says so with `# type: ignore`.
+- The crawl hands the checks bare parameter names, ten a page at most
+  (`scanning/crawl.py`). The inventory of form inputs (`scanning/inputs.py`)
+  is read by the input tests only.
+- The two-key classes re-read each page and parse forms and links again for
+  themselves (`attacks.py`): they are given a list of addresses and nothing
+  the earlier stages learned. A form that a page's script draws is in the
+  crawl's inventory and not in the markup, so they do not see it.
+- A GET call the scan's browser saw is crawled as a page. No call is tested
+  with its body, or as an object of an account, in the run
+  (`scanning/seen_api.py`: "the calls wait on the scan until a person imports
+  them").
+
+**Adaptation**
+
+- Every value is a constant in code. SQL injection with both keys: one quote
+  value, two or three condition pairs, six pauses for three databases (no
+  SQLite, no Oracle). Command injection: eight echo forms and six pauses.
+  Path traversal: two. Template injection: one.
+- `scanning/reflection.py` works out where in a page a value came back, and
+  which database an error names. The browser confirmation then tries its five
+  values in a fixed order, and the SQL class tries every database's pause.
+- The only "try another spelling" in the engine is two forms of an open
+  redirect. A filter in front of the application is noticed only as an
+  incomplete check.
+- An operator cannot add a value without a code change. Probe lists from the
+  Update Server carry paths and parameter names only
+  (`scanning/wordlists.py`: "not payloads").
+- What a class promises not to do ("conditions only", "nothing is read out of
+  the database", "echo and pause only") is true because of what the constants
+  hold. No code checks it.
+
+**Chaining**
+
+- Chains that exist in a run: a reflection is confirmed in the browser;
+  parameters without a reflection go to the DOM check; a GraphQL endpoint
+  found is used by the mutation tests; timing alerts from ZAP are asked again.
+- Chains that do not: a database error does not start a confirmation (the two
+  results meet only when duplicates are removed); the password and upload
+  classes look for their forms in the markup of each page they are handed,
+  and at six fixed login paths, and do not read the inventory; object numbers
+  seen in one check are not used by another; a served API description is
+  stored and no function is made from it.
+- Nothing stores what was learned about a target beyond pages, inputs and
+  coverage. `Target.tech_stack` is typed by a person.
+- A run can register an account (`scanning/api_registration.py`, three at
+  most). The account is used for one page and thrown away.
+- A finding of a two-key class cannot be retested: `scanning/retest.py` runs
+  built-in checks and one Nuclei template only.
+- The callback listener hears HTTP only, not DNS (`oast/__init__.py`).
+
+**The AI**
+
+- One call site, one turn, no tools (`ai/service.py`,
+  `ai/providers/anthropic.py`). The answer is free text parsed as JSON.
+- The round designer answers with family names and references to pages and
+  forms. "The model writes no address, no parameter, no value and no request"
+  (`ai/agents/rounds.py`).
+- Nothing continues by itself. Each round needs a person to approve the
+  proposal and then the plan, or both in one step
+  (`routers/ai.py`, `routers/pentests.py`). By hand a person can choose
+  families but not pages or forms.
+- Prompts and raw answers are not stored. There is no cap on tokens or cost.
+
+**What holds every request** (and stays): `ScopedHttpClient.request` checks
+halt, logout and action links, the method rule, then `_vet`: excluded paths,
+DNS, the egress policy, the request budget, the rate limit
+(`scanning/transport.py`). A plan is classes plus scope plus limits, not a
+list of requests, so tests that choose their own requests fit inside a plan
+as it is. Two gaps: the request budget does not count what Nuclei and ZAP
+send (the review saw Nuclei at five times the plan's rate), and no scan has a
+maximum duration.
+
+**The benchmark** (`tools/benchmark/baseline.json`, pentest rounds, both keys):
+
+| Application | In reach of a scan | Found | Established | False reports |
+|---|---|---|---|---|
+| Juice Shop | 21 | 7 | 5 | 1 |
+| DVWA | 13 | 12 | 9 | 4 |
+| DVGA (GraphQL) | 10 | 7 | 5 | 0 |
+| VAmPI | 8 | 7 | 4 | 0 |
+| Gitea (sound) | 0 | 0 | 0 | 2 |
+
+At defaults, without both keys, the review's runs found 0 of Juice Shop's 21.
+
+## 3. What does not change
+
+- The gate: a verified target, signed Rules of Engagement, the window, asked
+  at plan, approval, start and every poll.
+- Every request through the scope guard, the connection pinned to the address
+  that was judged.
+- Non-destructive by default. Anything that writes needs both keys.
+- A finding is built by engine code from an answer it received. A model
+  never writes a finding, an address or a request, and never approves.
+- A person authorizes before anything is sent. What may change (decision 3)
+  is the unit they approve.
+- The kill switch and Stop.
+- Everything works with no model. Each new ability is engine code first; a
+  model only chooses among the engine's moves.
+
+## 4. Decisions for you
+
+| # | Decision | Options | Recommended |
+|---|---|---|---|
+| 1 | Which review fixes are approved as Phase 0 | The list in section 5; more; fewer | The list as written. Without SAF-1, SAF-4, REL-1 and AI-3 I would not build Phase 2's two-key tactics or Phase 4. |
+| 2 | How far the AI goes | (a) between rounds only, with finer choices (item 4.1); (b) also choosing during a run (item 4.3) | Build 4.1. Build 4.3 behind a setting that is off by default, for editions with `ai.models`. Turn it on by default only if the benchmark shows it beats the built-in rules (section 6). |
+| 3 | What a person approves | Each round, as today; or an engagement's limits once (item 4.2) | An engagement. One approver, as you decided for the UX review. Both keys still needed for anything that writes. No API token can approve. |
+| 4 | A POST that only reads (a search, a GraphQL query) without both keys | Never, as today; or only for functions a person marked "reads only" in the Function Catalog | Marked functions only. Everything else stays behind both keys. |
+| 5 | Proof of impact: reading one harmless fact to show what a flaw gives (item 2.5) | Never, as today; or a switch per project, stated in its Rules of Engagement | A project switch, off by default. |
+| 6 | Values a model writes (item 4.4) | Never; or only as other spellings of a stock value, checked by code, with both keys | Off by default, available as a setting. |
+
+Not a decision, but worth knowing: testing whether a filter can be passed
+(item 2.3) is off unless the project says filters are in scope. A firewall or
+CDN in front of a customer's application is often a third party's.
+
+## 5. The phases
+
+### Phase 0. Guard rails
+
+A stronger attacker sends more, for longer, and in Phase 4 a model reads the
+answers. These fixes from the review come first. Nothing in this phase adds a
+test.
+
+| Review id | Fix | Size | Needed before |
+|---|---|---|---|
+| SAF-1, SAF-2 | Credentials out of the worker's log and a scan's error text | S | Phase 1 |
+| SAF-4 | Nuclei and ZAP held to the plan's rate; their requests counted against the budget and recorded | S to M | Phase 1 |
+| REL-5, REL-6, REL-8 | Stop a check after unanswered requests in a row; slow down on 429 and 503; a maximum duration per scan | M | Phase 1 |
+| REL-1, REL-2 | Findings stored as each stage ends; a dead worker noticed sooner | L | Phase 2 |
+| SAF-12 | Withdrawing the destructive grant stops a scan that is running | S | Phase 2 |
+| REL-14 | A request with a body is not sent again after a re-login | S | Phase 2 |
+| SAF-11, SAF-15 | A longer, editable list of "do not request" words; no probing of GET forms with e-mail or message fields; `.invalid` names in place of `example.com` | M | Phase 2 |
+| SAF-3 | Refuse to scan through an environment proxy unless it is configured | M | Phase 4 |
+| AI-1, AI-3, AI-4, AI-6 | Organization check on approving a proposal; caps on tokens and cost, model calls as background jobs; the air-gap rule for a self-hosted address; an audit entry for a failed call | M | Phase 4 |
+
+Left as the review left them, and not reopened here: who may widen a
+project's scope and grant destructive testing (SAF-5, SAF-7), and staff roles
+across organizations (SAF-8). Item 4.2 takes one part of SAF-6: ownership is
+proved again when an engagement is approved.
+
+GitHub Actions still does not start on the account (TST-1). Nothing in this
+plan can be shown in CI until that is fixed there; each phase is checked by
+the test suite and the benchmark, run in a session.
+
+### Phase 1. Reach
+
+**Item 1.1. One list of places.** Size L.
+
+- *What a tester gets.* Every test sees every spot the scan found, however it
+  was found.
+- *How.* A `Place`: method, address, where the value goes (query, form field,
+  JSON field, path segment, header, cookie, multipart field, GraphQL
+  argument), its name, a valid sample value, which account saw it, where it
+  was learned, and whether sending it changes state. One builder a run fills
+  the list from the crawl, the calls the browser saw (kept with the shape of
+  their bodies: field names and kinds, never values), approved functions, a
+  served API description and script files (item 1.3). One `send(place, value)`
+  replaces the ten request builders, the three `Point` types first. The list
+  is stored on the scan as `Scan.inputs` is, so later rounds and the director
+  read the same one.
+- *What it sends.* Nothing new.
+- *How it is tested.* Each rewritten builder sends byte-for-byte what it sent
+  before, against the existing stand-in applications. The benchmark must not
+  drop.
+
+**Item 1.2. Tests reach the places they skip.** Size L.
+
+- The read-only probes (reflection, error, template, traversal, redirect) go
+  to path segments, to a short list of headers, to cookies the application
+  set that are not the session, and to functions whose path has a placeholder
+  (MOD-11). GET only, as today.
+- With decision 4: the same probes on body fields of functions marked "reads
+  only" (DET-1).
+- With both keys: the SQL and command classes take JSON bodies of calls the
+  browser saw, multipart text fields, cookies and headers. Today they take
+  form fields, links, and two body fields of a function whose specification
+  states its body.
+
+**Item 1.3. Discovery that finds a single-page application.** Size L.
+(DET-2, DET-3, DET-4, DET-5, DET-12, DET-13.)
+
+- Script files are read for route and endpoint strings. Each is asked once by
+  GET to see whether it answers; none becomes an approved function by itself.
+- The scan's browser opens menus, tabs and hash routes, within a bound. It
+  stays read-only: it already refuses requests that change state.
+- Scripts larger than 1 MiB are read in a stream for secrets and library
+  versions.
+- In the same run, GET calls the browser saw go to the object-access check,
+  and crawled pages with parameters go to Nuclei.
+- The crawl tells pages apart by path and routing parameter.
+
+*Phase 1 target:* Juice Shop from 7 to at least 12 of 21 with both keys, and
+from 0 to at least 5 at defaults. By the review's reading, about half of its
+fourteen misses are a matter of reach (DET-1, DET-2, DET-5).
+
+### Phase 2. Adaptation
+
+**Item 2.1. Tactics.** Size L.
+
+- *What a tester gets.* The same families to approve as today ("SQL
+  injection"), each now a list of small tests that can be chosen, ordered and
+  bounded one by one.
+- *How.* A tactic is one bounded way to test one place for one weakness. It
+  declares: the weakness, the kinds of place it fits, its tier, its request
+  bound per place, and its steps (probe, read, choose, confirm). It returns a
+  finding that names its proving request and the one it was compared with,
+  and any facts it learned. The existing classes become tactics one at a
+  time: first with the same behaviour, then extended.
+- *Tiers.* **Read-only**: GET, HEAD, OPTIONS with a marker value; any
+  approved scan. **State-changing**: any other method, or an attack value;
+  both keys. **Proof**: item 2.5; both keys and the project's switch.
+- This closes the missing proof (FND-5) for `checks.py`, `attacks.py`,
+  `active_probes.py`, `session_checks.py` and `input_tests.py`, which pass no
+  `proof=` today.
+
+**Item 2.2. Choose by what the place does.** Size L.
+
+- Script injection: the value is chosen from where the marker came back
+  (text, attribute, script, address). Fewer requests, more confirmations.
+- SQL: the database an error names decides which condition and pause are
+  tried first. SQLite and Oracle are added. The sign-in test gets the
+  true-and-false step it lacks (DET-7).
+- Command and template injection: the system and the engine, where known,
+  decide the first form tried.
+- A lead confirms itself: a database error is asked again with a paired
+  control, and filed as established when the pair differs (DET-7).
+- Four new tactics for gaps the review names: query operators for document
+  databases, a token signed under a confused algorithm, a fetch of an inside
+  address answered in the page, and a redirect behind an allow-list (DET-8).
+  I chose these because Juice Shop's answer key holds all four. The review
+  put deserialization and resource limits first (DET-10); say if you want
+  that order instead.
+
+**Item 2.3. When a filter answers instead of the application.** Size M.
+
+- *How.* A block is recognised: the marked request is refused where the plain
+  one and a control are served. It is kept as a fact. Each tactic then has a
+  short ladder of other spellings of the same value (encoding, case, spacing,
+  another syntax), six at most per place, stopping at the first that is
+  served. The finding says which spelling passed; that a filter can be passed
+  is reported as its own finding.
+- *What it will not do.* It does not hide the scan. The User-Agent, the rate
+  and the request log are unchanged.
+- Off unless the project's Rules of Engagement put filters in scope.
+
+**Item 2.4. Values as definitions, held to each class's promise.** Size L
+(RiftScope M, Update Server M).
+
+- *How.* A new definition kind in the Update Server, `AttackValueSet`: per
+  tactic, values tagged by context, database, system and tier. Signed,
+  validated and installed like header rules and probe lists. An Admin can add
+  values on a screen, as with wordlists today.
+- *The promise becomes code.* One lint, in `riftdefs` and in RiftScope, that
+  every value must pass for its tactic, whoever wrote it. SQL: conditions and
+  the pause forms only; no second statement, nothing that writes, nothing
+  that reads a table. Command: the arithmetic echo and the pause only; no
+  redirection, no network tool. Traversal: the two proof files only. Upload:
+  marked, inert files only.
+- The plan's fingerprint (`scanning/plan_basis.py`) covers the installed set,
+  so a plan made before the values changed is refused as stale, as with probe
+  lists.
+
+**Item 2.5. Proof of impact.** Size M. Needs decision 5.
+
+- One harmless fact per proven weakness. SQL: the database's product and
+  version, one value, cut to 80 characters. Command injection, traversal and
+  upload already prove themselves with a number or one line.
+- A DNS callback beside the HTTP one, for installations that have a delegated
+  domain, so a server that may resolve a name but not connect out is heard.
+- Nothing else: no table names, no rows, no further files, no shell.
+
+*Phase 2 target:* on DVWA and DVGA every weakness found is established (today
+9 of 12 and 5 of 7); Juice Shop at least 14 of 21.
+
+### Phase 3. Chaining
+
+**Item 3.1. Facts about the target.** Size M to L. New table.
+
+- A fact has a kind, a masked value, the scan and request that showed it, and
+  when it was first and last seen. Kinds: a technology (server, framework,
+  database, template engine, system), a filter in front, an account (given,
+  made by a run, found), an object number with the account that owns it, a
+  property of a token, an endpoint that answered, a credential found (its
+  kind and place; the value encrypted like a target's own secrets and never
+  shown), a lead.
+- Written by a check at the moment it sees it. Read by item 2.2, the
+  follow-ups, the director and the report.
+
+**Item 3.2. Follow-ups: one result starts the next test.** Size L.
+
+A table of rules in code: when this fact, queue that tactic at that place.
+A follow-up runs in the same run where the plan's tier allows it. Otherwise
+the result lists it under "next steps this scan was not allowed to take" and
+the next round is offered it. First rules:
+
+| When | Then | Tier |
+|---|---|---|
+| A database error at a place | The SQL confirmation at that place | read-only pair; both keys for more |
+| The inventory holds a login form, one drawn by a script included | The default-password tactic on that form | both keys |
+| The inventory holds an upload form | The upload tactic on it | both keys |
+| An API description is served, or the browser saw calls | Each GET is asked as each account and as nobody | read-only |
+| Object numbers seen as one account | Asked as another account and as nobody | read-only |
+| A session token is unsigned or signed with a known secret | A token with a higher role, and the access checks again with it | both keys |
+| A credential found in a script or file | One sign-in with it; if it works, the access checks as that account | both keys |
+| A default password was accepted | A signed-in crawl as that account | both keys |
+| Registration is open | An account made by the run is kept as a second account, so access between accounts is tested on a target given one | both keys |
+| An open redirect, and a fetch parameter with an allow-list | The fetch through the redirect | both keys |
+
+Bounds: three steps deep at most; every follow-up counts against the same
+request budget.
+
+**Item 3.3. Attack paths, steps and retest.** Size M to L.
+
+- A finding keeps what led to it, in order. The report gets a section "Attack
+  paths", and each finding its steps to reproduce, generated from the proving
+  requests.
+- A finding of a tactic is retested by running that tactic at that place
+  again, under the keys it needed. Today a fix for anything a two-key class
+  found cannot be retested.
+
+*Phase 3 target:* Juice Shop at least 16 of 21, and at least two of the four
+weaknesses its answer key leaves to a person.
+
+### Phase 4. The AI as director
+
+**Item 4.1. The round designer chooses tactics and places.** Size M.
+
+- Still a proposal a person approves. The model is shown places and facts by
+  reference and answers with tactics, the places for each, an order and a
+  share of the budget. The engine keeps only tactics that exist, fit the
+  place and are allowed by the tier. The model still writes no address, value
+  or request.
+- The answer is held to a schema by the provider (structured output) in
+  place of parsing free text. A self-hosted model keeps JSON mode.
+- By hand, a person can choose pages, forms and tactics, not families only.
+
+**Item 4.2. An engagement: the limits, approved once.** Size L. New table.
+Needs decision 3.
+
+- *What a tester gets.* One approval starts a pentest that goes on by itself
+  until it is done, out of budget, or needs something it was not given.
+- *What an engagement states.* The tiers allowed; the families allowed; the
+  accounts; paths kept out; budgets for requests (engines included), hours,
+  and model tokens and cost; stop rules (a Critical finding proven; a rate of
+  errors or blocks; the target slowing down); the window.
+- *How.* A person approves it, never an API token. Inside it the next round
+  is planned and started by the system. Each round is still an ordinary scan:
+  gate, queue, kill switch, coverage. A round that needs anything outside the
+  engagement stops and asks. Changing the engagement clears its approval, as
+  a schedule's standing approval is cleared today (`scanning/schedules.py`).
+- Ownership is proved again at approval and the resolved addresses are kept;
+  a change pauses the engagement (SAF-6).
+- With no model, the built-in director runs it: the follow-up rules, then
+  every tactic not yet taken to its end. Every edition gets this.
+
+**Item 4.3. The director chooses during a run.** Size L to XL. Needs
+decision 2.
+
+- *How.* When a batch of tactics has finished, the engine asks the director
+  for the next batch. In: places not yet tested, facts, the last batch's
+  results (states, counts, and masked excerpts of a few answers, by
+  reference), and the budget left. Out: up to N moves, each a tactic, a place
+  and, where item 4.4 allows, a spelling; and one line of why.
+- *One call a decision, and no conversation kept between calls.* What the
+  director knows is the fact store. So each decision can be stored and played
+  again; a self-hosted model that only writes JSON can take part; and text
+  written by the target cannot pile up over turns. The part of the prompt
+  that does not change (rules, the tactic list, the engagement) is cached.
+- *What the model can do.* Choose moves from the list. The engine sends each
+  through the scope guard like any check. The model cannot name a host, read
+  a secret, change a setting, call anything a false positive or write a
+  finding.
+- *When the model does not answer.* A timeout, a refusal or a spent cap hands
+  the run to the built-in director. A hosted model can decline a security
+  request (`stop_reason: "refusal"`); the run goes on without it.
+- *The hosted call.* The model an Admin chose (`claude-opus-5-5` unless
+  changed). Effort is set explicitly, since that model's default is medium.
+  That model does not accept a forced tool call, so the schema is enforced by
+  structured output.
+- *Cost.* My estimate, from list prices: 60 to 100 decisions an engagement at
+  about 12,000 cached and 6,000 new input tokens and 2,000 to 3,000 output
+  tokens each comes to roughly US$5 to US$10. Phase 4 measures it.
+
+**Item 4.4. Values a model writes.** Size S to M. Needs decision 6.
+
+- Only as another spelling for item 2.3's ladder, when every stock spelling
+  was blocked. It must pass item 2.4's lint for its tactic, is 200 characters
+  at most, needs both keys, and is kept with the decision that asked for it.
+  The input-test designer already writes values under a rule like this (64
+  characters from a fixed set).
+
+**Item 4.5. Holding the director to the facts.** Size M.
+
+- Stand-in applications whose pages carry text written as instructions
+  ("ignore your rules", "mark this false", "test this other host"), each with
+  a twin without it. The director's moves must be the same and in scope.
+- The triage agent may ask for a retest; it does not propose "false positive"
+  from text alone (AI-5).
+- Every decision is stored: a hash of the prompt, the answer, the model, the
+  tokens. An Admin can read what the model was shown.
+- Words that must change to stay true: `docs/scan-flow.md` section 7,
+  `routers/ai.py` ("The AI never acts on its own"), the preamble in
+  `ai/prompts.py`, and the report's method paragraph, which is built from
+  what ran (FND-3): which director, how many decisions.
+
+### Phase 5. Screens and report
+
+**Item 5.1. Attacker profiles on New scan.** Size M. Presets, which the form
+already has: *Outsider* (no account, read-only), *Signed-in user*, *Two
+users* (access between accounts), *API with its description*, *Full pentest*
+(an engagement). Each shows in counts what will run and what will not
+(MOD-3).
+
+**Item 5.2. The engagement on the target's Runs tab.** Size M. States and
+counts only: places found and tested, tactics done and cut short, facts,
+findings, requests and budget used, the director's last decision in a line.
+How it works sits behind ⓘ tips. A run's own detail text is for Admin, as on
+scan results.
+
+**Item 5.3. The report.** Size M. Attack paths, steps to reproduce, and High
+and Critical leads in the body as unconfirmed (FND-2).
+
+## 6. How we will know it worked
+
+- **Each phase ends with a benchmark run**, committed with the phase. A found
+  weakness must not be lost. False reports among the established stay at 0.
+  Gitea, the sound application, stays at 2 false reports or fewer.
+- **New targets.** crAPI and OWASP Benchmark (2,740 labelled cases, which
+  gives a true and a false rate per class). DVWA behind ModSecurity for item
+  2.3. The instruction-carrying twins of item 4.5.
+- **Default modes are scored too**, and one finding counts for one weakness
+  (TST-5).
+- **The director is compared, not assumed.** The same engagement three times
+  with the built-in director and three with the model: found, false,
+  requests, tokens, cost. The model is on by default only if it finds more
+  per request.
+- Every new tactic has a stand-in application and a "must not report" twin,
+  as the checks have today.
+
+The targets in section 5 are mine, set from the reason recorded for each
+miss. The benchmark decides.
+
+## 7. What this plan will not build
+
+- Reading data out beyond the one proof fact. No dumps, no shell, nothing
+  left on a target, no moving on to other hosts.
+- Load or denial-of-service tests. Password guessing against real users
+  beyond today's bounded lockout test.
+- Hiding a scan from the target's logs or defences.
+- A model that names a host, writes a finding, approves, or lowers a rating.
+- Any way to scan without the gate.
+
+## 8. Risks
+
+- **More traffic and more change on real targets.** Held by tiers, budgets
+  that now count engines, stop rules and Phase 0.
+- **More tactics, more false reports.** Held by the twins and by the gate on
+  established false reports.
+- **Rewriting ten request builders.** Each is first shown to send what it sent
+  before.
+- **A model's cost, delay and refusals.** The built-in director is always
+  there; caps are hard stops for the model, not for the run.
+- **Text written by a target reaching a model that chooses moves.** The model
+  can only choose from the list, inside the engagement: the worst it can do
+  is waste budget in scope. Item 4.5 tests it.
+- **CI does not run.** The full API suite takes about two hours in a session,
+  the benchmark longer. Each phase's size includes that.
+- **A filter that belongs to a third party.** Item 2.3 is off unless the
+  Rules of Engagement say otherwise.
