@@ -2,8 +2,8 @@ import { Badge } from "@/components/ui";
 import type { DefinitionSource } from "@/lib/types_ext";
 
 /** Where a part of the scan configuration comes from: a release of one of
- *  the vendor's definition packages (installed from a bundle under System →
- *  Licensing & Offline), or what is built into this RiftScope. */
+ *  the vendor's definition packages (installed from a bundle under Admin ›
+ *  Licensing & offline), or what is built into this RiftScope. */
 export function SourceBadge({ source }: { source: DefinitionSource | null | undefined }) {
   if (!source) {
     return (

@@ -703,3 +703,29 @@ export interface RoundStartResult {
   /** Why the round was planned but not started; empty when it started. */
   detail: string;
 }
+
+// ── Area F (UX review 2): AI proposals named by what they are about ────────
+
+/** What a finding holds now, of what a proposal about it would change. */
+export interface ProposalSubjectNow {
+  status?: string;
+  severity?: string;
+  priority?: string | null;
+  cvss4_score?: number;
+  severity_confirmed?: boolean;
+  has_fix_note?: boolean;
+  compliance?: { framework: string; control: string }[];
+}
+
+/** A proposal as the API returns it: with its subject named, the target it
+ *  belongs to, and whether approving would change anything. */
+export interface NamedProposal extends AiProposal {
+  subject_name?: string;
+  subject_target_id?: string | null;
+  subject_target_name?: string;
+  project_name?: string;
+  subject_now?: ProposalSubjectNow;
+  /** What the subject held when the proposal was made (its agent's own facts). */
+  subject_before?: Record<string, unknown>;
+  no_change?: boolean;
+}

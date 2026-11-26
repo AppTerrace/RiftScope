@@ -73,7 +73,7 @@ describe("the deep analysis of a build", () => {
       stages: {
         mobsf: { status: "unavailable", detail: "MobSF is not configured (RS_MOBSF_URL)" },
         decompile: { status: "failed", detail: "jadx wrote no source (exit code 1): boom" },
-        ai_review: { status: "done", detail: "3 findings proposed — waiting for a person to approve in the AI Console", info: { proposal_id: "pr1" } },
+        ai_review: { status: "done", detail: "3 findings proposed — waiting for a person to approve under Admin › AI agents", info: { proposal_id: "pr1" } },
       },
     });
     renderApp(<ApkStages analysis={a} />);

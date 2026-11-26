@@ -129,6 +129,7 @@ describe("ScanConfigurationPage tabs", () => {
     const tabs = within(screen.getByRole("tablist", { name: "Scan configuration sections" })).getAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual([
       "Engine",
+      "Approval policy",
       "Presets",
       "Nuclei templates",
       "Header rules",
@@ -248,7 +249,7 @@ describe("APK rules", () => {
     expect(screen.getByText("off")).toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
-    expect(screen.getByText(/Only an administrator can change it/)).toBeInTheDocument();
+    expect(screen.getByText(/Read only: an Admin changes the scan configuration/)).toBeInTheDocument();
   });
 });
 
@@ -368,6 +369,70 @@ describe("where the rules come from", () => {
     expect(within(dialog).getByText(/APK-rule changes/).textContent).toMatch(/^1\s/);
     expect(await within(dialog).findByText(/This file was made over web-rules 2026.10.01.1/)).toHaveTextContent(
       "this install uses web-rules 2026.11.03.1",
+    );
+  });
+});
+
+describe("the approval policy", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("has a tab of its own, apart from the engine's rates, and saves only the policy", async () => {
+    const sent: unknown[] = [];
+    stubApi((method, path, body) => {
+      if (path === "/system/scan-settings" && method === "PUT") {
+        sent.push(body);
+        return { settings: body, defaults: SETTINGS, checks: [], updated_at: null };
+      }
+      if (path === "/system/scan-settings") return { settings: SETTINGS, defaults: SETTINGS, checks: [], updated_at: null };
+      return undefined;
+    });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration" });
+    await screen.findByLabelText("Max concurrent scans");
+    expect(screen.queryByText("Who may approve a plan")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Approval policy" }));
+    expect(await screen.findByText("Who may approve a plan")).toBeInTheDocument();
+    expect(screen.getByText("One approver per plan, who may be the person who asked.")).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: "Save policy" });
+    expect(save).toBeDisabled();
+    await userEvent.click(screen.getByRole("radio", { name: "A second person when a plan changes the target" }));
+    await userEvent.click(save);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // Every other setting goes back as it was.
+    expect(sent[0]).toEqual({ ...SETTINGS, second_approver: "destructive" });
+  });
+
+  it("is shown, not offered, to someone who cannot change it", async () => {
+    serve();
+    renderApp(<ScanConfigurationPage />, { permissions: ["scans:run"], url: "/admin/scan-configuration?tab=approval" });
+    expect(await screen.findByText("One approver")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save policy" })).not.toBeInTheDocument();
+    expect(screen.getByText("Read only: an Admin changes the scan configuration.")).toBeInTheDocument();
+  });
+});
+
+describe("the probe lists", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("say how a built-in entry is switched off once, behind one tip", async () => {
+    const category = (key: string) => ({
+      category: key,
+      label: key,
+      hint: "",
+      defaults: ["/admin/"],
+      effective: ["/admin/"],
+      entries: [],
+      vendor: false,
+    });
+    stubApi((_method, path) =>
+      path === "/system/scan-wordlists" ? { categories: [category("dir"), category("sensitive_file"), category("api_doc")] } : undefined,
+    );
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=probes" });
+    expect(await screen.findByText("3 probe lists")).toBeInTheDocument();
+    expect(screen.queryByText(/Click a built-in entry/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "About probe lists" }));
+    expect(await screen.findByRole("dialog", { name: "About probe lists" })).toHaveTextContent(
+      "Click a built-in entry to switch it off or back on",
     );
   });
 });

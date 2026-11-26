@@ -91,7 +91,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("AiConsolePage · impact", () => {
   it("shows what was decided, what it saved and what was masked", async () => {
     consoleApi();
-    renderApp(<AiConsolePage />, { permissions: ["ai:propose"] });
+    renderApp(<AiConsolePage />, { permissions: ["ai:propose"], url: "/admin/ai?tab=agents" });
 
     const figure = async (label: string) => (await screen.findByText(label)).parentElement!;
     const accepted = await figure("Accepted by a person");
@@ -119,7 +119,7 @@ describe("AiConsolePage · impact", () => {
         ? { ...STATS, days: 7, proposed: 3, sent_hosted: 2, kept_local: 1, input_tokens: 12400, output_tokens: 3100 }
         : undefined,
     );
-    renderApp(<AiConsolePage />, { permissions: ["ai:propose"] });
+    renderApp(<AiConsolePage />, { permissions: ["ai:propose"], url: "/admin/ai?tab=agents" });
     await screen.findByText("All 8 answered on this installation");
 
     await userEvent.click(screen.getByRole("radio", { name: "7 days" }));
@@ -131,8 +131,10 @@ describe("AiConsolePage · impact", () => {
   it("stays usable when the figures cannot be read", async () => {
     consoleApi((_m, path) => (path.startsWith("/ai/stats") ? new Response("{}", { status: 500 }) : undefined));
     renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
-    expect(await screen.findByText(/The figures couldn't be loaded/)).toBeInTheDocument();
+    // What waits is decided as ever; the figures, on their own tab, say they failed.
     expect(await screen.findByRole("button", { name: "Approve" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /Agents/ }));
+    expect(await screen.findByText(/The figures couldn't be loaded/)).toBeInTheDocument();
   });
 
   it("writes durations a person reads at a glance", () => {
@@ -194,7 +196,7 @@ describe("AiConsolePage · oversight record", () => {
   it("is not offered to someone who does not", async () => {
     consoleApi();
     renderApp(<AiConsolePage />, { permissions: ["ai:propose"] });
-    await screen.findByText("Accepted by a person");
+    await screen.findByText("1 waiting, oldest", { exact: false });
     expect(screen.queryByRole("button", { name: "Oversight record" })).not.toBeInTheDocument();
   });
 });

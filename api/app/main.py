@@ -14,6 +14,7 @@ from app.body_limit import BodyLimitMiddleware
 from app.config import get_settings
 from app.offline import online, trust
 from app.routers import (
+    about,
     ai,
     api_tokens,
     apk,
@@ -251,6 +252,7 @@ def create_app() -> FastAPI:
         reports.router,
         offline.router,
         system.router,
+        about.router,
         scan_config_history.router,
         notifications.router,
         api_tokens.router,

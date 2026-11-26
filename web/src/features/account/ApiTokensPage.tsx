@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, KeyRound, Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
@@ -32,11 +33,12 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
+import { stamp } from "@/features/admin/when";
 import { useAuth } from "@/features/auth/useAuth";
 import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, dateTime } from "@/lib/format";
+import { absoluteTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { ApiToken, ApiTokenCreated, ApiTokenStatus } from "@/lib/types_platform";
 
@@ -56,6 +58,9 @@ const STATUS: Record<ApiTokenStatus, { label: string; dot: "accent" | "pending" 
 export function ApiTokensPage() {
   const { can, user } = useAuth();
   const isAdmin = can("users:manage");
+  // Opened from Admin › Users for one person: their tokens only.
+  const [params] = useSearchParams();
+  const only = isAdmin ? params.get("user") : null;
   const [confirm, setConfirm] = useState<ApiToken | null>(null);
   const qc = useQueryClient();
 
@@ -75,7 +80,9 @@ export function ApiTokensPage() {
     onError: (e) => toast("Token not revoked", { tone: "error", description: (e as ApiError).message }),
   });
 
-  const others = (everyone.data ?? []).filter((t) => t.user_id !== user?.id);
+  const others = (everyone.data ?? []).filter((t) => t.user_id !== user?.id && (!only || t.user_id === only));
+  const ownerName = only ? (others[0]?.user_name || others[0]?.user_email) : undefined;
+  const active = (mine.data ?? []).filter((t) => t.status === "active").length;
   // Without the feature and with no token from before, the one-line note is the page.
   const licensed = useEntitlements().has("api_tokens");
   const showPanels = licensed || mine.isPending || (mine.data?.length ?? 0) > 0 || others.length > 0;
@@ -83,10 +90,9 @@ export function ApiTokensPage() {
   return (
     <div>
       <PageHeader
-        eyebrow="Account"
         title="API tokens"
-        description="Personal tokens for CI and scripts."
-        info="A token acts as you, with your role's permissions — it can plan scans and read results, but approvals and grants always need a signed-in person."
+        description={mine.data ? `${active} active ${active === 1 ? "token" : "tokens"} of yours` : undefined}
+        info="Personal tokens for CI and scripts. A token acts as you, with your role's permissions — it can plan scans and read results, but approvals and grants always need a signed-in person."
         actions={<CreateTokenDialog />}
       />
       <PageBody className="space-y-4">
@@ -117,13 +123,31 @@ export function ApiTokensPage() {
 
             {isAdmin && (
               <Panel className="overflow-hidden">
-                <PanelHeader eyebrow="Admin" title="Other users' tokens" />
+                <PanelHeader
+                  eyebrow="Admin"
+                  title={only ? `Tokens of ${ownerName ?? "this person"}` : "Other users' tokens"}
+                  actions={
+                    only ? (
+                      <Link to="/account/tokens" className="text-xs font-medium text-accent-text hover:underline">
+                        Everyone&apos;s tokens
+                      </Link>
+                    ) : (
+                      <Link to="/admin/users" className="text-xs text-fg-muted hover:text-fg hover:underline">
+                        Users
+                      </Link>
+                    )
+                  }
+                />
                 {everyone.isPending ? (
                   <TableSkeleton rows={2} cols={6} />
                 ) : everyone.isError ? (
                   <ErrorState message={(everyone.error as Error).message} onRetry={() => void everyone.refetch()} />
                 ) : others.length === 0 ? (
-                  <EmptyState icon={KeyRound} title="Nobody else has a token" className="py-8" />
+                  <EmptyState
+                    icon={KeyRound}
+                    title={only ? "No tokens" : "Nobody else has a token"}
+                    className="py-8"
+                  />
                 ) : (
                   <TokenTable
                     tokens={others}
@@ -220,7 +244,7 @@ function TokenTable({
             </Td>
             <Td>
               <time dateTime={t.expires_at} title={absoluteTime(t.expires_at)} className="font-mono text-xs tabular-nums">
-                {dateTime(t.expires_at)}
+                {stamp(t.expires_at)}
               </time>
             </Td>
             <Td>
@@ -229,7 +253,7 @@ function TokenTable({
                 title={t.last_used_at ? absoluteTime(t.last_used_at) : "Never used"}
                 className="font-mono text-xs tabular-nums"
               >
-                {dateTime(t.last_used_at)}
+                {stamp(t.last_used_at)}
               </time>
             </Td>
             <Td className="text-right">

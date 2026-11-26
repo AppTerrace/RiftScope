@@ -160,7 +160,7 @@ none. Nothing has to be deleted to keep working.
   or `expires_at` for a license without an `updates` block. The bundles already installed
   stay in use: definitions freeze, they are never removed.
 - **Installation id.** Each installation has an id, `rsi_` and 32 hex digits, created once
-  and kept in the database. It is shown on **System → Licensing & Offline**. To bind an
+  and kept in the database. It is shown on **Admin › Licensing & offline**. To bind an
   offline license, send it to the vendor. A license bound to another installation is
   refused at install and reads as `invalid`.
 - **Where it is checked.** Each route declares the feature it needs, and a test fails when
@@ -228,8 +228,8 @@ RSK1-07RFY-M6TSW-89VTP-3NY13-AYM0P-F96ND-JYBPZ-W242Q-SRFGA-MV89G-T1M94-…
   the signature is checked, and says so.
 - **Read the way people paste.** Case does not matter. Spaces, dashes and line breaks are
   ignored. O reads as 0, and I or L as 1 (Crockford base32).
-- **Where it goes.** RiftScope takes a key wherever it takes a license file: **System →
-  Licensing & Offline → Install license**, or `POST /api/system/license` with the form
+- **Where it goes.** RiftScope takes a key wherever it takes a license file: **Admin ›
+  Licensing & offline → Install license**, or `POST /api/system/license` with the form
   field `key` instead of `file`.
 
 **Format, version 1** (`riftdefs/licensekey.py` and RiftScope's
@@ -261,7 +261,7 @@ the license admin turns it off for that license.
 
 **Offline activation** (no network on either side of the gap):
 
-1. **RiftScope makes an activation request.** **System → Licensing & Offline → Activate**
+1. **RiftScope makes an activation request.** **Admin › Licensing & offline → Activate**
    shows an `RSR1-…` request carrying the license id, the installation id, the
    organization, the RiftScope version and the date. Copy it or download it as a text
    file, and send it to the vendor by any channel. It is not secret and not signed; its

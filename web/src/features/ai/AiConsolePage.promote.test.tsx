@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui";
@@ -85,7 +86,9 @@ function renderConsole(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthContext value={auth}>
         <TooltipProvider>
-          <AiConsolePage />
+          <MemoryRouter initialEntries={["/admin/ai"]}>
+            <AiConsolePage />
+          </MemoryRouter>
         </TooltipProvider>
       </AuthContext>
     </QueryClientProvider>,
@@ -94,7 +97,7 @@ function renderConsole(
 }
 
 async function showApplied() {
-  await userEvent.click(await screen.findByRole("radio", { name: /Approved/ }));
+  await userEvent.click(await screen.findByRole("tab", { name: /Decided/ }));
 }
 
 describe("AiConsolePage — promoting a remediation to the shared library", () => {

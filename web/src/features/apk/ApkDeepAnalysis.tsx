@@ -69,7 +69,7 @@ function StageBadge({ status }: { status: ApkStageStatus }) {
 
 /** The review that did not run by itself — a hosted model is not sent an app's
  *  code unasked — requested by a person, for this build. Like every proposal
- *  it then waits in the AI Console for approval. */
+ *  it then waits under AI agents for approval. */
 function RequestReview({ analysisId }: { analysisId: string }) {
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -79,7 +79,7 @@ function RequestReview({ analysisId }: { analysisId: string }) {
       qc.invalidateQueries({ queryKey: ["ai-proposals"] });
       toast("Review requested", {
         tone: "success",
-        description: "What it proposes waits for approval in the AI Console.",
+        description: "What it proposes waits for approval under AI agents.",
       });
     },
     onError: (e) => toast("Couldn't request the review", { tone: "error", description: (e as ApiError).message }),
@@ -88,7 +88,7 @@ function RequestReview({ analysisId }: { analysisId: string }) {
   if (request.isSuccess) {
     return (
       <Link to="/admin/ai" className="mt-1 inline-block text-fg underline">
-        Review the proposal in the AI Console
+        Review the proposal under AI agents
       </Link>
     );
   }
@@ -136,7 +136,7 @@ export function ApkStages({ analysis: a }: { analysis: ApkAnalysisDetail }) {
                 )}
                 {id === "ai_review" && stage.info?.proposal_id && (
                   <Link to="/admin/ai" className="mt-1 inline-block text-fg underline">
-                    Review the proposal in the AI Console
+                    Review the proposal under AI agents
                   </Link>
                 )}
                 {id === "ai_review" &&

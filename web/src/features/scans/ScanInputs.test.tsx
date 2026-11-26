@@ -107,7 +107,7 @@ describe("scan detail · the inputs a crawl found", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Propose input tests/ }));
     expect(await screen.findByRole("status")).toHaveTextContent("Proposed: Input tests — 6 test(s)");
     expect(asked).toEqual({ agent: "input_tests", subject_id: "s1" });
-    expect(screen.getByRole("link", { name: "Review it in the AI console" })).toHaveAttribute("href", "/admin/ai");
+    expect(screen.getByRole("link", { name: "Review it under AI agents" })).toHaveAttribute("href", "/admin/ai");
   });
 
   it("offers nothing to propose when no input has a test that applies", async () => {
@@ -281,7 +281,7 @@ describe("scan detail · input tests", () => {
   });
 });
 
-describe("AI console · an input-test design", () => {
+describe("AI agents · an input-test design", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("shows each input's purpose, risk and tests before anyone approves", async () => {

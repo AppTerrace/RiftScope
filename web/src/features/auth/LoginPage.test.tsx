@@ -30,3 +30,18 @@ describe("LoginPage · single sign-on", () => {
     expect(takeSsoReturn()).toBe("/findings?sev=high");
   });
 });
+
+describe("LoginPage · a forgotten password", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("says whom to ask, and nothing about who the page is for", async () => {
+    stubApi((_method, path) =>
+      path === "/auth/config"
+        ? { password_login_enabled: true, oidc_enabled: false, oidc_provider_name: "" }
+        : undefined,
+    );
+    renderApp(<LoginPage />, { url: "/login" });
+    expect(await screen.findByText("Forgot your password? Ask your administrator.")).toBeInTheDocument();
+    expect(screen.queryByText(/For authorized testers/)).not.toBeInTheDocument();
+  });
+});

@@ -274,6 +274,8 @@ HUMAN_ONLY = {
     ("POST", "/api/users"),
     ("PATCH", "/api/users/{user_id}"),
     ("DELETE", "/api/users/{user_id}"),
+    # A new password, shown once: only a signed-in admin sets one.
+    ("POST", "/api/users/{user_id}/reset-password"),
     ("POST", "/api/tokens"),
     ("POST", "/api/schedules/{schedule_id}/approve"),
     # Starting a run under a standing approval is using that approval.
