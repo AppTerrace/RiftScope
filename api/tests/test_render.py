@@ -580,8 +580,8 @@ _PLAYWRIGHT_SANDBOX = (
 def test_a_sandbox_that_is_not_allowed_is_said_with_its_fix_first() -> None:
     said = render._start_failure(_PLAYWRIGHT_SANDBOX, no_sandbox=False)
     # Callers quote the first 200 characters; the fix must be in them.
-    assert "RS_RENDER_NO_SANDBOX=true" in said[:200]
-    assert "user namespaces" in said[:200]
+    assert "deploy/seccomp-chromium.json" in said[:200]
+    assert "RS_RENDER_SANDBOX=auto" in said[:200]
     assert "chromiumSandbox" not in said
 
 
@@ -591,7 +591,104 @@ def test_another_start_failure_is_said_as_chromium_said_it() -> None:
     )
     # Already without the sandbox: telling them to turn it off would not help.
     said = render._start_failure(_PLAYWRIGHT_SANDBOX, no_sandbox=True)
-    assert "RS_RENDER_NO_SANDBOX" not in said
+    assert "RS_RENDER_SANDBOX" not in said
+
+
+class _Starts(render.Renderer):
+    """A renderer whose browser is not started: it notes how it was asked to
+    start, and refuses the sandbox where the "host" does."""
+
+    def __init__(self, *, refuses_sandbox: bool) -> None:
+        self.asked: list[bool] = []
+        self.refuses_sandbox = refuses_sandbox
+        self._dead = False
+        self._messages = None  # type: ignore[assignment]
+        self._stderr = None  # type: ignore[assignment]
+
+    def _start(self, *, no_sandbox: bool) -> None:
+        self.asked.append(no_sandbox)
+        if self.refuses_sandbox and not no_sandbox:
+            self._dead = True
+            raise render.RenderUnavailable("Chromium did not start: its sandbox…", sandbox=True)
+
+
+@pytest.fixture
+def sandbox_setting(monkeypatch):
+    """RS_RENDER_SANDBOX for one test, on a host of which nothing is known yet."""
+    monkeypatch.setattr(render, "_sandbox_seen", None)
+    monkeypatch.setattr(get_settings(), "render_no_sandbox", False)
+
+    def choose(mode: str) -> None:
+        monkeypatch.setattr(get_settings(), "render_sandbox", mode)
+
+    return choose
+
+
+def test_auto_starts_with_the_sandbox_where_the_host_allows_it(sandbox_setting) -> None:
+    sandbox_setting("auto")
+    renderer = _Starts(refuses_sandbox=False)
+    renderer.start()
+    assert renderer.asked == [False]
+    assert renderer.sandboxed is True
+    assert render.sandbox_state() is True
+
+
+def test_auto_starts_without_the_sandbox_where_the_host_refuses_it_and_asks_once(
+    sandbox_setting,
+) -> None:
+    sandbox_setting("auto")
+    first = _Starts(refuses_sandbox=True)
+    first.start()
+    # With it, then without: and it is a browser that runs, not a stopped one.
+    assert first.asked == [False, True]
+    assert first.sandboxed is False
+    assert first._dead is False
+    assert render.sandbox_state() is False
+    # The next browser of this process is not started twice.
+    second = _Starts(refuses_sandbox=True)
+    second.start()
+    assert second.asked == [True]
+    assert second.sandboxed is False
+
+
+def test_required_never_starts_without_the_sandbox(sandbox_setting) -> None:
+    sandbox_setting("required")
+    renderer = _Starts(refuses_sandbox=True)
+    with pytest.raises(render.RenderUnavailable) as e:
+        renderer.start()
+    assert renderer.asked == [False]
+    assert e.value.sandbox is True
+    # Nothing started: nothing is known of what a start would be like.
+    assert render.sandbox_state() is None
+
+
+def test_off_and_the_older_switch_never_try_the_sandbox(sandbox_setting, monkeypatch) -> None:
+    sandbox_setting("off")
+    renderer = _Starts(refuses_sandbox=True)
+    renderer.start()
+    assert renderer.asked == [True]
+    assert renderer.sandboxed is False
+
+    sandbox_setting("required")
+    monkeypatch.setattr(get_settings(), "render_no_sandbox", True)
+    assert render.sandbox_mode() == "off"
+    older = _Starts(refuses_sandbox=True)
+    older.start()
+    assert older.asked == [True]
+
+
+def test_a_start_that_fails_for_another_reason_is_not_tried_again(sandbox_setting) -> None:
+    sandbox_setting("auto")
+
+    class Missing(_Starts):
+        def _start(self, *, no_sandbox: bool) -> None:
+            self.asked.append(no_sandbox)
+            raise render.RenderUnavailable("Chromium did not start: Executable doesn't exist")
+
+    renderer = Missing(refuses_sandbox=False)
+    with pytest.raises(render.RenderUnavailable):
+        renderer.start()
+    assert renderer.asked == [False]
 
 
 # ── All of it: a scan of the application ─────────────────────────────────────

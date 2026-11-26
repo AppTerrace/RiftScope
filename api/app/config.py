@@ -109,8 +109,13 @@ class Settings(BaseSettings):
     # A crawl that renders pages starts Chromium on pages the target wrote.
     # Chromium's own sandbox needs user namespaces, which a container often
     # does not allow; without it a flaw in the browser is a flaw in this
-    # container. False (the default) keeps the sandbox, and a rendering crawl
-    # says so when the browser cannot start with it; true runs it without.
+    # container. "auto" (the default) starts it with its sandbox and, where
+    # the host refuses that, without — and the system check says which it
+    # was. "required" never runs it without: the browser then does not start
+    # and the scan says so. "off" does not try the sandbox at all.
+    # deploy/seccomp-chromium.json is the Docker profile that allows it.
+    render_sandbox: Literal["auto", "required", "off"] = "auto"
+    # The older switch: true means "off" above, whatever render_sandbox says.
     render_no_sandbox: bool = False
 
     # ── Scan execution ──────────────────────────────────────────────────────

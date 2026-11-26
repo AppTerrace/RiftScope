@@ -38,9 +38,12 @@ pressed is not found. Scripts a page loads from another host are not fetched
 many were held back is in the crawl's account of itself.
 
 The pages are the target's, and they run in a browser inside the scanner.
-Chromium's sandbox is kept unless ``RS_RENDER_NO_SANDBOX`` says otherwise; in
-a container that does not allow it the browser does not start, and the crawl
-goes on without rendering and says why.
+Chromium is started with its sandbox. Where the host refuses that (a container
+without user namespaces: deploy/seccomp-chromium.json allows them), what
+happens is ``RS_RENDER_SANDBOX``'s to say: "auto" starts it without and
+remembers that it had to (:func:`sandbox_state`, which the system check
+reads); "required" does not start it, and the crawl goes on without rendering
+and says why; "off" never tries the sandbox.
 """
 
 from __future__ import annotations
@@ -149,7 +152,33 @@ class _DeadEnd:
 
 
 class RenderUnavailable(Exception):
-    """The browser could not be started. Says why, for the crawl's account."""
+    """The browser could not be started. Says why, for the crawl's account.
+    ``sandbox``: it was started with its sandbox, and that is what the host
+    refused."""
+
+    def __init__(self, why: str, *, sandbox: bool = False) -> None:
+        super().__init__(why)
+        self.sandbox = sandbox
+
+
+# What starting Chromium on this host has shown of its sandbox: None until a
+# browser has started, then whether the last one started with it. A host that
+# refuses the sandbox is asked once, not at every start; a container that is
+# given the profile that allows it is a new process, and is asked again.
+_sandbox_seen: bool | None = None
+
+
+def sandbox_mode() -> str:
+    """ "auto", "required" or "off": RS_RENDER_SANDBOX, and "off" where the
+    older RS_RENDER_NO_SANDBOX is true."""
+    settings = get_settings()
+    return "off" if settings.render_no_sandbox else settings.render_sandbox
+
+
+def sandbox_state() -> bool | None:
+    """Whether the scan's browser last started with its sandbox on this host
+    (None: none has started in this process)."""
+    return _sandbox_seen
 
 
 def available() -> bool:
@@ -239,14 +268,95 @@ def _start_failure(why: str, *, no_sandbox: bool) -> str:
     callers quote the start of this, and Playwright's own account of it runs
     to several hundred characters of advice for another setting. That account
     goes to the log."""
-    if "sandbox" in why.lower() and not no_sandbox:
+    if _sandbox_refused(why, no_sandbox=no_sandbox):
         log.warning("Chromium did not start with its sandbox: %s", why[:900])
         return (
             "Chromium did not start: its sandbox is not allowed in this container — "
-            "allow user namespaces for it, or set RS_RENDER_NO_SANDBOX=true "
-            '(deploy/README.md, "The sandbox")'
+            "run the container with deploy/seccomp-chromium.json, or set "
+            'RS_RENDER_SANDBOX=auto (deploy/README.md, "The sandbox")'
         )
     return f"Chromium did not start: {why[:400]}"
+
+
+def _sandbox_refused(why: str, *, no_sandbox: bool) -> bool:
+    """Whether a start that failed, failed for the sandbox it was started with."""
+    return "sandbox" in why.lower() and not no_sandbox
+
+
+_PROBE_SCRIPT = os.path.join(os.path.dirname(__file__), "render_probe.cjs")
+PROBE_TIMEOUT = 40.0
+
+
+def _probe_once(node: str, *, no_sandbox: bool) -> tuple[bool, str, str]:
+    """(started, why not, Chromium's version) of one start and stop."""
+    with tempfile.TemporaryDirectory(prefix=workdirs.prefix("render")) as work:
+        home, tmp = os.path.join(work, "home"), os.path.join(work, "tmp")
+        os.mkdir(home, 0o700)
+        os.mkdir(tmp, 0o700)
+        config = {
+            "noSandbox": no_sandbox,
+            "chromiumPath": os.environ.get("RS_CHROMIUM_PATH", ""),
+        }
+        try:
+            done = subprocess.run(  # noqa: S603  (fixed argv, no shell)
+                [node, _PROBE_SCRIPT, json.dumps(config)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=_environment(home, tmp),
+                cwd=work,
+                timeout=PROBE_TIMEOUT,
+                start_new_session=True,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return False, f"it gave no sign of life in {PROBE_TIMEOUT:.0f} s", ""
+        except OSError as e:
+            return False, f"it could not be run ({type(e).__name__})", ""
+    said: dict = {}
+    for line in reversed(done.stdout.splitlines()):
+        if line.strip().startswith("{"):
+            with contextlib.suppress(ValueError):
+                said = json.loads(line)
+                break
+    if said.get("ready"):
+        return True, "", str(said.get("version") or "")[:40]
+    tail = " | ".join(x.strip()[:300] for x in done.stderr.splitlines()[-3:] if x.strip())
+    return False, str(said.get("fatal") or tail or "it gave no sign of life"), ""
+
+
+def probe() -> dict[str, Any]:
+    """Start Chromium as a scan would, and stop it: what the system check
+    says of the scan's browser on this host. ``started``; ``sandboxed`` (None
+    where it did not start); ``mode`` (RS_RENDER_SANDBOX); ``why`` it did not
+    start; Chromium's ``version``. Under "auto" a host that refuses the
+    sandbox is tried once more without, as a scan's browser is."""
+    global _sandbox_seen
+    mode = sandbox_mode()
+    node = shutil.which("node")
+    if node is None or not os.path.exists(_PROBE_SCRIPT):
+        return {
+            "started": False,
+            "sandboxed": None,
+            "mode": mode,
+            "why": "Node or the rendering script is not installed on this host",
+            "version": "",
+        }
+    without = mode == "off"
+    started, why, version = _probe_once(node, no_sandbox=without)
+    if not started and mode == "auto" and _sandbox_refused(why, no_sandbox=without):
+        without = True
+        started, why, version = _probe_once(node, no_sandbox=True)
+    if started:
+        _sandbox_seen = not without
+    return {
+        "started": started,
+        "sandboxed": (not without) if started else None,
+        "mode": mode,
+        "why": "" if started else _start_failure(why, no_sandbox=without),
+        "version": version,
+    }
 
 
 def _environment(home: str, tmp: str) -> dict[str, str]:
@@ -338,6 +448,8 @@ class Renderer:
         # Requests admitted and not yet reported back: id -> (url as logged, method, started).
         self._open: dict[int, tuple[str, str, float]] = {}
         self._dead = False
+        # Whether it started with Chromium's sandbox (set by :meth:`start`).
+        self.sandboxed = True
         # Whether a login is under way: only then is a request of the
         # browser's vetted as a login's (any method, the sign-in hosts).
         self._signing_in = False
@@ -357,10 +469,35 @@ class Renderer:
     # ── the process ──────────────────────────────────────────────────────────
 
     def start(self) -> None:
+        """Start the browser: with its sandbox, unless the setting says "off"
+        or this host has already refused it and the setting is "auto" — and,
+        under "auto", once more without it where the host refuses now."""
+        global _sandbox_seen
+        mode = sandbox_mode()
+        without = mode == "off" or (mode == "auto" and _sandbox_seen is False)
+        try:
+            self._start(no_sandbox=without)
+        except RenderUnavailable as e:
+            if without or mode != "auto" or not e.sandbox:
+                raise
+            log.warning(
+                "Chromium's sandbox is not allowed on this host: the scan's browser "
+                "runs without it (RS_RENDER_SANDBOX=auto). "
+                "deploy/seccomp-chromium.json is the Docker profile that allows it."
+            )
+            without = True
+            # close() left this object stopped; it is started afresh.
+            self._dead = False
+            self._messages = queue.Queue()
+            self._stderr = deque(maxlen=40)
+            self._start(no_sandbox=True)
+        self.sandboxed = not without
+        _sandbox_seen = self.sandboxed
+
+    def _start(self, *, no_sandbox: bool) -> None:
         node = shutil.which("node")
         if node is None or not os.path.exists(_SCRIPT):
             raise RenderUnavailable("Node or the rendering script is not installed on this host")
-        settings = get_settings()
         try:
             work = self._cleanup.enter_context(
                 tempfile.TemporaryDirectory(prefix=workdirs.prefix("render"))
@@ -396,7 +533,7 @@ class Renderer:
                 "maxFlowRequests": MAX_FLOW_REQUESTS,
                 "maxFlowBody": flows.MAX_BODY,
                 "maxFlowAnswer": flows.MAX_ANSWER,
-                "noSandbox": bool(settings.render_no_sandbox),
+                "noSandbox": no_sandbox,
                 "chromiumPath": os.environ.get("RS_CHROMIUM_PATH", ""),
                 "pageTimeoutMs": int(PAGE_TIMEOUT * 1000),
                 "requestTimeoutMs": int(max(1.0, self.request_timeout) * 1000),
@@ -440,17 +577,26 @@ class Renderer:
         except Exception as e:
             self.close()
             raise RenderUnavailable(f"the browser could not be started ({e})") from e
-        threading.Thread(target=self._read_stdout, daemon=True).start()
-        threading.Thread(target=self._read_stderr, daemon=True).start()
+        # Each reader is handed what it fills: a browser started again must
+        # not be told of the end of the one before it.
+        threading.Thread(
+            target=self._read_stdout, args=(self._proc, self._messages), daemon=True
+        ).start()
+        threading.Thread(
+            target=self._read_stderr, args=(self._proc, self._stderr), daemon=True
+        ).start()
         first = self._next(START_TIMEOUT)
         if first is None or not first.get("ready"):
             why = (first or {}).get("fatal") or self._last_error() or "it gave no sign of life"
             self.close()
-            raise RenderUnavailable(_start_failure(why, no_sandbox=settings.render_no_sandbox))
+            raise RenderUnavailable(
+                _start_failure(why, no_sandbox=no_sandbox),
+                sandbox=_sandbox_refused(why, no_sandbox=no_sandbox),
+            )
 
-    def _read_stdout(self) -> None:
-        proc = self._proc
-        if proc is None or proc.stdout is None:
+    @staticmethod
+    def _read_stdout(proc: subprocess.Popen, messages: queue.Queue[dict | None]) -> None:
+        if proc.stdout is None:
             return
         try:
             for line in proc.stdout:
@@ -462,20 +608,20 @@ class Renderer:
                 except ValueError:
                     continue
                 if isinstance(message, dict):
-                    self._messages.put(message)
+                    messages.put(message)
         except (OSError, ValueError):
             pass
         finally:
-            self._messages.put(None)  # the process has gone quiet for good
+            messages.put(None)  # the process has gone quiet for good
 
-    def _read_stderr(self) -> None:
-        proc = self._proc
-        if proc is None or proc.stderr is None:
+    @staticmethod
+    def _read_stderr(proc: subprocess.Popen, said: deque[str]) -> None:
+        if proc.stderr is None:
             return
         with contextlib.suppress(OSError, ValueError):
             for line in proc.stderr:
                 if line.strip():
-                    self._stderr.append(line.strip()[:300])
+                    said.append(line.strip()[:300])
 
     def _last_error(self) -> str:
         return " | ".join(list(self._stderr)[-3:])

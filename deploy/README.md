@@ -716,19 +716,40 @@ Chromium for PDF reports; nothing is installed for this.
   fetched, so a page that depends on a CDN may not come up; the crawl says how
   many were held back.
 - **The sandbox.** The pages are the target's and their scripts run in a
-  browser inside the executor's container. Chromium's own sandbox needs user
-  namespaces, which Docker's default seccomp profile does not allow, so out of
-  the box the browser does not start and the crawl says so (it goes on without
-  rendering). Either allow them for the executor (a seccomp profile that
-  permits `clone`/`unshare` with `CLONE_NEWUSER`, or
-  `--security-opt seccomp=unconfined`), or set `RS_RENDER_NO_SANDBOX=true` to
-  run Chromium without its sandbox. Without it, a flaw in the browser is a
-  flaw in that container — which holds the database address and the secret
-  key. Prefer the separate worker (`RS_SCAN_WORKER=external`) for it, with
-  `deploy/worker-egress.sh` in place. (Builds before *Input boxes II* started
-  Chromium in a way it refuses with its sandbox kept, so rendering worked
-  only with `RS_RENDER_NO_SANDBOX=true`; with the sandbox allowed as above,
-  it now starts.)
+  browser inside the executor's container. Chromium walls those pages off
+  with its own sandbox, which needs user namespaces — and Docker's default
+  seccomp profile refuses them.
+  [`seccomp-chromium.json`](seccomp-chromium.json) is Docker's default profile
+  (moby v28.0.0) with those two calls, `clone` and `unshare`, allowed; nothing
+  else in it is changed. The api and the worker are given it:
+  - the root `compose.yaml` reads `RS_SECCOMP_PROFILE`, which `.env.example`
+    sets to `./deploy/seccomp-chromium.json`;
+  - `docker-compose.offline.yml` uses the copy beside it in `deploy/`;
+  - `docker-compose.coolify.yml` leaves it to you, because Coolify starts the
+    stack without the repository beside it: switch on *Preserve Repository
+    During Deployment* and set `RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json`.
+
+  A path that does not exist where the stack is started stops the deploy
+  ("opening seccomp profile failed"); `RS_SECCOMP_PROFILE=builtin` is Docker's
+  own profile. Allowing user namespaces to a container is what the default
+  profile withholds on purpose: they have been a way into kernel bugs. The
+  trade is that against a browser with no sandbox at all.
+
+  What happens where the host still refuses the sandbox (no profile, or a host
+  that forbids unprivileged user namespaces altogether) is `RS_RENDER_SANDBOX`:
+
+  | Value | The scan's browser |
+  |---|---|
+  | `auto` (default) | starts with its sandbox; where the host refuses, without it. It asks once per process. |
+  | `required` | never runs without it: it does not start, and the crawl, the input tests and a browser sign-in say so. |
+  | `off` | never tries the sandbox. `RS_RENDER_NO_SANDBOX=true`, the older switch, means the same. |
+
+  Without the sandbox, a flaw in the browser is a flaw in that container —
+  which holds the database address and the secret key. Prefer the separate
+  worker (`RS_SCAN_WORKER=external`) for it, with `deploy/worker-egress.sh`
+  in place. **Admin → System check** says, for each process that starts a
+  browser, whether it starts and whether with its sandbox; so does
+  `GET /api/system/checks`.
 - **Signing in.** A target whose login method is *Sign in with a browser*
   is signed in to by this browser too — for a scan, and for **Test login**
   on the API host. It is the one thing for which the browser sends a POST,

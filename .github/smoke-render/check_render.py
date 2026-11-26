@@ -1,6 +1,6 @@
 """Render a page the way a rendering crawl does, and say whether it worked.
 
-    docker compose exec -T -e RS_RENDER_NO_SANDBOX=true worker python - < check_render.py
+    docker compose exec -T worker python - < check_render.py
 
 Run inside the worker container, as the image's service user, against a small
 single-page application this script starts in the same container. The API
@@ -8,8 +8,9 @@ tests start a browser only where one happens to be installed; this is the
 image's own Node, Playwright and Chromium, started by RiftScope's own
 ``Renderer``. Exits non-zero unless:
 
-  - Chromium started (without its sandbox here: the CI container, like most,
-    allows no user namespaces — which is what RS_RENDER_NO_SANDBOX is for);
+  - Chromium started (with its sandbox where the container is given
+    deploy/seccomp-chromium.json and the host allows it, without otherwise:
+    RS_RENDER_SANDBOX=auto, as an installation runs it);
   - the page's script ran: the request it made and the link it added are in
     what the renderer hands back;
   - the server received only what the scan's client admitted — no POST the
