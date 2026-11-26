@@ -1,28 +1,30 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { Badge, Dialog, DialogContent, InfoTip, Pagination, SeverityBadge, Spinner, StatusDot } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
 import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
-import { absoluteTime, isNetworkFinding } from "@/lib/format";
+import { absoluteTime, isNetworkFinding, relativeTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/labels";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { FindingRow, Scan, ScanProgress, ScanRequest, TestClass } from "@/lib/types";
+import type { FindingRow, Project, Scan, ScanPlan, ScanProgress, ScanRequest, ScanRow, TestClass } from "@/lib/types";
 import { useNow } from "@/lib/useNow";
 import { usePagination } from "@/lib/usePagination";
 import { isInFlight, scanStatusLabel } from "./queue";
-import { PlanNotes } from "./PlanNotes";
-import { PlanAgainButton, ScanActions } from "./ScanActions";
+import { PlanNotesSection, PlanSummary } from "./PlanSummary";
+import { PlanAgainButton, PlanDecisionFooter, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
 import { FoundSpecification, SeenApi, InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
 import { ScanStages } from "./ScanStages";
 import { engineAtWork, progressTitle, stageLabel } from "./stages";
 
-function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "danger" }) {
+function Stat({ label, value, tone }: { label: string; value: number; tone?: "danger" }) {
   return (
     <div className="bg-surface px-3 py-2.5">
       <div className={`text-xl font-medium tabular-nums ${tone === "danger" ? "text-danger" : "text-fg"}`}>
-        {value}
+        {value.toLocaleString()}
       </div>
       <div className="label-mono mt-0.5">{label}</div>
     </div>
@@ -70,7 +72,7 @@ function Running({ progress, sent }: { progress: ScanProgress | null | undefined
           </p>
         ) : (
           <p className="text-xs text-fg-muted tabular-nums">
-            {sent} request{sent === 1 ? "" : "s"} so far{budget}
+            {sent.toLocaleString()} request{sent === 1 ? "" : "s"} so far{budget}
           </p>
         )}
       </div>
@@ -87,8 +89,8 @@ function Running({ progress, sent }: { progress: ScanProgress | null | undefined
             )}
           </div>
           <p className="mt-1.5 text-xs text-fg-subtle">
-            Built-in checks done ({sent} requests). {checkLabel(engine.phase)} can take several minutes; Stop
-            ends this scan at its next request.
+            Built-in checks done ({sent.toLocaleString()} requests). {checkLabel(engine.phase)} can take several
+            minutes; Stop ends this scan at its next request.
           </p>
           {past && estimate !== undefined && (
             <p className="mt-1 text-xs text-fg-subtle">
@@ -167,7 +169,8 @@ function Coverage({
               {/* The scope proxy doing its job: worth knowing, but not an engine error. */}
               {c && (c.refused ?? 0) > 0 && (
                 <span className="ml-1.5 text-fg-subtle" title={c.refused_example}>
-                  · {c.refused} out-of-scope connection{c.refused === 1 ? "" : "s"} blocked by the scope proxy
+                  · {c.refused?.toLocaleString()} out-of-scope connection{c.refused === 1 ? "" : "s"} blocked by the
+                  scope proxy
                   {c.refused_example ? ` (${c.refused_example})` : ""}
                 </span>
               )}
@@ -200,15 +203,15 @@ function Coverage({
                 <span className="ml-1.5 text-fg-subtle">· reused the page already fetched</span>
               )}
             </span>
-            <span className="text-right font-mono tabular-nums text-fg-muted">{c?.requests ?? "—"}</span>
-            <span className="text-right font-mono tabular-nums text-fg">{c ? c.findings : "—"}</span>
-            <span className="text-right font-mono tabular-nums text-fg-subtle">{c?.below_floor ?? "—"}</span>
+            <span className="text-right font-mono tabular-nums text-fg-muted">{c?.requests?.toLocaleString() ?? "—"}</span>
+            <span className="text-right font-mono tabular-nums text-fg">{c ? c.findings.toLocaleString() : "—"}</span>
+            <span className="text-right font-mono tabular-nums text-fg-subtle">{c?.below_floor?.toLocaleString() ?? "—"}</span>
           </button>
         ))}
       </div>
       {filtered > 0 && (
         <p className="mt-1.5 text-xs text-fg-muted">
-          {filtered} issue{filtered !== 1 ? "s" : ""} below the <span className="font-mono">{scan.severity_floor}</span>{" "}
+          {filtered.toLocaleString()} issue{filtered !== 1 ? "s" : ""} below the <span className="font-mono">{scan.severity_floor}</span>{" "}
           severity floor {filtered !== 1 ? "were" : "was"} detected but not reported. Run a Full profile to keep them.
         </p>
       )}
@@ -295,7 +298,7 @@ function RequestLog({
     <div>
       <div className="mb-1.5 flex items-center justify-between">
         <div className="label-mono flex items-center gap-1.5">
-          Requests · {matching.length}
+          Requests · {matching.length.toLocaleString()}
           {live && <Spinner />}
           {rows.length < matching.length && (
             <span className="font-sans tracking-normal normal-case">
@@ -417,16 +420,33 @@ function ScanFindings({ scan }: { scan: Scan }) {
   );
 }
 
+/** The target a scan was run against, as a dialog names it: by its name,
+ *  with a link to its page where the dialog is opened from elsewhere. */
+export interface ScanDialogTarget {
+  name: string;
+  href?: string;
+}
+
+/** One scan: its plan, how the run went and what it found. A plan that
+ *  waits for approval opens as its review — the summary first, the decision
+ *  at the foot of the dialog.
+ *
+ *  `target` names the target in the dialog's subtitle (the Scans page and
+ *  the Approvals page pass it; a target's own page need not). Without it a
+ *  scan row's host name is used. */
 export function ScanDetailDialog({
   scan: initial,
   open,
   onOpenChange,
+  target,
 }: {
   scan: Scan | null;
   open: boolean;
   onOpenChange: (o: boolean) => void;
+  target?: ScanDialogTarget;
 }) {
   const qc = useQueryClient();
+  const { can, user } = useAuth();
   // Keep the detail fresh (and live while running) from the id of the selected row.
   const live = useQuery({
     queryKey: ["scan", initial?.id],
@@ -437,6 +457,13 @@ export function ScanDetailDialog({
     refetchInterval: (q) => (isInFlight(q.state.data as Scan | undefined) ? 1200 : false),
   });
   const scan = live.data ?? initial;
+  const review = scan?.status === "awaiting_approval";
+  // A plan under review stops where the project's window closes: say when.
+  const project = useQuery({
+    queryKey: ["project", scan?.project_id],
+    queryFn: () => api.get<Project>(`/projects/${scan!.project_id}`),
+    enabled: open && review,
+  });
   // The filter belongs to one scan; switching scans drops it.
   const [filterState, setFilterState] = useState<{ scanId: string; check: string } | null>(null);
   const checkFilter = filterState && filterState.scanId === scan?.id ? filterState.check : null;
@@ -481,6 +508,78 @@ export function ScanDetailDialog({
   const plan = scan.plan;
   const planChecks = plan.test_classes ?? [];
   const scopedEndpoints = plan.scoped_endpoints ?? [];
+  // A row of a list carries the host name; the scan read afresh does not.
+  const name =
+    target?.name ||
+    (scan as Partial<ScanRow>).target_hostname ||
+    (initial as Partial<ScanRow> | null)?.target_hostname ||
+    null;
+  const targetName = name && (target?.href ? (
+    <Link to={target.href} className="text-fg underline-offset-2 hover:underline">
+      {name}
+    </Link>
+  ) : (
+    <span className="text-fg">{name}</span>
+  ));
+  // A range's plan has no intensity: it is host discovery and its ports.
+  const kind = planChecks.includes("host_discovery")
+    ? SCAN_PROFILE[scan.profile].label
+    : `${SCAN_PROFILE[scan.profile].label} · ${SCAN_INTENSITY[scan.intensity].label}`;
+  const scheduled = plan.schedule && (
+    <Badge tone="outline" mono title={`Created by the schedule “${plan.schedule.name}”`}>
+      scheduled
+    </Badge>
+  );
+
+  if (review) {
+    const asked = relativeTime(scan.created_at);
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          style={{ maxWidth: "48rem" }}
+          title="Review scan plan"
+          description={
+            <span className="flex flex-col gap-1">
+              <span className="flex flex-wrap items-center gap-x-1.5">
+                {targetName}
+                {targetName && <span aria-hidden>·</span>}
+                <span>{kind}</span>
+                <span aria-hidden>·</span>
+                <span>
+                  asked {scan.requested_by === user?.id ? "by you " : ""}
+                  {asked.charAt(0).toLowerCase() + asked.slice(1)}
+                </span>
+                {scheduled}
+              </span>
+              <StatusDot tone="pending" label="Nothing has been sent yet" />
+            </span>
+          }
+          footer={can("scans:run") ? <PlanDecisionFooter scan={scan} /> : undefined}
+        >
+          <div className="space-y-4">
+            <PlanSummary plan={plan} destructive={scan.destructive} windowEnd={project.data?.window_end} />
+            {scopedEndpoints.length > 0 && (
+              <div className="rounded-[var(--radius-md)] border border-border px-3 py-2">
+                <FocusScope endpoints={scopedEndpoints} />
+              </div>
+            )}
+            {((plan.input_tests?.forms?.length ?? 0) > 0 || (plan.input_tests?.left_out?.length ?? 0) > 0) && (
+              // The planned tests draw their own top rule, for the plan block below; none is wanted here.
+              <div className="overflow-hidden rounded-[var(--radius-md)] border border-border [&>div]:border-t-0">
+                <PlannedInputTests plan={plan} />
+              </div>
+            )}
+            <PlanNotesSection notes={plan.notes ?? []} />
+            {scan.error && (
+              <p className="rounded-[var(--radius-md)] border border-border bg-bg-subtle p-2.5 font-mono text-xs text-danger">
+                {scan.error}
+              </p>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -488,21 +587,17 @@ export function ScanDetailDialog({
         style={{ maxWidth: "48rem" }}
         title="Scan detail"
         description={
-          <span className="flex items-center gap-2">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {targetName}
+            {targetName && <span aria-hidden>·</span>}
             <StatusDot tone={st.tone} label={scanStatusLabel(scan)} pulse={scan.status === "running"} />
-            <span className="font-mono text-xs">
-              · {SCAN_PROFILE[scan.profile].label} · {SCAN_INTENSITY[scan.intensity].label}
-            </span>
-            {plan.schedule && (
-              <Badge tone="outline" mono title={`Created by the schedule “${plan.schedule.name}”`}>
-                scheduled
-              </Badge>
-            )}
+            <span className="font-mono text-xs">· {kind}</span>
+            {scheduled}
           </span>
         }
       >
         <div className="space-y-4">
-          {(scan.status === "awaiting_approval" || running || queued) && (
+          {(running || queued) && (
             <div className="flex justify-end">
               <ScanActions scan={scan} />
             </div>
@@ -643,15 +738,15 @@ export function ScanDetailDialog({
                 <div className="flex items-center justify-between border-b border-border px-3 py-2 text-xs">
                   <span className="text-fg-muted">Estimated requests</span>
                   <span className="font-mono text-fg tabular-nums">
-                    {plan.estimated_requests ?? "—"}
-                    {plan.max_requests ? ` · budget ${plan.max_requests}` : ""}
+                    {plan.estimated_requests?.toLocaleString() ?? "—"}
+                    {plan.max_requests ? ` · budget ${plan.max_requests.toLocaleString()}` : ""}
                   </span>
                 </div>
                 <div className="flex items-center justify-between border-b border-border px-3 py-2 text-xs">
                   <span className="text-fg-muted">Rate · timeout</span>
                   <span className="font-mono text-fg tabular-nums">
-                    {plan.rate_per_second ?? "—"} req/s
-                    {plan.timeout_seconds ? ` · ${plan.timeout_seconds}s` : ""}
+                    {plan.rate_per_second?.toLocaleString() ?? "—"} req/s
+                    {plan.timeout_seconds ? ` · ${plan.timeout_seconds.toLocaleString()}s` : ""}
                   </span>
                 </div>
                 <div className="px-3 py-2">
@@ -670,30 +765,10 @@ export function ScanDetailDialog({
                 </div>
                 {scopedEndpoints.length > 0 && (
                   <div className="border-t border-border px-3 py-2">
-                    <div className="label-mono mb-1.5">
-                      Focus scope · {scopedEndpoints.length} function
-                      {scopedEndpoints.length !== 1 ? "s" : ""}
-                    </div>
-                    <ul className="space-y-1">
-                      {scopedEndpoints.map((ep) => (
-                        <li key={ep.function_id} className="flex items-center gap-1.5 text-xs">
-                          <Badge tone="outline" mono>{ep.method}</Badge>
-                          <span className="font-mono text-fg">{ep.path}</span>
-                        </li>
-                      ))}
-                    </ul>
+                    <FocusScope endpoints={scopedEndpoints} />
                   </div>
                 )}
                 <PlannedInputTests plan={plan} />
-                {/* What the plan says of itself, for whoever is asked to approve
-                    it: a plan made elsewhere (an AI proposal, a schedule) was
-                    never shown to them in the Run-scan dialog. */}
-                {scan.status === "awaiting_approval" && (plan.notes ?? []).length > 0 && (
-                  <div className="border-t border-border px-3 py-2">
-                    <div className="label-mono mb-1.5">What this plan does</div>
-                    <PlanNotes notes={plan.notes ?? []} />
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -728,5 +803,24 @@ export function ScanDetailDialog({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The approved functions a Focus scan is scoped to. */
+function FocusScope({ endpoints }: { endpoints: NonNullable<ScanPlan["scoped_endpoints"]> }) {
+  return (
+    <>
+      <div className="label-mono mb-1.5">
+        Focus scope · {endpoints.length.toLocaleString()} function{endpoints.length !== 1 ? "s" : ""}
+      </div>
+      <ul className="space-y-1">
+        {endpoints.map((ep) => (
+          <li key={ep.function_id} className="flex items-center gap-1.5 text-xs">
+            <Badge tone="outline" mono>{ep.method}</Badge>
+            <span className="font-mono text-fg">{ep.path}</span>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

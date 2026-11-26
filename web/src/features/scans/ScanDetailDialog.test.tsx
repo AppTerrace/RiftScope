@@ -69,15 +69,15 @@ describe("scan detail · the request log of a long scan", () => {
     const dialog = await screen.findByRole("dialog");
 
     // Three reads bring the whole log, each from where the last one ended.
-    expect(await within(dialog).findByText("4100 requests so far", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await within(dialog).findByText("4,100 requests so far", undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(reads().slice(0, 3)).toEqual(["after=0&limit=2000", "after=2000&limit=2000", "after=4000&limit=2000"]);
-    expect(within(dialog).getByText(/Requests · 4100/)).toHaveTextContent(/showing the last 2.000 of 4.100/);
+    expect(within(dialog).getByText(/Requests · 4,100/)).toHaveTextContent(/showing the last 2.000 of 4.100/);
     expect(within(dialog).getByTitle("https://shop.example/p/4100")).toBeInTheDocument();
     expect(within(dialog).queryByTitle("https://shop.example/p/2100")).not.toBeInTheDocument();
 
     // A request sent since then arrives on the next look, asked for by its place in the log.
     log.push(request(4101));
-    expect(await within(dialog).findByText("4101 requests so far", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await within(dialog).findByText("4,101 requests so far", undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(reads()).toContain("after=4100&limit=2000");
 
     // The scan ends: one last read, then no more.
@@ -85,7 +85,7 @@ describe("scan detail · the request log of a long scan", () => {
     await vi.waitFor(() => expect(reads().filter((r) => r === "after=4101&limit=2000").length).toBeGreaterThan(0), {
       timeout: 5000,
     });
-    await within(dialog).findByText(/Requests · 4101/);
+    await within(dialog).findByText(/Requests · 4,101/);
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     await wait(1500); // the read that was under way when it ended
     const settled = reads().length;
