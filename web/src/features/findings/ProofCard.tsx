@@ -1,10 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
-import { Check, Copy, Download, FileSearch } from "lucide-react";
+import { Check, Copy, Download } from "lucide-react";
 import { useState } from "react";
 
 import { Button, InfoTip } from "@/components/ui";
-import { api } from "@/lib/api";
-import type { Finding, FindingExchange, FindingProof } from "@/lib/types";
+import type { Finding, FindingExchange } from "@/lib/types";
+import { useFindingProof } from "./useFindingActions";
 
 /** What each kept exchange is to its finding, in a tester's words. */
 const ROLE: Record<FindingExchange["role"], string> = {
@@ -91,23 +90,19 @@ function Exchange({ exchange: ex }: { exchange: FindingExchange }) {
 /** The requests a scan sent and the answers it got that showed this finding,
  *  as they were — sessions and secrets masked before they were stored — with
  *  each as a command to send it again, and the picture the scan's browser
- *  took where the project keeps screenshots. */
+ *  took where the project keeps screenshots. Nothing when nothing was kept. */
 export function ProofCard({ finding: f }: { finding: Pick<Finding, "id"> }) {
-  const proof = useQuery({
-    queryKey: ["finding-proof", f.id],
-    queryFn: () => api.get<FindingProof>(`/findings/${f.id}/proof`),
-  });
+  const proof = useFindingProof(f.id);
   const kept = proof.data?.exchanges ?? [];
   const shot = proof.data?.screenshot ?? null;
   if (proof.isLoading || proof.isError || (kept.length === 0 && !shot)) return null;
 
   return (
-    <section aria-label="Proof" className="rounded-[var(--radius-md)] border border-border p-3">
+    <section aria-label="Proof" className="space-y-2 border-t border-border p-3.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <FileSearch className="size-3.5 text-fg-muted" aria-hidden />
-          <span className="label-mono">Proof</span>
-          <InfoTip label="About Proof">
+          <span className="text-sm font-medium text-fg">Requests kept</span>
+          <InfoTip label="About Requests kept">
             What the scan sent and what it was answered. Sessions and secrets are masked: to send a request again,
             put your own session in the masked place.
           </InfoTip>
@@ -121,22 +116,21 @@ export function ProofCard({ finding: f }: { finding: Pick<Finding, "id"> }) {
         )}
       </div>
       {kept.length > 0 && (
-        <ul aria-label="Requests kept" className="mt-2 space-y-2">
+        <ul aria-label="Requests kept" className="space-y-2">
           {kept.map((ex) => (
             <Exchange key={ex.id} exchange={ex} />
           ))}
         </ul>
       )}
       {shot && (
-        <figure className="mt-2">
+        <figure>
           <img
             src={`/api/findings/${f.id}/screenshot`}
             alt="The page as the scan's browser showed it"
             className="max-w-full rounded-[var(--radius-sm)] border border-border"
           />
           <figcaption className="mt-1 text-xs text-fg-subtle">
-            The page as the scan's browser showed it. Password fields and the scan's own session were blanked before
-            the picture was taken.
+            Password fields and the scan's own session were blanked before the picture was taken.
           </figcaption>
         </figure>
       )}

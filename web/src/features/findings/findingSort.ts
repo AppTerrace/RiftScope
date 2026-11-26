@@ -24,7 +24,7 @@ export const FINDING_SORT: Record<FindingSortKey, (f: FindingRow) => string | nu
   // Higher is more severe, so the first click (descending) puts Critical on top.
   severity: (f) => SEVERITY_ORDER.length - SEVERITY_ORDER.indexOf(f.severity),
   finding: (f) => f.title,
-  host: (f) => f.target_hostname,
+  host: (f) => f.target_label || f.target_hostname,
   cvss: (f) => (f.cvss4_score > 0 ? f.cvss4_score : null),
   status: (f) => FINDING_STATUS[f.status].label,
   seen: (f) => Date.parse(f.last_seen_at),

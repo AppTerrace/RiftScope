@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
 import { TrackerPanel } from "@/features/projects/TrackerPanel";
 import type { Finding } from "@/lib/types";
 import type { FindingIssue, IssueLink, TrackerConnection } from "@/lib/types_platform";
+import { entitlements } from "@/test/entitlements";
 import { IssueTrackerCard } from "./IssueTrackerCard";
 
 const FINDING = { id: "f1", title: "Reflected input", status: "in_progress" } as Finding;
@@ -50,7 +52,9 @@ function wrap(ui: React.ReactNode, can: (p: string) => boolean) {
   const auth: AuthValue = { user: null, isLoading: false, can, refetch: vi.fn(), logout: vi.fn() };
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <AuthContext value={auth}>{ui}</AuthContext>
+      <AuthContext value={auth}>
+        <MemoryRouter>{ui}</MemoryRouter>
+      </AuthContext>
     </QueryClientProvider>,
   );
 }
@@ -99,6 +103,8 @@ describe("IssueTrackerCard", () => {
     await user.click(await screen.findByRole("button", { name: "Sync" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/findings/f1/issue/sync")).toBe(true));
     expect(await screen.findByText("Done")).toBeInTheDocument();
+    // What a closed issue means is said behind the ⓘ.
+    await user.click(screen.getByRole("button", { name: "About Issue tracker" }));
     expect(screen.getByText(/a retest here is what verifies and closes the finding/)).toBeInTheDocument();
   });
 
@@ -112,6 +118,25 @@ describe("IssueTrackerCard", () => {
     wrap(<IssueTrackerCard finding={{ ...FINDING, id: "f2" } as Finding} />, () => false);
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(screen.queryByRole("button", { name: /Create/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("IssueTrackerCard · an edition without tracker sync", () => {
+  it("says so in one line, with the way to licensing, in place of the form", async () => {
+    stub((c) => (c.url.endsWith("/system/entitlements") ? entitlements("standard") : { tracker: "jira", link: null }));
+    wrap(<IssueTrackerCard finding={FINDING} />, () => true);
+    expect(await screen.findByText("Issue-tracker sync needs Professional.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/admin/licensing");
+    expect(screen.queryByRole("button", { name: /Create/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("still links to an issue filed before, without a sync", async () => {
+    stub((c) => (c.url.endsWith("/system/entitlements") ? entitlements("standard") : { tracker: "jira", link: LINK }));
+    wrap(<IssueTrackerCard finding={FINDING} />, () => true);
+    expect(await screen.findByRole("link", { name: /View Jira issue SEC-1/ })).toBeInTheDocument();
+    expect(await screen.findByText("Issue-tracker sync needs Professional.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync" })).not.toBeInTheDocument();
   });
 });
 

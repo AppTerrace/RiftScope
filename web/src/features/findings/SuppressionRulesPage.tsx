@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BrainCircuit, Trash2 } from "lucide-react";
+import { ArrowLeft, BrainCircuit, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
-import { PageBody, PageHeader } from "@/components/layout/PageHeader";
+import { PageBody } from "@/components/layout/PageHeader";
 import {
   Badge,
   Button,
@@ -11,6 +12,7 @@ import {
   DialogContent,
   EmptyState,
   ErrorState,
+  InfoTip,
   Input,
   Panel,
   Switch,
@@ -24,6 +26,7 @@ import {
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, dateTime } from "@/lib/format";
+import { APK_CHECK, TEST_CLASS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { SuppressionRule } from "@/lib/types_platform";
 
@@ -32,6 +35,15 @@ function reach(r: SuppressionRule): string {
   if (r.scope === "target") return `Target · ${r.target_label ?? "removed"}`;
   if (r.scope === "project") return `Project · ${r.project_name ?? "removed"}`;
   return "Whole organization";
+}
+
+/** A check as a tester names it ("Security headers"), not its internal name. */
+function checkName(testClass: string): string {
+  return (
+    (TEST_CLASS as Record<string, { label: string } | undefined>)[testClass]?.label ??
+    APK_CHECK[testClass]?.label ??
+    testClass
+  );
 }
 
 /** The organization's false-positive rules: what each matches, where, why, how
@@ -73,24 +85,38 @@ export function SuppressionRulesPage() {
   });
 
   const rows = query.data ?? [];
+  const marked = rows.reduce((n, r) => n + r.suppressed_findings, 0);
 
   return (
     <div>
-      <PageHeader
-        eyebrow="Assess"
-        title="False-positive rules"
-        description="What the team has already judged to be a false alarm. Create one from a finding's detail."
-        info={
-          <>
-            <p>
-              A rule matches findings by check, CWE, parameter and title within its scope — one target, one
-              project or the whole organization; new matches are created as false positive, each with its own
-              audit entry (High and Critical ones stay open, with a note).
+      <div className="border-b border-border bg-surface px-4 pt-4 sm:px-6">
+        <Link to="/findings" className="inline-flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg">
+          <ArrowLeft className="size-3.5" aria-hidden /> Findings
+        </Link>
+        <div className="pt-2 pb-4">
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-semibold tracking-[-0.015em] text-fg">False-positive rules</h1>
+            <InfoTip label="About False-positive rules" side="bottom" align="start">
+              <p>
+                What the team has already judged to be a false alarm. A rule is made from a finding: in its fix
+                guidance, tick “Also apply to matching findings” and give the reason.
+              </p>
+              <p>
+                A rule matches findings by check, CWE, parameter and title within its scope — one target, one project
+                or the whole organization; new matches are created as false positive, each with its own audit entry
+                (High and Critical ones stay open, with a note).
+              </p>
+              <p>When a rule expires, the findings it marked are open again.</p>
+            </InfoTip>
+          </div>
+          {rows.length > 0 && (
+            <p className="mt-1 text-sm text-fg-muted">
+              {rows.length.toLocaleString()} rule{rows.length === 1 ? "" : "s"} ·{" "}
+              {marked.toLocaleString()} finding{marked === 1 ? "" : "s"} marked
             </p>
-            <p>When a rule expires, the findings it marked are open again.</p>
-          </>
-        }
-      />
+          )}
+        </div>
+      </div>
       <PageBody>
         <Panel className="overflow-hidden">
           {query.isPending ? (
@@ -101,7 +127,7 @@ export function SuppressionRulesPage() {
             <EmptyState
               icon={BrainCircuit}
               title="No false-positive rules"
-              description="Open a finding, tick “Also apply to matching findings” and give the reason."
+              description="On a finding's fix guidance, tick “Also apply to matching findings” and give the reason."
             />
           ) : (
             <Table framed={false}>
@@ -110,7 +136,7 @@ export function SuppressionRulesPage() {
                   <Th>Matches</Th>
                   <Th>Applies to</Th>
                   <Th>Reason</Th>
-                  <Th className="w-20 text-right">Holding</Th>
+                  <Th className="w-20 text-right">Marked</Th>
                   <Th className="w-40">Expires</Th>
                   <Th className="w-20">Enabled</Th>
                   <Th className="w-10">
@@ -124,11 +150,7 @@ export function SuppressionRulesPage() {
                     <Td>
                       <div className="font-medium text-fg">{r.title}</div>
                       <div className="mt-1 flex flex-wrap gap-1">
-                        {r.test_class && (
-                          <Badge tone="outline" mono>
-                            {r.test_class}
-                          </Badge>
-                        )}
+                        {r.test_class && <Badge tone="outline">{checkName(r.test_class)}</Badge>}
                         {r.cwe && (
                           <Badge tone="outline" mono>
                             {r.cwe}
@@ -139,11 +161,7 @@ export function SuppressionRulesPage() {
                             {r.param}
                           </Badge>
                         )}
-                        {!r.active && r.enabled && (
-                          <Badge tone="danger" mono>
-                            expired
-                          </Badge>
-                        )}
+                        {!r.active && r.enabled && <Badge tone="danger">Expired</Badge>}
                       </div>
                     </Td>
                     <Td className="text-sm">
