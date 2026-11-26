@@ -139,8 +139,10 @@ false-positive memory; Jira and GitHub issue sync.
 - A full (not read-only) API token of an Admin can still change configuration.
 - Behind a second proxy in front of nginx, audit addresses are that proxy's
   unless nginx is given `set_real_ip_from`.
-- `deploy/docker-compose.coolify.yml` and `docker-compose.offline.yml` do not
-  pass the new `RS_SMTP_*`, `RS_NOTIFY_*` and `RS_SCAN_WORKER*` variables.
+- ~~`deploy/docker-compose.coolify.yml` does not pass `RS_SMTP_*` and
+  `RS_NOTIFY_*`.~~ It does (26 November); the offline file reads everything
+  from `offline.env`. Both still run scans in the api process by design:
+  `RS_SCAN_WORKER*` is for an operator who adds the worker.
 - ZAP's findings are one per alert rule: a rule that fires on a new, shorter
   path changes that finding's endpoint, and so its fingerprint.
 - ZAP reports no request count, so a scan's coverage shows none for it.
