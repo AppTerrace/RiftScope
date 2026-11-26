@@ -582,6 +582,8 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/ai/proposals/{proposal_id}/reject"),
         ("DELETE", "/tokens/{token_id}"),
         ("DELETE", "/users/{user_id}"),  # only ever frees a seat
+        # Account recovery by an admin: it takes no seat and turns on nothing.
+        ("POST", "/users/{user_id}/reset-password"),
         ("PUT", "/system/apk-rules/{rule_id}"),
         ("DELETE", "/system/apk-rules/{rule_id}"),
         ("PATCH", "/findings/{finding_id}"),
