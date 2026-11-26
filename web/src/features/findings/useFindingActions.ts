@@ -1,0 +1,194 @@
+/* The requests that change one finding, shared by its page and its dialog:
+   status steps, who owns it and how urgent it is, the fix note, a retest or a
+   look again, a risk accepted and a CVSS 4.0 rating. */
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { useAuth } from "@/features/auth/useAuth";
+import { api, ApiError } from "@/lib/api";
+import { FINDING_STATUS, PRIORITY } from "@/lib/labels";
+import { toast } from "@/lib/toast";
+import type { Assignee, AuditPage, Finding, FindingProof, FindingStatus, Priority } from "@/lib/types";
+import { checkRerun, isAutoRetestable } from "./lifecycle";
+
+/** Everything a change to findings can move: the finding (or every finding),
+ *  its history, the lists and their counts, a target's findings and a
+ *  project's per-target open counts. */
+export function invalidateFindings(qc: QueryClient, id?: string) {
+  void qc.invalidateQueries({ queryKey: id ? ["finding", id] : ["finding"] });
+  void qc.invalidateQueries({ queryKey: id ? ["finding-history", id] : ["finding-history"] });
+  void qc.invalidateQueries({ queryKey: ["findings"] });
+  void qc.invalidateQueries({ queryKey: ["target"] });
+  void qc.invalidateQueries({ queryKey: ["project-targets"] });
+}
+
+/** One finding (GET /findings/{id}), under the key the app shell's breadcrumb
+ *  reads its title from. An automated retest is followed to its result; a
+ *  manual one has nothing to wait for. */
+export function useFinding(id: string | null | undefined, { enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: ["finding", id],
+    queryFn: () => api.get<Finding>(`/findings/${id}`),
+    enabled: enabled && !!id,
+    refetchInterval: (q) => {
+      const d = q.state.data as Finding | undefined;
+      return d?.status === "retest" && isAutoRetestable(d) ? 1200 : false;
+    },
+  });
+}
+
+/** The requests and answers kept as proof of a finding, and whether a
+ *  screenshot was kept (GET /findings/{id}/proof). */
+export function useFindingProof(id: string) {
+  return useQuery({
+    queryKey: ["finding-proof", id],
+    queryFn: () => api.get<FindingProof>(`/findings/${id}/proof`),
+  });
+}
+
+/** What the audit log holds about one finding, newest first: who changed what
+ *  and when. Only for those who may read the audit log (the API refuses
+ *  others). */
+export function useFindingHistory(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["finding-history", id],
+    queryFn: () =>
+      api.get<AuditPage>(`/audit?${new URLSearchParams({ entity_type: "finding", q: id, limit: "100" })}`),
+    enabled,
+  });
+}
+
+/** The people a finding can be assigned to. Only someone who can triage is
+ *  given the list (the API refuses others). */
+export function useAssignees(enabled: boolean) {
+  return useQuery({
+    queryKey: ["assignees"],
+    queryFn: () => api.get<Assignee[]>("/assignees"),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+const failed = (title: string) => (e: unknown) =>
+  toast(title, { tone: "error", description: (e as ApiError).message });
+
+export type FindingActions = ReturnType<typeof useFindingActions>;
+
+/** What the signed-in person can do to `f`, and the requests that do it. One
+ *  per finding view: the fix note typed in one place goes with the step taken
+ *  in another. */
+export function useFindingActions(f: Finding) {
+  const qc = useQueryClient();
+  const { can } = useAuth();
+  const canTriage = can("findings:triage");
+  // Re-running a check takes scans:run, not findings:triage.
+  const canRun = can("scans:run");
+  const [autoRefused, setAutoRefused] = useState(false);
+  const [fixNote, setFixNote] = useState(f.fix_note);
+  // The note is written while the fix is under way or claimed.
+  const noteShown = canTriage && (f.status === "in_progress" || f.status === "fix_claimed");
+  const noteChanged = noteShown && fixNote !== f.fix_note;
+  const done = () => invalidateFindings(qc, f.id);
+
+  const patch = useMutation({
+    mutationFn: (v: { body: Record<string, unknown>; said?: string }) =>
+      api.patch<Finding>(`/findings/${f.id}`, v.body),
+    onSuccess: (_d, v) => {
+      done();
+      if (v.said) toast(v.said, { tone: "success" });
+    },
+    onError: failed("Can't do that"),
+  });
+  const retest = useMutation({
+    mutationFn: () => api.post<Finding>(`/findings/${f.id}/retest`, {}),
+    onSuccess: () => {
+      done();
+      toast("Retest started", { tone: "success", description: "Re-running only this check." });
+    },
+    onError: (e) => {
+      // The target can no longer be scanned: the fix can still be verified by
+      // hand, so the manual hand-over is offered instead.
+      if (e instanceof ApiError && e.status === 409) setAutoRefused(true);
+      failed("Couldn't retest")(e);
+    },
+  });
+  const verify = useMutation({
+    mutationFn: () => api.post<Finding>(`/findings/${f.id}/verify`, {}),
+    onSuccess: () => {
+      done();
+      toast("Re-running this check", { tone: "success", description: "The finding stays open." });
+    },
+    onError: failed("Couldn't re-run the check"),
+  });
+  const riskAccept = useMutation({
+    mutationFn: (v: { until: string; reason: string }) => api.post<Finding>(`/findings/${f.id}/risk-accept`, v),
+    onSuccess: () => {
+      done();
+      toast("Risk accepted", { tone: "success" });
+    },
+    onError: failed("Couldn't accept the risk"),
+  });
+  const rate = useMutation({
+    mutationFn: (vector: string) =>
+      api.post<Finding>(`/findings/${f.id}/confirm-severity`, { cvss4_vector: vector }),
+    onSuccess: () => {
+      done();
+      toast("CVSS 4.0 rating saved", { tone: "success" });
+    },
+    onError: failed("Couldn't save the rating"),
+  });
+
+  /** Move the finding on. An edited fix note goes with whichever step it is. */
+  function transition(to: FindingStatus, extra: Record<string, unknown> = {}) {
+    const body: Record<string, unknown> = { status: to, ...extra };
+    if (noteChanged) body.fix_note = fixNote;
+    patch.mutate({ body, said: `Moved to ${FINDING_STATUS[to].label}` });
+  }
+
+  /** Give the finding to someone (or no one). `andMove` also moves it to
+   *  Assigned, in the same request; `onDone` hears when it is saved. */
+  function assign(who: Pick<Assignee, "id" | "name"> | null, andMove = false, onDone?: () => void) {
+    const body: Record<string, unknown> = { assignee_id: who?.id ?? null };
+    if (andMove) body.status = "assigned";
+    if (andMove && noteChanged) body.fix_note = fixNote;
+    patch.mutate({ body, said: who ? `Assigned to ${who.name}` : "Unassigned" }, { onSuccess: onDone });
+  }
+
+  function setPriority(p: Priority) {
+    patch.mutate({ body: { priority: p }, said: `Priority set to ${PRIORITY[p].label}` });
+  }
+
+  function saveNote() {
+    patch.mutate({ body: { fix_note: fixNote }, said: "Fix note saved" });
+  }
+
+  /** "Retest this check": a retest, or on an open finding a look again. */
+  const rerunKind = checkRerun(f, canRun);
+  function rerun() {
+    if (rerunKind === "verify") verify.mutate();
+    else if (rerunKind === "retest") retest.mutate();
+  }
+
+  return {
+    finding: f,
+    canTriage,
+    canRun,
+    autoRefused,
+    fixNote,
+    setFixNote,
+    noteShown,
+    noteChanged,
+    patch,
+    retest,
+    verify,
+    riskAccept,
+    rate,
+    transition,
+    assign,
+    setPriority,
+    saveNote,
+    rerunKind,
+    rerun,
+    rerunning: retest.isPending || verify.isPending,
+  };
+}

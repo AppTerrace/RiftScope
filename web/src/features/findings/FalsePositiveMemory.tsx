@@ -1,9 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { BrainCircuit } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { Badge, Button, Checkbox, InfoTip, Input, Label, Segmented } from "@/components/ui";
+import { Badge, Button, Checkbox, InfoTip, Input, Label, Panel, PanelBody, PanelHeader, Segmented } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
@@ -61,91 +60,91 @@ export function FalsePositiveMemory({ finding: f }: { finding: Finding }) {
   if (!suppressed && !canOffer) return null;
 
   return (
-    <div className="rounded-[var(--radius-md)] border border-border p-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="label-mono flex items-center gap-1.5">
-          <BrainCircuit className="size-3.5" aria-hidden />
-          False-positive memory
-        </div>
-        {suppressed && (
-          <Badge tone="outline" mono>
-            suppressed by rule
-          </Badge>
-        )}
-      </div>
-
-      {suppressed ? (
-        <p className="mt-2 text-xs text-fg-muted">
-          A false-positive rule marked this finding — nobody triaged it by hand. {f.triage_note}{" "}
-          {can("findings:triage") && (
-            <Link to="/suppressions" className="text-fg underline underline-offset-2">
-              View rules
-            </Link>
-          )}
-        </p>
-      ) : (
-        <>
-          <div className="mt-2 flex items-start gap-2.5">
-            <Checkbox
-              id="fp-remember"
-              checked={remember}
-              onCheckedChange={(v) => setRemember(v === true)}
-              className="mt-0.5"
-            />
-            <div className="flex items-center gap-1.5">
-              <Label htmlFor="fp-remember" className="text-sm text-fg">
-                Also apply to matching findings
-              </Label>
-              <InfoTip label="About Also apply to matching findings">
-                Same check, CWE, parameter and title, {where}: the open ones now, and new ones as scans find them.
-                High and Critical findings are never marked by a rule; they stay open with a note.
-              </InfoTip>
-            </div>
-          </div>
-          {remember && (
-            <div className="mt-2.5 space-y-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-2.5">
-              <Segmented<SuppressionScope>
-                label="How far the rule reaches"
-                value={scope}
-                onChange={setScope}
-                options={SCOPES.map(({ value, label }) => ({ value, label }))}
+    <Panel aria-label="False-positive rule">
+      <PanelHeader
+        title="False-positive rule"
+        actions={
+          suppressed && (
+            <Badge tone="outline" mono>
+              suppressed by rule
+            </Badge>
+          )
+        }
+      />
+      <PanelBody>
+        {suppressed ? (
+          <p className="text-xs text-fg-muted">
+            A false-positive rule marked this finding — nobody triaged it by hand. {f.triage_note}{" "}
+            {can("findings:triage") && (
+              <Link to="/findings/rules" className="text-fg underline underline-offset-2">
+                View rules
+              </Link>
+            )}
+          </p>
+        ) : (
+          <>
+            <div className="flex items-start gap-2.5">
+              <Checkbox
+                id="fp-remember"
+                checked={remember}
+                onCheckedChange={(v) => setRemember(v === true)}
+                className="mt-0.5"
               />
-              <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-2">
-                <div>
-                  <Label htmlFor="fp-reason" className="mb-1 block">
-                    Reason (required)
-                  </Label>
-                  <Input
-                    id="fp-reason"
-                    placeholder="Why this is a false positive there"
-                    maxLength={2000}
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="fp-expires" className="mb-1 block">
-                    Rule expires (optional)
-                  </Label>
-                  <Input id="fp-expires" type="date" value={expires} onChange={(e) => setExpires(e.target.value)} />
-                </div>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-2xs text-fg-subtle">Each finding the rule marks gets its own audit entry.</p>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={reason.trim().length < 3}
-                  loading={create.isPending}
-                  onClick={() => create.mutate()}
-                >
-                  {f.status === "false_positive" ? "Remember this" : "Reject and remember"}
-                </Button>
+              <div className="flex items-center gap-1.5">
+                <Label htmlFor="fp-remember" className="text-sm text-fg">
+                  Also apply to matching findings
+                </Label>
+                <InfoTip label="About Also apply to matching findings">
+                  Same check, CWE, parameter and title, {where}: the open ones now, and new ones as scans find them.
+                  High and Critical findings are never marked by a rule; they stay open with a note.
+                </InfoTip>
               </div>
             </div>
-          )}
-        </>
-      )}
-    </div>
+            {remember && (
+              <div className="mt-2.5 space-y-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-2.5">
+                <Segmented<SuppressionScope>
+                  label="How far the rule reaches"
+                  value={scope}
+                  onChange={setScope}
+                  options={SCOPES.map(({ value, label }) => ({ value, label }))}
+                />
+                <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-2">
+                  <div>
+                    <Label htmlFor="fp-reason" className="mb-1 block">
+                      Reason (required)
+                    </Label>
+                    <Input
+                      id="fp-reason"
+                      placeholder="Why this is a false positive there"
+                      maxLength={2000}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="fp-expires" className="mb-1 block">
+                      Rule expires (optional)
+                    </Label>
+                    <Input id="fp-expires" type="date" value={expires} onChange={(e) => setExpires(e.target.value)} />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-2xs text-fg-subtle">Each finding the rule marks gets its own audit entry.</p>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={reason.trim().length < 3}
+                    loading={create.isPending}
+                    onClick={() => create.mutate()}
+                  >
+                    {f.status === "false_positive" ? "Remember this" : "Reject and remember"}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </PanelBody>
+    </Panel>
   );
 }

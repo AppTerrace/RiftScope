@@ -183,13 +183,34 @@ export const UNRESOLVED_STATUSES: FindingStatus[] = [
 
 export const PRIORITY: Record<
   import("./types").Priority,
-  { label: string; hint: string; tone: "danger" | "pending" | "neutral" }
+  /** `short` is when it is due, for a badge or a choice: "P1 · fix now". */
+  { label: string; hint: string; short: string; tone: "danger" | "pending" | "neutral" }
 > = {
-  p1: { label: "P1", hint: "Urgent — fix now", tone: "danger" },
-  p2: { label: "P2", hint: "High — fix this cycle", tone: "danger" },
-  p3: { label: "P3", hint: "Medium — scheduled", tone: "pending" },
-  p4: { label: "P4", hint: "Low — backlog", tone: "neutral" },
+  p1: { label: "P1", hint: "Urgent — fix now", short: "fix now", tone: "danger" },
+  p2: { label: "P2", hint: "High — fix this cycle", short: "this cycle", tone: "danger" },
+  p3: { label: "P3", hint: "Medium — scheduled", short: "scheduled", tone: "pending" },
+  p4: { label: "P4", hint: "Low — backlog", short: "backlog", tone: "neutral" },
 };
+
+/** The saved views of the findings queue, in the order the tabs show them
+ *  (GET /findings?view=…), with what each holds. */
+export const FINDING_VIEW: Record<import("./types").FindingView, { label: string; hint: string }> = {
+  open: { label: "Open work", hint: "Everything that still needs work" },
+  triage: { label: "To triage", hint: "Open or reopened: nobody has decided about it yet" },
+  retest: { label: "Needs retest", hint: "A fix was claimed, or a retest is under way" },
+  not_retested: {
+    label: "Not re-tested",
+    hint: "Still open, and the target's latest run did not check it again",
+  },
+  developers: { label: "With developers", hint: "Assigned, or a fix is in progress" },
+  mine: { label: "Assigned to me", hint: "Open findings assigned to you" },
+  closed: { label: "Closed", hint: "Fixed, a false positive, or a risk accepted" },
+  all: { label: "All", hint: "Every finding you can see" },
+};
+
+export const FINDING_VIEW_ORDER: import("./types").FindingView[] = [
+  "open", "triage", "retest", "not_retested", "developers", "mine", "closed", "all",
+];
 
 export const RESOLUTION_STACK: Record<import("./types").ResolutionStack, string> = {
   generic: "Generic",

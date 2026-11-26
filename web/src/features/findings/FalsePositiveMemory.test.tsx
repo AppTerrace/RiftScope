@@ -102,13 +102,13 @@ describe("FalsePositiveMemory", () => {
     } as unknown as Finding);
     expect(screen.getByText("suppressed by rule")).toBeInTheDocument();
     expect(screen.getByText(/nobody triaged it by hand/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "View rules" })).toHaveAttribute("href", "/suppressions");
+    expect(screen.getByRole("link", { name: "View rules" })).toHaveAttribute("href", "/findings/rules");
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
   it("offers nothing to someone who cannot triage", () => {
     renderCard(OPEN, () => false);
-    expect(screen.queryByText("False-positive memory")).not.toBeInTheDocument();
+    expect(screen.queryByText("False-positive rule")).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 });

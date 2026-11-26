@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import type { MouseEvent, ReactNode } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import {
-  Badge,
+  Checkbox,
   EmptyState,
   ErrorState,
   SeverityBadge,
@@ -16,14 +16,52 @@ import {
   Tr,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { cn } from "@/lib/cn";
+import { dateTime } from "@/lib/format";
 import { targetPath } from "@/lib/nav";
-import { dateTime, isNetworkFinding } from "@/lib/format";
-import { CONFIDENCE, FINDING_STATUS, PRIORITY } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
 import type { SortState } from "@/lib/useSort";
-import { FindingDetailDialog } from "./FindingDetailDialog";
+import { FindingMarkers, FindingStatusDot, PriorityBadge } from "./FindingMarkers";
 import type { FindingSortKey } from "./findingSort";
+import { findingPath, foundByLabel, shortDate, shownParam } from "./lifecycle";
 
+/** The rows a list has ticked, and how to tick them. */
+export interface Selection {
+  selected: ReadonlySet<string>;
+  toggle: (id: string) => void;
+  /** Tick or untick every row given (the page on screen). */
+  setAll: (ids: string[], on: boolean) => void;
+}
+
+type Column = "prio" | "target" | "found" | "owner" | "cvss" | "seen" | "status";
+
+/* The table fits its panel by dropping its least needed columns as the panel
+   narrows (container queries on each cell): Last seen first, then the CVSS 4.0
+   score and the owner, then where it was found by; the target stays to tablet
+   width. On a phone the status moves under the finding's title. A target's
+   own list has no target column and drops later. */
+const HIDE: Record<"queue" | "target", Record<Column, string>> = {
+  queue: {
+    seen: "@max-5xl:hidden",
+    cvss: "@max-4xl:hidden",
+    owner: "@max-4xl:hidden",
+    found: "@max-3xl:hidden",
+    target: "@max-xl:hidden",
+    prio: "@max-lg:hidden",
+    status: "@max-md:hidden",
+  },
+  target: {
+    seen: "@max-4xl:hidden",
+    cvss: "@max-3xl:hidden",
+    owner: "@max-3xl:hidden",
+    found: "@max-2xl:hidden",
+    target: "hidden",
+    prio: "@max-md:hidden",
+    status: "@max-md:hidden",
+  },
+};
+
+const stop = (e: MouseEvent) => e.stopPropagation();
 
 export function FindingsTable({
   rows,
@@ -37,7 +75,8 @@ export function FindingsTable({
   emptyAction,
   sort,
   onSort,
-  onOpen,
+  selection,
+  label,
 }: {
   rows: FindingRow[] | undefined;
   isPending: boolean;
@@ -51,179 +90,192 @@ export function FindingsTable({
   /** With both, the headers sort; the caller passes rows already sorted. */
   sort?: SortState<FindingSortKey>;
   onSort?: (key: FindingSortKey) => void;
-  /** Take over opening a finding (e.g. to put it in the URL). The caller then
-   *  renders the detail dialog; without this the table opens its own. */
-  onOpen?: (id: string) => void;
+  /** Rows can be ticked for a bulk change. */
+  selection?: Selection;
+  /** The table's accessible name. */
+  label?: string;
 }) {
-  const [openId, setOpenId] = useState<string | null>(null);
-  const open = onOpen ?? setOpenId;
-  // A client viewer reads findings but not targets: for them the hostname is
+  const navigate = useNavigate();
+  // A client viewer reads findings but not targets: for them the target is
   // text, not a link to a page that would send them back to the overview.
   const linkTarget = useAuth().can("targets:read");
-  const head = (key: FindingSortKey, label: string, className?: string) =>
+  const hide = HIDE[showHost ? "queue" : "target"];
+  const head = (key: FindingSortKey, text: string, className?: string) =>
     sort && onSort ? (
       <SortTh sortKey={key} sort={sort} onSort={onSort} className={className}>
-        {label}
+        {text}
       </SortTh>
     ) : (
-      <Th className={className}>{label}</Th>
+      <Th className={className}>{text}</Th>
     );
 
-  // The dialog is rendered in every state, at the same place in the tree:
-  // triaging the only row of a filtered list empties the table, and the open
-  // dialog has to outlive that.
-  const dialog = !onOpen && (
-    <FindingDetailDialog findingId={openId} open={!!openId} onOpenChange={(o) => !o && setOpenId(null)} />
-  );
-  const withDialog = (body: ReactNode) => (
-    <>
-      {body}
-      {dialog}
-    </>
-  );
-
-  if (isPending) return withDialog(<TableSkeleton rows={5} cols={showHost ? 5 : 4} />);
-  if (isError) return withDialog(<ErrorState message={(error as Error)?.message} onRetry={onRetry} />);
+  if (isPending) return <TableSkeleton rows={5} cols={showHost ? 6 : 4} />;
+  if (isError) return <ErrorState message={(error as Error)?.message} onRetry={onRetry} />;
   if (!rows || rows.length === 0)
-    return withDialog(<EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />);
+    return <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />;
+
+  // The CVSS 4.0 column only where a finding on the page has been rated.
+  const rated = rows.some((f) => f.cvss4_score > 0);
+  const ticked = selection ? rows.filter((f) => selection.selected.has(f.id)).length : 0;
 
   return (
-    <>
-      <Table
-        framed={false}
-        className={
-          showHost
-            ? "@max-4xl:[&_tr>*:nth-child(7)]:hidden @max-3xl:[&_tr>*:nth-child(4)]:hidden @max-2xl:[&_tr>*:nth-child(1)]:hidden @max-xl:[&_tr>*:nth-child(5)]:hidden @max-lg:[&_tr>*:nth-child(6)]:hidden"
-            : "@max-3xl:[&_tr>*:nth-child(6)]:hidden @max-2xl:[&_tr>*:nth-child(1)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(5)]:hidden"
-        }
-      >
-        <Thead>
-          <Tr>
-            {head("prio", "Prio", "w-14")}
-            {head("severity", "Severity", "w-24")}
-            {head("finding", "Finding")}
-            {showHost && head("host", "Target")}
-            {head("cvss", "CVSS 4.0")}
-            {head("status", "Status")}
-            {head("seen", "Seen", "text-right")}
-          </Tr>
-        </Thead>
-        <Tbody>
-          {rows.map((f) => (
+    <Table framed={false} aria-label={label}>
+      <Thead>
+        <Tr>
+          {selection && (
+            <Th className="w-9 pr-0">
+              <Checkbox
+                aria-label="Select every finding on this page"
+                checked={ticked === 0 ? false : ticked === rows.length ? true : "indeterminate"}
+                onCheckedChange={() =>
+                  selection.setAll(
+                    rows.map((f) => f.id),
+                    ticked < rows.length,
+                  )
+                }
+              />
+            </Th>
+          )}
+          {head("prio", "Prio", cn("w-14", hide.prio))}
+          {head("finding", "Finding")}
+          {showHost && head("host", "Target", hide.target)}
+          <Th className={hide.found}>Found by</Th>
+          {head("status", "Status", hide.status)}
+          <Th className={hide.owner}>Owner</Th>
+          {rated && head("cvss", "CVSS 4.0", hide.cvss)}
+          {head("seen", "Last seen", cn("text-right", hide.seen))}
+        </Tr>
+      </Thead>
+      <Tbody>
+        {rows.map((f) => {
+          const path = findingPath(f.id);
+          const on = selection?.selected.has(f.id) ?? false;
+          const param = shownParam(f);
+          const where = [f.endpoint, param, f.cwe, f.cve].filter(Boolean);
+          const found = foundByLabel(f);
+          const again =
+            f.last_seen_by && f.found_by && f.last_seen_by.scan_id !== f.found_by.scan_id
+              ? shortDate(f.last_seen_by.finished_at)
+              : "";
+          return (
             <Tr
               key={f.id}
-              className="cursor-pointer focus-visible:bg-surface-hover focus-visible:outline-none focus-visible:shadow-[inset_2px_0_0_var(--ring)]"
-              tabIndex={0}
               aria-label={`Open finding: ${f.title}`}
-              onClick={() => open(f.id)}
-              onKeyDown={(e) => {
-                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                  e.preventDefault();
-                  open(f.id);
-                }
-              }}
+              aria-selected={selection ? on : undefined}
+              className={cn("cursor-pointer [&>td]:align-top", on && "bg-accent-weak/50")}
+              onClick={() => navigate(path)}
             >
-              <Td>
-                {f.priority ? (
-                  <Badge tone={PRIORITY[f.priority].tone === "danger" ? "danger" : "outline"} mono>
-                    {PRIORITY[f.priority].label}
-                  </Badge>
+              {selection && (
+                <Td className="w-9 pr-0" onClick={stop}>
+                  <Checkbox
+                    aria-label={`Select ${f.title}`}
+                    checked={on}
+                    onCheckedChange={() => selection.toggle(f.id)}
+                    className="mt-0.5"
+                  />
+                </Td>
+              )}
+              <Td className={hide.prio}>
+                {f.priority ? <PriorityBadge priority={f.priority} /> : <span className="text-fg-subtle">—</span>}
+              </Td>
+              <Td className="min-w-48">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                  <SeverityBadge severity={f.severity} />
+                  <Link
+                    to={path}
+                    onClick={stop}
+                    className="font-medium text-fg hover:underline focus-visible:underline"
+                  >
+                    {f.title}
+                  </Link>
+                  <FindingMarkers finding={f} />
+                </div>
+                {where.length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-x-1.5 font-mono text-xs text-fg-subtle">
+                    {where.map((part, i) => (
+                      <span key={i} className="min-w-0 [overflow-wrap:anywhere]">
+                        {i > 0 && "· "}
+                        {part}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-1 @md:hidden">
+                  <FindingStatusDot status={f.status} />
+                </div>
+              </Td>
+              {showHost && (
+                <Td className={hide.target}>
+                  {linkTarget ? (
+                    <Link
+                      to={targetPath(f.project_id, f.target_id)}
+                      onClick={stop}
+                      className="text-fg hover:underline"
+                    >
+                      {f.target_label || f.target_hostname}
+                    </Link>
+                  ) : (
+                    <span className="text-fg">{f.target_label || f.target_hostname}</span>
+                  )}
+                  {f.target_label && (
+                    <div className="max-w-48 truncate font-mono text-xs text-fg-subtle" title={f.target_hostname}>
+                      {f.target_hostname}
+                    </div>
+                  )}
+                </Td>
+              )}
+              <Td className={hide.found}>
+                {found ? (
+                  <>
+                    <div className="whitespace-nowrap text-fg">{found}</div>
+                    {f.found_by?.finished_at && (
+                      <div className="text-xs text-fg-muted">
+                        {shortDate(f.found_by.finished_at)}
+                        {again && `, seen again ${again}`}
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <span className="text-fg-subtle">—</span>
                 )}
               </Td>
-              <Td>
-                <SeverityBadge severity={f.severity} />
+              <Td className={hide.status}>
+                <FindingStatusDot status={f.status} />
               </Td>
-              <Td>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-medium text-fg">{f.title}</span>
-                  {f.is_manual && <Badge tone="outline" mono>manual</Badge>}
-                  {f.lead && (
-                    <Badge
-                      tone="outline"
-                      mono
-                      title="Reported by an engine that was not sure, and not yet looked at. Reports list it apart from the findings until someone confirms it."
-                    >
-                      lead
-                    </Badge>
-                  )}
-                  {f.latest_run === "no_longer_observed" &&
-                    (f.engine === "apk" ? (
-                      <Badge tone="outline" mono title="The latest analysed build of this app did not report it">
-                        earlier build
-                      </Badge>
-                    ) : (
-                      <Badge tone="outline" mono title="The latest scan of this target did not report it">
-                        earlier scan
-                      </Badge>
-                    ))}
-                  {f.latest_run === "not_checked" && (
-                    <Badge
-                      tone="outline"
-                      mono
-                      title={
-                        f.engine === "apk"
-                          ? "Not reported by the latest analysed build, whose check for it did not run in full or only read chosen code. Not taken as fixed."
-                          : "Not reported by the latest scan of this target, which did not look for it (a narrower or partial run). Not taken as fixed."
-                      }
-                    >
-                      not re-checked
-                    </Badge>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-subtle">
-                  <span className="font-mono whitespace-nowrap">{f.cwe}</span>
-                  {f.cve && <span className="font-mono whitespace-nowrap">· {f.cve}</span>}
-                  {f.endpoint && (
-                    <span className="min-w-0 font-mono [overflow-wrap:anywhere]">
-                      · {f.endpoint}
-                      {/* An APK finding's param is the rule it came from, and a network
-                          finding's the port it is about: neither is a query parameter. */}
-                      {f.param && f.param !== f.cve && f.engine !== "apk" && !isNetworkFinding(f) && `?${f.param}`}
+              <Td className={hide.owner}>
+                <span className="text-fg-muted">{f.assignee_name || "—"}</span>
+              </Td>
+              {rated && (
+                <Td className={cn("font-mono text-xs tabular-nums text-fg", hide.cvss)}>
+                  {f.cvss4_score > 0 ? (
+                    <span className="inline-flex items-center gap-1">
+                      {f.cvss4_score.toFixed(1)}
+                      <span
+                        aria-hidden
+                        title={f.severity_confirmed ? "Confirmed by a person" : "Proposed by the engine"}
+                        className={cn(
+                          "size-1.5 rounded-full",
+                          f.severity_confirmed ? "bg-accent-line" : "border border-fg-subtle",
+                        )}
+                      />
                     </span>
-                  )}
-                  <span>· {CONFIDENCE[f.confidence]} confidence</span>
-                </div>
-              </Td>
-              {showHost && (
-                <Td>
-                  {linkTarget ? (
-                    <Link
-                      to={targetPath(f.project_id, f.target_id)}
-                      className="font-mono text-xs text-fg-muted hover:text-fg hover:underline"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {f.target_hostname}
-                    </Link>
                   ) : (
-                    <span className="font-mono text-xs text-fg-muted">{f.target_hostname}</span>
+                    "—"
                   )}
                 </Td>
               )}
-              <Td className="font-mono text-xs tabular-nums text-fg">
-                <span className="inline-flex items-center gap-1">
-                  {f.cvss4_score > 0 ? f.cvss4_score.toFixed(1) : "—"}
-                  <span
-                    aria-hidden
-                    title={f.severity_confirmed ? "Human-confirmed" : "Engine proposed"}
-                    className={`size-1.5 rounded-full ${f.severity_confirmed ? "bg-accent-line" : "border border-fg-subtle"}`}
-                  />
+              <Td className={cn("text-right", hide.seen)}>
+                <span
+                  className="font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums"
+                  title={dateTime(f.last_seen_at)}
+                >
+                  {shortDate(f.last_seen_at)}
                 </span>
               </Td>
-              <Td>
-                <Badge tone={FINDING_STATUS[f.status].tone === "accent" ? "accent" : FINDING_STATUS[f.status].tone === "danger" ? "danger" : "outline"} mono>
-                  {FINDING_STATUS[f.status].label}
-                </Badge>
-              </Td>
-              <Td className="text-right font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
-                {dateTime(f.last_seen_at)}
-              </Td>
             </Tr>
-          ))}
-        </Tbody>
-      </Table>
-      {dialog}
-    </>
+          );
+        })}
+      </Tbody>
+    </Table>
   );
 }

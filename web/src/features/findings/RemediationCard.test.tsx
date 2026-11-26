@@ -67,7 +67,7 @@ describe("RemediationCard", () => {
 
   it("shows the tailored fix, its example and how to verify it", async () => {
     renderCard(ADVICE);
-    const card = await screen.findByRole("region", { name: "Remediation" });
+    const card = await screen.findByRole("region", { name: "How to fix it" });
     expect(within(card).getByText("Validate the 'next' redirect target")).toBeInTheDocument();
     expect(within(card).getByText("Tailored to this finding")).toBeInTheDocument();
     expect(within(card).getByText("Reject absolute URLs at the edge.")).toBeInTheDocument();
@@ -81,7 +81,7 @@ describe("RemediationCard", () => {
 
   it("lets a reader preview another stack without changing the target", async () => {
     const calls = renderCard(ADVICE);
-    await screen.findByRole("region", { name: "Remediation" });
+    await screen.findByRole("region", { name: "How to fix it" });
     await userEvent.click(screen.getByRole("combobox", { name: "Technology stack for the example" }));
     await userEvent.click(await screen.findByRole("option", { name: ".NET" }));
     expect(await screen.findByText("example for dotnet")).toBeInTheDocument();
@@ -90,7 +90,7 @@ describe("RemediationCard", () => {
 
   it("records the stack on the target for someone who manages it", async () => {
     const calls = renderCard(ADVICE, (p) => p === "targets:manage");
-    await screen.findByRole("region", { name: "Remediation" });
+    await screen.findByRole("region", { name: "How to fix it" });
     await userEvent.click(screen.getByRole("combobox", { name: "Technology stack for the example" }));
     await userEvent.click(await screen.findByRole("option", { name: "Python" }));
     await vi.waitFor(() => expect(calls).toContain("PATCH /api/targets/t1"));
@@ -98,7 +98,7 @@ describe("RemediationCard", () => {
 
   it("offers no stack choice when the advice has no code to tailor", async () => {
     renderCard({ ...ADVICE, source: "component", source_label: "Vulnerable component", code_example: "" });
-    await screen.findByRole("region", { name: "Remediation" });
+    await screen.findByRole("region", { name: "How to fix it" });
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 });

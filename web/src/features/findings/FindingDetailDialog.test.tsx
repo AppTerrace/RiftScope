@@ -1,5 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Finding, FindingRow } from "@/lib/types";
@@ -29,6 +30,7 @@ const finding = (over: Partial<Finding>): Finding =>
     status: "fix_claimed",
     times_seen: 1,
     last_seen_at: "2026-10-27T12:00:00Z",
+    created_at: "2026-10-27T12:00:00Z",
     cvss4_vector: "",
     cvss4_score: 7.1,
     cvss4_proposed_vector: "",
@@ -71,6 +73,20 @@ const open = (permissions: string[]) =>
 const TRIAGE = ["findings:read", "findings:triage"];
 const TESTER = ["findings:read", "findings:write", "scans:run"];
 
+/** The steps under the More menu. */
+async function moreActions(): Promise<string[]> {
+  await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+  const items = (await screen.findAllByRole("menuitem")).map((i) => i.textContent ?? "");
+  await userEvent.keyboard("{Escape}");
+  return items;
+}
+
+/** The step of the status path the finding is at. */
+const currentStep = () =>
+  within(screen.getByRole("list", { name: "Status" }))
+    .getAllByRole("listitem")
+    .find((li) => li.getAttribute("aria-current") === "step")?.textContent;
+
 describe("FindingDetailDialog lifecycle", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -80,7 +96,7 @@ describe("FindingDetailDialog lifecycle", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Send to manual retest" }));
     await vi.waitFor(() => expect(calls).toContain("PATCH /findings/f1"));
     expect(calls).not.toContain("POST /findings/f1/retest");
-    expect(screen.queryByRole("button", { name: "Retest" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Retest this check/ })).not.toBeInTheDocument();
   });
 
   it("lets a manual retest be closed or reopened by hand, without a spinner or polling", async () => {
@@ -88,24 +104,26 @@ describe("FindingDetailDialog lifecycle", () => {
       finding({ status: "retest", allowed_transitions: ["closed", "in_progress", "reopened"] }),
     );
     open(TRIAGE);
-    expect(await screen.findByText(/Awaiting manual retest/)).toBeInTheDocument();
+    expect(await screen.findByText(/Waiting for a manual retest/)).toBeInTheDocument();
     expect(screen.queryByText(/re-running the check/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reopen" })).toBeInTheDocument();
+    // Closing is the step suggested; reopening is the other outcome, under More.
+    expect(await moreActions()).toEqual(expect.arrayContaining(["Reopen", "Back to in progress"]));
 
     // Longer than the 1.2s interval an automated retest is polled at.
     await new Promise((r) => setTimeout(r, 1500));
     expect(calls.filter((c) => c === "GET /findings/f1")).toHaveLength(1);
 
-    await userEvent.click(screen.getByRole("button", { name: "Close · verified" }));
+    expect(currentStep()).toBe("Retest");
+    await userEvent.click(screen.getByRole("button", { name: "Close as fixed" }));
     await vi.waitFor(() => expect(calls).toContain("PATCH /findings/f1"));
-    expect(await screen.findByText("Closed")).toBeInTheDocument();
+    await vi.waitFor(() => expect(currentStep()).toBe("Closed"));
   });
 
   it("treats a ZAP finding as manual: the server has no one check to re-run for it", async () => {
     serve(finding({ is_manual: false, engine: "zap", test_class: "zap", param: "10020" }));
     open([...TRIAGE, "scans:run"]);
     expect(await screen.findByRole("button", { name: "Send to manual retest" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retest" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Retest this check/ })).not.toBeInTheDocument();
   });
 
   it("retests a Nuclei finding by its template", async () => {
@@ -113,7 +131,8 @@ describe("FindingDetailDialog lifecycle", () => {
       finding({ is_manual: false, engine: "nuclei", test_class: "nuclei", param: "exposed-file" }),
     );
     open(TESTER);
-    await userEvent.click(await screen.findByRole("button", { name: "Retest" }));
+    // The step a claimed fix waits for: the main button.
+    await userEvent.click(await screen.findByRole("button", { name: /Retest this check/ }));
     await vi.waitFor(() => expect(calls).toContain("POST /findings/f1/retest"));
     expect(screen.queryByRole("button", { name: "Send to manual retest" })).not.toBeInTheDocument();
   });
@@ -143,12 +162,12 @@ describe("FindingDetailDialog lifecycle", () => {
       return undefined;
     });
     open([...TRIAGE, "scans:run"]);
-    // Not a retest: nothing is there to close or reopen yet.
-    expect(await screen.findByRole("button", { name: "Verify" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retest" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    // On an open finding, re-running the check only looks again: nothing is
+    // there to close or reopen yet.
+    await userEvent.click(await screen.findByRole("button", { name: /Retest this check/ }));
     await vi.waitFor(() => expect(calls).toContain("POST /findings/f1/verify"));
-    expect(await screen.findByText("still present")).toBeInTheDocument();
+    expect(calls).not.toContain("POST /findings/f1/retest");
+    expect(await screen.findByText(/Retested: still present/)).toBeInTheDocument();
     expect(screen.getByText(/GET \/exposed\.txt HTTP\/1\.1/)).toBeInTheDocument();
     // Still for a person to confirm.
     expect(screen.getByRole("button", { name: "Confirm" })).toBeInTheDocument();
@@ -167,17 +186,17 @@ describe("FindingDetailDialog lifecycle", () => {
       }),
     );
     open(TESTER);
-    expect(await screen.findByText("not reproduced")).toBeInTheDocument();
+    expect(await screen.findByText("Retested: not reproduced")).toBeInTheDocument();
     expect(screen.queryByText(/fixed/)).not.toBeInTheDocument();
   });
 
   it("offers the automated Retest for a built-in check to someone who can run scans but not triage", async () => {
     const calls = serve(finding({ is_manual: false, test_class: "security_headers" }));
     open(TESTER);
-    await userEvent.click(await screen.findByRole("button", { name: "Retest" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Retest this check/ }));
     await vi.waitFor(() => expect(calls).toContain("POST /findings/f1/retest"));
     // Triage transitions stay with findings:triage.
-    expect(screen.queryByRole("button", { name: "Start fixing" })).not.toBeInTheDocument();
+    expect(await moreActions()).toEqual(["Copy as ticket", "Copy link"]);
     expect(screen.queryByRole("button", { name: "Send to manual retest" })).not.toBeInTheDocument();
   });
 
@@ -195,9 +214,11 @@ describe("FindingDetailDialog lifecycle", () => {
   it("hides Retest from a triager who cannot run scans, and says who retests", async () => {
     serve(finding({ is_manual: false, test_class: "security_headers", allowed_transitions: ["in_progress", "retest"] }));
     open(TRIAGE);
-    expect(await screen.findByText(/someone who can run scans retests it/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retest" })).not.toBeInTheDocument();
+    expect(await screen.findByText(/Waiting for someone who can run scans to retest it/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Retest this check/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send to manual retest" })).not.toBeInTheDocument();
+    // Nor is the hand-over to a manual retest under More: the check can be re-run.
+    expect(await moreActions()).toEqual(["Back to in progress", "Copy as ticket", "Copy link"]);
   });
 });
 
@@ -288,18 +309,22 @@ describe("FindingsTable", () => {
     latest_run: "reported",
   } as FindingRow;
 
-  it("keeps the finding open when triaging it empties a filtered list", async () => {
-    serve(finding({ status: "open", allowed_transitions: ["confirmed"] }));
-    const table = (rows: FindingRow[]) => <FindingsTable rows={rows} isPending={false} isError={false} />;
-    const { rerender } = renderApp(table([ROW]), { permissions: TRIAGE });
-    await userEvent.click(screen.getByRole("row", { name: "Open finding: IDOR on invoice export" }));
-    expect(await screen.findByRole("button", { name: "Confirm" })).toBeInTheDocument();
+  function Where() {
+    return <output data-testid="where">{useLocation().pathname}</output>;
+  }
 
-    // The row no longer matches the list's filter, so the list is now empty.
-    rerender(table([]));
-    expect(screen.getByText("No findings")).toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "IDOR on invoice export" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Confirm" })).toBeInTheDocument();
+  it("opens a finding's own page from its row, and links its title there", async () => {
+    renderApp(
+      <>
+        <FindingsTable rows={[ROW]} isPending={false} isError={false} />
+        <Where />
+      </>,
+      { permissions: TRIAGE, url: "/findings" },
+    );
+    expect(screen.getByRole("link", { name: "IDOR on invoice export" })).toHaveAttribute("href", "/findings/f1");
+    // A click anywhere on the row, not only on its title.
+    await userEvent.click(within(screen.getByRole("row", { name: "Open finding: IDOR on invoice export" })).getByText("· CWE-639"));
+    expect(screen.getByTestId("where")).toHaveTextContent("/findings/f1");
   });
 
   it("links the hostname to the target page only for someone who can open it", () => {
@@ -322,27 +347,101 @@ describe("FindingsTable", () => {
     ] as FindingRow[];
     renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read"] });
 
-    const port = screen.getByRole("row", { name: "Open finding: Telnet is reachable" });
-    expect(within(port).getByText("· 10.0.0.5:23/tcp")).toBeInTheDocument();
-    const range = screen.getByRole("row", { name: "Open finding: 5 host(s) answer in 10.0.0.0/24" });
-    expect(within(range).getByText("· 10.0.0.0/24")).toBeInTheDocument();
-    // Neither is made to look like a URL, and neither is a link out.
-    expect(screen.queryByText(/\?tcp\/|\?hosts/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /10\.0\.0\./ })).not.toBeInTheDocument();
-    // A path still carries the parameter the finding is about.
-    expect(within(screen.getByRole("row", { name: "Open finding: Reflected input" })).getByText("· /search?q")).toBeInTheDocument();
+    const port = within(screen.getByRole("row", { name: "Open finding: Telnet is reachable" }));
+    expect(port.getByText("10.0.0.5:23/tcp")).toBeInTheDocument();
+    const range = within(screen.getByRole("row", { name: "Open finding: 5 host(s) answer in 10.0.0.0/24" }));
+    expect(range.getByText("10.0.0.0/24")).toBeInTheDocument();
+    // What a port scan keys a finding by is not a parameter: it is not shown
+    // as one, and neither address is a link out.
+    expect(port.queryByText(/tcp\/23:telnet/)).not.toBeInTheDocument();
+    expect(range.queryByText(/hosts/)).not.toBeInTheDocument();
+    expect(port.getByText("10.0.0.5:23/tcp").closest("a")).toBeNull();
+    expect(range.getByText("10.0.0.0/24").closest("a")).toBeNull();
+    // A path still carries the parameter the finding is about, then its CWE.
+    const web = within(screen.getByRole("row", { name: "Open finding: Reflected input" }));
+    expect(web.getByText("/search")).toBeInTheDocument();
+    expect(web.getByText("· q")).toBeInTheDocument();
+    expect(web.getByText("· CWE-639")).toBeInTheDocument();
   });
   it("marks a lead apart from the findings, in the list and when it is opened", async () => {
     const rows = [
       { ...ROW, id: "f5", title: "Possible SQL injection", is_manual: false, confidence: "medium", lead: true },
       { ...ROW, id: "f6", title: "Missing header", is_manual: false, lead: false },
     ] as FindingRow[];
-    renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read"] });
-    expect(within(screen.getByRole("row", { name: "Open finding: Possible SQL injection" })).getByText("lead")).toBeInTheDocument();
-    expect(within(screen.getByRole("row", { name: "Open finding: Missing header" })).queryByText("lead")).not.toBeInTheDocument();
+    const { unmount } = renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, {
+      permissions: ["findings:read"],
+    });
+    const lead = within(screen.getByRole("row", { name: "Open finding: Possible SQL injection" }));
+    expect(lead.getByText("Unconfirmed")).toBeInTheDocument();
+    // Why, behind the marker: the keyboard reaches it too.
+    expect(lead.getByRole("button", { name: /^Unconfirmed: An engine reported it without being sure/ })).toBeInTheDocument();
+    expect(within(screen.getByRole("row", { name: "Open finding: Missing header" })).queryByText("Unconfirmed")).not.toBeInTheDocument();
+    unmount();
 
-    serve(finding({ lead: true, confidence: "medium" }));
+    serve(finding({ lead: true, confidence: "medium", status: "open", allowed_transitions: ["confirmed", "false_positive"] }));
     open(TRIAGE);
-    expect(await screen.findByRole("note")).toHaveTextContent("A lead, not yet a finding.");
+    const dialog = within(await screen.findByRole("dialog", { name: "IDOR on invoice export" }));
+    expect(await dialog.findByText("Unconfirmed")).toBeInTheDocument();
+    // Confirming it is the step it waits for.
+    expect(dialog.getByRole("button", { name: "Confirm" })).toBeInTheDocument();
+  });
+
+  it("says in plain words how each finding stands with its target's latest run", () => {
+    const rows = [
+      { ...ROW, id: "a", title: "Not looked for", latest_run: "not_checked" },
+      { ...ROW, id: "b", title: "Gone from the latest scan", latest_run: "no_longer_observed", in_latest_scan: false },
+      { ...ROW, id: "c", title: "Gone from the latest build", engine: "apk", latest_run: "no_longer_observed" },
+      { ...ROW, id: "d", title: "Still reported" },
+    ] as FindingRow[];
+    renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read"] });
+    const row = (title: string) => within(screen.getByRole("row", { name: `Open finding: ${title}` }));
+    expect(row("Not looked for").getByText("Not re-tested")).toBeInTheDocument();
+    expect(row("Gone from the latest scan").getByText("No longer seen")).toBeInTheDocument();
+    expect(row("Gone from the latest build").getByText("Not in latest build")).toBeInTheDocument();
+    expect(row("Still reported").queryByRole("button")).not.toBeInTheDocument();
+    // No internal names in capitals any more.
+    expect(screen.queryByText(/not re-checked|earlier scan|earlier build/i)).not.toBeInTheDocument();
+  });
+
+  it("names the run that found each finding, its target and its owner", () => {
+    const run = (over: Partial<NonNullable<FindingRow["found_by"]>>) => ({
+      scan_id: "s1",
+      profile: "full" as const,
+      intensity: "active" as const,
+      pentest_id: null,
+      round: null,
+      finished_at: "2026-11-23T19:17:00Z",
+      ...over,
+    });
+    const rows = [
+      { ...ROW, id: "a", title: "From a pentest", is_manual: false, target_label: "Shop web", assignee_name: "Sam Developer",
+        found_by: run({ pentest_id: "pt1", round: 2 }), last_seen_by: run({ scan_id: "s2", finished_at: "2026-11-24T10:00:00Z" }) },
+      { ...ROW, id: "b", title: "From a quick scan", is_manual: false, found_by: run({ profile: "quick" }), last_seen_by: run({ profile: "quick" }) },
+      { ...ROW, id: "c", title: "Written by hand", is_manual: true, found_by: null },
+    ] as FindingRow[];
+    renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read", "targets:read"] });
+    const row = (title: string) => within(screen.getByRole("row", { name: `Open finding: ${title}` }));
+    expect(row("From a pentest").getByText("Pentest round 2")).toBeInTheDocument();
+    expect(row("From a pentest").getByText(/Nov 23, seen again Nov 24/)).toBeInTheDocument();
+    // The target by its name, its address under it.
+    expect(row("From a pentest").getByRole("link", { name: "Shop web" })).toHaveAttribute("href", "/projects/p1/targets/t1");
+    expect(row("From a pentest").getByText("shop.example")).toBeInTheDocument();
+    expect(row("From a pentest").getByText("Sam Developer")).toBeInTheDocument();
+    expect(row("From a quick scan").getByText("Quick scan")).toBeInTheDocument();
+    expect(row("Written by hand").getByText("Manual")).toBeInTheDocument();
+  });
+
+  it("shows the CVSS 4.0 column only when a finding on the page has been rated", () => {
+    const unrated = [{ ...ROW, cvss4_score: 0 }] as FindingRow[];
+    const { unmount } = renderApp(<FindingsTable rows={unrated} isPending={false} isError={false} />, {
+      permissions: ["findings:read"],
+    });
+    expect(screen.queryByRole("columnheader", { name: /CVSS 4\.0/ })).not.toBeInTheDocument();
+    unmount();
+    renderApp(<FindingsTable rows={[ROW, { ...ROW, id: "f2", cvss4_score: 0 }]} isPending={false} isError={false} />, {
+      permissions: ["findings:read"],
+    });
+    expect(screen.getByRole("columnheader", { name: /CVSS 4\.0/ })).toBeInTheDocument();
+    expect(screen.getByText("7.1")).toBeInTheDocument();
   });
 });
