@@ -9,7 +9,16 @@ from app import audit, compliance
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.entitlements import Feature, require_feature
-from app.enums import DocumentKind, ProjectStatus, ScanStatus
+from app.enums import (
+    OPEN_FINDING_STATUSES,
+    DocumentKind,
+    ProjectStatus,
+    ScanStatus,
+    Severity,
+    TargetStatus,
+    TargetType,
+    VerificationStatus,
+)
 from app.models import (
     AiProposal,
     ApkAnalysis,
@@ -31,9 +40,9 @@ from app.models import (
     User,
     VerificationAttempt,
 )
-from app.rbac import Permission
+from app.rbac import Permission, has_permission
 from app.scanning import dispatch
-from app.schemas import DocumentOut, ProjectCreateIn, ProjectOut, ProjectUpdateIn
+from app.schemas import DocumentOut, ProjectCreateIn, ProjectOut, ProjectRowOut, ProjectUpdateIn
 from app.scoping import can_see_organization, get_project_or_404, visible_projects
 from app.serializers import document_out, project_out
 
@@ -44,10 +53,55 @@ Manager = Annotated[User, Depends(require(Permission.PROJECTS_MANAGE))]
 Deleter = Annotated[User, Depends(require(Permission.PROJECTS_DELETE))]
 
 
-@router.get("", response_model=list[ProjectOut])
-def list_projects(user: Reader, db: DbSession) -> list[ProjectOut]:
+@router.get("", response_model=list[ProjectRowOut])
+def list_projects(user: Reader, db: DbSession) -> list[ProjectRowOut]:
+    """The projects ``user`` can see, newest first, each with what the list
+    shows of it: its open findings by severity and, for whoever may read
+    targets and scans, its targets, the ones not verified yet and the scan
+    plans waiting for approval. One grouped query each, however many projects."""
     stmt = visible_projects(select(Project), user).order_by(Project.created_at.desc())
-    return [project_out(e) for e in db.scalars(stmt)]
+    projects = list(db.scalars(stmt))
+    ids = [e.id for e in projects]
+
+    open_counts: dict[uuid.UUID, dict[Severity, int]] = {}
+    targets: dict[uuid.UUID, int] = {}
+    unverified: dict[uuid.UUID, int] = {}
+    waiting: dict[uuid.UUID, int] = {}
+    reads_targets = has_permission(user.role, Permission.TARGETS_READ)
+    if ids:
+        for project_id, severity, n in db.execute(
+            select(Finding.project_id, Finding.severity, func.count())
+            .where(Finding.project_id.in_(ids), Finding.status.in_(OPEN_FINDING_STATUSES))
+            .group_by(Finding.project_id, Finding.severity)
+        ):
+            open_counts.setdefault(project_id, {})[severity] = n
+    if ids and reads_targets:
+
+        def per_project(column, *where) -> dict[uuid.UUID, int]:
+            rows = db.execute(
+                select(column, func.count()).where(column.in_(ids), *where).group_by(column)
+            )
+            return {project_id: n for project_id, n in rows}
+
+        targets = per_project(Target.project_id)
+        unverified = per_project(
+            Target.project_id,
+            Target.type != TargetType.MOBILE_APP,
+            Target.status != TargetStatus.RETIRED,
+            Target.verification_status != VerificationStatus.VERIFIED,
+        )
+        waiting = per_project(Scan.project_id, Scan.status == ScanStatus.AWAITING_APPROVAL)
+
+    return [
+        ProjectRowOut(
+            **project_out(e).model_dump(),
+            open_findings={sev: open_counts.get(e.id, {}).get(sev, 0) for sev in Severity},
+            target_count=targets.get(e.id, 0) if reads_targets else None,
+            unverified_targets=unverified.get(e.id, 0) if reads_targets else None,
+            plans_waiting=waiting.get(e.id, 0) if reads_targets else None,
+        )
+        for e in projects
+    ]
 
 
 @router.get("/{project_id}", response_model=ProjectOut)
