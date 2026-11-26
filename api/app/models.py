@@ -617,6 +617,31 @@ class ScanWordlistEntry(Base):
     )
 
 
+class ScanAttackValue(Base):
+    """A value an administrator added to what an attack class writes after
+    the value under test (app/scanning/attack_values.py): a pause in another
+    database's syntax, another way a shell ends a value. Each passed the lint
+    of its tactic when it was saved, and passes it again every time a run
+    loads it. A *disabled* row is kept and not sent."""
+
+    __tablename__ = "scan_attack_values"
+    __table_args__ = (UniqueConstraint("tactic", "text", name="uq_attack_value_tactic_text"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    tactic: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    text: Mapped[str] = mapped_column(String(300), nullable=False)
+    # For a condition: the same condition made false.
+    pair: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    context: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    database: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    system: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class SecurityHeaderRule(Base):
     """An operator-managed security-header check — the editable form of the
     built-in "missing security header" rules (see scanning/header_rules.py).

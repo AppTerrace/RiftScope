@@ -50,6 +50,7 @@ import hashlib
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
 SQL_CONDITION = "sql.condition"
 SQL_PAUSE = "sql.pause"
@@ -415,3 +416,36 @@ def database_named(by_error: str) -> str:
     """The database a value is tagged with, from what an error line was
     recognised as ("" where it names none a value knows)."""
     return _NAMED.get((by_error or "").strip().lower(), "")
+
+
+def load(db: Any) -> AttackValues:
+    """The values a run made now would use: the built-in ones, those of the
+    installed ``probe-lists`` release (its ``AttackValueSet`` files), and
+    the administrator's own that are enabled — each through the lint, again:
+    a row written before a rule was tightened is not sent after it."""
+    from sqlalchemy import select
+
+    from app.models import ScanAttackValue
+    from app.offline import packages
+
+    more: list[Value] = []
+    layer = packages.layer(db, packages.PROBE_LISTS)
+    if layer is not None:
+        more += list(getattr(layer.definitions, "attack_values", None) or ())
+    for row in db.scalars(
+        select(ScanAttackValue)
+        .where(ScanAttackValue.enabled.is_(True))
+        .order_by(ScanAttackValue.created_at, ScanAttackValue.id)
+    ):
+        more.append(
+            Value(
+                row.tactic,
+                row.text,
+                pair=row.pair or "",
+                context=row.context or "",
+                database=row.database or "",
+                system=row.system or "",
+                source=CUSTOM,
+            )
+        )
+    return AttackValues(more) if more else DEFAULT

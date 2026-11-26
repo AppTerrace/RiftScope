@@ -47,6 +47,7 @@ import { toast } from "@/lib/toast";
 import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { APPROVAL_POLICY, APPROVAL_POLICY_ORDER } from "./approvalPolicy";
+import { AttackValuesPanel } from "./AttackValuesPanel";
 import { ScanPresetsPanel } from "./ScanPresetsPanel";
 import { SourceBadge } from "./SourceBadge";
 import type {
@@ -86,7 +87,17 @@ const PLACEHOLDER: Record<string, string> = {
   error_signature: "Unhandled exception at",
 };
 
-const TABS = ["engine", "approval", "presets", "templates", "headers", "probes", "apk", "history"] as const;
+const TABS = [
+  "engine",
+  "approval",
+  "presets",
+  "templates",
+  "headers",
+  "probes",
+  "values",
+  "apk",
+  "history",
+] as const;
 type Tab = (typeof TABS)[number];
 
 const TAB_LABEL: Record<Tab, string> = {
@@ -96,6 +107,7 @@ const TAB_LABEL: Record<Tab, string> = {
   templates: "Nuclei templates",
   headers: "Header rules",
   probes: "Probe lists",
+  values: "Attack values",
   apk: "APK rules",
   history: "History",
 };
@@ -150,6 +162,9 @@ export function ScanConfigurationPage() {
         </TabsContent>
         <TabsContent value="probes">
           <ProbeLists canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="values">
+          <AttackValuesPanel canManage={canManage} />
         </TabsContent>
         <TabsContent value="apk" className="space-y-4">
           <ApkEnginesPanel />

@@ -703,6 +703,45 @@ class ScanInputsOut(BaseModel):
     untested: dict[str, str] = Field(default_factory=dict)
 
 
+class AttackValueIn(BaseModel):
+    """A value an administrator adds to what an attack class writes after the
+    value under test. It is held to its tactic's lint before it is saved."""
+
+    tactic: str = Field(max_length=32)
+    text: str = Field(max_length=300)
+    pair: str = Field(default="", max_length=300)
+    context: str = Field(default="", max_length=16)
+    database: str = Field(default="", max_length=32)
+    system: str = Field(default="", max_length=16)
+
+
+class AttackValueOut(BaseModel):
+    """One value of the set a run uses. ``id`` is set for an administrator's
+    own (which can be switched off or removed); a built-in or a vendor's has
+    none."""
+
+    id: _uuid.UUID | None = None
+    tactic: str
+    text: str
+    pair: str = ""
+    context: str = ""
+    database: str = ""
+    system: str = ""
+    source: str
+    enabled: bool = True
+
+
+class AttackValuesOut(BaseModel):
+    values: list[AttackValueOut]
+    tactics: list[str]
+    # Values that are stored or installed and are not sent, each with why
+    # (a value written before a rule of the lint was tightened).
+    refused: list[dict] = Field(default_factory=list)
+    # How many values of a tactic one place is sent at most, whatever the set holds.
+    per_place: dict[str, int] = Field(default_factory=dict)
+    digest: str
+
+
 class ScanPlacesOut(BaseModel):
     """Every place of the target a value can be put in, as a scan knew them
     (app/scanning/places.py): a query parameter, a form field, a JSON field,

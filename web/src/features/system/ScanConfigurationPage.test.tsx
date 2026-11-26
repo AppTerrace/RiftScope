@@ -135,6 +135,7 @@ describe("ScanConfigurationPage tabs", () => {
       "Nuclei templates",
       "Header rules",
       "Probe lists",
+      "Attack values",
       "APK rules",
       "History",
     ]);

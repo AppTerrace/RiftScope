@@ -85,6 +85,7 @@ from app.scanning import (
     api_objects,
     api_properties,
     api_registration,
+    attack_values,
     attacks,
     checkpoints,
     checks,
@@ -1871,7 +1872,9 @@ def _run_scan(
 
     # What the tactics of this run are handed, and what they learn
     # (scanning/tactics.py): the keys the run holds, and its facts.
-    tactic_run = tactics.Run(client, check_ctx, both_keys=allow_destructive)
+    run_values = attack_values.load(db)
+    attacks.state_of(client).values = run_values
+    tactic_run = tactics.Run(client, check_ctx, both_keys=allow_destructive, values=run_values)
     # Every place of the target a value can be put in, as this run knows
     # them (scanning/places.py): filled once, from what the run has by then.
     run_places = places.Places()
