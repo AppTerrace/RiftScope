@@ -42,6 +42,7 @@ from app.scanning.normalize import RawFinding, cvss_base_score
 from app.scanning.policy import normalize_host
 from app.scanning.tls_check import check_tls_certificate
 from app.scanning.transport import (
+    MAX_BODY_BYTES,
     MAX_LARGE_BODY_BYTES,
     EgressDenied,
     RequestFailed,
@@ -2844,8 +2845,17 @@ def check_api_exposure(
         # happens to carry the marker, it is still not documentation at this path.
         if matched is None or catch_all.matches(body, path):
             continue
-        if not ctx.found_specs and _is_a_specification(body):
-            ctx.found_specs.append({"path": path, "text": body})
+        if not ctx.found_specs:
+            whole = body
+            if _filled(resp, MAX_BODY_BYTES):
+                # A description of a real API is longer than a page is read
+                # to: cut short it is not a document, and was never kept.
+                # Asked for once more, to its end.
+                again = _safe_get(client, origin + path, max_body=MAX_LARGE_BODY_BYTES)
+                if again is not None and again.status == 200:
+                    whole = again.text or body
+            if _is_a_specification(whole):
+                ctx.found_specs.append({"path": path, "text": whole})
         yield RawFinding(
             title=f"API documentation exposed: {path}",
             description=(
@@ -2913,8 +2923,12 @@ def check_api_exposure(
 # pages (a site's pages share their bundles), and source maps asked for.
 MAX_SCRIPT_FETCHES = 12
 MAX_SOURCE_MAP_PROBES = 3
-# How much of one script is read: a bundle is far larger than a page.
-MAX_SCRIPT_BYTES = 1024 * 1024
+# How much of one script is read: a bundle is far larger than a page, and an
+# application drawn in the browser is one bundle of a megabyte or two — a
+# credential or a library's banner past the first megabyte was never seen.
+MAX_SCRIPT_BYTES = MAX_LARGE_BODY_BYTES
+# …and of a source map.
+MAX_SOURCE_MAP_BYTES = 2 * 1024 * 1024
 MAX_SCRIPTS_PER_PAGE = 40
 
 
@@ -3220,7 +3234,7 @@ def check_client_scripts(
         ctx.once.add(key)
         ctx.spent["maps"] = ctx.spent.get("maps", 0) + 1
         # A map is larger than its script: read as far as a file is read.
-        answer = _safe_get(client, map_url, max_body=MAX_LARGE_BODY_BYTES)
+        answer = _safe_get(client, map_url, max_body=MAX_SOURCE_MAP_BYTES)
         if answer is None or answer.status != 200:
             continue
         text = answer.text or ""

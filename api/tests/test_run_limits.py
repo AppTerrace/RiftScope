@@ -502,7 +502,9 @@ def test_a_target_that_goes_away_costs_a_few_requests_not_the_rest_of_the_run(
             ScanRequest.scan_id == scan.id,
             ScanRequest.allowed.is_(True),
             ScanRequest.status.is_(None),
-            ScanRequest.url.like(f"http://localhost:{port}/%"),
+            # (The base address is asked for as it is written, without a
+            # path, by the probes of its request headers.)
+            ScanRequest.url.like(f"http://localhost:{port}%"),
         )
     )
     assert 10 <= unanswered <= 10 + runner.SILENT_STAGES_END_THE_RUN, unanswered

@@ -281,6 +281,9 @@ class ApiFunction:
     # Whether the same path is also among the functions as one that is read:
     # what a write changed there can then be read first, and put back.
     readable: bool = False
+    # A person said this function, sent by POST, only reads: the read-only
+    # probes may send it a body without the destructive authorization.
+    reads_only: bool = False
 
     @property
     def placeholders(self) -> tuple[str, ...]:
@@ -349,9 +352,67 @@ def functions_of(scoped: Sequence[Any]) -> list[ApiFunction]:
                     str(ep.get("function_id") or ""),
                     tuple(fields) if method in _SENDABLE_WRITES else (),
                     readable=_READS in methods,
+                    reads_only=method == "POST" and "POST" in (ep.get("reads_only") or ()),
                 )
             )
     return out
+
+
+def reads_only_addresses(functions: Sequence[ApiFunction], base_url: str) -> list[str]:
+    """The addresses of the functions a person marked as only reading, each
+    as a pattern of its path (a placeholder stands for one segment): what the
+    scan's client admits a POST to without the destructive authorization
+    (``ScopedHttpClient.reads_only``)."""
+    prefix = urlsplit(base_url.rstrip("/")).path.rstrip("/")
+    out: list[str] = []
+    for fn in functions:
+        if fn.reads_only and fn.method == "POST":
+            path = "/".join(
+                "[^/]+" if _PLACEHOLDER.fullmatch(segment) else re.escape(segment)
+                for segment in ("/" + fn.path.lstrip("/")).split("/")
+            )
+            out.append(re.escape(prefix) + path)
+    return list(dict.fromkeys(out))
+
+
+def read_only_places(fn: ApiFunction, base_url: str) -> list[Any]:
+    """The text fields of the body of a function a person marked as only
+    reading, as places (app/scanning/places.py): each sent in a body the
+    specification's rules take, with the others as that body has them. Free
+    text only — no choice, no format, no secret — a few a function. Empty
+    for every function nobody marked."""
+    from app.scanning import places
+
+    if not (fn.reads_only and fn.method == "POST" and fn.body):
+        return []
+    values = {f.name: _made(f) for f in fn.body if f.required or f.example or f.type == "string"}
+    wanted = [
+        f.name
+        for f in fn.body
+        if f.type == "string" and not f.secret and not f.enum and not f.format
+    ][:MAX_BODY_POINTS]
+    url = fn.url(base_url)
+    if fn.body[0].place == IN_FORM:
+        fields = tuple((name, str(value)) for name, value in values.items())
+        return [
+            places.Place(
+                "POST",
+                url,
+                places.FORM,
+                name,
+                str(values[name]),
+                fields,
+                source=places.FUNCTION,
+                function_id=fn.function_id,
+            )  # fmt: skip
+            for name in wanted
+        ]
+    _headers, body = _encoded(fn, values)
+    found = places.of_json(
+        "POST", url, json.loads(body), source=places.FUNCTION,
+        changes_state=False, function_id=fn.function_id, most=40,
+    )  # fmt: skip
+    return [p for p in found if p.name in wanted]
 
 
 _UUID_NAME = re.compile(r"uuid|guid", re.I)

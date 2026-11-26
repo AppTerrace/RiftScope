@@ -940,6 +940,8 @@ export interface CatalogFunction {
   business_rules: string;
   source_section: string;
   status: CatalogFunctionStatus;
+  /** A person said this function, sent by POST, only reads. */
+  reads_only?: boolean;
   created_at: string;
 }
 

@@ -446,7 +446,23 @@ async function serve(route) {
     return serveQuery(route, page);
   }
   if (!SAFE.has(method)) {
-    if (page.writes.length < 50) page.writes.push({ method, url });
+    if (page.writes.length < 50) {
+      // Refused, like every request that is not a GET. What it would have
+      // sent is handed to the scan with it, where it is a JSON document or
+      // a form: its fields are places a value can be put in. The scan keeps
+      // it in memory for this run and stores none of it.
+      const kept = { method, url };
+      const sent = request.postData();
+      const kind = String(request.headers()["content-type"] || "").split(";")[0].trim().toLowerCase();
+      if (
+        typeof sent === "string" && sent.length > 1 && sent.length <= 20000 &&
+        (kind === "application/json" || kind === "application/x-www-form-urlencoded")
+      ) {
+        kept.body = sent;
+        kept.ctype = kind;
+      }
+      page.writes.push(kept);
+    }
     page.writesTotal += 1;
     if (page.capturing && page.captured === null) {
       // The request a submitted form's script made: kept as it stands, and
@@ -1371,11 +1387,50 @@ async function shown(context, url, wanted) {
   };
 }
 
-async function render(context, url) {
+// In the page: what a visitor sees only after opening it — a menu, a tab, a
+// section folded shut — each marked for the browser to click, in the order
+// of the document. Not a link (a link is read, not clicked), nothing in a
+// form, nothing that submits, nothing named for what pressing it does: the
+// browser refuses every request that would change something, but a button
+// called "Delete" is not pressed to find that out.
+function OPENERS(most) {
+  const ACTS = /\b(delete|remove|log\s?out|sign\s?out|pay|buy|order|send|submit|save|cancel|reset|clear|purchase|checkout|confirm|accept|reject|approve|unsubscribe|deactivate|close account)\b/i;
+  const selector = [
+    "[aria-haspopup]:not([aria-haspopup='false'])", "[aria-expanded='false']",
+    "[role='tab'][aria-selected='false']", "summary",
+    "[data-toggle='collapse']", "[data-toggle='dropdown']", "[data-toggle='tab']",
+    "[data-bs-toggle='collapse']", "[data-bs-toggle='dropdown']", "[data-bs-toggle='tab']",
+    "button.navbar-toggler", "button[aria-label*='menu' i]", "button[aria-label*='navigation' i]",
+    "[role='menuitem'][aria-haspopup]",
+  ].join(",");
+  let marked = 0;
+  for (const element of document.querySelectorAll(selector)) {
+    if (marked >= most) break;
+    if (element.closest("form")) continue;
+    const tag = element.tagName.toLowerCase();
+    if (tag === "input" || tag === "select" || tag === "textarea") continue;
+    if (tag === "button" && (element.getAttribute("type") || "").toLowerCase() === "submit") continue;
+    if (tag === "a") {
+      const href = (element.getAttribute("href") || "").trim();
+      if (href && !href.startsWith("#") && !/^javascript:/i.test(href)) continue;
+    }
+    if (element.disabled || element.getAttribute("aria-disabled") === "true") continue;
+    const box = element.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1) continue;
+    const said = `${element.textContent || ""} ${element.getAttribute("aria-label") || ""} ${element.getAttribute("title") || ""}`;
+    if (ACTS.test(said.slice(0, 200))) continue;
+    element.setAttribute("data-rs-open", String(marked));
+    marked += 1;
+  }
+  return marked;
+}
+
+async function render(context, url, wanted = {}) {
   tally = freshTally(config.maxRequestsPerPage, null);
   const page = tally;
   const result = {
-    url, final_url: url, status: null, links: [], forms: [], controls: [], routes: 0, error: "",
+    url, final_url: url, status: null, links: [], forms: [], controls: [], routes: 0, opened: 0,
+    error: "",
   };
   const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
@@ -1399,13 +1454,36 @@ async function render(context, url) {
     await settle(tab, config.settleMs);
     result.final_url = tab.url();
     merge(await tab.evaluate(collect));
+    const here = tab.url().split("#")[0];
+    // What the page keeps folded shut — a menu, a tab, a section: opened, a
+    // few of them, for the links and the forms inside. A click that takes
+    // the browser to another document ends the opening; what the page then
+    // asks for by POST is refused like every write.
+    const openers = await tab.evaluate(OPENERS, config.maxOpens || 0).catch(() => 0);
+    for (let index = 0; index < openers; index += 1) {
+      if (page.asked >= page.cap) break;
+      const pressed = await tab
+        .click(`[data-rs-open="${index}"]`, { timeout: 1500, noWaitAfter: true })
+        .then(() => true)
+        .catch(() => false);
+      if (!pressed) continue;
+      await tab.waitForTimeout(150);
+      await settle(tab, config.routeSettleMs);
+      if (tab.url().split("#")[0] !== here) break; // it was a way out, not a way in
+      merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [], controls: [] })));
+      result.opened += 1;
+    }
     // Routes kept in the fragment (#/users): the document stays, the view
     // changes, and what each view asks the server for is what a crawl that
-    // only reads addresses never sees.
-    const here = tab.url().split("#")[0];
+    // only reads addresses never sees. Those the page links first, then
+    // those its scripts name and nothing on it shows.
+    const named = (Array.isArray(wanted.routes) ? wanted.routes : [])
+      .filter((route) => typeof route === "string" && /^#[!/][A-Za-z0-9_\-./]{0,120}$/.test(route))
+      .slice(0, 40);
     const routes = [...links]
       .filter((link) => link.split("#")[0] === here && /#[!/]/.test(link))
-      .map((link) => link.slice(link.indexOf("#")));
+      .map((link) => link.slice(link.indexOf("#")))
+      .concat(named);
     for (const route of [...new Set(routes)].slice(0, config.maxHashRoutes)) {
       if (page.asked >= page.cap) break;
       await tab.evaluate((hash) => { location.hash = hash; }, route).catch(() => {});
@@ -1506,7 +1584,7 @@ async function render(context, url) {
       waiting.delete(message.answer);
       if (resolve) resolve(message);
     } else if (message.cmd === "render") {
-      busy = busy.then(async () => out({ result: await render(context, message.url) }));
+      busy = busy.then(async () => out({ result: await render(context, message.url, message) }));
     } else if (message.cmd === "confirm") {
       busy = busy.then(async () =>
         out({ result: await confirm(context, message.url, message.token) }),

@@ -293,8 +293,9 @@ def estimate_requests(
     if TestClass.WELL_KNOWN_FILES in present:
         host += WELL_KNOWN_REQUESTS  # security.txt in its two places, robots.txt
     if TestClass.API_EXPOSURE in present:
-        # each documentation path, one catch-all probe, each GraphQL endpoint
-        host += len(wordlists.api_docs) + 1 + len(GRAPHQL_PATHS)
+        # each documentation path, one catch-all probe, each GraphQL endpoint,
+        # and a description longer than a page once more, to its end
+        host += len(wordlists.api_docs) + 1 + len(GRAPHQL_PATHS) + 1
     if TestClass.DIRECTORY_LISTING in present:
         # Its own list, robots.txt, and the folders that file keeps robots out of.
         host += len(wordlists.dirs) + 1 + MAX_ROBOTS_DIRS
@@ -310,6 +311,10 @@ def estimate_requests(
     total = per_url * max(urls, 1) + host
     if crawl_pages > 0:
         total += crawl_pages + crawling.SEED_REQUESTS  # the crawl's own fetches
+        if TestClass.CLIENT_SCRIPTS not in present:
+            # The pages' script files, read for the addresses they name (the
+            # client-scripts check reads the same files, once for both).
+            total += crawling.MAX_SCRIPTS_MINED
         if render:
             total += crawl_pages * rendering.MAX_REQUESTS_PER_PAGE  # what each page asks for
             if TestClass.INPUT_REFLECTION in present:

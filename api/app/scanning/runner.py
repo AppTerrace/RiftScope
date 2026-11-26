@@ -44,7 +44,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
 
 from sqlalchemy import ColumnElement, and_, delete, or_, select
 from sqlalchemy.orm import Session
@@ -1155,6 +1155,42 @@ def engine_urls(base_url: str, scoped: list, excluded_paths: tuple[str, ...] = (
     return out
 
 
+# Pages of the crawl handed to an external engine beside the base URL.
+MAX_CRAWLED_ENGINE_URLS = 20
+
+
+def with_crawled(urls: list[str], crawler: Crawler | None, skip: Callable[[str], Any]) -> list[str]:
+    """``urls`` (see :func:`engine_urls`) with the pages the crawl was served
+    that take parameters, each as it is asked with them: an engine's
+    templates that try a parameter had the base URL to try, which has none.
+    A page the scan itself leaves alone (an excluded path, an address named
+    for what it does) is not handed over. Within the same bound; what did
+    not fit is the result's ``cut``."""
+    if crawler is None:
+        return urls
+    added = 0
+    for page in crawler.checkable():
+        if not page.params:
+            continue
+        try:
+            have = {name for name, _ in parse_qsl(urlsplit(page.url).query, keep_blank_values=True)}
+        except ValueError:
+            continue
+        more = [name for name in page.params if name not in have]
+        url = page.url
+        if more:
+            url += ("&" if "?" in url else "?") + "&".join(f"{quote(n, safe='')}=1" for n in more)
+        if url in urls or _NOT_IN_A_PATH.search(url) or skip(url) is not None:
+            continue
+        if len(urls) >= MAX_ENGINE_URLS or added >= MAX_CRAWLED_ENGINE_URLS:
+            if hasattr(urls, "cut"):
+                urls.cut += 1
+            continue
+        urls.append(url)
+        added += 1
+    return urls
+
+
 def _plan_settings(plan: dict) -> tuple[float, float, int, str, int, int]:
     """(rate, timeout, max_requests, user_agent, nuclei_rate, nuclei_timeout) frozen
     into the plan, falling back to the built-in defaults for a plan made before
@@ -1634,13 +1670,19 @@ def _run_scan(
             )
             cleanup.callback(renderer.close)
 
-        def rendered(url: str) -> render.Rendered | None:
+        def script_text(url: str) -> str | None:
+            """One of the target's script files, read once per run for the
+            crawl and for the client-scripts check alike."""
+            script = checks._script(client, url, check_ctx)
+            return script.text if script is not None else None
+
+        def rendered(url: str, routes: tuple[str, ...] = ()) -> render.Rendered | None:
             """One page as the browser shows it. A browser that breaks is the
             end of rendering, not of the crawl."""
             if renderer is None:
                 return None
             try:
-                return renderer.render(url)
+                return renderer.render(url, routes=routes)
             except (ScanHalted, RequestBudgetExhausted):
                 raise
             except Exception as e:
@@ -1657,6 +1699,7 @@ def _run_scan(
             skip=client.would_skip,
             on_page=crawl_progress,
             render=rendered if renderer is not None else None,
+            scripts=script_text,
         )
     # Per-page contexts: the scan's own, plus the parameter names the crawl saw
     # on that page added to its reflection and redirect probes.
@@ -1764,7 +1807,7 @@ def _run_scan(
         for page in crawler.checkable() if crawler is not None else ():
             given.append(page.url)
             reflected: set[str] = set()
-            for rf in checks.iter_check(tc, client, page.url, context_for(page.path)):
+            for rf in checks.iter_check(tc, client, page.url, context_for(page.key or page.path)):
                 keep(rf)
                 confirm_xss(rf, page.url)
                 if rf.cwe == "CWE-79":
@@ -1820,6 +1863,10 @@ def _run_scan(
     check_ctx.functions.extend(
         api_functions or api_attacks.functions_of(scan.plan.get("account_functions") or [])
     )
+    # The functions a person marked as only reading, though they are sent by
+    # POST: the one POST a scan without both keys sends (decided one function
+    # at a time, in the Function Catalog).
+    client.reads_only = tuple(api_attacks.reads_only_addresses(api_functions, target.base_url))
 
     # Every place of the target a value can be put in, as this run knows
     # them (scanning/places.py): filled once, from what the run has by then.
@@ -1862,7 +1909,29 @@ def _run_scan(
                 run_places.extend(places.of_headers(url, user_agent=user_agent))
         for function in api_functions:
             run_places.extend(places.of_function(function, target.base_url, api_attacks.sample))
+            run_places.extend(api_attacks.read_only_places(function, target.base_url))
+        # What a page's script tried to send: its fields. Never asked about
+        # by a check that reads; attacked, with both keys, by the classes
+        # that attack a place of any kind.
+        for method, url, ctype, body, page_url in crawler.seen_bodies if crawler else ():
+            run_places.extend(places.of_body(method, url, ctype, body, page=page_url))
         return run_places
+
+    def attack_places() -> list[places.Place]:
+        """The places beyond forms and links that the two-key classes
+        attack: a field of a body a script sends first, then the path, the
+        cookies, the headers."""
+        order = {
+            places.JSON: 0, places.FORM: 0, places.PATH: 1, places.COOKIE: 2, places.HEADER: 3,
+        }  # fmt: skip
+        return sorted(
+            (
+                p
+                for p in places_of_run()
+                if p.kind in order and (p.kind != places.FORM or p.source == places.BROWSER)
+            ),
+            key=lambda p: order[p.kind],
+        )
 
     def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
         """Every answer the check went by: the requests it sent, and the pages
@@ -1976,8 +2045,31 @@ def _run_scan(
                             f"; {len(crawler.seen_api.calls)} call(s) of the pages' scripts to "
                             "the application's own API kept by their shape (no values)"
                         )
+                        # …and those of them that only read are asked about
+                        # in this run, by the checks that ask as an account
+                        # and send nothing but GET (the object-access check):
+                        # what a page's own script asked for while the scan
+                        # watched, the scan may ask for again.
+                        known = {(f.method, f.path) for f in check_ctx.functions}
+                        check_ctx.functions.extend(
+                            f
+                            for f in api_attacks.functions_of(
+                                seen_api.read_functions(crawler.seen_api, target.base_url)
+                            )
+                            if (f.method, f.path) not in known
+                        )
                     if renderer.stats.error:
                         partial.append("the crawl's pages were not all rendered in a browser")
+                if crawler.mined_queued:
+                    crawl_detail = "; ".join(
+                        p
+                        for p in (
+                            crawl_detail,
+                            f"{crawler.mined_queued} address(es) the pages' scripts name were "
+                            "asked for like links",
+                        )
+                        if p
+                    )
                 stages.end(
                     stage.CRAWL_KEY, crawl_state, requests=crawl_requests, detail=crawl_detail
                 )
@@ -2181,8 +2273,13 @@ def _run_scan(
             halt_check=halted_now,
             timeout=nuclei_timeout,
             # A scan scoped to approved functions gives their addresses to the
-            # external engines as well as to the built-in checks.
-            urls=engine_urls(target.base_url, scoped, tsettings.excluded_paths),
+            # external engines as well as to the built-in checks — and the
+            # pages its crawl found that take parameters.
+            urls=with_crawled(
+                engine_urls(target.base_url, scoped, tsettings.excluded_paths),
+                crawler,
+                client.would_skip,
+            ),
             zap_timeout=int(
                 scan.plan.get("zap_timeout_seconds", scan_settings.DEFAULTS.zap_timeout_seconds)
             ),
@@ -2295,6 +2392,18 @@ def _run_scan(
                                 rf,
                                 uuid.UUID(function.function_id) if function.function_id else None,
                             )
+                    if dc in attacks.PLACE_CLASSES and destructive._built_in(dc):
+                        # …and the places no form and no link shows: the
+                        # path, a cookie, a request header, a field of a body
+                        # a page's script sends (scanning/places.py).
+                        for place in attack_places():
+                            found_there = attacks.check_place(dc, client, place)
+                            if found_there is not None:
+                                found_there.test_class = dc.value
+                                keep(
+                                    found_there,
+                                    uuid.UUID(place.function_id) if place.function_id else None,
+                                )
                     if dc == DestructiveClass.API_ACCESS_CONTROL and api_functions:
                         # …and the functions that write to an object, sent as
                         # another account (scanning/api_objects.py).
@@ -2528,7 +2637,12 @@ def _run_scan(
             # Left out on purpose, and said so: not a check cut short.
             coverage[tc.value]["skipped_paths"] = templated
             coverage[tc.value]["held_back"] = _templated_note(templated)
-    addresses = [urlsplit(u).path or "/" for u in engine_urls(target.base_url, scoped)]
+    addresses = list(
+        dict.fromkeys(
+            urlsplit(u).path or "/"
+            for u in with_crawled(engine_urls(target.base_url, scoped), crawler, client.would_skip)
+        )
+    )
     for name, entry in engines_report.items():
         coverage[name] = {**entry, "findings": kept.get(name, 0)}
         coverage[name]["below_floor"] = below_floor.get(name, 0)
@@ -2570,7 +2684,9 @@ def _run_scan(
             "pages": [p.path for p in crawler.checkable()],
             # The parameter names it read off each page, which joined that
             # page's reflection and redirect probes.
-            "params": {p.path: list(p.params) for p in crawler.pages.values() if p.params},
+            "params": {
+                (p.key or p.path): list(p.params) for p in crawler.pages.values() if p.params
+            },
             "discovered": len(crawler.pages),
             # How many inputs the pages ask a visitor to fill in, and how each
             # is sent (app/scanning/inputs.py). The inventory itself is stored

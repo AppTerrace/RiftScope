@@ -7,6 +7,34 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A scan asks about more than query parameters.** The reflection check and
+  the injection probes also ask about path segments that hold an id or a
+  file name (`/orders/17`, `/download/report.pdf`), the request headers
+  `Referer`, `X-Forwarded-For` and `User-Agent`, and cookies the application
+  set that are not the session — up to 40 such places a scan, GET only. A
+  finding there names the place ("the request header Referer"). With both
+  keys, the SQL-injection and command-injection classes attack up to 16 of
+  those places too, and the fields of a JSON body or a form that a page's
+  script was seen to send. A scan with these checks sends more requests; the
+  plan's estimate counts them and its notes say so.
+- **A scan finds an application that is drawn in the browser.** A crawl reads
+  its pages' script files for the addresses of the application's own API and
+  the views of its router, and asks for each address once, by GET, like a
+  link (never one named for what asking for it does). With a browser, views
+  kept in the fragment (`#/search`) are opened, and so are up to eight things
+  a page keeps folded shut — a menu, a tab, a section — never a button named
+  for what pressing it does, never anything in a form.
+- **Only reads**: in a target's Function Catalog a person can mark a function
+  sent by POST as one that only reads (a search, a filter). The read-only
+  checks may then send it a body without the project's destructive
+  authorization. It is that person's word, one function at a time; an API
+  token cannot give it; the audit log records it. Nothing is marked until
+  somebody marks it.
+- A scan keeps **every place it could put a value in**, as one list
+  (`GET /api/scans/{id}/places`): query parameters, form fields, JSON fields,
+  path segments, request headers and cookies, with where each was learned and
+  what kind of value was seen there. No value is kept. Upgrading adds a
+  column to `scans` and three to `catalog_functions`.
 - **AI level: No AI, Less, Half or Full** (Admin → AI settings, *How much
   AI*; `RS_AI_LEVEL`). With a model configured, every agent used to ask it.
   The level says which do, by what they cost — how often they ask:
@@ -62,6 +90,22 @@ built before versions were released is in `README.md`, *Build phases*.
   A plan made before the upgrade has no limit.
 
 ### Changed
+- **Script files are read to 4 MB**, not 1 MB: a credential or a library's
+  version past the first megabyte of a bundle was never seen.
+- **A description of its API a target serves is kept whole**: one longer
+  than 64 kB was cut short, was then not a document, and was never offered
+  to the Function Catalog. It is asked for once more, to its end.
+- **A site that keeps its pages at one path is more than one page to the
+  crawl**: `index.php?page=about` and `index.php?page=contact` are told apart
+  by the parameter that says which page it is (a name, not a number: `page=2`
+  is still the second page of a list), up to 20 a path.
+- **Nuclei is handed the crawled pages that take parameters** (20 at most),
+  each as it is asked with them, beside the base URL and the approved
+  functions.
+- **The object-access check also asks about the calls the scan's browser
+  saw**: the GET calls a page's own script made are asked for again as the
+  other accounts in the same run. Sending them to the Function Catalog is
+  still a person's step, and nothing that writes is sent.
 - **An installation with a model configured runs at the AI level Less after
   the upgrade.** A model goes on planning rounds, scans and input tests;
   triage, fix advice, compliance mapping, the app review and the report

@@ -500,3 +500,117 @@ def test_a_scan_asks_about_its_places_and_keeps_their_shape(
     assert ("path", "path segment 2") in kinds and ("query", "sort") in kinds
     assert doc["by_kind"]["header"] >= 3 and doc["left_out"] == 0
     assert "light" not in out.text and "asc" not in out.text  # no value is kept
+
+
+# ── with both keys: the classes that attack a place of any kind ──────────────
+
+
+def _two_keys(handler):
+    client = _client(handler)
+    client.ctx = replace(client.ctx, allow_destructive=True)
+    return client
+
+
+_SQL_ERROR = "You have an error in your SQL syntax; check the manual near ''\"(' at line 1"
+
+
+def test_a_cookie_is_attacked_as_a_form_field_is() -> None:
+    from app.enums import DestructiveClass
+
+    def shop(m, u, h):
+        if "'" in _cookie(h, "currency"):
+            return _html(f"<html>{_SQL_ERROR}</html>", 500)
+        return _html("<html>prices in EUR</html>")
+
+    client = _two_keys(shop)
+    place = _only(places.of_cookies(f"{BASE}/shop", "currency=EUR"))
+    f = attacks.check_place(DestructiveClass.ACTIVE_SQL_INJECTION, client, place)
+    assert f is not None and f.cwe == "CWE-89"
+    assert f.title == "The cookie currency causes a database error (possible SQL injection)"
+    assert (f.endpoint, f.param) == ("/shop", "currency (cookie)")
+    assert "GET /shop (cookie)" in f.evidence and "rs-place-field" not in f.title + f.evidence
+    # Once a run: the place is not attacked again by the same class.
+    assert attacks.check_place(DestructiveClass.ACTIVE_SQL_INJECTION, client, place) is None
+
+
+def test_a_field_of_a_body_a_script_sends_is_attacked() -> None:
+    from app.enums import DestructiveClass
+
+    def api(m, u, h):
+        return _html("ok")
+
+    sent: list[tuple[str, str, bytes | None]] = []
+    client = _two_keys(api)
+    whole = client.sender
+
+    def recording(m, u, t, h=None, b=None):
+        sent.append((m, u, b))
+        body = (b or b"").decode()
+        if m == "POST" and "'" in json.loads(body or "{}").get("user", {}).get("email", ""):
+            return 500, {"Content-Type": "text/html"}, f"<html>{_SQL_ERROR}</html>"
+        return whole(m, u, t, h, b)
+
+    client.sender = recording
+    found = places.of_body(
+        "POST", f"{BASE}/api/subscribe", "application/json; charset=utf-8",
+        json.dumps({"user": {"email": "a@example.test"}, "plan": 2}),
+    )  # fmt: skip
+    assert [(p.kind, p.name, p.changes_state) for p in found] == [
+        ("json", "user.email", True),
+        ("json", "plan", True),
+    ]
+    f = attacks.check_place(DestructiveClass.ACTIVE_SQL_INJECTION, client, found[0])
+    assert f is not None and f.param == "user.email (JSON field)"
+    assert f.title.startswith("The JSON field user.email causes a database error")
+    # Every request kept the rest of the document as the script sent it.
+    assert all(m == "POST" and json.loads(b)["plan"] == 2 for m, _u, b in sent)
+
+
+def test_a_form_a_script_sends_is_read_as_places_too() -> None:
+    found = places.of_body(
+        "POST", f"{BASE}/api/note", "application/x-www-form-urlencoded", "title=Hi&body=x+y"
+    )
+    assert [(p.kind, p.name, p.sample) for p in found] == [
+        ("form", "title", "Hi"),
+        ("form", "body", "x y"),
+    ]
+    assert places.of_body("POST", f"{BASE}/x", "application/json", "{not json") == []
+    assert places.of_body("POST", f"{BASE}/x", "text/plain", "a=b") == []
+
+
+def test_a_place_without_both_keys_or_under_an_address_left_alone_is_not_attacked() -> None:
+    from app.enums import DestructiveClass
+
+    sql = DestructiveClass.ACTIVE_SQL_INJECTION
+    asked: list[str] = []
+
+    def site(m, u, h):
+        asked.append(u)
+        return _html("ok")
+
+    body = places.of_body("POST", f"{BASE}/api/x", "application/json", '{"a":"b"}')[0]
+    # Without both keys the client refuses the POST: nothing is found, nothing sent.
+    assert attacks.check_place(sql, _client(site), body) is None and asked == []
+    client = _two_keys(site)
+    client.excluded_paths = ("/admin",)
+    assert attacks.check_place(sql, client, places.of_path(f"{BASE}/admin/users/4")[0]) is None
+    assert attacks.check_place(sql, client, places.of_path(f"{BASE}/item/delete/4")[0]) is None
+    assert asked == []
+    assert any(
+        "named for what sending it does" in n for n in attacks.state_of(client).notes[sql.value]
+    )  # noqa: E501
+    # A class that does not attack places says nothing of one.
+    assert attacks.check_place(DestructiveClass.BRUTE_FORCE, client, body) is None
+
+
+def test_only_so_many_places_are_attacked_in_a_run() -> None:
+    from app.enums import DestructiveClass
+
+    client = _two_keys(lambda m, u, h: _html("ok"))
+    attacked = 0
+    for n in range(attacks.MAX_PLACE_POINTS_PER_RUN + 5):
+        place = places.of_path(f"{BASE}/kind{n}/17")[0]
+        before = len(client.records)
+        attacks.check_place(DestructiveClass.COMMAND_INJECTION, client, place)
+        attacked += len(client.records) > before
+    assert attacked == attacks.MAX_PLACE_POINTS_PER_RUN

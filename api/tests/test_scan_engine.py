@@ -361,9 +361,19 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     from app.scanning import graphql_check
 
     host += graphql_check.request_bound(len(checks.GRAPHQL_PATHS))
-    assert base.estimated_requests == per_url + host
+    # a description of the API longer than a page is asked for once more
+    host += 1
+    # and the places beyond the query that the reflection check and the
+    # injection probes also ask about: a bounded number a run, which grows
+    # with the addresses the run visits (scanning/place_probes.py)
+    from app.scanning import place_probes
+
+    asked = set(base.test_classes)
+    assert base.estimated_requests == per_url + host + place_probes.request_bound(asked, 1)
     # Three more URLs for the per-page checks; the host-wide probes are not repeated.
-    assert focus.estimated_requests == per_url * 4 + host
+    assert focus.estimated_requests == (
+        per_url * 4 + host + place_probes.request_bound(set(focus.test_classes), 4)
+    )
     assert estimate_requests([TestClass.BANNER_DISCLOSURE], wl, urls=1) == checks.MAX_PAGE_ATTEMPTS
 
 

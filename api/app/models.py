@@ -930,6 +930,16 @@ class CatalogFunction(TimestampMixin, Base):
     )
     decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A person's word that this function, though it is sent by POST, only
+    # reads (a search, a filter, a login-free lookup): the read-only probes
+    # may then send it a body without the project's destructive
+    # authorization. False for every function nobody said it of; meaningless
+    # for a function that is not a POST.
+    reads_only: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    reads_only_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reads_only_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     spec: Mapped[SpecDocument] = relationship(back_populates="functions")
 

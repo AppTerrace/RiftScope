@@ -32,7 +32,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Iterator
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.enums import Confidence, Severity, TestClass
 from app.scanning import active_probes, places, reflection
@@ -120,12 +120,25 @@ def _reworded(rf: RawFinding, place: Place) -> RawFinding:
 def chosen(
     found: places.Places, client: ScopedHttpClient, *, most: int = MAX_PLACES_PER_RUN
 ) -> list[Place]:
-    """The places beyond the query a run asks about: those that are read
-    (GET), not under an excluded path — path segments first (each kind of
-    page once), then cookies, then headers — up to ``most``."""
-    order = {places.PATH: 0, places.COOKIE: 1, places.HEADER: 2}
+    """The places beyond the query a run asks about: those that are read,
+    not under an excluded path — the fields of a body a function takes that
+    a person marked as only reading, then path segments (each kind of page
+    once), then cookies, then headers — up to ``most``. Read by GET, all but
+    the first: those are sent by POST, to an address the scan's client
+    admits one to on that person's word (``ScopedHttpClient.reads_only``)."""
+    order = {places.JSON: 0, places.FORM: 0, places.PATH: 1, places.COOKIE: 2, places.HEADER: 3}
     wanted = sorted(
-        (p for p in found if p.kind in order and p.method == "GET" and not p.changes_state),
+        (
+            p
+            for p in found
+            if p.kind in order
+            and not p.changes_state
+            and (
+                p.method == "GET"
+                if p.kind not in (places.JSON, places.FORM)
+                else p.method == "POST" and client.marked_reads_only(p.url)
+            )
+        ),
         key=lambda p: order[p.kind],
     )
     kept: list[Place] = []
@@ -174,7 +187,7 @@ def _reflection(client: ScopedHttpClient, place: Place, ctx: CheckContext) -> It
     if error is None:
         return
     # Only where the page does not show it anyway.
-    plain = checks._page(client, place.url, ctx)
+    plain = _unattacked(client, place, ctx)
     if plain is None or reflection.database_error(plain.text or "") is not None:
         return
     dbms, line = error
@@ -204,7 +217,6 @@ def _reflection(client: ScopedHttpClient, place: Place, ctx: CheckContext) -> It
 
 
 def _injection(client: ScopedHttpClient, place: Place, ctx: CheckContext) -> Iterator[RawFinding]:
-    from app.scanning import checks
 
     value, products = active_probes._template_probe()
     resp = place.send(client, value)
@@ -219,7 +231,7 @@ def _injection(client: ScopedHttpClient, place: Place, ctx: CheckContext) -> Ite
                 break
     if not _names_a_file(place):
         return
-    plain = checks._page(client, place.url, ctx)
+    plain = _unattacked(client, place, ctx)
     for path, name in active_probes._TRAVERSALS:
         resp = place.send(client, path)
         if resp is None:
@@ -234,6 +246,17 @@ def _injection(client: ScopedHttpClient, place: Place, ctx: CheckContext) -> Ite
                 place,
             )
             break
+
+
+def _unattacked(client: ScopedHttpClient, place: Place, ctx: CheckContext) -> Any:
+    """What the place's request is answered with when nothing is under test:
+    the page as every check reads it (once a run) — or, for a place that is
+    not read by GET, its own request with the value it is known to take."""
+    from app.scanning import checks
+
+    if place.method == "GET":
+        return checks._page(client, place.url, ctx)
+    return place.send(client, place.sample)
 
 
 def _names_a_file(place: Place) -> bool:

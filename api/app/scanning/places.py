@@ -539,6 +539,39 @@ def of_function(fn: Any, base_url: str, sample: Any) -> list[Place]:
     return found
 
 
+def of_body(method: str, url: str, content_type: str, body: str, *, page: str = "") -> list[Place]:
+    """The fields of a body a page's script was seen to send — a JSON
+    document, or a form — as places of that request. Sending one does what
+    the script's request does: these are never a read-only scan's."""
+    kind = content_type.split(";", 1)[0].strip().lower()
+    if kind == "application/json":
+        try:
+            document = json.loads(body)
+        except ValueError:
+            return []
+        return of_json(method, url, document, source=BROWSER, page=page)
+    if kind == "application/x-www-form-urlencoded":
+        try:
+            fields = parse_qsl(body, keep_blank_values=True)
+        except ValueError:
+            return []
+        return [
+            Place(
+                method.upper(),
+                _plain(url),
+                FORM,
+                name,
+                value,
+                tuple(fields),
+                source=BROWSER,
+                page=page,
+                changes_state=True,
+            )
+            for name, value in dict(fields).items()
+        ][:12]
+    return []
+
+
 def of_point(point: Any, *, source: str = CRAWL) -> Place:
     """An ``attacks.Point`` — a parameter of a page or a field of its form —
     as a place. It sends, byte for byte, what the point sends."""

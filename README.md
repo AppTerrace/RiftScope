@@ -345,9 +345,41 @@ approved scan, a schedule) is checked again when it starts.
   way out of its own: every request a page makes is intercepted, asked of the
   scan's client (same origin, GET/HEAD/OPTIONS, excluded paths, the rate, the
   request budget), and only then made through the scope proxy and logged. A
-  redirect is asked about hop by hop. Nothing is clicked; scripts from other
-  hosts are not fetched. The target's scripts run in a browser inside the
-  scanner — see `deploy/README.md`, "Rendering crawl", for its sandbox.
+  redirect is asked about hop by hop. Scripts from other hosts are not
+  fetched. On each page the browser opens up to eight things the page keeps
+  folded shut (a menu, a tab, a section: what carries `aria-haspopup`,
+  `aria-expanded="false"`, `role="tab"`, a `<summary>`, a toggle) for the
+  links and forms inside — never a link, never anything in a form, never a
+  button named for what pressing it does — and the views kept in the fragment
+  (`#/search`), those the page links and those its scripts name. The
+  target's scripts run in a browser inside the scanner — see
+  `deploy/README.md`, "Rendering crawl", for its sandbox.
+- **Reach** *(done; `docs/plan-2026-11-26-flexible-attacker.md`, Phase 1)*:
+  - **One list of places** (`api/app/scanning/places.py`): every spot a value
+    can be put in — a query parameter, a form field, a JSON field, a path
+    segment, a request header, a cookie — is a `Place`, however it was found,
+    and `Place.send` puts a value there through the scan's client. A run's
+    list is stored by its shape, no values (`scans.places`,
+    `GET /scans/{id}/places`).
+  - **The read-only probes beyond the query** (`place_probes.py`): the
+    reflection marker, the database-error reading, the template
+    multiplication and the traversal paths also go to path segments that hold
+    an id or a file name, to `Referer`, `X-Forwarded-For` and `User-Agent`,
+    and to cookies that are not the session; GET only, 40 places a run. With
+    both keys the SQL and command classes attack 16 of them, and the fields
+    of a body a page's script was seen to send.
+  - **Only reads**: a person can mark a function sent by POST as one that
+    only reads (Function Catalog; `PATCH /functions/{id}` `reads_only`, a
+    person and not a token, audited). The scan's client then admits a POST
+    to that function's address, and to no other, without the destructive
+    authorization, and the read-only probes ask about the text fields of its
+    body.
+  - **Discovery** (`script_routes.py`, `crawl.py`): a crawl reads its pages'
+    script files for the addresses of the application's own API and the views
+    of its router, and asks for each address once by GET; pages kept at one
+    path are told apart by the parameter that routes them; crawled pages
+    with parameters go to Nuclei; the GET calls the browser saw are asked
+    about by the object-access check in the same run.
 - **AI input testing** *(done)*: does the server keep the rules its pages
   state? Three steps, each a person's decision:
   1. **The input inventory.** A crawl records every control its pages ask a
@@ -748,7 +780,7 @@ approved scan, a schedule) is checked again when it starts.
     Moment, Handlebars, Underscore, Knockout) plus the imported CVE feed;
     credentials in the page source or the target's own scripts (the APK
     analysis's catalogue, masked); and source maps the target hands out. At
-    most 12 script files (up to 1 MB each) and 3 source maps are fetched per
+    most 12 script files (up to 4 MB each) and 3 source maps are fetched per
     run, whatever the number of pages.
   - **Forwarded host** (`host_header`, Active and up): one GET with
     `X-Forwarded-Host` and its relatives naming a host of ours, to an address

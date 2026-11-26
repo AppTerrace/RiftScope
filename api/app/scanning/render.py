@@ -55,6 +55,7 @@ import json
 import logging
 import os
 import queue
+import re
 import shutil
 import signal
 import socket
@@ -83,12 +84,18 @@ from app.scanning.transport import (
 
 log = logging.getLogger("riftscope.render")
 
+# A view kept in the fragment, as the browser is handed one to open.
+_HASH_ROUTE = re.compile(r"#[!/][A-Za-z0-9_\-./]{0,120}")
+
 _SCRIPT = os.path.join(os.path.dirname(__file__), "render_page.cjs")
 
 # The most one rendered page may send (the plan's estimate counts this), and
 # how many of its fragment routes (#/users) are opened.
 MAX_REQUESTS_PER_PAGE = 60
-MAX_HASH_ROUTES = 10
+MAX_HASH_ROUTES = 16
+# How many things a page keeps folded shut (a menu, a tab, a section) the
+# browser opens on it, to see what they hold.
+MAX_OPENS = 8
 # Times, in seconds: for the document to load, for its requests to die down,
 # for a route's, and — the outer bound — for one page start to finish.
 PAGE_TIMEOUT = 20.0
@@ -98,7 +105,7 @@ ROUTE_SETTLE = 1.5
 # the whole walk may take.
 MAX_FLOW_REQUESTS = 200
 WALK_DEADLINE = 300.0
-PAGE_DEADLINE = PAGE_TIMEOUT + SETTLE + MAX_HASH_ROUTES * (ROUTE_SETTLE + 0.5) + 15.0
+PAGE_DEADLINE = PAGE_TIMEOUT + SETTLE + (MAX_HASH_ROUTES + MAX_OPENS) * (ROUTE_SETTLE + 0.5) + 15.0
 START_TIMEOUT = 40.0
 # A load that only asks whether a script ran (:meth:`Renderer.confirm`): the
 # document and its own scripts, this many requests at most, and this long for
@@ -203,6 +210,10 @@ class Rendered:
     # (method, url) of each request that would have changed something: the
     # page's script tried it, and it was not sent.
     writes: list[tuple[str, str]] = field(default_factory=list)
+    # (method, url, content type, body) of those of them that would have sent
+    # a JSON document or a form: what a script sends, as it sends it. For the
+    # run's memory only (app/scanning/places.py): nothing of a body is stored.
+    write_bodies: list[tuple[str, str, str, str]] = field(default_factory=list)
     # Each control the rendered page shows (render_page.cjs, ``collect``),
     # as the browser read it: what app/scanning/inputs.py makes the input
     # inventory of. Untrusted: the page wrote every word of it.
@@ -221,6 +232,8 @@ class RenderStats:
     off_origin_scripts: int = 0
     over_cap: int = 0
     routes: int = 0
+    # Menus, tabs and folded sections the browser opened on the pages.
+    opened: int = 0
     # What Chromium tried to fetch by itself, past the interception: none of
     # it was sent.
     unasked: int = 0
@@ -547,6 +560,7 @@ class Renderer:
                 "maxProbeCases": MAX_PROBE_CASES,
                 "confirmWaitMs": int(CONFIRM_WAIT * 1000),
                 "maxHashRoutes": MAX_HASH_ROUTES,
+                "maxOpens": MAX_OPENS,
                 "screenshots": bool(self.screenshots),
                 "maxScreenshotBytes": exchanges.MAX_SCREENSHOT,
                 # What a picture must not show: the run's secrets, blanked in
@@ -762,11 +776,19 @@ class Renderer:
     def alive(self) -> bool:
         return not self._dead and self._proc is not None
 
-    def render(self, url: str) -> Rendered | None:
+    def render(self, url: str, routes: tuple[str, ...] = ()) -> Rendered | None:
         """Open ``url`` in the browser and say what the rendered page shows.
         None once the browser has failed (:attr:`stats` says why). Raises what
-        the scan's client raises when the run is halted or its budget spent."""
-        result = self._ask_browser({"cmd": "render", "url": url})
+        the scan's client raises when the run is halted or its budget spent.
+
+        ``routes``: views of the page kept in the fragment (``#/search``)
+        that its scripts name and no link on it shows
+        (app/scanning/script_routes.py); they are opened after those the
+        page links, within the same bound."""
+        asked: dict[str, Any] = {"cmd": "render", "url": url}
+        if routes:
+            asked["routes"] = [r for r in routes if _HASH_ROUTE.fullmatch(r)][:40]
+        result = self._ask_browser(asked)
         return self._rendered(url, result) if result is not None else None
 
     def confirm(self, url: str, token: int) -> bool | None:
@@ -1039,10 +1061,15 @@ class Renderer:
                 )
         for request in result.get("writes") or []:
             if isinstance(request, dict) and isinstance(request.get("url"), str):
-                out.writes.append((str(request.get("method") or "POST").upper(), request["url"]))
+                method = str(request.get("method") or "POST").upper()
+                out.writes.append((method, request["url"]))
+                body, ctype = request.get("body"), request.get("ctype")
+                if isinstance(body, str) and isinstance(ctype, str) and len(body) <= 20000:
+                    out.write_bodies.append((method, request["url"], ctype, body))
         self.stats.pages += 1
         self.stats.failed += bool(out.error)
         self.stats.routes += int(result.get("routes") or 0)
+        self.stats.opened += int(result.get("opened") or 0)
         self.stats.writes += int(result.get("writes_total") or 0)
         self.stats.off_origin += int(result.get("off_origin") or 0)
         self.stats.off_origin_scripts += int(result.get("off_origin_scripts") or 0)

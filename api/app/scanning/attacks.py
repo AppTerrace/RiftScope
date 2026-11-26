@@ -63,6 +63,7 @@ import secrets
 import weakref
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
@@ -84,6 +85,10 @@ from app.scanning.transport import (
 # box and the same links on every page; a parameter is attacked once, where it
 # was first seen, and past this number the class says that it left some.
 MAX_POINTS_PER_RUN = 30
+# …and, beside those, of the places a page's forms and links do not show: a
+# segment of a path, a cookie the application set, a request header, a field
+# of a body a page's script sends (app/scanning/places.py).
+MAX_PLACE_POINTS_PER_RUN = 16
 # How long a pause a time-based probe asks for, in seconds. Long enough to
 # stand out from a page's own time, short enough to stay inside one request's
 # timeout — a probe is left out when the scan's timeout would not cover it.
@@ -154,9 +159,12 @@ SIGN_IN_SQL_REQUESTS = 88
 # classes share (:func:`page_reads`). The planner's estimate adds these up.
 RUN_BOUND: dict[DestructiveClass, int] = {
     DestructiveClass.ACTIVE_SQL_INJECTION: (
-        MAX_POINTS_PER_RUN * SQL_REQUESTS_PER_POINT + SIGN_IN_SQL_REQUESTS
+        (MAX_POINTS_PER_RUN + MAX_PLACE_POINTS_PER_RUN) * SQL_REQUESTS_PER_POINT
+        + SIGN_IN_SQL_REQUESTS
     ),
-    DestructiveClass.COMMAND_INJECTION: MAX_POINTS_PER_RUN * COMMAND_REQUESTS_PER_POINT,
+    DestructiveClass.COMMAND_INJECTION: (
+        (MAX_POINTS_PER_RUN + MAX_PLACE_POINTS_PER_RUN) * COMMAND_REQUESTS_PER_POINT
+    ),
     DestructiveClass.BRUTE_FORCE: (
         len(LOGIN_PATHS) + MAX_LOGIN_FORMS * LOGIN_REQUESTS_PER_FORM + SIGN_IN_TEST_REQUESTS
     ),
@@ -173,11 +181,16 @@ EFFECTS: dict[DestructiveClass, str] = {
         "each time. Where the scan signs in with a form: the target's own sign-in is also "
         "sent sign-ins as a user that does not exist, with a quote or a pause written into "
         "the user name and into the password — failed sign-ins all, for no account of the "
-        "target, and never a condition that could sign anyone in"
+        "target, and never a condition that could sign anyone in. Beside forms and links, up "
+        f"to {MAX_PLACE_POINTS_PER_RUN} other places are attacked the same way: path segments "
+        "that hold an id, cookies the application set that are not the session, the request "
+        "headers Referer, X-Forwarded-For and User-Agent, and the fields of a body a page's "
+        "script was seen to send"
     ),
     DestructiveClass.COMMAND_INJECTION: (
         f"each form and link it attacks is sent up to {COMMAND_REQUESTS_PER_POINT} times per "
-        "field, with the same effect"
+        f"field, with the same effect; and up to {MAX_PLACE_POINTS_PER_RUN} other places (path "
+        "segments, cookies, request headers, fields of a body a page's script sends)"
     ),
     DestructiveClass.BRUTE_FORCE: (
         f"a login is sent up to {len(DEFAULT_CREDENTIALS) + 2} wrong sign-ins, "
@@ -1082,6 +1095,71 @@ def _own_names(client: ScopedHttpClient) -> set[str]:
     names = {str(v).lower() for v in fields.values() if v}
     held = getattr(client, "account_names", None)
     return names | (held() if callable(held) else set())
+
+
+# ── Places beyond a page's forms and links ───────────────────────────────────
+
+# The classes that attack a place whatever kind it is: they send a value and
+# read the answer, and ask nothing else of where the value goes.
+PLACE_CLASSES = frozenset(
+    {DestructiveClass.ACTIVE_SQL_INJECTION, DestructiveClass.COMMAND_INJECTION}
+)
+
+
+class _PlaceAsPoint:
+    """A place (app/scanning/places.py), handed to a routine written for a
+    :class:`Point`. Its name stands in for the place until the finding is
+    worded for what the place is (a header is not "parameter 'Referer'")."""
+
+    def __init__(self, place: Any, stand_in: str) -> None:
+        self._place = place
+        self.name = stand_in
+        self.method = place.method
+        self.path = place.path
+        self.value = place.value
+
+    def send(self, client: ScopedHttpClient, value: str) -> ScopedResponse | None:
+        return self._place.send(client, value)
+
+    def where(self) -> str:
+        return self._place.where()
+
+
+def check_place(
+    test_class: DestructiveClass, client: ScopedHttpClient, place: Any
+) -> RawFinding | None:
+    """One place that no form and no link of a page shows — a path segment,
+    a cookie, a request header, a field of a body a script sends — attacked
+    as this class attacks a form field. Out of an allowance of its own
+    (MAX_PLACE_POINTS_PER_RUN); never an address the scan leaves alone or
+    one named for what sending it does."""
+    from app.scanning import place_probes
+
+    if test_class not in PLACE_CLASSES or client.would_skip(place.url) is not None:
+        return None
+    state = state_of(client)
+    word = _deletes(place.url, [])
+    if word is not None:
+        state.note(
+            test_class,
+            f'{place.path} is named for what sending it does ("{word}") and was not '
+            "attacked: each probe would do it again",
+        )
+        return None
+    if not state.claim(
+        test_class,
+        (place.method, place.path, place.kind, place.name),
+        MAX_PLACE_POINTS_PER_RUN,
+        kind="places",
+    ):
+        return None
+    point = _PlaceAsPoint(place, place_probes._FIELD)
+    finding = (
+        _sql_point(client, point)  # type: ignore[arg-type]
+        if test_class == DestructiveClass.ACTIVE_SQL_INJECTION
+        else _command_point(client, point)  # type: ignore[arg-type]
+    )
+    return place_probes._reworded(finding, place) if finding is not None else None
 
 
 def check_brute_force(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:

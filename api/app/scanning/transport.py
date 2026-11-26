@@ -83,7 +83,7 @@ DESTRUCTIVE_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
 MAX_BODY_BYTES = 64 * 1024
 # The most a check may ask for when it reads a whole file (a script bundle):
 # enough for what a site ships to browsers, small enough to hold in memory.
-MAX_LARGE_BODY_BYTES = 2 * 1024 * 1024
+MAX_LARGE_BODY_BYTES = 4 * 1024 * 1024
 DEFAULT_USER_AGENT = "RiftScope/0.1 (+authorized assessment)"
 DEFAULT_TIMEOUT = 8.0
 # The request timeout bounds one wait on the socket, not the request: a server
@@ -1380,6 +1380,10 @@ class ScopedHttpClient:
         # Words this target's settings add to those that mark a link as doing
         # something when it is asked for (app/scanning/actions.py).
         self.action_words = frozenset(action_words)
+        # The addresses a POST may be sent to without the destructive
+        # authorization: the functions a person marked as only reading
+        # (patterns of whole paths; set by the run from its plan). Empty: none.
+        self.reads_only: tuple[str, ...] = ()
         # None = the built-in handshake, pinned to the vetted address.
         self.tls_sender = tls_sender
         # None = the built-in connection attempt, to the vetted address.
@@ -1751,7 +1755,14 @@ class ScopedHttpClient:
         # A state-changing method is allowed only for an explicitly authorized
         # destructive scan; everything else stays non-destructive by default.
         authorized_destructive = method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
-        if method not in SAFE_METHODS and not authorized_destructive:
+        # …or, for a POST alone, to a function a person marked as one that
+        # only reads (a search sent by POST): their word, given one function
+        # at a time in the Function Catalog, and nobody else's.
+        if (
+            method not in SAFE_METHODS
+            and not authorized_destructive
+            and not (method == "POST" and self.marked_reads_only(url))
+        ):
             raise NonDestructiveViolation(
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )
@@ -1929,6 +1940,17 @@ class ScopedHttpClient:
             )
             self._login_pages[path] = known
         return known
+
+    def marked_reads_only(self, url: str) -> bool:
+        """Whether ``url`` is the address of a function a person marked as
+        only reading (:attr:`reads_only`: patterns of whole paths)."""
+        if not self.reads_only:
+            return False
+        try:
+            path = urlsplit(url).path or "/"
+        except ValueError:
+            return False
+        return any(re.fullmatch(pattern, path) for pattern in self.reads_only)
 
     def would_skip(self, url: str) -> str | None:
         """Why the client would refuse ``url`` before any policy check — "excluded

@@ -1292,6 +1292,8 @@ class CatalogFunctionOut(BaseModel):
     business_rules: str
     source_section: str
     status: CatalogFunctionStatus
+    # A person said this function, sent by POST, only reads.
+    reads_only: bool = False
     created_at: datetime
 
 
@@ -1432,6 +1434,9 @@ class CatalogFunctionUpdateIn(BaseModel):
     data_sensitivity: DataSensitivity | None = None
     business_rules: str | None = Field(default=None, max_length=5000)
     status: CatalogFunctionStatus | None = None
+    # A person's word that a function sent by POST only reads: the read-only
+    # probes may then send it a body without the destructive authorization.
+    reads_only: bool | None = None
 
 
 class CatalogApproveIn(BaseModel):
