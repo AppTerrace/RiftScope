@@ -486,7 +486,7 @@ def test_web_app_lists_every_built_in_check() -> None:
     web = Path(__file__).resolve().parents[2] / "web" / "src"
     if not web.is_dir():
         pytest.skip("the web app is not checked out beside the API")
-    for rel in ("lib/labels.ts", "lib/types.ts", "features/scans/RunScanDialog.tsx"):
+    for rel in ("lib/labels.ts", "lib/types.ts", "features/scans/useScanForm.ts"):
         text = (web / rel).read_text()
         for tc in BASELINE_TEST_CLASSES:
             assert f'"{tc.value}"' in text or f"{tc.value}:" in text, f"{tc.value} missing in {rel}"
