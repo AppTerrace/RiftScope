@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Pentest } from "@/lib/types_ext";
+import type { Pentest, TargetLastRun } from "@/lib/types_ext";
 import { finding, ref, scan } from "./overview.fixtures";
-import type { TargetLastRun } from "@/lib/types_ext";
 import {
   byUrgency,
   foundBy,
@@ -10,7 +9,6 @@ import {
   latestCompleted,
   lastRunName,
   lastRunNote,
-  latestScan,
   notRunYet,
   openByLatestRun,
   pentestFacts,
@@ -21,8 +19,6 @@ import {
   severityCounts,
   shortDate,
   shortDateTime,
-  sinceLatestScan,
-  span,
   waitingOn,
 } from "./targetOverview";
 
@@ -50,27 +46,10 @@ const ROWS = [
 ];
 
 describe("what a target's overview reads off its rows", () => {
-  it("takes the newest completed run, and the newest whole scan apart from a pentest's rounds", () => {
+  it("takes the newest completed run, a pentest's round as well as a scan", () => {
     expect(latestCompleted(SCANS)?.id).toBe("full");
     expect(latestCompleted([R1, R2, OLD])?.id).toBe("r2");
-    expect(latestScan([R1, R2, OLD])?.id).toBe("old");
-    expect(latestScan([WAITING])).toBeNull();
-  });
-
-  it("says what the latest scan changed, for the findings still open", () => {
-    const since = sinceLatestScan(ROWS, SCANS)!;
-    expect(since.scan.id).toBe("full");
-    expect(since.fresh.map((f) => f.id)).toEqual(["new1", "new2"]);
-    expect(since.reopened.map((f) => f.id)).toEqual(["reopened"]);
-    expect(since.gone).toBe(1);
-  });
-
-  it("does not guess what a scan no longer saw when a later round is what the rows speak of", () => {
-    const later = scan({ id: "r3", pentest_id: "pt", round: 3, finished_at: "2026-11-25T10:00:00Z", created_at: "2026-11-25T09:00:00Z" });
-    expect(sinceLatestScan(ROWS, [later, ...SCANS])!.gone).toBeNull();
-    // …unless the scan kept its own summary.
-    const kept = { ...FULL, summary: { previous_scan_id: null, previous_finished_at: null, counts: { new: 2, reopened: 1, no_longer_observed: 3, unchanged: 0, not_checked: 0 }, new: [], reopened: [], no_longer_observed: [] } };
-    expect(sinceLatestScan(ROWS, [later, kept, R2, R1])!.gone).toBe(3);
+    expect(latestCompleted([WAITING])).toBeNull();
   });
 
   it("counts what waits on someone, and who has the assigned ones", () => {
@@ -209,6 +188,5 @@ describe("what a target's overview reads off its rows", () => {
     expect(shortDate(`${year}-11-17T04:04:00Z`)).toBe("17 Nov");
     expect(shortDateTime(`${year}-11-17T04:04:00Z`)).toBe("17 Nov, 04:04");
     expect(shortDateTime(`${year + 1}-11-17T04:04:00Z`)).toBe(`17 Nov ${year + 1}, 04:04`);
-    expect(span(`${year}-11-23T16:30:00Z`, `${year}-11-23T19:21:00Z`)).toBe("23 Nov, 16:30 to 19:21");
   });
 });

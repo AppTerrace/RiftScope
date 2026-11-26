@@ -58,15 +58,6 @@ export function latestCompleted(scans: readonly ScanRow[]): ScanRow | null {
     .reduce<ScanRow | null>((a, s) => (a === null || ended(s) > ended(a) ? s : a), null);
 }
 
-/** The newest completed scan of the target as a whole — not a round of a
- *  pentest. */
-export function latestScan(scans: readonly ScanRow[]): ScanRow | null {
-  return latestCompleted(scans.filter((s) => !s.pentest_id));
-}
-
-/** "Full scan", "Quick scan": a scan by its profile. */
-export const scanNoun = (s: Pick<ScanRow, "profile">) => (s.profile === "full" ? "full scan" : "scan");
-
 /** "Pentest round 2", "Full scan": a run by its kind. */
 export function runTitle(s: Pick<ScanRow, "pentest_id" | "round" | "profile">): string {
   return s.pentest_id ? `Pentest round ${s.round ?? "?"}` : `${SCAN_PROFILE[s.profile].label} scan`;
@@ -135,32 +126,6 @@ export function runAction(s: Pick<ScanRow, "status">, canRun = true): string {
 }
 
 /* ── Findings against the runs ────────────────────────────────────────── */
-
-/** What the latest scan changed, as the findings stand now. `gone` is null
- *  when it cannot be told: a later run (a pentest round) is what each
- *  finding's `latest_run` speaks of, and the scan kept no summary. */
-export interface SinceScan {
-  scan: ScanRow;
-  fresh: FindingRow[];
-  reopened: FindingRow[];
-  gone: number | null;
-}
-
-export function sinceLatestScan(rows: readonly FindingRow[], scans: readonly ScanRow[]): SinceScan | null {
-  const scan = latestScan(scans);
-  if (!scan) return null;
-  const open = rows.filter(isOpen);
-  const newest = latestCompleted(scans);
-  return {
-    scan,
-    fresh: open.filter((f) => f.found_by?.scan_id === scan.id),
-    reopened: open.filter((f) => f.status === "reopened" && f.last_seen_by?.scan_id === scan.id),
-    gone:
-      newest?.id === scan.id
-        ? open.filter((f) => f.latest_run === "no_longer_observed").length
-        : (scan.summary?.counts.no_longer_observed ?? null),
-  };
-}
 
 /** Open findings that wait on a person: to be triaged, a claimed fix to be
  *  retested, a fix to be made by whoever they are assigned to. */
@@ -312,18 +277,6 @@ export function shortDateTime(iso: string): string {
     minute: "2-digit",
     hourCycle: "h23",
   });
-}
-
-/** "16:19": the time of a moment, for the end of a span on the same day. */
-export function timeOfDay(iso: string): string {
-  return new Date(iso).toLocaleTimeString(DATES, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-}
-
-/** "23 Nov, 16:30 to 19:21", or "23 Nov, 16:30 to 24 Nov, 09:10". */
-export function span(from: string, to: string | null): string {
-  if (!to) return `from ${shortDateTime(from)}`;
-  const sameDay = new Date(from).toDateString() === new Date(to).toDateString();
-  return `${shortDateTime(from)} to ${sameDay ? timeOfDay(to) : shortDateTime(to)}`;
 }
 
 /* ── A target's newest run, as the lists give it ─────────────────────── */

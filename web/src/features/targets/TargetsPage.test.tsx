@@ -318,7 +318,8 @@ describe("TargetsPage", () => {
       "Mobile app 2026Draft",
     ]);
     await userEvent.click(screen.getByRole("option", { name: /Q4 Assessment/ }));
-    await userEvent.type(dialog.getByLabelText("Targets"), "app.example.test App{enter}api.example.test");
+    await userEvent.click(dialog.getByLabelText("Targets"));
+    await userEvent.paste("app.example.test App\napi.example.test");
     await vi.waitFor(() => expect(bulk.length).toBeGreaterThan(0));
     expect(bulk.at(-1)).toMatchObject({ path: "/projects/p1/targets/bulk", body: { dry_run: true } });
     await userEvent.click(await dialog.findByRole("button", { name: "Add 2 targets" }));
@@ -341,7 +342,8 @@ describe("TargetsPage", () => {
     const dialog = within(await screen.findByRole("dialog", { name: "Add targets" }));
     await userEvent.click(dialog.getByRole("combobox", { name: "Project" }));
     await userEvent.click(await screen.findByRole("option", { name: /Q4 Assessment/ }));
-    await userEvent.type(dialog.getByLabelText("Targets"), "app.example.test");
+    await userEvent.click(dialog.getByLabelText("Targets"));
+    await userEvent.paste("app.example.test");
     await userEvent.click(await dialog.findByRole("button", { name: "Add 1 target" }));
     const added = within(await screen.findByRole("dialog", { name: "Added 1 target" }));
     await userEvent.click(added.getByRole("button", { name: "One by one" }));
