@@ -251,14 +251,33 @@ def _proved(shown: Any, note: str, compared: Any = None, was: str = "", around: 
 # ── the read-only tactics ────────────────────────────────────────────────────
 
 
+def _leaves_it(run: Run, place: Place) -> bool:
+    """Whether a closing tag sent at ``place`` comes back as it was sent: the
+    one thing that leaves an element whose content is plain text. Asked with
+    the first probe's own characters in front, since the page that wrote the
+    value back may be one only they bring up (an error page)."""
+    again = f"rsrefl{secrets.token_hex(3)}"
+    value = reflection.probe(again) + "".join(f"</{name}>" for name in _TEXT_ELEMENTS)
+    resp = place.send(run.client, value)
+    if resp is None:
+        return False
+    body = (resp.text or "").lower()
+    return f"{reflection.closing(again)}</".lower() in body
+
+
+_TEXT_ELEMENTS = ("title", "textarea", "style", "xmp", "noscript")
+
+
 @tactic(
     "reflection.marker",
     TestClass.INPUT_REFLECTION,
     "CWE-79",
     "one benign marker with the characters that end a context; where it is written back "
-    "and what of it survived is read",
+    "and what of it survived is read. Inside an element whose content is plain text (a "
+    "title, a textarea) it is asked once more with the closing tags, and reported only "
+    "where they came back as sent",
     kinds=_NOT_THE_QUERY,
-    requests=1,
+    requests=2,
 )
 def reflection_marker(run: Run, place: Place) -> Outcome:
     from app.scanning import checks, place_probes
@@ -275,6 +294,12 @@ def reflection_marker(run: Run, place: Place) -> Outcome:
     run.answers[("marker", place.key)] = (probe, resp)
     if marker in body.lower() and checks._is_markup(resp):
         hit = reflection.worst(reflection.find(body, marker))
+        if hit is not None and hit.context == "text-element" and not _leaves_it(run, place):
+            # Written back inside a title or a textarea, where "<x>" is text:
+            # leaving it takes the element's closing tag, and this place does
+            # not carry one to the page (a path segment cannot hold its
+            # slash; an application may encode it). Nothing to report.
+            hit = None
         if hit is not None:
             finding = place_probes._reworded(
                 checks._reflection_finding(place.url, place_probes._FIELD, probe, hit), place

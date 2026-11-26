@@ -52,7 +52,7 @@ def test_every_tactic_says_what_it_is_and_what_it_costs() -> None:
         assert t["tier"] in tactics.TIERS and 1 <= t["requests_per_place"] <= 60
         assert len(t["says"]) > 30 and set(t["kinds"]) <= set(places.KINDS)
     # What a place costs a family is the sum of its tactics.
-    assert tactics.request_bound(TestClass.INPUT_REFLECTION.value) == 1 + 3
+    assert tactics.request_bound(TestClass.INPUT_REFLECTION.value) == 2 + 3
 
 
 def test_a_read_only_tactic_is_never_run_where_sending_changes_something() -> None:
@@ -73,6 +73,59 @@ def test_a_read_only_tactic_is_never_run_where_sending_changes_something() -> No
     # A tactic for places beyond the query does not fit a query parameter.
     query = places.of_address(f"{BASE}/s?q=a")[0]
     assert "not a place of its kind" in marker.allowed(run, query)
+
+
+# ── a value written back inside a title ──────────────────────────────────────
+
+
+def _titled(escapes_the_closing_tag: bool):
+    """A page that writes a cookie into its title as it was sent — but for a
+    closing tag, which one of the two escapes."""
+
+    def page(m, u, h):
+        value = _cookie(h, "theme")
+        if escapes_the_closing_tag:
+            value = value.replace("</", "&lt;/")
+        return _html(f"<html><head><title>Theme {value}</title></head><body>ok</body></html>")
+
+    return page
+
+
+def test_a_value_in_a_title_is_reported_where_its_closing_tag_comes_back() -> None:
+    asked: list[str] = []
+    page = _titled(escapes_the_closing_tag=False)
+    run = _run(lambda m, u, h: (asked.append(_cookie(h, "theme")), page(m, u, h))[1])
+    place = places.of_cookies(f"{BASE}/", "theme=dark")[0]
+    found = list(tactics.run_family(run, TestClass.INPUT_REFLECTION.value, place))
+    assert [f.cwe for f in found] == ["CWE-79"]
+    # The marker, then once more with the tags that would leave the title.
+    assert len(asked) == 2 and "</title>" in asked[1] and "</title>" not in asked[0]
+    assert "<script" not in "".join(asked).lower()
+
+
+def test_its_twin_that_keeps_the_closing_tag_out_is_no_finding() -> None:
+    """ "<x>" inside a title is text. A page that does not let the closing tag
+    through cannot be left there, and is not reported — VAmPI's error page,
+    whose path segment cannot carry the tag's slash, is this case."""
+    asked: list[str] = []
+    page = _titled(escapes_the_closing_tag=True)
+    run = _run(lambda m, u, h: (asked.append(_cookie(h, "theme")), page(m, u, h))[1])
+    place = places.of_cookies(f"{BASE}/", "theme=dark")[0]
+    assert list(tactics.run_family(run, TestClass.INPUT_REFLECTION.value, place)) == []
+    assert len(asked) == 2
+
+
+def test_a_value_in_the_pages_text_is_reported_without_a_second_request() -> None:
+    asked: list[str] = []
+
+    def page(m, u, h):
+        asked.append(u)
+        return _html(f"<html><body><p>Theme {_cookie(h, 'theme')}</p></body></html>")
+
+    run = _run(page)
+    place = places.of_cookies(f"{BASE}/", "theme=dark")[0]
+    found = list(tactics.run_family(run, TestClass.INPUT_REFLECTION.value, place))
+    assert [f.cwe for f in found] == ["CWE-79"] and len(asked) == 1
 
 
 # ── a lead that confirms itself ──────────────────────────────────────────────
@@ -238,10 +291,11 @@ def test_the_places_chosen_for_a_check_are_those_its_tactics_fit() -> None:
     ("checks", "addresses", "expected"),
     [
         ({TestClass.SECURITY_HEADERS}, 5, 0),
-        # One address: nine places beyond the query, four requests each (the
-        # marker; and where a database complained, the place as it is, one
-        # quote, two quotes).
-        ({TestClass.INPUT_REFLECTION}, 1, 9 * 4),
+        # One address: nine places beyond the query, five requests each (the
+        # marker, and once more with closing tags where it came back inside a
+        # title or a textarea; and where a database complained, the place as
+        # it is, one quote, two quotes).
+        ({TestClass.INPUT_REFLECTION}, 1, 9 * 5),
         # The injection probes: a template and two paths beyond the query,
         # and a query operator at two query parameters.
         ({TestClass.INJECTION_PROBES}, 1, 9 * 3 + 2 * 5),
