@@ -1,0 +1,891 @@
+{
+ "engines": [
+  "RiftScope's own checks",
+  "ZAP"
+ ],
+ "not_run": [],
+ "targets": [
+  {
+   "findings": [
+    {
+     "confidence": "high",
+     "cwe": "CWE-89",
+     "endpoint": "/rest/products/search",
+     "engine": "baseline",
+     "param": "q",
+     "severity": "critical",
+     "test_class": "active_sql_injection",
+     "title": "SQL injection in parameter 'q'"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-347",
+     "endpoint": "/rest/basket/{id}",
+     "engine": "baseline",
+     "param": "Authorization",
+     "severity": "critical",
+     "test_class": "api_access_control",
+     "title": "API accepts a session token that declares itself unsigned"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-639",
+     "endpoint": "/rest/basket/{id}",
+     "engine": "baseline",
+     "param": "id",
+     "severity": "high",
+     "test_class": "api_access_control",
+     "title": "Objects of other accounts are served by number ('id')"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-89",
+     "endpoint": "/rest/user/login",
+     "engine": "baseline",
+     "param": "email",
+     "severity": "high",
+     "test_class": "active_sql_injection",
+     "title": "Sign-in field 'email' causes a database error (possible SQL injection)"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-306",
+     "endpoint": "/assets/i18n/en.json",
+     "engine": "baseline",
+     "param": "",
+     "severity": "high",
+     "test_class": "api_access_control",
+     "title": "API function answers without authentication"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-306",
+     "endpoint": "/rest/admin/application-configuration",
+     "engine": "baseline",
+     "param": "",
+     "severity": "high",
+     "test_class": "api_access_control",
+     "title": "API function answers without authentication"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-306",
+     "endpoint": "/rest/memories/",
+     "engine": "baseline",
+     "param": "",
+     "severity": "high",
+     "test_class": "api_access_control",
+     "title": "API function answers without authentication"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-306",
+     "endpoint": "/rest/admin/application-version",
+     "engine": "baseline",
+     "param": "",
+     "severity": "medium",
+     "test_class": "api_access_control",
+     "title": "API function answers without authentication"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-319",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "scheme",
+     "severity": "medium",
+     "test_class": "transport_security",
+     "title": "Site served over cleartext HTTP"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-548",
+     "endpoint": "/.well-known/",
+     "engine": "baseline",
+     "param": "",
+     "severity": "medium",
+     "test_class": "directory_listing",
+     "title": "Directory listing enabled at /.well-known/"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-548",
+     "endpoint": "/ftp",
+     "engine": "baseline",
+     "param": "",
+     "severity": "medium",
+     "test_class": "directory_listing",
+     "title": "Directory listing enabled at /ftp"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-497",
+     "endpoint": "/metrics",
+     "engine": "baseline",
+     "param": "",
+     "severity": "medium",
+     "test_class": "sensitive_files",
+     "title": "Application metrics are served to anyone: /metrics"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-307",
+     "endpoint": "/rest/user/login",
+     "engine": "baseline",
+     "param": "email",
+     "severity": "medium",
+     "test_class": "brute_force",
+     "title": "Sign-in does not limit wrong passwords for one account"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "content-security-policy",
+     "severity": "medium",
+     "test_class": "security_headers",
+     "title": "Missing security header: content-security-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/rest/basket",
+     "engine": "zap",
+     "param": "zap-10038-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Content Security Policy (CSP) Header Not Set"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-264",
+     "endpoint": "/rest/captcha/",
+     "engine": "zap",
+     "param": "zap-10098",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Cross-Domain Misconfiguration"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10038-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Content Security Policy (CSP) Header Not Set"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-264",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10098",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Cross-Domain Misconfiguration"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "referrer-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-resource-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-resource-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/api/Challenges/",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/api/Feedbacks/",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/api/Quantitys/",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/assets/i18n/en.json",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/rest/admin/application-configuration",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/rest/admin/application-version",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/rest/captcha/",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/rest/deluxe-membership",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/rest/languages",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/rest/memories/",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/rest/products/search",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/rest/user/whoami",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/ftp/legal.md",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/rest/basket/6",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "permissions-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: permissions-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-opener-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-opener-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/socket.io/",
+     "engine": "baseline",
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-613",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "token-expiry",
+     "severity": "low",
+     "test_class": "session_management",
+     "title": "Session token carries no expiry"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-613",
+     "endpoint": "/rest/user/login",
+     "engine": "baseline",
+     "param": "token-expiry",
+     "severity": "low",
+     "test_class": "session_management",
+     "title": "Session token carries no expiry"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-550",
+     "endpoint": "/rest/basket",
+     "engine": "zap",
+     "param": "zap-90022",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Application Error Disclosure"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-497",
+     "endpoint": "/rest/admin/application-configuration",
+     "engine": "zap",
+     "param": "zap-2",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Private IP Disclosure"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/socket.io/?EIO=4&transport=polling&t=frvh5c1z",
+     "engine": "zap",
+     "param": "zap-10021",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "X-Content-Type-Options Header Missing"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/api/Challenges/",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/api/Feedbacks/",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/api/Quantitys/",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/assets/i18n/en.json",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/rest/admin/application-configuration",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/rest/admin/application-version",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/rest/captcha/",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/rest/deluxe-membership",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/rest/languages",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/rest/memories/",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/rest/products/search",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/rest/user/whoami",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/rest/basket/6",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    }
+   ],
+   "image": "bkimminich/juice-shop@sha256:adaf6a6ca50f772dff7d2fe56972c659e81a61e0dbbe607c2b39fefd436e6153",
+   "name": "juice-shop",
+   "rounds": [
+    "1 (Reconnaissance: completed, 780 requests)",
+    "2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, ZAP active scan: completed, 1556 requests)",
+    "3 (ZAP passive scan: completed, 40 requests)"
+   ],
+   "title": "OWASP Juice Shop",
+   "truth": "juice-shop",
+   "twin": false,
+   "version": "at commit 3e7d323"
+  },
+  {
+   "findings": [
+    {
+     "confidence": "high",
+     "cwe": "CWE-321",
+     "endpoint": "/users/v1/login",
+     "engine": "baseline",
+     "param": "token",
+     "severity": "critical",
+     "test_class": "session_management",
+     "title": "Session token is signed with a well-known secret"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-915",
+     "endpoint": "/users/v1/register",
+     "engine": "baseline",
+     "param": "admin",
+     "severity": "critical",
+     "test_class": "api_access_control",
+     "title": "Registration takes a property it does not offer ('admin')"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-639",
+     "endpoint": "/users/v1/{username}/password",
+     "engine": "baseline",
+     "param": "PUT username",
+     "severity": "critical",
+     "test_class": "api_access_control",
+     "title": "API function lets one account set another account's password"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-306",
+     "endpoint": "/users/v1/{username}",
+     "engine": "baseline",
+     "param": "username",
+     "severity": "high",
+     "test_class": "access_matrix",
+     "title": "Object of an account is served by the API without a session"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-639",
+     "endpoint": "/books/v1/{book_title}",
+     "engine": "baseline",
+     "param": "book_title",
+     "severity": "high",
+     "test_class": "access_matrix",
+     "title": "Object of one account is served to another by the API"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-89",
+     "endpoint": "/users/v1/{username}",
+     "engine": "baseline",
+     "param": "username",
+     "severity": "high",
+     "test_class": "active_sql_injection",
+     "title": "Parameter 'username' causes a database error (possible SQL injection)"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-306",
+     "endpoint": "/users/v1/_debug",
+     "engine": "baseline",
+     "param": "",
+     "severity": "high",
+     "test_class": "api_access_control",
+     "title": "API function answers without authentication"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-306",
+     "endpoint": "/users/v1",
+     "engine": "baseline",
+     "param": "",
+     "severity": "high",
+     "test_class": "api_access_control",
+     "title": "API function answers without authentication"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-319",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "scheme",
+     "severity": "medium",
+     "test_class": "transport_security",
+     "title": "Site served over cleartext HTTP"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "server",
+     "severity": "medium",
+     "test_class": "banner_disclosure",
+     "title": "Version disclosure in server header"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-307",
+     "endpoint": "/users/v1/login",
+     "engine": "baseline",
+     "param": "username",
+     "severity": "medium",
+     "test_class": "brute_force",
+     "title": "Sign-in does not limit wrong passwords for one account"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-204",
+     "endpoint": "/users/v1/login",
+     "engine": "baseline",
+     "param": "username",
+     "severity": "medium",
+     "test_class": "brute_force",
+     "title": "Sign-in tells an existing user name from one that does not exist"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-resource-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-resource-policy"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-200",
+     "endpoint": "/openapi.json",
+     "engine": "baseline",
+     "param": "api-docs",
+     "severity": "low",
+     "test_class": "api_exposure",
+     "title": "API documentation exposed: /openapi.json"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-200",
+     "endpoint": "/openapi.yaml",
+     "engine": "baseline",
+     "param": "api-docs",
+     "severity": "low",
+     "test_class": "api_exposure",
+     "title": "API documentation exposed: /openapi.yaml"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-497",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10036-2",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Server Leaks Version Information via \"Server\" HTTP Response Header Field"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10021",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "X-Content-Type-Options Header Missing"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-497",
+     "endpoint": "/books/v1",
+     "engine": "zap",
+     "param": "zap-10036-2",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Server Leaks Version Information via \"Server\" HTTP Response Header Field"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/users/v1/_debug",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/users/v1",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/me",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/books/v1",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-650",
+     "endpoint": "/users/v1/login",
+     "engine": "baseline",
+     "param": "Allow",
+     "severity": "info",
+     "test_class": "http_methods",
+     "title": "State-changing HTTP methods advertised: DELETE"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-650",
+     "endpoint": "/users/v1/_debug",
+     "engine": "baseline",
+     "param": "Allow",
+     "severity": "info",
+     "test_class": "http_methods",
+     "title": "State-changing HTTP methods advertised: DELETE"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-650",
+     "endpoint": "/users/v1/register",
+     "engine": "baseline",
+     "param": "Allow",
+     "severity": "info",
+     "test_class": "http_methods",
+     "title": "State-changing HTTP methods advertised: DELETE"
+    }
+   ],
+   "image": "erev0s/vampi@sha256:0a5a224b6e14ae7da6a6ea265178ff71286ff903aec74adee98f660bb0e4ca12",
+   "name": "vampi",
+   "rounds": [
+    "1 (Reconnaissance: completed, 99 requests)",
+    "2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, API access control, API input validation, ZAP active scan: completed, 649 requests)",
+    "3 (ZAP passive scan: completed, 2 requests)"
+   ],
+   "title": "VAmPI",
+   "truth": "vampi",
+   "twin": false,
+   "version": "at commit 90608e0"
+  }
+ ],
+ "version": "at commit 3e7d323",
+ "when": "2026-11-26"
+}
