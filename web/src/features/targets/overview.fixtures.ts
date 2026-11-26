@@ -1,0 +1,80 @@
+/* Rows as the API sends them, for the tests of a target's Overview: a scan
+   (GET /targets/{id}/scans), the reference a finding keeps to one (RunRef),
+   and a finding row (GET /targets/{id}/findings). Each starts from a plain
+   completed full scan or an open finding, then `over`. */
+import type { FindingRow, RunRef, ScanRow } from "@/lib/types";
+
+export const scan = (over: Partial<ScanRow>): ScanRow =>
+  ({
+    id: "s",
+    project_id: "p1",
+    target_id: "t1",
+    requested_by: "u1",
+    status: "completed",
+    profile: "full",
+    intensity: "active",
+    severity_floor: "info",
+    test_classes: [],
+    destructive: false,
+    plan: {},
+    engines: {},
+    requests_made: 0,
+    requests_blocked: 0,
+    findings_new: 0,
+    findings_total: 0,
+    findings_reopened: 0,
+    blocked_reasons: [],
+    error: "",
+    partial_reason: "",
+    approved_at: null,
+    decision_note: "",
+    started_at: "2026-11-24T16:19:00Z",
+    finished_at: "2026-11-24T18:00:00Z",
+    created_at: "2026-11-24T16:16:00Z",
+    pentest_id: null,
+    round: null,
+    target_hostname: "shop.example",
+    ...over,
+  }) as ScanRow;
+
+export const ref = (s: Pick<ScanRow, "id" | "profile" | "intensity" | "pentest_id" | "round" | "finished_at">): RunRef => ({
+  scan_id: s.id,
+  profile: s.profile,
+  intensity: s.intensity,
+  pentest_id: s.pentest_id ?? null,
+  round: s.round ?? null,
+  finished_at: s.finished_at,
+});
+
+export const finding = (over: Partial<FindingRow>): FindingRow => ({
+  id: "f",
+  project_id: "p1",
+  target_id: "t1",
+  title: "A finding",
+  severity: "medium",
+  confidence: "high",
+  cvss_score: 0,
+  cvss4_score: 0,
+  severity_confirmed: false,
+  priority: null,
+  cwe: "CWE-79",
+  cve: "",
+  owasp_category: "A03",
+  endpoint: "/",
+  param: "",
+  engine: "baseline",
+  status: "open",
+  is_manual: false,
+  lead: false,
+  last_seen_at: "2026-11-24T18:00:00Z",
+  target_hostname: "shop.example",
+  in_latest_scan: true,
+  latest_run: "reported",
+  target_label: "Shop",
+  assignee_id: null,
+  assignee_name: "",
+  found_by: null,
+  last_seen_by: null,
+  ...over,
+});
+

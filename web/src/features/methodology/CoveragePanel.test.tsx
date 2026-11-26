@@ -105,7 +105,7 @@ describe("CoveragePanel", () => {
     await userEvent.click(await screen.findByRole("radio", { name: /Findings/ }));
     await userEvent.click(screen.getByRole("button", { name: /Input validation/ }));
     const link = screen.getByRole("link", { name: "Unescaped reflection of parameter 'q'" });
-    expect(link).toHaveAttribute("href", "/findings?finding=f1");
+    expect(link).toHaveAttribute("href", "/findings/f1");
     expect(screen.getByText("and 2 more")).toBeInTheDocument();
   });
 

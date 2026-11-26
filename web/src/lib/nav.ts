@@ -1,18 +1,20 @@
 import type { LucideIcon } from "lucide-react";
 import {
   Bell,
-  BrainCircuit,
   Building2,
-  Component,
   Crosshair,
+  FileText,
   FolderKanban,
-  ShieldAlert,
-  Gauge,
+  House,
+  Inbox,
+  Info,
   KeyRound,
-  ScrollText,
   Radar,
-  Sparkles,
+  ScrollText,
+  Settings2,
+  ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   UsersRound,
 } from "lucide-react";
 
@@ -21,61 +23,110 @@ export interface NavItem {
   label: string;
   to: string;
   icon: LucideIcon;
-  group: "Workspace" | "Assess" | "Govern" | "System";
+  /** The sidebar section it sits in; "Admin" pages sit in the Admin area's own menu. */
+  group: "Home" | "Work" | "Decide" | "Admin";
   /** Second key of the `g` chord, e.g. "u" → press g then u. */
   key: string;
-  permission?: string;
+  /** Shown to whoever holds this permission — or, given a list, any of them. */
+  permission?: string | string[];
   /** Not built yet: shows the phase it lands in. */
   phase?: string;
   description: string;
+  /** In the Admin area's menu: the heading it sits under. */
+  section?: "People" | "Scanning" | "Installation";
 }
 
-export const NAV: NavItem[] = [
-  { id: "overview", label: "Overview", to: "/", icon: Gauge, group: "Workspace", key: "o",
-    description: "Readiness and your access" },
-  { id: "projects", label: "Projects", to: "/projects", icon: FolderKanban, group: "Assess",
-    key: "p", permission: "projects:read",
-    description: "Scoped assessments under signed Rules of Engagement" },
-  { id: "targets", label: "Targets", to: "/targets", icon: Crosshair, group: "Assess", key: "t",
-    permission: "targets:read",
-    description: "Ownership-verified assets inside an authorization window" },
-  { id: "findings", label: "Findings", to: "/findings", icon: ShieldAlert, group: "Assess", key: "f",
-    permission: "findings:read",
-    description: "Triage, rate and drive findings to closed" },
-  { id: "scans", label: "Scans", to: "/scans", icon: Radar, group: "Assess", key: "s",
-    permission: "targets:read",
-    description: "Plan, approve and track scans; the kill switch lives here" },
-  { id: "suppressions", label: "False-positive rules", to: "/suppressions", icon: BrainCircuit,
-    group: "Assess", key: "x", permission: "findings:triage",
-    description: "What is already known to be a false alarm, per organization" },
-  { id: "organizations", label: "Organizations", to: "/organizations", icon: Building2,
-    group: "Govern", key: "c", permission: "orgs:manage",
-    description: "Client organizations you assess for" },
-  { id: "audit", label: "Audit log", to: "/audit", icon: ScrollText, group: "Govern", key: "a",
-    permission: "audit:read", description: "Append-only record of privileged actions" },
-  { id: "users", label: "Users", to: "/users", icon: UsersRound, group: "Govern", key: "u",
-    permission: "users:read", description: "Team members, roles and access" },
-  { id: "scan-configuration", label: "Scan configuration", to: "/system/scan-configuration",
-    icon: SlidersHorizontal, group: "System", key: "n", permission: "scans:run",
-    description: "Edit the checks, rules and probe lists every scan uses" },
-  { id: "ai", label: "AI Console", to: "/system/ai", icon: Sparkles, group: "System",
-    key: "i", permission: "ai:propose",
-    description: "Propose-only agents; review and approve suggestions" },
-  { id: "offline", label: "Licensing & Offline", to: "/system/offline", icon: KeyRound, group: "System",
-    key: "l", permission: "system:manage",
-    description: "Signed licenses and offline content bundles" },
-  { id: "notifications", label: "Notifications", to: "/system/notifications", icon: Bell, group: "System",
-    key: "m", permission: "system:manage",
-    description: "Webhook and email channels, and the delivery log" },
-  { id: "gallery", label: "Design system", to: "/gallery", icon: Component, group: "System",
-    key: "d", description: "Tokens and base components" },
+/** Whoever holds one of these sees the Admin entry: each opens one of its pages. */
+export const ADMIN_PERMISSIONS = [
+  "orgs:manage",
+  "users:read",
+  "audit:read",
+  "scans:run",
+  "ai:propose",
+  "system:manage",
 ];
 
-export const GROUPS = ["Workspace", "Assess", "Govern", "System"] as const;
+/** The sidebar: the daily work, then what waits for a decision. */
+export const NAV: NavItem[] = [
+  { id: "home", label: "Home", to: "/", icon: House, group: "Home", key: "h",
+    description: "What needs you, your targets and closing windows" },
+  { id: "projects", label: "Projects", to: "/projects", icon: FolderKanban, group: "Work",
+    key: "p", permission: "projects:read",
+    description: "Scoped assessments under signed Rules of Engagement" },
+  { id: "targets", label: "Targets", to: "/targets", icon: Crosshair, group: "Work", key: "t",
+    permission: "targets:read",
+    description: "Every target, and whether it can be scanned now" },
+  { id: "scans", label: "Scans", to: "/scans", icon: Radar, group: "Work", key: "s",
+    permission: "targets:read",
+    description: "Plan, approve and follow scans; the kill switch lives here" },
+  { id: "findings", label: "Findings", to: "/findings", icon: ShieldAlert, group: "Work", key: "f",
+    permission: "findings:read",
+    description: "Triage findings and drive them to closed" },
+  { id: "approvals", label: "Approvals", to: "/approvals", icon: Inbox, group: "Decide", key: "a",
+    permission: ["scans:run", "ai:approve"],
+    description: "Scan plans, pentest rounds and AI proposals waiting for a person" },
+  { id: "reports", label: "Reports", to: "/reports", icon: FileText, group: "Decide", key: "r",
+    permission: "reports:read",
+    description: "Reports of every project you can see" },
+];
 
+/** The one sidebar entry for every page that administers the installation. */
+export const ADMIN_ENTRY: NavItem = {
+  id: "admin", label: "Admin", to: "/admin", icon: Settings2, group: "Admin", key: "x",
+  permission: ADMIN_PERMISSIONS,
+  description: "Users, organizations, audit log, scan configuration, AI agents, notifications, licensing",
+};
+
+/** The Admin area's own menu. */
+export const ADMIN_NAV: NavItem[] = [
+  { ...ADMIN_ENTRY, id: "admin-overview", label: "Overview",
+    description: "How this installation stands, area by area" },
+  { id: "organizations", label: "Organizations", to: "/admin/organizations", icon: Building2,
+    group: "Admin", section: "People", key: "c", permission: "orgs:manage",
+    description: "Client organizations you assess for" },
+  { id: "users", label: "Users", to: "/admin/users", icon: UsersRound, group: "Admin",
+    section: "People", key: "u", permission: "users:read",
+    description: "Team members, roles and access" },
+  { id: "audit", label: "Audit log", to: "/admin/audit", icon: ScrollText, group: "Admin",
+    section: "People", key: "l", permission: "audit:read",
+    description: "Append-only record of privileged actions" },
+  { id: "scan-configuration", label: "Scan configuration", to: "/admin/scan-configuration",
+    icon: SlidersHorizontal, group: "Admin", section: "Scanning", key: "n", permission: "scans:run",
+    description: "The checks, rules and probe lists every scan uses" },
+  { id: "ai", label: "AI agents", to: "/admin/ai", icon: Sparkles, group: "Admin",
+    section: "Scanning", key: "i", permission: "ai:propose",
+    description: "Propose-only agents and what their proposals came to" },
+  { id: "notifications", label: "Notifications", to: "/admin/notifications", icon: Bell,
+    group: "Admin", section: "Scanning", key: "m", permission: "system:manage",
+    description: "Webhook and email channels, and the delivery log" },
+  { id: "licensing", label: "Licensing & offline", to: "/admin/licensing", icon: KeyRound,
+    group: "Admin", section: "Installation", key: "e", permission: "system:manage",
+    description: "Signed licenses and offline content bundles" },
+  { id: "about", label: "About", to: "/admin/about", icon: Info, group: "Admin",
+    section: "Installation", key: "v", permission: ADMIN_PERMISSIONS,
+    description: "This installation's version, and the design system" },
+];
+
+export const GROUPS = ["Home", "Work", "Decide"] as const;
+
+/** Whether `can` lets its holder see `item`. */
+export function canSee(item: Pick<NavItem, "permission">, can: (permission: string) => boolean): boolean {
+  const p = item.permission;
+  if (!p) return true;
+  return Array.isArray(p) ? p.some((one) => can(one)) : can(p);
+}
+
+/** The sidebar entry a path belongs to: Admin for every page of the Admin area. */
 export function navFor(pathname: string): NavItem | undefined {
   if (pathname === "/") return NAV[0];
-  return NAV.find((n) => n.to !== "/" && pathname.startsWith(n.to));
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) return ADMIN_ENTRY;
+  return NAV.find((n) => n.to !== "/" && (pathname === n.to || pathname.startsWith(`${n.to}/`)));
+}
+
+/** The Admin area's page a path is on. */
+export function adminNavFor(pathname: string): NavItem | undefined {
+  if (pathname === "/admin") return ADMIN_NAV[0];
+  return ADMIN_NAV.slice(1).find((n) => pathname === n.to || pathname.startsWith(`${n.to}/`));
 }
 
 /** The target page: one target's workspace inside its project. */

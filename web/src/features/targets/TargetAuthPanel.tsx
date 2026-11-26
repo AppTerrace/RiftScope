@@ -20,7 +20,6 @@ import {
   inputClass,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
-import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -29,6 +28,7 @@ import { TARGET_AUTH_KIND } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { TargetAuth, TargetAuthKind, TargetAuthTestResult, TargetIdentity } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
+import { EditionLock } from "@/features/licensing/EditionLock";
 
 type Kind = TargetAuthKind;
 
@@ -151,7 +151,9 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   const canManage = can("targets:manage");
   const canRun = can("scans:run");
   // Saving and testing credentials need the edition; clearing them never does.
-  const licensed = useEntitlements().has("scan.authenticated");
+  const ent = useEntitlements();
+  const licensed = ent.has("scan.authenticated");
+  const locked = !!ent.needs("scan.authenticated");
 
   // Which account is on screen: the target's own (null), which every scan
   // runs as, or one of its further accounts — used only to ask as someone else.
@@ -389,27 +391,48 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     onError: (e) => toast("Couldn't test login", { tone: "error", description: (e as ApiError).message }),
   });
 
+  const header = (
+    <PanelHeader
+      eyebrow="Authenticated scanning"
+      title="Login"
+      info="Give the scanner credentials to reach this target's authenticated surface. Secrets are encrypted at rest, never shown again, and kept out of findings and request logs."
+      actions={
+        <StatusDot
+          tone={configured ? "accent" : "neutral"}
+          label={configured ? TARGET_AUTH_KIND[authQ.data!.kind].label : "Anonymous"}
+        />
+      }
+    />
+  );
+
+  // Without the edition there is nothing to fill in: one line says so. Stored
+  // credentials stop the target's scans, and Clear (which never needs the
+  // edition) takes them away.
+  if (locked) {
+    return (
+      <Panel>
+        {header}
+        <div className="space-y-2.5 px-3.5 py-3">
+          <EditionLock feature="scan.authenticated" />
+          {configured && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-fg">Scans of this target are refused while it has credentials.</p>
+              {canManage && (
+                <Button variant="danger" size="sm" loading={clear.isPending} onClick={() => clear.mutate()}>
+                  <Trash2 /> Clear
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </Panel>
+    );
+  }
+
   return (
     <Panel>
-      <PanelHeader
-        eyebrow="Authenticated scanning"
-        title="Login"
-        info="Give the scanner credentials to reach this target's authenticated surface. Secrets are encrypted at rest, never shown again, and kept out of findings and request logs."
-        actions={
-          <>
-            <EditionBadge feature="scan.authenticated" />
-            <StatusDot
-              tone={configured ? "accent" : "neutral"}
-              label={configured ? TARGET_AUTH_KIND[authQ.data!.kind].label : "Anonymous"}
-            />
-          </>
-        }
-      />
+      {header}
       <div className="space-y-4 px-3.5 py-3">
-        <FeatureNote feature="scan.authenticated">
-          {configured ? "Scans of this target are refused while it has credentials: Clear removes them." : null}
-        </FeatureNote>
-
         {authQ.isPending ? (
           <LoadingState label="Loading" />
         ) : (
@@ -992,8 +1015,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
             {!target.actionable && form.kind !== "none" && canRun && (
               <p className="flex items-start gap-1.5 text-2xs text-fg-subtle">
                 <KeyRound className="mt-0.5 size-3 shrink-0" />
-                Test login and authenticated scans need the target to be actionable (verified, ready
-                and inside an open window).
+                Test login and authenticated scans need the target to be ready to scan.
               </p>
             )}
             {authQ.data?.updated_at && (

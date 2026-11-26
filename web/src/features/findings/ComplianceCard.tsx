@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ClipboardCheck, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { Button, InfoTip } from "@/components/ui";
+import { Button, Panel, PanelBody, PanelHeader } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
@@ -32,47 +32,49 @@ export function ComplianceCard({ finding: f }: { finding: Finding }) {
   });
 
   return (
-    <section aria-label="Compliance" className="rounded-[var(--radius-md)] border border-border p-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <ClipboardCheck className="size-3.5 text-fg-muted" aria-hidden />
-          <span className="label-mono">Compliance</span>
-          <InfoTip label="About Compliance">
-            Whether a requirement applies depends on the system&apos;s scope. This is the assessment team&apos;s
-            mapping.
-          </InfoTip>
-        </div>
-        {can("ai:propose") && (
-          <Button size="sm" loading={propose.isPending} onClick={() => propose.mutate()}>
-            <Sparkles /> {controls.length ? "Propose again" : "Propose a mapping"}
-          </Button>
-        )}
-      </div>
-      {controls.length === 0 ? (
-        <p className="mt-1.5 text-xs text-fg-muted">
-          Not mapped to a compliance control yet. A mapping is proposed here and approved in the{" "}
-          <Link to="/system/ai" className="text-fg underline underline-offset-2">
-            AI Console
-          </Link>
-          .
-        </p>
-      ) : (
-        <div className="mt-2 space-y-2.5">
-          {byFramework(controls).map(([framework, items]) => (
+    <Panel aria-label="Compliance">
+      <PanelHeader
+        title="Compliance"
+        info={
+          <>
+            <p>
+              Whether a requirement applies depends on the system&apos;s scope. This is the assessment team&apos;s
+              mapping.
+            </p>
+            <p>
+              A mapping is proposed here and approved in the{" "}
+              <Link to="/admin/ai" className="text-fg underline underline-offset-2">
+                AI Console
+              </Link>
+              .
+            </p>
+          </>
+        }
+      />
+      <PanelBody className="space-y-2.5">
+        {controls.length === 0 ? (
+          <p className="text-sm text-fg-muted">Not mapped to a compliance control yet</p>
+        ) : (
+          byFramework(controls).map(([framework, items]) => (
             <div key={framework}>
               <div className="text-xs font-medium text-fg">{framework}</div>
               <ul aria-label={framework} className="mt-1 space-y-0.5">
                 {items.map((c) => (
                   <li key={c.control} className="flex gap-2 text-xs">
-                    <span className="w-28 shrink-0 font-mono text-fg">{c.control}</span>
+                    <span className="w-24 shrink-0 font-mono text-fg">{c.control}</span>
                     <span className="min-w-0 text-fg-muted">{c.title || "No longer in the catalog"}</span>
                   </li>
                 ))}
               </ul>
             </div>
-          ))}
-        </div>
-      )}
-    </section>
+          ))
+        )}
+        {can("ai:propose") && (
+          <Button size="sm" loading={propose.isPending} onClick={() => propose.mutate()}>
+            <Sparkles /> {controls.length ? "Propose again" : "Propose a mapping"}
+          </Button>
+        )}
+      </PanelBody>
+    </Panel>
   );
 }

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Check, Download, Ellipsis, FileText, RotateCw } from "lucide-react";
+import { Archive, Check, ChevronDown, Download, Ellipsis, FileText, RotateCw } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import {
@@ -8,6 +8,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
   EmptyState,
   ErrorState,
@@ -26,11 +27,12 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, dateTime, splitDateTime } from "@/lib/format";
-import { REPORT_FORMAT, REPORT_KIND, REPORT_LANG } from "@/lib/labels";
+import { REPORT_FORMAT, REPORT_KIND } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Report, ReportFormat } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
 import { GenerateReportDialog } from "./GenerateReportDialog";
+import { REPORT_LANGS, REPORT_LANGUAGE } from "./language";
 import { reportScope } from "./scope";
 
 function fmtBytes(n: number): string {
@@ -104,7 +106,7 @@ function ReportName({ report: r }: { report: Report }) {
       <span className="min-w-0">
         <span className="block font-medium whitespace-nowrap text-fg" title={r.filename}>
           {REPORT_KIND[r.kind].label}
-          {r.lang !== "en" && <span className="ml-1.5 font-normal text-fg-muted">{REPORT_LANG[r.lang]}</span>}
+          {r.lang !== "en" && <span className="ml-1.5 font-normal text-fg-muted">{REPORT_LANGUAGE[r.lang]}</span>}
         </span>
         {scope && <span className="block font-mono text-2xs text-fg-subtle @5xl:hidden">{scope}</span>}
       </span>
@@ -128,32 +130,38 @@ function Freshness({ report }: { report: Report }) {
   );
 }
 
+/** Downloads `href` as a link with `download` would: the page stays. */
+function download(href: string) {
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = "";
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
 /** One zip an auditor can be handed: that the test was authorized, who
  *  decided each step and when, what was tested, what was found and what
  *  became of it. Built when asked for; making one is in the audit log. It
- *  holds the project's audit entries, so it takes the permission to read them. */
+ *  holds the project's audit entries, so it takes the permission to read them.
+ *  Its language is a named choice in the menu, not a bare code beside it. */
 function AuditPackMenu({ projectId }: { projectId: string }) {
   return (
-    <span className="flex items-center">
-      <Button asChild size="sm" variant="secondary">
-        <a
-          href={`/api/projects/${projectId}/audit-pack.zip?lang=en`}
-          download
-          title="One zip for an auditor: the authorization, who decided each step, what was tested and found. Making it is recorded in the audit log."
-        >
-          <Archive /> Audit pack
-        </a>
-      </Button>
-      <Button asChild size="sm" variant="ghost">
-        <a
-          href={`/api/projects/${projectId}/audit-pack.zip?lang=id`}
-          download
-          aria-label={`Audit pack in ${REPORT_LANG.id}`}
-        >
-          ID
-        </a>
-      </Button>
-    </span>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="secondary">
+          <Archive /> Audit pack <ChevronDown />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="min-w-40">
+        <DropdownMenuLabel>Language</DropdownMenuLabel>
+        {REPORT_LANGS.map((lang) => (
+          <DropdownMenuItem key={lang} onSelect={() => download(`/api/projects/${projectId}/audit-pack.zip?lang=${lang}`)}>
+            {REPORT_LANGUAGE[lang]}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -199,7 +207,8 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
         target_ids: r.targets.length ? r.targets.map((t) => t.id) : null,
       }),
     onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: ["reports", projectId] });
+      // This project's list, and the Reports page's list of every project.
+      qc.invalidateQueries({ queryKey: ["reports"] });
       toast("Report generated", { tone: "success", description: `${REPORT_KIND[r.kind].label} · ${REPORT_FORMAT[r.format]}` });
     },
     onError: (e) => toast("Couldn't regenerate", { tone: "error", description: (e as ApiError).message }),
@@ -228,7 +237,7 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
       <PanelHeader
         eyebrow="Deliverables"
         title="Reports"
-        info="An executive summary, a technical report, a tracker export, a delta or a closure letter — all built from the stored findings."
+        info="An executive summary, a technical report, a tracker export, a delta or a closure letter — all built from the stored findings. The audit pack is one zip for an auditor: the authorization, who decided each step, what was tested and found; making one is recorded in the audit log."
         actions={
           <span className="flex items-center gap-3">
             {newest && (

@@ -3,7 +3,10 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { TooltipProvider } from "@/components/ui";
 import type { NotificationChannel, NotificationDelivery, NotificationMeta } from "@/lib/types_platform";
+import type { Entitlements } from "@/lib/types_ext";
+import { entitlements } from "@/test/entitlements";
 import { NotificationsPage } from "./NotificationsPage";
 
 const META: NotificationMeta = {
@@ -70,7 +73,11 @@ class NoopResizeObserver {
   disconnect() {}
 }
 
-function renderPage(channels: NotificationChannel[], deliveries: NotificationDelivery[] = []) {
+function renderPage(
+  channels: NotificationChannel[],
+  deliveries: NotificationDelivery[] = [],
+  license?: Entitlements,
+) {
   const calls: { method: string; url: string; body: unknown }[] = [];
   vi.stubGlobal("ResizeObserver", NoopResizeObserver);
   vi.stubGlobal(
@@ -80,7 +87,8 @@ function renderPage(channels: NotificationChannel[], deliveries: NotificationDel
       const body = init?.body ? JSON.parse(init.body as string) : undefined;
       calls.push({ method, url, body });
       let data: unknown;
-      if (url.endsWith("/meta")) data = META;
+      if (license && url.endsWith("/system/entitlements")) data = license;
+      else if (url.endsWith("/meta")) data = META;
       else if (url.includes("/deliveries")) data = deliveries;
       else if (url.endsWith("/test")) data = delivery({ status: "failed", last_error: "HTTP 502", event: "test" });
       else if (method === "GET") data = channels;
@@ -91,7 +99,9 @@ function renderPage(channels: NotificationChannel[], deliveries: NotificationDel
   );
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <NotificationsPage />
+      <TooltipProvider>
+        <NotificationsPage />
+      </TooltipProvider>
     </QueryClientProvider>,
   );
   return calls;
@@ -100,6 +110,15 @@ function renderPage(channels: NotificationChannel[], deliveries: NotificationDel
 afterEach(() => vi.unstubAllGlobals());
 
 describe("NotificationsPage", () => {
+  it("is one line when the edition lacks notifications and no channel was kept", async () => {
+    renderPage([], [], entitlements("community"));
+    expect(await screen.findByText(/Channels are kept; nothing is sent\./)).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 20)); // the channels have been read
+    expect(screen.queryByText("Where notifications go")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add channel/ })).not.toBeInTheDocument();
+  });
+
+
   it("lists channels and marks an email channel as not configured without SMTP", async () => {
     renderPage([WEBHOOK, EMAIL], [delivery({}), delivery({ id: "d2", status: "failed", attempts: 5, last_error: "HTTP 500" })]);
     expect(await screen.findByText("Ops chat", { selector: "span" })).toBeInTheDocument();

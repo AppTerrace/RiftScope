@@ -45,7 +45,6 @@ export function OrganizationsPage() {
   return (
     <div>
       <PageHeader
-        eyebrow="Govern"
         title="Organizations"
         description="The client organizations you run projects for."
         info="Client viewers only ever see their own."

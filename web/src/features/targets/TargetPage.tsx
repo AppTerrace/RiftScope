@@ -1,66 +1,111 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, ListChecks, Network, Radar, ShieldAlert, ShieldCheck, Smartphone, X } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, ListChecks, MoreHorizontal, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { PageBody } from "@/components/layout/PageHeader";
 import {
   Badge,
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   ErrorState,
   LoadingState,
   Panel,
   PanelHeader,
-  StatusDot,
+  Skeleton,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
 } from "@/components/ui";
-import { ApkBuildsPanel, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel";
+import { EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel";
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
 import { FindingsPanel } from "@/features/findings/FindingsPanel";
 import { FlowsPanel } from "@/features/flows/FlowsPanel";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { CoveragePanel } from "@/features/methodology/CoveragePanel";
 import { PentestPanel } from "@/features/pentests/PentestPanel";
-import { EditionBadge } from "@/features/licensing/EditionBadge";
-import { useEntitlements } from "@/features/licensing/useEntitlements";
+import { scanPollInterval } from "@/features/scans/queue";
 import { RunScanDialog } from "@/features/scans/RunScanDialog";
 import { ScansPanel } from "@/features/scans/ScansPanel";
 import { SpecCatalogDialog } from "@/features/specs/SpecCatalogDialog";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { displayAddress } from "@/lib/format";
-import { TARGET_TYPE, VERIFICATION_STATUS } from "@/lib/labels";
-import type { SpecDocument } from "@/lib/types";
+import { displayAddress, windowPhase } from "@/lib/format";
+import { TARGET_TYPE } from "@/lib/labels";
+import type { FindingRow, Flow, Project, ScanRow, SpecDocument } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
-import { DeleteTargetButton } from "./DeleteTargetDialog";
+import { DeleteTargetDialog } from "./DeleteTargetDialog";
+import { EditionLock } from "@/features/licensing/EditionLock";
 import { SchedulesPanel } from "./SchedulesPanel";
 import { TargetAuthPanel } from "./TargetAuthPanel";
+import { TargetOverview, type TargetTab } from "./TargetOverview";
 import { TargetScanSettingsPanel } from "./TargetScanSettingsPanel";
+import { TargetStateChip } from "./TargetStateChip";
 import { TargetVerificationPanel } from "./TargetVerificationPanel";
+import { isOpen, shortDate } from "./targetOverview";
 
-type Tab = "overview" | "coverage" | "activity" | "settings";
+// Approved and not finished: the list is followed until each ends.
+const LIVE = new Set(["approved", "queued", "running"]);
 
-/** One target's workspace, in tabs: what was run and found beside whether it
- *  may be tested (Overview), what was tested (Coverage), its audit trail
- *  (Activity), and how it is scanned — login, scan settings, catalog, flows
- *  (Settings). The tab is in the URL (?tab=…), so it can be linked to. */
+/** One target's workspace, in tabs: what it found and what to do next
+ *  (Overview), its findings, its runs (pentest, scans, schedules), what was
+ *  tested (Coverage), how it is verified and scanned (Settings), and its audit
+ *  trail (Activity). The tab is in the URL (?tab=…), so it can be linked to. */
 export function TargetPage() {
   const { projectId = "", targetId = "" } = useParams();
   const [params] = useSearchParams();
   const attack = params.get("scan") === "attack";
   const { can } = useAuth();
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const [state, setState] = useQueryState({ tab: "overview" });
+  const [deleting, setDeleting] = useState(false);
 
   const query = useQuery({
     queryKey: ["target", targetId],
     queryFn: () => api.get<TargetRow>(`/targets/${targetId}`),
   });
+  const t = query.data;
+  const app = t?.type === "mobile_app";
+  // The page's own reads, shared (by key) with the panels that read the same:
+  // the tabs count from them, and the Overview is made of them.
+  const findings = useQuery({
+    queryKey: ["target", targetId, "findings"],
+    queryFn: () => api.get<FindingRow[]>(`/targets/${targetId}/findings`),
+    enabled: can("findings:read"),
+  });
+  const scans = useQuery({
+    queryKey: ["target", targetId, "scans", "page"],
+    queryFn: () => api.getPage<ScanRow>(`/targets/${targetId}/scans`),
+    // A mobile app has builds, not scans.
+    enabled: !!t && !app && can("targets:read"),
+    // Follow a run to its end, and a plan to its approval.
+    refetchInterval: (q) => scanPollInterval(q.state.data?.items),
+  });
+  const project = useQuery({
+    queryKey: ["project", t?.project_id],
+    queryFn: () => api.get<Project>(`/projects/${t!.project_id}`),
+    enabled: !!t && !app && can("projects:read"),
+  });
+
+  // When the last live run ends, what it found and tested belongs on the page.
+  const live = (scans.data?.items ?? []).filter((s) => LIVE.has(s.status)).length;
+  const hadLive = useRef(false);
+  useEffect(() => {
+    if (hadLive.current && live === 0) {
+      qc.invalidateQueries({ queryKey: ["target", targetId, "findings"] });
+      qc.invalidateQueries({ queryKey: ["methodology", targetId] });
+      qc.invalidateQueries({ queryKey: ["pentests", targetId] });
+    }
+    hadLive.current = live > 0;
+  }, [live, qc, targetId]);
 
   if (query.isPending) {
     return (
@@ -69,12 +114,12 @@ export function TargetPage() {
       </PageBody>
     );
   }
-  if (query.isError) {
+  if (query.isError || !t) {
     return (
       <PageBody>
         <ErrorState
           title="Target not found"
-          message={(query.error as ApiError).message}
+          message={(query.error as ApiError | null)?.message}
           onRetry={() => void query.refetch()}
         />
         <div className="mt-4 text-center">
@@ -86,30 +131,34 @@ export function TargetPage() {
     );
   }
 
-  const t = query.data;
   // A link that names the wrong project still lands on the right page.
   if (t.project_id !== projectId) {
     return <Navigate to={`/projects/${t.project_id}/targets/${t.id}`} replace />;
   }
-  const vs = VERIFICATION_STATUS[t.verification_status];
   // A mobile app is a file that was analysed, not an address: it has builds
   // where another target has scans, and no gate, ownership check or login.
-  const app = t.type === "mobile_app";
   // A network range has hosts, not an application: it passes the gate and is
   // verified like another target, but has no login, catalog or web settings.
   const range = t.type === "network_range";
+  const web = !app && !range;
 
-  // Which tabs this target has, for this user: a mobile app and a network
-  // range keep no coverage; Settings is there when there is something in it.
-  const shown: Tab[] = [
+  // Which tabs this target has, for this user.
+  const shown: TargetTab[] = [
     "overview",
-    ...(!app && !range && can("targets:read") ? (["coverage"] as const) : []),
+    ...(can("findings:read") ? (["findings"] as const) : []),
+    ...(!app && can("targets:read") ? (["runs"] as const) : []),
+    ...(web && can("targets:read") ? (["coverage"] as const) : []),
+    ...(!app && can("targets:read") ? (["settings"] as const) : []),
     ...(can("audit:read") ? (["activity"] as const) : []),
-    // A web target's scan settings are read by anyone who reads it; an app
-    // has only its Delete here.
-    ...((!app && can("targets:read")) || can("targets:manage") ? (["settings"] as const) : []),
   ];
-  const tab = oneOf<Tab>(state.tab, shown, "overview");
+  const tab = oneOf<TargetTab>(state.tab, shown, "overview");
+  const open = findings.data?.filter(isOpen).length;
+  const runs = scans.data?.total;
+  const canDelete = can("targets:manage");
+
+  const address = displayAddress(t.base_url);
+  const name = t.label || t.hostname;
+  const windowText = !app && project.data ? windowWords(project.data) : null;
 
   return (
     <Tabs value={tab} onValueChange={(v) => setState({ tab: v })}>
@@ -121,44 +170,23 @@ export function TargetPage() {
         >
           <ArrowLeft className="size-3.5" /> {t.project_name}
         </Link>
-        <div className="mt-2 flex flex-wrap items-start justify-between gap-4 pb-3">
+        <div className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 pb-3">
           <div className="min-w-0">
             {/* A label reads as prose; a bare address reads as code. */}
             <h1
               className={cn(
-                "truncate text-xl font-semibold tracking-[-0.015em] text-fg",
-                !t.label && "font-mono",
+                "truncate text-2xl font-semibold tracking-[-0.02em] text-fg",
+                !t.label && "font-mono text-xl",
               )}
             >
-              {t.label || t.hostname}
+              {name}
             </h1>
-            <p className="mt-1 truncate font-mono text-xs text-fg-muted">{displayAddress(t.base_url)}</p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              {!app && (
-                <>
-                  <StatusDot tone={vs.tone} label={vs.label} />
-                  <span className="h-4 w-px bg-border" />
-                  <Badge tone={t.status === "ready" ? "accent" : "outline"} mono>
-                    {t.status}
-                  </Badge>
-                </>
-              )}
-              <Badge tone="outline">
-                {app && <Smartphone />}
-                {range && <Network />}
-                {TARGET_TYPE[t.type]}
-              </Badge>
-              {app ? (
-                <Badge tone="outline" title={t.gate_reasons.join(" · ")}>
-                  Static analysis
-                </Badge>
-              ) : t.actionable ? (
-                <Badge tone="accent">
-                  <ShieldCheck /> Actionable
-                </Badge>
-              ) : (
-                <Badge tone="outline">Locked</Badge>
-              )}
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm text-fg-muted">
+              {address !== name && <span className="font-mono text-xs [overflow-wrap:anywhere]">{address}</span>}
+              <TargetStateChip target={t} info />
+              <span>{TARGET_TYPE[t.type]}</span>
+              {windowText && <span aria-hidden>·</span>}
+              {windowText && <span>{windowText}</span>}
               {t.scan_settings?.accept_invalid_certificate && (
                 <Badge tone="danger" title="Scan settings: this target's certificate is accepted without verification">
                   <ShieldAlert /> Certificate not verified
@@ -166,69 +194,118 @@ export function TargetPage() {
               )}
             </div>
           </div>
-          {t.actionable && can("scans:run") && (
-            <RunScanDialog
-              target={t}
-              // From an app's analysis: "attack this backend" (ApkEndpoints).
-              attack={attack}
-              trigger={
-                <DialogPrimitive.Trigger asChild>
-                  <Button variant="primary">
-                    <Radar /> Run scan
+          <div className="flex items-center gap-2">
+            {canDelete && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="icon" aria-label="More actions">
+                    <MoreHorizontal />
                   </Button>
-                </DialogPrimitive.Trigger>
-              }
-            />
-          )}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuItem destructive onSelect={() => setDeleting(true)}>
+                    <Trash2 /> Delete target…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {t.actionable && can("scans:run") && (
+              <RunScanDialog
+                target={t}
+                // From an app's analysis: "attack this backend" (ApkEndpoints).
+                attack={attack}
+                trigger={
+                  <DialogPrimitive.Trigger asChild>
+                    <Button variant="primary">
+                      <Plus /> New scan
+                    </Button>
+                  </DialogPrimitive.Trigger>
+                }
+              />
+            )}
+          </div>
         </div>
         <TabsList aria-label="Target sections">
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          {shown.includes("findings") && (
+            <TabsTrigger
+              value="findings"
+              aria-label={open === undefined ? undefined : `Findings, ${open.toLocaleString()} open`}
+            >
+              Findings
+              <TabCount n={open} />
+            </TabsTrigger>
+          )}
+          {shown.includes("runs") && (
+            <TabsTrigger value="runs" aria-label={runs === undefined ? undefined : `Runs, ${runs.toLocaleString()}`}>
+              Runs
+              <TabCount n={runs} />
+            </TabsTrigger>
+          )}
           {shown.includes("coverage") && <TabsTrigger value="coverage">Coverage</TabsTrigger>}
-          {shown.includes("activity") && <TabsTrigger value="activity">Activity</TabsTrigger>}
           {shown.includes("settings") && <TabsTrigger value="settings">Settings</TabsTrigger>}
+          {shown.includes("activity") && <TabsTrigger value="activity">Activity</TabsTrigger>}
         </TabsList>
       </div>
 
       {/* Only the open tab is mounted, so only it asks the API for anything. */}
       <TabsContent value="overview">
-        <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
-          {/* What was run against this target, and what it found. */}
-          <div className="space-y-5">
-            {app
-              ? // Keyed: an upload under way on one app's page is not another's.
-                can("targets:read") && <ApkBuildsPanel key={t.id} target={t} />
-              : can("targets:read") && (
-                  <>
-                    {/* The rounds of a pentest are scans: they are approved and followed below. */}
-                    {!range && <PentestPanel target={t} />}
-                    <ScansPanel targetId={t.id} />
-                    <SchedulesPanel targetId={t.id} range={range} />
-                    {!range && <EarlierApkBuilds key={t.id} target={t} />}
-                  </>
-                )}
-            {can("findings:read") && <FindingsPanel targetId={t.id} app={app} />}
-          </div>
-
-          {/* Whether it may be tested, and why. */}
-          <div className="space-y-5">
-            {app ? (
-              <AppPanel ios={t.base_url.startsWith("ios://")} />
-            ) : (
-              <>
-                <GatePanel target={t} />
-                {range && <RangePanel />}
-                <TargetVerificationPanel target={t} />
-              </>
-            )}
-          </div>
-        </PageBody>
+        <TargetOverview
+          target={t}
+          data={{
+            findings: findings.data ?? [],
+            findingsPending: findings.isPending,
+            scans: scans.data?.items ?? [],
+            runs: runs ?? 0,
+            scansPending: !app && scans.isPending,
+            project: project.data ?? null,
+          }}
+        />
       </TabsContent>
+
+      {shown.includes("findings") && (
+        <TabsContent value="findings">
+          <PageBody>
+            <FindingsPanel targetId={t.id} app={app} />
+          </PageBody>
+        </TabsContent>
+      )}
+
+      {/* What was run against it: a pentest's rounds, scans, schedules. */}
+      {shown.includes("runs") && (
+        <TabsContent value="runs">
+          <PageBody className="space-y-5">
+            {!range && <PentestPanel target={t} />}
+            <ScansPanel targetId={t.id} />
+            <SchedulesPanel targetId={t.id} range={range} />
+            {!range && <EarlierApkBuilds key={t.id} target={t} />}
+          </PageBody>
+        </TabsContent>
+      )}
 
       {/* What was tested, beside what was found. Not kept for an app or a range. */}
       {shown.includes("coverage") && (
         <TabsContent value="coverage">
           <PageBody>
             <CoveragePanel target={t} />
+          </PageBody>
+        </TabsContent>
+      )}
+
+      {/* Whether it may be tested and how: ownership, the login, the scan
+          settings, the catalog and the flows a scan goes by. */}
+      {shown.includes("settings") && (
+        <TabsContent value="settings">
+          <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
+            <div className="min-w-0 space-y-5">
+              <TargetVerificationPanel target={t} />
+              {!range && can("targets:manage") && <TargetAuthPanel target={t} />}
+            </div>
+            <div className="min-w-0 space-y-5">
+              <TargetScanSettingsPanel target={t} />
+              {!range && can("scans:run") && <CatalogPanel target={t} />}
+              {!range && <FlowsSlot target={t} />}
+            </div>
           </PageBody>
         </TabsContent>
       )}
@@ -241,165 +318,105 @@ export function TargetPage() {
         </TabsContent>
       )}
 
-      {/* How it is scanned: the login, the scan settings, the catalog and the
-          flows a scan goes by — and taking the target away. */}
-      {shown.includes("settings") && (
-        <TabsContent value="settings">
-          <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
-            {!app && (
-              <div className="space-y-5">
-                {!range && can("targets:manage") && <TargetAuthPanel target={t} />}
-                {can("targets:read") && <TargetScanSettingsPanel target={t} />}
-              </div>
-            )}
-            <div className="space-y-5">
-              {!app && !range && can("scans:run") && <CatalogPanel target={t} />}
-              {!app && !range && can("targets:read") && <FlowsPanel target={t} />}
-              {can("targets:manage") && (
-                <Panel>
-                  <PanelHeader eyebrow="Danger zone" title="Delete target" />
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-3">
-                    <p className="text-xs text-fg-subtle">Removes it with its scans, findings and history.</p>
-                    <DeleteTargetButton target={t} onDeleted={() => navigate(`/projects/${t.project_id}`)} />
-                  </div>
-                </Panel>
-              )}
-            </div>
-          </PageBody>
-        </TabsContent>
+      {canDelete && (
+        <DeleteTargetDialog
+          target={t}
+          open={deleting}
+          onOpenChange={setDeleting}
+          onDeleted={() => navigate(`/projects/${t.project_id}`)}
+        />
       )}
     </Tabs>
   );
 }
 
-/** What a mobile app target is, where a web target shows its gate. */
-function AppPanel({ ios }: { ios: boolean }) {
-  return (
-    <Panel>
-      <PanelHeader
-        eyebrow="Mobile app"
-        title="How it is tested"
-        info={
-          <>
-            <p>
-              What is found is filed below with this target&apos;s findings.{" "}
-              {ios
-                ? "Where MobSF and the AI review are set up, they follow the built-in checks in the background."
-                : "Where MobSF, the decompilers and the AI review are set up, they follow the built-in checks in the background."}
-            </p>
-            <p>
-              Nothing is sent over the network for it, so there is no ownership check, authorization gate,
-              scan or schedule. Its backends are tested as the project&apos;s web and API targets: the paths
-              the app names can be sent to their Function Catalog from a build&apos;s analysis.
-            </p>
-          </>
-        }
-      />
-      <div className="px-3.5 py-3 text-xs text-fg-muted">
-        <p>
-          This target is an {ios ? "iOS" : "Android"} app. Each build you upload is analysed here — never
-          installed or run.
-          {ios &&
-            " An iOS app is not decompiled: an executable still encrypted by the App Store cannot be read, so upload the build your team made."}
-        </p>
-      </div>
-    </Panel>
+/** A tab's count, as the kit's TabsTrigger shows one, with thousands separated. */
+function TabCount({ n }: { n: number | undefined }) {
+  return n === undefined ? null : (
+    <span className="font-mono text-2xs text-fg-subtle tabular-nums">{n.toLocaleString()}</span>
   );
 }
 
-/** What a network range target is, and why it has no login or catalog. */
-function RangePanel() {
-  return (
-    <Panel>
-      <PanelHeader
-        eyebrow="Network range"
-        title="How it is tested"
-        info={
-          <>
-            <p>
-              A scan finds the hosts in it, then asks each host found on a list of TCP ports: a connection
-              is opened, what the service says first is read for a moment, and it is closed. Nothing is
-              sent and no login is tried.
-            </p>
-            <p>
-              A range has no application, so there is no login, function catalog, Focus scan, crawl or
-              external engine for it.
-            </p>
-          </>
-        }
-      />
-      <div className="px-3.5 py-3 text-xs text-fg-muted">
-        <p>
-          This target is a range of addresses. Scanning it needs{" "}
-          <span className="font-medium text-fg">Allow port scans</span> on the project, and{" "}
-          <span className="font-medium text-fg">Allow private and internal addresses</span> when the range
-          is inside a private network.
-        </p>
-      </div>
-    </Panel>
-  );
+/** "window closes Dec 13": the project's authorization window, beside the state. */
+function windowWords(p: Project): string | null {
+  if (p.status === "closed") return null;
+  const w = windowPhase(p.window_start, p.window_end);
+  if (w.phase === "open") return `window closes ${shortDate(p.window_end)}`;
+  if (w.phase === "upcoming") return `window opens ${shortDate(p.window_start)}`;
+  return `window closed ${shortDate(p.window_end)}`;
 }
 
-function GatePanel({ target: t }: { target: TargetRow }) {
+/** A panel that stands in for a feature this edition lacks: its name, and one line. */
+function LockedPanel({ eyebrow, title, children }: { eyebrow: string; title: string; children: ReactNode }) {
   return (
     <Panel>
-      <PanelHeader
-        eyebrow="Authorization"
-        title="Gate"
-        actions={
-          t.actionable ? (
-            <Badge tone="accent">
-              <ShieldCheck /> Actionable
-            </Badge>
-          ) : (
-            <Badge tone="outline">Locked</Badge>
-          )
-        }
-      />
-      <div className="px-3.5 py-3 text-xs">
-        {t.actionable ? (
-          <p className="text-fg-muted">This target has cleared every gate. Scans are allowed.</p>
-        ) : (
-          <ul className="space-y-1">
-            {t.gate_reasons.map((r) => (
-              <li key={r} className="flex items-start gap-1.5 text-fg-muted">
-                <X className="mt-0.5 size-3 shrink-0 text-danger" />
-                {r}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <PanelHeader eyebrow={eyebrow} title={title} />
+      <div className="px-3.5 py-3">{children}</div>
     </Panel>
   );
 }
 
 function CatalogPanel({ target: t }: { target: TargetRow }) {
   const [open, setOpen] = useState(false);
-  const focus = useEntitlements().has("focus");
+  // A catalog already built stays readable whatever the edition.
+  const locked = !!useEntitlements().needs("focus");
   const specs = useQuery({
     queryKey: ["specs", t.id],
     queryFn: () => api.get<SpecDocument[]>(`/targets/${t.id}/specs`),
   });
   const approved = (specs.data ?? []).reduce((n, s) => n + s.approved_count, 0);
   const built = (specs.data?.length ?? 0) > 0;
+  if (locked && specs.isSuccess && !built) {
+    return (
+      <LockedPanel eyebrow="Focus scans" title="Function catalog">
+        <EditionLock feature="focus" name="Function catalogs" plural />
+      </LockedPanel>
+    );
+  }
   return (
     <Panel>
-      <PanelHeader eyebrow="Focus scans" title="Function catalog" actions={<EditionBadge feature="focus" />} />
-      <div className="flex items-center justify-between gap-3 px-3.5 py-3">
-        <p className="text-xs text-fg-subtle">
-          {specs.data && specs.data.length > 0
-            ? `${approved} approved · ${specs.data.length} spec${specs.data.length !== 1 ? "s" : ""}`
-            : "Ingest a spec to scope a Focus scan."}
-        </p>
-        {/* A catalog already built stays readable whatever the edition. */}
-        <Button size="sm" variant="secondary" disabled={!built && !focus} onClick={() => setOpen(true)}>
-          <ListChecks /> {built ? "Manage catalog" : "Build catalog"}
-        </Button>
+      <PanelHeader eyebrow="Focus scans" title="Function catalog" />
+      <div className="space-y-2 px-3.5 py-3">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-fg-subtle">
+            {specs.isPending
+              ? "Loading…"
+              : built
+                ? `${approved.toLocaleString()} approved · ${specs.data!.length} spec${specs.data!.length !== 1 ? "s" : ""}`
+                : "Ingest a spec to scope a Focus scan."}
+          </p>
+          <Button size="sm" variant="secondary" disabled={!built && locked} onClick={() => setOpen(true)}>
+            <ListChecks /> {built ? "Manage catalog" : "Build catalog"}
+          </Button>
+        </div>
+        {locked && <EditionLock feature="focus" name="Focus scans" plural />}
       </div>
       <SpecCatalogDialog target={t} open={open} onOpenChange={setOpen} />
     </Panel>
   );
+}
+
+/** The flows panel, or — where the edition has no destructive testing and no
+ *  flow was recorded — one line saying so. Walking and testing a flow are
+ *  destructive scans. */
+function FlowsSlot({ target }: { target: TargetRow }) {
+  const locked = !!useEntitlements().needs("scan.destructive");
+  // The panel's own read, by its key: asked here only to know whether any was kept.
+  const flows = useQuery({
+    queryKey: ["flows", target.id],
+    queryFn: () => api.get<Flow[]>(`/targets/${target.id}/flows`),
+    enabled: locked,
+  });
+  if (!locked) return <FlowsPanel target={target} />;
+  if (flows.isPending) return <Skeleton className="h-20 w-full" />;
+  if ((flows.data ?? []).length === 0) {
+    return (
+      <LockedPanel eyebrow="Business logic" title="Flows">
+        <EditionLock feature="scan.destructive" name="Flows" plural />
+      </LockedPanel>
+    );
+  }
+  return <FlowsPanel target={target} />;
 }
 
 function ActivityPanel({ targetId }: { targetId: string }) {

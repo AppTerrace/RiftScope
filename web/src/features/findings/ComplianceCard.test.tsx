@@ -54,7 +54,12 @@ describe("ComplianceCard", () => {
     // An older server sends no `compliance` at all.
     renderApp(<ComplianceCard finding={finding(undefined)} />, { permissions: ["ai:propose"] });
     expect(screen.getByText(/Not mapped to a compliance control yet/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "AI Console" })).toHaveAttribute("href", "/system/ai");
+    // Where a proposal is decided is said behind the ⓘ.
+    await userEvent.click(screen.getByRole("button", { name: "About Compliance" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "About Compliance" })).getByRole("link", { name: "AI Console" }),
+    ).toHaveAttribute("href", "/admin/ai");
+    await userEvent.keyboard("{Escape}");
 
     await userEvent.click(screen.getByRole("button", { name: "Propose a mapping" }));
     await waitFor(() => expect(calls).toContain("POST /ai/proposals"));

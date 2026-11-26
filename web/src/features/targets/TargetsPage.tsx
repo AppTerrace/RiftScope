@@ -1,12 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { Crosshair, ShieldCheck } from "lucide-react";
-import { useMemo } from "react";
+import { ChevronDown, Crosshair, Plus } from "lucide-react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
-  Badge,
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
   EmptyState,
   ErrorState,
   Pagination,
@@ -14,41 +18,63 @@ import {
   SearchInput,
   Segmented,
   SortTh,
-  StatusDot,
   Table,
   TableSkeleton,
   Tbody,
   Td,
   Thead,
-  Tooltip,
   Tr,
 } from "@/components/ui";
-import { targetPath } from "@/lib/nav";
+import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
-import { TARGET_TYPE, VERIFICATION_STATUS } from "@/lib/labels";
+import { TARGET_TYPE } from "@/lib/labels";
+import { targetPath } from "@/lib/nav";
+import { isAppTarget, targetState, type TargetStateKey } from "@/lib/targetState";
+import type { Project } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { usePagination } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useSort } from "@/lib/useSort";
-import { TARGET_CELL, TargetAddress } from "./TargetAddress";
-import { TargetSubtitle, TargetTypeLabel } from "./TargetTypeLabel";
+import { AddTargetsDialog } from "./AddTargetsDialog";
+import { TARGET_CELL } from "./TargetAddress";
+import { TargetName } from "./TargetName";
+import { TargetStateChip } from "./TargetStateChip";
+import { TargetTypeLabel } from "./TargetTypeLabel";
 
+// "actionable" stays the address of "Ready to scan", so old links keep working.
 const FILTERS = ["all", "actionable", "locked", "unverified"] as const;
 type Filter = (typeof FILTERS)[number];
 
-type SortKey = "target" | "type" | "project" | "verification" | "status" | "gate";
+/** Ready first, then what someone can unlock, then what is over. */
+const STATE_ORDER: TargetStateKey[] = [
+  "ready",
+  "needs_verification",
+  "not_marked_ready",
+  "project_draft",
+  "outside_window",
+  "locked",
+  "app",
+  "retired",
+  "project_closed",
+];
+
+type SortKey = "target" | "type" | "project" | "state";
 const SORT: Record<SortKey, (t: TargetRow) => string | number | null> = {
   target: (t) => t.label || t.hostname,
   type: (t) => TARGET_TYPE[t.type],
   project: (t) => t.project_name,
-  verification: (t) => VERIFICATION_STATUS[t.verification_status].label,
-  status: (t) => t.status,
-  gate: (t) => (t.actionable ? 1 : 0),
+  state: (t) => STATE_ORDER.indexOf(targetState(t).key),
 };
 
 const PAGE_SIZE = 25;
 
-const isApp = (t: TargetRow) => t.type === "mobile_app";
+// A mobile app has no gate and no ownership check: neither locked nor unverified.
+const IN_FILTER: Record<Filter, (t: TargetRow) => boolean> = {
+  all: () => true,
+  actionable: (t) => t.actionable,
+  locked: (t) => !isAppTarget(t) && !t.actionable,
+  unverified: (t) => !isAppTarget(t) && t.verification_status !== "verified",
+};
 
 export function TargetsPage() {
   const [params, setParams] = useQueryState({ q: "", filter: "all" });
@@ -67,29 +93,11 @@ export function TargetsPage() {
   }, [query.data, search]);
 
   const counts = useMemo(
-    () => ({
-      all: searched.length,
-      actionable: searched.filter((t) => t.actionable).length,
-      // A mobile app has no gate and no ownership check: neither locked nor unverified.
-      locked: searched.filter((t) => !isApp(t) && !t.actionable).length,
-      unverified: searched.filter((t) => !isApp(t) && t.verification_status !== "verified").length,
-    }),
+    () =>
+      Object.fromEntries(FILTERS.map((f) => [f, searched.filter(IN_FILTER[f]).length])) as Record<Filter, number>,
     [searched],
   );
-
-  const filtered = useMemo(
-    () =>
-      searched.filter((t) =>
-        filter === "all"
-          ? true
-          : filter === "actionable"
-            ? t.actionable
-            : filter === "locked"
-              ? !isApp(t) && !t.actionable
-              : !isApp(t) && t.verification_status !== "verified",
-      ),
-    [searched, filter],
-  );
+  const filtered = useMemo(() => searched.filter(IN_FILTER[filter]), [searched, filter]);
   const { sort, toggle, sorted } = useSort(filtered, SORT, { key: "project", dir: "asc" });
   const paging = usePagination(sorted, PAGE_SIZE);
   const rows = paging.pageItems;
@@ -99,14 +107,15 @@ export function TargetsPage() {
       <PageHeader
         eyebrow="Assess"
         title="Targets"
-        description="Every asset across your projects, with its live authorization-gate decision."
+        description="Every target across your projects, and whether it can be scanned now."
+        actions={<AddTargetsAction />}
       />
       <PageBody className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-full sm:w-64">
             <SearchInput
               label="Search targets"
-              placeholder="Search host, label or project"
+              placeholder="Search name, host or project"
               value={search}
               onChange={(q) => {
                 setSearch(q);
@@ -123,7 +132,7 @@ export function TargetsPage() {
             }}
             options={[
               { value: "all", label: "All", count: counts.all },
-              { value: "actionable", label: "Actionable", count: counts.actionable },
+              { value: "actionable", label: "Ready to scan", count: counts.actionable },
               { value: "locked", label: "Locked", count: counts.locked },
               { value: "unverified", label: "Unverified", count: counts.unverified },
             ]}
@@ -131,37 +140,43 @@ export function TargetsPage() {
         </div>
         <Panel className="overflow-hidden">
           {query.isPending ? (
-            <TableSkeleton rows={4} cols={6} />
+            <TableSkeleton rows={4} cols={4} />
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
           ) : rows.length > 0 ? (
             <>
-            {/* Narrower, in this order: Project, Status, Type (then said under the
-                address instead), Verification. */}
-            <Table className="@max-3xl:[&_tr>*:nth-child(3)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden" framed={false}>
-              <Thead>
-                <Tr>
-                  <SortTh sortKey="target" sort={sort} onSort={toggle}>Target</SortTh>
-                  <SortTh sortKey="type" sort={sort} onSort={toggle}>Type</SortTh>
-                  <SortTh sortKey="project" sort={sort} onSort={toggle}>Project</SortTh>
-                  <SortTh sortKey="verification" sort={sort} onSort={toggle}>Verification</SortTh>
-                  <SortTh sortKey="status" sort={sort} onSort={toggle}>Status</SortTh>
-                  <SortTh sortKey="gate" sort={sort} onSort={toggle} className="text-right">Gate</SortTh>
-                </Tr>
-              </Thead>
-              <Tbody>
-                {rows.map((t) => {
-                  const vs = VERIFICATION_STATUS[t.verification_status];
-                  return (
+              {/* Narrower, in this order: Type, then Project — each said under the
+                  target's address instead. */}
+              <Table
+                className="@max-2xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+                framed={false}
+              >
+                <Thead>
+                  <Tr>
+                    <SortTh sortKey="target" sort={sort} onSort={toggle}>
+                      Target
+                    </SortTh>
+                    <SortTh sortKey="type" sort={sort} onSort={toggle}>
+                      Type
+                    </SortTh>
+                    <SortTh sortKey="project" sort={sort} onSort={toggle}>
+                      Project
+                    </SortTh>
+                    <SortTh sortKey="state" sort={sort} onSort={toggle} className="text-right">
+                      State
+                    </SortTh>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {rows.map((t) => (
                     <Tr key={t.id}>
                       <Td className={TARGET_CELL}>
-                        <Link
-                          to={targetPath(t.project_id, t.id)}
-                          className="block font-mono text-xs text-fg hover:underline"
-                        >
-                          <TargetAddress baseUrl={t.base_url} />
-                        </Link>
-                        <TargetSubtitle label={t.label} type={t.type} />
+                        <TargetName target={t} to={targetPath(t.project_id, t.id)}>
+                          <div className="truncate text-xs text-fg-subtle @2xl:hidden">
+                            {TARGET_TYPE[t.type]}
+                            <span className="@lg:hidden"> · {t.project_name}</span>
+                          </div>
+                        </TargetName>
                       </Td>
                       <Td>
                         <TargetTypeLabel type={t.type} />
@@ -171,47 +186,14 @@ export function TargetsPage() {
                           {t.project_name}
                         </Link>
                       </Td>
-                      <Td className="whitespace-nowrap">
-                        {isApp(t) ? (
-                          <span className="text-xs text-fg-subtle">Not needed</span>
-                        ) : (
-                          <StatusDot tone={vs.tone} label={vs.label} />
-                        )}
-                      </Td>
-                      <Td>
-                        {isApp(t) ? (
-                          <span className="text-xs text-fg-subtle">—</span>
-                        ) : (
-                          <Badge tone={t.status === "ready" ? "accent" : "outline"} mono>
-                            {t.status}
-                          </Badge>
-                        )}
-                      </Td>
                       <Td className="text-right whitespace-nowrap">
-                        {isApp(t) ? (
-                          <Tooltip content={t.gate_reasons.join(" · ")}>
-                            <button type="button" className="cursor-default">
-                              <Badge tone="outline">static analysis</Badge>
-                            </button>
-                          </Tooltip>
-                        ) : t.actionable ? (
-                          <Badge tone="accent">
-                            <ShieldCheck /> actionable
-                          </Badge>
-                        ) : (
-                          <Tooltip content={t.gate_reasons.join(" · ") || "Locked"}>
-                            <button type="button" className="cursor-default">
-                              <Badge tone="outline">locked</Badge>
-                            </button>
-                          </Tooltip>
-                        )}
+                        <TargetStateChip target={t} />
                       </Td>
                     </Tr>
-                  );
-                })}
-              </Tbody>
-            </Table>
-            <Pagination {...paging} />
+                  ))}
+                </Tbody>
+              </Table>
+              <Pagination {...paging} />
             </>
           ) : query.data && query.data.length > 0 ? (
             <EmptyState title="No targets match" description="Try a different search or filter." />
@@ -219,7 +201,7 @@ export function TargetsPage() {
             <EmptyState
               icon={Crosshair}
               title="No targets yet"
-              description="Targets are registered inside a project."
+              description="Targets are added to a project."
               action={
                 <Button asChild size="sm">
                   <Link to="/projects">Go to projects</Link>
@@ -230,5 +212,61 @@ export function TargetsPage() {
         </Panel>
       </PageBody>
     </div>
+  );
+}
+
+/** "Add targets": choose the project they go to, then the project's own
+ *  Add targets dialog. A closed project takes none; a draft one does. */
+function AddTargetsAction() {
+  const { can } = useAuth();
+  const allowed = can("targets:manage") && can("projects:read");
+  const [chosen, setChosen] = useState<Project | null>(null);
+  const projects = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api.get<Project[]>("/projects"),
+    enabled: allowed,
+  });
+  if (!allowed) return null;
+  const open = (projects.data ?? [])
+    .filter((p) => p.status !== "closed")
+    // Active first, then drafts; by name within each.
+    .sort((a, b) => Number(a.status !== "active") - Number(b.status !== "active") || a.name.localeCompare(b.name));
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="primary">
+            <Plus /> Add targets <ChevronDown />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="max-h-80 max-w-80 overflow-y-auto">
+          <DropdownMenuLabel>To project</DropdownMenuLabel>
+          {projects.isPending ? (
+            <DropdownMenuItem disabled>Loading…</DropdownMenuItem>
+          ) : open.length === 0 ? (
+            <DropdownMenuItem disabled>No project is open</DropdownMenuItem>
+          ) : (
+            open.map((p) => (
+              <DropdownMenuItem key={p.id} onSelect={() => setChosen(p)}>
+                <span className="min-w-0 truncate">{p.name}</span>
+                <span className="ml-auto shrink-0 pl-3 text-xs text-fg-subtle">
+                  {p.status === "draft" ? "Draft" : p.organization_name}
+                </span>
+              </DropdownMenuItem>
+            ))
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {chosen && (
+        <AddTargetsDialog
+          key={chosen.id}
+          project={chosen}
+          open
+          onOpenChange={(o) => !o && setChosen(null)}
+          trigger={null}
+          showProject
+        />
+      )}
+    </>
   );
 }

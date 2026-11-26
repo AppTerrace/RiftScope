@@ -158,24 +158,25 @@ describe("a mobile app among a project's targets", () => {
   it("is listed by its package, with no ownership check and no gate of its own", async () => {
     serve();
     renderProject(["projects:read", "targets:read", "targets:verify"]);
-    const row = (await screen.findByRole("link", { name: "com.example.shop" })).closest("tr")!;
-    expect(within(row).getByText("Shop")).toBeInTheDocument();
-    expect(within(row).getByText("Not needed")).toBeInTheDocument();
+    // Named first, its package under its name.
+    const row = (await screen.findByRole("link", { name: "Shop" })).closest("tr")!;
+    expect(within(row).getByTitle("com.example.shop")).toBeInTheDocument();
+    // One state says why there is no ownership check or gate to pass.
+    expect(within(row).getByRole("button", { name: /^Static analysis/ })).toBeInTheDocument();
     expect(within(row).getByText("Analysed")).toBeInTheDocument();
-    // The table has no Gate column: a target's own page says whether it may be scanned.
     expect(screen.queryByRole("columnheader", { name: "Gate" })).not.toBeInTheDocument();
-    expect(within(row).queryByText("static analysis")).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Verification" })).not.toBeInTheDocument();
     expect(within(row).queryByText("locked")).not.toBeInTheDocument();
     // It cannot be picked for an authorization letter…
     expect(within(row).getByRole("checkbox")).toBeDisabled();
-    // …and it is not counted against the gate: one network target, and it is actionable.
-    expect(screen.getByText("1/1 actionable")).toBeInTheDocument();
+    // …and it is not counted against the gate: one network target, and it is ready.
+    expect(screen.getByText("1 of 1 ready to scan")).toBeInTheDocument();
   });
 
   it("says what kind of target each one is, in a column of its own", async () => {
     serve();
     renderProject(["projects:read", "targets:read", "targets:verify"]);
-    const app = (await screen.findByRole("link", { name: "com.example.shop" })).closest("tr")!;
+    const app = (await screen.findByRole("link", { name: "Shop" })).closest("tr")!;
     const web = screen.getByRole("link", { name: "shop.example.test" }).closest("tr")!;
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
     const type = headers.indexOf("Type");

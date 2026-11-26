@@ -1,6 +1,6 @@
 import { Dialog, DialogContent, Kbd } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
-import { NAV } from "@/lib/nav";
+import { ADMIN_NAV, NAV, canSee } from "@/lib/nav";
 import { modKey } from "@/lib/useHotkeys";
 
 function Row({ keys, label }: { keys: string[]; label: string }) {
@@ -27,8 +27,12 @@ export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenC
         <Row keys={["["]} label="Collapse or expand the sidebar" />
         <Row keys={["/"]} label="Search the current list" />
         <div className="label-mono mt-4 mb-1">Go to</div>
-        {NAV.filter((n) => !n.permission || can(n.permission)).map((n) => (
-          <Row key={n.id} keys={["G", n.key.toUpperCase()]} label={n.label} />
+        {[...NAV, ...ADMIN_NAV.slice(1)].filter((n) => canSee(n, can)).map((n) => (
+          <Row
+            key={n.id}
+            keys={["G", n.key.toUpperCase()]}
+            label={n.group === "Admin" ? `Admin · ${n.label}` : n.label}
+          />
         ))}
       </DialogContent>
     </Dialog>

@@ -22,6 +22,7 @@ from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import (
     Confidence,
     FindingStatus,
+    LatestRun,
     Priority,
     ResolutionStack,
     ScanEngine,
@@ -52,13 +53,14 @@ from app.schemas import (
     FindingScreenshotOut,
     FindingSummaryOut,
     FindingTriageIn,
+    FindingViewsOut,
     ManualFindingIn,
     ResolutionGuideOut,
     RiskAcceptIn,
     SeverityConfirmIn,
 )
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
-from app.serializers import finding_out, finding_row_out, resolution_guide_out
+from app.serializers import finding_out, finding_row_out, resolution_guide_out, run_ref_out
 
 router = APIRouter(tags=["findings"])
 
@@ -89,18 +91,55 @@ UNRESOLVED = (
 )
 
 
+def _assignee_names(db: DbSession, findings: list[Finding]) -> dict[uuid.UUID, str]:
+    """The name of whoever each finding is assigned to: a name only, which a
+    client viewer may see too (finding_out shows them no more)."""
+    ids = {f.assignee_id for f in findings if f.assignee_id}
+    if not ids:
+        return {}
+    # Never the email: the row goes to client viewers as well.
+    return {
+        uid: name or "Assigned"
+        for uid, name in db.execute(select(User.id, User.name).where(User.id.in_(ids)))
+    }
+
+
+def _runs_of(db: DbSession, findings: list[Finding]) -> dict[uuid.UUID, Scan]:
+    """The scans the findings were first and last reported by, by id."""
+    ids = {i for f in findings for i in (f.first_scan_id, f.last_scan_id) if i}
+    if not ids:
+        return {}
+    return {s.id: s for s in db.scalars(select(Scan).where(Scan.id.in_(ids)))}
+
+
 def _rows(db: DbSession, findings: list[Finding], *, ordered: bool = False) -> list[FindingRowOut]:
     """``ordered``: the query already put the findings in the order asked for."""
     target_ids = {f.target_id for f in findings}
-    hosts = (
-        dict(db.execute(select(Target.id, Target.hostname).where(Target.id.in_(target_ids))).all())
+    targets = (
+        {
+            tid: (host, label)
+            for tid, host, label in db.execute(
+                select(Target.id, Target.hostname, Target.label).where(Target.id.in_(target_ids))
+            ).all()
+        }
         if target_ids
         else {}
     )
     latest = latest_scans(db, target_ids)
     apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
+    names = _assignee_names(db, findings)
+    runs = _runs_of(db, findings)
     out = [
-        finding_row_out(f, hosts.get(f.target_id, ""), latest_run(f, latest, apk)) for f in findings
+        finding_row_out(
+            f,
+            targets.get(f.target_id, ("", ""))[0],
+            latest_run(f, latest, apk),
+            label=targets.get(f.target_id, ("", ""))[1] or "",
+            assignee_name=names.get(f.assignee_id, "") if f.assignee_id else "",
+            found_by=runs.get(f.first_scan_id),
+            last_seen_by=runs.get(f.last_scan_id),
+        )
+        for f in findings
     ]
     if not ordered:
         out.sort(
@@ -133,6 +172,45 @@ PageLimit = Annotated[int, Query(ge=1, le=1000)]
 PageOffset = Annotated[int, Query(ge=0)]
 FindingSort = Literal["priority", "severity", "title", "target", "cvss", "status", "last_seen"]
 SortDir = Literal["asc", "desc"]
+# The saved views of the queue (web: the tabs above the Findings list).
+FindingView = Literal[
+    "open", "triage", "retest", "developers", "mine", "not_retested", "closed", "all"
+]
+CLOSED_STATUSES = (
+    FindingStatus.CLOSED,
+    FindingStatus.REMEDIATED,
+    FindingStatus.FALSE_POSITIVE,
+    FindingStatus.RISK_ACCEPTED,
+)
+_VIEW_STATUSES: dict[str, tuple[FindingStatus, ...]] = {
+    "open": UNRESOLVED,
+    "triage": (FindingStatus.OPEN, FindingStatus.REOPENED),
+    "retest": (FindingStatus.FIX_CLAIMED, FindingStatus.RETEST),
+    "developers": (FindingStatus.ASSIGNED, FindingStatus.IN_PROGRESS),
+    "mine": UNRESOLVED,
+    "not_retested": UNRESOLVED,
+    "closed": CLOSED_STATUSES,
+}
+
+
+def _in_view(stmt, view: str | None, user: User):
+    """The part of a saved view a query can say. "not_retested" also needs
+    how each finding stands with its target's latest run: see _not_retested."""
+    if view is None or view == "all":
+        return stmt
+    stmt = stmt.where(Finding.status.in_(_VIEW_STATUSES[view]))
+    if view == "mine":
+        stmt = stmt.where(Finding.assignee_id == user.id)
+    return stmt
+
+
+def _not_retested(db: DbSession, findings: list[Finding]) -> list[Finding]:
+    """The findings the latest run of their target did not check again: still
+    open, and not taken as fixed (app/findings_scope.py, NOT_CHECKED)."""
+    latest = latest_scans(db, {f.target_id for f in findings})
+    apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
+    return [f for f in findings if latest_run(f, latest, apk) == LatestRun.NOT_CHECKED]
+
 
 # Critical first is "descending": the rank grows with the severity.
 _SEVERITY_ORDER = case(
@@ -244,13 +322,21 @@ def list_all_findings(
     direction: SortDir | None = Query(default=None, alias="dir"),
     limit: PageLimit = 200,
     offset: PageOffset = 0,
+    view: FindingView | None = None,
 ) -> list[FindingRowOut]:
     """Findings across the projects the user can see — the triage queue.
 
     ``unresolved`` keeps the statuses that still need work; ``lead`` keeps the
     leads (true) or what is established (false); ``q`` searches the title, CWE,
-    CVE, endpoint, parameter, OWASP category and target host."""
-    stmt = _queue(user, severity, status_filter, priority, unresolved, q, lead)
+    CVE, endpoint, parameter, OWASP category and target host. ``view`` keeps one
+    saved view of the queue (FindingView)."""
+    stmt = _in_view(
+        _queue(user, severity, status_filter, priority, unresolved, q, lead), view, user
+    )
+    if view == "not_retested":
+        kept = _not_retested(db, list(db.scalars(stmt.order_by(*_order(sort, direction)))))
+        response.headers["X-Total-Count"] = str(len(kept))
+        return _rows(db, kept[offset : offset + limit], ordered=True)
     total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
     response.headers["X-Total-Count"] = str(total)
     page = db.scalars(stmt.order_by(*_order(sort, direction)).limit(limit).offset(offset))
@@ -267,11 +353,27 @@ def summarize_findings(
     unresolved: bool = False,
     lead: bool | None = None,
     q: Annotated[str, Query(max_length=200)] = "",
+    view: FindingView | None = None,
 ) -> FindingSummaryOut:
     """How many findings pass the same filters as the list, by severity and by
     status: the numbers a page shows without loading the findings themselves.
     ``leads`` is how many of them are leads."""
-    matching = _queue(user, severity, status_filter, priority, unresolved, q, lead).order_by(None)
+    matching = _in_view(
+        _queue(user, severity, status_filter, priority, unresolved, q, lead), view, user
+    ).order_by(None)
+    if view == "not_retested":
+        kept = _not_retested(db, list(db.scalars(matching)))
+        by_sev = dict.fromkeys(Severity, 0)
+        by_state = dict.fromkeys(FindingStatus, 0)
+        for f in kept:
+            by_sev[f.severity] += 1
+            by_state[f.status] += 1
+        return FindingSummaryOut(
+            total=len(kept),
+            by_severity=by_sev,
+            by_status=by_state,
+            leads=sum(1 for f in kept if triage.is_lead(f.status, f.confidence, f.is_manual)),
+        )
     leads = db.scalar(select(func.count()).select_from(matching.where(_is_lead()).subquery()))
     counts = matching.with_only_columns(Finding.severity, Finding.status, func.count()).group_by(
         Finding.severity, Finding.status
@@ -286,6 +388,32 @@ def summarize_findings(
         by_severity=by_severity,
         by_status=by_status,
         leads=leads or 0,
+    )
+
+
+@router.get("/findings/views", response_model=FindingViewsOut)
+def count_finding_views(user: Reader, db: DbSession) -> FindingViewsOut:
+    """How many of the findings ``user`` can see each saved view holds."""
+    base = _queue(user, None, None, None, False, "").order_by(None)
+    by_status = dict(
+        db.execute(
+            base.with_only_columns(Finding.status, func.count()).group_by(Finding.status)
+        ).all()
+    )
+
+    def count(statuses: tuple[FindingStatus, ...]) -> int:
+        return sum(by_status.get(s, 0) for s in statuses)
+
+    open_now = list(db.scalars(base.where(Finding.status.in_(UNRESOLVED))))
+    return FindingViewsOut(
+        open=count(UNRESOLVED),
+        triage=count(_VIEW_STATUSES["triage"]),
+        retest=count(_VIEW_STATUSES["retest"]),
+        developers=count(_VIEW_STATUSES["developers"]),
+        mine=sum(1 for f in open_now if f.assignee_id == user.id),
+        not_retested=len(_not_retested(db, open_now)),
+        closed=count(CLOSED_STATUSES),
+        all=sum(by_status.values()),
     )
 
 
@@ -430,7 +558,18 @@ def _get_finding(
 
 @router.get("/findings/{finding_id}", response_model=FindingOut)
 def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOut:
-    return finding_out(_get_finding(db, user, finding_id), viewer=user)
+    finding = _get_finding(db, user, finding_id)
+    out = finding_out(finding, viewer=user)
+    target = db.get(Target, finding.target_id)
+    if target is not None:
+        out.target_label = target.label or ""
+        out.target_hostname = target.hostname
+    runs = _runs_of(db, [finding])
+    out.found_by = run_ref_out(runs.get(finding.first_scan_id))
+    out.last_seen_by = run_ref_out(runs.get(finding.last_scan_id))
+    apk = ApkScope(db, {finding.target_id} if finding.engine == ScanEngine.APK else set())
+    out.latest_run = latest_run(finding, latest_scans(db, {finding.target_id}), apk)
+    return out
 
 
 def _exchanges(db: DbSession, finding_id: uuid.UUID) -> list[FindingExchange]:

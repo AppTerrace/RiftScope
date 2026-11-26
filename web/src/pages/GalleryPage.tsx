@@ -99,7 +99,6 @@ export function GalleryPage() {
   return (
     <div>
       <PageHeader
-        eyebrow="System"
         title="Design system"
         description="Tokens first, components second. Every screen in RiftScope is assembled from what's on this page."
       />

@@ -108,6 +108,17 @@ const STATUS_META: Record<
   rejected: { label: "Rejected", dot: "danger", badge: "danger" },
 };
 
+/** What an agent works on, in words (the API names it spec_document, apk_analysis, …). */
+const SUBJECT_LABEL: Record<string, string> = {
+  spec_document: "Spec",
+  target: "Target",
+  finding: "Finding",
+  project: "Project",
+  apk_analysis: "App build",
+  scan: "Scan",
+  pentest: "Pentest",
+};
+
 export function AiConsolePage() {
   const { can } = useAuth();
   const canApprove = can("ai:approve");
@@ -152,8 +163,7 @@ export function AiConsolePage() {
   return (
     <div>
       <PageHeader
-        eyebrow="System"
-        title="AI Console"
+        title="AI agents"
         description="The AI only proposes; a person approves every change."
         info="The AI only proposes — every suggestion is reviewed and approved by a human before the deterministic engine acts. Target content is passed as data, never instructions, and evidence is redacted before any model sees it."
         actions={<NewProposalButton agents={agentsQ.data ?? []} enabled={!!s?.enabled && s.mode !== "misconfigured"} />}
@@ -244,7 +254,7 @@ export function AiConsolePage() {
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="text-sm font-medium text-fg">{a.title}</span>
-                        <Badge tone="outline" mono>{a.subject_type}</Badge>
+                        <Badge tone="outline">{SUBJECT_LABEL[a.subject_type] ?? a.subject_type}</Badge>
                         {/* Two lines on the card; a longer description is all in the tip. */}
                         {a.description.length > AGENT_LINES && <InfoTip label={`About ${a.title}`}>{a.description}</InfoTip>}
                       </div>

@@ -22,7 +22,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { displayAddress } from "@/lib/format";
 import { score } from "@/lib/fuzzy";
-import { NAV, targetPath } from "@/lib/nav";
+import { ADMIN_NAV, NAV, canSee, targetPath } from "@/lib/nav";
 import type { FindingRow, Project } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { useDebounced } from "@/lib/useDebounced";
@@ -94,10 +94,11 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       fn();
     };
     return [
-      ...NAV.filter((n) => !n.permission || can(n.permission)).map((n) => ({
+      // The menu's pages, then the Admin area's, which the menu reaches in one entry.
+      ...[...NAV, ...ADMIN_NAV.slice(1)].filter((n) => canSee(n, can)).map((n) => ({
         id: `go-${n.id}`,
         group: "Go to",
-        label: n.label,
+        label: n.group === "Admin" ? `Admin · ${n.label}` : n.label,
         hint: n.description,
         icon: n.icon,
         keys: ["G", n.key.toUpperCase()],
@@ -132,7 +133,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         hint: `${f.severity} · ${f.target_hostname}`,
         keywords: `${f.cwe} ${f.cve} ${f.endpoint} ${f.param} ${f.owasp_category}`,
         icon: ShieldAlert,
-        run: close(() => navigate(`/findings?finding=${f.id}`)),
+        run: close(() => navigate(`/findings/${f.id}`)),
       })),
     ];
   }, [can, logout, navigate, onOpenChange, setTheme, projects.data, targets.data, findings.data]);

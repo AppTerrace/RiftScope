@@ -163,7 +163,6 @@ export function UsersPage() {
   return (
     <div>
       <PageHeader
-        eyebrow="Govern"
         title="Users"
         description="Who can sign in and what they can do."
         info="Role changes take effect immediately — affected sessions are signed out."

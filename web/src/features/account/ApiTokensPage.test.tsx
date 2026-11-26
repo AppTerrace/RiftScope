@@ -152,11 +152,20 @@ describe("ApiTokensPage", () => {
       name: "Standard: API tokens need Standard or above. This install runs Community.",
     });
     expect(marker).toHaveTextContent("Standard");
-    expect(screen.getByRole("button", { name: "Create token" })).toBeDisabled();
+    // No button that cannot be used: the note says why, and what still works.
+    expect(screen.queryByRole("button", { name: "Create token" })).not.toBeInTheDocument();
     expect(screen.getByText(/Tokens already created keep working\./)).toBeInTheDocument();
     // What exists is not taken away: the token is listed and can be revoked.
     expect(screen.getByText("GitLab pipeline")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Revoke" })).toBeEnabled();
+  });
+
+  it("is one line when the edition lacks API tokens and none were made before", async () => {
+    renderPage({ license: entitlements("community") });
+    expect(await screen.findByText(/Tokens already created keep working\./)).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 20)); // the lists have been read
+    expect(screen.queryByText("Your tokens")).not.toBeInTheDocument();
+    expect(screen.queryByText("No API tokens yet")).not.toBeInTheDocument();
   });
 
   it("shows no marker when the edition includes API tokens", async () => {

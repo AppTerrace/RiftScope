@@ -23,7 +23,6 @@ import {
   TableSkeleton,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
-import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { isInFlight } from "@/features/scans/queue";
 import {
@@ -53,6 +52,7 @@ import {
   WEEKDAYS,
   type CadenceDraft,
 } from "./schedules";
+import { EditionLock } from "@/features/licensing/EditionLock";
 
 /** A target's recurring scans. A schedule runs only under a standing approval,
  *  never runs destructive checks, and each run goes through the queue and the
@@ -62,7 +62,9 @@ export function SchedulesPanel({ targetId, range = false }: { targetId: string; 
   const { can, user } = useAuth();
   const canRun = can("scans:run");
   // Without the edition a schedule can still be paused or deleted, not started.
-  const licensed = useEntitlements().has("scan.schedules");
+  const ent = useEntitlements();
+  const licensed = ent.has("scan.schedules");
+  const locked = !!ent.needs("scan.schedules");
   const qc = useQueryClient();
   const key = ["target", targetId, "schedules"];
   const query = useQuery({
@@ -123,36 +125,40 @@ export function SchedulesPanel({ targetId, range = false }: { targetId: string; 
         title="Schedules"
         info="Run a non-destructive scan of this target on a timetable. A schedule needs a reviewer's standing approval before it runs."
         actions={
-          canRun ? (
-            <>
-              <EditionBadge feature="scan.schedules" />
-              <ScheduleDialog
-                targetId={targetId}
-                range={range}
-                onSaved={refresh}
-                trigger={
-                  <Button size="sm" disabled={!licensed}>
-                    <Plus /> New schedule
-                  </Button>
-                }
-              />
-            </>
+          canRun && !locked ? (
+            <ScheduleDialog
+              targetId={targetId}
+              range={range}
+              onSaved={refresh}
+              trigger={
+                <Button size="sm" disabled={!licensed}>
+                  <Plus /> New schedule
+                </Button>
+              }
+            />
           ) : undefined
         }
       />
-      <FeatureNote feature="scan.schedules" className="border-b border-border px-3.5 py-2">
-        {schedules.length > 0 ? "Schedules are kept; their runs are skipped." : null}
-      </FeatureNote>
+      {/* Without the edition: one line in place of the form, and what becomes
+          of the schedules already made. */}
+      {locked && (
+        <div className="space-y-1 border-b border-border px-3.5 py-2.5 last:border-b-0">
+          <EditionLock feature="scan.schedules" />
+          {schedules.length > 0 && <p className="text-xs text-fg-muted">Schedules are kept; their runs are skipped.</p>}
+        </div>
+      )}
       {query.isPending ? (
         <TableSkeleton rows={2} cols={3} />
       ) : query.isError ? (
         <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
       ) : schedules.length === 0 ? (
-        <EmptyState
-          icon={CalendarClock}
-          title="No schedules"
-          description="Run a non-destructive scan of this target on a timetable."
-        />
+        !locked && (
+          <EmptyState
+            icon={CalendarClock}
+            title="No schedules"
+            description="Run a non-destructive scan of this target on a timetable."
+          />
+        )
       ) : (
         <ul className="divide-y divide-border">
           {schedules.map((s) => {

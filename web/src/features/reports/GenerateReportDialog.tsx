@@ -24,10 +24,11 @@ import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { dateTime, displayAddress } from "@/lib/format";
-import { REPORT_FORMAT, REPORT_FORMATS, REPORT_KIND, REPORT_LANG } from "@/lib/labels";
+import { REPORT_FORMAT, REPORT_FORMATS, REPORT_KIND } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Report, ReportFormat, ReportKind, ReportLang } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
+import { REPORT_LANGS, REPORT_LANGUAGE } from "./language";
 import { coversTargets, reportScope } from "./scope";
 
 export function GenerateReportDialog({
@@ -89,7 +90,8 @@ export function GenerateReportDialog({
         target_ids: targetIds,
       }),
     onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: ["reports", projectId] });
+      // This project's list, and the Reports page's list of every project.
+      qc.invalidateQueries({ queryKey: ["reports"] });
       setOpen(false);
       toast("Report generated", {
         tone: "success",
@@ -229,8 +231,8 @@ export function GenerateReportDialog({
               <Select value={lang} onValueChange={(v) => setLang(v as ReportLang)}>
                 <SelectTrigger id="r-lang"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {(Object.keys(REPORT_LANG) as ReportLang[]).map((l) => (
-                    <SelectItem key={l} value={l}>{REPORT_LANG[l]}</SelectItem>
+                  {REPORT_LANGS.map((l) => (
+                    <SelectItem key={l} value={l}>{REPORT_LANGUAGE[l]}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

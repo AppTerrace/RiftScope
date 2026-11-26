@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, RotateCw, Square, X } from "lucide-react";
 
-import { Button } from "@/components/ui";
+import { Button, DialogClose } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
@@ -9,8 +9,10 @@ import type { Scan } from "@/lib/types";
 import { portsSpec } from "./ports";
 import { approvedToast, WAITING } from "./queue";
 
-/** Inline approve/reject actions, reused in the dashboard and detail. */
-export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) {
+/** Approving, rejecting and stopping one scan, with what each refreshes and
+ *  says. `can` is false for someone who may not run scans: every one of
+ *  these calls a scans:run endpoint. */
+function useScanDecision(scan: Scan) {
   const qc = useQueryClient();
   const { can, user } = useAuth();
   // Four eyes: when the approval policy asks for it, the requester cannot approve.
@@ -42,7 +44,6 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
     },
     onError: (e) => toast("Couldn't reject", { tone: "error", description: (e as ApiError).message }),
   });
-
   const stop = useMutation({
     mutationFn: () => api.post<Scan>(`/scans/${scan.id}/stop`),
     onSuccess: (s) => {
@@ -58,9 +59,15 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
     },
     onError: (e) => toast("Couldn't stop", { tone: "error", description: (e as ApiError).message }),
   });
+  return { can: can("scans:run"), needsOther, waiting, approve, reject, stop };
+}
+
+/** Inline approve/reject actions, reused in the dashboard and detail. */
+export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) {
+  const { can, needsOther, waiting, approve, reject, stop } = useScanDecision(scan);
 
   // All actions call scans:run endpoints; viewers without it would only get a 403.
-  if (!can("scans:run")) return null;
+  if (!can) return null;
 
   if (scan.status === "running" || waiting) {
     // A stop already asked for (here or by someone else) is winding the run down.
@@ -113,6 +120,49 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
     );
   }
   return null;
+}
+
+/** The decision on a plan, at the foot of the dialog that shows it — after
+ *  the summary, not above it: who is recorded, then Reject and Approve.
+ *  Renders nothing for a scan that waits for no decision, or for someone
+ *  who may not make one. */
+export function PlanDecisionFooter({ scan }: { scan: Scan }) {
+  const { can, needsOther, approve, reject } = useScanDecision(scan);
+  if (!can || scan.status !== "awaiting_approval") return null;
+  return (
+    <DecisionBar
+      note={needsOther ? "You asked for this scan: a second person must approve it." : "You are recorded as the approver."}
+    >
+      <DialogClose asChild>
+        <Button size="sm">Close</Button>
+      </DialogClose>
+      <Button size="sm" variant="danger" loading={reject.isPending} onClick={() => reject.mutate()}>
+        <X /> Reject
+      </Button>
+      <Button
+        size="sm"
+        variant="primary"
+        loading={approve.isPending}
+        disabled={needsOther}
+        title={needsOther ? "You requested this scan — a second person must approve it" : undefined}
+        onClick={() => approve.mutate()}
+      >
+        <Check /> {needsOther ? "Needs a second approver" : "Approve"}
+      </Button>
+    </DecisionBar>
+  );
+}
+
+/** A dialog footer that decides something: a short line on the left saying
+ *  who is recorded, the buttons on the right; it wraps on a phone. */
+export function DecisionBar({ note, children }: { note?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex w-full flex-wrap items-center justify-end gap-x-2 gap-y-1.5">
+      {/* On a phone the line takes a row of its own, the buttons the next. */}
+      {note && <span className="mr-auto basis-full text-xs text-fg-muted sm:basis-auto">{note}</span>}
+      {children}
+    </div>
+  );
 }
 
 const ENDED = new Set(["completed", "failed", "killed", "cancelled"]);

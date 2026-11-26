@@ -38,7 +38,10 @@ export const TabsTrigger = forwardRef<
       {...props}
     >
       {children}
-      {count !== undefined && <span className="font-mono text-2xs text-fg-subtle tabular-nums">{count}</span>}
+      {count !== undefined && " "}
+      {count !== undefined && (
+        <span className="font-mono text-2xs text-fg-subtle tabular-nums">{count.toLocaleString()}</span>
+      )}
     </TabsPrimitive.Trigger>
   );
 });

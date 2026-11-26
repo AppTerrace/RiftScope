@@ -453,6 +453,11 @@ def _scan_page(db: DbSession, response: Response, where, limit: int, offset: int
         dispatch.queue_positions(db) if any(s.status in dispatch.WAITING for s in rows) else {}
     )
     out = [scan_row_out(s, positions) for s in rows]
+    asked = {s.requested_by for s in rows if s.requested_by}
+    if asked:
+        names = dict(db.execute(select(User.id, User.name).where(User.id.in_(asked))).all())
+        for row in out:
+            row.requested_by_name = names.get(row.requested_by) or ""
     # A pentest's rounds are listed as one run: what they found between them.
     pentest_ids = {s.pentest_id for s in rows if s.pentest_id is not None}
     if pentest_ids:

@@ -205,7 +205,7 @@ function CaseRow({ item, canMark, onMark }: { item: MethodologyItem; canMark: bo
           <ul className="space-y-0.5">
             {item.findings.map((f) => (
               <li key={f.id} className="truncate text-xs">
-                <Link to={`/findings?finding=${f.id}`} className="text-fg underline-offset-2 hover:underline">
+                <Link to={`/findings/${f.id}`} className="text-fg underline-offset-2 hover:underline">
                   {f.title}
                 </Link>{" "}
                 <span className="font-mono text-2xs text-fg-subtle uppercase">{f.severity}</span>

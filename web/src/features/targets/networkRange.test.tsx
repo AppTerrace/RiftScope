@@ -145,7 +145,7 @@ describe("a network range's target page", () => {
     return { calls, schedules };
   }
 
-  it("has scans, the gate and its verification, and nothing that is about an application", async () => {
+  it("has runs, an authorization and its verification, and nothing that is about an application", async () => {
     const { calls } = serve();
     expect(await screen.findByRole("heading", { name: "Office LAN" })).toBeInTheDocument();
     // The range as written: not a link, and no scheme put in front of it.
@@ -155,9 +155,11 @@ describe("a network range's target page", () => {
     // Its type, in the header and over the panel that says how it is tested.
     expect(screen.getAllByText("Network range")).toHaveLength(2);
 
-    for (const present of ["Scans", "Schedules", "Gate", "Verification", "How it is tested"]) {
+    for (const present of ["Recent runs", "Next steps", "Authorization", "How it is tested"]) {
       expect(await screen.findByRole("heading", { name: present })).toBeInTheDocument();
     }
+    // A range has no pentest: its latest results are its latest scan alone.
+    expect(screen.queryByRole("heading", { name: "Pentest" })).not.toBeInTheDocument();
     // Why it has none of them is a click away, beside the panel's title.
     await userEvent.click(screen.getByRole("button", { name: "About How it is tested" }));
     expect(
@@ -166,17 +168,24 @@ describe("a network range's target page", () => {
       ),
     ).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
-    // A range keeps no coverage; its settings are a tab of their own.
+    // A range keeps no coverage; its runs and settings are tabs of their own.
     expect(screen.queryByRole("tab", { name: "Coverage" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /^Runs/ }));
+    for (const present of ["Scans", "Schedules"]) {
+      expect(await screen.findByRole("heading", { name: present })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("heading", { name: "Pentest" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Settings" }));
     expect(await screen.findByRole("heading", { name: "This target" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Delete target" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Verification" })).toBeInTheDocument();
     for (const absent of ["Login", "Function catalog", "Flows"]) {
       expect(screen.queryByRole("heading", { name: absent })).not.toBeInTheDocument();
     }
-    expect(screen.getByRole("button", { name: /Run scan/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /New scan/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Delete target…" })).toBeInTheDocument();
     // Neither the login nor the catalog asked the API for anything: both would be refused.
-    expect(calls.some((c) => /\/auth|\/specs|\/catalog|\/apk/.test(c))).toBe(false);
+    expect(calls.some((c) => /\/auth|\/specs|\/catalog|\/apk|\/pentests|\/methodology/.test(c))).toBe(false);
   });
 
   it("keeps the rate ceiling of its scan settings, and drops the paths, headers and certificate", async () => {
@@ -189,7 +198,7 @@ describe("a network range's target page", () => {
   });
 
   it("schedules a scan by its profile, ports and rate", async () => {
-    const { schedules } = serve();
+    const { schedules } = serve(RANGE, "/projects/p1/targets/t3?tab=runs");
     await userEvent.click(await screen.findByRole("button", { name: /New schedule/ }));
     const dialog = within(await screen.findByRole("dialog", { name: "New schedule" }));
     const profiles = within(dialog.getByRole("radiogroup", { name: "Scan profile" })).getAllByRole("radio");

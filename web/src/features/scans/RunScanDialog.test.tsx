@@ -10,7 +10,7 @@ import { RunScanDialog } from "./RunScanDialog";
 
 const TARGET = { id: "t1", project_id: "p1", hostname: "shop.example", type: "web_app" } as Target;
 
-/** Opens the dialog and presses "Build plan"; the server answers `refusal`. */
+/** Opens the dialog and presses "Create plan"; the server answers `refusal`. */
 async function buildPlan(refusal: Response) {
   stubApi((method, path) => {
     if (method === "POST" && path === "/targets/t1/scans") return refusal;
@@ -32,7 +32,7 @@ async function buildPlan(refusal: Response) {
     { permissions: ["scans:run"] },
   );
   await userEvent.click(screen.getByRole("button", { name: "Run scan" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Build plan" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create plan" }));
   return within(await screen.findByRole("dialog")).findByRole("alert");
 }
 
@@ -100,7 +100,7 @@ describe("RunScanDialog · rendering the crawl's pages", () => {
       { permissions: ["scans:run"] },
     );
     await userEvent.click(screen.getByRole("button", { name: "Run scan" }));
-    await screen.findByRole("button", { name: "Build plan" });
+    await screen.findByRole("button", { name: "Create plan" });
     return bodies;
   }
 
@@ -110,7 +110,7 @@ describe("RunScanDialog · rendering the crawl's pages", () => {
     expect(screen.queryByRole("switch", { name: "Render pages in a browser" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("switch", { name: "Crawl the site first" }));
     await userEvent.click(await screen.findByRole("switch", { name: "Render pages in a browser" }));
-    await userEvent.click(screen.getByRole("button", { name: "Build plan" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create plan" }));
     await vi.waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ crawl: true, render: true });
   });
@@ -119,7 +119,7 @@ describe("RunScanDialog · rendering the crawl's pages", () => {
     const bodies = await opened({});
     await userEvent.click(screen.getByRole("switch", { name: "Crawl the site first" }));
     expect(screen.queryByRole("switch", { name: "Render pages in a browser" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Build plan" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create plan" }));
     await vi.waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ crawl: true, render: false });
   });
@@ -181,7 +181,7 @@ describe("RunScanDialog · ZAP's active scan", () => {
       ),
     ).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
-    await userEvent.click(screen.getByRole("button", { name: "Build plan" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create plan" }));
     await vi.waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ use_zap: true, zap_active: true, destructive: true });
   });

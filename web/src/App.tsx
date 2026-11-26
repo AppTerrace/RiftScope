@@ -7,11 +7,11 @@ import { useSsoReturn } from "@/features/auth/useSsoReturn";
 import { ProjectDetailPage } from "@/features/projects/ProjectDetailPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { FindingsPage } from "@/features/findings/FindingsPage";
+import { HomePage } from "@/features/home/HomePage";
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
 import { TargetPage } from "@/features/targets/TargetPage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
-import { OverviewPage } from "@/pages/OverviewPage";
 import { lazyPage } from "@/lib/lazyPage";
 import { returnPath } from "@/lib/nav";
 import { BootScreen, ProtectedRoute } from "@/routes/ProtectedRoute";
@@ -33,7 +33,16 @@ const OfflinePage = lazyPage(() => import("@/features/system/OfflinePage").then(
 const ScanConfigurationPage = lazyPage(() =>
   import("@/features/system/ScanConfigurationPage").then((m) => m.ScanConfigurationPage),
 );
+// A finding's own page is opened from a list: fetched the first time one is.
+const FindingPage = lazyPage(() => import("@/features/findings/FindingPage").then((m) => m.FindingPage));
+const ApprovalsPage = lazyPage(() => import("@/features/approvals/ApprovalsPage").then((m) => m.ApprovalsPage));
+const ReportsPage = lazyPage(() => import("@/features/reports/ReportsPage").then((m) => m.ReportsPage));
 const UsersPage = lazyPage(() => import("@/features/users/UsersPage").then((m) => m.UsersPage));
+const AdminLayout = lazyPage(() => import("@/features/admin/AdminLayout").then((m) => m.AdminLayout));
+const AdminOverviewPage = lazyPage(() =>
+  import("@/features/admin/AdminOverviewPage").then((m) => m.AdminOverviewPage),
+);
+const AboutPage = lazyPage(() => import("@/features/admin/AboutPage").then((m) => m.AboutPage));
 const GalleryPage = lazyPage(() => import("@/pages/GalleryPage").then((m) => m.GalleryPage));
 
 export function App() {
@@ -53,7 +62,7 @@ export function App() {
           </ProtectedRoute>
         }
       >
-        <Route index element={<OverviewPage />} />
+        <Route index element={<HomePage />} />
         <Route
           path="projects"
           element={
@@ -98,15 +107,7 @@ export function App() {
           }
         />
         <Route
-          path="scans"
-          element={
-            <ProtectedRoute permission="targets:read">
-              <ScansDashboardPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="suppressions"
+          path="findings/rules"
           element={
             <ProtectedRoute permission="findings:triage">
               <SuppressionRulesPage />
@@ -114,69 +115,110 @@ export function App() {
           }
         />
         <Route
-          path="organizations"
+          path="findings/:findingId"
           element={
-            <ProtectedRoute permission="orgs:manage">
-              <OrganizationsPage />
+            <ProtectedRoute permission="findings:read">
+              <FindingPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="audit"
+          path="approvals"
           element={
-            <ProtectedRoute permission="audit:read">
-              <AuditPage />
+            <ProtectedRoute>
+              <ApprovalsPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="users"
+          path="reports"
           element={
-            <ProtectedRoute permission="users:read">
-              <UsersPage />
+            <ProtectedRoute permission="reports:read">
+              <ReportsPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="system/offline"
+          path="scans"
           element={
-            <ProtectedRoute permission="system:manage">
-              <OfflinePage />
+            <ProtectedRoute permission="targets:read">
+              <ScansDashboardPage />
             </ProtectedRoute>
           }
         />
+        <Route path="suppressions" element={<Moved to="/findings/rules" />} />
+        {/* The Admin area: one menu entry, its own side menu. The old addresses lead to it. */}
+        <Route path="admin" element={<AdminLayout />}>
+          <Route index element={<AdminOverviewPage />} />
+          <Route
+            path="organizations"
+            element={
+              <ProtectedRoute permission="orgs:manage">
+                <OrganizationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="users"
+            element={
+              <ProtectedRoute permission="users:read">
+                <UsersPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="audit"
+            element={
+              <ProtectedRoute permission="audit:read">
+                <AuditPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="scan-configuration"
+            element={
+              <ProtectedRoute permission="scans:run">
+                <ScanConfigurationPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="ai"
+            element={
+              <ProtectedRoute permission="ai:propose">
+                <AiConsolePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="notifications"
+            element={
+              <ProtectedRoute permission="system:manage">
+                <NotificationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="licensing"
+            element={
+              <ProtectedRoute permission="system:manage">
+                <OfflinePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="about" element={<AboutPage />} />
+        </Route>
+        <Route path="organizations" element={<Moved to="/admin/organizations" />} />
+        <Route path="users" element={<Moved to="/admin/users" />} />
+        <Route path="audit" element={<Moved to="/admin/audit" />} />
+        <Route path="system/offline" element={<Moved to="/admin/licensing" />} />
+        <Route path="system/notifications" element={<Moved to="/admin/notifications" />} />
+        <Route path="system/scan-configuration" element={<Moved to="/admin/scan-configuration" />} />
+        <Route path="system/scan-tuning" element={<Moved to="/admin/scan-configuration" />} />
+        <Route path="system/ai" element={<Moved to="/admin/ai" />} />
         {/* A mobile app is a target: its builds are on its own page. The page
             that listed them across projects is gone; its address leads here. */}
         <Route path="mobile" element={<Navigate to="/targets" replace />} />
-        <Route
-          path="system/notifications"
-          element={
-            <ProtectedRoute permission="system:manage">
-              <NotificationsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="system/scan-configuration"
-          element={
-            <ProtectedRoute permission="scans:run">
-              <ScanConfigurationPage />
-            </ProtectedRoute>
-          }
-        />
-        {/* Old path kept so existing links/bookmarks still resolve. */}
-        <Route
-          path="system/scan-tuning"
-          element={<Navigate to="/system/scan-configuration" replace />}
-        />
-        <Route
-          path="system/ai"
-          element={
-            <ProtectedRoute permission="ai:propose">
-              <AiConsolePage />
-            </ProtectedRoute>
-          }
-        />
         <Route path="account/tokens" element={<ApiTokensPage />} />
         <Route path="gallery" element={<GalleryPage />} />
       </Route>
@@ -189,6 +231,12 @@ export function App() {
 function SignedInRedirect() {
   const location = useLocation();
   return <Navigate to={returnPath(location.state)} replace />;
+}
+
+/** An old address of a page that moved: the same query and fragment, at its new place. */
+function Moved({ to }: { to: string }) {
+  const { search, hash } = useLocation();
+  return <Navigate to={`${to}${search}${hash}`} replace />;
 }
 
 function LegacyProjectRedirect() {

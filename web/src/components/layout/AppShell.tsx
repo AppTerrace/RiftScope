@@ -1,16 +1,19 @@
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
+  ChevronDown,
   ChevronRight,
-  ChevronsUpDown,
   KeyRound,
   Keyboard,
   LockKeyhole,
   LogOut,
+  Menu,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Sun,
+  X,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, useEffect, useRef, useState } from "react";
@@ -33,13 +36,14 @@ import {
   Tooltip,
 } from "@/components/ui";
 import { ChangePasswordDialog } from "@/features/account/ChangePasswordDialog";
+import { usePendingApprovals } from "@/features/approvals/usePendingApprovals";
 import { useAuth } from "@/features/auth/useAuth";
 import { LicenseBanner } from "@/features/licensing/LicenseBanner";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { GROUPS, NAV, navFor, type NavItem } from "@/lib/nav";
+import { ADMIN_ENTRY, ADMIN_NAV, GROUPS, NAV, adminNavFor, canSee, navFor, type NavItem } from "@/lib/nav";
 import type { Theme } from "@/lib/theme";
-import type { Project } from "@/lib/types";
+import type { Finding, FindingViewCounts, Project } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { modKey, useHotkeys } from "@/lib/useHotkeys";
@@ -49,8 +53,10 @@ import { RouteErrorBoundary } from "./RouteErrorBoundary";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { StatusBar } from "./StatusBar";
 
-const THEME_ICON = { light: Sun, dark: Moon, system: Monitor } as const;
 const SIDEBAR_KEY = "rs-sidebar-collapsed";
+
+/** How a role reads in the header (the API sends "ClientViewer"). */
+const ROLE_LABEL: Record<string, string> = { ClientViewer: "Client viewer" };
 
 function getStoredSidebarCollapsed(): boolean {
   try {
@@ -68,19 +74,48 @@ function storeSidebarCollapsed(collapsed: boolean): void {
   }
 }
 
+/** When the menu shows its labels: from lg up (the sidebar), never (collapsed
+ *  to icons), or always (the phone drawer). Each class is written out whole so
+ *  Tailwind can see it. */
+type LabelMode = "lg" | "never" | "always";
+/** Whole class lists per mode, none fighting another at the same breakpoint
+ *  ("hidden" beside "block" would leave the winner to the stylesheet's order). */
+const LABELS: Record<
+  LabelMode,
+  { justify: string; label: string; trail: string; heading: string; keys: string }
+> = {
+  lg: {
+    justify: "justify-center lg:justify-start",
+    label: "hidden truncate lg:inline",
+    trail: "ml-auto hidden items-center gap-1 lg:flex",
+    heading: "label-mono hidden px-2 pb-1 lg:block",
+    keys: "ml-auto hidden items-center gap-0.5 lg:flex",
+  },
+  never: { justify: "justify-center", label: "hidden", trail: "hidden", heading: "hidden", keys: "hidden" },
+  always: {
+    justify: "justify-start",
+    label: "truncate",
+    trail: "ml-auto flex items-center gap-1",
+    heading: "label-mono px-2 pb-1",
+    keys: "ml-auto flex items-center gap-0.5",
+  },
+};
+
 interface Crumb {
   label: string;
   to?: string;
 }
 
-/** The trail to the current page. Project and target pages name the project
- *  and target; they read the same cached queries those pages load, so this
+/** The trail to the current page. Project, target and finding pages name what
+ *  they show; they read the same cached queries those pages load, so this
  *  costs no extra request. */
-function useBreadcrumbs(pathname: string, current: NavItem | undefined): Crumb[] {
+function useBreadcrumbs(pathname: string): Crumb[] {
   const projectMatch = useMatch("/projects/:id");
   const targetMatch = useMatch("/projects/:projectId/targets/:targetId");
+  const findingMatch = useMatch("/findings/:findingId");
   const projectId = projectMatch?.params.id;
   const targetId = targetMatch?.params.targetId;
+  const findingId = findingMatch && findingMatch.params.findingId !== "rules" ? findingMatch.params.findingId : undefined;
   const project = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => api.get<Project>(`/projects/${projectId}`),
@@ -93,26 +128,141 @@ function useBreadcrumbs(pathname: string, current: NavItem | undefined): Crumb[]
     enabled: !!targetId,
     retry: false,
   });
+  const finding = useQuery({
+    queryKey: ["finding", findingId],
+    queryFn: () => api.get<Finding>(`/findings/${findingId}`),
+    enabled: !!findingId,
+    retry: false,
+  });
 
-  // Account pages are reached from the user menu, not the sidebar.
+  // Account pages are reached from the account menu, not the sidebar.
   if (pathname === "/account/tokens") return [{ label: "Account" }, { label: "API tokens" }];
-  if (!current) return [{ label: "RiftScope" }, { label: "Not found" }];
-  const crumbs: Crumb[] = [{ label: current.group }];
-  if (projectId) {
-    crumbs.push({ label: current.label, to: current.to });
-    crumbs.push({ label: project.data?.name ?? "Project" });
-  } else if (targetId) {
-    const t = target.data;
-    crumbs.push({ label: current.label, to: current.to });
-    crumbs.push({
-      label: t?.project_name ?? "Project",
-      to: `/projects/${t?.project_id ?? targetMatch.params.projectId}`,
-    });
-    crumbs.push({ label: t ? t.label || t.hostname : "Target" });
-  } else {
-    crumbs.push({ label: current.label, to: pathname === current.to ? undefined : current.to });
+  if (pathname === "/gallery") return [{ label: "Admin", to: "/admin" }, { label: "Design system" }];
+  const current = navFor(pathname);
+  if (!current) return [{ label: "Not found" }];
+  if (current.id === ADMIN_ENTRY.id) {
+    const page = adminNavFor(pathname);
+    if (!page || page.id === "admin-overview") return [{ label: "Admin" }];
+    return [{ label: "Admin", to: "/admin" }, { label: page.label }];
   }
-  return crumbs;
+  if (projectId) return [{ label: "Projects", to: "/projects" }, { label: project.data?.name ?? "Project" }];
+  if (targetId) {
+    const t = target.data;
+    return [
+      { label: "Projects", to: "/projects" },
+      { label: t?.project_name ?? "Project", to: `/projects/${t?.project_id ?? targetMatch?.params.projectId}` },
+      { label: t ? t.label || t.hostname : "Target" },
+    ];
+  }
+  if (pathname === "/findings/rules") {
+    return [{ label: "Findings", to: "/findings" }, { label: "False-positive rules" }];
+  }
+  if (findingId) return [{ label: "Findings", to: "/findings" }, { label: finding.data?.title ?? "Finding" }];
+  return [{ label: current.label }];
+}
+
+/** One entry of the menu. `labels`: always (the phone drawer) or from lg up,
+ *  unless the sidebar is collapsed to its icons. */
+function NavEntry({
+  item,
+  mode,
+  count,
+  onNavigate,
+}: {
+  item: NavItem;
+  mode: LabelMode;
+  count?: number;
+  onNavigate?: () => void;
+}) {
+  const l = LABELS[mode];
+  return (
+    <Tooltip content={item.label} side="right">
+      <NavLink
+        to={item.to}
+        end={item.to === "/"}
+        onClick={onNavigate}
+        className={({ isActive }) =>
+          cn(
+            "group/nav relative flex h-8 items-center gap-2.5 rounded-[var(--radius-md)] px-2 text-sm",
+            "transition-colors duration-[var(--dur-fast)]",
+            l.justify,
+            isActive ? "bg-surface-active font-medium text-fg" : "text-fg-muted hover:bg-surface-hover hover:text-fg",
+          )
+        }
+      >
+        {({ isActive }) => (
+          <>
+            {isActive && (
+              <span aria-hidden className="absolute top-1.5 bottom-1.5 -left-2 w-[2px] rounded-r bg-accent-line" />
+            )}
+            <item.icon className="size-4 shrink-0" aria-hidden />
+            <span className={l.label}>{item.label}</span>
+            <span className={l.trail}>
+              {count ? (
+                <span
+                  className={cn(
+                    "font-mono text-2xs tabular-nums group-hover/nav:hidden group-focus-visible/nav:hidden",
+                    item.id === "approvals" ? "rounded-[var(--radius-sm)] bg-accent px-1.5 text-accent-fg" : "text-fg-subtle",
+                  )}
+                >
+                  {count}
+                </span>
+              ) : null}
+              <span className="hidden items-center gap-0.5 group-hover/nav:flex group-focus-visible/nav:flex">
+                <Kbd>G</Kbd>
+                <Kbd>{item.key.toUpperCase()}</Kbd>
+              </span>
+            </span>
+          </>
+        )}
+      </NavLink>
+    </Tooltip>
+  );
+}
+
+/** The menu's sections, with Admin last. Shared by the sidebar and the phone drawer. */
+function NavSections({
+  items,
+  showAdmin,
+  mode,
+  counts,
+  onNavigate,
+}: {
+  items: NavItem[];
+  showAdmin: boolean;
+  mode: LabelMode;
+  counts: Partial<Record<string, number>>;
+  onNavigate?: () => void;
+}) {
+  return (
+    <>
+      <nav aria-label="Primary" className="flex-1 overflow-y-auto px-2 pb-3">
+        {GROUPS.map((group) => {
+          const inGroup = items.filter((n) => n.group === group);
+          if (inGroup.length === 0) return null;
+          return (
+            <div key={group} className="mt-3 first:mt-1">
+              {group !== "Home" && (
+                <div className={LABELS[mode].heading}>{group}</div>
+              )}
+              <ul className="space-y-px">
+                {inGroup.map((n) => (
+                  <li key={n.id}>
+                    <NavEntry item={n} mode={mode} count={counts[n.id]} onNavigate={onNavigate} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </nav>
+      {showAdmin && (
+        <div className="border-t border-border p-2">
+          <NavEntry item={ADMIN_ENTRY} mode={mode} onNavigate={onNavigate} />
+        </div>
+      )}
+    </>
+  );
 }
 
 export function AppShell() {
@@ -128,209 +278,124 @@ export function AppShell() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => setDrawerOpen(false), [location.pathname]);
   const [collapsed, setCollapsed] = useState(getStoredSidebarCollapsed);
   const toggleSidebar = () =>
     setCollapsed((c) => {
       storeSidebarCollapsed(!c);
       return !c;
     });
-  // Below lg the sidebar is always the icon rail; at lg and up it is full width
-  // unless collapsed. Spelled out per class so Tailwind still sees the literals.
-  const wide = (classes: string) => (collapsed ? "" : classes);
+  // From md to lg the sidebar is the icon rail; from lg up it shows labels unless
+  // collapsed; below md it is a drawer.
+  const sidebarMode: LabelMode = collapsed ? "never" : "lg";
 
-  const visible = NAV.filter((n) => !n.permission || can(n.permission));
-  const current = navFor(location.pathname);
-  const crumbs = useBreadcrumbs(location.pathname, current);
+  const visible = NAV.filter((n) => canSee(n, can));
+  const showAdmin = ADMIN_NAV.slice(1).some((n) => canSee(n, can));
+  const views = useQuery({
+    queryKey: ["findings", "views"],
+    queryFn: () => api.get<FindingViewCounts>("/findings/views"),
+    enabled: can("findings:read"),
+    staleTime: 60_000,
+  });
+  const pending = usePendingApprovals();
+  const counts = { findings: views.data?.open, approvals: pending.count };
+
+  const crumbs = useBreadcrumbs(location.pathname);
   // Tab title: most specific first ("Storefront · Q4 Assessment · Projects · RiftScope").
-  useDocumentTitle(...crumbs.slice(1).map((c) => c.label).reverse());
+  useDocumentTitle(...crumbs.map((c) => c.label).reverse());
 
   useHotkeys({
     onCommand: () => setCommandOpen((o) => !o),
     onHelp: () => setHelpOpen(true),
     onToggleSidebar: toggleSidebar,
     onGo: (key) => {
-      const target = visible.find((n) => n.key === key);
+      const target = [...visible, ...ADMIN_NAV.filter((n) => canSee(n, can))].find((n) => n.key === key);
       if (target) navigate(target.to);
     },
   });
 
-  const ThemeIcon = THEME_ICON[theme];
-  const nextTheme: Theme = theme === "system" ? "light" : theme === "light" ? "dark" : "system";
+  const name = user?.name || user?.email || "?";
+  const role = user ? (ROLE_LABEL[user.role] ?? user.role) : "";
+  const searchButton = (mode: LabelMode) => (
+    <div className="px-2 pb-2">
+      <button
+        type="button"
+        onClick={() => {
+          setDrawerOpen(false);
+          setCommandOpen(true);
+        }}
+        aria-label="Search pages, projects, targets and findings"
+        className={cn(
+          "flex h-8 w-full items-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface px-2 text-sm whitespace-nowrap text-fg-subtle transition-colors hover:border-border-strong hover:text-fg-muted",
+          LABELS[mode].justify,
+        )}
+      >
+        <Search className="size-3.5 shrink-0" aria-hidden />
+        <span className={LABELS[mode].label}>Search or jump to</span>
+        <span className={LABELS[mode].keys}>
+          <Kbd>{modKey}</Kbd>
+          <Kbd>K</Kbd>
+        </span>
+      </button>
+    </div>
+  );
 
   return (
     <div className="grid h-full grid-rows-[minmax(0,1fr)_auto] bg-bg">
       <div
         className={cn(
-          "grid min-h-0 grid-cols-[56px_minmax(0,1fr)]",
-          wide("lg:grid-cols-[var(--sidebar-w)_minmax(0,1fr)]"),
+          "grid min-h-0 grid-cols-[minmax(0,1fr)] md:grid-cols-[56px_minmax(0,1fr)]",
+          !collapsed && "lg:grid-cols-[var(--sidebar-w)_minmax(0,1fr)]",
         )}
       >
-        {/* ── Sidebar ─────────────────────────────────────────── */}
-        <aside className="flex min-h-0 flex-col border-r border-border bg-bg-subtle">
+        {/* ── Sidebar (md and up) ─────────────────────────────── */}
+        <aside className="hidden min-h-0 flex-col border-r border-border bg-bg-subtle md:flex">
           <div
             className={cn(
               "flex h-[var(--topbar-h)] shrink-0 items-center justify-center px-3",
-              wide("lg:justify-between"),
+              !collapsed && "lg:justify-start",
             )}
           >
-            <span className={cn("hidden", wide("lg:inline-flex"))}>
+            <span className={cn("hidden", !collapsed && "lg:inline-flex")}>
               <Wordmark />
             </span>
-            <span className={wide("lg:hidden")}>
+            <span className={cn(!collapsed && "lg:hidden")}>
               <LogoMark />
             </span>
-            <span className={cn("hidden font-mono text-2xs text-fg-subtle", wide("lg:inline"))}>v0.1</span>
           </div>
-
-          <div className="px-2 pb-2">
-            <button
-              type="button"
-              onClick={() => setCommandOpen(true)}
-              aria-label="Search pages, projects, targets and findings"
-              className={cn(
-                "flex h-8 w-full items-center justify-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface px-2 text-sm whitespace-nowrap text-fg-subtle transition-colors hover:border-border-strong hover:text-fg-muted",
-                wide("lg:justify-start"),
-              )}
-            >
-              <Search className="size-3.5 shrink-0" aria-hidden />
-              <span className={cn("hidden truncate", wide("lg:inline"))}>Search…</span>
-              <span className={cn("ml-auto hidden items-center gap-0.5", wide("lg:flex"))}>
-                <Kbd>{modKey}</Kbd>
-                <Kbd>K</Kbd>
-              </span>
-            </button>
-          </div>
-
-          <nav aria-label="Primary" className="flex-1 overflow-y-auto px-2 pb-3">
-            {GROUPS.map((group) => {
-              const items = visible.filter((n) => n.group === group);
-              if (items.length === 0) return null;
-              return (
-                <div key={group} className="mt-3 first:mt-1">
-                  <div className={cn("label-mono hidden px-2 pb-1", wide("lg:block"))}>{group}</div>
-                  <ul className="space-y-px">
-                    {items.map((n) => (
-                      <li key={n.id}>
-                        <Tooltip content={n.label} side="right">
-                          <NavLink
-                            to={n.to}
-                            end={n.to === "/"}
-                            className={({ isActive }) =>
-                              cn(
-                                "group/nav relative flex h-7 items-center justify-center gap-2.5 rounded-[var(--radius-md)] px-2 text-sm",
-                                "transition-colors duration-[var(--dur-fast)]",
-                                wide("lg:justify-start"),
-                                isActive
-                                  ? "bg-surface-active font-medium text-fg"
-                                  : "text-fg-muted hover:bg-surface-hover hover:text-fg",
-                              )
-                            }
-                          >
-                            {({ isActive }) => (
-                              <>
-                                {isActive && (
-                                  <span
-                                    aria-hidden
-                                    className="absolute top-1.5 bottom-1.5 -left-2 w-[2px] rounded-r bg-accent-line"
-                                  />
-                                )}
-                                <n.icon className="size-4 shrink-0" aria-hidden />
-                                <span className={cn("hidden truncate", wide("lg:inline"))}>{n.label}</span>
-                                <span className={cn("ml-auto hidden items-center gap-0.5", wide("lg:flex"))}>
-                                  {n.phase ? (
-                                    <span className="font-mono text-2xs text-fg-subtle group-hover/nav:hidden group-focus-visible/nav:hidden">
-                                      {n.phase}
-                                    </span>
-                                  ) : null}
-                                  <span className="hidden items-center gap-0.5 group-hover/nav:flex group-focus-visible/nav:flex">
-                                    <Kbd>G</Kbd>
-                                    <Kbd>{n.key.toUpperCase()}</Kbd>
-                                  </span>
-                                </span>
-                              </>
-                            )}
-                          </NavLink>
-                        </Tooltip>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
-          </nav>
-
-          <div className="border-t border-border p-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label="Account menu"
-                  className={cn(
-                    "flex w-full items-center justify-center gap-2.5 rounded-[var(--radius-md)] p-1.5 text-left transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-active",
-                    wide("lg:justify-start"),
-                  )}
-                >
-                  <Avatar name={user?.name || user?.email || "?"} />
-                  <span className={cn("hidden min-w-0 flex-1", wide("lg:block"))}>
-                    <span className="block truncate text-sm font-medium text-fg">{user?.name || user?.email}</span>
-                    <span className="block truncate font-mono text-2xs text-fg-subtle uppercase">{user?.role}</span>
-                  </span>
-                  <ChevronsUpDown className={cn("hidden size-3.5 text-fg-subtle", wide("lg:block"))} aria-hidden />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="start" className="w-60">
-                <DropdownMenuLabel>Signed in as</DropdownMenuLabel>
-                <div className="truncate px-2 pb-1.5 text-sm text-fg">{user?.email}</div>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel>Theme</DropdownMenuLabel>
-                <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
-                  <DropdownMenuRadioItem value="system">
-                    <Monitor /> System
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="light">
-                    <Sun /> Light
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="dark">
-                    <Moon /> Dark
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => navigate("/account/tokens")}>
-                  <KeyRound /> API tokens
-                </DropdownMenuItem>
-                {/* An SSO-only account has no password here to change. */}
-                {user?.has_password && (
-                  <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>
-                    <LockKeyhole /> Change password
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem onSelect={() => setHelpOpen(true)} shortcut={<Kbd>?</Kbd>}>
-                  <Keyboard /> Keyboard shortcuts
-                </DropdownMenuItem>
-                <DropdownMenuItem destructive onSelect={() => void logout()}>
-                  <LogOut /> Sign out
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+          {searchButton(sidebarMode)}
+          <NavSections items={visible} showAdmin={showAdmin} mode={sidebarMode} counts={counts} />
         </aside>
 
         {/* ── Main ────────────────────────────────────────────── */}
         <div className="flex min-h-0 min-w-0 flex-col">
-          <header className="flex h-[var(--topbar-h)] shrink-0 items-center justify-between gap-4 border-b border-border bg-bg px-4">
+          <header className="flex h-[var(--topbar-h)] shrink-0 items-center justify-between gap-3 border-b border-border bg-bg px-2 sm:px-4">
             <div className="flex min-w-0 items-center gap-2">
-              <Tooltip content={collapsed ? "Expand sidebar  [" : "Collapse sidebar  ["}>
+              <div className="flex md:hidden">
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="hidden lg:inline-flex"
-                  aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-                  aria-expanded={!collapsed}
-                  onClick={toggleSidebar}
+                  aria-label="Open menu"
+                  aria-expanded={drawerOpen}
+                  onClick={() => setDrawerOpen(true)}
                 >
-                  {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+                  <Menu />
                 </Button>
-              </Tooltip>
+              </div>
+              <div className="hidden lg:flex">
+                <Tooltip content={collapsed ? "Expand sidebar  [" : "Collapse sidebar  ["}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                    aria-expanded={!collapsed}
+                    onClick={toggleSidebar}
+                  >
+                    {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+                  </Button>
+                </Tooltip>
+              </div>
               <nav aria-label="Breadcrumb" className="min-w-0 text-sm">
                 <ol className="flex min-w-0 items-center gap-1.5">
                   {crumbs.map((c, i) => {
@@ -364,23 +429,57 @@ export function AppShell() {
                 </ol>
               </nav>
             </div>
-            <div className="flex items-center gap-1">
-              <Tooltip content="Keyboard shortcuts">
-                <Button variant="ghost" size="icon-sm" aria-label="Keyboard shortcuts" onClick={() => setHelpOpen(true)}>
-                  <Keyboard />
-                </Button>
-              </Tooltip>
-              <Tooltip content={`Theme: ${theme} — switch to ${nextTheme}`}>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Theme: ${theme}. Switch to ${nextTheme}`}
-                  onClick={() => setTheme(nextTheme)}
+
+            {/* Who is signed in, top right, with everything about the account. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Account menu"
+                  className="flex shrink-0 items-center gap-2 rounded-[var(--radius-md)] p-1 text-left transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-active sm:pr-2"
                 >
-                  <ThemeIcon />
-                </Button>
-              </Tooltip>
-            </div>
+                  <Avatar name={name} />
+                  <span className="hidden min-w-0 sm:block">
+                    <span className="block max-w-40 truncate text-sm leading-tight font-medium text-fg">{name}</span>
+                    <span className="block text-xs leading-tight text-fg-subtle">{role}</span>
+                  </span>
+                  <ChevronDown className="hidden size-3.5 text-fg-subtle sm:block" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="bottom" align="end" className="w-60">
+                <DropdownMenuLabel>Signed in as</DropdownMenuLabel>
+                <div className="truncate px-2 pb-1.5 text-sm text-fg">{user?.email}</div>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Theme</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
+                  <DropdownMenuRadioItem value="system">
+                    <Monitor /> System
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="light">
+                    <Sun /> Light
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="dark">
+                    <Moon /> Dark
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => navigate("/account/tokens")}>
+                  <KeyRound /> API tokens
+                </DropdownMenuItem>
+                {/* An SSO-only account has no password here to change. */}
+                {user?.has_password && (
+                  <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>
+                    <LockKeyhole /> Change password
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={() => setHelpOpen(true)} shortcut={<Kbd>?</Kbd>}>
+                  <Keyboard /> Keyboard shortcuts
+                </DropdownMenuItem>
+                <DropdownMenuItem destructive onSelect={() => void logout()}>
+                  <LogOut /> Sign out
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </header>
           <LicenseBanner />
           <main ref={mainRef} id="main" className="relative min-h-0 flex-1 overflow-y-auto">
@@ -398,6 +497,39 @@ export function AppShell() {
           </main>
         </div>
       </div>
+
+      {/* ── The menu on a phone: the same entries, with their names. ── */}
+      <DialogPrimitive.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--overlay)] md:hidden" />
+          <DialogPrimitive.Content
+            aria-describedby={undefined}
+            className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-border bg-bg-subtle shadow-[var(--shadow-pop)] md:hidden"
+          >
+            <div className="flex h-[var(--topbar-h)] shrink-0 items-center justify-between px-3">
+              <DialogPrimitive.Title asChild>
+                <span>
+                  <Wordmark />
+                  <span className="sr-only">Menu</span>
+                </span>
+              </DialogPrimitive.Title>
+              <DialogPrimitive.Close asChild>
+                <Button variant="ghost" size="icon-sm" aria-label="Close menu">
+                  <X />
+                </Button>
+              </DialogPrimitive.Close>
+            </div>
+            {searchButton("always")}
+            <NavSections
+              items={visible}
+              showAdmin={showAdmin}
+              mode="always"
+              counts={counts}
+              onNavigate={() => setDrawerOpen(false)}
+            />
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
 
       <StatusBar />
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />

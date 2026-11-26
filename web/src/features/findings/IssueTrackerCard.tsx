@@ -2,21 +2,22 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, RefreshCw, Ticket } from "lucide-react";
 import { useState } from "react";
 
-import { Badge, Button, Checkbox, InfoTip, Label } from "@/components/ui";
+import { Badge, Button, Checkbox, InfoTip, Label, Panel, PanelBody, PanelHeader } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
-import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Finding } from "@/lib/types";
 import type { FindingIssue, TrackerProvider } from "@/lib/types_platform";
+import { EditionLock } from "@/features/licensing/EditionLock";
 
 const TRACKER: Record<TrackerProvider, string> = { jira: "Jira", github: "GitHub" };
 
 /** A finding's issue in the project's tracker: create it, open it, or pull its
  *  state. Renders nothing when the project has no tracker and no issue was
- *  ever filed. */
+ *  ever filed. Where the edition has no tracker sync, one line says so in
+ *  place of the controls. */
 export function IssueTrackerCard({ finding: f }: { finding: Finding }) {
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -63,66 +64,67 @@ export function IssueTrackerCard({ finding: f }: { finding: Finding }) {
   if (!link && !canTriage) return null;
 
   return (
-    <div className="rounded-[var(--radius-md)] border border-border p-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="label-mono flex items-center gap-1.5">
-            <Ticket className="size-3.5" aria-hidden />
-            Issue tracker
-          </div>
-          {canTriage && tracker && <EditionBadge feature="trackers" />}
-        </div>
-        {link ? (
-          <Badge tone={link.state === "closed" ? "accent" : "outline"} mono>
-            {link.state_detail || link.state}
-          </Badge>
-        ) : (
-          tracker && (
-            <Badge tone="outline" mono>
-              {TRACKER[tracker]}
+    <Panel aria-label="Issue tracker">
+      <PanelHeader
+        title="Issue tracker"
+        info={
+          link?.state === "closed"
+            ? "Closing the issue claims the fix; a retest here is what verifies and closes the finding."
+            : undefined
+        }
+        actions={
+          link ? (
+            <Badge tone={link.state === "closed" ? "accent" : "outline"} mono>
+              {link.state_detail || link.state}
             </Badge>
+          ) : (
+            tracker && (
+              <Badge tone="outline" mono>
+                {TRACKER[tracker]}
+              </Badge>
+            )
           )
-        )}
-      </div>
-
-      {link ? (
-        <>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button size="sm" asChild>
-              <a href={link.url} target="_blank" rel="noreferrer noopener">
-                <ExternalLink />
-                View {TRACKER[link.provider]} issue {link.provider === "github" ? `#${link.external_key}` : link.external_key}
-              </a>
-            </Button>
-            {canTriage && tracker === link.provider && (
-              <Button size="sm" variant="ghost" loading={sync.isPending} disabled={!licensed} onClick={() => sync.mutate()}>
-                <RefreshCw />
-                Sync
+        }
+      />
+      <PanelBody className="space-y-2">
+        {link ? (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" asChild>
+                <a href={link.url} target="_blank" rel="noreferrer noopener">
+                  <ExternalLink />
+                  View {TRACKER[link.provider]} issue{" "}
+                  {link.provider === "github" ? `#${link.external_key}` : link.external_key}
+                </a>
               </Button>
-            )}
-          </div>
-          <p className="mt-2 text-xs text-fg-muted">
-            {link.last_synced_at ? (
-              <span title={absoluteTime(link.last_synced_at)}>State checked {dateTime(link.last_synced_at)}.</span>
-            ) : (
-              "State not checked yet."
-            )}{" "}
-            {link.state === "closed" &&
-              "Closing the issue claims the fix; a retest here is what verifies and closes the finding."}
-            {tracker !== link.provider && " The project is no longer connected to this tracker, so it is not synced."}
-          </p>
-          {link.sync_error && <p className="mt-1 font-mono text-xs break-words text-danger">{link.sync_error}</p>}
-        </>
-      ) : (
-        <div className="mt-2 space-y-2">
-          <div className="flex items-start gap-2.5">
-            <Checkbox
-              id="issue-evidence"
-              checked={includeEvidence}
-              onCheckedChange={(v) => setIncludeEvidence(v === true)}
-              className="mt-0.5"
-            />
-            <div className="flex items-center gap-1.5">
+              {canTriage && tracker === link.provider && licensed && (
+                <Button size="sm" variant="ghost" loading={sync.isPending} onClick={() => sync.mutate()}>
+                  <RefreshCw />
+                  Sync
+                </Button>
+              )}
+            </div>
+            <p className="text-xs text-fg-muted">
+              {link.last_synced_at ? (
+                <span title={absoluteTime(link.last_synced_at)}>State checked {dateTime(link.last_synced_at)}.</span>
+              ) : (
+                "State not checked yet."
+              )}
+              {tracker !== link.provider && " The project is no longer connected to this tracker, so it is not synced."}
+            </p>
+            {link.sync_error && <p className="font-mono text-xs break-words text-danger">{link.sync_error}</p>}
+            {canTriage && tracker === link.provider && <EditionLock feature="trackers" />}
+          </>
+        ) : !licensed ? (
+          <EditionLock feature="trackers" />
+        ) : (
+          <>
+            <div className="flex items-center gap-2.5">
+              <Checkbox
+                id="issue-evidence"
+                checked={includeEvidence}
+                onCheckedChange={(v) => setIncludeEvidence(v === true)}
+              />
               <Label htmlFor="issue-evidence" className="text-sm text-fg">
                 Include evidence
               </Label>
@@ -131,13 +133,13 @@ export function IssueTrackerCard({ finding: f }: { finding: Finding }) {
                 not the captured evidence.
               </InfoTip>
             </div>
-          </div>
-          <Button size="sm" loading={create.isPending} disabled={!licensed} onClick={() => create.mutate()}>
-            <Ticket />
-            Create {tracker ? TRACKER[tracker] : ""} issue
-          </Button>
-        </div>
-      )}
-    </div>
+            <Button size="sm" loading={create.isPending} onClick={() => create.mutate()}>
+              <Ticket />
+              Create {tracker ? TRACKER[tracker] : ""} issue
+            </Button>
+          </>
+        )}
+      </PanelBody>
+    </Panel>
   );
 }

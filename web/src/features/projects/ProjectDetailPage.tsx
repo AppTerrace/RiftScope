@@ -4,9 +4,12 @@ import {
   CircleCheck,
   Crosshair,
   FileText,
+  Flag,
+  MoreHorizontal,
   Play,
   SquarePen,
   Swords,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { useRef, useState } from "react";
@@ -20,6 +23,11 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   EmptyState,
   ErrorState,
   Field,
@@ -32,7 +40,6 @@ import {
   PanelToolbar,
   Pagination,
   SeverityBadge,
-  SeverityCounts,
   StatusDot,
   Switch,
   Table,
@@ -47,19 +54,22 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
-import { DeleteProjectButton } from "@/features/projects/DeleteProjectDialog";
+import { DeleteProjectDialog } from "@/features/projects/DeleteProjectDialog";
 import { TrackerPanel } from "@/features/projects/TrackerPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
+import { EditionLock } from "@/features/licensing/EditionLock";
+import { OpenFindingsCell } from "@/features/targets/SeverityBar";
 import { PendingLetters, VerifyWithLetterDialog } from "@/features/targets/SharedLetter";
-import { TARGET_CELL, TargetAddress } from "@/features/targets/TargetAddress";
-import { TargetSubtitle, TargetTypeLabel } from "@/features/targets/TargetTypeLabel";
+import { TARGET_CELL } from "@/features/targets/TargetAddress";
+import { TargetName } from "@/features/targets/TargetName";
+import { TargetStateChip } from "@/features/targets/TargetStateChip";
+import { TargetTypeLabel } from "@/features/targets/TargetTypeLabel";
 import { useAuth } from "@/features/auth/useAuth";
-import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, dateTime, displayAddress, utcTime, zonedTime } from "@/lib/format";
-import { CRITICALITY, PROJECT_STATUS, SCAN_STATUS, VERIFICATION_STATUS } from "@/lib/labels";
+import { absoluteTime, calendarDate, dateTime, displayAddress, utcTime, zonedTime } from "@/lib/format";
+import { CRITICALITY, PROJECT_STATUS, SCAN_STATUS, TARGET_TYPE } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import { targetPath } from "@/lib/nav";
 import type { ComplianceFramework, Project } from "@/lib/types";
@@ -98,6 +108,8 @@ export function ProjectDetailPage() {
 
   const [params, setParams] = useQueryState({ tab: "overview" });
   const tab = oneOf<Tab>(params.tab, TABS, "overview");
+  // The confirmation a More actions item opened.
+  const [confirm, setConfirm] = useState<"close" | "delete" | null>(null);
 
   const eng = useQuery({
     queryKey: ["project", id],
@@ -130,6 +142,7 @@ export function ProjectDetailPage() {
 
   const e = eng.data;
   const st = PROJECT_STATUS[e.status];
+  const canClose = canManage && e.status !== "closed";
 
   return (
     <Tabs value={tab} onValueChange={(v) => setParams({ tab: v })}>
@@ -151,9 +164,29 @@ export function ProjectDetailPage() {
           </div>
           {(canManage || canDelete) && (
             <div className="flex items-center gap-2">
+              {(canClose || canDelete) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" aria-label="More actions">
+                      <MoreHorizontal />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent>
+                    {canClose && (
+                      <DropdownMenuItem onSelect={() => setConfirm("close")}>
+                        <Flag /> Close project…
+                      </DropdownMenuItem>
+                    )}
+                    {canClose && canDelete && <DropdownMenuSeparator />}
+                    {canDelete && (
+                      <DropdownMenuItem destructive onSelect={() => setConfirm("delete")}>
+                        <Trash2 /> Delete project…
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               {canManage && e.status === "draft" && <ActivateButton project={e} />}
-              {canManage && e.status !== "closed" && <CloseButton project={e} />}
-              {canDelete && <DeleteProjectButton project={e} onDeleted={() => navigate("/projects")} />}
             </div>
           )}
         </div>
@@ -177,16 +210,17 @@ export function ProjectDetailPage() {
           {/* Side column: what the project is — its window, what it allows, its RoE. */}
           <div className="space-y-5">
             <DetailsPanel project={e} onSettings={() => setParams({ tab: "settings" })} />
-            <RoePanel project={e} />
+            <RoeStatusPanel project={e} onSettings={() => setParams({ tab: "settings" })} />
           </div>
         </PageBody>
       </TabsContent>
 
-      {/* How the project is set up: what a scan may do, what it keeps, what its
-          findings are mapped to, where they are sent. */}
+      {/* How the project is set up: its Rules of Engagement, what a scan may do,
+          what it keeps, what its findings are mapped to, where they are sent. */}
       <TabsContent value="settings">
         <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
           <div className="space-y-5">
+            <RoePanel project={e} />
             <DestructiveAuthPanel project={e} />
             <NetworkAuthPanel project={e} />
             <EvidencePanel project={e} />
@@ -197,6 +231,18 @@ export function ProjectDetailPage() {
           </div>
         </PageBody>
       </TabsContent>
+
+      {canClose && (
+        <CloseProjectDialog project={e} open={confirm === "close"} onOpenChange={(o) => setConfirm(o ? "close" : null)} />
+      )}
+      {canDelete && (
+        <DeleteProjectDialog
+          project={e}
+          open={confirm === "delete"}
+          onOpenChange={(o) => setConfirm(o ? "delete" : null)}
+          onDeleted={() => navigate("/projects")}
+        />
+      )}
     </Tabs>
   );
 }
@@ -233,6 +279,11 @@ function DetailsPanel({ project: e, onSettings }: { project: Project; onSettings
         <Row label="Criticality">
           <SeverityBadge severity={CRITICALITY[e.criticality].severity} />
         </Row>
+        {e.pic && (
+          <Row label="Person in charge">
+            <span className="block text-right text-xs text-fg [overflow-wrap:anywhere]">{e.pic}</span>
+          </Row>
+        )}
         <Row label="Window opens">
           <span title={utcTime(e.window_start)} className="font-mono text-xs text-fg tabular-nums">
             {zonedTime(e.window_start)}
@@ -278,6 +329,76 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 /* ── Rules of Engagement ─────────────────────────────────────────────────── */
 
+/** What the Rules of Engagement still lack before a project can be activated
+ *  or authorize destructive testing (the API asks for all three). */
+function roeMissing(e: Pick<Project, "roe_document" | "roe_signed_by" | "roe_signed_on">): string[] {
+  return [
+    !e.roe_document && "the signed document",
+    !e.roe_signed_by && "who signed it",
+    !e.roe_signed_on && "the date it was signed",
+  ].filter((x): x is string => !!x);
+}
+
+/** "a, b and c". */
+function inWords(items: string[]): string {
+  return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** The Rules of Engagement at a glance: on file or not, who signed them, and
+ *  what is missing. They are uploaded and signed under Settings. */
+function RoeStatusPanel({ project: e, onSettings }: { project: Project; onSettings: () => void }) {
+  const missing = roeMissing(e);
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Authorization"
+        title="Rules of Engagement"
+        actions={
+          e.roe_document ? (
+            <Badge tone="accent" mono>
+              <CircleCheck /> on file
+            </Badge>
+          ) : (
+            <Badge tone="outline" mono>
+              required
+            </Badge>
+          )
+        }
+      />
+      <PanelBody className="space-y-1.5 text-sm">
+        {e.roe_document ? (
+          <a
+            href={`/api/documents/${e.roe_document.id}`}
+            className="flex min-w-0 items-center gap-1.5 text-fg underline-offset-2 hover:underline"
+          >
+            <FileText className="size-3.5 shrink-0 text-fg-muted" />
+            <span className="truncate">{e.roe_document.filename}</span>
+          </a>
+        ) : (
+          <p className="text-fg-muted">Not uploaded. A project can&apos;t be activated without it.</p>
+        )}
+        {e.roe_signed_by && (
+          <p className="text-fg-muted">
+            Signed by <span className="text-fg">{e.roe_signed_by}</span>
+            {e.roe_signed_on && <> on {calendarDate(e.roe_signed_on)}</>}
+          </p>
+        )}
+        {missing.length > 0 && e.roe_document && (
+          <p className="text-[var(--sev-medium)]">Missing: {inWords(missing)}.</p>
+        )}
+        <button
+          type="button"
+          onClick={onSettings}
+          className="text-xs font-medium text-accent-text underline-offset-2 hover:text-fg hover:underline"
+        >
+          Change in Settings
+        </button>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+/** The signed Rules of Engagement: the document, who signed it and when. */
 function RoePanel({ project: e }: { project: Project }) {
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -413,10 +534,13 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
   const { can } = useAuth();
   const qc = useQueryClient();
   const canManage = can("projects:manage");
-  const roeComplete = !!e.roe_document && !!e.roe_signed_by && !!e.roe_signed_on;
-  const editable = canManage && e.status !== "closed" && roeComplete;
-  // Granting needs the edition; revoking never does.
-  const licensed = useEntitlements().has("scan.destructive");
+  const missing = roeMissing(e);
+  const closed = e.status === "closed";
+  // Granting needs the edition and the whole signed RoE; revoking needs neither.
+  const ent = useEntitlements();
+  const locked = !!ent.needs("scan.destructive");
+  const canGrant = missing.length === 0 && !locked;
+  const editable = canManage && !closed && (e.allow_destructive || canGrant);
 
   const toggle = useMutation({
     mutationFn: (on: boolean) =>
@@ -440,22 +564,19 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
         title="Destructive testing"
         info="Off by default. Turn on only when the signed RoE authorizes it; each scan still opts in, and a reviewer approves its plan."
         actions={
-          <>
-            <EditionBadge feature="scan.destructive" />
-            {e.allow_destructive ? (
-              <Badge tone="danger" mono>
-                <Swords /> enabled
-              </Badge>
-            ) : (
-              <Badge tone="outline" mono>
-                off
-              </Badge>
-            )}
-          </>
+          e.allow_destructive ? (
+            <Badge tone="danger" mono>
+              <Swords /> enabled
+            </Badge>
+          ) : (
+            <Badge tone="outline" mono>
+              off
+            </Badge>
+          )
         }
       />
       <PanelBody className="space-y-2">
-        {editable ? (
+        {editable && (
           <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
             <span className="min-w-0">
               <span className="block text-sm text-fg">Allow destructive scans</span>
@@ -466,17 +587,27 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
             <Switch
               checked={e.allow_destructive}
               onCheckedChange={(on) => toggle.mutate(on)}
-              disabled={toggle.isPending || (!licensed && !e.allow_destructive)}
+              disabled={toggle.isPending || (!canGrant && !e.allow_destructive)}
               aria-label="Allow destructive scans"
               className="data-[state=checked]:border-danger data-[state=checked]:bg-danger"
             />
           </div>
-        ) : !roeComplete ? (
-          <p className="text-xs text-fg-subtle">Complete the signed Rules of Engagement first.</p>
+        )}
+        {closed ? (
+          <p className="text-xs text-fg-subtle">A closed project can&apos;t be changed.</p>
         ) : !canManage ? (
           <p className="text-xs text-fg-subtle">Only a manager can authorize destructive testing.</p>
         ) : (
-          <p className="text-xs text-fg-subtle">A closed project can't be changed.</p>
+          !e.allow_destructive && (
+            <>
+              {locked && <EditionLock feature="scan.destructive" />}
+              {missing.length > 0 && (
+                <p className="text-xs text-fg-muted">
+                  Missing from the Rules of Engagement: {inWords(missing)}.
+                </p>
+              )}
+            </>
+          )
         )}
         {e.allow_destructive && e.destructive_authorized_at && (
           <p className="text-xs text-fg-muted">
@@ -768,21 +899,28 @@ function Precondition({ met, label }: { met: boolean; label: string }) {
   );
 }
 
-function CloseButton({ project: e }: { project: Project }) {
+/** The confirmation of "Close project", opened from the project's More actions. */
+function CloseProjectDialog({
+  project: e,
+  open,
+  onOpenChange,
+}: {
+  project: Project;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
   const close = useMutation({
     mutationFn: () => api.post<Project>(`/projects/${e.id}/close`),
     onSuccess: () => {
       invalidateProject(qc, e.id);
-      setOpen(false);
+      onOpenChange(false);
       toast("Project closed", { tone: "success" });
     },
     onError: (err) => toast("Couldn't close the project", { tone: "error", description: (err as ApiError).message }),
   });
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <Button onClick={() => setOpen(true)}>Close</Button>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title="Close project?"
         description="No further testing will be possible. This can't be reopened."
@@ -791,12 +929,7 @@ function CloseButton({ project: e }: { project: Project }) {
             <DialogClose asChild>
               <Button size="sm">Cancel</Button>
             </DialogClose>
-            <Button
-              size="sm"
-              variant="danger"
-              loading={close.isPending}
-              onClick={() => close.mutate()}
-            >
+            <Button size="sm" variant="danger" loading={close.isPending} onClick={() => close.mutate()}>
               Close project
             </Button>
           </>
@@ -830,7 +963,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
   // A mobile app is analysed from its file: it has no gate to pass and no
   // ownership to verify, so it is left out of both counts.
   const network = rows.filter((t) => t.type !== "mobile_app");
-  const actionable = network.filter((t) => t.actionable).length;
+  const ready = network.filter((t) => t.actionable).length;
 
   const selectable = (t: TargetSummary) => t.type !== "mobile_app" && t.verification_status !== "verified";
   // Rows can change under a selection (verified, deleted); only live, selectable ones count.
@@ -864,9 +997,10 @@ function TargetsPanel({ project: e }: { project: Project }) {
         actions={
           <div className="flex items-center gap-2">
             {network.length > 0 && (
-              <Badge tone="outline" mono>
-                {actionable}/{network.length} actionable
-              </Badge>
+              // Left out on a phone, where it would push the panel's title off.
+              <span className="hidden text-xs text-fg-muted tabular-nums sm:inline">
+                {ready.toLocaleString()} of {network.length.toLocaleString()} ready to scan
+              </span>
             )}
             {canManage && e.status !== "closed" && <AddTargetsDialog project={e} />}
           </div>
@@ -894,12 +1028,12 @@ function TargetsPanel({ project: e }: { project: Project }) {
           )}
           <Table
             // Spelled out, not computed: Tailwind only generates classes it can read in the source.
-            // Narrower, in this order: Last scan, Type (then said under the
-            // address instead), Verification.
+            // Narrower, in this order: Type (then said under the address instead),
+            // Last run, Open findings.
             className={
               canSelect
-                ? "@max-2xl:[&_tr>*:nth-child(6)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden"
-                : "@max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+                ? "@max-2xl:[&_tr>*:nth-child(3)]:hidden @max-xl:[&_tr>*:nth-child(5)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden"
+                : "@max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
             }
             framed={false}
           >
@@ -917,14 +1051,13 @@ function TargetsPanel({ project: e }: { project: Project }) {
                 )}
                 <Th>Target</Th>
                 <Th>Type</Th>
-                <Th>Verification</Th>
                 <Th>Open findings</Th>
-                <Th>Last scan</Th>
+                <Th>Last run</Th>
+                <Th className="text-right">State</Th>
               </Tr>
             </Thead>
             <Tbody>
               {paging.pageItems.map((t) => {
-                const vs = VERIFICATION_STATUS[t.verification_status];
                 const to = targetPath(e.id, t.id);
                 const app = t.type === "mobile_app";
                 return (
@@ -935,35 +1068,24 @@ function TargetsPanel({ project: e }: { project: Project }) {
                           checked={selected.has(t.id) && selectable(t)}
                           disabled={!selectable(t)}
                           onCheckedChange={(on) => toggle(t.id, on === true)}
-                          aria-label={`Select ${displayAddress(t.base_url)}`}
+                          aria-label={`Select ${t.label || displayAddress(t.base_url)}`}
                         />
                       </Td>
                     )}
                     <Td className={TARGET_CELL}>
-                      {/* A real link too, so it can be opened in a new tab or reached by keyboard. */}
-                      <Link
-                        to={to}
-                        className="block font-mono text-xs text-fg hover:underline"
-                        onClick={(ev) => ev.stopPropagation()}
-                      >
-                        <TargetAddress baseUrl={t.base_url} />
-                      </Link>
-                      <TargetSubtitle label={t.label} type={t.type} />
+                      <TargetName target={t} to={to}>
+                        {/* The Type column folds in here when the table is narrow. */}
+                        <div className="truncate text-xs text-fg-subtle @2xl:hidden">{TARGET_TYPE[t.type]}</div>
+                      </TargetName>
                     </Td>
                     <Td>
                       <TargetTypeLabel type={t.type} />
                     </Td>
-                    <Td className="whitespace-nowrap">
-                      {app ? (
-                        <span className="text-xs text-fg-subtle" title="An app is analysed from its file; there is no address to prove ownership of">
-                          Not needed
-                        </span>
-                      ) : (
-                        <StatusDot tone={vs.tone} label={vs.label} />
-                      )}
-                    </Td>
                     <Td>
-                      <SeverityCounts counts={t.open_findings} className="flex-nowrap!" />
+                      <OpenFindingsCell
+                        counts={t.open_findings}
+                        empty={t.last_scan_at ? "None open" : app ? "Not analysed yet" : "Not scanned yet"}
+                      />
                     </Td>
                     <Td className="whitespace-nowrap">
                       {t.last_scan_at && t.last_scan_status ? (
@@ -978,6 +1100,9 @@ function TargetsPanel({ project: e }: { project: Project }) {
                       ) : (
                         <span className="text-xs text-fg-subtle">Never</span>
                       )}
+                    </Td>
+                    <Td className="text-right whitespace-nowrap">
+                      <TargetStateChip target={t} />
                     </Td>
                   </Tr>
                 );
