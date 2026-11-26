@@ -147,9 +147,10 @@ def _due(lang: str, prio: str | None) -> str:
 
 def _sec(num: str, title: str, meta: str = "", cls: str = "") -> str:
     meta_html = f'<span class="sh-m">{_e(meta)}</span>' if meta else ""
+    # A part of a numbered section has a heading and no number of its own.
+    num_html = f'<span class="sh-n">{_e(num)}</span>' if num else ""
     return (
-        f'<div class="sh {cls}"><span class="sh-n">{_e(num)}</span><h2>{_e(title)}</h2>'
-        f'<i class="sh-r"></i>{meta_html}</div>'
+        f'<div class="sh {cls}">{num_html}<h2>{_e(title)}</h2><i class="sh-r"></i>{meta_html}</div>'
     )
 
 
@@ -773,7 +774,7 @@ def _leads(dataset: dict, lang: str, num: str) -> str:
         return ""
     high = [f for f in items if f.get("unconfirmed")]
     described = (
-        f'<p class="note">{_e(t(lang, "leads.high_text"))}</p>'
+        f'<p class="note" style="margin-top:14px">{_e(t(lang, "leads.high_text"))}</p>'
         + "".join(_finding_detail(f, lang) for f in high)
         if high
         else ""
@@ -806,6 +807,7 @@ def _attack_paths(dataset: dict, lang: str) -> str:
         + _sec("", t(lang, "sec.attack_paths"), _plural(lang, len(paths), "n.path"))
         + f'<p class="note">{_e(t(lang, "paths.text"))}</p>'
         + rows
+        + '<div style="height:12px"></div>'
     )
 
 
