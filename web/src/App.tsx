@@ -13,7 +13,7 @@ import { TargetPage } from "@/features/targets/TargetPage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 import { lazyPage } from "@/lib/lazyPage";
-import { returnPath } from "@/lib/nav";
+import { ADMIN_PERMISSIONS, returnPath } from "@/lib/nav";
 import { BootScreen, ProtectedRoute } from "@/routes/ProtectedRoute";
 
 // Pages no everyday workflow passes through (administration, settings, the
@@ -44,6 +44,7 @@ const AdminOverviewPage = lazyPage(() =>
 );
 const AboutPage = lazyPage(() => import("@/features/admin/AboutPage").then((m) => m.AboutPage));
 const GalleryPage = lazyPage(() => import("@/pages/GalleryPage").then((m) => m.GalleryPage));
+const ScanPage = lazyPage(() => import("@/features/scans/ScanPage").then((m) => m.ScanPage));
 
 export function App() {
   const { user, isLoading } = useAuth();
@@ -71,14 +72,17 @@ export function App() {
             </ProtectedRoute>
           }
         />
+        {/* A target's page is in the Targets section; its old address inside
+            its project leads there with the same tab. */}
         <Route
-          path="projects/:projectId/targets/:targetId"
+          path="targets/:targetId"
           element={
             <ProtectedRoute permission="targets:read">
               <TargetPage />
             </ProtectedRoute>
           }
         />
+        <Route path="projects/:projectId/targets/:targetId" element={<LegacyTargetRedirect />} />
         {/* Projects were called engagements; keep old links and bookmarks working. */}
         <Route path="engagements" element={<Navigate to="/projects" replace />} />
         <Route path="engagements/:id" element={<LegacyProjectRedirect />} />
@@ -125,7 +129,7 @@ export function App() {
         <Route
           path="approvals"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute anyOf={["scans:run", "ai:approve", "targets:verify"]}>
               <ApprovalsPage />
             </ProtectedRoute>
           }
@@ -146,9 +150,24 @@ export function App() {
             </ProtectedRoute>
           }
         />
+        <Route
+          path="scans/:scanId"
+          element={
+            <ProtectedRoute permission="targets:read">
+              <ScanPage />
+            </ProtectedRoute>
+          }
+        />
         <Route path="suppressions" element={<Moved to="/findings/rules" />} />
         {/* The Admin area: one menu entry, its own side menu. The old addresses lead to it. */}
-        <Route path="admin" element={<AdminLayout />}>
+        <Route
+          path="admin"
+          element={
+            <ProtectedRoute anyOf={ADMIN_PERMISSIONS}>
+              <AdminLayout />
+            </ProtectedRoute>
+          }
+        >
           <Route index element={<AdminOverviewPage />} />
           <Route
             path="organizations"
@@ -177,7 +196,7 @@ export function App() {
           <Route
             path="scan-configuration"
             element={
-              <ProtectedRoute permission="scans:run">
+              <ProtectedRoute permission="projects:manage">
                 <ScanConfigurationPage />
               </ProtectedRoute>
             }
@@ -185,7 +204,7 @@ export function App() {
           <Route
             path="ai"
             element={
-              <ProtectedRoute permission="ai:propose">
+              <ProtectedRoute permission="ai:approve">
                 <AiConsolePage />
               </ProtectedRoute>
             }
@@ -206,8 +225,9 @@ export function App() {
               </ProtectedRoute>
             }
           />
-          <Route path="about" element={<AboutPage />} />
+          <Route path="about" element={<Moved to="/about" />} />
         </Route>
+        <Route path="about" element={<AboutPage />} />
         <Route path="organizations" element={<Moved to="/admin/organizations" />} />
         <Route path="users" element={<Moved to="/admin/users" />} />
         <Route path="audit" element={<Moved to="/admin/audit" />} />
@@ -220,9 +240,17 @@ export function App() {
             that listed them across projects is gone; its address leads here. */}
         <Route path="mobile" element={<Navigate to="/targets" replace />} />
         <Route path="account/tokens" element={<ApiTokensPage />} />
-        <Route path="gallery" element={<GalleryPage />} />
+        <Route
+          path="gallery"
+          element={
+            <ProtectedRoute permission="system:manage">
+              <GalleryPage />
+            </ProtectedRoute>
+          }
+        />
+        {/* Inside the app, with its menu and search: an address that maps to nothing. */}
+        <Route path="*" element={<NotFoundPage />} />
       </Route>
-      <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );
 }
@@ -237,6 +265,12 @@ function SignedInRedirect() {
 function Moved({ to }: { to: string }) {
   const { search, hash } = useLocation();
   return <Navigate to={`${to}${search}${hash}`} replace />;
+}
+
+function LegacyTargetRedirect() {
+  const { targetId = "" } = useParams();
+  const { search, hash } = useLocation();
+  return <Navigate to={`/targets/${targetId}${search}${hash}`} replace />;
 }
 
 function LegacyProjectRedirect() {

@@ -197,9 +197,9 @@ export const PRIORITY: Record<
 export const FINDING_VIEW: Record<import("./types").FindingView, { label: string; hint: string }> = {
   open: { label: "Open work", hint: "Everything that still needs work" },
   triage: { label: "To triage", hint: "Open or reopened: nobody has decided about it yet" },
-  retest: { label: "Needs retest", hint: "A fix was claimed, or a retest is under way" },
+  retest: { label: "Fix to verify", hint: "A fix was claimed, or a retest is under way" },
   not_retested: {
-    label: "Not re-tested",
+    label: "Not checked by latest run",
     hint: "Still open, and the target's latest run did not check it again",
   },
   developers: { label: "With developers", hint: "Assigned, or a fix is in progress" },
@@ -498,3 +498,20 @@ export const SPEC_FORMAT: Record<SpecFormat, string> = {
   pdf: "PDF",
   har: "Recording (HAR)",
 };
+
+
+/** How a role is named on screen. */
+export const ROLE_LABEL: Record<string, string> = {
+  Admin: "Admin",
+  Lead: "Lead",
+  Tester: "Tester",
+  Developer: "Developer",
+  ClientViewer: "Client viewer",
+};
+
+/** How a scan is named in a trail and a tab title: kind, target, day. */
+export function scanLabel(s: Pick<import("./types").ScanRow, "profile" | "target_hostname" | "created_at">): string {
+  const kind = s.profile ? `${s.profile.charAt(0).toUpperCase()}${s.profile.slice(1)} scan` : "Scan";
+  const day = new Date(s.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return [kind, s.target_hostname, day].filter(Boolean).join(" · ");
+}

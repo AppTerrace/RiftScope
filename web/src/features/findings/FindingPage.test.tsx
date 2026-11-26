@@ -143,7 +143,7 @@ describe("FindingPage", () => {
     expect(screen.getByText("· fix now")).toBeInTheDocument();
     expect(screen.getAllByText("Not re-tested")[0]).toBeInTheDocument();
     // Target · request · parameter · CWE · OWASP, the target linked to its page.
-    expect(screen.getAllByRole("link", { name: "Shop web" })[0]).toHaveAttribute("href", "/projects/p1/targets/t1");
+    expect(screen.getAllByRole("link", { name: "Shop web" })[0]).toHaveAttribute("href", "/targets/t1");
     expect(screen.getByText(/^parameter/)).toHaveTextContent("parameter q");
     expect(screen.getByText("OWASP A03")).toBeInTheDocument();
 
@@ -291,7 +291,7 @@ describe("FindingPage", () => {
     expect(await trace.findByText("Found by pentest round 2")).toBeInTheDocument();
     // When, and how it was run, under each run.
     expect(trace.getAllByText(/Full · Active/)).toHaveLength(2);
-    expect(trace.getByRole("link", { name: "Open the target" })).toHaveAttribute("href", "/projects/p1/targets/t1");
+    expect(trace.getByRole("link", { name: "Open the target" })).toHaveAttribute("href", "/targets/t1");
     expect(trace.getByText("Seen again by a full scan")).toBeInTheDocument();
     expect(trace.getByText("Not re-tested by the latest scan")).toBeInTheDocument();
     expect(trace.getByText(/Seen 2 times/)).toBeInTheDocument();

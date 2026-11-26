@@ -5,10 +5,14 @@ import {
   ArrowRight,
   CornerDownLeft,
   Crosshair,
+  FileText,
   FolderKanban,
+  List as ListIcon,
   LogOut,
   Monitor,
   Moon,
+  Plus,
+  Radar,
   Search,
   ShieldAlert,
   Sun,
@@ -22,13 +26,17 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { displayAddress } from "@/lib/format";
 import { score } from "@/lib/fuzzy";
-import { ADMIN_NAV, NAV, canSee, targetPath } from "@/lib/nav";
-import type { FindingRow, Project } from "@/lib/types";
+import { ADMIN_NAV, NAV, START_ACTIONS, canSee, targetPath } from "@/lib/nav";
+import { FINDING_STATUS, scanLabel } from "@/lib/labels";
+import { recentItems, type RecentKind } from "@/lib/recent";
+import type { FindingRow, Project, Report, ScanRow } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { useDebounced } from "@/lib/useDebounced";
 import { useTheme } from "@/lib/useTheme";
 
 interface Command {
+  /** Shown only for a typed search (e.g. "New scan on <target>"). */
+  searchOnly?: boolean;
   id: string;
   group: string;
   label: string;
@@ -43,7 +51,13 @@ interface Command {
 /** Records (projects, targets, findings) only appear once there is a query, and
  *  at most this many per kind, so pages and actions stay at the top when empty. */
 const MAX_PER_RECORD_GROUP = 6;
-const RECORD_GROUPS = new Set(["Projects", "Targets", "Findings"]);
+const RECENT_ICON: Record<RecentKind, LucideIcon> = {
+  project: FolderKanban,
+  target: Crosshair,
+  scan: Radar,
+  finding: ShieldAlert,
+};
+const RECORD_GROUPS = new Set(["Projects", "Targets", "Scans", "Findings", "Reports"]);
 /** How many findings a search asks the server for. */
 const FINDING_MATCHES = 20;
 
@@ -86,7 +100,22 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
-  const loadingRecords = projects.isFetching || targets.isFetching || findings.isFetching;
+  // Scans and reports, found by name once something is typed.
+  const scans = useQuery({
+    queryKey: ["scans", "palette"],
+    queryFn: () => api.get<ScanRow[]>("/scans?limit=200"),
+    enabled: open && can("targets:read") && query.trim().length >= 2,
+    staleTime: 30_000,
+  });
+  const reports = useQuery({
+    queryKey: ["reports", "all"],
+    queryFn: () => api.get<Report[]>("/reports?limit=500"),
+    enabled: open && can("reports:read") && query.trim().length >= 2,
+    staleTime: 30_000,
+  });
+  const loadingRecords =
+    projects.isFetching || targets.isFetching || findings.isFetching || scans.isFetching || reports.isFetching;
+  const recent = useMemo(() => (open ? recentItems() : []), [open]);
 
   const commands = useMemo<Command[]>(() => {
     const close = (fn: () => void) => () => {
@@ -94,6 +123,24 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       fn();
     };
     return [
+      // Start work: each opens its page with the dialog open.
+      ...START_ACTIONS.filter((a) => can(a.permission)).map((a) => ({
+        id: `start-${a.id}`,
+        group: "Start",
+        label: a.label,
+        icon: Plus,
+        keys: ["N", a.key.toUpperCase()],
+        run: close(() => navigate(a.to)),
+      })),
+      // What this person opened last.
+      ...recent.map((r) => ({
+        id: `recent-${r.to}`,
+        group: "Recently opened",
+        label: r.label,
+        hint: r.kind,
+        icon: RECENT_ICON[r.kind],
+        run: close(() => navigate(r.to)),
+      })),
       // The menu's pages, then the Admin area's, which the menu reaches in one entry.
       ...[...NAV, ...ADMIN_NAV.slice(1)].filter((n) => canSee(n, can)).map((n) => ({
         id: `go-${n.id}`,
@@ -126,20 +173,61 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         icon: Crosshair,
         run: close(() => navigate(targetPath(t.project_id, t.id))),
       })),
+      ...(targets.data ?? [])
+        .filter((t) => can("scans:run") && t.actionable)
+        .map((t) => ({
+          id: `scan-on-${t.id}`,
+          group: "Start",
+          label: `New scan on ${t.label || t.hostname}…`,
+          keywords: `${t.label} ${t.hostname} scan`,
+          icon: Plus,
+          searchOnly: true,
+          run: close(() => navigate(`/scans?new=1&target=${t.id}`)),
+        })),
+      ...(scans.data ?? []).map((s) => ({
+        id: `scan-${s.id}`,
+        group: "Scans",
+        label: scanLabel(s),
+        hint: s.status,
+        keywords: `${s.target_hostname} ${s.profile}`,
+        icon: Radar,
+        run: close(() => navigate(`/scans/${s.id}`)),
+      })),
+      ...(reports.data ?? []).map((r) => ({
+        id: `report-${r.id}`,
+        group: "Reports",
+        label: r.title,
+        hint: r.project_name ?? "",
+        icon: FileText,
+        run: close(() => navigate(`/reports?q=${encodeURIComponent(r.title)}`)),
+      })),
       ...(findings.data?.items ?? []).map((f) => ({
         id: `finding-${f.id}`,
         group: "Findings",
         label: f.title,
-        hint: `${f.severity} · ${f.target_hostname}`,
+        hint: `${f.target_label || f.target_hostname} · ${FINDING_STATUS[f.status]?.label ?? f.status}`,
         keywords: `${f.cwe} ${f.cve} ${f.endpoint} ${f.param} ${f.owasp_category}`,
         icon: ShieldAlert,
         run: close(() => navigate(`/findings/${f.id}`)),
       })),
+      ...(can("findings:read") && findingQuery.length >= 2
+        ? [
+            {
+              id: "findings-all",
+              group: "Findings",
+              label: `All findings matching “${findingQuery}”`,
+              keywords: findingQuery,
+              icon: ListIcon,
+              run: close(() => navigate(`/findings?q=${encodeURIComponent(findingQuery)}`)),
+            },
+          ]
+        : []),
     ];
-  }, [can, logout, navigate, onOpenChange, setTheme, projects.data, targets.data, findings.data]);
+  }, [can, logout, navigate, onOpenChange, setTheme, projects.data, targets.data, findings.data, scans.data,
+    reports.data, recent, findingQuery]);
 
   const results = useMemo(() => {
-    if (!query) return commands.filter((c) => !RECORD_GROUPS.has(c.group));
+    if (!query) return commands.filter((c) => !RECORD_GROUPS.has(c.group) && !c.searchOnly);
     // Best match first within a group; groups ordered by their best match.
     const groups = new Map<string, { c: Command; s: number }[]>();
     for (const c of commands) {

@@ -206,7 +206,7 @@ describe("a mobile app among a project's targets", () => {
     await waitFor(() => expect(calls).toContain("POST /projects/p1/apk"));
     // Nothing was sent to the address-based endpoint, and it lands on the app's page.
     expect(calls.some((c) => c.startsWith("POST /projects/p1/targets"))).toBe(false);
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/projects/p1/targets/t2"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/targets/t2"));
   });
 
   it("keeps the dialog open and says why when the file is refused", async () => {

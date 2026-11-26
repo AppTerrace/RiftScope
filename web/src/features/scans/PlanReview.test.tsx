@@ -120,7 +120,7 @@ function serve(scan: Scan) {
 
 function open(scan: Scan, permissions = ["targets:read", "scans:run"], user: Me = ME) {
   renderApp(
-    <ScanDetailDialog scan={scan} open onOpenChange={() => {}} target={{ name: "Shop web", href: "/projects/p1/targets/t1" }} />,
+    <ScanDetailDialog scan={scan} open onOpenChange={() => {}} target={{ name: "Shop web", href: "/targets/t1" }} />,
     { permissions, user },
   );
   return screen.findByRole("dialog", { name: "Review scan plan" });
@@ -132,7 +132,7 @@ describe("a plan under review · the summary", () => {
   it("says what it sends, that it changes nothing, and what holds it in — in numbers a person reads", async () => {
     serve(WAITING);
     const dialog = within(await open(WAITING));
-    expect(dialog.getByText("Shop web")).toHaveAttribute("href", "/projects/p1/targets/t1");
+    expect(dialog.getByText("Shop web")).toHaveAttribute("href", "/targets/t1");
     expect(dialog.getByText("Nothing has been sent yet")).toBeInTheDocument();
 
     const sends = dialog.getByRole("region", { name: "What it sends" });

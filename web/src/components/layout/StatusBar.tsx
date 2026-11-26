@@ -7,6 +7,8 @@ import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { cn } from "@/lib/cn";
 import { modKey } from "@/lib/useHotkeys";
 
+import { HaltedLine } from "./HaltedLine";
+
 async function probe(): Promise<number> {
   const t0 = performance.now();
   const res = await fetch("/api/health", { cache: "no-store" });
@@ -49,9 +51,7 @@ export function StatusBar() {
         </span>
       </Tooltip>
       )}
-      <span className="hidden uppercase md:inline">
-        scope <span className="text-fg-muted">authorized targets only</span>
-      </span>
+      <HaltedLine />
       <span className="ml-auto hidden items-center gap-1.5 sm:flex">
         <Kbd>{modKey}</Kbd>
         <Kbd>K</Kbd>

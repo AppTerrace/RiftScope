@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ArrowLeft, ListChecks, MoreHorizontal, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { PageBody } from "@/components/layout/PageHeader";
 import {
@@ -59,7 +59,7 @@ const LIVE = new Set(["approved", "queued", "running"]);
  *  tested (Coverage), how it is verified and scanned (Settings), and its audit
  *  trail (Activity). The tab is in the URL (?tab=…), so it can be linked to. */
 export function TargetPage() {
-  const { projectId = "", targetId = "" } = useParams();
+  const { targetId = "" } = useParams();
   const [params] = useSearchParams();
   const attack = params.get("scan") === "attack";
   const { can } = useAuth();
@@ -124,17 +124,13 @@ export function TargetPage() {
         />
         <div className="mt-4 text-center">
           <Button asChild variant="secondary" size="sm">
-            <Link to={projectId ? `/projects/${projectId}` : "/targets"}>Back</Link>
+            <Link to="/targets">Back to Targets</Link>
           </Button>
         </div>
       </PageBody>
     );
   }
 
-  // A link that names the wrong project still lands on the right page.
-  if (t.project_id !== projectId) {
-    return <Navigate to={`/projects/${t.project_id}/targets/${t.id}`} replace />;
-  }
   // A mobile app is a file that was analysed, not an address: it has builds
   // where another target has scans, and no gate, ownership check or login.
   // A network range has hosts, not an application: it passes the gate and is

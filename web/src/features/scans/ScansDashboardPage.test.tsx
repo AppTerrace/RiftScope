@@ -140,7 +140,7 @@ describe("the Scans page · a pentest's rounds", () => {
     expect(screen.queryByText("Scan details")).not.toBeInTheDocument();
     await userEvent.click(within(line).getByText("api.example"));
     const dialog = await screen.findByRole("dialog", { name: "Scan detail" });
-    expect(within(dialog).getByRole("link", { name: "Public API" })).toHaveAttribute("href", "/projects/p1/targets/t2");
+    expect(within(dialog).getByRole("link", { name: "Public API" })).toHaveAttribute("href", "/targets/t2");
   });
 
   it("counts in each tab what the tab shows: queued or running apart from what needs approval", async () => {

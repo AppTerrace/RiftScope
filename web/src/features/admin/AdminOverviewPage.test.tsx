@@ -47,13 +47,16 @@ describe("AdminOverviewPage", () => {
     expect(within(missing).getByText("Authenticated scanning")).toBeInTheDocument();
   });
 
-  it("shows a tester only the areas they can open", async () => {
+  it("shows a lead only the areas they can open", async () => {
     serve();
-    renderApp(<AdminOverviewPage />, { permissions: ["scans:run", "ai:propose"] });
+    renderApp(<AdminOverviewPage />, {
+      permissions: ["users:read", "audit:read", "projects:manage", "ai:approve", "scans:run"],
+    });
     const areas = screen.getByRole("list", { name: "Admin areas" });
+    expect(within(areas).getByText("Users")).toBeInTheDocument();
     expect(within(areas).getByText("Scan configuration")).toBeInTheDocument();
     expect(within(areas).getByText("AI agents")).toBeInTheDocument();
-    expect(within(areas).queryByText("Users")).not.toBeInTheDocument();
+    expect(within(areas).queryByText("Organizations")).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Features this edition lacks" })).not.toBeInTheDocument();
   });
 });

@@ -330,7 +330,7 @@ describe("FindingsTable", () => {
   it("links the hostname to the target page only for someone who can open it", () => {
     const table = <FindingsTable rows={[ROW]} isPending={false} isError={false} />;
     const tester = renderApp(table, { permissions: ["findings:read", "targets:read"] });
-    expect(screen.getByRole("link", { name: "shop.example" })).toHaveAttribute("href", "/projects/p1/targets/t1");
+    expect(screen.getByRole("link", { name: "shop.example" })).toHaveAttribute("href", "/targets/t1");
     tester.unmount();
 
     // A client viewer: findings, not targets.
@@ -424,7 +424,7 @@ describe("FindingsTable", () => {
     expect(row("From a pentest").getByText("Pentest round 2")).toBeInTheDocument();
     expect(row("From a pentest").getByText(/Nov 23, seen again Nov 24/)).toBeInTheDocument();
     // The target by its name, its address under it.
-    expect(row("From a pentest").getByRole("link", { name: "Shop web" })).toHaveAttribute("href", "/projects/p1/targets/t1");
+    expect(row("From a pentest").getByRole("link", { name: "Shop web" })).toHaveAttribute("href", "/targets/t1");
     expect(row("From a pentest").getByText("shop.example")).toBeInTheDocument();
     expect(row("From a pentest").getByText("Sam Developer")).toBeInTheDocument();
     expect(row("From a quick scan").getByText("Quick scan")).toBeInTheDocument();

@@ -669,6 +669,10 @@ export interface SystemState {
   scanning_halted: boolean;
   halted_at: string | null;
   halt_reason: string;
+  /** Who pressed the kill switch, by name ("" from an older server). */
+  halted_by_name?: string;
+  /** Whether the reader may resume: a Lead, an Admin, or whoever halted. */
+  can_resume?: boolean;
 }
 
 /** One compliance control a finding is mapped to, resolved against the catalog. */

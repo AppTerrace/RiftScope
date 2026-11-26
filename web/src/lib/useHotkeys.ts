@@ -15,6 +15,7 @@ export const modKey = isMac ? "⌘" : "Ctrl";
  *  - ?            → onHelp
  *  - [            → onToggleSidebar
  *  - g then <key> → onGo(key)   (chord window: 900ms)
+ *  - n then <key> → onStart(key): start work (New scan, Add targets, …)
  * Single-key shortcuts are ignored while typing in a field.
  */
 export function useHotkeys(handlers: {
@@ -22,6 +23,7 @@ export function useHotkeys(handlers: {
   onHelp: () => void;
   onToggleSidebar: () => void;
   onGo: (key: string) => void;
+  onStart?: (key: string) => void;
 }) {
   const ref = useRef(handlers);
   useLayoutEffect(() => {
@@ -30,6 +32,7 @@ export function useHotkeys(handlers: {
 
   useEffect(() => {
     let chordUntil = 0;
+    let chord: "g" | "n" = "g";
     function onKey(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -42,10 +45,12 @@ export function useHotkeys(handlers: {
       const now = Date.now();
       if (now < chordUntil) {
         chordUntil = 0;
-        ref.current.onGo(e.key.toLowerCase());
+        if (chord === "n") ref.current.onStart?.(e.key.toLowerCase());
+        else ref.current.onGo(e.key.toLowerCase());
         return;
       }
-      if (e.key === "g") {
+      if (e.key === "g" || e.key === "n") {
+        chord = e.key;
         chordUntil = now + 900;
       } else if (e.key === "?") {
         e.preventDefault();

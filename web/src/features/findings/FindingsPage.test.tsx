@@ -237,7 +237,7 @@ describe("FindingsPage", () => {
     renderPage("/findings?status=fix_claimed");
     expect(await screen.findByText("Fix waiting")).toBeInTheDocument();
     expect(titles()).toEqual(["Fix waiting"]);
-    expect(screen.getByRole("tab", { name: /Needs retest/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /Fix to verify/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Remove the filter: Fix claimed only" })).toBeInTheDocument();
   });
 
@@ -281,13 +281,13 @@ describe("FindingsPage · saved views", () => {
     const tab = (name: RegExp) => screen.getByRole("tab", { name });
     await vi.waitFor(() => expect(tab(/Open work/)).toHaveTextContent("5"));
     expect(tab(/To triage/)).toHaveTextContent("1");
-    expect(tab(/Needs retest/)).toHaveTextContent("1");
-    expect(tab(/Not re-tested/)).toHaveTextContent("1");
+    expect(tab(/Fix to verify/)).toHaveTextContent("1");
+    expect(tab(/Not checked by latest run/)).toHaveTextContent("1");
     expect(tab(/With developers/)).toHaveTextContent("1");
     expect(tab(/Closed/)).toHaveTextContent("1");
     expect(tab(/^All/)).toHaveTextContent("6");
 
-    await userEvent.click(tab(/Needs retest/));
+    await userEvent.click(tab(/Fix to verify/));
     await vi.waitFor(() => expect(titles()).toEqual(["Fix claimed one"]));
     expect(screen.getByTestId("where")).toHaveTextContent("/findings?view=retest");
     expect(requests.at(-1)).toContain("view=retest");

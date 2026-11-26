@@ -102,7 +102,7 @@ describe("TargetsPage", () => {
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Target", "Type", "Project", "State"]);
 
     const shop = within(row("Shop web"));
-    expect(row("Shop web").querySelector("a")).toHaveAttribute("href", "/projects/p1/targets/t1");
+    expect(row("Shop web").querySelector("a")).toHaveAttribute("href", "/targets/t1");
     expect(shop.getByTitle("shop.example")).toBeInTheDocument();
     expect(shop.getByRole("button", { name: "Ready to scan: Every authorization check passes." })).toBeInTheDocument();
     // Without a label, the address is the name.

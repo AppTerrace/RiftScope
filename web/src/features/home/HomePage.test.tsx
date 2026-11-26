@@ -123,7 +123,7 @@ describe("HomePage · a tester", () => {
     expect(list.getByText("Shop web · 2 rounds done · 9 findings so far")).toBeInTheDocument();
     expect(list.getByRole("link", { name: "Plan round: Plan pentest round 3" })).toHaveAttribute(
       "href",
-      `/projects/${ACTIVE.id}/targets/${SHOP.id}`,
+      `/targets/${SHOP.id}`,
     );
 
     // Nothing a tester cannot act on: they neither triage nor accept AI proposals.
