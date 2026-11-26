@@ -19,7 +19,7 @@ from app.reporting import audit_pack, freshness
 from app.reporting.generate import ReportFormatError, generate
 from app.reporting.pdf import PdfUnavailable
 from app.schemas import ReportGenerateIn, ReportOut
-from app.scoping import get_project_or_404
+from app.scoping import get_project_or_404, visible_projects
 from app.serializers import report_out
 
 router = APIRouter(tags=["reports"])
@@ -60,6 +60,39 @@ def _covers(scope_targets: list[dict] | None, targets: list[Target] | None) -> b
     if targets is None:
         return False  # a narrowed base says nothing about the other targets
     return {str(t.id) for t in targets} <= {str(s.get("id")) for s in scope_targets}
+
+
+@router.get("/reports", response_model=list[ReportOut])
+def list_all_reports(
+    user: Reader,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[ReportOut]:
+    """The reports of every project ``user`` can see, newest first (the Reports
+    page). Each names its project."""
+    project_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
+    reports = list(
+        db.scalars(
+            select(Report)
+            .where(Report.project_id.in_(project_ids))
+            .order_by(Report.created_at.desc())
+            .limit(limit)
+        )
+    )
+    if not reports:
+        return []
+    names = dict(
+        db.execute(
+            select(Project.id, Project.name).where(Project.id.in_({r.project_id for r in reports}))
+        ).all()
+    )
+    current = {pid: freshness.current_findings(db, pid) for pid in names}
+    out = []
+    for r in reports:
+        row = report_out(r, freshness.up_to_date(r, current.get(r.project_id, {})), viewer=user)
+        row.project_name = names.get(r.project_id, "")
+        out.append(row)
+    return out
 
 
 @router.get("/projects/{project_id}/reports", response_model=list[ReportOut])

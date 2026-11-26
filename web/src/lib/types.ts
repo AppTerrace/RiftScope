@@ -728,6 +728,13 @@ export interface Finding {
   /** A lead, not yet a finding (see FindingRow.lead). */
   lead?: boolean;
   allowed_transitions: FindingStatus[];
+  /** Where it is and which runs report it (GET /findings/{id}). */
+  target_label?: string;
+  target_hostname?: string;
+  found_by?: RunRef | null;
+  last_seen_by?: RunRef | null;
+  /** How it stands with its target's latest run. */
+  latest_run?: LatestRun | null;
   /** The compliance controls a person mapped it to. Absent from older servers. */
   compliance?: ComplianceControl[];
 }
@@ -778,7 +785,42 @@ export interface FindingRow {
   /** How it stands with that latest run. The Results panel's "Latest" shows
    *  what it `reported` (manual findings always count as reported). */
   latest_run: LatestRun;
+  /** The target's name ("" when it has none: show the hostname). */
+  target_label?: string;
+  assignee_id?: string | null;
+  /** Whoever it is assigned to, by name only ("" when nobody). */
+  assignee_name?: string;
+  /** The run that first reported it; null for a manual finding. */
+  found_by?: RunRef | null;
+  /** The latest run that reported it. */
+  last_seen_by?: RunRef | null;
 }
+
+/** A scan a finding points to (GET /findings, GET /findings/{id}): the run
+ *  that first reported it, or the latest run that reported it. A round of a
+ *  pentest carries the pentest and its round number. */
+export interface RunRef {
+  scan_id: string;
+  profile: ScanProfile;
+  intensity: ScanIntensity;
+  pentest_id: string | null;
+  round: number | null;
+  finished_at: string | null;
+}
+
+/** The saved views of the findings queue (GET /findings?view=…). */
+export type FindingView =
+  | "open"
+  | "triage"
+  | "retest"
+  | "developers"
+  | "mine"
+  | "not_retested"
+  | "closed"
+  | "all";
+
+/** How many findings each saved view holds (GET /findings/views). */
+export type FindingViewCounts = Record<FindingView, number>;
 
 /** `not_checked`: the latest run did not report it, but could not have — its
  *  check did not run, not in full, or only reads a choice of the code. Not
@@ -846,6 +888,8 @@ export interface Report {
   /** The findings it lists, in their status, severity and priority, are still
    *  what a report of the same scope would list now. */
   up_to_date: boolean;
+  /** Set where reports of several projects are listed together (GET /reports). */
+  project_name?: string;
 }
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────

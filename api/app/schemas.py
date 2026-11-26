@@ -954,6 +954,19 @@ class ComplianceControlOut(BaseModel):
     title: str
 
 
+class RunRefOut(BaseModel):
+    """A scan a finding points to: the run that first reported it, or the
+    latest run that reported it. Enough to say "found by pentest round 2" or
+    "full scan, Nov 24" and to link to that run."""
+
+    scan_id: _uuid.UUID
+    profile: ScanProfile
+    intensity: ScanIntensity
+    pentest_id: _uuid.UUID | None = None
+    round: int | None = None
+    finished_at: datetime | None = None
+
+
 class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -1004,6 +1017,12 @@ class FindingOut(BaseModel):
     # A lead, not yet a finding (app/triage.py, is_lead).
     lead: bool = False
     allowed_transitions: list[FindingStatus] = Field(default_factory=list)
+    # Where it is and which runs report it (GET /findings/{id} fills these).
+    target_label: str = ""
+    target_hostname: str = ""
+    found_by: RunRefOut | None = None
+    last_seen_by: RunRefOut | None = None
+    latest_run: LatestRun | None = None
     # The compliance controls a person mapped this finding to (empty until
     # someone has), resolved against the catalog.
     compliance: list[ComplianceControlOut] = Field(default_factory=list)
@@ -1109,6 +1128,24 @@ class FindingRowOut(BaseModel):
     # reported it — not reported, and not taken as fixed), or
     # ``no_longer_observed``. The Results panel's "Latest" shows what was reported.
     latest_run: LatestRun = LatestRun.REPORTED
+    target_label: str = ""
+    assignee_id: _uuid.UUID | None = None
+    assignee_name: str = ""
+    found_by: RunRefOut | None = None
+    last_seen_by: RunRefOut | None = None
+
+
+class FindingViewsOut(BaseModel):
+    """How many findings each saved view of the queue holds (GET /findings/views)."""
+
+    open: int
+    triage: int
+    retest: int
+    developers: int
+    mine: int
+    not_retested: int
+    closed: int
+    all: int
 
 
 class FindingTriageIn(BaseModel):
@@ -1415,6 +1452,8 @@ class ReportOut(BaseModel):
     base_report_id: _uuid.UUID | None
     generated_by_name: str
     created_at: datetime
+    # Set where reports of several projects are listed together (GET /reports).
+    project_name: str = ""
     # The findings it lists, and their status, severity and priority, are still
     # what a report of the same scope would list now (app/reporting/freshness.py).
     up_to_date: bool = True

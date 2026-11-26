@@ -271,7 +271,33 @@ def _apk_analysis_fields(analysis) -> dict:
     }
 
 
-def finding_row_out(finding, hostname: str, latest_run: LatestRun = LatestRun.REPORTED):
+def run_ref_out(scan):
+    """The run a finding points to, or None for a finding no scan reported
+    (a manual one) or whose scan is gone."""
+    from app.schemas import RunRefOut
+
+    if scan is None:
+        return None
+    return RunRefOut(
+        scan_id=scan.id,
+        profile=scan.profile,
+        intensity=scan.intensity,
+        pentest_id=scan.pentest_id,
+        round=scan.round,
+        finished_at=scan.finished_at,
+    )
+
+
+def finding_row_out(
+    finding,
+    hostname: str,
+    latest_run: LatestRun = LatestRun.REPORTED,
+    *,
+    label: str = "",
+    assignee_name: str = "",
+    found_by=None,
+    last_seen_by=None,
+):
     from app import triage
     from app.schemas import FindingRowOut
 
@@ -299,6 +325,11 @@ def finding_row_out(finding, hostname: str, latest_run: LatestRun = LatestRun.RE
         target_hostname=hostname,
         in_latest_scan=latest_run != LatestRun.NO_LONGER_OBSERVED,
         latest_run=latest_run,
+        target_label=label,
+        assignee_id=finding.assignee_id,
+        assignee_name=assignee_name,
+        found_by=run_ref_out(found_by),
+        last_seen_by=run_ref_out(last_seen_by),
     )
 
 

@@ -6,12 +6,13 @@ import { useAuth } from "@/features/auth/useAuth";
 import { useSsoReturn } from "@/features/auth/useSsoReturn";
 import { ProjectDetailPage } from "@/features/projects/ProjectDetailPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
+import { FindingPage } from "@/features/findings/FindingPage";
 import { FindingsPage } from "@/features/findings/FindingsPage";
+import { HomePage } from "@/features/home/HomePage";
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
 import { TargetPage } from "@/features/targets/TargetPage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
-import { OverviewPage } from "@/pages/OverviewPage";
 import { lazyPage } from "@/lib/lazyPage";
 import { returnPath } from "@/lib/nav";
 import { BootScreen, ProtectedRoute } from "@/routes/ProtectedRoute";
@@ -33,6 +34,8 @@ const OfflinePage = lazyPage(() => import("@/features/system/OfflinePage").then(
 const ScanConfigurationPage = lazyPage(() =>
   import("@/features/system/ScanConfigurationPage").then((m) => m.ScanConfigurationPage),
 );
+const ApprovalsPage = lazyPage(() => import("@/features/approvals/ApprovalsPage").then((m) => m.ApprovalsPage));
+const ReportsPage = lazyPage(() => import("@/features/reports/ReportsPage").then((m) => m.ReportsPage));
 const UsersPage = lazyPage(() => import("@/features/users/UsersPage").then((m) => m.UsersPage));
 const GalleryPage = lazyPage(() => import("@/pages/GalleryPage").then((m) => m.GalleryPage));
 
@@ -53,7 +56,7 @@ export function App() {
           </ProtectedRoute>
         }
       >
-        <Route index element={<OverviewPage />} />
+        <Route index element={<HomePage />} />
         <Route
           path="projects"
           element={
@@ -98,6 +101,38 @@ export function App() {
           }
         />
         <Route
+          path="findings/rules"
+          element={
+            <ProtectedRoute permission="findings:triage">
+              <SuppressionRulesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="findings/:findingId"
+          element={
+            <ProtectedRoute permission="findings:read">
+              <FindingPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="approvals"
+          element={
+            <ProtectedRoute>
+              <ApprovalsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="reports"
+          element={
+            <ProtectedRoute permission="reports:read">
+              <ReportsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="scans"
           element={
             <ProtectedRoute permission="targets:read">
@@ -105,14 +140,7 @@ export function App() {
             </ProtectedRoute>
           }
         />
-        <Route
-          path="suppressions"
-          element={
-            <ProtectedRoute permission="findings:triage">
-              <SuppressionRulesPage />
-            </ProtectedRoute>
-          }
-        />
+        <Route path="suppressions" element={<Navigate to="/findings/rules" replace />} />
         <Route
           path="organizations"
           element={
