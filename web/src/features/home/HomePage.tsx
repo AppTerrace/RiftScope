@@ -16,7 +16,6 @@ import { RecentlyRetested, YourFindingsByTarget } from "./DeveloperPanels";
 import { firstName, fmt, greeting, plural } from "./format";
 import { NeedsYou } from "./NeedsYou";
 import { RecentActivity } from "./RecentActivity";
-import { SetupChecklist } from "./SetupChecklist";
 import { useMineFindings, useNeedsYou, type MineCounts } from "./useNeedsYou";
 import { nearestClosing } from "./windows";
 import { YourTargets } from "./YourTargets";
@@ -123,7 +122,6 @@ function StaffHome() {
           <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
             <div className="space-y-5">{canTargets && <YourTargets projects={projects.data} scans={scans.data} />}</div>
             <div className="space-y-5">
-              {user.role === "Admin" && <SetupChecklist projects={projects.data} scans={scans.data} />}
               {can("projects:read") && (
                 <AssessmentWindows projects={projects.data} canManage={can("projects:manage")} showOrg={orgs.size > 1} />
               )}

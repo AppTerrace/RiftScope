@@ -1,7 +1,6 @@
 /* Home is built for the person signed in: each role is shown what it can act
    on, and nothing it could only be told it may not see. */
 import { configure, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FindingRow, FindingSummary, FindingViewCounts, Report, Role } from "@/lib/types";
@@ -419,28 +418,13 @@ describe("HomePage · an admin", { timeout: 20_000 }, () => {
     expect(screen.getByRole("link", { name: "Finish setup" })).toHaveAttribute("href", `/projects/${DRAFT.id}`);
   });
 
-  it("lets them skip single sign-on, an optional step", async () => {
+  it("shows an admin no setup checklist, even with setup steps left", async () => {
+    // No client organization yet and single sign-on not connected.
     api("Admin", (_m, path) => (path === "/organizations" ? [] : undefined));
-    home("Admin");
-    const user = userEvent.setup();
-    const setup = within((await screen.findByRole("heading", { name: "Get the workspace ready" })).closest("section")!);
-    expect(setup.getByText("4/6")).toBeInTheDocument();
-    expect(setup.getByText("Connect single sign-on")).toBeInTheDocument();
-    expect(setup.getByText("Optional")).toBeInTheDocument();
-    expect(setup.getByRole("button", { name: "About Connect single sign-on" })).toBeInTheDocument();
-    expect(setup.getByRole("link", { name: "Add a client organization" })).toHaveAttribute("href", "/admin/organizations");
-
-    await user.click(setup.getByRole("button", { name: "Skip Connect single sign-on" }));
-    expect(setup.queryByText("Connect single sign-on")).not.toBeInTheDocument();
-    expect(setup.getByText("4/5")).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem("rs-setup-skipped") ?? "[]")).toEqual(["sso"]);
-  });
-
-  it("hides the checklist once the required steps are done, single sign-on or not", async () => {
-    api("Admin");
     home("Admin");
     expect(await screen.findByText("Triage 17 findings")).toBeInTheDocument();
     await screen.findByRole("heading", { name: "Assessment windows" });
     expect(screen.queryByText("Get the workspace ready")).not.toBeInTheDocument();
+    expect(screen.queryByText("Connect single sign-on")).not.toBeInTheDocument();
   });
 });
