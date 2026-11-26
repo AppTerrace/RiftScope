@@ -285,6 +285,12 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A page named `exec` is tested again.** `exec` had been added to the
+  words that mark a link as doing something when merely asked for, and the
+  page a command is typed into was then neither read nor attacked: the tests
+  for command injection were never sent where they belong. The word is off
+  the built-in list (`execute` stays); a target's own scan settings can name
+  it where an application does run something at such an address.
 - **A pentest goes back for the pages a reconnaissance left alone.** A
   read-only round does not follow a link named for what it does (`/cart/add`,
   `/jobs/5/execute`), and it was then complete: no later round crawled, so a

@@ -33,8 +33,11 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 # page with a form on it, which is read by GET and changes nothing until the
 # form is posted (create, edit, new, reset, confirm, checkout, subscribe — and
 # pay, buy, send, transfer, invite, install, withdraw: a page left unread is
-# a form never tested). Where an application does change something at such an
-# address when it is merely asked for, its target's settings say so.
+# a form never tested — and exec, which names the page a command is typed
+# into: with it on the list no test for command injection was ever sent at
+# the one page named for it; "execute", which a link to run a job is called,
+# stays). Where an application does change something at such an address when
+# it is merely asked for, its target's settings say so.
 ACTION_WORDS: frozenset[str] = frozenset(
     {
         "activate",
@@ -55,7 +58,6 @@ ACTION_WORDS: frozenset[str] = frozenset(
         "empty",
         "enable",
         "erase",
-        "exec",
         "execute",
         "flush",
         "follow",

@@ -37,6 +37,7 @@ from .test_scan_checks import HOST, NOW
         ("/mail/resend", "resend"),
         ("/account/lock", "lock"),
         ("/posts/3/like", "like"),
+        ("/jobs/5/execute", "execute"),
         # Not English: an application's addresses are in its makers' language.
         ("/keranjang/tambah?id=5", "tambah"),
         ("/pengguna/5/hapus", "hapus"),
@@ -60,6 +61,9 @@ def test_a_link_named_for_what_it_does_is_one(url: str, word: str) -> None:
         "/pay",
         "/transfer",
         "/invite",
+        # The page a command is typed into: left alone, the tests for command
+        # injection were never sent at the one page named for them (DVWA's).
+        "/vulnerabilities/exec/",
         "/keranjang/bayar",
         "/docs/delete-account.html",  # a document is read
         "/add-ons",
