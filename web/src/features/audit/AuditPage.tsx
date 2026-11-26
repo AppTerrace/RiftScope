@@ -206,7 +206,6 @@ export function AuditPage() {
   return (
     <div>
       <PageHeader
-        eyebrow="Govern"
         title="Audit log"
         description="Append-only, hash-chained record of every privileged action."
         info="Rows cannot be edited or deleted."

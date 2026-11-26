@@ -145,7 +145,7 @@ export function App() {
             </ProtectedRoute>
           }
         />
-        <Route path="suppressions" element={<Navigate to="/findings/rules" replace />} />
+        <Route path="suppressions" element={<Moved to="/findings/rules" />} />
         {/* The Admin area: one menu entry, its own side menu. The old addresses lead to it. */}
         <Route path="admin" element={<AdminLayout />}>
           <Route index element={<AdminOverviewPage />} />
@@ -207,14 +207,14 @@ export function App() {
           />
           <Route path="about" element={<AboutPage />} />
         </Route>
-        <Route path="organizations" element={<Navigate to="/admin/organizations" replace />} />
-        <Route path="users" element={<Navigate to="/admin/users" replace />} />
-        <Route path="audit" element={<Navigate to="/admin/audit" replace />} />
-        <Route path="system/offline" element={<Navigate to="/admin/licensing" replace />} />
-        <Route path="system/notifications" element={<Navigate to="/admin/notifications" replace />} />
-        <Route path="system/scan-configuration" element={<Navigate to="/admin/scan-configuration" replace />} />
-        <Route path="system/scan-tuning" element={<Navigate to="/admin/scan-configuration" replace />} />
-        <Route path="system/ai" element={<Navigate to="/admin/ai" replace />} />
+        <Route path="organizations" element={<Moved to="/admin/organizations" />} />
+        <Route path="users" element={<Moved to="/admin/users" />} />
+        <Route path="audit" element={<Moved to="/admin/audit" />} />
+        <Route path="system/offline" element={<Moved to="/admin/licensing" />} />
+        <Route path="system/notifications" element={<Moved to="/admin/notifications" />} />
+        <Route path="system/scan-configuration" element={<Moved to="/admin/scan-configuration" />} />
+        <Route path="system/scan-tuning" element={<Moved to="/admin/scan-configuration" />} />
+        <Route path="system/ai" element={<Moved to="/admin/ai" />} />
         {/* A mobile app is a target: its builds are on its own page. The page
             that listed them across projects is gone; its address leads here. */}
         <Route path="mobile" element={<Navigate to="/targets" replace />} />
@@ -230,6 +230,12 @@ export function App() {
 function SignedInRedirect() {
   const location = useLocation();
   return <Navigate to={returnPath(location.state)} replace />;
+}
+
+/** An old address of a page that moved: the same query and fragment, at its new place. */
+function Moved({ to }: { to: string }) {
+  const { search, hash } = useLocation();
+  return <Navigate to={`${to}${search}${hash}`} replace />;
 }
 
 function LegacyProjectRedirect() {

@@ -126,10 +126,12 @@ export function NotificationsPage() {
         actions={
           <>
             <EditionBadge feature="notifications" />
-            <Button variant="primary" disabled={!licensed} onClick={() => setEditing("new")}>
-              <Plus />
-              Add channel
-            </Button>
+            {licensed && (
+              <Button variant="primary" onClick={() => setEditing("new")}>
+                <Plus />
+                Add channel
+              </Button>
+            )}
           </>
         }
       />
@@ -143,181 +145,188 @@ export function NotificationsPage() {
           </p>
         )}
 
-        <Panel className="overflow-hidden">
-          <PanelHeader
-            eyebrow="Channels"
-            title="Where notifications go"
-            info="A webhook — your own endpoint, or a chat tool's incoming webhook — or an email list. Each channel receives the events you choose for it."
-          />
-          {channels.isPending ? (
-            <TableSkeleton rows={2} cols={5} />
-          ) : channels.isError ? (
-            <ErrorState message={(channels.error as Error).message} onRetry={() => void channels.refetch()} />
-          ) : rows.length === 0 ? (
-            <EmptyState
-              icon={Bell}
-              title="No notification channels"
-              description="Add a webhook or an email list, and choose which events it receives."
-              action={
-                <Button size="sm" disabled={!licensed} onClick={() => setEditing("new")}>
-                  <Plus /> Add channel
-                </Button>
-              }
-            />
-          ) : (
-            <Table framed={false}>
-              <Thead>
-                <Tr>
-                  <Th>Channel</Th>
-                  <Th>Sends to</Th>
-                  <Th>Events</Th>
-                  <Th className="w-24">Enabled</Th>
-                  <Th className="w-56">
-                    <span className="sr-only">Actions</span>
-                  </Th>
-                </Tr>
-              </Thead>
-              <Tbody>
-                {rows.map((c) => (
-                  <Tr key={c.id} className={cn("align-top", !c.enabled && "[&>td]:text-fg-subtle")}>
-                    <Td>
-                      <div className="flex items-center gap-2">
-                        {c.kind === "webhook" ? (
-                          <Webhook className="size-3.5 text-fg-subtle" aria-hidden />
-                        ) : (
-                          <Mail className="size-3.5 text-fg-subtle" aria-hidden />
-                        )}
-                        <span className="font-medium text-fg">{c.name}</span>
-                      </div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        <Badge tone="outline" mono>
-                          {c.kind}
-                        </Badge>
-                        {c.kind === "webhook" && (
-                          <Badge tone="outline" mono>
-                            {c.has_secret ? "signed" : "unsigned"}
-                          </Badge>
-                        )}
-                        {!c.configured && (
-                          <Badge tone="danger" mono>
-                            not configured
-                          </Badge>
-                        )}
-                      </div>
-                    </Td>
-                    <Td className="font-mono text-xs break-all">
-                      {c.kind === "webhook" ? (
-                        <span title={c.url}>{webhookHost(c.url)}</span>
-                      ) : (
-                        c.recipients.join(", ")
-                      )}
-                    </Td>
-                    <Td>
-                      <ul className="space-y-0.5">
-                        {c.events.map((e) => (
-                          <li key={e} className="font-mono text-xs" title={eventLabel(e)}>
-                            {e}
-                          </li>
-                        ))}
-                      </ul>
-                    </Td>
-                    <Td>
-                      <Switch
-                        checked={c.enabled}
-                        disabled={!licensed || (toggle.isPending && toggle.variables?.channel.id === c.id)}
-                        onCheckedChange={(enabled) => toggle.mutate({ channel: c, enabled })}
-                        aria-label={`${c.name} enabled`}
-                      />
-                    </Td>
-                    <Td>
-                      <div className="flex justify-end gap-1.5">
-                        <Button
-                          size="sm"
-                          loading={test.isPending && test.variables?.id === c.id}
-                          disabled={!licensed}
-                          onClick={() => test.mutate(c)}
-                          aria-label={`Send a test message to ${c.name}`}
-                        >
-                          <Send />
-                          Test
-                        </Button>
-                        <Button size="sm" disabled={!licensed} onClick={() => setEditing(c)} aria-label={`Edit ${c.name}`}>
-                          <Pencil />
-                          Edit
-                        </Button>
-                        <Button size="icon-sm" variant="danger" onClick={() => setDeleting(c)} aria-label={`Delete ${c.name}`}>
-                          <Trash2 />
-                        </Button>
-                      </div>
-                    </Td>
-                  </Tr>
-                ))}
-              </Tbody>
-            </Table>
-          )}
-        </Panel>
+        {/* Without the feature and with nothing kept from before, the line above is the page. */}
+        {(licensed || channels.isPending || rows.length > 0) && (
+          <>
+            <Panel className="overflow-hidden">
+              <PanelHeader
+                eyebrow="Channels"
+                title="Where notifications go"
+                info="A webhook — your own endpoint, or a chat tool's incoming webhook — or an email list. Each channel receives the events you choose for it."
+              />
+              {channels.isPending ? (
+                <TableSkeleton rows={2} cols={5} />
+              ) : channels.isError ? (
+                <ErrorState message={(channels.error as Error).message} onRetry={() => void channels.refetch()} />
+              ) : rows.length === 0 ? (
+                <EmptyState
+                  icon={Bell}
+                  title="No notification channels"
+                  description="Add a webhook or an email list, and choose which events it receives."
+                  action={
+                    licensed ? (
+                      <Button size="sm" onClick={() => setEditing("new")}>
+                        <Plus /> Add channel
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <Table framed={false}>
+                  <Thead>
+                    <Tr>
+                      <Th>Channel</Th>
+                      <Th>Sends to</Th>
+                      <Th>Events</Th>
+                      <Th className="w-24">Enabled</Th>
+                      <Th className="w-56">
+                        <span className="sr-only">Actions</span>
+                      </Th>
+                    </Tr>
+                  </Thead>
+                  <Tbody>
+                    {rows.map((c) => (
+                      <Tr key={c.id} className={cn("align-top", !c.enabled && "[&>td]:text-fg-subtle")}>
+                        <Td>
+                          <div className="flex items-center gap-2">
+                            {c.kind === "webhook" ? (
+                              <Webhook className="size-3.5 text-fg-subtle" aria-hidden />
+                            ) : (
+                              <Mail className="size-3.5 text-fg-subtle" aria-hidden />
+                            )}
+                            <span className="font-medium text-fg">{c.name}</span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            <Badge tone="outline" mono>
+                              {c.kind}
+                            </Badge>
+                            {c.kind === "webhook" && (
+                              <Badge tone="outline" mono>
+                                {c.has_secret ? "signed" : "unsigned"}
+                              </Badge>
+                            )}
+                            {!c.configured && (
+                              <Badge tone="danger" mono>
+                                not configured
+                              </Badge>
+                            )}
+                          </div>
+                        </Td>
+                        <Td className="font-mono text-xs break-all">
+                          {c.kind === "webhook" ? (
+                            <span title={c.url}>{webhookHost(c.url)}</span>
+                          ) : (
+                            c.recipients.join(", ")
+                          )}
+                        </Td>
+                        <Td>
+                          <ul className="space-y-0.5">
+                            {c.events.map((e) => (
+                              <li key={e} className="font-mono text-xs" title={eventLabel(e)}>
+                                {e}
+                              </li>
+                            ))}
+                          </ul>
+                        </Td>
+                        <Td>
+                          <Switch
+                            checked={c.enabled}
+                            disabled={!licensed || (toggle.isPending && toggle.variables?.channel.id === c.id)}
+                            onCheckedChange={(enabled) => toggle.mutate({ channel: c, enabled })}
+                            aria-label={`${c.name} enabled`}
+                          />
+                        </Td>
+                        <Td>
+                          <div className="flex justify-end gap-1.5">
+                            <Button
+                              size="sm"
+                              loading={test.isPending && test.variables?.id === c.id}
+                              disabled={!licensed}
+                              onClick={() => test.mutate(c)}
+                              aria-label={`Send a test message to ${c.name}`}
+                            >
+                              <Send />
+                              Test
+                            </Button>
+                            <Button size="sm" disabled={!licensed} onClick={() => setEditing(c)} aria-label={`Edit ${c.name}`}>
+                              <Pencil />
+                              Edit
+                            </Button>
+                            <Button size="icon-sm" variant="danger" onClick={() => setDeleting(c)} aria-label={`Delete ${c.name}`}>
+                              <Trash2 />
+                            </Button>
+                          </div>
+                        </Td>
+                      </Tr>
+                    ))}
+                  </Tbody>
+                </Table>
+              )}
+            </Panel>
 
-        <Panel className="overflow-hidden">
-          <PanelHeader
-            eyebrow="Log"
-            title="Recent deliveries"
-            info="A failed attempt is retried up to five times, with longer pauses in between."
-            actions={
-              <Button size="sm" variant="ghost" onClick={() => void deliveries.refetch()} loading={deliveries.isFetching}>
-                <RefreshCw />
-                Refresh
-              </Button>
-            }
-          />
-          {deliveries.isPending ? (
-            <TableSkeleton rows={3} cols={5} />
-          ) : deliveries.isError ? (
-            <ErrorState message={(deliveries.error as Error).message} onRetry={() => void deliveries.refetch()} />
-          ) : log.length === 0 ? (
-            <EmptyState
-              icon={Send}
-              title="Nothing sent yet"
-              description="Each notification appears here with its outcome."
-              className="py-10"
-            />
-          ) : (
-            <Table framed={false}>
-              <Thead>
-                <Tr>
-                  <Th className="w-32">When</Th>
-                  <Th>Channel</Th>
-                  <Th>Event</Th>
-                  <Th>Status</Th>
-                  <Th className="w-24">Attempts</Th>
-                  <Th>Last error</Th>
-                </Tr>
-              </Thead>
-              <Tbody>
-                {log.map((d) => (
-                  <Tr key={d.id} className="align-top">
-                    <Td>
-                      <time dateTime={d.created_at} title={absoluteTime(d.created_at)} className="font-mono text-xs tabular-nums">
-                        {dateTime(d.created_at)}
-                      </time>
-                    </Td>
-                    <Td className="text-sm text-fg">{d.channel_name}</Td>
-                    <Td className="font-mono text-xs">{d.event}</Td>
-                    <Td>
-                      <StatusDot tone={DELIVERY[d.status].dot} label={DELIVERY[d.status].label} />
-                      {d.status === "pending" && d.next_attempt_at && (
-                        <div className="font-mono text-2xs text-fg-subtle">next try {dateTime(d.next_attempt_at)}</div>
-                      )}
-                    </Td>
-                    <Td className="font-mono text-xs tabular-nums">
-                      {d.attempts} / {d.max_attempts}
-                    </Td>
-                    <Td className="font-mono text-xs break-words text-fg-muted">{d.last_error || "—"}</Td>
-                  </Tr>
-                ))}
-              </Tbody>
-            </Table>
-          )}
-        </Panel>
+            <Panel className="overflow-hidden">
+              <PanelHeader
+                eyebrow="Log"
+                title="Recent deliveries"
+                info="A failed attempt is retried up to five times, with longer pauses in between."
+                actions={
+                  <Button size="sm" variant="ghost" onClick={() => void deliveries.refetch()} loading={deliveries.isFetching}>
+                    <RefreshCw />
+                    Refresh
+                  </Button>
+                }
+              />
+              {deliveries.isPending ? (
+                <TableSkeleton rows={3} cols={5} />
+              ) : deliveries.isError ? (
+                <ErrorState message={(deliveries.error as Error).message} onRetry={() => void deliveries.refetch()} />
+              ) : log.length === 0 ? (
+                <EmptyState
+                  icon={Send}
+                  title="Nothing sent yet"
+                  description="Each notification appears here with its outcome."
+                  className="py-10"
+                />
+              ) : (
+                <Table framed={false}>
+                  <Thead>
+                    <Tr>
+                      <Th className="w-32">When</Th>
+                      <Th>Channel</Th>
+                      <Th>Event</Th>
+                      <Th>Status</Th>
+                      <Th className="w-24">Attempts</Th>
+                      <Th>Last error</Th>
+                    </Tr>
+                  </Thead>
+                  <Tbody>
+                    {log.map((d) => (
+                      <Tr key={d.id} className="align-top">
+                        <Td>
+                          <time dateTime={d.created_at} title={absoluteTime(d.created_at)} className="font-mono text-xs tabular-nums">
+                            {dateTime(d.created_at)}
+                          </time>
+                        </Td>
+                        <Td className="text-sm text-fg">{d.channel_name}</Td>
+                        <Td className="font-mono text-xs">{d.event}</Td>
+                        <Td>
+                          <StatusDot tone={DELIVERY[d.status].dot} label={DELIVERY[d.status].label} />
+                          {d.status === "pending" && d.next_attempt_at && (
+                            <div className="font-mono text-2xs text-fg-subtle">next try {dateTime(d.next_attempt_at)}</div>
+                          )}
+                        </Td>
+                        <Td className="font-mono text-xs tabular-nums">
+                          {d.attempts} / {d.max_attempts}
+                        </Td>
+                        <Td className="font-mono text-xs break-words text-fg-muted">{d.last_error || "—"}</Td>
+                      </Tr>
+                    ))}
+                  </Tbody>
+                </Table>
+              )}
+            </Panel>
+          </>
+        )}
       </PageBody>
 
       {editing && meta.data && (

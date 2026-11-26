@@ -40,6 +40,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { ScanConfigHistoryPanel } from "@/features/system/ScanConfigHistoryPanel";
+import { formatDuration } from "@/lib/format";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
@@ -111,7 +112,6 @@ export function ScanConfigurationPage() {
   return (
     <Tabs value={tab} onValueChange={(v) => setParams({ tab: v })}>
       <PageHeader
-        eyebrow="System"
         title="Scan configuration"
         description="What every scan does, a tab for each part. Changes apply to the next planned scan, or the next APK analysed."
         actions={canManage ? <ConfigTransfer /> : undefined}
@@ -373,6 +373,14 @@ type NumericKey =
   | "crawl_max_pages"
   | "crawl_max_depth";
 
+/** A time limit kept in seconds, read in minutes and hours: " (1 hr 00 min)". */
+function inTime(unit: string, value: unknown): string {
+  const seconds = Number(value);
+  return unit === "Seconds" && Number.isFinite(seconds) && seconds >= 60
+    ? ` (${formatDuration(seconds * 1000)})`
+    : "";
+}
+
 /** `unit` stays under the field with the default; `tip` is behind the ⓘ. */
 const NUMERIC: {
   key: NumericKey;
@@ -499,7 +507,7 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
                   key={f.key}
                   id={`es-${f.key}`}
                   label={f.label}
-                  hint={`${f.unit} · default ${defaults?.[f.key].toLocaleString()}`}
+                  hint={`${f.unit}${inTime(f.unit, value(f.key))} · default ${defaults?.[f.key].toLocaleString()}`}
                   tip={f.tip}
                   error={draft && f.key in draft ? errors[f.key] : undefined}
                 >

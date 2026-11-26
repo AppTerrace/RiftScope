@@ -76,6 +76,9 @@ export function ApiTokensPage() {
   });
 
   const others = (everyone.data ?? []).filter((t) => t.user_id !== user?.id);
+  // Without the feature and with no token from before, the one-line note is the page.
+  const licensed = useEntitlements().has("api_tokens");
+  const showPanels = licensed || mine.isPending || (mine.data?.length ?? 0) > 0 || others.length > 0;
 
   return (
     <div>
@@ -88,46 +91,50 @@ export function ApiTokensPage() {
       />
       <PageBody className="space-y-4">
         <FeatureNote feature="api_tokens">Tokens already created keep working.</FeatureNote>
-        <Panel className="overflow-hidden">
-          <PanelHeader eyebrow="Yours" title="Your tokens" />
-          {mine.isPending ? (
-            <TableSkeleton rows={2} cols={5} />
-          ) : mine.isError ? (
-            <ErrorState message={(mine.error as Error).message} onRetry={() => void mine.refetch()} />
-          ) : mine.data.length === 0 ? (
-            <EmptyState
-              icon={KeyRound}
-              title="No API tokens yet"
-              description={
-                <>
-                  Create one, then send it as <code className="font-mono text-xs">Authorization: Bearer rs_…</code>{" "}
-                  from your pipeline.
-                </>
-              }
-            />
-          ) : (
-            <TokenTable tokens={mine.data} onRevoke={setConfirm} busyId={revoke.isPending ? revoke.variables?.id : undefined} />
-          )}
-        </Panel>
+        {showPanels && (
+          <>
+            <Panel className="overflow-hidden">
+              <PanelHeader eyebrow="Yours" title="Your tokens" />
+              {mine.isPending ? (
+                <TableSkeleton rows={2} cols={5} />
+              ) : mine.isError ? (
+                <ErrorState message={(mine.error as Error).message} onRetry={() => void mine.refetch()} />
+              ) : mine.data.length === 0 ? (
+                <EmptyState
+                  icon={KeyRound}
+                  title="No API tokens yet"
+                  description={
+                    <>
+                      Create one, then send it as <code className="font-mono text-xs">Authorization: Bearer rs_…</code>{" "}
+                      from your pipeline.
+                    </>
+                  }
+                />
+              ) : (
+                <TokenTable tokens={mine.data} onRevoke={setConfirm} busyId={revoke.isPending ? revoke.variables?.id : undefined} />
+              )}
+            </Panel>
 
-        {isAdmin && (
-          <Panel className="overflow-hidden">
-            <PanelHeader eyebrow="Admin" title="Other users' tokens" />
-            {everyone.isPending ? (
-              <TableSkeleton rows={2} cols={6} />
-            ) : everyone.isError ? (
-              <ErrorState message={(everyone.error as Error).message} onRetry={() => void everyone.refetch()} />
-            ) : others.length === 0 ? (
-              <EmptyState icon={KeyRound} title="Nobody else has a token" className="py-8" />
-            ) : (
-              <TokenTable
-                tokens={others}
-                showOwner
-                onRevoke={setConfirm}
-                busyId={revoke.isPending ? revoke.variables?.id : undefined}
-              />
+            {isAdmin && (
+              <Panel className="overflow-hidden">
+                <PanelHeader eyebrow="Admin" title="Other users' tokens" />
+                {everyone.isPending ? (
+                  <TableSkeleton rows={2} cols={6} />
+                ) : everyone.isError ? (
+                  <ErrorState message={(everyone.error as Error).message} onRetry={() => void everyone.refetch()} />
+                ) : others.length === 0 ? (
+                  <EmptyState icon={KeyRound} title="Nobody else has a token" className="py-8" />
+                ) : (
+                  <TokenTable
+                    tokens={others}
+                    showOwner
+                    onRevoke={setConfirm}
+                    busyId={revoke.isPending ? revoke.variables?.id : undefined}
+                  />
+                )}
+              </Panel>
             )}
-          </Panel>
+          </>
         )}
       </PageBody>
 
@@ -294,10 +301,12 @@ function CreateTokenDialog() {
       }}
     >
       <EditionBadge feature="api_tokens" />
-      <Button variant="primary" disabled={!licensed} onClick={() => setOpen(true)}>
-        <Plus />
-        Create token
-      </Button>
+      {licensed && (
+        <Button variant="primary" onClick={() => setOpen(true)}>
+          <Plus />
+          Create token
+        </Button>
+      )}
       {created ? (
         <DialogContent
           title="Copy your token now"

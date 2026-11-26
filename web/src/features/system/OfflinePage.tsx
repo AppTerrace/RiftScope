@@ -203,7 +203,6 @@ export function OfflinePage() {
   return (
     <div>
       <PageHeader
-        eyebrow="System"
         title="Licensing & Offline"
         description={vendorSummary(online, mode, intervalHours)}
         info={vendorContact(online, mode, intervalHours)}

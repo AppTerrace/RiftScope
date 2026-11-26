@@ -87,7 +87,7 @@ function RequestReview({ analysisId }: { analysisId: string }) {
   if (!can("ai:propose")) return null;
   if (request.isSuccess) {
     return (
-      <Link to="/system/ai" className="mt-1 inline-block text-fg underline">
+      <Link to="/admin/ai" className="mt-1 inline-block text-fg underline">
         Review the proposal in the AI Console
       </Link>
     );
@@ -135,7 +135,7 @@ export function ApkStages({ analysis: a }: { analysis: ApkAnalysisDetail }) {
                   </div>
                 )}
                 {id === "ai_review" && stage.info?.proposal_id && (
-                  <Link to="/system/ai" className="mt-1 inline-block text-fg underline">
+                  <Link to="/admin/ai" className="mt-1 inline-block text-fg underline">
                     Review the proposal in the AI Console
                   </Link>
                 )}

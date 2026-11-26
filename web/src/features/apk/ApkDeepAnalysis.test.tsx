@@ -81,7 +81,7 @@ describe("the deep analysis of a build", () => {
     expect(screen.getByText("MobSF is not configured (RS_MOBSF_URL)")).toBeInTheDocument();
     expect(screen.getByText("not set up")).toBeInTheDocument();
     expect(screen.getByText("failed")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Review the proposal/ })).toHaveAttribute("href", "/system/ai");
+    expect(screen.getByRole("link", { name: /Review the proposal/ })).toHaveAttribute("href", "/admin/ai");
   });
 
   it("is left out for a build analysed before there were stages", () => {
@@ -110,7 +110,7 @@ describe("the deep analysis of a build", () => {
     const { unmount } = renderApp(<ApkStages analysis={held} />, { permissions: ["ai:propose"] });
     await userEvent.click(screen.getByRole("button", { name: "Request the review" }));
     await waitFor(() => expect(sent).toEqual([{ agent: "apk_review", subject_id: "a1" }]));
-    expect(await screen.findByRole("link", { name: /Review the proposal/ })).toHaveAttribute("href", "/system/ai");
+    expect(await screen.findByRole("link", { name: /Review the proposal/ })).toHaveAttribute("href", "/admin/ai");
     unmount();
 
     // Not offered to someone who may not ask, nor where there is no code to review.
