@@ -509,9 +509,19 @@ export const ROLE_LABEL: Record<string, string> = {
   ClientViewer: "Client viewer",
 };
 
-/** How a scan is named in a trail and a tab title: kind, target, day. */
-export function scanLabel(s: Pick<import("./types").ScanRow, "profile" | "target_hostname" | "created_at">): string {
-  const kind = s.profile ? `${s.profile.charAt(0).toUpperCase()}${s.profile.slice(1)} scan` : "Scan";
-  const day = new Date(s.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-  return [kind, s.target_hostname, day].filter(Boolean).join(" · ");
+/** How a scan is named in a trail and a tab title: kind, target (by its name
+ *  where the scan carries it, GET /scans/:id does), day. */
+export function scanLabel(
+  s: Pick<import("./types").ScanRow, "profile" | "target_hostname" | "created_at"> & {
+    target_label?: string;
+    round?: number | null;
+  },
+): string {
+  const kind = s.round
+    ? `Pentest round ${s.round}`
+    : s.profile
+      ? `${s.profile.charAt(0).toUpperCase()}${s.profile.slice(1)} scan`
+      : "Scan";
+  const day = new Date(s.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return [kind, s.target_label || s.target_hostname, day].filter(Boolean).join(" · ");
 }
