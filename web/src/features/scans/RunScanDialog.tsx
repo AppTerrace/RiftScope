@@ -9,7 +9,6 @@ import {
   Radar,
   ScanSearch,
   ShieldAlert,
-  ShieldCheck,
   Swords,
   Users,
   X,
@@ -24,14 +23,16 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
+  DialogTrigger,
+  Field,
   InfoTip,
   Input,
   Label,
   Segmented,
+  StatusDot,
   Switch,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
-import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError, errorReasons } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -49,11 +50,13 @@ import type {
 } from "@/lib/types";
 import type { ScanSettingsPayload } from "@/lib/types_ext";
 import type { ScanPreset } from "@/lib/types_scans";
-import { PlanNotes } from "./PlanNotes";
+import { EditionLock } from "./EditionLock";
+import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { DEFAULT_PORTS, portsFrom, portsProblem } from "./ports";
 import { PortsField } from "./PortsField";
 import { PresetPicker } from "./PresetPicker";
 import { approvedToast } from "./queue";
+import { DecisionBar } from "./ScanActions";
 
 type Phase = "configure" | "review";
 
@@ -92,22 +95,41 @@ const PRESET: Record<ScanIntensity, TestClass[]> = {
 };
 const BASELINE = PRESET.thorough;
 
+/** "New scan": the form that plans a scan of one target, then the plan to
+ *  review. Creating the plan sends nothing; it waits for approval, here or
+ *  wherever plans are approved.
+ *
+ *  Opened by `trigger` (a DialogTrigger), by its own "New scan" button when
+ *  there is none, or from outside with `open` and `onOpenChange` (the Scans
+ *  page opens it for the target picked there). */
 export function RunScanDialog({
   target,
   trigger,
   attack = false,
+  open: openProp,
+  onOpenChange,
 }: {
   target: Target;
-  trigger: React.ReactNode;
+  /** What opens it: a DialogTrigger. Left out, a "New scan" button. */
+  trigger?: React.ReactNode;
   /** Opened from an app's analysis to attack its backend: the dialog starts
    *  open, on a Focus scan of the approved functions with the destructive
    *  checks asked for. Nothing is planned until the tester says so, and the
    *  project's authorization and the reviewer's approval stand as ever. */
   attack?: boolean;
+  /** Open from outside; with it, no button of its own is shown. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { can, user } = useAuth();
   const qc = useQueryClient();
-  const [open, setOpen] = useState(attack);
+  const [openState, setOpenState] = useState(attack);
+  const controlled = openProp !== undefined;
+  const open = controlled ? openProp : openState;
+  const setOpen = (o: boolean) => {
+    if (!controlled) setOpenState(o);
+    onOpenChange?.(o);
+  };
   const [phase, setPhase] = useState<Phase>("configure");
   const [profile, setProfile] = useState<ScanProfile>(attack ? "focus" : "full");
   const [intensity, setIntensity] = useState<ScanIntensity>("active");
@@ -256,6 +278,12 @@ export function RunScanDialog({
       setScan(s);
       setPhase("review");
       invalidate();
+      // Saved, and nothing sent: closing the dialog leaves it waiting.
+      const other = !!s.plan?.second_approver_required && s.requested_by === user?.id;
+      toast("Plan created", {
+        tone: "success",
+        description: other ? "It waits for a second person's approval." : "It now waits for approval.",
+      });
     },
     onError: (e) => {
       // A 409 is a refusal with reasons: the form shows it (PlanRefusal).
@@ -271,7 +299,7 @@ export function RunScanDialog({
     mutationFn: () => api.post<Scan>(`/scans/${scan!.id}/approve`, { note }),
     onSuccess: (s) => {
       invalidate();
-      setOpen(false);
+      close();
       const { title, description } = approvedToast(s);
       toast(title, {
         tone: "success",
@@ -285,7 +313,7 @@ export function RunScanDialog({
     mutationFn: () => api.post<Scan>(`/scans/${scan!.id}/reject`, { note }),
     onSuccess: () => {
       invalidate();
-      setOpen(false);
+      close();
       toast("Plan rejected", { tone: "default" });
     },
     onError: (e) => toast("Couldn't reject", { tone: "error", description: (e as ApiError).message }),
@@ -315,6 +343,12 @@ export function RunScanDialog({
     setPorts(DEFAULT_PORTS);
     setSyncedPool("");
     plan.reset();
+  }
+
+  /** Closed, and ready to plan afresh when it opens again. */
+  function close() {
+    setOpen(false);
+    reset();
   }
 
   /** A preset fills the form; every field stays editable afterwards. A preset
@@ -363,27 +397,56 @@ export function RunScanDialog({
   const canApprove = can("scans:run");
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (!o) reset();
-      }}
-    >
-      {trigger}
+    <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
+      {trigger ??
+        (!controlled && (
+          <DialogTrigger asChild>
+            <Button variant="primary">
+              <Radar /> New scan
+            </Button>
+          </DialogTrigger>
+        ))}
       <DialogContent
-        className="max-w-md"
-        title={phase === "review" ? "Review plan" : "Plan a scan"}
-        description={<span className="font-mono text-xs">{target.hostname}</span>}
+        className={phase === "review" ? undefined : "max-w-md"}
+        // The review's summary sits three abreast, as on any plan under review.
+        style={phase === "review" ? { maxWidth: "48rem" } : undefined}
+        title={phase === "review" ? "Review scan plan" : "New scan"}
+        description={
+          phase === "review" && scan ? (
+            <span className="flex flex-col gap-1">
+              <span>
+                <span className="font-mono text-xs">{target.hostname}</span> · {SCAN_PROFILE[scan.profile].label}
+                {/* A range's plan has no intensity: it is host discovery and its ports. */}
+                {!range && ` · ${SCAN_INTENSITY[scan.intensity].label}`}
+              </span>
+              <StatusDot tone="pending" label="Nothing has been sent yet" />
+            </span>
+          ) : (
+            <span className="font-mono text-xs">{target.hostname}</span>
+          )
+        }
         footer={
           phase === "review" && scan ? (
-            <>
+            <DecisionBar
+              note={
+                needsOther
+                  ? "A second person must approve this plan."
+                  : canApprove
+                    ? "You are recorded as the approver."
+                    : undefined
+              }
+            >
+              {!needsOther && (
+                <DialogClose asChild>
+                  <Button size="sm">Close</Button>
+                </DialogClose>
+              )}
               <Button size="sm" variant="danger" loading={reject.isPending} onClick={() => reject.mutate()}>
                 <X /> Reject
               </Button>
               {needsOther ? (
                 // The plan is saved and waiting; leaving it is the way forward.
-                <Button size="sm" variant="primary" onClick={() => setOpen(false)}>
+                <Button size="sm" variant="primary" onClick={close}>
                   <Users /> Leave for a second approver
                 </Button>
               ) : (
@@ -394,10 +457,10 @@ export function RunScanDialog({
                   disabled={!canApprove}
                   onClick={() => approve.mutate()}
                 >
-                  <Check /> Approve & run
+                  <Check /> Approve
                 </Button>
               )}
-            </>
+            </DecisionBar>
           ) : (
             <>
               <DialogClose asChild>
@@ -419,7 +482,7 @@ export function RunScanDialog({
                 }
                 onClick={() => plan.mutate()}
               >
-                <Radar /> Build plan
+                <Radar /> Create plan
               </Button>
             </>
           )
@@ -439,6 +502,7 @@ export function RunScanDialog({
             setNote={setNote}
             canApprove={canApprove}
             needsOther={needsOther}
+            windowEnd={project.data?.window_end}
           />
         ) : range ? (
           <RangeScanForm
@@ -465,26 +529,25 @@ export function RunScanDialog({
             <PresetPicker onPick={applyPreset} />
             <div>
               <Label className="mb-2 block">Profile</Label>
-              <div className="flex flex-wrap items-center gap-2">
-                <Segmented<ScanProfile>
-                  label="Scan profile"
-                  value={profile}
-                  onChange={setProfile}
-                  options={(["quick", "full", "focus"] as ScanProfile[]).map((p) => ({
-                    value: p,
-                    label: SCAN_PROFILE[p].label,
-                  }))}
-                />
-                {/* Next to Focus, the profile the edition may lack. */}
-                <EditionBadge feature="focus" />
-              </div>
+              <Segmented<ScanProfile>
+                label="Scan profile"
+                value={profile}
+                onChange={setProfile}
+                // Focus is offered where the edition has it (or where it was asked for: an attack).
+                options={(["quick", "full", "focus"] as ScanProfile[])
+                  .filter((p) => p !== "focus" || focusLicensed || profile === "focus")
+                  .map((p) => ({ value: p, label: SCAN_PROFILE[p].label }))}
+              />
               <p className="mt-1.5 text-xs text-fg-subtle">{SCAN_PROFILE[profile].hint}</p>
-              {focusBlocked && <FeatureNote feature="focus" className="mt-1.5" />}
+              <EditionLock feature="focus" name="Focus scans" plural className="mt-1.5" />
             </div>
             {authBlocked && (
-              <FeatureNote feature="scan.authenticated">
-                This target has login credentials: clear them on its page to scan it anonymously.
-              </FeatureNote>
+              <EditionLock feature="scan.authenticated" name="Authenticated scanning">
+                <InfoTip label="About scanning this target">
+                  This target has login credentials, so every scan of it signs in. Clear them on its page to scan
+                  it anonymously.
+                </InfoTip>
+              </EditionLock>
             )}
             <div>
               <Label className="mb-2 block">Intensity</Label>
@@ -680,38 +743,43 @@ export function RunScanDialog({
               </div>
             )}
 
-            {nucleiAvailable && (
-              <div className="rounded-[var(--radius-md)] border border-border p-3">
-                <div className="flex items-start gap-2.5">
-                  <Switch
-                    checked={useNuclei && nucleiLicensed}
-                    onCheckedChange={setUseNuclei}
-                    disabled={!canApprove || !nucleiLicensed}
-                    aria-label="Include Nuclei templates"
-                    className="mt-0.5"
-                  />
-                  <span>
-                    <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
-                      <Radar className="size-3.5 text-fg-muted" /> Include Nuclei templates (CVE)
-                      <InfoTip label="About Include Nuclei templates (CVE)">
-                        Runs the imported Nuclei template library on top of the baseline — thousands of
-                        non-destructive CVE and misconfiguration checks. All traffic goes through the
-                        same scope-enforced egress proxy.
-                      </InfoTip>
-                      <EditionBadge feature="scan.nuclei" />
+            {nucleiAvailable &&
+              (nucleiLicensed ? (
+                <div className="rounded-[var(--radius-md)] border border-border p-3">
+                  <div className="flex items-start gap-2.5">
+                    <Switch
+                      checked={useNuclei}
+                      onCheckedChange={setUseNuclei}
+                      disabled={!canApprove}
+                      aria-label="Include Nuclei templates"
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                        <Radar className="size-3.5 text-fg-muted" /> Include Nuclei templates (CVE)
+                        <InfoTip label="About Include Nuclei templates (CVE)">
+                          Runs the imported Nuclei template library on top of the baseline — thousands of
+                          non-destructive CVE and misconfiguration checks. All traffic goes through the
+                          same scope-enforced egress proxy.
+                        </InfoTip>
+                      </span>
                     </span>
-                  </span>
+                  </div>
                 </div>
-              </div>
-            )}
+              ) : (
+                <EditionLock feature="scan.nuclei" name="Nuclei templates" plural className="px-1" />
+              ))}
 
-            {zapAvailable && (
+            {zapAvailable && !zapLicensed && (
+              <EditionLock feature="scan.zap" name="ZAP scans" plural className="px-1" />
+            )}
+            {zapAvailable && zapLicensed && (
               <div className="rounded-[var(--radius-md)] border border-border p-3">
                 <div className="flex items-start gap-2.5">
                   <Switch
-                    checked={useZap && zapLicensed}
+                    checked={useZap}
                     onCheckedChange={setUseZap}
-                    disabled={!canApprove || !zapLicensed}
+                    disabled={!canApprove}
                     aria-label="Include ZAP passive scan"
                     className="mt-0.5"
                   />
@@ -723,7 +791,6 @@ export function RunScanDialog({
                         ZAP reads every response for what it gives away. No attack requests are sent. All
                         traffic goes through the same scope-enforced egress proxy.
                       </InfoTip>
-                      <EditionBadge feature="scan.zap" />
                     </span>
                   </span>
                 </div>
@@ -749,7 +816,9 @@ export function RunScanDialog({
                       <span className="mt-1 block text-xs text-fg-muted">
                         {mayAttack
                           ? "A form sent by POST is sent many times, each time doing what it does."
-                          : "Needs destructive testing switched on below, and the project's authorization for it: an active scan sends attack requests."}
+                          : destructiveAuthorized && destructiveLicensed
+                            ? "Needs destructive testing switched on below."
+                            : "Needs destructive testing, which this project does not allow."}
                       </span>
                     </span>
                   </div>
@@ -962,80 +1031,39 @@ function PlanRefusal({ title, reasons }: { title: string; reasons: string[] }) {
   );
 }
 
+/** The plan just made, as any plan under review reads: the summary, what
+ *  each part does, and a note for the decision (the decision is the footer's). */
 function PlanReview({
   scan,
   note,
   setNote,
   canApprove,
   needsOther,
+  windowEnd,
 }: {
   scan: Scan;
   note: string;
   setNote: (v: string) => void;
   canApprove: boolean;
   needsOther: boolean;
+  windowEnd?: string | null;
 }) {
-  const checks = scan.plan.test_classes ?? [];
-  const destructiveClasses = scan.plan.destructive_classes ?? [];
-  // A range's plan: its intensity says nothing, its ports do, and what it
-  // counts are connection attempts.
-  const range = checks.includes("host_discovery");
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge tone="accent">
-          <ShieldCheck /> Gate cleared
-        </Badge>
-        <Badge tone="outline" mono>awaiting approval</Badge>
-        {scan.destructive && (
-          <Badge tone="danger">
-            <Swords /> Destructive · {destructiveClasses.length} class
-            {destructiveClasses.length === 1 ? "" : "es"}
-          </Badge>
-        )}
-      </div>
-
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border">
-        <Stat label="Profile" value={SCAN_PROFILE[scan.profile].label} />
-        {range ? (
-          <Stat label="Ports per host" value={String(scan.plan.ports?.length ?? "—")} />
-        ) : (
-          <Stat label="Intensity" value={SCAN_INTENSITY[scan.intensity].label} />
-        )}
-        <Stat
-          label={range ? "Est. attempts" : "Est. requests"}
-          value={`≤ ${scan.plan.estimated_requests ?? "—"}`}
-        />
-        <Stat label="Rate" value={`${scan.plan.rate_per_second ?? "—"} ${range ? "attempts/s" : "req/s"}`} />
-      </div>
-
-      <CheckBadges checks={checks} />
-
-      <PlanNotes notes={scan.plan.notes ?? []} />
-
-      {needsOther ? (
-        <div className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
-          <Users className="mt-0.5 size-4 shrink-0 text-fg-muted" />
-          <p className="text-xs text-fg-muted">
-            The approval policy requires a second person. This plan is saved and waiting on the
-            Scans dashboard — ask another reviewer to approve it. You can still reject it.
-          </p>
-        </div>
-      ) : canApprove ? (
-        <div>
-          <Label htmlFor="approve-note" className="mb-1.5 block">
-            Decision note
-          </Label>
+    <div className="space-y-4">
+      <PlanSummary plan={scan.plan} destructive={scan.destructive} windowEnd={windowEnd} />
+      <PlanNotesSection notes={scan.plan.notes ?? []} />
+      {needsOther ? null : canApprove ? (
+        <Field id="approve-note" label="Decision note" hint="Optional">
           <Input
             id="approve-note"
-            placeholder="Optional — why you're approving or rejecting"
+            placeholder="Why you approve or reject it"
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
-        </div>
+        </Field>
       ) : (
         <p className="text-xs text-fg-subtle">
-          You don't have permission to approve. A reviewer must approve this plan.
+          You don&apos;t have permission to approve. A reviewer must approve this plan.
         </p>
       )}
     </div>
@@ -1055,36 +1083,21 @@ function DestructiveOptIn({
   onChange: (v: boolean) => void;
   canRun: boolean;
 }) {
-  // Not in this edition: say which edition adds it, no toggle.
+  // Not in this edition: one line saying which edition adds it, no switch.
   if (!licensed) {
-    return (
-      <div className="rounded-[var(--radius-md)] border border-dashed border-border-strong/60 bg-bg-subtle p-3">
-        <div className="flex items-center gap-2">
-          <Ban className="size-3.5 text-fg-subtle" />
-          <span className="text-sm font-medium text-fg-muted">Destructive tests</span>
-          <EditionBadge feature="scan.destructive" />
-        </div>
-        <FeatureNote feature="scan.destructive" className="mt-1.5" />
-      </div>
-    );
+    return <EditionLock feature="scan.destructive" name="Destructive tests" plural className="px-1" />;
   }
-  // Not authorized at the project level: show the gate, no toggle.
+  // Not authorized at the project level: one line, the why behind its ⓘ, no switch.
   if (!authorized) {
     return (
-      <div className="rounded-[var(--radius-md)] border border-dashed border-border-strong/60 bg-bg-subtle p-3 opacity-80">
-        <div className="flex items-center gap-2">
-          <Ban className="size-3.5 text-fg-subtle" />
-          <span className="text-sm font-medium text-fg-muted">Destructive tests</span>
-          <InfoTip label="About Destructive tests">
-            Active SQL injection, brute force and similar require a second authorization. A manager must
-            enable destructive testing on the project (after the RoE authorizes it) first.
-          </InfoTip>
-          <Badge tone="outline" mono>not authorized</Badge>
-        </div>
-        <p className="mt-1.5 text-xs text-fg-subtle">
-          A manager must enable destructive testing on the project (after the RoE authorizes it) first.
-        </p>
-      </div>
+      <p className="flex flex-wrap items-center gap-x-1.5 px-1 text-xs text-fg-muted">
+        <Ban className="size-3 shrink-0 text-fg-subtle" aria-hidden />
+        Destructive tests: not authorized for this project
+        <InfoTip label="About Destructive tests">
+          Active SQL injection, brute force and similar require a second authorization. A manager must enable
+          destructive testing on the project (after the RoE authorizes it) first.
+        </InfoTip>
+      </p>
     );
   }
 
@@ -1117,40 +1130,6 @@ function DestructiveOptIn({
           </span>
         </span>
       </div>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="bg-surface px-3 py-2">
-      <div className="text-sm font-medium text-fg">{value}</div>
-      <div className="label-mono mt-0.5">{label}</div>
-    </div>
-  );
-}
-
-/** The checks a plan runs, the first few as badges and the rest a click
- *  away: a full plan runs twenty and more. */
-function CheckBadges({ checks, first = 8 }: { checks: string[]; first?: number }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? checks : checks.slice(0, first);
-  return (
-    <div className="flex flex-wrap items-center gap-1">
-      {shown.map((tc) => (
-        <Badge key={tc} tone="outline" mono>
-          {TEST_CLASS[tc as TestClass]?.label ?? tc}
-        </Badge>
-      ))}
-      {checks.length > shown.length && (
-        <button
-          type="button"
-          onClick={() => setAll(true)}
-          className="px-1 text-xs text-fg-subtle underline-offset-2 hover:text-fg hover:underline"
-        >
-          +{checks.length - shown.length} more
-        </button>
-      )}
     </div>
   );
 }

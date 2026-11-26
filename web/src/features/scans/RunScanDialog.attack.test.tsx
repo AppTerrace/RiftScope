@@ -90,7 +90,7 @@ describe("RunScanDialog · attack scan of an app's backend", () => {
     expect(await dialog.findByText("/v1/users/{id}")).toBeInTheDocument();
     expect(planned).toEqual([]);
 
-    await userEvent.click(dialog.getByRole("button", { name: "Build plan" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Create plan" }));
     await waitFor(() => expect(planned).toHaveLength(1));
     expect(planned[0]).toMatchObject({ profile: "focus", function_ids: ["f1", "f2"], destructive: true });
   });
@@ -99,7 +99,7 @@ describe("RunScanDialog · attack scan of an app's backend", () => {
     const planned = serve(false);
     const dialog = within(await screen.findByRole("dialog"));
     await dialog.findByText("/v1/users/{id}");
-    await userEvent.click(dialog.getByRole("button", { name: "Build plan" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Create plan" }));
     await waitFor(() => expect(planned).toHaveLength(1));
     expect(planned[0]).toMatchObject({ profile: "focus", function_ids: ["f1", "f2"], destructive: false });
   });

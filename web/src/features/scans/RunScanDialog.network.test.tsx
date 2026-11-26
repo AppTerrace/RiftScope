@@ -118,7 +118,7 @@ async function choose(combobox: HTMLElement, option: string) {
 }
 
 async function build(dialog: ReturnType<typeof within>) {
-  await userEvent.click(dialog.getByRole("button", { name: "Build plan" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Create plan" }));
 }
 
 describe("RunScanDialog · the port-scan opt-in", () => {
@@ -174,7 +174,7 @@ describe("RunScanDialog · the port-scan opt-in", () => {
     const list = dialog.getByRole("textbox", { name: "Custom port list" });
     expect(list).toHaveAttribute("placeholder", "22,80,8000-8100");
     // "Custom" with nothing listed would quietly become the common ports.
-    expect(dialog.getByRole("button", { name: "Build plan" })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "Create plan" })).toBeDisabled();
 
     await userEvent.type(list, "22,80,8000-8100");
     await build(dialog);
@@ -226,7 +226,7 @@ describe("RunScanDialog · the port-scan opt-in", () => {
     expect(planned[0]).toMatchObject({ ports: "80-" });
     // Still the form, with the list as typed, ready to be corrected.
     expect(dialog.getByRole("textbox", { name: "Custom port list" })).toHaveValue("80-");
-    expect(dialog.getByRole("button", { name: "Build plan" })).toBeEnabled();
+    expect(dialog.getByRole("button", { name: "Create plan" })).toBeEnabled();
   });
 
   it("takes the port scan and its ports from a preset", async () => {
@@ -280,7 +280,7 @@ describe("RunScanDialog · a network range", () => {
     expect(dialog.getByLabelText("Connection attempts per second")).toBeInTheDocument();
 
     // The engines are installed and the project allows destructive tests: a range still has none of it.
-    await vi.waitFor(() => expect(dialog.getByRole("button", { name: "Build plan" })).toBeEnabled());
+    await vi.waitFor(() => expect(dialog.getByRole("button", { name: "Create plan" })).toBeEnabled());
     expect(dialog.queryByRole("radiogroup", { name: "Scan intensity" })).not.toBeInTheDocument();
     expect(dialog.queryByRole("button", { name: /Checks and rate/ })).not.toBeInTheDocument();
     expect(dialog.queryByRole("combobox", { name: "Start from a preset" })).not.toBeInTheDocument();
@@ -308,14 +308,23 @@ describe("RunScanDialog · a network range", () => {
     // Nothing of a web scan is asked for: the plan would be the same whatever was said.
     expect(planned[0]).toEqual({ profile: "full", ports: "22,80,443", rate_per_second: 5 });
 
-    // The plan, as for any scan: what runs, the notes, and the approval.
-    expect(await dialog.findByText("Host discovery")).toBeInTheDocument();
-    expect(dialog.getAllByText("Network services")[0]).toBeInTheDocument();
-    expect(dialog.getByText("Ports per host").previousElementSibling).toHaveTextContent("3");
-    expect(dialog.getByText("Est. attempts")).toBeInTheDocument();
-    expect(dialog.queryByText("Intensity")).not.toBeInTheDocument();
+    // Created, and nothing sent: the toast says it waits for approval.
+    expect(toastStore.getSnapshot()).toContainEqual(
+      expect.objectContaining({ title: "Plan created", description: "It now waits for approval." }),
+    );
+    // The plan, as any plan under review: what it sends, its limits, its checks, the notes, and the approval.
+    const sends = await dialog.findByRole("region", { name: "What it sends" });
+    expect(sends).toHaveTextContent("TCP connections only");
+    expect(sends).toHaveTextContent("Host discovery, then 3 ports on each host found");
+    expect(dialog.getByRole("region", { name: "Changes to the target" })).toHaveTextContent(/None/);
+    const limits = dialog.getByRole("region", { name: "Limits" });
+    expect(limits).toHaveTextContent("Up to 2,286 connection attempts");
+    expect(limits).toHaveTextContent("5 attempts per second");
+    expect(dialog.getByText("2 checks:").closest("p")).toHaveTextContent("Host discovery, Network services");
+    // A range has no intensity: the plan does not name one.
+    expect(dialog.queryByText(/Active/)).not.toBeInTheDocument();
     expect(dialog.getByText(/each host found is asked on 22, 80, 443/i)).toBeInTheDocument();
-    expect(dialog.getByRole("button", { name: /Approve & run/ })).toBeEnabled();
+    expect(dialog.getByRole("button", { name: "Approve" })).toBeEnabled();
   });
 
   it("sends the quick profile and a preset's name", async () => {
@@ -334,7 +343,7 @@ describe("RunScanDialog · a network range", () => {
     const dialog = await open();
     const reason = await dialog.findByText(/Not authorized for this project/);
     expect(within(reason).getByRole("link", { name: "the project" })).toHaveAttribute("href", "/projects/p1");
-    expect(dialog.getByRole("button", { name: "Build plan" })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "Create plan" })).toBeDisabled();
     expect(planned).toEqual([]);
   });
 
@@ -353,7 +362,7 @@ describe("RunScanDialog · a network range", () => {
         ),
     });
     const dialog = await open();
-    await vi.waitFor(() => expect(dialog.getByRole("button", { name: "Build plan" })).toBeEnabled());
+    await vi.waitFor(() => expect(dialog.getByRole("button", { name: "Create plan" })).toBeEnabled());
     await build(dialog);
     const alert = await dialog.findByRole("alert");
     expect(alert).toHaveTextContent("The gate refused this scan");
