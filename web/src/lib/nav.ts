@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   Bell,
+  BrainCircuit,
   Building2,
   Crosshair,
   FileText,
@@ -100,6 +101,9 @@ export const ADMIN_NAV: NavItem[] = [
   { id: "ai", label: "AI agents", to: "/admin/ai", icon: Sparkles, group: "Admin",
     section: "Scanning", key: "i", permission: "ai:approve",
     description: "What the propose-only agents proposed, and what became of it" },
+  { id: "ai-settings", label: "AI settings", to: "/admin/ai-settings", icon: BrainCircuit,
+    group: "Admin", section: "Scanning", key: "k", permission: "system:manage",
+    description: "Which model answers the AI agents, and its API key" },
   { id: "notifications", label: "Notifications", to: "/admin/notifications", icon: Bell,
     group: "Admin", section: "Scanning", key: "m", permission: "system:manage",
     description: "Webhook and email channels, and the delivery log" },

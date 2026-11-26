@@ -1144,6 +1144,28 @@ class ScanSettingsRow(Base):
     )
 
 
+class AiSettingsRow(Base):
+    """Single-row store for what an administrator set for the AI layer on the
+    Admin screen: the mode, the model, and the hosted model's API key. The key
+    is encrypted at rest (app/crypto.py) and never returned by the API; its last
+    characters are kept beside it so a person can tell which key is saved. A
+    column left NULL follows the environment (RS_AI_*) — see app/ai/settings.py."""
+
+    __tablename__ = "ai_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    api_key_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    api_key_hint: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="", server_default=""
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 class SystemState(Base):
     """Single-row operational state. Currently the global scanning kill switch."""
 

@@ -310,6 +310,48 @@ export interface AiStatus {
   error: string | null;
 }
 
+export type AiMode = "heuristic" | "anthropic" | "self_hosted" | "disabled";
+
+/** Admin › AI settings (`GET /ai/settings`). The API key is write-only: this
+ *  says whether one is saved and shows its last characters, never the key. */
+export interface AiSettings {
+  mode: string;
+  /** "saved": chosen on the screen. "environment": the server's RS_AI_* settings. */
+  mode_source: "saved" | "environment";
+  model: string;
+  model_source: "saved" | "environment";
+  has_saved_key: boolean;
+  key_hint: string;
+  /** A key is stored that the server can no longer read (its secret key changed). */
+  key_unreadable: boolean;
+  key_source: "saved" | "environment" | "none";
+  environment: { mode: string; model: string; has_key: boolean; base_url_set: boolean };
+  /** False: the layer is switched off on the server, whatever is saved. */
+  enabled: boolean;
+  air_gapped: boolean;
+  models_licensed: boolean;
+  /** Each mode, and why it cannot be chosen here ("" when it can). */
+  modes: { value: AiMode; unavailable: string }[];
+  hosted_models: string[];
+  status: AiStatus;
+  updated_at: string | null;
+  updated_by_name: string | null;
+}
+
+export interface AiSettingsChange {
+  /** null: the mode and the model follow the server's settings again. */
+  mode: AiMode | null;
+  model?: string | null;
+  /** Left out: the saved key stays. */
+  api_key?: string;
+  clear_api_key?: boolean;
+}
+
+export interface AiSettingsTest {
+  ok: boolean;
+  message: string;
+}
+
 export interface AiAgent {
   kind: AgentKind;
   title: string;

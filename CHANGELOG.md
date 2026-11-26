@@ -7,6 +7,15 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **Admin → AI settings**: an administrator chooses which model answers the
+  AI agents — the built-in proposer, hosted Claude with a model and an API
+  key, a self-hosted model, or off — and it applies at the next proposal with
+  no restart. The key is stored encrypted and never shown again; *Test
+  connection* says whether it is valid and the model is there. What is saved
+  is used in place of `RS_AI_MODE`, `RS_AI_MODEL` and `RS_AI_API_KEY`;
+  `RS_AI_ENABLED=false`, `RS_AIR_GAPPED=true` and the self-hosted address
+  (`RS_AI_BASE_URL`) stay the server's. Upgrading adds one table
+  (`ai_settings`).
 - **Admin → System check**: whether the installation can do what a scan asks
   of it — the database, the process that runs scans, the scan's browser and
   whether it runs with its sandbox, the engines, the callback listener, mail,

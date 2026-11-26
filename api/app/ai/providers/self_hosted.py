@@ -72,6 +72,36 @@ class SelfHostedProvider(Provider):
         self._transport = transport  # tests substitute a fake server here
         self.info = ProviderInfo(mode=AiMode.SELF_HOSTED, model=model, offline=True)
 
+    def check(self, timeout_s: int) -> str:
+        """Ask the endpoint for its model list (``GET {base}/models``, which an
+        OpenAI-compatible server has) and look for this model's name in it."""
+        headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
+        try:
+            with httpx.Client(timeout=timeout_s, transport=self._transport) as client:
+                r = client.get(f"{self._base_url}/models", headers=headers)
+        except httpx.TimeoutException as e:
+            raise ModelTimeout(f"the self-hosted model did not answer within {timeout_s}s") from e
+        except httpx.HTTPError as e:
+            raise ProviderError("the self-hosted model could not be reached at its address") from e
+        if r.status_code in (401, 403):
+            raise ProviderError("the self-hosted model refused the key (RS_AI_API_KEY)")
+        if r.status_code == 404:
+            return "the endpoint answered; it has no model list to look the name up in"
+        if r.status_code >= 400:
+            raise ProviderError(f"the self-hosted model answered with HTTP {r.status_code}")
+        try:
+            listed = r.json().get("data")
+        except (ValueError, AttributeError):
+            listed = None
+        names = (
+            {m.get("id") for m in listed if isinstance(m, dict)}
+            if isinstance(listed, list)
+            else set()
+        )
+        if names and self.info.model not in names:
+            raise ProviderError(f"the endpoint serves no model named {self.info.model}")
+        return f"the endpoint answered and serves {self.info.model}"
+
     def _post(self, payload: dict, headers: dict[str, str], timeout_s: int) -> object:
         """POST and read the JSON body, within ``timeout_s`` overall. httpx's own
         timeout only limits the wait for each chunk, so a server that trickles

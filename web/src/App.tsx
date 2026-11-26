@@ -25,6 +25,7 @@ const SuppressionRulesPage = lazyPage(() =>
   import("@/features/findings/SuppressionRulesPage").then((m) => m.SuppressionRulesPage),
 );
 const AiConsolePage = lazyPage(() => import("@/features/ai/AiConsolePage").then((m) => m.AiConsolePage));
+const AiSettingsPage = lazyPage(() => import("@/features/ai/AiSettingsPage").then((m) => m.AiSettingsPage));
 const OrganizationsPage = lazyPage(() =>
   import("@/features/organizations/OrganizationsPage").then((m) => m.OrganizationsPage),
 );
@@ -209,6 +210,14 @@ export function App() {
             element={
               <ProtectedRoute permission="ai:approve">
                 <AiConsolePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="ai-settings"
+            element={
+              <ProtectedRoute permission="system:manage">
+                <AiSettingsPage />
               </ProtectedRoute>
             }
           />

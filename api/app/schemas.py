@@ -1776,6 +1776,62 @@ class AiStatusOut(BaseModel):
     error: str | None = None
 
 
+class AiModeChoiceOut(BaseModel):
+    value: str
+    # Why this mode cannot be chosen on this installation; "" when it can.
+    unavailable: str = ""
+
+
+class AiEnvironmentOut(BaseModel):
+    """What the server's environment (RS_AI_*) says, which a setting left
+    unsaved follows. Never a key: only whether there is one."""
+
+    mode: str
+    model: str
+    has_key: bool
+    base_url_set: bool
+
+
+class AiSettingsOut(BaseModel):
+    """The AI settings screen. The API key is write-only: this says whether one
+    is saved and shows its last characters, never the key."""
+
+    mode: str
+    mode_source: Literal["saved", "environment"]
+    model: str
+    model_source: Literal["saved", "environment"]
+    has_saved_key: bool
+    key_hint: str = ""
+    # A key is stored that can no longer be read (RS_SECRET_KEY changed).
+    key_unreadable: bool = False
+    key_source: Literal["saved", "environment", "none"]
+    environment: AiEnvironmentOut
+    enabled: bool
+    air_gapped: bool
+    models_licensed: bool
+    modes: list[AiModeChoiceOut]
+    hosted_models: list[str]
+    status: AiStatusOut
+    updated_at: datetime | None = None
+    updated_by_name: str | None = None
+
+
+class AiSettingsIn(BaseModel):
+    # None: the mode and the model follow the server's environment again.
+    mode: Literal["heuristic", "anthropic", "self_hosted", "disabled"] | None = None
+    model: str | None = Field(default=None, max_length=120)
+    # Omit (or null) to keep the saved key. Write-only. Its length is checked
+    # where it is saved (app/ai/settings.py), not here: a validation error
+    # here would answer with the value that was sent.
+    api_key: str | None = None
+    clear_api_key: bool = False
+
+
+class AiSettingsTestOut(BaseModel):
+    ok: bool
+    message: str
+
+
 class AiAgentOut(BaseModel):
     kind: AgentKind
     title: str

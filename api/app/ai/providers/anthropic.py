@@ -47,6 +47,40 @@ class AnthropicProvider(Provider):
         self._api_key = api_key
         self.info = ProviderInfo(mode=AiMode.ANTHROPIC, model=model or DEFAULT_MODEL, offline=False)
 
+    def check(self, timeout_s: int) -> str:
+        """Look the model up with this key (the Models API): it answers whether
+        the key is valid and may use a model of this name, and generates
+        nothing. The provider's own error text is not passed on."""
+        try:
+            import anthropic
+        except ImportError as e:  # optional dependency
+            raise ProviderError("the 'anthropic' package is not installed on this server") from e
+        try:
+            client = anthropic.Anthropic(
+                api_key=self._api_key, timeout=float(timeout_s), max_retries=0
+            )
+            found = client.models.retrieve(self.info.model)
+        except anthropic.AuthenticationError as e:
+            raise ProviderError(
+                "the key was refused: it is not a valid Claude API key, or it was revoked"
+            ) from e
+        except anthropic.PermissionDeniedError as e:
+            raise ProviderError("this key may not use that model") from e
+        except anthropic.NotFoundError as e:
+            raise ProviderError(f"this key has no model named {self.info.model}") from e
+        except anthropic.APITimeoutError as e:
+            raise ModelTimeout(f"the hosted model did not answer within {timeout_s}s") from e
+        except anthropic.APIConnectionError as e:
+            raise ProviderError("the hosted model could not be reached from this server") from e
+        except anthropic.APIStatusError as e:
+            raise ProviderError(
+                f"the hosted model answered with an error (HTTP {e.status_code})"
+            ) from e
+        except (anthropic.AnthropicError, TypeError) as e:  # TypeError: no key at all
+            raise ProviderError("the hosted model could not be asked with this key") from e
+        name = getattr(found, "display_name", None) or self.info.model
+        return f"the key is valid and {name} is there"
+
     def generate(self, system: str, user: str, *, max_tokens: int, timeout_s: int) -> Generation:
         try:
             import anthropic

@@ -44,7 +44,10 @@ database stay internal.
 
 The AI layer defaults to the built-in offline proposer; set `RS_AI_MODE` to
 `self_hosted` (with `RS_AI_BASE_URL`) or `anthropic` (with `RS_AI_API_KEY`) to use
-a model. The AI Console's *time saved* figure multiplies accepted proposals by
+a model. An administrator can also choose the mode, the model and the hosted
+model's API key under **Admin → AI settings**; what is saved there is used in
+place of these variables, with no restart (`RS_AI_ENABLED=false`,
+`RS_AIR_GAPPED=true` and `RS_AI_BASE_URL` stay the server's). The AI Console's *time saved* figure multiplies accepted proposals by
 minutes per agent; set your own with `RS_AI_MINUTES_SAVED` (JSON, by agent kind:
 `{"triage": 6, "remediation": 15}`). Install licenses and content bundles afterwards from **System →
 Licensing & Offline**, exactly as in the air-gapped flow below.

@@ -187,7 +187,17 @@ export function AiConsolePage() {
         {s?.error && (
           <p className="flex items-start gap-2 border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
             <ShieldAlert className="mt-0.5 size-4 shrink-0 text-danger" />
-            <span>AI is misconfigured: {s.error}</span>
+            <span>
+              AI is misconfigured: {s.error}
+              {can("system:manage") && (
+                <>
+                  {" "}
+                  <Link to="/admin/ai-settings" className="font-medium underline underline-offset-2">
+                    AI settings
+                  </Link>
+                </>
+              )}
+            </span>
           </p>
         )}
         {s?.models_licensed === false && (
@@ -198,7 +208,13 @@ export function AiConsolePage() {
           </div>
         )}
 
-        <StatusLine status={s} loading={statusQ.isPending} waiting={allWaiting} days={days} />
+        <StatusLine
+          status={s}
+          loading={statusQ.isPending}
+          waiting={allWaiting}
+          days={days}
+          canConfigure={can("system:manage")}
+        />
 
         <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border">
           <TabsList aria-label="AI agents">
@@ -343,8 +359,10 @@ export function AiConsolePage() {
 /** Who answers a request for a proposal, and where: "Built-in proposer,
  *  offline", "Claude, hosted", "Llama 3, self-hosted". */
 function answeredBy(s: AiStatus): string {
-  if (s.mode === "anthropic") return `${s.model_label}, hosted`;
-  if (s.mode === "self_hosted") return `${s.model_label}, self-hosted${s.air_gapped ? ", air-gapped" : ""}`;
+  // The API's label already ends "(hosted)" or "(self-hosted)": say it once.
+  const model = s.model_label.replace(/\s*\((?:self-)?hosted\)$/, "");
+  if (s.mode === "anthropic") return `${model}, hosted`;
+  if (s.mode === "self_hosted") return `${model}, self-hosted${s.air_gapped ? ", air-gapped" : ""}`;
   return `Built-in proposer${s.offline ? ", offline" : ""}`;
 }
 
@@ -355,11 +373,14 @@ function StatusLine({
   loading,
   waiting,
   days,
+  canConfigure,
 }: {
   status: AiStatus | undefined;
   loading: boolean;
   waiting: NamedProposal[];
   days: Period;
+  /** Whoever manages the system chooses the model: the line leads there. */
+  canConfigure: boolean;
 }) {
   const oldest = waiting.reduce<string | null>((o, p) => (!o || p.created_at < o ? p.created_at : o), null);
   const answers = s ? answeredBy(s) : "";
@@ -373,6 +394,11 @@ function StatusLine({
             {!s.enabled || s.mode === "disabled" ? "Off" : s.mode === "misconfigured" ? "Misconfigured" : "Propose-only"}
           </Badge>
           <span>{answers}</span>
+          {canConfigure && (
+            <Link to="/admin/ai-settings" className="text-xs font-medium text-accent-text hover:underline">
+              Change
+            </Link>
+          )}
           <span aria-hidden className="text-fg-subtle">·</span>
           <span className="inline-flex items-center gap-1">
             <EyeOff className="size-3.5 text-fg-subtle" aria-hidden />
