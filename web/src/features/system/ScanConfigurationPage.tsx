@@ -46,6 +46,7 @@ import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
 import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
+import { APPROVAL_POLICY, APPROVAL_POLICY_ORDER } from "./approvalPolicy";
 import { ScanPresetsPanel } from "./ScanPresetsPanel";
 import { SourceBadge } from "./SourceBadge";
 import type {
@@ -85,11 +86,12 @@ const PLACEHOLDER: Record<string, string> = {
   error_signature: "Unhandled exception at",
 };
 
-const TABS = ["engine", "presets", "templates", "headers", "probes", "apk", "history"] as const;
+const TABS = ["engine", "approval", "presets", "templates", "headers", "probes", "apk", "history"] as const;
 type Tab = (typeof TABS)[number];
 
 const TAB_LABEL: Record<Tab, string> = {
   engine: "Engine",
+  approval: "Approval policy",
   presets: "Presets",
   templates: "Nuclei templates",
   headers: "Header rules",
@@ -113,7 +115,7 @@ export function ScanConfigurationPage() {
     <Tabs value={tab} onValueChange={(v) => setParams({ tab: v })}>
       <PageHeader
         title="Scan configuration"
-        description="What every scan does, a tab for each part. Changes apply to the next planned scan, or the next APK analysed."
+        info="What every scan does, a tab for each part, and who may approve a plan. A change applies to the next planned scan, or the next APK analysed: a plan keeps the configuration it was made with."
         actions={canManage ? <ConfigTransfer /> : undefined}
       >
         <TabsList aria-label="Scan configuration sections">
@@ -127,12 +129,15 @@ export function ScanConfigurationPage() {
       <PageBody className="space-y-3">
         {!canManage && (
           <p className="rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
-            You can see how scans are configured. Only an administrator can change it.
+            Read only: an Admin changes the scan configuration.
           </p>
         )}
         {/* Only the open tab is mounted, so only it asks the API for anything. */}
         <TabsContent value="engine">
           <EngineSettingsPanel canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="approval">
+          <ApprovalPolicyPanel canManage={canManage} />
         </TabsContent>
         <TabsContent value="presets">
           <ScanPresetsPanel canManage={canManage} />
@@ -171,6 +176,15 @@ function ProbeLists({ canManage }: { canManage: boolean }) {
   const source = query.data.source ?? null;
   return (
     <div className="space-y-3">
+      <div className="flex items-center gap-1.5">
+        <span className="label-mono">
+          {query.data.categories.length} probe list{query.data.categories.length === 1 ? "" : "s"}
+        </span>
+        <InfoTip label="About probe lists">
+          What the checks probe with: paths, files, parameters and error signatures. Each list has its built-in
+          entries and the ones added here.{canManage ? " Click a built-in entry to switch it off or back on; an added one has its own switch." : ""}
+        </InfoTip>
+      </div>
       {query.data.categories.map((cat) => (
         // A package may carry some lists and not others: the rest stay built in.
         <CategoryPanel key={cat.category} cat={cat} canManage={canManage} source={cat.vendor ? source : null} />
@@ -348,16 +362,6 @@ function basedOnDiffers(
   return RULE_PACKAGES.some((name) => (here[name] ?? "") !== (there[name] ?? ""));
 }
 
-const APPROVER_OPTIONS: { value: SecondApprover; label: string }[] = [
-  { value: "off", label: "Anyone" },
-  { value: "destructive", label: "Second person for destructive" },
-  { value: "always", label: "Always a second person" },
-];
-const APPROVER_HINT: Record<SecondApprover, string> = {
-  off: "Anyone who can run scans may approve a plan, including the person who made it.",
-  destructive: "A destructive plan must be approved by someone other than the person who requested it.",
-  always: "Every plan must be approved by someone other than the person who requested it.",
-};
 
 type NumericKey =
   | "rate_passive"
@@ -405,7 +409,8 @@ const NUMERIC: {
   { key: "crawl_max_depth", label: "Crawl depth", unit: "Links · 0 = base page only", tip: "Links followed from the base URL; 0 = the base page only.", min: 0, max: 10, step: 1 },
 ];
 
-/** How every scan behaves on the wire, which checks are off, and who approves. */
+/** How every scan behaves on the wire, and which checks are off. Who approves
+ *  a plan is its own tab (ApprovalPolicyPanel); it is sent back as it stands. */
 function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   const query = useQuery({
@@ -575,21 +580,6 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
             </div>
 
             <div>
-              <div className="label-mono mb-1.5">Who may approve a plan</div>
-              {canManage ? (
-                <Segmented<SecondApprover>
-                  label="Approval policy"
-                  value={approver}
-                  onChange={(v) => set("second_approver", v)}
-                  options={APPROVER_OPTIONS}
-                />
-              ) : (
-                <Badge tone="outline">{APPROVER_OPTIONS.find((o) => o.value === approver)?.label}</Badge>
-              )}
-              <p className="mt-1.5 text-xs text-fg-subtle">{APPROVER_HINT[approver]}</p>
-            </div>
-
-            <div>
               <div className="label-mono mb-1.5">ZAP active scan</div>
               <div className="flex items-start gap-2.5">
                 <Switch
@@ -641,6 +631,79 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
   );
 }
 
+/** Who may approve a plan: one approver who may be the person who asked, or
+ *  a second person for plans that change the target, or for every plan. Its
+ *  own tab, apart from the engine's rates and limits; saved on its own. */
+function ApprovalPolicyPanel({ canManage }: { canManage: boolean }) {
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: ["scan-settings"],
+    queryFn: () => api.get<ScanSettingsPayload>("/system/scan-settings"),
+  });
+  const saved = query.data?.settings.second_approver ?? "off";
+  const [choice, setChoice] = useState<SecondApprover | null>(null);
+  const policy = choice ?? saved;
+  const save = useMutation({
+    // The settings are replaced whole: everything else is sent back as it is.
+    mutationFn: () =>
+      api.putJson<ScanSettingsPayload>("/system/scan-settings", { ...query.data!.settings, second_approver: policy }),
+    onSuccess: (p) => {
+      qc.setQueryData(["scan-settings"], p);
+      setChoice(null);
+      toast("Approval policy saved", { tone: "success", description: APPROVAL_POLICY[p.settings.second_approver].line });
+    },
+    onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
+  });
+
+  return (
+    <Panel className="overflow-hidden">
+      <PanelHeader
+        title="Who may approve a plan"
+        info="Nothing is sent to a target until a person approves its plan. With one approver, whoever may plan scans may approve one, their own included; with a second person, someone other than the person who asked must approve. A plan keeps the policy it was made under."
+      />
+      <PanelBody className="space-y-3">
+        {query.isPending ? (
+          <TableSkeleton rows={2} cols={2} />
+        ) : query.isError ? (
+          <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
+        ) : (
+          <>
+            {canManage ? (
+              <Segmented<SecondApprover>
+                label="Approval policy"
+                value={policy}
+                onChange={setChoice}
+                options={APPROVAL_POLICY_ORDER.map((v) => ({ value: v, label: APPROVAL_POLICY[v].label }))}
+              />
+            ) : (
+              <Badge tone="outline">{APPROVAL_POLICY[saved].label}</Badge>
+            )}
+            <p className="text-sm text-fg-muted">{APPROVAL_POLICY[policy].line}</p>
+            {canManage && (
+              <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+                {choice !== null && choice !== saved && (
+                  <Button size="sm" onClick={() => setChoice(null)}>
+                    Discard
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={save.isPending}
+                  disabled={choice === null || choice === saved}
+                  onClick={() => save.mutate()}
+                >
+                  Save policy
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </PanelBody>
+    </Panel>
+  );
+}
+
 const SOURCE_LABEL: Record<string, string> = {
   uploaded: "Uploaded",
   mounted: "Mounted directory",
@@ -649,7 +712,7 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 
 /** Where the Nuclei templates come from. The vendor's set arrives in a signed
- *  bundle (System → Licensing & Offline); an upload here, or a mounted
+ *  bundle (Admin › Licensing & offline); an upload here, or a mounted
  *  directory, is used instead of it — and then hides its updates, which the
  *  panel says. */
 function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
@@ -692,7 +755,7 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
           <>
             Nuclei templates run thousands of non-destructive CVE and misconfiguration checks; all traffic
             stays scope-enforced. The vendor's vetted set arrives with a signed bundle, imported under
-            System → Licensing &amp; Offline. A set of your own (a .zip or .tar.gz) can be uploaded here
+            Admin › Licensing &amp; offline. A set of your own (a .zip or .tar.gz) can be uploaded here
             and is then used instead.
           </>
         }
@@ -1372,9 +1435,6 @@ function CategoryPanel({
               );
             })}
           </div>
-          {canManage && (
-            <p className="mt-1.5 text-xs text-fg-subtle">Click a built-in entry to switch it off or back on.</p>
-          )}
         </div>
       </PanelBody>
     </Panel>

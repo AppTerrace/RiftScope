@@ -119,15 +119,22 @@ describe("NotificationsPage", () => {
   });
 
 
-  it("lists channels and marks an email channel as not configured without SMTP", async () => {
+  it("lists channels, and says an email channel can't send without mail settings", async () => {
     renderPage([WEBHOOK, EMAIL], [delivery({}), delivery({ id: "d2", status: "failed", attempts: 5, last_error: "HTTP 500" })]);
     expect(await screen.findByText("Ops chat", { selector: "span" })).toBeInTheDocument();
     // The webhook shows its host, not the token-bearing URL path.
     expect(screen.getByText("hooks.example.test")).toBeInTheDocument();
     expect(screen.queryByText(/SECRETPATH/)).not.toBeInTheDocument();
     expect(screen.getByText("signed")).toBeInTheDocument();
-    expect(screen.getByText("not configured")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Email is not configured on this server");
+    // Never "Enabled" beside "not configured": the switch's own words say it cannot send.
+    const email = screen.getByRole("switch", { name: "Send to Leads" }).closest("tr")!;
+    expect(within(email).getByText("Can't send")).toBeInTheDocument();
+    expect(screen.queryByText(/not configured/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Enabled")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Email can't send: this server has no mail settings");
+    // Events by name, in the channels and in the log.
+    expect(within(email).getByText("Scan finished")).toBeInTheDocument();
+    expect(screen.queryByText("scan.finished")).not.toBeInTheDocument();
     // The delivery log, with attempts and the error.
     expect(await screen.findByText("HTTP 500")).toBeInTheDocument();
     expect(screen.getByText("5 / 5")).toBeInTheDocument();
@@ -176,7 +183,7 @@ describe("NotificationsPage", () => {
     await user.click(await screen.findByRole("button", { name: "Send a test message to Ops chat" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/notifications/channels/c1/test")).toBe(true));
 
-    await user.click(screen.getByRole("switch", { name: "Ops chat enabled" }));
+    await user.click(screen.getByRole("switch", { name: "Send to Ops chat" }));
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
     expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ enabled: false });
 

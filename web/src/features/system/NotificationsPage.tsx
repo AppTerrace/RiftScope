@@ -29,11 +29,12 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
+import { stamp } from "@/features/admin/when";
 import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { absoluteTime, dateTime } from "@/lib/format";
+import { absoluteTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type {
   NotificationChannel,
@@ -48,6 +49,21 @@ const DELIVERY: Record<NotificationDeliveryStatus, { label: string; dot: "accent
   pending: { label: "Retrying", dot: "pending" },
   failed: { label: "Failed", dot: "danger" },
 };
+
+/** Each event by name, as a list says it: the meta's labels are sentences
+ *  for the picker, and the ids (scan.finished) are the API's. */
+const EVENT_NAME: Record<string, string> = {
+  "scan.finished": "Scan finished",
+  "scan.awaiting_approval": "Plan waiting for approval",
+  "finding.reopened": "Finding reopened",
+  "risk_acceptance.expiring": "Risk acceptance ending",
+  "risk_acceptance.expired": "Risk acceptance ended",
+  test: "Test message",
+};
+
+function eventName(id: string, meta?: NotificationMeta): string {
+  return EVENT_NAME[id] ?? meta?.events.find((e) => e.id === id)?.label ?? id;
+}
 
 function webhookHost(url: string): string {
   try {
@@ -115,13 +131,19 @@ export function NotificationsPage() {
   const eventLabel = (id: string) => meta.data?.events.find((e) => e.id === id)?.label ?? id;
   const rows = channels.data ?? [];
   const log = deliveries.data ?? [];
+  const cannot = rows.filter((c) => c.enabled && !c.configured).length;
 
   return (
     <div>
       <PageHeader
-        eyebrow="System"
         title="Notifications"
-        description="Tell people when a scan, a finding or a risk acceptance needs them."
+        description={
+          channels.data
+            ? [`${rows.length} ${rows.length === 1 ? "channel" : "channels"}`, cannot ? `${cannot} can't send` : ""]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined
+        }
         info="Tell people when a scan finishes or waits for approval, when a fixed finding comes back, and when a risk acceptance is about to run out. Messages carry ids, titles, counts and links — never evidence or credentials."
         actions={
           <>
@@ -139,7 +161,7 @@ export function NotificationsPage() {
         <FeatureNote feature="notifications">Channels are kept; nothing is sent.</FeatureNote>
         {meta.data && !meta.data.smtp_configured && rows.some((c) => c.kind === "email") && (
           <p role="status" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
-            Email is not configured on this server, so email channels cannot deliver. Set{" "}
+            Email can&apos;t send: this server has no mail settings. Set{" "}
             <code className="font-mono text-xs">RS_SMTP_HOST</code> (and the other{" "}
             <code className="font-mono text-xs">RS_SMTP_*</code> settings) and restart the API.
           </p>
@@ -178,7 +200,7 @@ export function NotificationsPage() {
                       <Th>Channel</Th>
                       <Th>Sends to</Th>
                       <Th>Events</Th>
-                      <Th className="w-24">Enabled</Th>
+                      <Th className="w-40">Sending</Th>
                       <Th className="w-56">
                         <span className="sr-only">Actions</span>
                       </Th>
@@ -205,11 +227,6 @@ export function NotificationsPage() {
                                 {c.has_secret ? "signed" : "unsigned"}
                               </Badge>
                             )}
-                            {!c.configured && (
-                              <Badge tone="danger" mono>
-                                not configured
-                              </Badge>
-                            )}
                           </div>
                         </Td>
                         <Td className="font-mono text-xs break-all">
@@ -222,19 +239,31 @@ export function NotificationsPage() {
                         <Td>
                           <ul className="space-y-0.5">
                             {c.events.map((e) => (
-                              <li key={e} className="font-mono text-xs" title={eventLabel(e)}>
-                                {e}
+                              <li key={e} className="text-xs" title={eventLabel(e)}>
+                                {eventName(e, meta.data)}
                               </li>
                             ))}
                           </ul>
                         </Td>
                         <Td>
-                          <Switch
-                            checked={c.enabled}
-                            disabled={!licensed || (toggle.isPending && toggle.variables?.channel.id === c.id)}
-                            onCheckedChange={(enabled) => toggle.mutate({ channel: c, enabled })}
-                            aria-label={`${c.name} enabled`}
-                          />
+                          {/* The switch pauses a channel; what it says beside it is whether it sends. */}
+                          <div className="flex items-center gap-2">
+                            <Switch
+                              checked={c.enabled}
+                              disabled={!licensed || (toggle.isPending && toggle.variables?.channel.id === c.id)}
+                              onCheckedChange={(enabled) => toggle.mutate({ channel: c, enabled })}
+                              aria-label={`Send to ${c.name}`}
+                            />
+                            {!c.enabled ? (
+                              <span className="text-xs text-fg-subtle">Paused</span>
+                            ) : !c.configured ? (
+                              <StatusDot tone="danger" label="Can't send" />
+                            ) : !licensed ? (
+                              <span className="text-xs text-fg-subtle">Not sending</span>
+                            ) : (
+                              <span className="text-xs text-fg-muted">On</span>
+                            )}
+                          </div>
                         </Td>
                         <Td>
                           <div className="flex justify-end gap-1.5">
@@ -304,15 +333,17 @@ export function NotificationsPage() {
                       <Tr key={d.id} className="align-top">
                         <Td>
                           <time dateTime={d.created_at} title={absoluteTime(d.created_at)} className="font-mono text-xs tabular-nums">
-                            {dateTime(d.created_at)}
+                            {stamp(d.created_at)}
                           </time>
                         </Td>
                         <Td className="text-sm text-fg">{d.channel_name}</Td>
-                        <Td className="font-mono text-xs">{d.event}</Td>
+                        <Td className="text-xs" title={d.event}>
+                          {eventName(d.event, meta.data)}
+                        </Td>
                         <Td>
                           <StatusDot tone={DELIVERY[d.status].dot} label={DELIVERY[d.status].label} />
                           {d.status === "pending" && d.next_attempt_at && (
-                            <div className="font-mono text-2xs text-fg-subtle">next try {dateTime(d.next_attempt_at)}</div>
+                            <div className="font-mono text-2xs text-fg-subtle">next try {stamp(d.next_attempt_at)}</div>
                           )}
                         </Td>
                         <Td className="font-mono text-xs tabular-nums">
