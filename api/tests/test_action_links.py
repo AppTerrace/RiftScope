@@ -33,7 +33,7 @@ from .test_scan_checks import HOST, NOW
     [
         ("/cart/add?item=5", "add"),
         ("/users/5/delete", "delete"),
-        ("/orders/7/pay", "pay"),
+        ("/orders/7/cancel", "cancel"),
         ("/mail/resend", "resend"),
         ("/account/lock", "lock"),
         ("/posts/3/like", "like"),
@@ -45,7 +45,7 @@ from .test_scan_checks import HOST, NOW
         ("/panier/supprimer?id=2", "supprimer"),
         ("/artikel/5/loeschen", "loeschen"),
         ("/item?hapus=1", "hapus"),
-        ("/item?action=bayar", "bayar"),
+        ("/item?action=batalkan", "batalkan"),
     ],
 )
 def test_a_link_named_for_what_it_does_is_one(url: str, word: str) -> None:
@@ -56,7 +56,11 @@ def test_a_link_named_for_what_it_does_is_one(url: str, word: str) -> None:
     "url",
     [
         "/address",  # not "add"
-        "/payment-methods",  # a page, not "pay"
+        # A page with a form on it is read; what it does, it does when posted.
+        "/pay",
+        "/transfer",
+        "/invite",
+        "/keranjang/bayar",
         "/docs/delete-account.html",  # a document is read
         "/add-ons",
         "/likes",  # a list

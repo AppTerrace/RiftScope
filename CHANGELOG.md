@@ -65,8 +65,10 @@ built before versions were released is in `README.md`, *Build phases*.
   to stop the next such scan and leave the one that was sending.
 - **More links are recognised as doing something when merely asked for**,
   and are left alone by a scan that may not change anything: the list has
-  some eighty more words (pay, send, lock, like …) and their like in
-  Indonesian, Spanish, Portuguese, French and German. A target's scan
+  some sixty more words (lock, like, publish, restart …), among them words
+  for deleting, cancelling and blocking in Indonesian, Spanish, Portuguese,
+  French and German. Words that as often name a page with a form on it (pay,
+  send, transfer) are left out, as checkout always was. A target's scan
   settings take words of its own (*Words for links that change something*).
 - **A form sent by GET that takes an e-mail address, a telephone number or a
   message is neither crawled nor probed**: probed like a link, it would have

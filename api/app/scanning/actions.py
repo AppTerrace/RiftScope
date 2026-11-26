@@ -31,7 +31,10 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 # Words that name a change. Left out on purpose: words that usually name a
 # page with a form on it, which is read by GET and changes nothing until the
-# form is posted (create, edit, new, reset, confirm, checkout, subscribe).
+# form is posted (create, edit, new, reset, confirm, checkout, subscribe — and
+# pay, buy, send, transfer, invite, install, withdraw: a page left unread is
+# a form never tested). Where an application does change something at such an
+# address when it is merely asked for, its target's settings say so.
 ACTION_WORDS: frozenset[str] = frozenset(
     {
         "activate",
@@ -40,7 +43,6 @@ ACTION_WORDS: frozenset[str] = frozenset(
         "archive",
         "ban",
         "block",
-        "buy",
         "cancel",
         "clear",
         "deactivate",
@@ -58,33 +60,24 @@ ACTION_WORDS: frozenset[str] = frozenset(
         "flush",
         "follow",
         "grant",
-        "install",
-        "invite",
         "kick",
         "kill",
         "like",
         "lock",
-        "merge",
         "mute",
-        "pay",
         "publish",
         "purchase",
         "purge",
         "reboot",
-        "redeem",
-        "refund",
         "reject",
         "remove",
-        "rename",
         "resend",
         "restart",
         "restore",
         "revoke",
-        "send",
         "shutdown",
         "suspend",
         "terminate",
-        "transfer",
         "trigger",
         "unban",
         "unblock",
@@ -98,18 +91,14 @@ ACTION_WORDS: frozenset[str] = frozenset(
         "unsubscribe",
         "vote",
         "wipe",
-        "withdraw",
         # The same in other languages addresses are written in. Indonesian
         # and Malay:
         "aktifkan",
         "batal",
         "batalkan",
-        "bayar",
-        "beli",
         "blokir",
         "cabut",
         "hapus",
-        "kirim",
         "kosongkan",
         "nonaktifkan",
         "setujui",
@@ -120,25 +109,16 @@ ACTION_WORDS: frozenset[str] = frozenset(
         "apagar",
         "borrar",
         "cancelar",
-        "comprar",
         "eliminar",
-        "enviar",
         "excluir",
-        "pagar",
         "remover",
         # French:
-        "acheter",
         "annuler",
-        "envoyer",
-        "payer",
         "supprimer",
         # German:
         "abbrechen",
-        "bezahlen",
         "entfernen",
-        "kaufen",
         "loeschen",
-        "senden",
     }
 )
 
