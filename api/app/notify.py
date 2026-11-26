@@ -437,15 +437,21 @@ def send_email(recipients: list[str], subject: str, body: str) -> None:
     message.set_content(body)
     timeout = settings.notify_timeout_seconds
     context = ssl.create_default_context()
+    # TLS from the first byte: port 465, or a relay said to speak it elsewhere.
+    implicit = (
+        settings.smtp_port == 465
+        if settings.smtp_implicit_tls is None
+        else settings.smtp_implicit_tls
+    )
     smtp: smtplib.SMTP
-    if settings.smtp_port == 465:  # implicit TLS
+    if implicit:
         smtp = smtplib.SMTP_SSL(
             settings.smtp_host, settings.smtp_port, timeout=timeout, context=context
         )
     else:
         smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=timeout)
     with smtp:
-        if settings.smtp_port != 465 and settings.smtp_starttls:
+        if not implicit and settings.smtp_starttls:
             smtp.starttls(context=context)
         if settings.smtp_user:
             smtp.login(settings.smtp_user, settings.smtp_password or "")

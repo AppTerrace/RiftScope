@@ -97,6 +97,7 @@ services:
       RS_SMTP_PASSWORD: "${RS_SMTP_PASSWORD:-}"
       RS_SMTP_FROM: "${RS_SMTP_FROM:-RiftScope <riftscope@localhost>}"
       RS_SMTP_STARTTLS: "${RS_SMTP_STARTTLS:-true}"
+      RS_SMTP_IMPLICIT_TLS: "${RS_SMTP_IMPLICIT_TLS:-}"
       RS_NOTIFY_ALLOW_HTTP: "${RS_NOTIFY_ALLOW_HTTP:-false}"
       RS_NOTIFY_ALLOW_PRIVATE: "${RS_NOTIFY_ALLOW_PRIVATE:-false}"
       # The callback listener's address as targets reach it (out-of-band

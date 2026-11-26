@@ -242,6 +242,10 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_from: str = "RiftScope <riftscope@localhost>"
     smtp_starttls: bool = True
+    # TLS from the first byte (what port 465 is for), instead of STARTTLS on a
+    # plain connection. Unset: yes on port 465, no on any other. Set it for a
+    # relay that speaks implicit TLS on a port of its own.
+    smtp_implicit_tls: bool | None = None
 
     # Background workers (notification sender, hourly sweep). They start only
     # from the app's startup hook; set false to keep this process from running
@@ -260,7 +264,7 @@ class Settings(BaseSettings):
     max_concurrent_requests: int = Field(default=16, ge=1, le=32)
     request_queue_seconds: float = Field(default=10.0, ge=0.05, le=120.0)
 
-    @field_validator("cookie_secure", mode="before")
+    @field_validator("cookie_secure", "smtp_implicit_tls", mode="before")
     @classmethod
     def _blank_is_unset(cls, v: object) -> object:
         # A compose file passes an unset variable through as an empty string.
