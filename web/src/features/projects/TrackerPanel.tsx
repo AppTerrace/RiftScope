@@ -17,8 +17,8 @@ import {
   Skeleton,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
-import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
+import { EditionLock } from "@/features/targets/EditionLock";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { TrackerConnection, TrackerProvider, TrackerSyncResult } from "@/lib/types_platform";
@@ -36,7 +36,9 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
   const [editing, setEditing] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   // Connecting and syncing need the edition; disconnecting never does.
-  const licensed = useEntitlements({ enabled: canManage || canTriage }).has("trackers");
+  const ent = useEntitlements({ enabled: canManage || canTriage });
+  const licensed = ent.has("trackers");
+  const locked = !!ent.needs("trackers");
 
   const query = useQuery({
     queryKey: ["project-tracker", projectId],
@@ -97,24 +99,26 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
           </>
         }
         actions={
-          <>
-            <EditionBadge feature="trackers" />
-            {conn ? (
-              <Badge tone="accent" mono>
-                <Link2 /> {conn.provider}
-              </Badge>
-            ) : (
-              <Badge tone="outline" mono>
-                not connected
-              </Badge>
-            )}
-          </>
+          conn ? (
+            <Badge tone="accent" mono>
+              <Link2 /> {conn.provider}
+            </Badge>
+          ) : (
+            <Badge tone="outline" mono>
+              not connected
+            </Badge>
+          )
         }
       />
       <PanelBody className="space-y-3">
-        <FeatureNote feature="trackers">
-          {conn ? "Issue links are kept; they are not synced." : null}
-        </FeatureNote>
+        {/* Without the edition: one line in place of the form, and what
+            becomes of a tracker already connected. */}
+        {locked && (
+          <div className="space-y-1">
+            <EditionLock feature="trackers" />
+            {conn && <p className="text-xs text-fg-muted">Issue links are kept; they are not synced.</p>}
+          </div>
+        )}
         {query.isPending ? (
           <Skeleton className="h-10 w-full" />
         ) : query.isError ? (
@@ -134,7 +138,7 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
               <Line label="Linked findings" value={String(conn.linked_findings)} />
             </dl>
             <div className="flex flex-wrap gap-2">
-              {canTriage && (
+              {canTriage && !locked && (
                 <Button size="sm" loading={sync.isPending} disabled={!licensed} onClick={() => sync.mutate()}>
                   <RefreshCw />
                   Sync now
@@ -142,9 +146,11 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
               )}
               {canManage && (
                 <>
-                  <Button size="sm" disabled={!licensed} onClick={() => setEditing(true)}>
-                    Edit
-                  </Button>
+                  {!locked && (
+                    <Button size="sm" disabled={!licensed} onClick={() => setEditing(true)}>
+                      Edit
+                    </Button>
+                  )}
                   <Button size="sm" variant="danger" onClick={() => setConfirmDisconnect(true)}>
                     Disconnect
                   </Button>
@@ -152,16 +158,12 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
               )}
             </div>
           </>
+        ) : locked ? null : canManage ? (
+          <Button size="sm" onClick={() => setEditing(true)}>
+            Connect a tracker
+          </Button>
         ) : (
-          <>
-            {canManage ? (
-              <Button size="sm" disabled={!licensed} onClick={() => setEditing(true)}>
-                Connect a tracker
-              </Button>
-            ) : (
-              <p className="text-xs text-fg-subtle">Only a project manager can connect one.</p>
-            )}
-          </>
+          <p className="text-xs text-fg-subtle">Only a project manager can connect one.</p>
         )}
       </PanelBody>
 
