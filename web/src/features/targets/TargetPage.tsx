@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, ListChecks, MoreHorizontal, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { ArrowLeft, ListChecks, MoreHorizontal, ShieldAlert, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -31,7 +30,7 @@ import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { CoveragePanel } from "@/features/methodology/CoveragePanel";
 import { PentestPanel } from "@/features/pentests/PentestPanel";
 import { scanPollInterval } from "@/features/scans/queue";
-import { RunScanDialog } from "@/features/scans/RunScanDialog";
+import { NewScanForTarget } from "@/features/scans/NewScan";
 import { ScansPanel } from "@/features/scans/ScansPanel";
 import { SpecCatalogDialog } from "@/features/specs/SpecCatalogDialog";
 import { api, ApiError } from "@/lib/api";
@@ -206,18 +205,9 @@ export function TargetPage() {
               </DropdownMenu>
             )}
             {t.actionable && can("scans:run") && (
-              <RunScanDialog
-                target={t}
-                // From an app's analysis: "attack this backend" (ApkEndpoints).
-                attack={attack}
-                trigger={
-                  <DialogPrimitive.Trigger asChild>
-                    <Button variant="primary">
-                      <Plus /> New scan
-                    </Button>
-                  </DialogPrimitive.Trigger>
-                }
-              />
+              // The New scan flow, this target already chosen. From an app's
+              // analysis: "attack this backend" (ApkEndpoints).
+              <NewScanForTarget target={t} attack={attack} />
             )}
           </div>
         </div>

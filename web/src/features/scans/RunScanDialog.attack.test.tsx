@@ -41,7 +41,7 @@ function serve(allowDestructive: boolean) {
         { id: "f1", method: "GET", path: "/v1/users/{id}", name: "GET /v1/users/{id}", params: [], data_sensitivity: "internal" },
         { id: "f2", method: "POST", path: "/v1/auth/login", name: "POST /v1/auth/login", params: [], data_sensitivity: "internal" },
       ];
-    if (method === "POST" && path === "/targets/t-api/scans") {
+    if (method === "POST" && path === "/targets/t-api/scans/preview") {
       planned.push(body as Record<string, unknown>);
       return {
         id: "s1",
@@ -90,7 +90,7 @@ describe("RunScanDialog · attack scan of an app's backend", () => {
     expect(await dialog.findByText("/v1/users/{id}")).toBeInTheDocument();
     expect(planned).toEqual([]);
 
-    await userEvent.click(dialog.getByRole("button", { name: "Create plan" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Review the plan" }));
     await waitFor(() => expect(planned).toHaveLength(1));
     expect(planned[0]).toMatchObject({ profile: "focus", function_ids: ["f1", "f2"], destructive: true });
   });
@@ -99,7 +99,7 @@ describe("RunScanDialog · attack scan of an app's backend", () => {
     const planned = serve(false);
     const dialog = within(await screen.findByRole("dialog"));
     await dialog.findByText("/v1/users/{id}");
-    await userEvent.click(dialog.getByRole("button", { name: "Create plan" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Review the plan" }));
     await waitFor(() => expect(planned).toHaveLength(1));
     expect(planned[0]).toMatchObject({ profile: "focus", function_ids: ["f1", "f2"], destructive: false });
   });

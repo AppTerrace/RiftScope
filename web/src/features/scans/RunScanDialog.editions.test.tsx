@@ -38,7 +38,7 @@ function serve(license: Entitlements, target = TARGET) {
     if (path === "/system/scan-state") return { scanning_halted: false };
     if (path === "/system/scan-presets") return [];
     if (path === "/projects/p1") return { id: "p1", allow_destructive: true };
-    if (method === "POST" && path === `/targets/${target.id}/scans`) {
+    if (method === "POST" && path === `/targets/${target.id}/scans/preview`) {
       planned.push(body as Record<string, unknown>);
       return {
         id: "s1",
@@ -105,7 +105,7 @@ describe("RunScanDialog · editions", () => {
     // No marker or paragraph is left over from the old way of saying it.
     expect(dialog.queryByText(/This install runs Community/)).not.toBeInTheDocument();
 
-    await userEvent.click(dialog.getByRole("button", { name: "Create plan" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Review the plan" }));
     await vi.waitFor(() => expect(planned).toHaveLength(1));
     expect(planned[0]).toMatchObject({ use_nuclei: false, use_zap: false, destructive: false });
   });
@@ -121,7 +121,7 @@ describe("RunScanDialog · editions", () => {
     expect(dialog.getByRole("switch", { name: "Include destructive checks" })).toBeEnabled();
 
     await userEvent.click(nuclei);
-    await userEvent.click(dialog.getByRole("button", { name: "Create plan" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Review the plan" }));
     await vi.waitFor(() => expect(planned).toHaveLength(1));
     expect(planned[0]).toMatchObject({ use_nuclei: true });
   });
@@ -139,6 +139,6 @@ describe("RunScanDialog · editions", () => {
       ),
     ).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
-    expect(dialog.getByRole("button", { name: "Create plan" })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "Review the plan" })).toBeDisabled();
   });
 });
