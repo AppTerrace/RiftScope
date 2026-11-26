@@ -28,80 +28,28 @@ import {
   Tr,
 } from "@/components/ui";
 import { api } from "@/lib/api";
-import { absoluteTime, dateTime, formatDuration } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanProfile, ScanRow, ScanStatus } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
 import { useNow } from "@/lib/useNow";
 import { useSort } from "@/lib/useSort";
-import { scanStatusLabel } from "./queue";
+import { IN_FLIGHT, scanStatusLabel } from "./queue";
 import { ScanActions } from "./ScanActions";
 import { ScanCompareDialog } from "./ScanCompareDialog";
 import { ScanDetailDialog } from "./ScanDetailDialog";
-import { ScanWhen } from "./ScanWhen";
-import { scanDurationMs } from "./timing";
+import { COMPARABLE, entryScan, groupScans, pentestSummary, roundCount, type ScanEntry } from "./scanGroups";
+import { RoundsWhen, ScanWhen } from "./ScanWhen";
 
 const PAGE_SIZE = 5;
-// Approved and not finished — waiting in the queue counts: the row must turn live by itself.
-const LIVE = new Set(["approved", "queued", "running"]);
-// Runs that have a findings report to compare (a halted or stopped run keeps what it found).
-const COMPARABLE = new Set(["completed", "killed", "cancelled"]);
 
 type SortKey = "scan" | "status" | "findings" | "requests" | "when";
 
-/** A line of the list: a scan on its own, or a pentest — its rounds, oldest
- *  first, listed as one run that opens to show each round. */
-type Entry = { kind: "scan"; scan: ScanRow } | { kind: "pentest"; id: string; rounds: ScanRow[] };
-
-/** The scans as the list shows them: a pentest's rounds gathered where its
- *  newest round stands. */
-function entries(scans: ScanRow[]): Entry[] {
-  const byPentest = new Map<string, ScanRow[]>();
-  const out: Entry[] = [];
-  for (const s of scans) {
-    if (!s.pentest_id) {
-      out.push({ kind: "scan", scan: s });
-      continue;
-    }
-    let rounds = byPentest.get(s.pentest_id);
-    if (!rounds) {
-      rounds = [];
-      byPentest.set(s.pentest_id, rounds);
-      out.push({ kind: "pentest", id: s.pentest_id, rounds });
-    }
-    rounds.push(s);
-  }
-  for (const rounds of byPentest.values()) rounds.sort((a, b) => (a.round ?? 0) - (b.round ?? 0));
-  return out;
-}
-
-/** What a pentest's line says of it, read off its rounds. */
-function pentestSummary(rounds: ScanRow[]) {
-  // A round still waiting, queued or running: there is at most one, and its
-  // actions (approve, stop) are the pentest's.
-  const open = rounds.find((r) => LIVE.has(r.status) || r.status === "awaiting_approval") ?? null;
-  const ran = rounds.filter((r) => COMPARABLE.has(r.status));
-  const newest = rounds[rounds.length - 1]!;
-  // Its status: the open round's; otherwise "Completed" once a round ran to
-  // the end — a round rejected after it is not the pentest's state.
-  const shown = open ?? [...rounds].reverse().find((r) => r.status === "completed") ?? newest;
-  const first = rounds[0]!;
-  return {
-    open,
-    shown,
-    // Each finding once, however many rounds reported it.
-    findings: ran.length > 0 ? (first.pentest_findings ?? ran.reduce((n, r) => n + r.findings_total, 0)) : null,
-    requests: rounds.filter((r) => !LIVE.has(r.status)).reduce((n, r) => n + r.requests_made, 0),
-    blocked: rounds.reduce((n, r) => n + r.requests_blocked, 0),
-    at: first.started_at ?? first.created_at,
-  };
-}
-
-const ENTRY_SORT: Record<SortKey, (e: Entry) => string | number | null> = {
+const ENTRY_SORT: Record<SortKey, (e: ScanEntry) => string | number | null> = {
   scan: (e) =>
     e.kind === "pentest" ? "Pentest" : `${SCAN_PROFILE[e.scan.profile].label} ${SCAN_INTENSITY[e.scan.intensity].label}`,
   status: (e) => {
-    const s = e.kind === "pentest" ? pentestSummary(e.rounds).shown : e.scan;
+    const s = entryScan(e);
     return `${SCAN_STATUS[s.status].label} ${String(s.queue_position ?? 0).padStart(6, "0")}`;
   },
   findings: (e) =>
@@ -139,12 +87,12 @@ export function ScansPanel({ targetId }: { targetId: string }) {
     queryKey: ["target", targetId, "scans", "page"],
     queryFn: () => api.getPage<ScanRow>(`/targets/${targetId}/scans`),
     // Follow a run to its end; without this the row would say "Running" until a reload.
-    refetchInterval: (q) => ((q.state.data?.items ?? []).some((s) => LIVE.has(s.status)) ? 1500 : false),
+    refetchInterval: (q) => ((q.state.data?.items ?? []).some((s) => IN_FLIGHT.has(s.status)) ? 1500 : false),
   });
   const all = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? all.length;
   // When the last live run ends, what it found belongs on this page straight away.
-  const liveRuns = all.filter((s) => LIVE.has(s.status)).length;
+  const liveRuns = all.filter((s) => IN_FLIGHT.has(s.status)).length;
   // A running scan's duration counts up; nothing ticks when none is running.
   const now = useNow(all.some((s) => s.status === "running"));
   const hadLive = useRef(false);
@@ -176,7 +124,7 @@ export function ScansPanel({ targetId }: { targetId: string }) {
       ),
     [all, status, profile],
   );
-  const lines = useMemo(() => entries(filtered), [filtered]);
+  const lines = useMemo(() => groupScans(filtered), [filtered]);
   const { sort, toggle, sorted } = useSort(lines, ENTRY_SORT, { key: "when", dir: "desc" });
   const paging = usePagination(sorted, PAGE_SIZE);
   // A new filter starts from the first page.
@@ -195,9 +143,9 @@ export function ScansPanel({ targetId }: { targetId: string }) {
             <Badge
               tone="outline"
               mono
-              title={total > all.length ? `The newest ${all.length} are listed here` : undefined}
+              title={total > all.length ? `The newest ${all.length.toLocaleString()} are listed here` : undefined}
             >
-              {total > all.length && `newest ${all.length} of `}
+              {total > all.length && `newest ${all.length.toLocaleString()} of `}
               {total.toLocaleString()} {total === 1 ? "run" : "runs"}
             </Badge>
           ) : undefined
@@ -381,12 +329,16 @@ function ScanLine({
         <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
       </Td>
       <Td className="font-mono text-xs tabular-nums text-fg">
-        {s.status === "completed" ? s.findings_total : "—"}
+        {s.status === "completed" ? s.findings_total.toLocaleString() : "—"}
       </Td>
       <Td className="font-mono text-xs tabular-nums text-fg-muted">
         {/* The count is written when the run ends; until then 0 would read as "sent nothing". */}
-        {LIVE.has(s.status) ? "—" : s.requests_made}
-        {s.requests_blocked > 0 && <Badge tone="danger" className="ml-1.5">{s.requests_blocked} blocked</Badge>}
+        {IN_FLIGHT.has(s.status) ? "—" : s.requests_made.toLocaleString()}
+        {s.requests_blocked > 0 && (
+          <Badge tone="danger" className="ml-1.5">
+            {s.requests_blocked.toLocaleString()} blocked
+          </Badge>
+        )}
       </Td>
       <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
         <ScanWhen scan={s} now={now} />
@@ -422,11 +374,7 @@ function PentestLines({
   const p = pentestSummary(rounds);
   const st = SCAN_STATUS[p.shown.status];
   const label = scanStatusLabel(p.shown);
-  const count = `${rounds.length} ${rounds.length === 1 ? "round" : "rounds"}`;
-  const took = rounds.reduce((n, r) => n + (scanDurationMs(r, now) ?? 0), 0);
-  const running = rounds.some((r) => r.status === "running");
-  const first = rounds[0]!;
-  const last = rounds[rounds.length - 1]!;
+  const count = roundCount(rounds.length);
   const status = p.open && rounds.length > 1 ? `Round ${p.open.round}: ${label}` : label;
   return (
     <>
@@ -461,23 +409,18 @@ function PentestLines({
           className="font-mono text-xs tabular-nums text-fg"
           title={p.findings !== null ? "Each finding counted once, however many rounds reported it" : undefined}
         >
-          {p.findings ?? "—"}
+          {p.findings?.toLocaleString() ?? "—"}
         </Td>
         <Td className="font-mono text-xs tabular-nums text-fg-muted">
-          {p.requests}
-          {p.blocked > 0 && <Badge tone="danger" className="ml-1.5">{p.blocked} blocked</Badge>}
+          {p.requests.toLocaleString()}
+          {p.blocked > 0 && (
+            <Badge tone="danger" className="ml-1.5">
+              {p.blocked.toLocaleString()} blocked
+            </Badge>
+          )}
         </Td>
         <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
-          <div
-            title={`Round 1 ${first.started_at ? `started ${absoluteTime(first.started_at)}` : `requested ${absoluteTime(first.created_at)}`}${
-              rounds.length > 1 ? ` · round ${last.round} ${last.finished_at ? `finished ${absoluteTime(last.finished_at)}` : SCAN_STATUS[last.status].label.toLowerCase()}` : ""
-            }`}
-          >
-            <div>{dateTime(p.at)}</div>
-            <div className="text-2xs text-fg-subtle">
-              {took > 0 ? `${running ? "running " : ""}${formatDuration(took)}` : "not started"}
-            </div>
-          </div>
+          <RoundsWhen rounds={rounds} now={now} />
         </Td>
         <Td className="text-right">
           <div className="flex justify-end">
