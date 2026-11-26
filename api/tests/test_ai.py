@@ -116,7 +116,12 @@ def test_parse_json_object_tolerant() -> None:
 
 def _settings(**kw):
     base = dict(
-        ai_enabled=True, ai_mode="heuristic", air_gapped=False, ai_base_url=None, ai_model="m"
+        ai_enabled=True,
+        ai_mode="heuristic",
+        air_gapped=False,
+        ai_base_url=None,
+        ai_model="m",
+        ai_api_key=None,
     )
     base.update(kw)
     return types.SimpleNamespace(**base)
@@ -140,6 +145,63 @@ def test_mode_selection_and_airgap_guard() -> None:
         raise AssertionError("expected AiConfigError")
     except AiConfigError:
         pass
+
+
+def test_the_hosted_model_needs_its_key(monkeypatch) -> None:
+    """Without a key the SDK fails at the first proposal, with an error no
+    caller reports; the configuration says so before anyone asks."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert current_mode(_settings(ai_mode="anthropic", ai_api_key="k")) == AiMode.ANTHROPIC
+    try:
+        current_mode(_settings(ai_mode="anthropic"))
+        raise AssertionError("expected AiConfigError")
+    except AiConfigError as e:
+        assert "RS_AI_API_KEY" in str(e)
+    assert service.status(_app_settings(ai_mode="anthropic"))["mode"] == "misconfigured"
+    # The SDK's own variable counts as a key.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    assert current_mode(_settings(ai_mode="anthropic")) == AiMode.ANTHROPIC
+
+
+def _app_settings(**kw):
+    from app.config import Settings
+
+    return Settings(**{"_env_file": None, **kw})
+
+
+def test_a_compose_file_leaves_an_unset_key_blank(monkeypatch) -> None:
+    """``RS_AI_API_KEY: ${RS_AI_API_KEY:-}`` arrives as an empty string, which
+    is no key and no address."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    s = _app_settings(ai_mode="self_hosted", ai_api_key="", ai_base_url="  ")
+    assert s.ai_api_key is None and s.ai_base_url is None
+    assert service.status(s)["mode"] == "misconfigured"
+    assert service.status(_app_settings(ai_api_key="", ai_base_url=""))["mode"] == "heuristic"
+
+
+def test_the_compose_files_hand_the_ai_settings_to_the_processes_that_ask() -> None:
+    """A variable in .env reaches a container only where the compose file
+    names it. The API answers the AI Console; the worker reviews an upload."""
+    import pathlib
+
+    import yaml
+
+    names = ("RS_AI_MODE", "RS_AI_MODEL", "RS_AI_API_KEY", "RS_AI_BASE_URL")
+    root = pathlib.Path(__file__).resolve().parents[2]
+    for path, services in (
+        ("compose.yaml", ("api", "worker")),
+        ("deploy/docker-compose.coolify.yml", ("api",)),
+    ):
+        compose = yaml.safe_load((root / path).read_text())
+        for service_name in services:
+            env = compose["services"][service_name]["environment"]
+            for name in names:
+                assert f"${{{name}:-" in str(env.get(name)), f"{path}: {service_name}: {name}"
+        api_env = compose["services"]["api"]["environment"]
+        assert api_env["RS_AI_MINUTES_SAVED"] == "${RS_AI_MINUTES_SAVED:-{}}", path
+    example = (root / ".env.example").read_text()
+    for name in names:
+        assert name in example, name
 
 
 # ── API: status & agents ────────────────────────────────────────────────────────

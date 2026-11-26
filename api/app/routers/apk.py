@@ -201,7 +201,11 @@ async def _receive(
                 _digest_and_analyse, path, inputs, settings.apk_analysis_seconds
             )
             # The request's copy goes with the request; the job needs its own.
-            kept = pipeline.keep(path) if pipeline.wanted(platform_of(report)) else None
+            # Whether there is a job depends on the AI mode an administrator
+            # saved: one read, and the connection is given back at once.
+            with get_sessionmaker()() as s:
+                has_job = pipeline.wanted(platform_of(report), s)
+            kept = pipeline.keep(path) if has_job else None
     except apk_engine.ApkError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, clean_text(str(e))[:500]) from e
     except HTTPException:
@@ -647,10 +651,10 @@ def _save_rule(
 
 
 @router.get("/system/apk-engines")
-def get_apk_engines(_: Operator) -> dict:
+def get_apk_engines(_: Operator, db: DbSession) -> dict:
     """Which deep-analysis stages can run here (MobSF, the decompilers, the AI
     review), and why not."""
-    return pipeline.availability()
+    return pipeline.availability(db)
 
 
 @router.get("/system/apk-rules", response_model=list[ApkRuleOut])

@@ -276,6 +276,8 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return did("approved ", thing);
     case "ai.reject":
       return did("rejected ", thing);
+    case "ai_settings.update":
+      return did("changed the AI settings");
     case "resolution.promote":
       return did(`filed fix guidance for ${str(d.cwe) || "a weakness"} in the resolution library`);
 

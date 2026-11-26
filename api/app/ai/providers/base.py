@@ -88,6 +88,12 @@ class Provider(ABC):
         InvalidModelOutput…) rather than returning something unusable.
         """
 
+    def check(self, timeout_s: int) -> str:
+        """Ask the backend whether this model is there, without a proposal and
+        without sending anything about a target. Returns a sentence for the
+        settings screen; raises ProviderError with the reason when it is not."""
+        raise ProviderError("this model backend has no connection test")
+
 
 def truncated(max_tokens: int) -> ModelTruncated:
     return ModelTruncated(

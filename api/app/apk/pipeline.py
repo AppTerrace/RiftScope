@@ -43,6 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker, undefer
 
 from app import audit
+from app.ai import settings as ai_settings
 from app.ai.providers import AiConfigError, AiMode, current_mode
 from app.ai.types import AgentKind
 from app.apk import decompile, mobsf
@@ -94,12 +95,13 @@ def job_path(analysis_id: uuid.UUID) -> str:
 IOS = "ios"
 
 
-def review_policy(platform: str = "android") -> tuple[str, str]:
+def review_policy(platform: str = "android", db: Session | None = None) -> tuple[str, str]:
     """(state, why) for the AI review of an upload: ``queued`` when it runs by
-    itself, else why it does not."""
+    itself, else why it does not. With a session, the mode is the one an
+    administrator saved (app/ai/settings.py); without, the environment's."""
     settings = get_settings()
     try:
-        mode = current_mode(settings)
+        mode = current_mode(ai_settings.effective(db, settings) if db is not None else settings)
     except AiConfigError as e:
         return UNAVAILABLE, f"The AI layer is misconfigured: {e}"
     if mode == AiMode.DISABLED:
@@ -120,7 +122,7 @@ def review_policy(platform: str = "android") -> tuple[str, str]:
     return QUEUED, ""
 
 
-def plan(platform: str = "android") -> dict[str, dict[str, Any]]:
+def plan(platform: str = "android", db: Session | None = None) -> dict[str, dict[str, Any]]:
     """The stages of a new job as they stand on this installation, for an
     Android app or an iOS one."""
     settings = get_settings()
@@ -140,7 +142,7 @@ def plan(platform: str = "android") -> dict[str, dict[str, Any]]:
                 "strings of its executable are what is reviewed"
             ),
         }
-        state, why = review_policy(platform)
+        state, why = review_policy(platform, db)
         stages[AI_REVIEW] = {"status": state, "detail": why}
         return stages
     tools = decompile.tools()
@@ -162,19 +164,19 @@ def plan(platform: str = "android") -> dict[str, dict[str, Any]]:
             "detail": "There is no decompiled code to review without the decompile stage",
         }
     else:
-        state, why = review_policy()
+        state, why = review_policy(db=db)
         stages[AI_REVIEW] = {"status": state, "detail": why}
     return stages
 
 
-def wanted(platform: str = "android") -> bool:
+def wanted(platform: str = "android", db: Session | None = None) -> bool:
     """Would a job have anything to do? If not, the file need not be kept."""
-    return any(s["status"] == QUEUED for s in plan(platform).values())
+    return any(s["status"] == QUEUED for s in plan(platform, db).values())
 
 
-def availability() -> dict[str, Any]:
+def availability(db: Session | None = None) -> dict[str, Any]:
     """For the settings page: which stages can run, and why not."""
-    stages = plan()
+    stages = plan(db=db)
     tools = decompile.tools()
     info: dict[str, Any] = {
         "stages": stages,
@@ -218,7 +220,7 @@ def enqueue(db: Session, analysis: ApkAnalysis, kept: str | None) -> bool:
     """Record the stages of ``analysis`` and, when there is anything to run and
     the file was kept, queue its job. Flushes; the caller commits. Returns
     whether a job was queued."""
-    stages = plan(analysis.platform)
+    stages = plan(analysis.platform, db)
     runnable = kept is not None and any(s["status"] == QUEUED for s in stages.values())
     if not runnable:
         for stage in stages.values():

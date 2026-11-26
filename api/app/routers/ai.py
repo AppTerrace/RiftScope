@@ -16,6 +16,7 @@ from sqlalchemy.orm import object_session
 
 from app import entitlements, pentests
 from app.ai import service, subjects
+from app.ai import settings as ai_settings
 from app.ai.agents import REGISTRY, AgentError
 from app.ai.agents.remediation import GuideExists
 from app.ai.agents.rounds import RoundDesignerAgent
@@ -39,6 +40,9 @@ from app.schemas import (
     AiProposalOut,
     AiProposeIn,
     AiRejectIn,
+    AiSettingsIn,
+    AiSettingsOut,
+    AiSettingsTestOut,
     AiStatsOut,
     AiStatusOut,
 )
@@ -50,6 +54,8 @@ Proposer = Annotated[User, Depends(require(Permission.AI_PROPOSE))]
 Approver = Annotated[User, Depends(require(Permission.AI_APPROVE))]
 # The resolution library is shared by every project: changing it is system management.
 LibraryManager = Annotated[User, Depends(require(Permission.SYSTEM_MANAGE))]
+# So is which model answers, and with whose key.
+SettingsManager = Annotated[User, Depends(require(Permission.SYSTEM_MANAGE))]
 # The oversight record names who asked and who decided, across every project:
 # it is read by whoever reads the audit log.
 OversightReader = Annotated[User, Depends(require(Permission.AUDIT_READ))]
@@ -101,7 +107,52 @@ def _out(p: AiProposal) -> AiProposalOut:
 @router.get("", response_model=AiStatusOut)
 def ai_status(user: Proposer, db: DbSession) -> AiStatusOut:
     licensed = entitlements.current(db).has(entitlements.Feature.AI_MODELS)
-    return AiStatusOut(**service.status(models_licensed=licensed))
+    return AiStatusOut(**service.status(service.settings_for(db), models_licensed=licensed))
+
+
+def _settings_out(db: DbSession) -> AiSettingsOut:
+    licensed = entitlements.current(db).has(entitlements.Feature.AI_MODELS)
+    return AiSettingsOut(**ai_settings.describe(db, models_licensed=licensed))
+
+
+@router.get("/settings", response_model=AiSettingsOut)
+def read_settings(user: SettingsManager, db: DbSession) -> AiSettingsOut:
+    """Which model answers, and where each setting comes from: saved on this
+    screen, or the server's environment. The API key is never returned."""
+    return _settings_out(db)
+
+
+@router.put("/settings", response_model=AiSettingsOut)
+def write_settings(
+    body: AiSettingsIn, request: Request, actor: SettingsManager, db: DbSession
+) -> AiSettingsOut:
+    """Choose the mode and the model, and save or remove the hosted model's API
+    key (encrypted at rest). ``mode`` null gives both back to the environment.
+    A change that would leave the layer unable to answer is refused whole."""
+    try:
+        ai_settings.save(
+            db,
+            actor,
+            mode=body.mode,
+            model=body.model,
+            api_key=body.api_key,
+            clear_api_key=body.clear_api_key,
+            ip=client_ip(request),
+        )
+    except ai_settings.Refused as e:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+    db.commit()
+    return _settings_out(db)
+
+
+@router.post("/settings/test", response_model=AiSettingsTestOut)
+def test_settings(actor: SettingsManager, db: DbSession) -> AiSettingsTestOut:
+    """Ask the saved model whether it is there. For the hosted model that is a
+    lookup of the model with the key: nothing is generated, and nothing about a
+    project or a target is sent."""
+    ok, message = ai_settings.check(db)
+    return AiSettingsTestOut(ok=ok, message=message)
 
 
 @router.get("/agents", response_model=list[AiAgentOut])

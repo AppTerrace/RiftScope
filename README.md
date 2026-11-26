@@ -1110,6 +1110,30 @@ approved scan, a schedule) is checked again when it starts.
   project can be connected to Jira or GitHub Issues. A finding can be filed as
   an issue (evidence only on request); an issue closed in the tracker moves a
   finding in remediation to *fix claimed* — a retest is still what closes it.
+- **AI settings** *(done)*: which model answers the agents is chosen on a
+  screen (**Admin → AI settings**, `system:manage`; `api/app/ai/settings.py`,
+  `GET`/`PUT /api/ai/settings`): the built-in proposer, hosted Claude with a
+  model and an API key, a self-hosted model, or off. What is saved is used in
+  place of the server's `RS_AI_MODE`, `RS_AI_MODEL` and `RS_AI_API_KEY` at
+  the next proposal, in the API and in the worker, with no restart; *Use the
+  server's settings* gives them back.
+  - **The key is write-only**: encrypted at rest with the key that protects
+    a target's credentials (`app/crypto.py`), never returned by the API —
+    the page shows its last four characters — and never in the audit log,
+    which records that the settings changed, by whom, and whether a key was
+    set or removed. It is the hosted model's alone: a self-hosted endpoint
+    is never sent it.
+  - **A change that could not answer is refused whole**: the hosted model
+    without a key, a self-hosted model without an address.
+  - **What stays the server's**: `RS_AI_ENABLED=false` switches the layer
+    off whatever is saved; `RS_AIR_GAPPED=true` refuses the hosted model;
+    and the address of a self-hosted model is `RS_AI_BASE_URL` only — an
+    address inside the network that the server will call is not taken from a
+    web form (the reason a webhook's address is guarded).
+  - **Test connection** (`POST /api/ai/settings/test`) looks the model up
+    with the key (the provider's model list): it says whether the key is
+    valid and the model is there, generates nothing, and sends nothing about
+    a project or a target. The provider's own error text is not passed on.
 - **AI Console** *(done)*: where the propose-only agents are asked, and where
   a person decides (`api/app/ai/service.py`, `web/src/features/ai/`). Beyond
   the review queue it holds:

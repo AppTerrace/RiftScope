@@ -9,6 +9,7 @@ This product includes software and data written by others. This file lists what 
 | alembic | 1.20.1 | MIT |
 | annotated-doc | 0.0.5 | MIT |
 | annotated-types | 0.8.0 | MIT |
+| anthropic | 2.14.0 | Apache Software License |
 | anyio | 4.15.1 | MIT |
 | argon2-cffi | 25.1.0 | MIT |
 | argon2-cffi-bindings | 26.1.0 | MIT |
@@ -18,21 +19,26 @@ This product includes software and data written by others. This file lists what 
 | click | 8.5.0 | BSD-3-Clause |
 | cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause |
 | cvss | 3.6 | GNU Lesser General Public License v3 or later (LGPLv3+) |
-| dnspython | 2.9.0 | ISC |
+| dnspython | 2.9.2 | ISC |
+| docstring-parser | 0.18.0 | MIT License |
 | et-xmlfile | 2.0.0 | MIT License |
 | fastapi | 0.162.0 | MIT |
 | h11 | 0.16.0 | MIT License |
 | httpcore | 1.0.9 | BSD-3-Clause |
+| httpcore2 | 2.16.2 | BSD-3-Clause |
 | httptools | 0.9.0 | MIT |
 | httpx | 0.28.1 | BSD License |
+| httpx2 | 2.16.2 | BSD-3-Clause |
+| httpx2-jsfetch | ? | not installed here |
 | idna | 3.20 | BSD-3-Clause |
 | itsdangerous | 2.2.0 | BSD License |
+| jiter | 0.19.0 | MIT |
 | joserfc | 1.7.7 | BSD License |
 | lxml | 6.1.3 | BSD-3-Clause |
 | mako | 1.4.3 | MIT |
 | markupsafe | 3.0.4 | BSD-3-Clause |
 | openpyxl | 3.1.5 | MIT License |
-| opentelemetry-api | 1.45.1 | Apache-2.0 |
+| opentelemetry-api | 1.45.2 | Apache-2.0 |
 | psycopg | 3.3.6 | LGPL-3.0-only |
 | psycopg-binary | 3.3.6 | LGPL-3.0-only |
 | pycparser | 3.12 | BSD-3-Clause |
@@ -40,13 +46,15 @@ This product includes software and data written by others. This file lists what 
 | pydantic-core | 2.50.1 | MIT |
 | pydantic-settings | 2.16.1 | MIT |
 | pyjwt | 2.15.1 | MIT |
-| pypdf | 6.21.3 | BSD-3-Clause |
+| pypdf | 6.21.4 | BSD-3-Clause |
 | python-docx | 1.2.0 | MIT License |
 | python-dotenv | 1.2.4 | BSD-3-Clause |
 | python-multipart | 0.0.32 | Apache-2.0 |
 | pyyaml | 6.0.3 | MIT License |
+| sniffio | 1.3.1 | MIT License; Apache Software License |
 | sqlalchemy | 2.1.6 | MIT |
 | starlette | 1.10.0 | BSD-3-Clause |
+| truststore | 0.10.5 | MIT |
 | typing-extensions | 4.16.0 | PSF-2.0 |
 | typing-inspection | 0.4.4 | MIT |
 | tzdata | ? | not installed here |

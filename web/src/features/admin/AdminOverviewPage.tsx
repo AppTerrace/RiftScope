@@ -245,11 +245,13 @@ function aiArea(s: AiStatus | undefined, waiting: AiProposal[] | undefined): Are
   if (!s) return { state: LOADING, tone: "neutral", lines: [LOADING], action: "Open AI agents" };
   const offState = !s.enabled || s.mode === "disabled";
   const broken = s.mode === "misconfigured";
+  // The API's label already ends "(hosted)" or "(self-hosted)": say it once.
+  const model = s.model_label.replace(/\s*\((?:self-)?hosted\)$/, "");
   const answers =
     s.mode === "anthropic"
-      ? `${s.model_label}, hosted`
+      ? `${model}, hosted`
       : s.mode === "self_hosted"
-        ? `${s.model_label}, self-hosted`
+        ? `${model}, self-hosted`
         : `Built-in proposer${s.offline ? ", offline" : ""}`;
   const n = waiting?.filter((p) => p.status === "pending").length;
   return {

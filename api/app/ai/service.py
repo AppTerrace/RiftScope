@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit, entitlements
+from app.ai import settings as ai_settings
 from app.ai.agents import Agent, AgentError, AgentInput, get_agent
 from app.ai.agents.remediation import RemediationAgent
 from app.ai.providers import (
@@ -62,6 +63,12 @@ def visible_to(db: Session, proposal: AiProposal, user: User) -> bool:
     except NotVisible:
         return False
     return True
+
+
+def settings_for(db: Session) -> Settings:
+    """What the layer runs on now: the environment's settings, with what an
+    administrator saved on the AI settings screen on top (app/ai/settings.py)."""
+    return ai_settings.effective(db, get_settings())
 
 
 # Not worth starting a model call with less time than this left.
@@ -197,7 +204,7 @@ def propose(
     deadline: float | None = None,
 ) -> AiProposal:
     """Produce one proposal (model- or heuristic-backed) and store it as PENDING."""
-    settings = get_settings()
+    settings = settings_for(db)
     mode = current_mode(settings)  # raises AiConfigError
     if mode == AiMode.DISABLED:
         raise AiDisabled("the AI layer is disabled")
@@ -291,7 +298,7 @@ def preview(
     no model is asked and nothing is stored. An agent that asks in several
     calls shows the first, and says how many there would be.
     """
-    settings = get_settings()
+    settings = settings_for(db)
     mode = _effective_mode(db, settings)
     agent = get_agent(agent_kind)
     inp = agent.gather(db, subject_id)
@@ -356,7 +363,7 @@ def propose_batch(
     a second request picks up there. A subject that cannot be proposed for is
     reported and skipped; a model that stops answering ends the batch.
     """
-    settings = get_settings()
+    settings = settings_for(db)
     _effective_mode(db, settings)  # off or misconfigured: say so once, not per subject
     eligible = batch_eligible(db, agent_kind, project_id)
     deadline = time.monotonic() + settings.ai_total_timeout_s
