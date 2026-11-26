@@ -44,6 +44,7 @@ from app.models import (
 )
 from app.reporting.mitigation import mitigation_for
 from app.reporting.proof import exchange_dict
+from app.scanning import exchanges, followups
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
 _SEV_RANK = {s: i for i, s in enumerate(_SEVERITIES)}
@@ -207,6 +208,9 @@ def _finding_dict(
         # browser took: filled in by :func:`_attach_proof` for a whole report.
         "proof": [],
         "screenshot": None,
+        # Steps to see it again, each a sentence and a command, made from the
+        # same kept requests (scanning/exchanges.py).
+        "steps": [],
     }
 
 
@@ -225,8 +229,15 @@ def _attach_proof(db: Session, rows: list[dict]) -> None:
             FindingExchange.created_at,
         )
     ).all()
+    of_finding: dict[uuid.UUID, list[FindingExchange]] = {}
     for row in kept:
         by_id[row.finding_id]["proof"].append(exchange_dict(row))
+        of_finding.setdefault(row.finding_id, []).append(row)
+    for finding_id, rows_kept in of_finding.items():
+        by_id[finding_id]["steps"] = [
+            {"n": step["n"], "says": step["says"], "curl": step["curl"]}
+            for step in exchanges.steps(rows_kept)
+        ]
     shots = db.scalars(
         select(FindingScreenshot)
         .where(FindingScreenshot.finding_id.in_(list(by_id)))
@@ -689,8 +700,16 @@ def build_dataset(
             current.append(d)
         else:
             not_observed.append(d)
+    # A lead rated High or Critical is described in the body of a report as
+    # the findings are — marked unconfirmed, and counted in nothing: a reader
+    # must not learn of the worst thing a scan saw from one line of a table.
+    unconfirmed = [
+        d for d in leads if d["severity"] in (Severity.CRITICAL.value, Severity.HIGH.value)
+    ]
+    for d in unconfirmed:
+        d["unconfirmed"] = True
     if with_proof:
-        _attach_proof(db, current)
+        _attach_proof(db, current + unconfirmed)
     frameworks = compliance.chosen(project.compliance_frameworks)
 
     def order(f: dict) -> tuple:
@@ -710,6 +729,9 @@ def build_dataset(
     for i, row in enumerate(leads, start=1):
         row["ref"] = f"LEAD-{i:03d}"
     for row in current + not_observed + leads:
+        # What an earlier test of the same scan had learned, where a
+        # follow-up reached this one: the first line of an attack path.
+        row["led_by"] = followups.led_by(row["evidence"])
         row["mitigation"] = mitigation_for(row, row.pop("guide"), lang, row["stack"])
         # Kept under its old name: the DOCX, tracker and machine renderers read it.
         row["resolution"] = row["mitigation"]
@@ -724,6 +746,7 @@ def build_dataset(
     stats["risk_rating"] = _risk_rating(stats)
     stats["not_observed"] = len(not_observed)
     stats["leads"] = len(leads)
+    stats["leads_high"] = len(unconfirmed)
 
     return {
         "meta": {
@@ -779,6 +802,21 @@ def build_dataset(
         # Reported by an engine that was not sure, and not yet looked at by a
         # person: listed for the tester, counted in nothing above.
         "leads": leads,
+        # Findings a follow-up reached, each with what led to it.
+        "attack_paths": [
+            {
+                "ref": row["ref"],
+                "title": row["title"],
+                "severity": row["severity"],
+                "target_hostname": row["target_hostname"],
+                "endpoint": row["endpoint"],
+                "param": row["param"],
+                "cve": row["cve"],
+                "led_by": row["led_by"],
+            }
+            for row in current
+            if row["led_by"]
+        ],
         "categories": _categories(current),
         "compliance_summary": _compliance_summary(current),
         "matrix": _matrix(current),

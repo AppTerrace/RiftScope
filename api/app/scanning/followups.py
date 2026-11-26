@@ -210,3 +210,23 @@ def next_steps(notes: facts.Notes, held: Held, taken: set[tuple[str, str]]) -> l
         if len(out) >= MAX_NEXT_STEPS:
             break
     return out
+
+
+# What a finding reached by a follow-up says first, in its evidence: the
+# first line of an attack path. Written and read here, so that a report can
+# say what led to a finding without guessing at a sentence.
+_LED = "Reached by a follow-up: this scan had learned — "
+_LED_END = " — at this place."
+
+
+def reached(evidence: str, led: str) -> str:
+    """``evidence`` of a finding a follow-up reached, saying what led there."""
+    return f"{_LED}{led}{_LED_END}\n{evidence}"[:4000]
+
+
+def led_by(evidence: str | None) -> str:
+    """What led to a finding, where a follow-up reached it; "" otherwise."""
+    first = (evidence or "").split("\n", 1)[0]
+    if first.startswith(_LED) and first.endswith(_LED_END):
+        return first[len(_LED) : -len(_LED_END)].strip()
+    return ""

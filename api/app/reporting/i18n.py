@@ -336,6 +336,39 @@ _STRINGS: dict[str, dict[str, str]] = {
         "keyakinan penuh, dan belum dikonfirmasi oleh seseorang. Petunjuk tersebut tidak "
         "dihitung dalam laporan ini.",
     },
+    "exec.leads_high": {
+        "en": "{n} of them are rated High or Critical, and the technical report describes each "
+        "as unconfirmed.",
+        "id": "{n} di antaranya berperingkat Tinggi atau Kritis, dan laporan teknis menguraikan "
+        "masing-masing sebagai belum dikonfirmasi.",
+    },
+    "leads.high_text": {
+        "en": "The leads rated High or Critical are described below as a finding is. Each is "
+        "unconfirmed: until a person confirms it, it is not a finding of this report.",
+        "id": "Petunjuk berperingkat Tinggi atau Kritis diuraikan di bawah seperti sebuah temuan. "
+        "Masing-masing belum dikonfirmasi: sampai seseorang mengonfirmasinya, petunjuk itu bukan "
+        "temuan laporan ini.",
+    },
+    "tag.unconfirmed": {"en": "Unconfirmed", "id": "Belum dikonfirmasi"},
+    "sec.attack_paths": {"en": "Attack paths", "id": "Jalur serangan"},
+    "paths.text": {
+        "en": "Each of these findings was reached from what an earlier test of the same scan had "
+        "learned about the target: one weakness led to the next.",
+        "id": "Setiap temuan ini dicapai dari apa yang telah diketahui pengujian sebelumnya dalam "
+        "pemindaian yang sama tentang target: satu kelemahan mengarah ke kelemahan berikutnya.",
+    },
+    "paths.learned": {"en": "Learned first", "id": "Diketahui lebih dulu"},
+    "paths.then": {"en": "Then shown there", "id": "Lalu terbukti di sana"},
+    "n.path.one": {"en": "{n} path", "id": "{n} jalur"},
+    "n.path.many": {"en": "{n} paths", "id": "{n} jalur"},
+    "fld.led_by": {"en": "What led to it", "id": "Yang mengarah ke temuan ini"},
+    "fld.steps": {"en": "To see it again", "id": "Untuk melihatnya lagi"},
+    "steps.note": {
+        "en": "each command sends the same request; a masked session stays masked — put your own "
+        "in its place",
+        "id": "setiap perintah mengirim permintaan yang sama; sesi yang disamarkan tetap "
+        "disamarkan — ganti dengan sesi Anda sendiri",
+    },
     "closure.leads": {
         "en": "{n} lead(s) — reported by a scan engine that was not sure — were not reviewed "
         "and are not counted above.",

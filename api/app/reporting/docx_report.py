@@ -1259,8 +1259,19 @@ def _finding_block(ctx: _Ctx, f: dict) -> None:
     _ticket_head(ctx, f)
     _ticket_facts(ctx, f)
 
+    if f.get("unconfirmed"):
+        _run(
+            _body(doc, after=2, left=_PAD),
+            t(lang, "tag.unconfirmed").upper(),
+            size=7,
+            bold=True,
+            colour=MUTED,
+        )
     _block_label(doc, t(lang, "fld.description"))
     _body(doc, f["description"], after=4, left=_PAD, right=_PAD)
+    if f.get("led_by"):
+        _block_label(doc, t(lang, "fld.led_by"))
+        _body(doc, f["led_by"], after=4, left=_PAD, right=_PAD)
 
     if f.get("evidence"):
         _block_label(doc, t(lang, "fld.evidence"))
@@ -1282,6 +1293,15 @@ def _finding_block(ctx: _Ctx, f: dict) -> None:
             cell,
             printed(kept["answer"], PRINTED_ANSWER_LINES),
             caption=t(lang, "proof.masked"),
+        )
+    steps = f.get("steps") or []
+    if steps:
+        _block_label(doc, t(lang, "fld.steps"))
+        (cell,) = _row(_table(doc, [W]), split=True)
+        _code(
+            cell,
+            "\n".join(f"# {step['n']}. {step['says']}\n{step['curl']}" for step in steps[:3]),
+            caption=t(lang, "steps.note"),
         )
     shot = f.get("screenshot")
     if shot and shot.get("data"):
@@ -1412,7 +1432,10 @@ def render_docx(
         _rating_card(ctx, stats)
         _body(doc, intro, after=10)
         if stats.get("leads"):
-            _body(doc, t(lang, "exec.leads", n=stats["leads"]), after=10)
+            said = t(lang, "exec.leads", n=stats["leads"])
+            if stats.get("leads_high"):
+                said += " " + t(lang, "exec.leads_high", n=stats["leads_high"])
+            _body(doc, said, after=10)
         _kpi_tiles(ctx, dataset)
         _charts(ctx, dataset)
         top = [f for f in dataset["findings"] if f["priority"] in ("p1", "p2")][:10]
@@ -1430,6 +1453,17 @@ def render_docx(
         if dataset["findings"]:
             _gap(doc, 12)
             _findings_table(ctx, dataset["findings"])
+        paths = dataset.get("attack_paths") or []
+        if paths:
+            _heading(ctx, f"{t(lang, 'sec.attack_paths')} ({len(paths)})")
+            _body(doc, t(lang, "paths.text"), after=8)
+            for path in paths:
+                line = _body(doc, after=2, keep=True)
+                _run(line, f"{t(lang, 'paths.learned')}: ", bold=True)
+                _run(line, path["led_by"])
+                line = _body(doc, after=8)
+                _run(line, f"{t(lang, 'paths.then')}: ", bold=True)
+                _run(line, f"{path['ref']} · {path['title']}")
         _heading(ctx, f"{t(lang, 'sec.all_findings')} ({stats['total']})")
         if not dataset["findings"]:
             _run(_body(doc), t(lang, "chart.none_open"), colour=MUTED)
@@ -1439,6 +1473,12 @@ def render_docx(
             _heading(ctx, f"{t(lang, 'sec.leads')} ({len(dataset['leads'])})")
             _body(doc, t(lang, "leads.text"), after=8)
             _findings_table(ctx, dataset["leads"], leads=True)
+            high = [f for f in dataset["leads"] if f.get("unconfirmed")]
+            if high:
+                _gap(doc, 10)
+                _body(doc, t(lang, "leads.high_text"), after=8)
+                for f in high:
+                    _finding_block(ctx, f)
         _methodology_tables(ctx, dataset)
     elif kind == "delta":
         d = delta or {}

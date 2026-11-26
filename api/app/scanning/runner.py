@@ -2505,10 +2505,9 @@ def _run_scan(
                                 if led:
                                     # What led to it, kept with it: the first
                                     # line of an attack path.
-                                    found_there.evidence = (
-                                        f"Reached by a follow-up: this scan had learned — {led} "
-                                        f"— at this place.\n{found_there.evidence}"
-                                    )[:4000]
+                                    found_there.evidence = followups.reached(
+                                        found_there.evidence, led
+                                    )
                                 keep(
                                     found_there,
                                     uuid.UUID(place.function_id) if place.function_id else None,

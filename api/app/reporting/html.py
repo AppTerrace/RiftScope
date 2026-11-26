@@ -403,6 +403,8 @@ def _narrative(dataset: dict, lang: str) -> list[str]:
         parts.append(t(lang, "exec.not_observed", n=s["not_observed"]))
     if s.get("leads"):
         parts.append(t(lang, "exec.leads", n=s["leads"]))
+        if s.get("leads_high"):
+            parts.append(t(lang, "exec.leads_high", n=s["leads_high"]))
     return parts
 
 
@@ -764,15 +766,46 @@ def _not_observed(dataset: dict, lang: str, num: str) -> str:
 
 def _leads(dataset: dict, lang: str, num: str) -> str:
     """What an engine reported without being sure and nobody has looked at:
-    listed for the tester, apart from the findings."""
+    listed for the tester, apart from the findings. Those rated High or
+    Critical are described as a finding is, each marked unconfirmed."""
     items = dataset.get("leads") or []
     if not items:
         return ""
+    high = [f for f in items if f.get("unconfirmed")]
+    described = (
+        f'<p class="note">{_e(t(lang, "leads.high_text"))}</p>'
+        + "".join(_finding_detail(f, lang) for f in high)
+        if high
+        else ""
+    )
     return (
         '<div class="sec-gap"></div>'
         + _sec(num, t(lang, "sec.leads"), _plural(lang, len(items), "n.lead"))
         + f'<p class="note">{_e(t(lang, "leads.text"))}</p>'
         + _findings_index(items, lang, "dt", leads=True)
+        + described
+    )
+
+
+def _attack_paths(dataset: dict, lang: str) -> str:
+    """Findings a follow-up reached, each with what led to it: what an
+    earlier test of the same scan had learned, then what the next showed
+    there. Nothing where no finding was reached that way."""
+    paths = dataset.get("attack_paths") or []
+    if not paths:
+        return ""
+    rows = "".join(
+        f"""<article class="kf" style="border-left-color:{SEV_COLOR[p["severity"]]}">
+  <div class="kf-act"><span class="eb">{_e(t(lang, "paths.learned"))}</span><p>{_e(p["led_by"])}</p></div>
+  <div class="kf-act"><span class="eb">{_e(t(lang, "paths.then"))}</span><p><span class="mono">{_e(p["ref"])}</span> · {_e(p["title"])} · <span class="mono">{_e(_loc(p))}</span></p></div>
+</article>"""
+        for p in paths
+    )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec("", t(lang, "sec.attack_paths"), _plural(lang, len(paths), "n.path"))
+        + f'<p class="note">{_e(t(lang, "paths.text"))}</p>'
+        + rows
     )
 
 
@@ -1150,12 +1183,22 @@ def _finding_detail(f: dict, lang: str) -> str:
         else ""
     )
 
+    # A lead described as a finding is says so where its status would stand.
+    unconfirmed = (
+        f'<span class="st dk"><i style="background:{theme.STATUS_COLOR["open"]}"></i>'
+        f"{_e(t(lang, 'tag.unconfirmed'))}</span>"
+        if f.get("unconfirmed")
+        else ""
+    )
+
     def block(label: str, inner: str) -> str:
         return f'<div class="blk"><div class="bl">{_e(label)}</div>{inner}</div>'
 
     body = ""
     if f["description"]:
         body += block(t(lang, "fld.description"), f'<p class="desc">{_e(f["description"])}</p>')
+    if f.get("led_by"):
+        body += block(t(lang, "fld.led_by"), f'<p class="desc">{_e(f["led_by"])}</p>')
     if f["evidence"]:
         body += block(t(lang, "fld.evidence"), _term(_listing(f["evidence"], f["param"])))
     # What showed it: the request and the answer, for the proof itself and
@@ -1177,6 +1220,11 @@ def _finding_detail(f: dict, lang: str) -> str:
                 t(lang, "proof.masked"),
             ),
         )
+    # The same requests as commands, in the order a person would send them.
+    to_see = f.get("steps") or []
+    if to_see:
+        listing = "\n".join(f"# {step['n']}. {step['says']}\n{step['curl']}" for step in to_see[:3])
+        body += block(t(lang, "fld.steps"), _term(_listing(listing), t(lang, "steps.note")))
     shot = f.get("screenshot")
     if shot and shot.get("data") and shot.get("content_type") in ("image/jpeg", "image/png"):
         body += block(
@@ -1207,7 +1255,7 @@ def _finding_detail(f: dict, lang: str) -> str:
     return f"""<article class="tic">
   <header class="tic-h" style="border-left-color:{SEV_COLOR[sev]}">
     <div class="tic-hl">
-      <div class="tic-tags"><span class="tic-ref">{_e(f["ref"])}</span>{_chip(lang, sev)}{_prio(f["priority"])}{due}{_status_tag(lang, f["status"], "dk")}</div>
+      <div class="tic-tags"><span class="tic-ref">{_e(f["ref"])}</span>{_chip(lang, sev)}{_prio(f["priority"])}{due}{unconfirmed or _status_tag(lang, f["status"], "dk")}</div>
       <h3>{_e(f["title"])}</h3>
       {vector}{confirmed}
     </div>
@@ -1357,6 +1405,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + _sec("03", t(lang, "sec.index"), n_findings)
         + _summary_cards(dataset, lang)
         + (_findings_index(dataset["findings"], lang) if dataset["findings"] else "")
+        + _attack_paths(dataset, lang)
         + '</section><section class="sec">'
         + _sec("04", t(lang, "sec.details"), n_findings)
         + details
