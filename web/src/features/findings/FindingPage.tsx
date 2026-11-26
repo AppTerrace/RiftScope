@@ -135,7 +135,11 @@ function FindingView({ finding: f }: { finding: Finding }) {
           </TabsContent>
         </Tabs>
 
-        <aside aria-label="Trace, owner and rating" className="space-y-4">
+        {/* Beside the tabs on a wide screen; under them, two by two, on a tablet. */}
+        <aside
+          aria-label="Trace, owner and rating"
+          className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)]"
+        >
           <TracePanel finding={f} />
           <WhoPanel a={a} />
           <RatingPanel a={a} />
