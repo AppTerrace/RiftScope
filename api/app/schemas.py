@@ -500,6 +500,16 @@ class TargetRowOut(TargetOut):
     window_open: bool
     actionable: bool
     gate_reasons: list[str]
+    # What the RoE must cover before this target can be tested at all
+    # (app/gate.py roe_needs: port_scans, private_addresses, metadata_address),
+    # and which of those the project does not record its RoE as covering.
+    roe_needs: list[str] = Field(default_factory=list)
+    roe_gaps: list[str] = Field(default_factory=list)
+    # For whoever reads it: who uploaded the signed letter under review (or
+    # that verified it), and whether the reader may approve it now: a holder
+    # of targets:verify who neither uploaded it nor registered the target.
+    letter_uploaded_by_name: str | None = None
+    can_approve_letter: bool = False
 
 
 # ── Phase 2: scans & findings ────────────────────────────────────────────────
@@ -1922,6 +1932,9 @@ class TargetSummaryOut(TargetRowOut):
     open_findings: dict[Severity, int]
     last_scan_at: datetime | None
     last_scan_status: ScanStatus | None
+    # The newest run of any kind: a scan, a round of a pentest, or (for a
+    # mobile app) a build analysed. None when nothing has run.
+    last_run: "TargetLastRunOut | None" = None
 
 
 # ── Area F (UX review 2): users, about ───────────────────────────────────────
@@ -2060,3 +2073,27 @@ class FindingHistoryEntryOut(BaseModel):
     # What changed: the statuses it moved between, the fields changed, a
     # score, a reason, an expiry. Only what the History tab says.
     details: dict[str, object]
+
+
+# ── Area C: targets ──────────────────────────────────────────────────────────
+
+
+class TargetLastRunOut(BaseModel):
+    """A target's newest run, as its lists show it: what it was, how it stands
+    and what it reported."""
+
+    kind: Literal["scan", "round", "build"]
+    id: _uuid.UUID
+    status: ScanStatus
+    profile: ScanProfile | None = None
+    round: int | None = None
+    # A build's version ("3.4.1 (341)"); empty for a scan.
+    version: str = ""
+    created_at: datetime
+    finished_at: datetime | None = None
+    findings_total: int = 0
+    findings_new: int = 0
+    findings_reopened: int = 0
+
+
+TargetSummaryOut.model_rebuild()

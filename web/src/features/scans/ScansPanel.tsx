@@ -44,7 +44,7 @@ import { fullDate } from "./scanWords";
 import { COMPARABLE, entryScan, groupScans, pentestSummary, roundCount, type ScanEntry } from "./scanGroups";
 import { RoundsWhen, ScanWhen } from "./ScanWhen";
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 25;
 
 type SortKey = "scan" | "status" | "findings" | "requests" | "when";
 

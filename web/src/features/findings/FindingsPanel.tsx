@@ -25,7 +25,7 @@ import { useSort } from "@/lib/useSort";
 import { FindingsTable } from "./FindingsTable";
 import { FINDING_SORT } from "./findingSort";
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 25;
 
 /** "latest": what the target's newest completed scan — or an app's newest
  *  build — reported (plus manual findings), so the results follow the latest

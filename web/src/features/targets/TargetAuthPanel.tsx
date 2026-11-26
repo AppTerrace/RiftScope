@@ -212,7 +212,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
       <Field
         id="auth-logged-in-url"
         label="Logged-in check URL"
-        hint="A page that only works when logged in"
+        hint="A page that only works when logged in, such as …/account"
         tip="Optional but recommended: without it nothing shows that the credentials are accepted."
       >
         <Input
@@ -220,16 +220,14 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
           value={form.logged_in_url}
           disabled={!canManage}
           onChange={(e) => set("logged_in_url", e.target.value)}
-          placeholder={`${target.base_url}/account`}
         />
       </Field>
-      <Field id="auth-logged-in-contains" label="Expected text on that page">
+      <Field id="auth-logged-in-contains" label="Expected text on that page" hint="Such as Sign out">
         <Input
           id="auth-logged-in-contains"
           value={form.logged_in_contains}
           disabled={!canManage}
           onChange={(e) => set("logged_in_contains", e.target.value)}
-          placeholder="Sign out"
         />
       </Field>
     </>
@@ -480,7 +478,6 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                         value={newLabel}
                         maxLength={40}
                         onChange={(e) => setNewLabel(e.target.value)}
-                        placeholder="customer"
                       />
                       <Button
                         size="sm"
@@ -519,26 +516,24 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
             </Field>
 
             {form.kind === "header" && (
-              <Field id="auth-header-name" label="Header name">
+              <Field id="auth-header-name" label="Header name" hint="Such as Authorization">
                 <Input
                   id="auth-header-name"
                   value={form.header_name}
                   disabled={!canManage}
                   onChange={(e) => set("header_name", e.target.value)}
-                  placeholder="Authorization"
                 />
               </Field>
             )}
 
             {form.kind === "api_key" && (
               <>
-                <Field id="auth-key-name" label="Parameter name">
+                <Field id="auth-key-name" label="Parameter name" hint="Such as X-API-Key">
                   <Input
                     id="auth-key-name"
                     value={form.name}
                     disabled={!canManage}
                     onChange={(e) => set("name", e.target.value)}
-                    placeholder="X-API-Key"
                   />
                 </Field>
                 <Field id="auth-key-loc" label="Sent as">
@@ -588,7 +583,11 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-login-url"
                   label="Login URL"
-                  hint={asJson ? "The URL the sign-in calls" : "The page with the login form, or the URL the form posts to"}
+                  hint={
+                    asJson
+                      ? "The URL the sign-in calls, such as …/api/auth/login"
+                      : "The page with the login form, or the URL the form posts to, such as …/login"
+                  }
                   tip={asJson ? "Browser dev tools → Network, sign in, the POST request." : undefined}
                 >
                   <Input
@@ -596,7 +595,6 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     value={form.login_url}
                     disabled={!canManage}
                     onChange={(e) => set("login_url", e.target.value)}
-                    placeholder={`${target.base_url}${asJson ? "/api/auth/login" : "/login"}`}
                   />
                 </Field>
                 <div className="grid grid-cols-2 gap-2">
@@ -684,7 +682,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-totp-field"
                   label="One-time code field (two-factor)"
-                  hint="Optional"
+                  hint="Optional · such as code"
                   tip="The name of the field a 6-digit authenticator code goes in. Leave empty when the login has no second factor."
                 >
                   <Input
@@ -692,7 +690,6 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     value={form.totp_field}
                     disabled={!canManage}
                     onChange={(e) => set("totp_field", e.target.value)}
-                    placeholder="code"
                     autoComplete="off"
                   />
                 </Field>
@@ -760,7 +757,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-extra-fields"
                   label="Extra form fields"
-                  hint="One “name=value” per line. Not for secrets."
+                  hint="One “name=value” per line, such as tenant=…. Not for secrets."
                   tip="Sent with the login (a tenant, a fixed hidden field). These are stored unencrypted and shown here."
                   error={extra.error}
                 >
@@ -771,7 +768,6 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     disabled={!canManage}
                     aria-invalid={!!extra.error}
                     className={cn(inputClass, "h-auto min-h-12 resize-y py-2 font-mono text-xs leading-5")}
-                    placeholder="tenant=acme"
                     value={form.extra_fields}
                     onChange={(e) => set("extra_fields", e.target.value)}
                   />
@@ -784,7 +780,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-browser-login-url"
                   label="Login page"
-                  hint="Where signing in starts"
+                  hint="Where signing in starts, such as …/login"
                   tip="The scanner's browser opens it and types the user name, the password and — where a page asks — a one-time code, as a person would."
                 >
                   <Input
@@ -792,7 +788,6 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     value={form.login_url}
                     disabled={!canManage}
                     onChange={(e) => set("login_url", e.target.value)}
-                    placeholder={`${target.base_url}/login`}
                   />
                 </Field>
                 <Field id="auth-browser-username" label="User name">
@@ -951,7 +946,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 <Field
                   id="auth-logout-url"
                   label="Logout address"
-                  hint="Optional"
+                  hint="Optional · such as …/logout"
                   tip="Never requested as the scan's own session: a second session is signed out there, to see whether logging out ends it. Left empty, a logout link a crawl finds is used."
                 >
                   <Input
@@ -959,7 +954,6 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     value={form.logout_url}
                     disabled={!canManage}
                     onChange={(e) => set("logout_url", e.target.value)}
-                    placeholder={`${target.base_url}/logout`}
                   />
                 </Field>
               </>

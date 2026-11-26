@@ -1,22 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Crosshair, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Crosshair, Plus } from "lucide-react";
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
   Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
   EmptyState,
   ErrorState,
   Pagination,
   Panel,
   SearchInput,
   Segmented,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   SortTh,
   Table,
   TableSkeleton,
@@ -29,27 +29,40 @@ import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { TARGET_TYPE } from "@/lib/labels";
 import { targetPath } from "@/lib/nav";
-import { isAppTarget, targetState, type TargetStateKey } from "@/lib/targetState";
-import type { Project } from "@/lib/types";
-import type { TargetRow } from "@/lib/types_ext";
+import { TARGET_FILTER_LABEL, targetState, type TargetFilter, type TargetStateKey } from "@/lib/targetState";
+import type { Project, TargetType } from "@/lib/types";
+import type { TargetSummary } from "@/lib/types_ext";
 import { usePagination } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useSort } from "@/lib/useSort";
 import { AddTargetsDialog } from "./AddTargetsDialog";
+import { OpenFindingsCell } from "./SeverityBar";
+import { SEVERITIES, total } from "./severity";
 import { TARGET_CELL } from "./TargetAddress";
 import { TargetName } from "./TargetName";
 import { TargetStateChip } from "./TargetStateChip";
 import { TargetTypeLabel } from "./TargetTypeLabel";
+import { lastRunName, lastRunNote, plural } from "./targetOverview";
 
 // "actionable" stays the address of "Ready to scan", so old links keep working.
-const FILTERS = ["all", "actionable", "locked", "unverified"] as const;
+const FILTERS = ["all", "actionable", "needs_verification", "letter_in_review", "not_scannable"] as const;
 type Filter = (typeof FILTERS)[number];
+const FILTER_OF: Record<TargetFilter, Exclude<Filter, "all">> = {
+  ready: "actionable",
+  needs_verification: "needs_verification",
+  letter_in_review: "letter_in_review",
+  not_scannable: "not_scannable",
+};
+/** The filters' addresses before there was one per state. */
+const LEGACY: Record<string, Filter> = { locked: "not_scannable", unverified: "needs_verification" };
 
 /** Ready first, then what someone can unlock, then what is over. */
 const STATE_ORDER: TargetStateKey[] = [
   "ready",
   "needs_verification",
+  "letter_in_review",
   "not_marked_ready",
+  "roe_not_covered",
   "project_draft",
   "outside_window",
   "locked",
@@ -58,61 +71,118 @@ const STATE_ORDER: TargetStateKey[] = [
   "project_closed",
 ];
 
-type SortKey = "target" | "type" | "project" | "state";
-const SORT: Record<SortKey, (t: TargetRow) => string | number | null> = {
+/** Most at risk first: the most criticals, then highs, and so on. A target
+ *  nothing has run against yet has no risk to rank, and sorts last. */
+function risk(t: TargetSummary): number | null {
+  if (!t.last_run && !t.last_scan_at) return null;
+  return SEVERITIES.reduce((n, s) => n * 1000 + Math.min(t.open_findings[s] ?? 0, 999), 0);
+}
+
+type SortKey = "target" | "type" | "project" | "state" | "risk" | "run";
+const SORT: Record<SortKey, (t: TargetSummary) => string | number | null> = {
   target: (t) => t.label || t.hostname,
   type: (t) => TARGET_TYPE[t.type],
   project: (t) => t.project_name,
   state: (t) => STATE_ORDER.indexOf(targetState(t).key),
+  risk,
+  run: (t) => (t.last_run ? Date.parse(t.last_run.finished_at ?? t.last_run.created_at) : null),
 };
 
 const PAGE_SIZE = 25;
 
-// A mobile app has no gate and no ownership check: neither locked nor unverified.
-const IN_FILTER: Record<Filter, (t: TargetRow) => boolean> = {
-  all: () => true,
-  actionable: (t) => t.actionable,
-  locked: (t) => !isAppTarget(t) && !t.actionable,
-  unverified: (t) => !isAppTarget(t) && t.verification_status !== "verified",
-};
+/** "8 targets · 4 ready to scan · 1 needs verification": how they stand. */
+function standing(rows: TargetSummary[]): string {
+  const by = (f: TargetFilter) => rows.filter((t) => targetState(t).filter === f).length;
+  const parts = [plural(rows.length, "target")];
+  const ready = by("ready");
+  if (ready > 0) parts.push(`${ready.toLocaleString()} ready to scan`);
+  const verify = by("needs_verification");
+  if (verify > 0) parts.push(`${verify.toLocaleString()} ${verify === 1 ? "needs" : "need"} verification`);
+  const letters = by("letter_in_review");
+  if (letters > 0) parts.push(`${plural(letters, "letter")} in review`);
+  return parts.join(" · ");
+}
 
 export function TargetsPage() {
-  const [params, setParams] = useQueryState({ q: "", filter: "all" });
-  const filter = oneOf<Filter>(params.filter, FILTERS, "all");
+  const { can } = useAuth();
+  const [params, setParams] = useQueryState({ q: "", filter: "all", project: "", type: "", add: "" });
+  const filter = LEGACY[params.filter] ?? oneOf<Filter>(params.filter, FILTERS, "all");
   const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
-  const query = useQuery({ queryKey: ["targets"], queryFn: () => api.get<TargetRow[]>("/targets") });
+  const query = useQuery({ queryKey: ["targets"], queryFn: () => api.get<TargetSummary[]>("/targets") });
+  const all = useMemo(() => query.data ?? [], [query.data]);
 
-  // Search first, so the tabs count what each would show.
-  const searched = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const data = query.data ?? [];
-    if (!q) return data;
-    return data.filter((t) =>
-      [t.hostname, t.label, t.base_url, t.project_name, TARGET_TYPE[t.type]].some((v) => v.toLowerCase().includes(q)),
-    );
-  }, [query.data, search]);
-
-  const counts = useMemo(
+  // The projects and kinds there are, for their filters.
+  const projects = useMemo(
     () =>
-      Object.fromEntries(FILTERS.map((f) => [f, searched.filter(IN_FILTER[f]).length])) as Record<Filter, number>,
-    [searched],
+      [...new Map(all.map((t) => [t.project_id, t.project_name])).entries()].sort((a, b) => a[1].localeCompare(b[1])),
+    [all],
   );
-  const filtered = useMemo(() => searched.filter(IN_FILTER[filter]), [searched, filter]);
-  const { sort, toggle, sorted } = useSort(filtered, SORT, { key: "project", dir: "asc" });
+  const types = useMemo(
+    () => (Object.keys(TARGET_TYPE) as TargetType[]).filter((k) => all.some((t) => t.type === k)),
+    [all],
+  );
+  const project = projects.some(([id]) => id === params.project) ? params.project : "";
+  const type = (types as string[]).includes(params.type) ? (params.type as TargetType) : "";
+
+  // Search and the project and type filters first, so the state filters count what each would show.
+  const narrowed = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return all.filter(
+      (t) =>
+        (!project || t.project_id === project) &&
+        (!type || t.type === type) &&
+        (!q ||
+          [t.hostname, t.label, t.base_url, t.project_name, TARGET_TYPE[t.type]].some((v) =>
+            v.toLowerCase().includes(q),
+          )),
+    );
+  }, [all, search, project, type]);
+
+  const counts = useMemo(() => {
+    const out: Record<Filter, number> = {
+      all: narrowed.length,
+      actionable: 0,
+      needs_verification: 0,
+      letter_in_review: 0,
+      not_scannable: 0,
+    };
+    for (const t of narrowed) out[FILTER_OF[targetState(t).filter]] += 1;
+    return out;
+  }, [narrowed]);
+  const filtered = useMemo(
+    () => (filter === "all" ? narrowed : narrowed.filter((t) => FILTER_OF[targetState(t).filter] === filter)),
+    [narrowed, filter],
+  );
+  const { sort, toggle, sorted } = useSort(filtered, SORT, { key: "risk", dir: "desc" });
   const paging = usePagination(sorted, PAGE_SIZE);
   const rows = paging.pageItems;
+  const narrow = (patch: Partial<typeof params>) => {
+    setParams(patch);
+    paging.setPage(1);
+  };
 
   return (
     <div>
       <PageHeader
-        eyebrow="Assess"
         title="Targets"
-        description="Every target across your projects, and whether it can be scanned now."
-        actions={<AddTargetsAction />}
+        description={query.data ? standing(all) : undefined}
+        info={
+          <>
+            <p>Every target across your projects, and whether it can be scanned now.</p>
+            <p>
+              A target can be scanned once its ownership is verified, it is marked ready, its project is active
+              inside its window, and the Rules of Engagement cover what testing it takes. Its state opens what is
+              missing and who can lift it.
+            </p>
+          </>
+        }
+        actions={
+          <AddTargetsAction open={params.add === "1"} onOpenChange={(o) => setParams({ add: o ? "1" : "" })} />
+        }
       />
       <PageBody className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="w-full sm:w-64">
+          <div className="w-full sm:w-56">
             <SearchInput
               label="Search targets"
               placeholder="Search name, host or project"
@@ -126,29 +196,62 @@ export function TargetsPage() {
           <Segmented<Filter>
             label="Filter targets"
             value={filter}
-            onChange={(f) => {
-              setParams({ filter: f });
-              paging.setPage(1);
-            }}
+            onChange={(f) => narrow({ filter: f })}
             options={[
               { value: "all", label: "All", count: counts.all },
-              { value: "actionable", label: "Ready to scan", count: counts.actionable },
-              { value: "locked", label: "Locked", count: counts.locked },
-              { value: "unverified", label: "Unverified", count: counts.unverified },
+              ...(Object.keys(FILTER_OF) as TargetFilter[]).map((f) => ({
+                value: FILTER_OF[f],
+                label: TARGET_FILTER_LABEL[f],
+                count: counts[FILTER_OF[f]],
+              })),
             ]}
           />
+          {projects.length > 1 && (
+            <div className="w-48 max-w-full">
+              <Select value={project || "any"} onValueChange={(v) => narrow({ project: v === "any" ? "" : v })}>
+                <SelectTrigger aria-label="Filter by project">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="any">Any project</SelectItem>
+                  {projects.map(([id, name]) => (
+                    <SelectItem key={id} value={id}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          {types.length > 1 && (
+            <div className="w-36">
+              <Select value={type || "any"} onValueChange={(v) => narrow({ type: v === "any" ? "" : v })}>
+                <SelectTrigger aria-label="Filter by type">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="any">Any type</SelectItem>
+                  {types.map((k) => (
+                    <SelectItem key={k} value={k}>
+                      {TARGET_TYPE[k]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         <Panel className="overflow-hidden">
           {query.isPending ? (
-            <TableSkeleton rows={4} cols={4} />
+            <TableSkeleton rows={4} cols={6} />
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
           ) : rows.length > 0 ? (
             <>
-              {/* Narrower, in this order: Type, then Project — each said under the
-                  target's address instead. */}
+              {/* Narrower, in this order: Type, Project, Last run, Open findings —
+                  type and project said under the target's address instead. */}
               <Table
-                className="@max-2xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+                className="@max-4xl:[&_tr>*:nth-child(2)]:hidden @max-3xl:[&_tr>*:nth-child(3)]:hidden @max-2xl:[&_tr>*:nth-child(6)]:hidden @max-lg:[&_tr>*:nth-child(5)]:hidden"
                 framed={false}
               >
                 <Thead>
@@ -162,8 +265,14 @@ export function TargetsPage() {
                     <SortTh sortKey="project" sort={sort} onSort={toggle}>
                       Project
                     </SortTh>
-                    <SortTh sortKey="state" sort={sort} onSort={toggle} className="text-right">
+                    <SortTh sortKey="state" sort={sort} onSort={toggle}>
                       State
+                    </SortTh>
+                    <SortTh sortKey="risk" sort={sort} onSort={toggle}>
+                      Open findings
+                    </SortTh>
+                    <SortTh sortKey="run" sort={sort} onSort={toggle}>
+                      Last run
                     </SortTh>
                   </Tr>
                 </Thead>
@@ -172,9 +281,9 @@ export function TargetsPage() {
                     <Tr key={t.id}>
                       <Td className={TARGET_CELL}>
                         <TargetName target={t} to={targetPath(t.project_id, t.id)}>
-                          <div className="truncate text-xs text-fg-subtle @2xl:hidden">
+                          <div className="truncate text-xs text-fg-subtle @4xl:hidden">
                             {TARGET_TYPE[t.type]}
-                            <span className="@lg:hidden"> · {t.project_name}</span>
+                            <span className="@3xl:hidden"> · {t.project_name}</span>
                           </div>
                         </TargetName>
                       </Td>
@@ -186,8 +295,20 @@ export function TargetsPage() {
                           {t.project_name}
                         </Link>
                       </Td>
-                      <Td className="text-right whitespace-nowrap">
+                      <Td className="whitespace-nowrap">
                         <TargetStateChip target={t} />
+                      </Td>
+                      <Td>
+                        {t.last_run || t.last_scan_at || total(t.open_findings) > 0 ? (
+                          <OpenFindingsCell counts={t.open_findings} />
+                        ) : (
+                          <span className="text-xs whitespace-nowrap text-fg-subtle">
+                            {t.type === "mobile_app" ? "Not analysed yet" : "Not scanned yet"}
+                          </span>
+                        )}
+                      </Td>
+                      <Td className="whitespace-nowrap">
+                        <LastRunCell target={t} canVerify={can("targets:verify")} />
                       </Td>
                     </Tr>
                   ))}
@@ -195,7 +316,7 @@ export function TargetsPage() {
               </Table>
               <Pagination {...paging} />
             </>
-          ) : query.data && query.data.length > 0 ? (
+          ) : all.length > 0 ? (
             <EmptyState title="No targets match" description="Try a different search or filter." />
           ) : (
             <EmptyState
@@ -215,58 +336,67 @@ export function TargetsPage() {
   );
 }
 
-/** "Add targets": choose the project they go to, then the project's own
- *  Add targets dialog. A closed project takes none; a draft one does. */
-function AddTargetsAction() {
+/** A target's newest run — or, where nothing has run and its ownership is
+ *  what stands in the way, the way to verify it or who it waits for. */
+function LastRunCell({ target: t, canVerify }: { target: TargetSummary; canVerify: boolean }) {
+  const key = targetState(t).key;
+  const settings = `${targetPath(t.project_id, t.id)}?tab=settings`;
+  if (key === "needs_verification" && canVerify) {
+    return (
+      <Button asChild size="sm">
+        <Link to={settings} aria-label={`Verify ${t.label || t.hostname}`}>
+          Verify
+        </Link>
+      </Button>
+    );
+  }
+  if (key === "letter_in_review" && !t.last_run) {
+    return t.can_approve_letter ? (
+      <Button asChild size="sm">
+        <Link to={settings} aria-label={`Review the letter for ${t.label || t.hostname}`}>
+          Review letter
+        </Link>
+      </Button>
+    ) : (
+      <span className="text-xs text-fg-muted">Waiting for a second Lead or Admin</span>
+    );
+  }
+  const run = t.last_run;
+  if (!run) return <span className="text-xs text-fg-subtle">Never</span>;
+  return (
+    <div>
+      <div className="text-xs text-fg">{lastRunName(run)}</div>
+      <div className="text-2xs text-fg-subtle tabular-nums">{lastRunNote(run)}</div>
+    </div>
+  );
+}
+
+/** "Add targets": the project they go to is the dialog's first field. A
+ *  closed project takes none; a draft one does. */
+function AddTargetsAction({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { can } = useAuth();
   const allowed = can("targets:manage") && can("projects:read");
-  const [chosen, setChosen] = useState<Project | null>(null);
   const projects = useQuery({
     queryKey: ["projects"],
     queryFn: () => api.get<Project[]>("/projects"),
     enabled: allowed,
   });
   if (!allowed) return null;
-  const open = (projects.data ?? [])
+  const choices = (projects.data ?? [])
     .filter((p) => p.status !== "closed")
     // Active first, then drafts; by name within each.
     .sort((a, b) => Number(a.status !== "active") - Number(b.status !== "active") || a.name.localeCompare(b.name));
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="primary">
-            <Plus /> Add targets <ChevronDown />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent className="max-h-80 max-w-80 overflow-y-auto">
-          <DropdownMenuLabel>To project</DropdownMenuLabel>
-          {projects.isPending ? (
-            <DropdownMenuItem disabled>Loading…</DropdownMenuItem>
-          ) : open.length === 0 ? (
-            <DropdownMenuItem disabled>No project is open</DropdownMenuItem>
-          ) : (
-            open.map((p) => (
-              <DropdownMenuItem key={p.id} onSelect={() => setChosen(p)}>
-                <span className="min-w-0 truncate">{p.name}</span>
-                <span className="ml-auto shrink-0 pl-3 text-xs text-fg-subtle">
-                  {p.status === "draft" ? "Draft" : p.organization_name}
-                </span>
-              </DropdownMenuItem>
-            ))
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {chosen && (
-        <AddTargetsDialog
-          key={chosen.id}
-          project={chosen}
-          open
-          onOpenChange={(o) => !o && setChosen(null)}
-          trigger={null}
-          showProject
-        />
-      )}
-    </>
+    <AddTargetsDialog
+      projects={choices}
+      projectsPending={projects.isPending}
+      open={open}
+      onOpenChange={onOpenChange}
+      trigger={
+        <Button variant="primary" onClick={() => onOpenChange(true)}>
+          <Plus /> Add targets
+        </Button>
+      }
+    />
   );
 }
