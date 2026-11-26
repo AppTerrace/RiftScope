@@ -234,6 +234,25 @@ class Settings(BaseSettings):
     # these. Agents carry defaults; set what your own team measures, as JSON:
     # RS_AI_MINUTES_SAVED='{"triage": 6, "reporter": 60}'.
     ai_minutes_saved: dict[str, int] = Field(default_factory=dict)
+    # How much of the layer's work a model does, where a model is configured:
+    # none | less | half | full (app/ai/levels.py). The planning roles ask a
+    # few times a pentest; the roles that read findings ask once a finding.
+    # An administrator's choice on the AI settings screen is used in place of
+    # this; a project may choose a lower level, never a higher one.
+    ai_level: str = "less"
+    # A second model for the roles that read findings (triage, fix advice,
+    # compliance mapping), which ask the most: unset, the one model answers
+    # all. With a hosted model, a hosted model id; with a self-hosted one, a
+    # name that endpoint serves.
+    ai_bulk_model: str | None = None
+    # The most tokens (in and out together) the installation may spend on
+    # models in a calendar month (UTC); 0 = no cap. When it is reached the
+    # built-in form of each agent answers until the month ends.
+    ai_monthly_token_cap: int = Field(default=0, ge=0)
+    # The most model-backed proposals one user (or one API token's user) may
+    # ask for in an hour; 0 = no limit. A script in a loop is stopped here
+    # before it is stopped by the bill.
+    ai_proposals_per_user_per_hour: int = Field(default=120, ge=0)
 
     # ── Notifications (app/notify.py) ───────────────────────────────────────
     # Webhooks are outbound requests to an admin-supplied URL, so they are

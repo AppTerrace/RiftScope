@@ -181,6 +181,10 @@ class ProjectOut(BaseModel):
     allow_metadata_ip: bool
     allow_port_scan: bool = False
     keep_screenshots: bool = False
+    # How much of the AI layer's work a model does for this project: its own
+    # choice (null: the installation's), which is never more than the
+    # installation allows (see GET /api/ai/settings, or /api/ai for anyone).
+    ai_level: Literal["none", "less", "half", "full"] | None = None
     # The compliance frameworks this project is held to, in the catalog's
     # order (the default four where it chose none), and every one there is.
     compliance_frameworks: list[str] = Field(default_factory=list)
@@ -189,6 +193,12 @@ class ProjectOut(BaseModel):
     destructive_authorized_at: datetime | None
     window_open: bool
     created_at: datetime
+
+
+class ProjectAiLevelIn(BaseModel):
+    """A project's own AI level. Null follows the installation's."""
+
+    level: Literal["none", "less", "half", "full"] | None = None
 
 
 class ProjectCreateIn(BaseModel):
@@ -1773,6 +1783,9 @@ class AiStatusOut(BaseModel):
     redact_pii: bool
     base_url_set: bool
     models_licensed: bool = True
+    # How much of the layer's work a model does on this installation
+    # (none | less | half | full): the most a project may choose.
+    level: str = "less"
     error: str | None = None
 
 
@@ -1790,6 +1803,19 @@ class AiEnvironmentOut(BaseModel):
     model: str
     has_key: bool
     base_url_set: bool
+
+
+class AiMonthOut(BaseModel):
+    """What models were asked this calendar month (UTC): the proposals a model
+    answered, the tokens they took in and gave out — in all and by the kind
+    of role that asked — and how that stands against the month's cap."""
+
+    since: datetime
+    proposals: int = 0
+    tokens: int = 0
+    by_role: dict[str, int] = Field(default_factory=dict)
+    cap: int = 0
+    reached: bool = False
 
 
 class AiSettingsOut(BaseModel):
@@ -1811,9 +1837,29 @@ class AiSettingsOut(BaseModel):
     models_licensed: bool
     modes: list[AiModeChoiceOut]
     hosted_models: list[str]
+    # How much of the layer's work a model does (app/ai/levels.py), where the
+    # choice comes from, the second model for the roles that read findings
+    # ("" = the one model answers all), the month's token cap (0 = none), and
+    # what models were asked this calendar month.
+    level: Literal["none", "less", "half", "full"] = "less"
+    level_source: Literal["saved", "environment"] = "environment"
+    bulk_model: str = ""
+    monthly_token_cap: int = 0
+    month: AiMonthOut
     status: AiStatusOut
     updated_at: datetime | None = None
     updated_by_name: str | None = None
+
+
+class AiLevelIn(BaseModel):
+    """How much of the AI layer's work a model does. ``level`` null gives it
+    back to the server's environment (RS_AI_LEVEL)."""
+
+    level: Literal["none", "less", "half", "full"] | None = None
+    # "" = the one model answers all; omitted (null) = as it is.
+    bulk_model: str | None = Field(default=None, max_length=120)
+    # 0 = no cap; null gives it back to the environment.
+    monthly_token_cap: int | None = Field(default=None, ge=0)
 
 
 class AiSettingsIn(BaseModel):
@@ -1881,6 +1927,11 @@ class AiProposalOut(BaseModel):
     rationale: str
     mode: str
     model: str
+    # The AI level in force when it was made ("" before levels existed), and
+    # why the built-in form answered where a model is configured ("" where a
+    # model did, or none is).
+    level: str = ""
+    note: str = ""
     redaction: dict
     usage: dict
     apply_ref: str
@@ -1919,6 +1970,9 @@ class AiPreviewOut(BaseModel):
     # Model calls the proposal would take; ``system``/``user`` are the first.
     calls: int
     redaction: dict[str, int]
+    # Why the built-in proposer would answer although a model is configured
+    # (the AI level, a month's cap that is used up); "" where it is not so.
+    note: str = ""
 
 
 class AiBatchIn(BaseModel):

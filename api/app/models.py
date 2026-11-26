@@ -165,6 +165,11 @@ class Project(TimestampMixin, Base):
     allow_port_scan: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # How much of the AI layer's work a model does for this project
+    # (app/ai/levels.py): NULL follows the installation's level, and a value
+    # above it is read as it. A project may spend less on models than the
+    # installation allows, never more.
+    ai_level: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # A finding the scan's browser witnessed keeps a picture of the page
     # (finding_screenshots). Off unless switched on: a picture cannot be
     # masked the way text is, and a page may show personal data.
@@ -1147,6 +1152,11 @@ class AiProposal(TimestampMixin, Base):
     model: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     redaction: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # The AI level in force when it was made ("" before levels existed), and —
+    # where a model is configured and the built-in form answered all the same
+    # — why: the level leaves this role out, or a cap was reached.
+    level: Mapped[str] = mapped_column(String(8), nullable=False, default="", server_default="")
+    note: Mapped[str] = mapped_column(String(400), nullable=False, default="", server_default="")
     apply_ref: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -1194,6 +1204,12 @@ class AiSettingsRow(Base):
     api_key_hint: Mapped[str] = mapped_column(
         String(8), nullable=False, default="", server_default=""
     )
+    # How much of the layer's work a model does (app/ai/levels.py), a second
+    # model for the roles that read findings, and the most tokens a calendar
+    # month may spend. NULL follows the environment, as the mode does.
+    level: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    bulk_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    monthly_token_cap: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False

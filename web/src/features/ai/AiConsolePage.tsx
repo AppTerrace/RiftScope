@@ -948,6 +948,11 @@ function ProposalDetails({ proposal: p }: { proposal: NamedProposal }) {
         <span>
           {p.mode} · {p.model}
         </span>
+        {p.note && (
+          <Tooltip content={p.note}>
+            <span className="text-fg-muted">no model asked</span>
+          </Tooltip>
+        )}
         {redacted > 0 && (
           <Tooltip content={Object.entries(p.redaction).map(([k, v]) => `${k}: ${v}`).join(", ")}>
             <span className="inline-flex items-center gap-1 text-fg-muted">

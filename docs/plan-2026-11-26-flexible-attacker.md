@@ -617,3 +617,6 @@ a few; a line is added only after its tests pass.
 | REL-5, REL-6, REL-8: a target that stops answering ends the asking; 429 and Retry-After are waited for; a scan has a time limit | built |
 | REL-1, REL-2: each stage's findings are written down as it ends and stored when a run is closed out from outside; a lost worker is noticed after 90 s | built |
 | SAF-12, REL-14, SAF-15, SAF-11, SAF-3: the grant withdrawn stops a running scan; no body sent twice; `.invalid` fillers; more action words, a target's own, and no probing of GET forms that send a message; no scan through an environment proxy | built |
+| AI-1, AI-4, AI-6: a proposal of another organization cannot be decided; an air-gapped installation refuses a self-hosted address outside its network; a failed model call is in the audit log | built |
+| Item 4.6, and AI-3 in part: the AI level (No AI, Less, Half, Full) for the installation and, lower, for a project; a second model for the agents that read findings; a month's token cap; 120 model-backed proposals an account an hour | built |
+| AI-3, the rest: a cap in money (the cap is in tokens: the installation does not know its prices); a cap for one engagement (comes with the engagement, item 4.2); model calls as background jobs for a proposal a person asks for | not built |

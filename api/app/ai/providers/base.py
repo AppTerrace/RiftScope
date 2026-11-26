@@ -77,15 +77,25 @@ class Generation:
 
 class Provider(ABC):
     info: ProviderInfo
+    # Whether ``generate`` is handed an ``effort``: only a backend that says
+    # so is, and one written before there was such a hint keeps working.
+    takes_effort: bool = False
 
     @abstractmethod
-    def generate(self, system: str, user: str, *, max_tokens: int, timeout_s: int) -> Generation:
+    def generate(
+        self, system: str, user: str, *, max_tokens: int, timeout_s: int, effort: str = ""
+    ) -> Generation:
         """Send one request and return the parsed JSON object (and raw text + usage).
 
         ``timeout_s`` bounds the whole call — every attempt and the waits between
         them — not one attempt: a provider that retries divides it up. Raises
         ProviderError (ModelTimeout, ModelTruncated, ModelRefused,
         InvalidModelOutput…) rather than returning something unusable.
+
+        ``effort``: how hard the model should think about it, where the
+        backend takes such a hint ("low" for a rating or a mapping that is
+        asked for every finding; "" leaves it to the model). A backend that
+        takes none ignores it.
         """
 
     def check(self, timeout_s: int) -> str:

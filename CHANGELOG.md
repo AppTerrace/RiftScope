@@ -7,6 +7,30 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **AI level: No AI, Less, Half or Full** (Admin → AI settings, *How much
+  AI*; `RS_AI_LEVEL`). With a model configured, every agent used to ask it.
+  The level says which do, by what they cost — how often they ask:
+  - **No AI**: no agent asks a model.
+  - **Less**: a model plans — the round designer, the scan planner, the
+    review of an uploaded specification, the input-test designer. A few calls
+    a pentest.
+  - **Half**: and it rates findings that are High or Critical or not yet
+    confirmed, writes fix advice for one finding when a person asks, reviews
+    an uploaded app and writes a report's summary.
+  - **Full**: every agent, for every finding.
+
+  Where the level leaves an agent out, its built-in form answers and the
+  proposal says why. A project can choose a lower level than the
+  installation's (project → Settings → *How much AI*), never a higher one.
+  Beside it: a **second model for the agents that read findings** (triage,
+  fix advice, compliance mapping — `RS_AI_BULK_MODEL`), which with hosted
+  Claude is also asked to think no longer than a rating needs; and **the most
+  tokens a month may spend** (`RS_AI_MONTHLY_TOKEN_CAP`), after which the
+  built-in forms answer until the month ends. The page shows what the month
+  has spent. Upgrading adds columns to three tables.
+- **One account asks a model for at most 120 proposals an hour**
+  (`RS_AI_PROPOSALS_PER_USER_PER_HOUR`; 0 for no limit). The next is refused
+  with 429 and a batch stops there.
 - **Admin → AI settings**: an administrator chooses which model answers the
   AI agents — the built-in proposer, hosted Claude with a model and an API
   key, a self-hosted model, or off — and it applies at the next proposal with
@@ -38,6 +62,12 @@ built before versions were released is in `README.md`, *Build phases*.
   A plan made before the upgrade has no limit.
 
 ### Changed
+- **An installation with a model configured runs at the AI level Less after
+  the upgrade.** A model goes on planning rounds, scans and input tests;
+  triage, fix advice, compliance mapping, the app review and the report
+  summary are answered by their built-in forms until the level is raised
+  (Admin → AI settings, or `RS_AI_LEVEL=full` for what it did before). An
+  installation on the built-in proposer sees no change.
 - **A target that stops answering no longer costs the rest of a scan's
   requests.** After ten requests in a row to it went unanswered, the check
   that was asking ends and says so. Each later check asks once whether the
@@ -100,6 +130,17 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A person pinned to one organization could approve, reject or file a
+  proposal of another**, knowing its id: reading a proposal checked whose it
+  was, deciding one did not. It is now not found, as when read.
+- **An air-gapped installation could ask a model outside its network**:
+  `RS_AI_MODE=self_hosted` with `RS_AIR_GAPPED=true` took any address. An
+  address that is, or resolves to, a public one is now refused, and the AI
+  Console says so. A self-hosted model is also never reached through a proxy
+  the environment names (`HTTPS_PROXY`).
+- **A model call that failed left no record**, although the prompt had been
+  sent. The audit log now holds it (`ai.propose_failed`): who asked, for
+  what, which model, and the kind of failure — not the prompt.
 - **A hosted or self-hosted AI model could not be switched on from `.env`.**
   `compose.yaml` did not hand `RS_AI_MODE`, `RS_AI_MODEL`, `RS_AI_API_KEY` or
   `RS_AI_BASE_URL` to the API or the worker (the Coolify file handed over the

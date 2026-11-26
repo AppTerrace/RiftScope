@@ -15,10 +15,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, entitlements
+from app import audit, entitlements, triage
+from app import config as app_config
+from app.ai import levels
 from app.ai import settings as ai_settings
 from app.ai.agents import Agent, AgentError, AgentInput, get_agent
 from app.ai.agents.remediation import RemediationAgent
@@ -38,7 +40,7 @@ from app.ai.redaction import credential_scrubber, scrub_input, scrub_text
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import Settings, get_settings
 from app.enums import ResolutionStack
-from app.models import AiProposal, Project, ResolutionGuide, User
+from app.models import AiProposal, Finding, Project, ResolutionGuide, User
 from app.reporting.textsafe import scrub as storable
 from app.scanning.auth import Scrubber
 from app.scoping import can_see_organization, is_restricted, visible_projects
@@ -92,6 +94,7 @@ def status(settings: Settings | None = None, models_licensed: bool = True) -> di
         "redact_pii": s.ai_redact_pii,
         "base_url_set": bool(s.ai_base_url),
         "models_licensed": models_licensed,
+        "level": levels.parse(getattr(s, "ai_level", None)).value,
         "error": None,
     }
     try:
@@ -144,6 +147,7 @@ def _ask_model(
     scrubber: Scrubber,
     settings: Settings,
     deadline: float | None = None,
+    effort: str = "",
 ) -> tuple[dict, str, dict, int]:
     """Ask the model for each of the agent's batches and merge the validated
     answers. Returns (payload, model name, usage, credentials masked in prompts).
@@ -179,6 +183,7 @@ def _ask_model(
                 user,
                 max_tokens=agent.output_budget(batch),
                 timeout_s=max(1, int(min(settings.ai_timeout_s, remaining))),
+                **({"effort": effort} if effort and provider.takes_effort else {}),
             )
             parts.append(_validated(agent, gen.data))
         except ProviderError as e:
@@ -195,6 +200,138 @@ def _ask_model(
     return merged, model_name, dict(usage), masked
 
 
+class TooManyProposals(AgentError):
+    """One user asked for more model-backed proposals in an hour than the
+    installation lets one user ask for."""
+
+
+def level_for(db: Session, settings: Settings, project_id: uuid.UUID | None) -> levels.AiLevel:
+    """How much of the layer's work a model does for a subject of this
+    project: the installation's level, or the project's own where that is
+    lower. A project never has more than the installation allows."""
+    # (A stand-in for the settings that does not say — a test's — runs at the
+    # process's own.)
+    most = levels.parse(getattr(settings, "ai_level", None) or app_config.get_settings().ai_level)
+    project = db.get(Project, project_id) if project_id is not None else None
+    own = getattr(project, "ai_level", None) if project is not None else None
+    return levels.lower(most, levels.parse(own, most)) if own else most
+
+
+def _month_start(now: datetime | None = None) -> datetime:
+    now = now or datetime.now(UTC)
+    return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def month_spend(db: Session, settings: Settings) -> dict:
+    """What models were asked this calendar month (UTC), from the stored
+    proposals: how many proposals a model answered, the tokens they took in
+    and gave out, and how that stands against the month's cap (0: none)."""
+    since = _month_start()
+    rows = db.execute(
+        select(AiProposal.agent, AiProposal.usage).where(
+            AiProposal.created_at >= since,
+            AiProposal.mode.in_([m.value for m in MODEL_MODES]),
+        )
+    ).all()
+    tokens = 0
+    by_role: Counter[str] = Counter()
+    for agent, usage in rows:
+        spent = _count((usage or {}).get("input_tokens")) + _count(
+            (usage or {}).get("output_tokens")
+        )
+        tokens += spent
+        by_role[levels.ROLE.get(AgentKind(agent), "plans")] += spent
+    cap = int(getattr(settings, "ai_monthly_token_cap", 0) or 0)
+    return {
+        "since": since,
+        "proposals": len(rows),
+        "tokens": tokens,
+        "by_role": dict(by_role),
+        "cap": cap,
+        "reached": bool(cap) and tokens >= cap,
+    }
+
+
+def _asked_this_hour(db: Session, user_id: uuid.UUID) -> int:
+    since = datetime.now(UTC) - timedelta(hours=1)
+    return int(
+        db.scalar(
+            select(func.count())
+            .select_from(AiProposal)
+            .where(
+                AiProposal.created_by == user_id,
+                AiProposal.created_at >= since,
+                AiProposal.mode.in_([m.value for m in MODEL_MODES]),
+            )
+        )
+        or 0
+    )
+
+
+def _finding_facts(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID):
+    """What of the finding a proposal is about decides its level (triage at
+    Half): its rating, and whether it is a lead. None for an agent that reads
+    no finding, or a finding that is gone."""
+    if agent_kind not in levels.READS_FINDINGS:
+        return None
+    finding = db.get(Finding, subject_id)
+    if finding is None:
+        return None
+    return levels.FindingFacts(
+        finding.severity, triage.is_lead(finding.status, finding.confidence, finding.is_manual)
+    )
+
+
+def model_answers(
+    db: Session,
+    settings: Settings,
+    agent_kind: AgentKind,
+    subject_id: uuid.UUID,
+    project_id: uuid.UUID | None,
+    actor: User | None,
+    *,
+    batch: bool = False,
+) -> tuple[levels.AiLevel, levels.Answer]:
+    """Whether a model answers this proposal, where one is configured and
+    licensed: the level says (app/ai/levels.py), then the month's token cap.
+    Returns the level in force with the answer. Raises TooManyProposals where
+    this user has asked for more in the last hour than one user may."""
+    level = level_for(db, settings, project_id)
+    answer = levels.decide(
+        level, agent_kind, finding=_finding_facts(db, agent_kind, subject_id), batch=batch
+    )
+    if not answer.model:
+        return level, answer
+    month = month_spend(db, settings)
+    if month["reached"]:
+        return level, levels.Answer(
+            False,
+            f"the month's token cap of {month['cap']:,} is used up "
+            f"({month['tokens']:,} spent): the built-in form answers until the month ends",
+        )
+    per_hour = int(getattr(settings, "ai_proposals_per_user_per_hour", 0) or 0)
+    if per_hour and actor is not None and _asked_this_hour(db, actor.id) >= per_hour:
+        raise TooManyProposals(
+            f"this account has asked a model for {per_hour} proposals in the last hour, which "
+            "is as many as one account may; try again later"
+        )
+    return level, answer
+
+
+def _role_settings(settings: Settings, agent_kind: AgentKind) -> tuple[Settings, str]:
+    """The settings a model call of this agent is made with, and its effort
+    ("" = the model's own default): the roles that read findings ask the
+    most, so they use the second model where one is set, and ask it — where
+    the model takes the hint — to think no longer than a rating or a mapping
+    needs."""
+    if agent_kind not in levels.READS_FINDINGS:
+        return settings, ""
+    bulk = getattr(settings, "ai_bulk_model", None)
+    if bulk and isinstance(settings, Settings):
+        settings = settings.model_copy(update={"ai_model": bulk})
+    return settings, "low"
+
+
 def propose(
     db: Session,
     agent_kind: AgentKind,
@@ -202,8 +339,14 @@ def propose(
     actor: User,
     *,
     deadline: float | None = None,
+    batch: bool = False,
 ) -> AiProposal:
-    """Produce one proposal (model- or heuristic-backed) and store it as PENDING."""
+    """Produce one proposal (model- or heuristic-backed) and store it as PENDING.
+
+    ``batch``: it is one of many asked for at once. Which of the two answers
+    is the mode's, the license's and the AI level's to say (see
+    :func:`model_answers`); where a model is configured and the built-in form
+    answers all the same, the proposal carries why."""
     settings = settings_for(db)
     mode = current_mode(settings)  # raises AiConfigError
     if mode == AiMode.DISABLED:
@@ -222,11 +365,28 @@ def propose(
         # The license does not include model-backed proposals: the built-in
         # proposer answers instead, and the proposal says so.
         mode = AiMode.HEURISTIC
+    level, note = "", ""
     if mode in MODEL_MODES:
-        provider = model_provider(settings)
-        merged, model_name, usage, masked_in_prompt = _ask_model(
-            agent, inp, provider, scrubber, settings, deadline
+        # A model is there to be asked: whether it is, for this one, is the
+        # AI level's to say — and the month's cap's.
+        in_force, answer = model_answers(
+            db, settings, agent_kind, subject_id, inp.project_id, actor, batch=batch
         )
+        level = in_force.value
+        if not answer.model:
+            mode, note = AiMode.HEURISTIC, answer.why
+    if mode in MODEL_MODES:
+        role_settings, effort = _role_settings(settings, agent_kind)
+        provider = model_provider(role_settings)
+        try:
+            merged, model_name, usage, masked_in_prompt = _ask_model(
+                agent, inp, provider, scrubber, role_settings, deadline, effort
+            )
+        except ProviderError as e:
+            # The prompt was sent, or tried: that a model was asked about this
+            # subject is on record whether or not it answered.
+            _audit_failed_call(db, actor, agent_kind, subject_id, inp, mode, provider, e)
+            raise
         masked += masked_in_prompt
     else:  # HEURISTIC
         merged, model_name, usage = agent.validate(agent.heuristic(inp)), "builtin", {}
@@ -252,6 +412,8 @@ def propose(
         model=model_name[:80],
         redaction=inp.redaction,
         usage=usage,
+        level=level,
+        note=note[:400],
         subject_state=subject_state,
         created_by=actor.id,
     )
@@ -269,11 +431,53 @@ def propose(
             "mode": mode.value,
             "model": model_name,
             "redaction": inp.redaction,
+            **({"level": level} if level else {}),
+            **({"built_in_because": note} if note else {}),
         },
     )
     db.commit()
     db.refresh(proposal)
     return proposal
+
+
+def _audit_failed_call(
+    db: Session,
+    actor: User | None,
+    agent_kind: AgentKind,
+    subject_id: uuid.UUID,
+    inp: AgentInput,
+    mode: AiMode,
+    provider: Provider,
+    error: Exception,
+) -> None:
+    """A model call that ended in an error left no trace, although what the
+    agent gathered had been sent. Recorded in a transaction of its own: the
+    caller is about to undo whatever else it had begun."""
+    try:
+        db.rollback()
+        audit.record(
+            db,
+            actor=actor,
+            action="ai.propose_failed",
+            entity_type=inp_subject_type(agent_kind),
+            entity_id=subject_id,
+            project_id=inp.project_id,
+            details={
+                "agent": agent_kind.value,
+                "mode": mode.value,
+                "model": provider.info.model,
+                "error": type(error).__name__,
+                "says": storable(str(error))[:300],
+                "redaction": inp.redaction,
+            },
+        )
+        db.commit()
+    except Exception:  # the audit of a failure must not hide the failure
+        db.rollback()
+
+
+def inp_subject_type(agent_kind: AgentKind) -> str:
+    return get_agent(agent_kind).subject_type
 
 
 def _effective_mode(db: Session, settings: Settings) -> AiMode:
@@ -303,6 +507,12 @@ def preview(
     agent = get_agent(agent_kind)
     inp = agent.gather(db, subject_id)
     _require_visible(db, viewer, inp.project_id)
+    note = ""
+    if mode in MODEL_MODES:
+        # (Not about whoever looks: the hourly limit is not asked here.)
+        _level, answer = model_answers(db, settings, agent_kind, subject_id, inp.project_id, None)
+        if not answer.model:
+            mode, note = AiMode.HEURISTIC, answer.why
     scrubber = credential_scrubber(db, inp.project_id)
     masked = scrub_input(inp, scrubber)
     batches = agent.batches(inp) or [inp]
@@ -322,6 +532,7 @@ def preview(
         "user": user,
         "calls": len(batches),
         "redaction": redaction,
+        "note": note,
     }
 
 
@@ -375,7 +586,15 @@ def propose_batch(
             stopped = f"the {settings.ai_total_timeout_s}s time budget ran out"
             break
         try:
-            created.append(propose(db, agent_kind, subject_id, actor, deadline=deadline))
+            created.append(
+                propose(db, agent_kind, subject_id, actor, deadline=deadline, batch=True)
+            )
+        except TooManyProposals as e:
+            # About whoever asked: the next subject would be refused the same.
+            db.rollback()
+            failed.append({"subject_id": subject_id, "error": str(e)})
+            stopped = "this account has asked for as many proposals as it may in an hour"
+            break
         except (AgentError, InvalidModelOutput, ModelRefused) as e:
             # About this subject: it changed, or the model's answer for it was
             # unusable or withheld.

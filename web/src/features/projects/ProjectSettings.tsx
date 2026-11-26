@@ -14,8 +14,10 @@ import {
   Panel,
   PanelBody,
   PanelHeader,
+  Segmented,
   Switch,
 } from "@/components/ui";
+import { AI_LEVELS, aiLevelLabel, aiLevelsUpTo, modelAnswers } from "@/features/ai/levels";
 import { useAuth } from "@/features/auth/useAuth";
 import { EditionLock } from "@/features/licensing/EditionLock";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
@@ -23,6 +25,7 @@ import { api, ApiError } from "@/lib/api";
 import { dayDate, dayTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { ComplianceFramework, Project } from "@/lib/types";
+import type { AiLevel, AiStatus } from "@/lib/types_ext";
 import { invalidateProject } from "./queries";
 import { inWords, NETWORK_GRANT, NETWORK_GRANTS, roeMissingWords, roeParts, type NetworkGrant } from "./readiness";
 import { RoeForm } from "./RoeForm";
@@ -69,6 +72,7 @@ export function ProjectSettingsTab({
       </div>
       <div className="space-y-5">
         <CompliancePanel project={e} />
+        <AiLevelPanel project={e} />
         <TrackerPanel projectId={e.id} />
       </div>
     </PageBody>
@@ -447,6 +451,73 @@ function EvidencePanel({ project: e }: { project: Project }) {
             aria-label={label}
           />
         </div>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+const FOLLOW = "follow";
+
+/** How much of the AI agents' work a model does for this project: the
+ *  installation's level, or a lower one of its own. Shown only where a model
+ *  answers and the installation lets it do something: without one there is
+ *  nothing to choose. */
+function AiLevelPanel({ project: e }: { project: Project }) {
+  const qc = useQueryClient();
+  const { can } = useAuth();
+  const status = useQuery({
+    queryKey: ["ai-status"],
+    queryFn: () => api.get<AiStatus>("/ai"),
+    enabled: can("ai:propose"),
+  });
+  const set = useMutation({
+    mutationFn: (level: AiLevel | null) => api.putJson<Project>(`/projects/${e.id}/ai-level`, { level }),
+    onSuccess: (_data, level) => {
+      invalidateProject(qc, e.id);
+      toast(level ? `AI level for this project: ${aiLevelLabel(level)}` : "This project follows the installation's AI level", {
+        tone: "success",
+      });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+
+  const st = status.data;
+  const most = st?.level;
+  if (!st || !most || most === "none" || !modelAnswers(st.mode)) return null;
+  const own = e.ai_level ?? null;
+  // A level saved while the installation allowed more reads as the installation's.
+  const allowed = aiLevelsUpTo(most);
+  const value = own && allowed.some((l) => l.value === own) ? own : FOLLOW;
+  const inForce = AI_LEVELS.find((l) => l.value === (value === FOLLOW ? most : value));
+
+  return (
+    <Panel aria-label="How much AI">
+      <PanelHeader
+        eyebrow="AI"
+        title="How much AI"
+        info={
+          <>
+            How much of the AI agents&apos; work a model does for this project. The installation&apos;s level (
+            {aiLevelLabel(most)}) is the most a project can have. A lower one here costs less: the agents it leaves
+            out answer in their built-in form, which asks no model.
+          </>
+        }
+      />
+      <PanelBody className="space-y-2">
+        <Segmented
+          label="AI level for this project"
+          value={value}
+          onChange={(v) => set.mutate(v === FOLLOW ? null : (v as AiLevel))}
+          options={[
+            { value: FOLLOW, label: `Installation's (${aiLevelLabel(most)})` },
+            ...allowed.map((l) => ({ value: l.value as string, label: l.label })),
+          ]}
+        />
+        {inForce && (
+          <p className="text-xs text-fg-subtle">
+            {inForce.label}: {inForce.aside}
+          </p>
+        )}
       </PanelBody>
     </Panel>
   );

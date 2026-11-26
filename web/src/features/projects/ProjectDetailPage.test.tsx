@@ -681,6 +681,60 @@ describe("ProjectDetailPage · settings for whoever cannot change them", () => {
   });
 });
 
+describe("ProjectDetailPage · how much AI a project uses", () => {
+  const ai = (over: Record<string, unknown> = {}) => ({
+    enabled: true,
+    mode: "anthropic",
+    configured_mode: "anthropic",
+    model_label: "claude-opus-5-5 (hosted)",
+    offline: false,
+    air_gapped: false,
+    redact_pii: true,
+    base_url_set: false,
+    models_licensed: true,
+    level: "half",
+    error: null,
+    ...over,
+  });
+  const withAi = (status: unknown) => (method: string, path: string, body: unknown) => {
+    if (path === "/ai" && method === "GET") return status;
+    if (path === "/projects/p1/ai-level" && method === "PUT") return project(body as Partial<Project>);
+    return undefined;
+  };
+  const may = ["projects:read", "projects:manage", "ai:propose"];
+
+  it("offers the installation's level and those below it, and saves the one chosen", async () => {
+    const { sent } = serve(project(), { extra: withAi(ai()) });
+    renderPage(may, "settings");
+    const level = await panel("How much AI");
+    expect(level.getByRole("radio", { name: "Installation's (Half)" })).toBeChecked();
+    expect(level.getByRole("radio", { name: "No AI" })).toBeInTheDocument();
+    expect(level.getByRole("radio", { name: "Less" })).toBeInTheDocument();
+    // Never more than the installation allows.
+    expect(level.queryByRole("radio", { name: "Full" })).not.toBeInTheDocument();
+    await userEvent.click(level.getByRole("radio", { name: "Less" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ method: "PUT", path: "/projects/p1/ai-level", body: { level: "less" } });
+  });
+
+  it("gives the level back to the installation", async () => {
+    const { sent } = serve(project({ ai_level: "none" }), { extra: withAi(ai()) });
+    renderPage(may, "settings");
+    const level = await panel("How much AI");
+    expect(level.getByRole("radio", { name: "No AI" })).toBeChecked();
+    await userEvent.click(level.getByRole("radio", { name: "Installation's (Half)" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.body).toEqual({ level: null });
+  });
+
+  it("is not there where no model answers", async () => {
+    serve(project(), { extra: withAi(ai({ mode: "heuristic", configured_mode: "heuristic" })) });
+    renderPage(may, "settings");
+    await screen.findByRole("switch", { name: "Keep screenshots" });
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "How much AI" })).not.toBeInTheDocument());
+  });
+});
+
 describe("ProjectDetailPage · the frameworks a project is held to", () => {
   it("shows the catalog with what is chosen, and adds a regulator's rules with a PATCH", async () => {
     const { sent } = serve(project());

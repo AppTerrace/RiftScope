@@ -77,7 +77,9 @@ class SelfHostedProvider(Provider):
         OpenAI-compatible server has) and look for this model's name in it."""
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
         try:
-            with httpx.Client(timeout=timeout_s, transport=self._transport) as client:
+            with httpx.Client(
+                timeout=timeout_s, transport=self._transport, trust_env=False
+            ) as client:
                 r = client.get(f"{self._base_url}/models", headers=headers)
         except httpx.TimeoutException as e:
             raise ModelTimeout(f"the self-hosted model did not answer within {timeout_s}s") from e
@@ -111,7 +113,11 @@ class SelfHostedProvider(Provider):
         size = 0
         try:
             with (
-                httpx.Client(timeout=timeout_s, transport=self._transport) as client,
+                # Never through a proxy the environment names: what is sent
+                # to a model "on your network" must not leave by another door.
+                httpx.Client(
+                    timeout=timeout_s, transport=self._transport, trust_env=False
+                ) as client,
                 client.stream(
                     "POST", f"{self._base_url}/chat/completions", json=payload, headers=headers
                 ) as resp,
@@ -138,7 +144,11 @@ class SelfHostedProvider(Provider):
         except (ValueError, RecursionError) as e:  # non-JSON HTTP body
             raise ProviderError(f"self-hosted model returned non-JSON HTTP body: {e}") from e
 
-    def generate(self, system: str, user: str, *, max_tokens: int, timeout_s: int) -> Generation:
+    def generate(
+        self, system: str, user: str, *, max_tokens: int, timeout_s: int, effort: str = ""
+    ) -> Generation:
+        # (``effort`` is the hosted API's; an OpenAI-compatible endpoint is
+        # not sent a field it may refuse.)
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"

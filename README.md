@@ -1138,6 +1138,41 @@ approved scan, a schedule) is checked again when it starts.
     with the key (the provider's model list): it says whether the key is
     valid and the model is there, generates nothing, and sends nothing about
     a project or a target. The provider's own error text is not passed on.
+- **AI level** *(done)*: how much of the agents' work a model does —
+  **No AI, Less, Half or Full** (`api/app/ai/levels.py`; Admin → AI settings,
+  *How much AI*; `PUT /api/ai/settings/level`; `RS_AI_LEVEL`). Which model
+  answers is the mode; the level says which agents ask it. What an agent
+  costs is how often it asks, so the agents fall into three roles:
+
+  | Role | Agents | Asks |
+  | --- | --- | --- |
+  | Plans | round designer, scan planner, specification review, input-test designer | a few times a pentest |
+  | Reads findings | triage, fix advice, compliance mapping | once for every finding, each |
+  | Reads a whole thing | app review, report summary | once an upload or a report |
+
+  | Level | A model answers for |
+  | --- | --- |
+  | No AI | nothing |
+  | Less (the default) | the planning agents |
+  | Half | and triage of findings rated High or Critical and of leads, fix advice for one finding when a person asks (not a batch), the app review, the report summary |
+  | Full | every agent, for every finding |
+
+  - Where the level leaves an agent out, its built-in form answers; the
+    proposal stores the level in force and why (`level`, `note`), and the
+    prompt preview says which of the two would answer before anyone asks.
+  - **A project may choose less** (project → Settings → *How much AI*;
+    `PUT /api/projects/{id}/ai-level`), never more: the installation's level
+    is the ceiling, and a level saved above a lowered ceiling reads as the
+    ceiling.
+  - **A second model for the agents that read findings**
+    (`RS_AI_BULK_MODEL`): they ask the most and need the least. With hosted
+    Claude they are also asked at low effort.
+  - **A month's cap** (`RS_AI_MONTHLY_TOKEN_CAP`, tokens in and out, UTC
+    month): once reached the built-in forms answer until the month ends. The
+    settings page shows the month's proposals and tokens, by role.
+  - **One account an hour** (`RS_AI_PROPOSALS_PER_USER_PER_HOUR`, 120): the
+    next model-backed proposal is refused with 429.
+  - With the built-in proposer as the mode, every level is No AI.
 - **AI Console** *(done)*: where the propose-only agents are asked, and where
   a person decides (`api/app/ai/service.py`, `web/src/features/ai/`). Beyond
   the review queue it holds:

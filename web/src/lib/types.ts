@@ -89,6 +89,8 @@ export interface Project {
   allow_port_scan: boolean;
   /** A finding the scan's browser witnessed keeps a picture of the page. */
   keep_screenshots: boolean;
+  /** The project's own AI level; null follows the installation's. */
+  ai_level?: "none" | "less" | "half" | "full" | null;
   /** The compliance frameworks this project is held to (catalog keys). */
   compliance_frameworks: string[];
   window_open: boolean;
