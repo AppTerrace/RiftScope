@@ -286,3 +286,14 @@ export function checkNames(checks: readonly string[]): string[] {
   const engines = checks.filter((c) => ENGINES.has(c)).map(checkLabel);
   return [...own, ...engines];
 }
+
+/** What a scan's plan left out that a reader may look for: destructive
+ *  tests, a port scan, a crawl (a range's host discovery is both). */
+export function notInPlan(scan: { destructive: boolean; plan: { test_classes?: string[]; crawl?: boolean } }): string[] {
+  const checks = scan.plan.test_classes ?? [];
+  return [
+    !scan.destructive ? "destructive tests" : "",
+    !checks.includes("network_services") && !checks.includes("host_discovery") ? "port scan" : "",
+    !scan.plan.crawl && !checks.includes("host_discovery") ? "crawl" : "",
+  ].filter(Boolean);
+}

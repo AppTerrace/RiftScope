@@ -8,7 +8,7 @@ import {
   foundByNote,
   latestCompleted,
   lastRunName,
-  lastRunNote,
+  lastRunWhen,
   notRunYet,
   openByLatestRun,
   pentestFacts,
@@ -176,11 +176,11 @@ describe("what a target's overview reads off its rows", () => {
       ...over,
     });
     expect(lastRunName(last({}))).toBe("Full scan");
-    expect(lastRunNote(last({}))).toBe("26 Nov · 25 findings");
+    expect(lastRunWhen(last({}))).toBe("Full scan · 26 Nov · 25 findings");
     expect(lastRunName(last({ kind: "round", round: 2 }))).toBe("Pentest round 2");
     expect(lastRunName(last({ kind: "build", profile: null, version: "3.4.1 (341)" }))).toBe("Build 3.4.1 (341) analysed");
-    expect(lastRunNote(last({ status: "awaiting_approval", finished_at: null }))).toBe("26 Nov · plan waiting for approval");
-    expect(lastRunNote(last({ status: "failed" }))).toBe("26 Nov · failed");
+    expect(lastRunWhen(last({ status: "awaiting_approval", finished_at: null }))).toBe("Full scan · 26 Nov");
+    expect(lastRunWhen(last({ kind: "round", round: 2, status: "failed" }))).toBe("Pentest round 2 · 26 Nov");
   });
 
   it("writes dates in the glossary's order, with the year only when it is not this one", () => {

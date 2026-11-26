@@ -127,6 +127,23 @@ describe("loadScanPages", () => {
     expect(urls.at(-1)).toBe("/api/scans?limit=2&offset=2");
   });
 
+  it("reads one kind of run, the scans that stand alone or the rounds of pentests", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return json([{ ...SCAN, id: "p1", pentest_id: "pt", round: 1 }], { "X-Total-Count": "7" });
+      }),
+    );
+    const rounds = await loadScanPages(1, 2, "pentest");
+    expect(urls).toEqual(["/api/scans?limit=2&offset=0&kind=pentest"]);
+    expect(rounds).toEqual({ items: [{ ...SCAN, id: "p1", pentest_id: "pt", round: 1 }], total: 7 });
+    // A server that does not know the filter sends both kinds: only what is kept is counted.
+    vi.stubGlobal("fetch", vi.fn(async () => json([{ ...SCAN, id: "a" }, { ...SCAN, id: "r", pentest_id: "pt" }], { "X-Total-Count": "9" })));
+    expect(await loadScanPages(1, 5, "scan")).toEqual({ items: [{ ...SCAN, id: "a" }], total: 1 });
+  });
+
   it("stops at a short page and works without the header", async () => {
     const fetchMock = vi.fn(async () => json([{ ...SCAN, id: "only" }]));
     vi.stubGlobal("fetch", fetchMock);

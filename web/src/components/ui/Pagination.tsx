@@ -1,12 +1,15 @@
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { pageNumbers } from "@/lib/usePagination";
 import { Button } from "./Button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 
 /** "11–20 of 37" with previous/next. Renders nothing when everything fits on one
  *  page, unless it also offers a rows-per-page choice (`pageSizeOptions` +
- *  `onPageSizeChange`), which stays visible so the size can be changed back. */
+ *  `onPageSizeChange`), which stays visible so the size can be changed back.
+ *  `numbered` offers the page numbers themselves; `noun` names what is
+ *  counted ("11–20 of 37 scans"). */
 export function Pagination({
   page,
   pageCount,
@@ -15,6 +18,8 @@ export function Pagination({
   setPage,
   pageSizeOptions,
   onPageSizeChange,
+  numbered = false,
+  noun,
   className,
 }: {
   page: number;
@@ -24,6 +29,8 @@ export function Pagination({
   setPage: (page: number) => void;
   pageSizeOptions?: readonly number[];
   onPageSizeChange?: (size: number) => void;
+  numbered?: boolean;
+  noun?: string;
   className?: string;
 }) {
   const sizable = !!pageSizeOptions?.length && !!onPageSizeChange;
@@ -38,6 +45,7 @@ export function Pagination({
       <div className="flex items-center gap-4">
         <span className="font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
           {from.toLocaleString()}–{to.toLocaleString()} of {total.toLocaleString()}
+          {noun ? ` ${noun}` : ""}
         </span>
         {sizable && (
           <span className="flex items-center gap-2 text-xs whitespace-nowrap text-fg-subtle">
@@ -59,7 +67,50 @@ export function Pagination({
           </span>
         )}
       </div>
-      {pageCount > 1 && (
+      {pageCount > 1 && numbered && (
+        <div className="flex flex-wrap items-center gap-1">
+          <Button size="icon-sm" aria-label="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+            <ChevronLeft />
+          </Button>
+          {pageNumbers(page, pageCount).map((n, i) =>
+            n === "gap" ? (
+              <span key={`gap-${i}`} aria-hidden className="px-0.5 font-mono text-xs text-fg-subtle">
+                …
+              </span>
+            ) : n === page ? (
+              // The page on screen: marked, in ink, and nothing to press.
+              <button
+                key={n}
+                type="button"
+                aria-label={`Page ${n}`}
+                aria-current="page"
+                className="inline-flex h-[26px] min-w-[26px] cursor-default items-center justify-center rounded-[var(--radius-md)] border border-inverse bg-inverse px-1.5 font-mono text-xs font-medium text-inverse-fg tabular-nums"
+              >
+                {n.toLocaleString()}
+              </button>
+            ) : (
+              <Button
+                key={n}
+                size="sm"
+                aria-label={`Page ${n}`}
+                onClick={() => setPage(n)}
+                className="min-w-[26px] px-1.5 font-mono tabular-nums"
+              >
+                {n.toLocaleString()}
+              </Button>
+            ),
+          )}
+          <Button
+            size="icon-sm"
+            aria-label="Next page"
+            disabled={page >= pageCount}
+            onClick={() => setPage(page + 1)}
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+      )}
+      {pageCount > 1 && !numbered && (
         <div className="flex items-center gap-1.5">
           <span className="mr-1 text-xs text-fg-subtle tabular-nums">
             Page {page.toLocaleString()} of {pageCount.toLocaleString()}

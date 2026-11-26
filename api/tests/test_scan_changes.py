@@ -248,3 +248,56 @@ def test_scan_lists_are_paged_with_a_total(client, make_user, login, db, make_ta
         assert client.get(url, params={"limit": 0}).status_code == 422
         assert client.get(url, params={"limit": 1001}).status_code == 422
         assert client.get(url, params={"offset": -1}).status_code == 422
+
+
+def test_the_dashboard_list_keeps_a_kind_and_statuses(
+    client, make_user, login, db, make_target
+) -> None:
+    """The Scans page lists the scans that stand alone and the rounds of
+    pentests apart, each with its own total, and asks for the runs under way
+    by their statuses."""
+    from app.models import Pentest
+
+    target = make_target(ready=True)
+    pentest = Pentest(project_id=target.project_id, target_id=target.id, status="open")
+    db.add(pentest)
+    db.flush()
+    now = datetime.now(UTC)
+
+    def add(status: ScanStatus, minutes_ago: int, **kw) -> None:
+        db.add(
+            Scan(
+                project_id=target.project_id,
+                target_id=target.id,
+                requested_by=target.created_by,
+                status=status,
+                created_at=now - timedelta(minutes=minutes_ago),
+                **kw,
+            )
+        )
+
+    add(ScanStatus.RUNNING, 0)
+    add(ScanStatus.COMPLETED, 1)
+    add(ScanStatus.QUEUED, 2)
+    add(ScanStatus.COMPLETED, 3, pentest_id=pentest.id, round=1)
+    add(ScanStatus.AWAITING_APPROVAL, 4, pentest_id=pentest.id, round=2)
+    db.commit()
+    login(make_user(Role.TESTER))
+
+    def listed(**params) -> tuple[list[str], str]:
+        r = client.get("/api/scans", params=params)
+        assert r.status_code == 200, r.text
+        return [s["status"] for s in r.json()], r.headers["X-Total-Count"]
+
+    assert listed() == (["running", "completed", "queued", "completed", "awaiting_approval"], "5")
+    assert listed(kind="scan") == (["running", "completed", "queued"], "3")
+    assert listed(kind="pentest") == (["completed", "awaiting_approval"], "2")
+    # A status given more than once keeps any of them; the total counts what is kept.
+    assert listed(status=["running", "queued", "awaiting_approval"]) == (
+        ["running", "queued", "awaiting_approval"],
+        "3",
+    )
+    assert listed(kind="scan", status=["completed"]) == (["completed"], "1")
+    assert listed(kind="scan", status=["completed"], limit=1, offset=1) == ([], "1")
+    assert client.get("/api/scans", params={"kind": "round"}).status_code == 422
+    assert client.get("/api/scans", params={"status": "sleeping"}).status_code == 422

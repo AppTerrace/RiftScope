@@ -31,7 +31,8 @@ import type { Project, Scan } from "@/lib/types";
 import type { ScanPageData, ScanSummary } from "@/lib/types_scans";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { useNow } from "@/lib/useNow";
-import { checkNames, planFacts } from "./planFacts";
+import { LiveRun, LiveStages } from "./LiveRun";
+import { checkNames, notInPlan, planFacts } from "./planFacts";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { scanPollInterval, scanStatusLabel } from "./queue";
 import { PlanAgainButton, PlanDecisionFooter, ScanActions } from "./ScanActions";
@@ -47,7 +48,6 @@ import {
   PlanDetails,
   QueuedNotice,
   RequestLog,
-  RunningNow,
   ScanFindings,
   ScanStats,
 } from "./ScanParts";
@@ -63,7 +63,8 @@ type Tab = (typeof TABS)[number];
  *  what changed since the last run first, its numbers once, the findings it
  *  reported (each a link to its page), how it ran and what it tested; the
  *  requests and the plan behind tabs. A plan that waits for approval leads
- *  with its facts and the decision. */
+ *  with its facts and the decision; a run under way, across the page, with
+ *  what it is doing now and every stage of it (LiveRun). */
 export function ScanPage() {
   const { scanId = "" } = useParams();
   const [state, setState] = useQueryState({ tab: "summary", show: "all" });
@@ -119,6 +120,8 @@ export function ScanPage() {
 
   const ran = hasRun(scan);
   const review = scan.status === "awaiting_approval";
+  // Under way, or about to be: nothing to report yet, the run itself to watch.
+  const underWay = isLive(scan) || scan.status === "queued";
   const sent = ran || isLive(scan) || endedEarly(scan);
   const canCompare = !!previous.data && ran;
 
@@ -161,6 +164,15 @@ export function ScanPage() {
         <PageBody className="space-y-4">
           {review ? (
             <PlanUnderReview scan={scan} windowEnd={project.data?.window_end} />
+          ) : underWay ? (
+            <>
+              {scan.status === "queued" ? (
+                <QueuedNotice scan={scan} />
+              ) : (
+                <LiveRun scan={scan} sent={Math.max(scan.progress?.sent ?? 0, requests.data?.rows.length ?? 0)} />
+              )}
+              <LiveStages scan={scan} />
+            </>
           ) : (
             <>
               {scan.status === "completed" && scan.summary && (
@@ -170,7 +182,7 @@ export function ScanPage() {
                   onCompare={canCompare ? () => setComparing(true) : undefined}
                 />
               )}
-              <RunState scan={scan} sentSoFar={Math.max(scan.progress?.sent ?? 0, requests.data?.rows.length ?? 0)} />
+              <RunState scan={scan} />
               <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
                 <div className="min-w-0 space-y-4">
                   {ran ? (
@@ -190,7 +202,7 @@ export function ScanPage() {
                   {ran && <SeenApi key={`seen-api-${scan.id}`} scan={scan} />}
                 </div>
                 <div className="min-w-0 space-y-4">
-                  <HowItRan scan={scan} sentSoFar={requests.data?.rows.length ?? 0} />
+                  <HowItRan scan={scan} />
                   <WhatItTested scan={scan} />
                 </div>
               </div>
@@ -436,16 +448,14 @@ function ChangeLine({
   );
 }
 
-/** How the run stands beyond its numbers: waiting in line, running now,
- *  ended early, refused by the gate, rejected — then its numbers, once. */
-function RunState({ scan, sentSoFar }: { scan: ScanPageData; sentSoFar: number }) {
+/** How a run that is over stands beyond its numbers: ended early, refused by
+ *  the gate, rejected — then its numbers, once. (A run under way is LiveRun's.) */
+function RunState({ scan }: { scan: ScanPageData }) {
   const ran = hasRun(scan);
   const ended = endedEarly(scan);
   const incomplete = ran ? Object.values(scan.engines).filter((c) => c.failed).length : 0;
   return (
     <>
-      {scan.status === "queued" && <QueuedNotice scan={scan} />}
-      {isLive(scan) && <RunningNow progress={scan.progress} sent={sentSoFar} />}
       {ended && <EndedNotice scan={scan} again={false} />}
       {incomplete > 0 && !scan.partial_reason && <IncompleteNotice count={incomplete} />}
       {scan.status === "blocked" && <BlockedNotice reasons={scan.blocked_reasons} />}
@@ -464,9 +474,8 @@ function RunState({ scan, sentSoFar }: { scan: ScanPageData; sentSoFar: number }
 }
 
 /** The stages it went through, how each ended and how long it took. */
-function HowItRan({ scan, sentSoFar }: { scan: Scan; sentSoFar: number }) {
-  const running = isLive(scan);
-  const stages = (running ? scan.progress?.stages : scan.timeline) ?? [];
+function HowItRan({ scan }: { scan: Scan }) {
+  const stages = scan.timeline ?? [];
   return (
     <Panel className="overflow-hidden">
       <PanelHeader
@@ -475,19 +484,9 @@ function HowItRan({ scan, sentSoFar }: { scan: Scan; sentSoFar: number }) {
       />
       <div className="p-3.5">
         {stages.length > 0 ? (
-          <ScanStages
-            key={`stages-${scan.id}`}
-            stages={stages}
-            live={running}
-            engineRequests={running ? scan.progress?.requests : undefined}
-            sent={running ? Math.max(scan.progress?.sent ?? 0, sentSoFar) : undefined}
-          />
+          <ScanStages key={`stages-${scan.id}`} stages={stages} />
         ) : (
-          <p className="text-xs text-fg-muted">
-            {scan.status === "awaiting_approval" || scan.status === "queued" || scan.status === "approved"
-              ? "Not started."
-              : "No stages were recorded for this run."}
-          </p>
+          <p className="text-xs text-fg-muted">No stages were recorded for this run.</p>
         )}
       </div>
     </Panel>
@@ -500,11 +499,7 @@ function WhatItTested({ scan }: { scan: Scan }) {
   const checks = plan.test_classes ?? [];
   if (checks.length === 0) return null;
   const names = checkNames(checks);
-  const left = [
-    !scan.destructive ? "destructive tests" : "",
-    !checks.includes("network_services") && !checks.includes("host_discovery") ? "port scan" : "",
-    !plan.crawl && !checks.includes("host_discovery") ? "crawl" : "",
-  ].filter(Boolean);
+  const left = notInPlan(scan);
   return (
     <Panel className="overflow-hidden">
       <PanelHeader

@@ -1,11 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Radar } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, FlaskConical, Radar } from "lucide-react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { PageBody } from "@/components/layout/PageHeader";
 import {
-  Badge,
   Button,
   EmptyState,
   ErrorState,
@@ -15,7 +14,6 @@ import {
   SearchInput,
   Segmented,
   SortTh,
-  StatusDot,
   Table,
   TableSkeleton,
   Tabs,
@@ -29,61 +27,56 @@ import {
   Tr,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { cn } from "@/lib/cn";
 import { scanPath } from "@/lib/nav";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
-import type { ScanRow } from "@/lib/types";
-import { usePagination } from "@/lib/usePagination";
+import type { ScanRow, ScanStatus } from "@/lib/types";
+import { usePagination, useStoredPageSize } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useNow } from "@/lib/useNow";
 import { useSort } from "@/lib/useSort";
 import { KillSwitch } from "./KillSwitch";
+import { runWords, useLiveScans } from "./liveScans";
 import { NewScanButton, NewScanFromAddress } from "./NewScan";
 import { RowActions } from "./RowActions";
-import { ScanMonitorPanel } from "./ScanMonitorPanel";
-import { IN_FLIGHT, scanPollInterval, scanStatusLabel } from "./queue";
-import { loadScanPages, SCAN_PAGE_SIZE } from "./scanPages";
+import { RunningNowPanel, type RunTarget } from "./RunningNowPanel";
+import { RunStatusChip } from "./RunStatus";
+import { IN_FLIGHT, scanStatusLabel } from "./queue";
+import { loadScanPages, SCAN_PAGE_SIZE, type ScanKind } from "./scanPages";
 import { rowClick } from "./scanRun";
-import { entryScan, groupScans, pentestSummary, roundCount, type ScanEntry } from "./scanGroups";
+import { groupScans, pentestSummary, roundCount, type PentestSummary } from "./scanGroups";
 import { SchedulesList } from "./SchedulesList";
 import { RoundsWhen, ScanWhen } from "./ScanWhen";
 import { fetchTargets, TARGETS_KEY } from "./targets";
 
-// "active" is the URL's word for it (old links keep working): queued or running.
-const FILTERS = ["all", "active", "awaiting_approval", "completed", "failed", "partial"] as const;
-type Filter = (typeof FILTERS)[number];
-const VIEWS = ["scans", "schedules"] as const;
+const VIEWS = ["scans", "pentests", "schedules"] as const;
 type View = (typeof VIEWS)[number];
 
-/** A target as a line names it: its name, the project it belongs to, and
- *  its host name where it has no name. */
-interface Named {
-  name: string;
-  project: string;
-}
-
-/** A line of the list, with the target it names. */
-type Line = ScanEntry & { target: Named };
-
-type SortKey = "target" | "scan" | "status" | "findings" | "asked" | "when";
-const SORT: Record<SortKey, (e: Line) => string | number | null> = {
-  target: (e) => e.target.name.toLowerCase(),
-  scan: (e) =>
-    e.kind === "pentest" ? "Pentest" : `${SCAN_PROFILE[e.scan.profile].label} ${SCAN_INTENSITY[e.scan.intensity].label}`,
-  // Queued scans sort in their order in line.
-  status: (e) => {
-    const s = entryScan(e);
-    return `${SCAN_STATUS[s.status].label} ${String(s.queue_position ?? 0).padStart(6, "0")}`;
-  },
-  findings: (e) =>
-    e.kind === "pentest"
-      ? pentestSummary(e.rounds).findings
-      : e.scan.status === "completed"
-        ? e.scan.findings_total
-        : null,
-  asked: (e) => (e.kind === "pentest" ? e.rounds[0]! : e.scan).requested_by_name?.toLowerCase() ?? "",
-  when: (e) =>
-    Date.parse(e.kind === "pentest" ? pentestSummary(e.rounds).at : (e.scan.started_at ?? e.scan.created_at)),
+// The scans that stand alone. A run under way is in Running now, not here.
+const SCAN_FILTERS = ["all", "awaiting_approval", "completed", "partial", "failed", "cancelled"] as const;
+type ScanFilter = (typeof SCAN_FILTERS)[number];
+const SCAN_FILTER_LABEL: Record<ScanFilter, string> = {
+  all: "All",
+  awaiting_approval: "Needs approval",
+  completed: "Completed",
+  partial: "Partial",
+  failed: "Failed",
+  cancelled: "Cancelled",
 };
+
+// Pentests: each by its open round, or else by how its rounds came out.
+const PENTEST_FILTERS = ["all", "active", "awaiting_approval", "completed", "unfinished"] as const;
+type PentestFilter = (typeof PENTEST_FILTERS)[number];
+const PENTEST_FILTER_LABEL: Record<PentestFilter, string> = {
+  all: "All",
+  active: "In progress",
+  awaiting_approval: "Needs approval",
+  completed: "Completed",
+  unfinished: "Didn't finish",
+};
+
+/** Rows per page on offer; the choice is remembered in this browser. */
+const PAGE_SIZES = [10, 25, 50] as const;
 
 /** A run that ran to its end. */
 const completed = (s: ScanRow) => s.status === "completed" && !s.partial_reason;
@@ -92,25 +85,29 @@ const failed = (s: ScanRow) => ["failed", "killed", "blocked"].includes(s.status
 /** A run that ended with part of its plan undone (a budget, a time limit). */
 const partial = (s: ScanRow) => s.status === "completed" && !!s.partial_reason;
 
-/** Whether a line is in what a filter shows: a pentest by its open round,
- *  or — for how runs ended — by the round its line shows. */
-function shownBy(e: ScanEntry, filter: Filter): boolean {
-  if (filter === "all") return true;
-  if (filter === "active" || filter === "awaiting_approval") {
-    const s = e.kind === "pentest" ? pentestSummary(e.rounds).open : e.scan;
-    if (!s) return false;
-    return filter === "active" ? IN_FLIGHT.has(s.status) : s.status === "awaiting_approval";
-  }
-  const s = entryScan(e);
-  return filter === "completed" ? completed(s) : filter === "failed" ? failed(s) : partial(s);
-}
+const SCAN_SHOWN: Record<ScanFilter, (s: ScanRow) => boolean> = {
+  all: () => true,
+  awaiting_approval: (s) => s.status === "awaiting_approval",
+  completed,
+  partial,
+  failed,
+  cancelled: (s) => s.status === "cancelled",
+};
 
-/** "Nothing running · 3 waiting for approval": how scanning stands, from the
- *  runs on the list. */
-function statusLine(scans: readonly ScanRow[], approvals: boolean): string {
-  const running = scans.filter((s) => s.status === "running").length;
-  const queued = scans.filter((s) => s.status === "queued" || s.status === "approved").length;
-  const waiting = scans.filter((s) => s.status === "awaiting_approval").length;
+const PENTEST_SHOWN: Record<PentestFilter, (p: PentestSummary) => boolean> = {
+  all: () => true,
+  active: (p) => !!p.open && IN_FLIGHT.has(p.open.status),
+  awaiting_approval: (p) => p.open?.status === "awaiting_approval",
+  completed: (p) => !p.open && p.shown.status === "completed",
+  unfinished: (p) => !p.open && p.shown.status !== "completed",
+};
+
+/** "2 running · 1 queued · 3 waiting for approval": how scanning stands, from
+ *  the runs under way. */
+function statusLine(live: readonly ScanRow[], approvals: boolean): string {
+  const running = live.filter((s) => s.status === "running").length;
+  const queued = live.filter((s) => s.status === "queued" || s.status === "approved").length;
+  const waiting = live.filter((s) => s.status === "awaiting_approval").length;
   const parts = [
     running > 0 ? `${running.toLocaleString()} running` : queued > 0 ? "" : "Nothing running",
     queued > 0 ? `${queued.toLocaleString()} queued` : "",
@@ -119,97 +116,71 @@ function statusLine(scans: readonly ScanRow[], approvals: boolean): string {
   return parts.filter(Boolean).join(" · ");
 }
 
+/** One kind of run, the newest first, a page of the server's at a time; older
+ *  pages load on demand. Read now and then: what runs is followed live above. */
+function useRunList(kind: ScanKind) {
+  const [pages, setPages] = useState(1);
+  const query = useQuery({
+    queryKey: ["scans", "list", kind, pages],
+    queryFn: () => loadScanPages(pages, SCAN_PAGE_SIZE, kind),
+    // Keep the rows on screen while a further page loads.
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => ((q.state.data?.items ?? []).some((s) => IN_FLIGHT.has(s.status)) ? 5000 : 15_000),
+  });
+  const items = query.data?.items ?? [];
+  const total = query.data?.total ?? items.length;
+  return { query, items, total, more: Math.max(0, total - items.length), loadOlder: () => setPages((p) => p + 1) };
+}
+
+/** Whether a run, by what a person searches for: its target, project, who
+ *  asked, what kind of scan, how it stands. */
+function matcher(search: string, targetOf: (s: ScanRow) => RunTarget) {
+  const q = search.trim().toLowerCase();
+  if (!q) return () => true;
+  return (s: ScanRow) =>
+    [
+      targetOf(s).name,
+      targetOf(s).project,
+      s.target_hostname,
+      s.requested_by_name ?? "",
+      SCAN_PROFILE[s.profile].label,
+      SCAN_INTENSITY[s.intensity].label,
+      SCAN_STATUS[s.status].label,
+    ].some((v) => v.toLowerCase().includes(q));
+}
+
 export function ScansDashboardPage() {
   const { can } = useAuth();
   const navigate = useNavigate();
   // Approving and stopping are for those who run scans; the rest read.
   const operator = can("scans:run");
   const [params, setParams] = useQueryState({ q: "", filter: "all", view: "scans" });
-  const filters = FILTERS.filter((f) => operator || f !== "awaiting_approval");
-  const filter = oneOf<Filter>(params.filter, filters, "all");
   const view = oneOf<View>(params.view, VIEWS, "scans");
   const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
-  // The list arrives newest first, a page at a time; older pages load on demand.
-  const [pages, setPages] = useState(1);
-  // The pentests opened to show their rounds.
-  const [opened, setOpened] = useState<Set<string>>(new Set());
-  const toggleOpen = (id: string) =>
-    setOpened((cur) => {
-      const next = new Set(cur);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
 
-  const query = useQuery({
-    queryKey: ["scans", "pages", pages],
-    queryFn: () => loadScanPages(pages),
-    // Keep the rows on screen while a further page loads.
-    placeholderData: keepPreviousData,
-    // Poll so the dashboard shows live status while scans run. A plan that
-    // only awaits approval is not running: it is read at the idle rate.
-    refetchInterval: (q) => scanPollInterval(q.state.data?.items, { inFlight: 1500, idle: 8000 }),
-  });
+  const live = useLiveScans();
+  const scans = useRunList("scan");
+  const pentests = useRunList("pentest");
   // The targets' names and projects: a scan row carries its host name only.
   const targets = useQuery({ queryKey: TARGETS_KEY, queryFn: fetchTargets });
   const named = useMemo(
     () => new Map((targets.data ?? []).map((t) => [t.id, { name: t.label || t.hostname, project: t.project_name }])),
     [targets.data],
   );
-  const targetOf = (s: ScanRow): Named => named.get(s.target_id) ?? { name: s.target_hostname, project: "" };
-
-  const all = useMemo(() => query.data?.items ?? [], [query.data]);
-  const total = query.data?.total ?? all.length;
-  const more = Math.max(0, total - all.length);
-  const entries = useMemo(() => groupScans(all), [all]);
-  // Search first, so the tabs count what each would show.
-  const searched = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return entries;
-    const matches = (s: ScanRow) =>
-      [
-        named.get(s.target_id)?.name ?? "",
-        named.get(s.target_id)?.project ?? "",
-        s.target_hostname,
-        s.requested_by_name ?? "",
-        SCAN_PROFILE[s.profile].label,
-        SCAN_INTENSITY[s.intensity].label,
-        SCAN_STATUS[s.status].label,
-      ].some((v) => v.toLowerCase().includes(q));
-    return entries.filter((e) =>
-      e.kind === "pentest" ? "pentest".includes(q) || e.rounds.some(matches) : matches(e.scan),
-    );
-  }, [entries, named, search]);
-
-  // Each filter counts the lines it would show, as the monitor above counts runs:
-  // "Queued or running" is what its Running and Queue cells add up to.
-  const counts = useMemo(
-    () => Object.fromEntries(FILTERS.map((f) => [f, searched.filter((e) => shownBy(e, f)).length])) as Record<Filter, number>,
-    [searched],
+  const targetOf = useCallback(
+    (s: ScanRow): RunTarget => named.get(s.target_id) ?? { name: s.target_hostname, project: "" },
+    [named],
   );
-  const lines = useMemo<Line[]>(
-    () =>
-      searched
-        .filter((e) => shownBy(e, filter))
-        .map((e) => ({ ...e, target: targetOf(e.kind === "pentest" ? e.rounds[0]! : e.scan) })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [searched, filter, named],
+  const pentestCount = useMemo(() => groupScans(pentests.items).length, [pentests.items]);
+  const liveRows = live.data ?? [];
+  // The Scans tab counts what its list holds: a scan under way is in Running now instead.
+  const scanCount = Math.max(
+    0,
+    scans.total - liveRows.filter((s) => !s.pentest_id && IN_FLIGHT.has(s.status)).length,
   );
-  const { sort, toggle, sorted } = useSort(lines, SORT, { key: "when", dir: "desc" });
-  // A running scan's duration counts up; nothing ticks when none is running.
-  const now = useNow(all.some((s) => s.status === "running"));
-  const paging = usePagination(sorted, 15);
-  const labels: Record<Filter, string> = {
-    all: "All",
-    active: "Queued or running",
-    awaiting_approval: "Needs approval",
-    completed: "Completed",
-    failed: "Failed",
-    partial: "Partial",
-  };
 
   return (
-    <Tabs value={view} onValueChange={(v) => setParams({ view: v })}>
+    <Tabs value={view} onValueChange={(v) => setParams({ view: v, filter: "all" })}>
       <div className="border-b border-border bg-surface px-4 pt-5 sm:px-6">
         <div className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
           <div className="min-w-0">
@@ -217,134 +188,62 @@ export function ScansDashboardPage() {
               <h1 className="text-xl font-semibold tracking-[-0.015em] text-fg">Scans</h1>
               <InfoTip label="About Scans" side="bottom" align="start">
                 <p>Every scan is planned first and waits for a person&apos;s approval before anything is sent.</p>
+                <p>A pentest is a chain of scans, its rounds: each later round is designed from what the earlier ones found.</p>
                 <p>A schedule repeats a scan once it is approved; each run goes through the queue and the gate.</p>
                 <p>The kill switch halts all traffic at once.</p>
               </InfoTip>
             </div>
-            <p className="mt-1 text-sm text-fg-muted">{query.data ? statusLine(all, operator) : " "}</p>
+            <p className="mt-1 text-sm text-fg-muted">{live.data ? statusLine(liveRows, operator) : " "}</p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <KillSwitch />
             <NewScanButton size="sm" />
           </div>
         </div>
-        <TabsList aria-label="Scans and schedules">
-          <TabsTrigger value="scans">Scans</TabsTrigger>
+        <TabsList aria-label="Scans, pentests and schedules">
+          <TabsTrigger value="scans" count={scans.query.data && live.data ? scanCount : undefined}>
+            Scans
+          </TabsTrigger>
+          <TabsTrigger value="pentests" count={pentests.query.data ? pentestCount : undefined}>
+            Pentests
+          </TabsTrigger>
           <TabsTrigger value="schedules">Schedules</TabsTrigger>
         </TabsList>
       </div>
+      {view !== "schedules" && (
+        <PageBody className="pb-0 sm:pb-0">
+          {/* What runs now, whichever list is open: scans and pentests' rounds alike. */}
+          <RunningNowPanel live={liveRows} targetOf={targetOf} onOpenScan={(id) => navigate(scanPath(id))} />
+        </PageBody>
+      )}
       <TabsContent value="scans">
         <PageBody className="space-y-3">
-          {/* Is scanning healthy right now: who runs the scans, what runs and waits. */}
-          <ScanMonitorPanel onOpenScan={(id) => navigate(scanPath(id))} />
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-full sm:w-64">
-              <SearchInput
-                label="Search scans"
-                placeholder="Search target, project, person, status"
-                value={search}
-                onChange={(q) => {
-                  setSearch(q);
-                  paging.setPage(1);
-                }}
-              />
-            </div>
-            <Segmented<Filter>
-              label="Filter scans"
-              value={filter}
-              onChange={(f) => {
-                setParams({ filter: f });
-                paging.setPage(1);
-              }}
-              options={filters.map((f) => ({ value: f, label: labels[f], count: counts[f] }))}
-            />
-          </div>
-          <Panel className="overflow-hidden">
-            {query.isPending ? (
-              <TableSkeleton rows={5} cols={6} />
-            ) : query.isError ? (
-              <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
-            ) : lines.length > 0 ? (
-              <>
-                <Table
-                  className="@max-3xl:[&_tr>*:nth-child(5)]:hidden @max-3xl:[&_tr>*:nth-child(6)]:hidden @max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-sm:[&_tr>*:nth-child(3)]:hidden"
-                  framed={false}
-                >
-                  <Thead>
-                    <Tr>
-                      <SortTh sortKey="target" sort={sort} onSort={toggle}>
-                        Target
-                      </SortTh>
-                      <SortTh sortKey="scan" sort={sort} onSort={toggle}>
-                        Scan
-                      </SortTh>
-                      <SortTh sortKey="status" sort={sort} onSort={toggle}>
-                        Status
-                      </SortTh>
-                      <SortTh sortKey="findings" sort={sort} onSort={toggle}>
-                        Findings
-                      </SortTh>
-                      <SortTh sortKey="asked" sort={sort} onSort={toggle}>
-                        Asked by
-                      </SortTh>
-                      <SortTh sortKey="when" sort={sort} onSort={toggle}>
-                        When
-                      </SortTh>
-                      {operator && <Th className="text-right">Action</Th>}
-                    </Tr>
-                  </Thead>
-                  <Tbody>
-                    {paging.pageItems.map((e) =>
-                      e.kind === "scan" ? (
-                        <ScanLine key={e.scan.id} scan={e.scan} target={e.target} now={now} operator={operator} />
-                      ) : (
-                        <PentestLines
-                          key={e.id}
-                          rounds={e.rounds}
-                          target={e.target}
-                          now={now}
-                          open={opened.has(e.id)}
-                          onToggle={() => toggleOpen(e.id)}
-                          operator={operator}
-                        />
-                      ),
-                    )}
-                  </Tbody>
-                </Table>
-                <Pagination {...paging} />
-              </>
-            ) : all.length > 0 ? (
-              <EmptyState
-                title="No scans match"
-                description={
-                  more > 0
-                    ? "Try a different search or filter, or load older scans below."
-                    : "Try a different search or filter."
-                }
-              />
-            ) : (
-              <EmptyState
-                icon={Radar}
-                title="No scans yet"
-                description={operator ? "Start one with New scan." : "Scans of your projects show here."}
-              />
+          <ScansList
+            list={scans}
+            targetOf={targetOf}
+            search={search}
+            onSearch={setSearch}
+            filter={oneOf<ScanFilter>(params.filter, SCAN_FILTERS.filter((f) => operator || f !== "awaiting_approval"), "all")}
+            onFilter={(f) => setParams({ filter: f })}
+            operator={operator}
+          />
+        </PageBody>
+      </TabsContent>
+      <TabsContent value="pentests">
+        <PageBody className="space-y-3">
+          <PentestsList
+            list={pentests}
+            targetOf={targetOf}
+            search={search}
+            onSearch={setSearch}
+            filter={oneOf<PentestFilter>(
+              params.filter,
+              PENTEST_FILTERS.filter((f) => operator || f !== "awaiting_approval"),
+              "all",
             )}
-            {/* Search, filters and counts cover what is loaded; say so and offer the rest. */}
-            {more > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2">
-                <span className="font-mono text-xs text-fg-muted tabular-nums">
-                  Newest {all.length.toLocaleString()} of {total.toLocaleString()} scans loaded
-                </span>
-                <Button
-                  size="sm"
-                  loading={query.isFetching && query.isPlaceholderData}
-                  onClick={() => setPages((p) => p + 1)}
-                >
-                  Load {Math.min(SCAN_PAGE_SIZE, more).toLocaleString()} older
-                </Button>
-              </div>
-            )}
-          </Panel>
+            onFilter={(f) => setParams({ filter: f })}
+            operator={operator}
+          />
         </PageBody>
       </TabsContent>
       <TabsContent value="schedules">
@@ -357,9 +256,370 @@ export function ScansDashboardPage() {
   );
 }
 
+type RunList = ReturnType<typeof useRunList>;
+
+/** Search and filters over a list, with each filter's count. */
+function ListTools<F extends string>({
+  what,
+  search,
+  onSearch,
+  filter,
+  onFilter,
+  options,
+}: {
+  /** What the list holds, for the names of its search and filters: "scans". */
+  what: string;
+  search: string;
+  onSearch: (q: string) => void;
+  filter: F;
+  onFilter: (f: F) => void;
+  options: { value: F; label: string; count: number }[];
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="w-full sm:w-64">
+        <SearchInput
+          label={`Search ${what}`}
+          placeholder="Search target, project, person"
+          value={search}
+          onChange={onSearch}
+        />
+      </div>
+      <Segmented<F> label={`Filter ${what}`} value={filter} onChange={onFilter} options={options} />
+    </div>
+  );
+}
+
+/** Where a list stands against what the server has: the newest it loaded,
+ *  and the way to load older ones. Search, filters and counts cover what is
+ *  loaded; this says so. */
+function LoadOlder({ list, noun }: { list: RunList; noun: string }) {
+  if (list.more <= 0) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2">
+      <span className="font-mono text-xs text-fg-muted tabular-nums">
+        Newest {list.items.length.toLocaleString()} of {list.total.toLocaleString()} {noun} loaded
+      </span>
+      <Button
+        size="sm"
+        loading={list.query.isFetching && list.query.isPlaceholderData}
+        onClick={list.loadOlder}
+      >
+        Load {Math.min(SCAN_PAGE_SIZE, list.more).toLocaleString()} older
+      </Button>
+    </div>
+  );
+}
+
+/** The table's frame: loading, an error, nothing to show, or the rows and
+ *  their pager. */
+function ListFrame({
+  list,
+  noun,
+  empty,
+  children,
+}: {
+  list: RunList;
+  /** What the server's pages hold, for "Newest 200 of 450 scans loaded". */
+  noun: string;
+  empty: ReactNode | null;
+  children: ReactNode;
+}) {
+  return (
+    <Panel className="overflow-hidden">
+      {list.query.isPending ? (
+        <TableSkeleton rows={5} cols={6} />
+      ) : list.query.isError ? (
+        <ErrorState message={(list.query.error as Error).message} onRetry={() => void list.query.refetch()} />
+      ) : (
+        <>
+          {empty ?? children}
+          <LoadOlder list={list} noun={noun} />
+        </>
+      )}
+    </Panel>
+  );
+}
+
+/* ── The scans that stand alone ─────────────────────────────────────────── */
+
+type ScanSortKey = "target" | "scan" | "status" | "findings" | "asked" | "when";
+
+function ScansList({
+  list,
+  targetOf,
+  search,
+  onSearch,
+  filter,
+  onFilter,
+  operator,
+}: {
+  list: RunList;
+  targetOf: (s: ScanRow) => RunTarget;
+  search: string;
+  onSearch: (q: string) => void;
+  filter: ScanFilter;
+  onFilter: (f: ScanFilter) => void;
+  operator: boolean;
+}) {
+  // What runs or waits in line is in Running now; the plans waiting for a decision stay here.
+  const rows = useMemo(() => list.items.filter((s) => !IN_FLIGHT.has(s.status)), [list.items]);
+  const searched = useMemo(() => rows.filter(matcher(search, targetOf)), [rows, search, targetOf]);
+  const lines = useMemo(() => searched.filter(SCAN_SHOWN[filter]), [searched, filter]);
+  const sortBy: Record<ScanSortKey, (s: ScanRow) => string | number | null> = {
+    target: (s) => targetOf(s).name.toLowerCase(),
+    scan: (s) => `${SCAN_PROFILE[s.profile].label} ${SCAN_INTENSITY[s.intensity].label}`,
+    status: (s) => SCAN_STATUS[s.status].label,
+    findings: (s) => (s.status === "completed" ? s.findings_total : null),
+    asked: (s) => s.requested_by_name?.toLowerCase() ?? "",
+    when: (s) => Date.parse(s.started_at ?? s.created_at),
+  };
+  const { sort, toggle, sorted } = useSort(lines, sortBy, { key: "when", dir: "desc" });
+  const [size, setSize] = useStoredPageSize("rs.scans.pageSize", PAGE_SIZES, 25);
+  const paging = usePagination(sorted, size);
+  // Its lines have ended or wait for a decision: nothing here counts up.
+  const now = useNow(false);
+  const options = SCAN_FILTERS.filter((f) => operator || f !== "awaiting_approval").map((f) => ({
+    value: f,
+    label: SCAN_FILTER_LABEL[f],
+    count: searched.filter(SCAN_SHOWN[f]).length,
+  }));
+  const empty =
+    lines.length > 0 ? null : rows.length > 0 ? (
+      <EmptyState
+        title="No scans match"
+        description={list.more > 0 ? "Try a different search or filter, or load older scans below." : "Try a different search or filter."}
+      />
+    ) : (
+      <EmptyState
+        icon={Radar}
+        title={list.items.length > 0 ? "Every scan is under way" : "No scans yet"}
+        description={
+          list.items.length > 0
+            ? "They are in Running now above; they are listed here once they end."
+            : operator
+              ? "Start one with New scan."
+              : "Scans of your projects show here."
+        }
+      />
+    );
+  return (
+    <>
+      <ListTools
+        what="scans"
+        search={search}
+        onSearch={(q) => {
+          onSearch(q);
+          paging.setPage(1);
+        }}
+        filter={filter}
+        onFilter={(f) => {
+          onFilter(f);
+          paging.setPage(1);
+        }}
+        options={options}
+      />
+      <ListFrame list={list} noun="scans" empty={empty}>
+        <Table
+          className="@max-3xl:[&_tr>*:nth-child(5)]:hidden @max-3xl:[&_tr>*:nth-child(6)]:hidden @max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-sm:[&_tr>*:nth-child(3)]:hidden"
+          framed={false}
+        >
+          <Thead>
+            <Tr>
+              <SortTh sortKey="target" sort={sort} onSort={toggle}>
+                Target
+              </SortTh>
+              <SortTh sortKey="scan" sort={sort} onSort={toggle}>
+                Scan
+              </SortTh>
+              <SortTh sortKey="status" sort={sort} onSort={toggle}>
+                Status
+              </SortTh>
+              <SortTh sortKey="findings" sort={sort} onSort={toggle}>
+                Findings
+              </SortTh>
+              <SortTh sortKey="asked" sort={sort} onSort={toggle}>
+                Asked by
+              </SortTh>
+              <SortTh sortKey="when" sort={sort} onSort={toggle}>
+                Started
+              </SortTh>
+              {operator && <Th className="text-right">Action</Th>}
+            </Tr>
+          </Thead>
+          <Tbody>
+            {paging.pageItems.map((s) => (
+              <ScanLine key={s.id} scan={s} target={targetOf(s)} now={now} operator={operator} />
+            ))}
+          </Tbody>
+        </Table>
+        <Pagination
+          {...paging}
+          pageSizeOptions={PAGE_SIZES}
+          onPageSizeChange={(n) => {
+            setSize(n);
+            paging.setPage(1);
+          }}
+          numbered
+          noun={paging.total === 1 ? "scan" : "scans"}
+        />
+      </ListFrame>
+    </>
+  );
+}
+
+/* ── Pentests ───────────────────────────────────────────────────────────── */
+
+type PentestLine = { id: string; rounds: ScanRow[]; summary: PentestSummary };
+type PentestSortKey = "target" | "rounds" | "status" | "findings" | "asked" | "when";
+
+function PentestsList({
+  list,
+  targetOf,
+  search,
+  onSearch,
+  filter,
+  onFilter,
+  operator,
+}: {
+  list: RunList;
+  targetOf: (s: ScanRow) => RunTarget;
+  search: string;
+  onSearch: (q: string) => void;
+  filter: PentestFilter;
+  onFilter: (f: PentestFilter) => void;
+  operator: boolean;
+}) {
+  const all = useMemo<PentestLine[]>(
+    () =>
+      groupScans(list.items).flatMap((e) =>
+        e.kind === "pentest" ? [{ id: e.id, rounds: e.rounds, summary: pentestSummary(e.rounds) }] : [],
+      ),
+    [list.items],
+  );
+  const searched = useMemo(() => {
+    const matches = matcher(search, targetOf);
+    const q = search.trim().toLowerCase();
+    return all.filter((p) => !q || "pentest".includes(q) || p.rounds.some(matches));
+  }, [all, search, targetOf]);
+  const lines = useMemo(() => searched.filter((p) => PENTEST_SHOWN[filter](p.summary)), [searched, filter]);
+  const sortBy: Record<PentestSortKey, (p: PentestLine) => string | number | null> = {
+    target: (p) => targetOf(p.rounds[0]!).name.toLowerCase(),
+    rounds: (p) => p.rounds.length,
+    status: (p) => SCAN_STATUS[p.summary.shown.status].label,
+    findings: (p) => p.summary.findings,
+    asked: (p) => p.rounds[0]!.requested_by_name?.toLowerCase() ?? "",
+    when: (p) => Date.parse(p.summary.at),
+  };
+  const { sort, toggle, sorted } = useSort(lines, sortBy, { key: "when", dir: "desc" });
+  const [size, setSize] = useStoredPageSize("rs.scans.pageSize", PAGE_SIZES, 25);
+  const paging = usePagination(sorted, size);
+  // The pentests opened to show their rounds.
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const toggleOpen = (id: string) =>
+    setOpened((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const now = useNow(list.items.some((s) => s.status === "running"));
+  const options = PENTEST_FILTERS.filter((f) => operator || f !== "awaiting_approval").map((f) => ({
+    value: f,
+    label: PENTEST_FILTER_LABEL[f],
+    count: searched.filter((p) => PENTEST_SHOWN[f](p.summary)).length,
+  }));
+  const empty =
+    lines.length > 0 ? null : all.length > 0 ? (
+      <EmptyState
+        title="No pentests match"
+        description={list.more > 0 ? "Try a different search or filter, or load older rounds below." : "Try a different search or filter."}
+      />
+    ) : (
+      <EmptyState
+        icon={FlaskConical}
+        title="No pentests yet"
+        description="A pentest is planned from a target's page, a round at a time."
+      />
+    );
+  return (
+    <>
+      <ListTools
+        what="pentests"
+        search={search}
+        onSearch={(q) => {
+          onSearch(q);
+          paging.setPage(1);
+        }}
+        filter={filter}
+        onFilter={(f) => {
+          onFilter(f);
+          paging.setPage(1);
+        }}
+        options={options}
+      />
+      <ListFrame list={list} noun="rounds" empty={empty}>
+        <Table
+          className="@max-3xl:[&_tr>*:nth-child(5)]:hidden @max-3xl:[&_tr>*:nth-child(6)]:hidden @max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-sm:[&_tr>*:nth-child(3)]:hidden"
+          framed={false}
+        >
+          <Thead>
+            <Tr>
+              <SortTh sortKey="target" sort={sort} onSort={toggle}>
+                Target
+              </SortTh>
+              <SortTh sortKey="rounds" sort={sort} onSort={toggle}>
+                Rounds
+              </SortTh>
+              <SortTh sortKey="status" sort={sort} onSort={toggle}>
+                Status
+              </SortTh>
+              <SortTh sortKey="findings" sort={sort} onSort={toggle}>
+                Findings
+              </SortTh>
+              <SortTh sortKey="asked" sort={sort} onSort={toggle}>
+                Asked by
+              </SortTh>
+              <SortTh sortKey="when" sort={sort} onSort={toggle}>
+                Started
+              </SortTh>
+              {operator && <Th className="text-right">Action</Th>}
+            </Tr>
+          </Thead>
+          <Tbody>
+            {paging.pageItems.map((p) => (
+              <PentestLines
+                key={p.id}
+                rounds={p.rounds}
+                target={targetOf(p.rounds[0]!)}
+                now={now}
+                open={opened.has(p.id)}
+                onToggle={() => toggleOpen(p.id)}
+                operator={operator}
+              />
+            ))}
+          </Tbody>
+        </Table>
+        <Pagination
+          {...paging}
+          pageSizeOptions={PAGE_SIZES}
+          onPageSizeChange={(n) => {
+            setSize(n);
+            paging.setPage(1);
+          }}
+          numbered
+          noun={paging.total === 1 ? "pentest" : "pentests"}
+        />
+      </ListFrame>
+    </>
+  );
+}
+
+/* ── The lines ──────────────────────────────────────────────────────────── */
+
 /** The target's name over its project; the name opens the line's scan on
  *  its page (the whole line does too). */
-function TargetCell({ target, to, label }: { target: Named; to?: string; label?: string }) {
+function TargetCell({ target, to, label }: { target: RunTarget; to?: string; label?: string }) {
   return (
     <div className="min-w-0">
       {to ? (
@@ -379,24 +639,29 @@ function TargetCell({ target, to, label }: { target: Named; to?: string; label?:
   );
 }
 
+/** A scan's status as its line shows it: a chip, and "partial" beside one
+ *  that completed without finishing its plan. */
+function ScanStatus({ scan: s }: { scan: ScanRow }) {
+  return <RunStatusChip status={s.status} label={runWords(s)} partial={s.status === "completed" && !!s.partial_reason} />;
+}
+
 /** One scan's line: the target and its project, the scan, how it stands,
  *  who asked. The line opens the scan's page. */
 function ScanLine({
   scan: s,
   target,
-  now,
   operator,
+  now,
   round = false,
 }: {
   scan: ScanRow;
-  target: Named;
-  now: number;
+  target: RunTarget;
   operator: boolean;
+  now: number;
   /** A round inside its pentest's lines: named by its number, indented. */
   round?: boolean;
 }) {
   const navigate = useNavigate();
-  const st = SCAN_STATUS[s.status];
   const pending = IN_FLIGHT.has(s.status) || s.status === "awaiting_approval";
   const kind = `${SCAN_PROFILE[s.profile].label} · ${SCAN_INTENSITY[s.intensity].label}`;
   const label = `Open the scan: ${round ? `round ${s.round}, ` : ""}${target.name}, ${SCAN_PROFILE[s.profile].label}, ${scanStatusLabel(s)}`;
@@ -419,7 +684,7 @@ function ScanLine({
           {/* The Scan and Status columns fold in here when the table is narrow. */}
           <div className="text-xs text-fg-subtle @2xl:hidden">{kind}</div>
           <div className="mt-1 @sm:hidden">
-            <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
+            <ScanStatus scan={s} />
           </div>
         </div>
       </Td>
@@ -429,12 +694,7 @@ function ScanLine({
         {s.schedule_id && <span className="ml-1.5 text-2xs text-fg-subtle">scheduled</span>}
       </Td>
       <Td>
-        <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
-        {s.status === "completed" && s.partial_reason && (
-          <Badge tone="outline" className="ml-1.5" title="This run did not finish its plan">
-            partial
-          </Badge>
-        )}
+        <ScanStatus scan={s} />
       </Td>
       <Td className="font-mono text-xs tabular-nums text-fg">
         {s.status === "completed" ? s.findings_total.toLocaleString() : pending ? "…" : "—"}
@@ -454,6 +714,48 @@ function ScanLine({
   );
 }
 
+// A round's square: ink for one that ran, the accent for the one at work, a
+// hue where one did not end well, an outline for one that waits or was turned down.
+const ROUND_SQUARE: Partial<Record<ScanStatus, string>> = {
+  completed: "bg-fg-muted",
+  running: "bg-accent-line animate-[rs-pulse_1.6s_ease-in-out_infinite]",
+  queued: "border border-border-strong",
+  approved: "border border-border-strong",
+  awaiting_approval: "border border-sev-medium bg-[color-mix(in_srgb,var(--sev-medium)_12%,var(--surface))]",
+  failed: "bg-danger",
+  killed: "bg-danger",
+  blocked: "bg-danger",
+  cancelled: "border border-dashed border-border-strong",
+  rejected: "border border-dashed border-border-strong",
+};
+
+/** A pentest's rounds as squares, one each in order, then how many. */
+function RoundSquares({ rounds }: { rounds: readonly ScanRow[] }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span aria-hidden className="flex gap-[3px]">
+        {rounds.map((r) => (
+          <span
+            key={r.id}
+            title={`Round ${r.round}: ${SCAN_STATUS[r.status].label}`}
+            className={cn("size-2.5 shrink-0 rounded-[2px]", ROUND_SQUARE[r.status] ?? "bg-surface-active")}
+          />
+        ))}
+      </span>
+      <span className="text-xs whitespace-nowrap text-fg-muted">{roundCount(rounds.length)}</span>
+    </div>
+  );
+}
+
+/** What a pentest's line says of how it stands: its open round's status,
+ *  named by the round ("Round 2 running · 7/26"), or how its rounds came out. */
+function pentestWords(p: PentestSummary, rounds: number): string {
+  if (!p.open) return SCAN_STATUS[p.shown.status].label;
+  const words = runWords(p.open);
+  const lower = words.charAt(0).toLowerCase() + words.slice(1);
+  return rounds > 1 || p.open.round ? `Round ${p.open.round ?? rounds} ${lower}` : words;
+}
+
 /** A pentest's rounds as one line — its findings each counted once, its time
  *  added up, the round that waits and its action — which opens to list
  *  each round. */
@@ -466,16 +768,15 @@ function PentestLines({
   operator,
 }: {
   rounds: ScanRow[];
-  target: Named;
+  target: RunTarget;
   now: number;
   open: boolean;
   onToggle: () => void;
   operator: boolean;
 }) {
   const p = pentestSummary(rounds);
-  const st = SCAN_STATUS[p.shown.status];
-  const label = scanStatusLabel(p.shown);
-  const status = p.open && rounds.length > 1 ? `Round ${p.open.round}: ${label}` : label;
+  const words = pentestWords(p, rounds.length);
+  const status = <RunStatusChip status={p.open?.status ?? p.shown.status} label={words} />;
   const count = roundCount(rounds.length);
   return (
     <>
@@ -497,19 +798,14 @@ function PentestLines({
             <div className="min-w-0">
               <TargetCell target={target} />
               <div className="text-xs text-fg-subtle @2xl:hidden">Pentest · {count}</div>
-              <div className="mt-1 @sm:hidden">
-                <StatusDot tone={st.tone} label={status} pulse={p.shown.status === "running"} />
-              </div>
+              <div className="mt-1 @sm:hidden">{status}</div>
             </div>
           </div>
         </Td>
         <Td>
-          <span className="text-sm text-fg">Pentest</span>
-          <span className="ml-1.5 font-mono text-2xs text-fg-subtle">{count}</span>
+          <RoundSquares rounds={rounds} />
         </Td>
-        <Td>
-          <StatusDot tone={st.tone} label={status} pulse={p.shown.status === "running"} />
-        </Td>
+        <Td>{status}</Td>
         <Td
           className="font-mono text-xs tabular-nums text-fg"
           title={p.findings !== null ? "Each finding counted once, however many rounds reported it" : undefined}

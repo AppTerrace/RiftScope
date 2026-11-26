@@ -7,9 +7,20 @@ import type { ScanMonitor, ScanStage } from "@/lib/types_scans";
 import { renderApp, stubApi } from "@/test/harness";
 import { scanStatusLabel } from "./queue";
 import { ScanDetailDialog } from "./ScanDetailDialog";
-import { ScanMonitorPanel } from "./ScanMonitorPanel";
+import { RunningNowPanel } from "./RunningNowPanel";
 import { ScanStages } from "./ScanStages";
-import { formatStageTime, progressBrief, progressTitle, stageSeconds, summarizeStages } from "./stages";
+import {
+  clockTime,
+  countStages,
+  formatStageTime,
+  groupStages,
+  plannedStages,
+  progressBrief,
+  progressTitle,
+  stageLabel,
+  stageSeconds,
+  summarizeStages,
+} from "./stages";
 
 const stage = (key: string, state: ScanStage["state"], over: Partial<ScanStage> = {}): ScanStage => ({
   key,
@@ -50,6 +61,56 @@ describe("the stages of a run", () => {
     expect(sum).toMatchObject({ total: 5, ended: 5, problems: 2, skipped: 1 });
     expect(sum.slowest?.key).toBe("cors_misconfig");
     expect(sum.seconds).toBeCloseTo(17.72);
+  });
+
+  it("groups a run's stages by the part of the run they belong to, in the order it reaches them", () => {
+    const run = [
+      stage("auth.login", "done", { kind: "auth" }),
+      stage("security_headers", "done"),
+      stage("nuclei", "running"),
+      stage("store", "pending"),
+      // A stage the plan did not list is added where it happens: it still reads as a check.
+      stage("cors_misconfig", "pending"),
+    ];
+    expect(groupStages(run).map((g) => [g.group, g.stages.map((s) => s.key)])).toEqual([
+      ["prepare", ["auth.login"]],
+      ["checks", ["security_headers", "cors_misconfig"]],
+      ["engines", ["nuclei"]],
+      ["finish", ["store"]],
+    ]);
+    expect(countStages([...RUN, stage("zap", "skipped"), stage("open_redirect", "running"), stage("http_methods", "pending")])).toEqual({
+      total: 7,
+      done: 2,
+      running: 1,
+      waiting: 1,
+      ended: 5,
+      others: [
+        { state: "partial", n: 1 },
+        { state: "failed", n: 1 },
+        { state: "skipped", n: 1 },
+      ],
+    });
+  });
+
+  it("reads the stages a plan will go through before the run begins", () => {
+    const planned = plannedStages({
+      crawl: true,
+      test_classes: ["nuclei", "security_headers", "zap", "cors_misconfig"],
+      destructive_classes: ["active_sql_injection"],
+    });
+    expect(planned.map((s) => `${s.kind}:${s.key}`)).toEqual([
+      "crawl:crawl",
+      "check:security_headers",
+      "check:cors_misconfig",
+      "engine:nuclei",
+      "engine:zap",
+      "destructive:active_sql_injection",
+      "store:store",
+    ]);
+    expect(planned.every((s) => s.state === "pending")).toBe(true);
+    // A destructive test is named as its approver knew it.
+    expect(stageLabel("active_sql_injection")).toBe("SQL injection");
+    expect([0, 59_400, 255_000, 3_729_000].map(clockTime)).toEqual(["0:00", "0:59", "4:15", "1:02:09"]);
   });
 
   it("says what a running scan is doing, and where it is for a list row", () => {
@@ -295,19 +356,25 @@ const MONITOR: ScanMonitor = {
   alerts: [],
 };
 
-describe("the scan monitor", () => {
+// The scan monitor (GET /system/scan-monitor) is read into the head of the
+// Scans page's Running now panel: who executes the scans, the slots in use,
+// how the day went, and anything that needs attention.
+describe("Running now · the scan monitor", () => {
   afterEach(() => vi.unstubAllGlobals());
+  const nobody = () => ({ name: "", project: "" });
 
-  it("says who runs the scans, what runs and waits, and how the day went", async () => {
+  it("says who runs the scans, how many slots are in use, and how the day went", async () => {
     stubApi((_method, path) => (path === "/system/scan-monitor" ? MONITOR : undefined));
-    renderApp(<ScanMonitorPanel />, { permissions: ["scans:run"] });
-    const panel = await screen.findByRole("region", { name: "Scan monitor" });
-    expect(within(panel).getByText("worker-1")).toHaveAttribute("title", "scan-1 · pid 7");
+    renderApp(<RunningNowPanel live={[]} targetOf={nobody} />, { permissions: ["scans:run"] });
+    const panel = await screen.findByRole("region", { name: "Running now" });
+    expect(await within(panel).findByText("worker-1")).toHaveAttribute("title", "scan-1 · pid 7");
     expect(within(panel).getByText("reporting")).toBeInTheDocument();
     expect(within(panel).getByText("just now")).toBeInTheDocument();
-    expect(within(panel).getByText("of 2")).toBeInTheDocument();
-    expect(within(panel).getByText(/waiting · oldest 4 min 12 s · 1 to approve/)).toBeInTheDocument();
-    expect(within(panel).getByText("12 completed · 1 partial · 1 failed")).toBeInTheDocument();
+    expect(within(panel).getByText("1 of 2 slots in use")).toBeInTheDocument();
+    expect(within(panel).getByText("Nothing is running.")).toBeInTheDocument();
+    expect(
+      within(panel).getByText("Last 24 h: 12 completed · 1 partial · 1 failed · oldest in line 4 min 12 s"),
+    ).toBeInTheDocument();
     expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -336,7 +403,7 @@ describe("the scan monitor", () => {
           }
         : undefined,
     );
-    renderApp(<ScanMonitorPanel onOpenScan={onOpenScan} />, { permissions: ["scans:run"] });
+    renderApp(<RunningNowPanel live={[]} targetOf={nobody} onOpenScan={onOpenScan} />, { permissions: ["scans:run"] });
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Needs attention: Executor 'worker-1' stopped responding 7 min ago");
     expect(screen.getByText("not responding")).toBeInTheDocument();
@@ -345,11 +412,12 @@ describe("the scan monitor", () => {
     expect(onOpenScan).toHaveBeenCalledWith("s9");
   });
 
-  it("is not asked for by someone who does not run scans", async () => {
+  it("is not asked for by someone who does not run scans, who still sees what runs", async () => {
     const calls = stubApi(() => MONITOR);
-    const { container } = renderApp(<ScanMonitorPanel />, { permissions: ["targets:read"] });
+    renderApp(<RunningNowPanel live={[]} targetOf={nobody} />, { permissions: ["targets:read"] });
+    expect(await screen.findByText("Nothing is running.")).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(container).toBeEmptyDOMElement();
     expect(calls).toEqual([]);
+    expect(screen.queryByText(/slots in use/)).not.toBeInTheDocument();
   });
 });

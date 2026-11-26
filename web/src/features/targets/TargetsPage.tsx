@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Crosshair, Plus } from "lucide-react";
-import { useMemo } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
@@ -26,11 +26,14 @@ import {
   Tr,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { liveByTarget, useLiveScans } from "@/features/scans/liveScans";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { TARGET_TYPE } from "@/lib/labels";
 import { targetPath } from "@/lib/nav";
 import { TARGET_FILTER_LABEL, targetState, type TargetFilter, type TargetStateKey } from "@/lib/targetState";
 import type { Project, TargetType } from "@/lib/types";
+import type { ScanRow } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 import { usePagination } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
@@ -42,7 +45,9 @@ import { TARGET_CELL } from "./TargetAddress";
 import { TargetName } from "./TargetName";
 import { TargetStateChip } from "./TargetStateChip";
 import { TargetTypeLabel } from "./TargetTypeLabel";
-import { lastRunName, lastRunNote, plural } from "./targetOverview";
+import { lastRunWhen, plural } from "./targetOverview";
+import { countRuns, runFilterOf, type RunFilter } from "./runFilters";
+import { RunStrip, TargetRunCell, TargetRunFoot } from "./TargetRuns";
 
 // "actionable" stays the address of "Ready to scan", so old links keep working.
 const FILTERS = ["all", "actionable", "needs_verification", "letter_in_review", "not_scannable"] as const;
@@ -149,9 +154,23 @@ export function TargetsPage() {
     for (const t of narrowed) out[FILTER_OF[targetState(t).filter]] += 1;
     return out;
   }, [narrowed]);
+  // The runs under way, each by its target: shown in full while they work,
+  // and counted in the strip above the table, which narrows it further.
+  const live = useLiveScans();
+  const liveOf = useMemo(() => liveByTarget(live.data), [live.data]);
+  const runOf = (t: TargetSummary) => runFilterOf(t.last_run?.status ?? t.last_scan_status, liveOf.get(t.id));
+  const runCounts = countRuns(narrowed, runOf);
+  const [run, setRun] = useState<RunFilter | null>(null);
+  // A count that has emptied (its run ended) narrows nothing any more.
+  const byRun = run && runCounts[run] > 0 ? run : null;
   const filtered = useMemo(
-    () => (filter === "all" ? narrowed : narrowed.filter((t) => FILTER_OF[targetState(t).filter] === filter)),
-    [narrowed, filter],
+    () =>
+      narrowed.filter(
+        (t) =>
+          (filter === "all" || FILTER_OF[targetState(t).filter] === filter) &&
+          (!byRun || runFilterOf(t.last_run?.status ?? t.last_scan_status, liveOf.get(t.id)) === byRun),
+      ),
+    [narrowed, filter, byRun, liveOf],
   );
   const { sort, toggle, sorted } = useSort(filtered, SORT, { key: "risk", dir: "desc" });
   const paging = usePagination(sorted, PAGE_SIZE);
@@ -242,6 +261,16 @@ export function TargetsPage() {
           )}
         </div>
         <Panel className="overflow-hidden">
+          {query.data && (
+            <RunStrip
+              counts={runCounts}
+              value={byRun}
+              onChange={(f) => {
+                setRun(f);
+                paging.setPage(1);
+              }}
+            />
+          )}
           {query.isPending ? (
             <TableSkeleton rows={4} cols={6} />
           ) : query.isError ? (
@@ -277,41 +306,48 @@ export function TargetsPage() {
                   </Tr>
                 </Thead>
                 <Tbody>
-                  {rows.map((t) => (
-                    <Tr key={t.id}>
-                      <Td className={TARGET_CELL}>
-                        <TargetName target={t} to={targetPath(t.project_id, t.id)}>
-                          <div className="truncate text-xs text-fg-subtle @4xl:hidden">
-                            {TARGET_TYPE[t.type]}
-                            <span className="@3xl:hidden"> · {t.project_name}</span>
-                          </div>
-                        </TargetName>
-                      </Td>
-                      <Td>
-                        <TargetTypeLabel type={t.type} />
-                      </Td>
-                      <Td className="whitespace-nowrap">
-                        <Link to={`/projects/${t.project_id}`} className="text-fg-muted hover:text-fg">
-                          {t.project_name}
-                        </Link>
-                      </Td>
-                      <Td className="whitespace-nowrap">
-                        <TargetStateChip target={t} />
-                      </Td>
-                      <Td>
-                        {t.last_run || t.last_scan_at || total(t.open_findings) > 0 ? (
-                          <OpenFindingsCell counts={t.open_findings} />
-                        ) : (
-                          <span className="text-xs whitespace-nowrap text-fg-subtle">
-                            {t.type === "mobile_app" ? "Not analysed yet" : "Not scanned yet"}
-                          </span>
-                        )}
-                      </Td>
-                      <Td className="whitespace-nowrap">
-                        <LastRunCell target={t} canVerify={can("targets:verify")} />
-                      </Td>
-                    </Tr>
-                  ))}
+                  {rows.map((t) => {
+                    const liveRun = liveOf.get(t.id);
+                    const running = liveRun?.status === "running";
+                    return (
+                      <Fragment key={t.id}>
+                        <Tr className={cn(running && "bg-accent-weak/50")}>
+                          <Td className={TARGET_CELL}>
+                            <TargetName target={t} to={targetPath(t.project_id, t.id)}>
+                              <div className="truncate text-xs text-fg-subtle @4xl:hidden">
+                                {TARGET_TYPE[t.type]}
+                                <span className="@3xl:hidden"> · {t.project_name}</span>
+                              </div>
+                            </TargetName>
+                          </Td>
+                          <Td>
+                            <TargetTypeLabel type={t.type} />
+                          </Td>
+                          <Td className="whitespace-nowrap">
+                            <Link to={`/projects/${t.project_id}`} className="text-fg-muted hover:text-fg">
+                              {t.project_name}
+                            </Link>
+                          </Td>
+                          <Td className="whitespace-nowrap">
+                            <TargetStateChip target={t} />
+                          </Td>
+                          <Td>
+                            {t.last_run || t.last_scan_at || total(t.open_findings) > 0 ? (
+                              <OpenFindingsCell counts={t.open_findings} />
+                            ) : (
+                              <span className="text-xs whitespace-nowrap text-fg-subtle">
+                                {t.type === "mobile_app" ? "Not analysed yet" : "Not scanned yet"}
+                              </span>
+                            )}
+                          </Td>
+                          <Td className="whitespace-nowrap">
+                            <LastRunCell target={t} live={liveRun} canVerify={can("targets:verify")} />
+                          </Td>
+                        </Tr>
+                        {running && <TargetRunFoot live={liveRun!} columns={6} />}
+                      </Fragment>
+                    );
+                  })}
                 </Tbody>
               </Table>
               <Pagination {...paging} />
@@ -336,9 +372,10 @@ export function TargetsPage() {
   );
 }
 
-/** A target's newest run — or, where nothing has run and its ownership is
- *  what stands in the way, the way to verify it or who it waits for. */
-function LastRunCell({ target: t, canVerify }: { target: TargetSummary; canVerify: boolean }) {
+/** A target's newest run — the one at work in full, or its status over what
+ *  it was and when — or, where nothing has run and its ownership is what
+ *  stands in the way, the way to verify it or who it waits for. */
+function LastRunCell({ target: t, live, canVerify }: { target: TargetSummary; live?: ScanRow; canVerify: boolean }) {
   const key = targetState(t).key;
   const settings = `${targetPath(t.project_id, t.id)}?tab=settings`;
   if (key === "needs_verification" && canVerify) {
@@ -362,12 +399,14 @@ function LastRunCell({ target: t, canVerify }: { target: TargetSummary; canVerif
     );
   }
   const run = t.last_run;
-  if (!run) return <span className="text-xs text-fg-subtle">Never</span>;
   return (
-    <div>
-      <div className="text-xs text-fg">{lastRunName(run)}</div>
-      <div className="text-2xs text-fg-subtle tabular-nums">{lastRunNote(run)}</div>
-    </div>
+    <TargetRunCell
+      status={run?.status}
+      live={live}
+      note={run ? lastRunWhen(run) : undefined}
+      label={run?.kind === "build" && run.status === "completed" ? "Analysed" : undefined}
+      empty={<span className="text-xs text-fg-subtle">Never</span>}
+    />
   );
 }
 

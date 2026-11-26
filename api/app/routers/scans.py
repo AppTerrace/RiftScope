@@ -1,9 +1,9 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, func, select
 
 from app import audit, entitlements, notify, target_identities
 from app import flows as target_flows
@@ -535,12 +535,26 @@ def list_all_scans(
     response: Response,
     limit: PageLimit = 200,
     offset: PageOffset = 0,
+    kind: Literal["scan", "pentest"] | None = None,
+    scan_status: Annotated[list[ScanStatus] | None, Query(alias="status")] = None,
 ) -> list[ScanRowOut]:
-    """Dashboard: scans across visible projects, newest first."""
+    """Dashboard: scans across visible projects, newest first.
+
+    ``kind`` keeps the scans that stand alone ("scan") or the rounds of
+    pentests ("pentest"), so each has a list and a total of its own;
+    ``status``, which may be given more than once, keeps those statuses
+    (the runs under way, say). The total counts what is kept."""
     from app.models import Project
 
     eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
-    return _scan_page(db, response, Scan.project_id.in_(eng_ids), limit, offset)
+    where: ColumnElement[bool] = Scan.project_id.in_(eng_ids)
+    if kind == "scan":
+        where = and_(where, Scan.pentest_id.is_(None))
+    elif kind == "pentest":
+        where = and_(where, Scan.pentest_id.is_not(None))
+    if scan_status:
+        where = and_(where, Scan.status.in_(scan_status))
+    return _scan_page(db, response, where, limit, offset)
 
 
 @router.get("/targets/{target_id}/scans", response_model=list[ScanRowOut])
