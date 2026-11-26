@@ -1194,12 +1194,17 @@ class ScanSchedule(TimestampMixin, Base):
     options: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
     )
-    # When to run: "interval" (every interval_hours), "daily" (time_of_day, UTC)
-    # or "weekly" (weekdays 0=Monday..6=Sunday at time_of_day, UTC).
+    # When to run: "interval" (every interval_hours), "daily" (time_of_day) or
+    # "weekly" (weekdays 0=Monday..6=Sunday at time_of_day), in ``timezone``.
     cadence: Mapped[str] = mapped_column(String(16), nullable=False)
     interval_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
     time_of_day: Mapped[str | None] = mapped_column(String(5), nullable=True)
     weekdays: Mapped[list[int] | None] = mapped_column(JSONB, nullable=True)
+    # The IANA zone time_of_day and weekdays are in ("Asia/Jakarta"); "UTC"
+    # for every schedule made before a zone could be chosen.
+    timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="UTC", server_default="UTC"
+    )
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

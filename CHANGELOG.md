@@ -16,6 +16,10 @@ built before versions were released is in `README.md`, *Build phases*.
   browser keep its sandbox. `RS_SECCOMP_PROFILE` names it for the root
   `compose.yaml`; the offline compose file uses it.
 - `RS_RENDER_SANDBOX` (`auto`, `required`, `off`).
+- A schedule's time of day is in a **time zone** you choose (the browser's
+  own when a schedule is made). Schedules that exist keep meaning UTC.
+- `deploy/backup.sh` and `deploy/restore.sh`, and *Backup, restore and
+  upgrade* in the deployment guide.
 - Released images: a tag builds `riftscope-api` and `riftscope-web` with every
   engine required, and publishes them with a bill of materials.
 
@@ -36,6 +40,6 @@ built before versions were released is in `README.md`, *Build phases*.
 - CI asks the advisory databases about the locked dependencies on every push.
 
 ### Upgrading
-- Migration `0056` (a column on `scan_executors`); the api applies it when it
-  starts.
+- Migrations `0056` (a column on `scan_executors`) and `0057` (a schedule's
+  time zone); the api applies them when it starts.
 - `RS_RENDER_NO_SANDBOX=true` keeps meaning what it meant.

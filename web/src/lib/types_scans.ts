@@ -59,10 +59,12 @@ export interface ScanSchedule extends ScanRecipe {
   name: string;
   cadence: ScheduleCadence;
   interval_hours: number | null;
-  /** "HH:MM", UTC. */
+  /** "HH:MM", in `timezone`. */
   time_of_day: string | null;
-  /** 0 = Monday … 6 = Sunday. */
+  /** 0 = Monday … 6 = Sunday, in `timezone`. */
   weekdays: number[] | null;
+  /** The IANA zone the time of day is in; absent from an older API, which meant UTC. */
+  timezone?: string;
   cadence_label: string;
   enabled: boolean;
   next_run_at: string | null;
@@ -90,6 +92,8 @@ export interface ScanScheduleBody extends ScanRecipe {
   interval_hours: number | null;
   time_of_day: string | null;
   weekdays: number[] | null;
+  /** The IANA zone the time of day is in; UTC when left out. */
+  timezone?: string;
   enabled: boolean;
 }
 

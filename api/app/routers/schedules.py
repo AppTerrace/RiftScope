@@ -50,6 +50,7 @@ def schedule_out(db: DbSession, sched: ScanSchedule) -> ScanScheduleOut:
         interval_hours=sched.interval_hours,
         time_of_day=sched.time_of_day,
         weekdays=sched.weekdays,
+        timezone=sched.timezone or "UTC",
         cadence_label=schedules.describe(sched),
         enabled=sched.enabled,
         next_run_at=sched.next_run_at,
@@ -102,6 +103,7 @@ def _apply(sched: ScanSchedule, body: ScanScheduleIn) -> None:
     sched.interval_hours = body.interval_hours
     sched.time_of_day = body.time_of_day
     sched.weekdays = body.weekdays
+    sched.timezone = body.timezone
 
 
 def _refuse_if_window_closed(sched: ScanSchedule, now: datetime) -> None:

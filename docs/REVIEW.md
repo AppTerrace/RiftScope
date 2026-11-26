@@ -120,7 +120,7 @@ false-positive memory; Jira and GitHub issue sync.
 - The kill switch reaches worker-run scans within one poll (2 s), not at the
   next request; so does their live progress (the check at work, Nuclei's
   counters), which the worker publishes to `scan_live_progress` each poll.
-- Schedules are in UTC only.
+- ~~Schedules are in UTC only.~~ A schedule names its time zone (26 November).
 - Per-target excluded paths do not bind Nuclei (its HTTPS is a tunnel the proxy
   cannot see into); the plan says so.
 - Per-target extra headers refuse `Authorization`, `Cookie` and `User-Agent`.
