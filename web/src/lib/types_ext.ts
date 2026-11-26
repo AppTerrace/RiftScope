@@ -542,6 +542,8 @@ export interface ScanSettings {
   request_timeout_seconds: number;
   /** 0 = no cap. */
   max_requests_per_scan: number;
+  /** Minutes one scan may run; 0 = no limit. */
+  max_scan_minutes: number;
   user_agent: string;
   nuclei_rate_limit: number;
   /** Seconds a Nuclei run may take before it is stopped and its findings kept. */

@@ -50,6 +50,10 @@ class ScanSettings(BaseModel):
     # and, through the scope proxy, an external engine's. When reached the
     # scan stops probing and keeps what it found.
     max_requests_per_scan: int = Field(default=5000, ge=0, le=1_000_000)
+    # How long one scan may run, in minutes (0 = no limit). When reached the
+    # scan sends nothing more, keeps what it found and is a partial result —
+    # as with the request budget. An engine gets what is left of it.
+    max_scan_minutes: int = Field(default=240, ge=0, le=10_080)
     # Sent on every request, so the target's owner can recognise (or allow-list)
     # assessment traffic in their logs and WAF.
     user_agent: str = Field(default=DEFAULT_USER_AGENT, min_length=1, max_length=200)

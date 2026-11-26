@@ -264,8 +264,8 @@ flowchart LR
     b --> c["Method allowed?<br/>GET, HEAD, OPTIONS<br/>unless two-key"]
     c --> d["Resolve the host<br/>(an answer is kept 30 s)"]
     d --> e["Egress policy<br/>host, port, window,<br/>resolved address"]
-    e --> f["Request budget<br/>left?"]
-    f --> g["Wait for the rate limit<br/>(gives way to a halt)"]
+    e --> f["Request budget and<br/>time limit left?<br/>Target answering?"]
+    f --> g["Wait for the rate limit<br/>and any wait the target<br/>asked for (gives way to a halt)"]
     g --> h["Halted while<br/>waiting?"]
     h --> i["Send to the vetted address<br/>on the scan's open connection,<br/>wall-clock deadline, body capped"]
     i --> j["Record<br/>request log, progress"]
@@ -273,6 +273,28 @@ flowchart LR
 
 A refusal at any box is logged as a refused request with its reason; a halt
 ends the scan at that point.
+
+Three limits beside the request budget end the asking the same way — what was
+found is kept, and the run says what it did not get to:
+
+- **The scan's time limit** (Scan configuration, four hours unless changed).
+  Past it nothing more is sent. An engine gets what is left of it when it
+  starts, and is not started for less than half a minute.
+- **A target that stops answering.** Ten requests in a row to one origin left
+  unanswered end the check that was asking. The next check asks once whether
+  the target answers again, and is not run when it does not; after three
+  checks in a row that find it silent, the rest are not run and not asked.
+- **A target that asks for a slower pace.** On 429, or 503 that names a
+  `Retry-After`, the next request to that host waits what was named (30
+  seconds at most a time, ten minutes in all a run), and a request without a
+  body is sent once more. Three such answers in a row halve the run's rate,
+  down to an eighth of the plan's; it is given back as they stop, and is never
+  above the plan's.
+
+The request budget and the rate bind an external engine too: the scope proxy
+lets through what is left of the budget when the engine starts, paces what it
+lets through at the rate the engine was told, and keeps what was asked for
+the request log.
 
 A TCP connection attempt of a port scan passes the same chain, with two
 differences: the port must be on the plan's list (or one the scan may reach
@@ -391,7 +413,8 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 | Kill switch | `killed` | kept |
 | Stop (one scan) | `cancelled` | kept |
 | Authorization withdrawn, or the window closed | `cancelled` | kept |
-| Request budget reached | `completed`, partial | kept |
+| Request budget or the scan's time limit reached | `completed`, partial | kept |
+| The target stopped answering part-way | `completed`, partial | kept |
 | A check, the crawl or an engine failed | `completed`, partial | kept |
 | An engine reached its time limit | `completed`, partial | kept |
 | Executor shut down (SIGTERM) | `failed`, *Interrupted* | kept |

@@ -130,6 +130,8 @@ from app.scanning.transport import (
     RequestRecord,
     ScanHalted,
     ScopedHttpClient,
+    TargetNotAnswering,
+    TimeLimitReached,
     _merge_headers,
 )
 from app.urls import endpoint_identity
@@ -514,6 +516,8 @@ def _run_engines(
     budget_left: Callable[[], int | None] | None = None,
     spent: Callable[[int], None] | None = None,
     record: Callable[[str, list], None] | None = None,
+    not_run: Callable[[], str] | None = None,
+    seconds_left: Callable[[], float | None] | None = None,
 ) -> tuple[list, dict]:
     """``timeout`` and ``rate_limit`` are Nuclei's; ZAP has its own time limit,
     and keeps to the plan's own request rate. ``request_timeout`` and
@@ -528,6 +532,10 @@ def _run_engines(
     run has none), the scope proxy lets that many requests through and no
     more, and ``spent`` is told what the engine sent. ``record`` is handed
     what each engine asked the proxy for, for the run's request log.
+    ``not_run`` says why an engine should not be started at all ("" = start
+    it): a limit of the run already met, a target that no longer answers.
+    ``seconds_left`` is what is left of the run's own time limit (None: it
+    has none): an engine's time limit is never longer.
 
     An engine that raises (its adapter, or the scope proxy it runs behind) is
     reported as failed and the run goes on: what the built-in checks found is
@@ -588,13 +596,22 @@ def _run_engines(
         if engine_rate and "rate" in taught:
             # The rate the engine is told, held by the proxy as well.
             options["rate"] = float(engine_rate)
+        why_not = not_run() if not_run is not None else ""
+        if not why_not and left == 0:
+            # Nothing is left to send: starting the engine would only have the
+            # proxy refuse all of it.
+            why_not = "the request budget was reached"
+        engine_limit = zap_timeout if tc == TestClass.ZAP else timeout
+        time_left = seconds_left() if seconds_left is not None else None
+        if time_left is not None:
+            # The run's own time limit binds an engine as well: it gets what
+            # is left of it, and is not started for less than a moment's work.
+            if time_left < MIN_ENGINE_SECONDS and not why_not:
+                why_not = "the scan's time limit was reached"
+            engine_limit = int(min(engine_limit, time_left)) if engine_limit else int(time_left)
         try:
-            if left == 0 and engine.is_available():
-                # Nothing is left to send: starting the engine would only have
-                # the proxy refuse all of it.
-                result = EngineResult(
-                    engine.engine, True, [], "not run — the request budget was reached"
-                )
+            if why_not and engine.is_available():
+                result = EngineResult(engine.engine, True, [], f"not run — {why_not}")
             elif engine.is_available():
                 with ProxyThread(ctx, halt_check=halt_check, **options) as proxy:
                     result = engine.run(
@@ -602,7 +619,7 @@ def _run_engines(
                         proxy.proxy_url,
                         **({"active": zap_active} if tc == TestClass.ZAP and zap_active else {}),
                         templates_dir=nuclei_templates_dir,
-                        timeout=zap_timeout if tc == TestClass.ZAP else timeout,
+                        timeout=engine_limit,
                         halt_check=halt_check,
                         on_progress=heard,
                         auth_headers=auth_headers,
@@ -840,7 +857,9 @@ def _turned_away(
     # …and, of those, the ones sent as the scan itself: a request sent on
     # purpose as nobody, or as another account, being refused is its answer.
     own = [r for r in answered if not r.who]
-    limited = [r for r in answered if r.status == _RATE_LIMITED]
+    # (One the target asked to wait for, and that was then asked again, is
+    # judged by the answer to that second asking.)
+    limited = [r for r in answered if r.status == _RATE_LIMITED and not r.asked_again]
     down = [r for r in answered if r.status in _UNAVAILABLE]
     parts: list[str] = []
     if limited:
@@ -1064,6 +1083,12 @@ def zap_rate_for(rate: float) -> int:
 
 # Each address multiplies what a template engine sends; this many at most.
 MAX_ENGINE_URLS = 50
+# An engine is not started for less of the run's time than this.
+MIN_ENGINE_SECONDS = 30
+# How a stage that was not run says the target had stopped answering, and how
+# many stages in a row may find it so before the run stops asking.
+NOT_ANSWERING = "the target was not answering"
+SILENT_STAGES_END_THE_RUN = 3
 _NOT_IN_A_PATH = re.compile(r"[\x00-\x20\x7f\x85\u2028\u2029]")
 
 
@@ -1368,6 +1393,9 @@ def _run_scan(
         timeout=timeout,
         user_agent=user_agent,
         max_requests=max_requests,
+        # How long the run may go on sending: the plan's (0: a plan made
+        # before plans had one).
+        max_seconds=float(scan.plan.get("max_duration_seconds") or 0),
         # One connection carries the run's requests one after another, rather
         # than each opening (and, over HTTPS, negotiating) its own.
         keep_connections=True,
@@ -1391,7 +1419,7 @@ def _run_scan(
             raise RuntimeError(f"authentication failed: {why}") from e
         except RequestBudgetExhausted as e:
             # Not a refused login: the run may send too little to log in at all.
-            why = f"the request budget of {e.limit} was reached before the login was complete"
+            why = f"{e.reached} before the login was complete"
             stages.end(stage.LOGIN_KEY, stage.FAILED, requests=client.request_count, detail=why)
             raise RuntimeError(why) from e
         # (A halt during the login is not caught here: it ends the run as a
@@ -1420,10 +1448,7 @@ def _run_scan(
                 accounts_note.append(f"account '{label}' could not sign in: {str(e)[:160]}")
                 continue
             except RequestBudgetExhausted as e:
-                accounts_note.append(
-                    f"account '{label}' was not signed in: the request budget of {e.limit} "
-                    "was reached"
-                )
+                accounts_note.append(f"account '{label}' was not signed in: {e.reached}")
                 break
             check_ctx.accounts.append(Account(label, rank, their, name=name))
 
@@ -1705,8 +1730,61 @@ def _run_scan(
                 sent.append(RequestRecord(url, "GET", True, page.status))
         return sent
 
+    # A limit of the run that ends everything after it — the request budget,
+    # the time limit, a target that stays silent — and how the stages that
+    # were not run for it say so.
+    budget_spent = False
+    spent_why = ""
+    silent_stages = 0
+
+    def limit_met(e: RequestBudgetExhausted) -> str:
+        """Note a limit the run met while it was asking, and say how the
+        stage that met it ended. A final one ends every later stage too; a
+        target that stopped answering ends this one, and the next asks."""
+        nonlocal budget_spent, spent_why
+        if e.final:
+            budget_spent = True
+            spent_why = (
+                e.reached
+                if isinstance(e, TimeLimitReached | TargetNotAnswering)
+                else "the request budget was reached"
+            )
+        if e.reached not in partial:
+            partial.append(e.reached)
+        return f"stopped — {e.reached}"
+
+    def target_silent() -> bool:
+        """Whether the target stopped answering and, asked once more, still
+        does not: the stage about to start is then not run. Three stages in a
+        row that find it so, and the rest of the run stops asking."""
+        nonlocal budget_spent, spent_why, silent_stages
+        if budget_spent:
+            return False
+        try:
+            answers = client.answering(target.base_url)
+        except RequestBudgetExhausted as e:
+            limit_met(e)
+            return False
+        if answers:
+            silent_stages = 0
+            return False
+        silent_stages += 1
+        if NOT_ANSWERING not in partial:
+            partial.append(NOT_ANSWERING)
+        if silent_stages >= SILENT_STAGES_END_THE_RUN:
+            budget_spent, spent_why = True, NOT_ANSWERING
+        return True
+
+    def engine_not_run() -> str:
+        """Why an engine is not started ("" = it is)."""
+        if budget_spent:
+            return spent_why
+        left = client.seconds_left
+        if left is not None and left < MIN_ENGINE_SECONDS:
+            return limit_met(TimeLimitReached(client.max_seconds)).removeprefix("stopped — ")
+        return NOT_ANSWERING if target_silent() else ""
+
     try:
-        budget_spent = False
         if crawler is not None:
             request_log.check = stage.CRAWL_KEY
             stages.begin(stage.CRAWL_KEY, stage.CRAWL)
@@ -1722,10 +1800,8 @@ def _run_scan(
                         crawler._render = None
                 crawler.run()
             except RequestBudgetExhausted as e:
-                budget_spent = True
                 crawl_state = stage.STOPPED
-                crawl_detail = f"stopped — the request budget of {e.limit} was reached"
-                partial.append(f"the request budget of {e.limit} was reached")
+                crawl_detail = limit_met(e)
             except ScanHalted:
                 crawl_state = stage.STOPPED
                 crawl_detail = "stopped before it finished"
@@ -1761,9 +1837,10 @@ def _run_scan(
                 # signed out by the session checks.
                 check_ctx.logout_links.extend(crawler.logout_links)
         for tc in baseline_classes:
-            if budget_spent:
+            silent = target_silent()
+            if budget_spent or silent:
                 check_requests[tc.value] = 0
-                check_detail[tc.value] = "not run — the request budget was reached"
+                check_detail[tc.value] = f"not run — {spent_why if budget_spent else NOT_ANSWERING}"
                 stages.skip(tc.value, check_detail[tc.value])
                 continue
             if tc in NETWORK_TEST_CLASSES and not port_scan_allowed:
@@ -1856,9 +1933,7 @@ def _run_scan(
                     if away:
                         turned_away.append(tc.value)
             except RequestBudgetExhausted as e:
-                budget_spent = True
-                check_detail[tc.value] = f"stopped — the request budget of {e.limit} was reached"
-                partial.append(f"the request budget of {e.limit} was reached")
+                check_detail[tc.value] = limit_met(e)
             except ScanHalted:
                 check_detail[tc.value] = "stopped before it finished"
                 raise
@@ -1978,6 +2053,10 @@ def _run_scan(
             budget_left=lambda: client.budget_left,
             spent=client.count_external,
             record=log_engine_requests,
+            # …and so are its limits: the time that is left, a target that
+            # no longer answers.
+            not_run=engine_not_run,
+            seconds_left=lambda: client.seconds_left,
         )
         if zap_attack is not None and TestClass.ZAP.value in engines_report:
             # A pause ZAP reported is asked again by the scan's own client:
@@ -2021,12 +2100,14 @@ def _run_scan(
                         "detail": destructive.NOT_IMPLEMENTED,
                     }
                     continue
-                if budget_spent:
-                    stages.skip(dc.value, "not run — the request budget was reached")
+                silent = target_silent()
+                if budget_spent or silent:
+                    not_run = f"not run — {spent_why if budget_spent else NOT_ANSWERING}"
+                    stages.skip(dc.value, not_run)
                     attack_report[dc.value] = {
                         "available": True,
                         "requests": 0,
-                        "detail": "not run — the request budget was reached",
+                        "detail": not_run,
                     }
                     continue
                 request_log.check = dc.value
@@ -2105,10 +2186,8 @@ def _run_scan(
                         ):
                             keep(rf)
                 except RequestBudgetExhausted as e:
-                    budget_spent = True
                     dc_state = stage.STOPPED
-                    dc_detail = f"stopped — the request budget of {e.limit} was reached"
-                    partial.append(f"the request budget of {e.limit} was reached")
+                    dc_detail = limit_met(e)
                 except ScanHalted:
                     dc_state, dc_detail = stage.STOPPED, "stopped before it finished"
                     raise

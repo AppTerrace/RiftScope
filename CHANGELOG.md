@@ -31,8 +31,26 @@ built before versions were released is in `README.md`, *Build phases*.
   upgrade* in the deployment guide.
 - Released images: a tag builds `riftscope-api` and `riftscope-web` with every
   engine required, and publishes them with a bill of materials.
+- **A scan has a time limit** (Scan configuration → *Scan time limit*, four
+  hours unless changed; 0 for none). At the limit the scan sends nothing
+  more, keeps what it found and is a partial result that says so, as with
+  the request budget. Nuclei and ZAP get what is left of it when they start.
+  A plan made before the upgrade has no limit.
 
 ### Changed
+- **A target that stops answering no longer costs the rest of a scan's
+  requests.** After ten requests in a row to it went unanswered, the check
+  that was asking ends and says so. Each later check asks once whether the
+  target answers again; after three that find it does not, the rest are not
+  run. A target that was down from the start fails the scan after about a
+  dozen requests, where every check used to try all of its own.
+- **A target that answers "too many requests" is waited for.** On 429, or
+  503 with a `Retry-After`, the scan waits what the target named (30 seconds
+  at most a time, ten minutes in all a scan) and asks a request without a
+  body once more. Three such answers in a row and it halves its own rate,
+  down to an eighth of the plan's; it takes that back as the target stops
+  saying so, and never goes above the plan's rate. A request that was asked
+  again is judged by its second answer.
 - The scan's browser now starts on a fresh install: with its sandbox where
   the host allows it, and without where it does not (`RS_RENDER_SANDBOX=auto`).
   Before, it did not start until an operator set `RS_RENDER_NO_SANDBOX=true`,

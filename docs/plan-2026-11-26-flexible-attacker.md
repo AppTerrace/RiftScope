@@ -614,3 +614,4 @@ a few; a line is added only after its tests pass.
 |---|---|
 | SAF-1, SAF-2: credentials out of the process log and a scan's error text | built |
 | SAF-4: Nuclei at the plan's rate; engine requests paced, counted against the budget and in the request log | built |
+| REL-5, REL-6, REL-8: a target that stops answering ends the asking; 429 and Retry-After are waited for; a scan has a time limit | built |

@@ -347,6 +347,8 @@ class ScanPlan:
     # Engine settings frozen at plan time, so the run matches what was approved.
     timeout_seconds: float = scan_settings.DEFAULTS.request_timeout_seconds
     max_requests: int = scan_settings.DEFAULTS.max_requests_per_scan
+    # How long the run may go on, in seconds (0 = no limit).
+    max_duration_seconds: int = scan_settings.DEFAULTS.max_scan_minutes * 60
     user_agent: str = scan_settings.DEFAULTS.user_agent
     nuclei_rate_limit: int = scan_settings.DEFAULTS.nuclei_rate_limit
     nuclei_timeout_seconds: int = scan_settings.DEFAULTS.nuclei_timeout_seconds
@@ -413,6 +415,7 @@ class ScanPlan:
             "notes": self.notes,
             "timeout_seconds": self.timeout_seconds,
             "max_requests": self.max_requests,
+            "max_duration_seconds": self.max_duration_seconds,
             "user_agent": self.user_agent,
             "nuclei_rate_limit": self.nuclei_rate_limit,
             "nuclei_timeout_seconds": self.nuclei_timeout_seconds,
@@ -1424,6 +1427,12 @@ def build_plan(
                 "Nuclei also runs against the approved function paths this scan is scoped "
                 "to, not only the base address"
             )
+        if cfg.max_scan_minutes and cfg.nuclei_timeout_seconds > cfg.max_scan_minutes * 60:
+            notes.append(
+                f"Nuclei's own time limit ({format_duration(cfg.nuclei_timeout_seconds)}) is "
+                f"longer than a scan's ({format_duration(cfg.max_scan_minutes * 60)}): the "
+                "scan's applies, and Nuclei gets what is left of it when it starts"
+            )
         if nuclei_ceiling < cfg.nuclei_rate_limit and nuclei_rate == nuclei_ceiling:
             notes.append(
                 f"Nuclei rate capped at {nuclei_rate} requests/second by this target's "
@@ -1469,6 +1478,7 @@ def build_plan(
         notes=notes,
         timeout_seconds=cfg.request_timeout_seconds,
         max_requests=cfg.max_requests_per_scan,
+        max_duration_seconds=cfg.max_scan_minutes * 60,
         user_agent=cfg.user_agent,
         nuclei_rate_limit=nuclei_rate,
         nuclei_timeout_seconds=cfg.nuclei_timeout_seconds,
@@ -1647,6 +1657,7 @@ def _range_plan(
         notes=notes,
         timeout_seconds=cfg.request_timeout_seconds,
         max_requests=cfg.max_requests_per_scan,
+        max_duration_seconds=cfg.max_scan_minutes * 60,
         user_agent=cfg.user_agent,
         second_approver_required=needs_second,
         ports=list(port_list),
