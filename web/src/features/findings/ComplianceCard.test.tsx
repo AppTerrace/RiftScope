@@ -47,23 +47,35 @@ describe("ComplianceCard", () => {
     const calls = stubApi((method, path, body) => {
       if (method === "POST" && path === "/ai/proposals") {
         expect(body).toEqual({ agent: "compliance", subject_id: "f1" });
-        return { id: "p1", title: "3 controls · PCI DSS, ISO 27001, ASVS" };
+        return { id: "p1", agent: "compliance", title: "3 controls · PCI DSS, ISO 27001, ASVS" };
       }
+      if (path.startsWith("/ai/proposals?")) return [];
       return undefined;
     });
     // An older server sends no `compliance` at all.
     renderApp(<ComplianceCard finding={finding(undefined)} />, { permissions: ["ai:propose"] });
     expect(screen.getByText(/Not mapped to a compliance control yet/)).toBeInTheDocument();
-    // Where a proposal is decided is said behind the ⓘ.
+    // Where a proposal is decided is said behind the ⓘ, in the words Approvals uses.
     await userEvent.click(screen.getByRole("button", { name: "About Compliance" }));
-    expect(
-      within(screen.getByRole("dialog", { name: "About Compliance" })).getByRole("link", { name: "AI Console" }),
-    ).toHaveAttribute("href", "/admin/ai");
+    const about = within(screen.getByRole("dialog", { name: "About Compliance" }));
+    expect(about.getByText(/a Lead or Admin approves it on this page or in Approvals/)).toBeInTheDocument();
+    expect(about.queryByText(/AI Console/)).not.toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
 
-    await userEvent.click(screen.getByRole("button", { name: "Propose a mapping" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Propose a mapping" }));
     await waitFor(() => expect(calls).toContain("POST /ai/proposals"));
-    // Still unmapped: the proposal waits in the console.
+    // Still unmapped: the proposal waits for a decision.
     expect(screen.getByText(/Not mapped to a compliance control yet/)).toBeInTheDocument();
+  });
+
+  it("does not ask again while a mapping proposal waits", async () => {
+    stubApi((_method, path) =>
+      path.startsWith("/ai/proposals?")
+        ? [{ id: "p1", agent: "compliance", status: "pending", subject_id: "f1", title: "2 controls" }]
+        : undefined,
+    );
+    renderApp(<ComplianceCard finding={finding([])} />, { permissions: ["ai:propose"] });
+    expect(await screen.findByText("A mapping proposal waits for a decision.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Propose/ })).not.toBeInTheDocument();
   });
 });

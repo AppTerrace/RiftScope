@@ -20,7 +20,7 @@ import { api, ApiError } from "@/lib/api";
 import { RESOLUTION_STACK } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Finding, ResolutionStack } from "@/lib/types";
-import { copyTicket, remediationQuery } from "./remediation";
+import { copyTicket, referenceLabels, remediationQuery } from "./remediation";
 
 const STACKS = Object.keys(RESOLUTION_STACK) as ResolutionStack[];
 
@@ -59,14 +59,6 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
     </div>
   );
 }
-
-const hostOf = (url: string) => {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
-};
 
 /** How to fix this finding: advice written for what was found (the header,
  *  cookie, parameter or path), a code example for the target's stack, and the
@@ -218,16 +210,16 @@ export function RemediationCard({ finding: f }: { finding: Finding }) {
 
           {r.references.length > 0 && (
             <div className="flex flex-wrap gap-x-3 gap-y-1">
-              {r.references.map((u) => (
+              {referenceLabels(r.references).map((label, i) => (
                 <a
-                  key={u}
-                  href={u}
+                  key={`${i}-${r.references[i]}`}
+                  href={r.references[i]}
                   target="_blank"
                   rel="noreferrer"
-                  title={u}
+                  title={r.references[i]}
                   className="text-2xs text-accent-text underline underline-offset-2 hover:opacity-80"
                 >
-                  {hostOf(u)}
+                  {label}
                 </a>
               ))}
             </div>

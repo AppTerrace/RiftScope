@@ -1,6 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Sparkles } from "lucide-react";
-import { Link } from "react-router-dom";
 
 import { Button, Panel, PanelBody, PanelHeader } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
@@ -9,23 +8,34 @@ import { toast } from "@/lib/toast";
 import type { ComplianceControl, Finding } from "@/lib/types";
 import type { AiProposal } from "@/lib/types_ext";
 
+import { canDecide } from "./ai";
 import { byFramework } from "./compliance";
+import { useFindingProposals } from "./useFindingActions";
 
 /** The compliance controls a person mapped this finding to. A mapping is never
- *  set here: it is proposed (from the finding's classification, not its
- *  evidence) and approved in the AI Console, like every other AI suggestion. */
+ *  set here: the compliance agent proposes it (from the finding's
+ *  classification, not its evidence) and a Lead or Admin approves it, at the
+ *  top of this page or in Approvals, like every other AI proposal. */
 export function ComplianceCard({ finding: f }: { finding: Finding }) {
   const { can } = useAuth();
   const qc = useQueryClient();
   const controls: ComplianceControl[] = f.compliance ?? [];
+  const canPropose = can("ai:propose");
+  const proposals = useFindingProposals(f.id, canPropose);
+  // One proposal at a time: asking again would only store a second one.
+  const waiting = (proposals.data ?? []).some(
+    (p) => p.agent === "compliance" && p.status === "pending" && p.subject_id === f.id,
+  );
 
   const propose = useMutation({
     mutationFn: () => api.post<AiProposal>("/ai/proposals", { agent: "compliance", subject_id: f.id }),
     onSuccess: (p) => {
-      for (const key of [["ai-proposals"], ["ai-stats"]]) qc.invalidateQueries({ queryKey: key });
+      for (const key of [["ai-proposals"], ["ai-stats"]]) void qc.invalidateQueries({ queryKey: key });
       toast("Mapping proposed", {
         tone: "success",
-        description: `${p.title}. It waits in the AI Console for a decision; the finding is unchanged until then.`,
+        description: `${p.title}. ${
+          canDecide(p, can) ? "Approve or reject it at the top of this page." : "It waits for a Lead or Admin."
+        } The finding is unchanged until then.`,
       });
     },
     onError: (e) => toast("Couldn't propose a mapping", { tone: "error", description: (e as ApiError).message }),
@@ -41,13 +51,7 @@ export function ComplianceCard({ finding: f }: { finding: Finding }) {
               Whether a requirement applies depends on the system&apos;s scope. This is the assessment team&apos;s
               mapping.
             </p>
-            <p>
-              A mapping is proposed here and approved in the{" "}
-              <Link to="/admin/ai" className="text-fg underline underline-offset-2">
-                AI Console
-              </Link>
-              .
-            </p>
+            <p>The compliance agent proposes a mapping; a Lead or Admin approves it on this page or in Approvals.</p>
           </>
         }
       />
@@ -69,11 +73,14 @@ export function ComplianceCard({ finding: f }: { finding: Finding }) {
             </div>
           ))
         )}
-        {can("ai:propose") && (
-          <Button size="sm" loading={propose.isPending} onClick={() => propose.mutate()}>
-            <Sparkles /> {controls.length ? "Propose again" : "Propose a mapping"}
-          </Button>
-        )}
+        {canPropose &&
+          (waiting ? (
+            <p className="text-xs text-fg-muted">A mapping proposal waits for a decision.</p>
+          ) : (
+            <Button size="sm" loading={propose.isPending} onClick={() => propose.mutate()}>
+              <Sparkles /> {controls.length ? "Propose again" : "Propose a mapping"}
+            </Button>
+          ))}
       </PanelBody>
     </Panel>
   );

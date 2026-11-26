@@ -113,7 +113,7 @@ describe("FindingDetailDialog lifecycle", () => {
     await new Promise((r) => setTimeout(r, 1500));
     expect(calls.filter((c) => c === "GET /findings/f1")).toHaveLength(1);
 
-    expect(currentStep()).toBe("Retest");
+    expect(currentStep()).toBe("Fix to verify");
     await userEvent.click(screen.getByRole("button", { name: "Close as fixed" }));
     await vi.waitFor(() => expect(calls).toContain("PATCH /findings/f1"));
     await vi.waitFor(() => expect(currentStep()).toBe("Closed"));
@@ -395,7 +395,7 @@ describe("FindingsTable", () => {
     ] as FindingRow[];
     renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read"] });
     const row = (title: string) => within(screen.getByRole("row", { name: `Open finding: ${title}` }));
-    expect(row("Not looked for").getByText("Not re-tested")).toBeInTheDocument();
+    expect(row("Not looked for").getByText("Not checked by latest run")).toBeInTheDocument();
     expect(row("Gone from the latest scan").getByText("No longer seen")).toBeInTheDocument();
     expect(row("Gone from the latest build").getByText("Not in latest build")).toBeInTheDocument();
     expect(row("Still reported").queryByRole("button")).not.toBeInTheDocument();
