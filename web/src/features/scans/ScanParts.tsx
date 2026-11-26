@@ -210,6 +210,7 @@ export function ScanStats({ scan }: { scan: Scan }) {
   const reopened = scan.findings_reopened ?? 0;
   return (
     <div
+      role="group"
       aria-label="This run in numbers"
       className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border sm:grid-cols-5"
     >
