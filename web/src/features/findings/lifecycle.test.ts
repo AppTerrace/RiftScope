@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Finding, FindingRow } from "@/lib/types";
 import { proposalLine } from "./ai";
-import { bulkBody, bulkMessage, canMove } from "./bulk";
+import { bulkBody, bulkMessage, canMove, triageable } from "./bulk";
 import { monthsAhead } from "./dates";
 import { describe as sentence } from "./history";
 import {
@@ -141,7 +141,7 @@ describe("bulk changes", () => {
 
   it("says in one message what changed, what was skipped and what failed", () => {
     expect(bulkMessage({ kind: "status", to: "closed" }, { changed: 3, skipped: 1, failed: 0 })).toEqual({
-      title: "Moved 3 findings to Closed",
+      title: "Closed 3 findings as fixed",
       description: "1 skipped: not possible from their status.",
       tone: "success",
     });
@@ -253,6 +253,19 @@ describe("the list a finding is opened from", () => {
 });
 
 describe("helpers", () => {
+  it("asks the triage agent only about what it can still rate", () => {
+    expect(triageable({ status: "open", severity_confirmed: false })).toBe(true);
+    expect(triageable({ status: "open", severity_confirmed: true })).toBe(false);
+    expect(triageable({ status: "closed", severity_confirmed: false })).toBe(false);
+  });
+
+  it("sends a bulk step's reason as the findings' note", () => {
+    expect(bulkBody(row({ status: "open" }), { kind: "status", to: "false_positive", note: " Escaped server-side " })).toEqual({
+      status: "false_positive",
+      triage_note: "Escaped server-side",
+    });
+  });
+
   it("counts months ahead as a calendar day", () => {
     expect(monthsAhead(3, new Date(2026, 10, 26))).toBe("2027-02-26");
     expect(monthsAhead(0, new Date(2026, 0, 5))).toBe("2026-01-05");

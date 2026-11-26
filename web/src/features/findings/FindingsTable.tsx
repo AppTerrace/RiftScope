@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -5,6 +6,7 @@ import {
   Checkbox,
   EmptyState,
   ErrorState,
+  InfoTip,
   SeverityBadge,
   SortTh,
   Table,
@@ -18,12 +20,14 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { cn } from "@/lib/cn";
 import { dateTime } from "@/lib/format";
-import { targetPath } from "@/lib/nav";
+import { PRIORITY } from "@/lib/labels";
+import { scanPath, targetPath } from "@/lib/nav";
 import type { FindingRow } from "@/lib/types";
 import type { SortState } from "@/lib/useSort";
 import { FindingMarkers, FindingStatusDot, PriorityBadge } from "./FindingMarkers";
 import type { FindingSortKey } from "./findingSort";
 import { findingPath, foundByLabel, shortDate, shownParam } from "./lifecycle";
+import { useClientView } from "./useFindingActions";
 
 /** The rows a list has ticked, and how to tick them. */
 export interface Selection {
@@ -38,8 +42,9 @@ type Column = "prio" | "target" | "found" | "owner" | "cvss" | "seen" | "status"
 /* The table fits its panel by dropping its least needed columns as the panel
    narrows (container queries on each cell): Last seen first, then the CVSS 4.0
    score and the owner, then where it was found by; the target stays to tablet
-   width. On a phone the status moves under the finding's title. A target's
-   own list has no target column and drops later. */
+   width. What a narrow table drops of the priority, the target and the status
+   is said in a line under the finding's title instead ("P1 · Patient portal ·
+   Open"). A target's own list has no target column and drops later. */
 const HIDE: Record<"queue" | "target", Record<Column, string>> = {
   queue: {
     seen: "@max-5xl:hidden",
@@ -61,7 +66,58 @@ const HIDE: Record<"queue" | "target", Record<Column, string>> = {
   },
 };
 
+/* The parts of the line under a title, shown only while their own column is
+   hidden: the opposite of the column's class above. */
+const SHOW: Record<"queue" | "target", Record<"prio" | "target" | "status", string>> = {
+  queue: { prio: "@lg:hidden", target: "@xl:hidden", status: "@md:hidden" },
+  target: { prio: "@md:hidden", target: "hidden", status: "@md:hidden" },
+};
+
 const stop = (e: MouseEvent) => e.stopPropagation();
+
+/** The CVSS 4.0 header: sorts like the others (SortTh), with an ⓘ that says
+ *  what a grey score is. */
+function CvssHead({
+  sort,
+  onSort,
+  className,
+}: {
+  sort?: SortState<FindingSortKey>;
+  onSort?: (key: FindingSortKey) => void;
+  className?: string;
+}) {
+  const active = sort?.key === "cvss";
+  const Icon = !active ? ChevronsUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <Th
+      className={className}
+      aria-sort={sort && onSort ? (active ? (sort.dir === "asc" ? "ascending" : "descending") : "none") : undefined}
+    >
+      <span className="inline-flex items-center gap-1">
+        {sort && onSort ? (
+          <button
+            type="button"
+            onClick={() => onSort("cvss")}
+            className={cn(
+              "-mx-1 inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-1 uppercase",
+              "hover:text-fg focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:outline-none",
+              active && "text-fg",
+            )}
+          >
+            CVSS 4.0
+            <Icon aria-hidden className={cn("size-3", !active && "opacity-40")} />
+          </button>
+        ) : (
+          "CVSS 4.0"
+        )}
+        <InfoTip label="About CVSS 4.0">
+          A grey score is proposed: the engine worked it out and nobody has confirmed it yet. A score in black was rated
+          or confirmed by a person.
+        </InfoTip>
+      </span>
+    </Th>
+  );
+}
 
 export function FindingsTable({
   rows,
@@ -77,6 +133,7 @@ export function FindingsTable({
   onSort,
   selection,
   label,
+  linkTo,
 }: {
   rows: FindingRow[] | undefined;
   isPending: boolean;
@@ -94,12 +151,19 @@ export function FindingsTable({
   selection?: Selection;
   /** The table's accessible name. */
   label?: string;
+  /** Where a row leads: the finding's page, by default; a list passes its own
+   *  view and the row's place in it, so the page can walk on from there. */
+  linkTo?: (row: FindingRow, index: number) => string;
 }) {
   const navigate = useNavigate();
-  // A client viewer reads findings but not targets: for them the target is
-  // text, not a link to a page that would send them back to the overview.
-  const linkTarget = useAuth().can("targets:read");
+  const { can } = useAuth();
+  // A client viewer reads findings but not targets or scans: for them a target
+  // or a run is text, not a link to a page that would send them back.
+  const linkTarget = can("targets:read");
+  // Which run found it is the team's own detail.
+  const client = useClientView();
   const hide = HIDE[showHost ? "queue" : "target"];
+  const show = SHOW[showHost ? "queue" : "target"];
   const head = (key: FindingSortKey, text: string, className?: string) =>
     sort && onSort ? (
       <SortTh sortKey={key} sort={sort} onSort={onSort} className={className}>
@@ -139,16 +203,16 @@ export function FindingsTable({
           {head("prio", "Prio", cn("w-14", hide.prio))}
           {head("finding", "Finding")}
           {showHost && head("host", "Target", hide.target)}
-          <Th className={hide.found}>Found by</Th>
+          {!client && <Th className={hide.found}>Found by</Th>}
           {head("status", "Status", hide.status)}
           <Th className={hide.owner}>Owner</Th>
-          {rated && head("cvss", "CVSS 4.0", hide.cvss)}
+          {rated && <CvssHead sort={sort} onSort={onSort} className={hide.cvss} />}
           {head("seen", "Last seen", cn("text-right", hide.seen))}
         </Tr>
       </Thead>
       <Tbody>
-        {rows.map((f) => {
-          const path = findingPath(f.id);
+        {rows.map((f, i) => {
+          const path = linkTo ? linkTo(f, i) : findingPath(f.id);
           const on = selection?.selected.has(f.id) ?? false;
           const param = shownParam(f);
           const where = [f.endpoint, param, f.cwe, f.cve].filter(Boolean);
@@ -157,6 +221,7 @@ export function FindingsTable({
             f.last_seen_by && f.found_by && f.last_seen_by.scan_id !== f.found_by.scan_id
               ? shortDate(f.last_seen_by.finished_at)
               : "";
+          const targetName = f.target_label || f.target_hostname;
           return (
             <Tr
               key={f.id}
@@ -200,22 +265,21 @@ export function FindingsTable({
                     ))}
                   </div>
                 )}
-                <div className="mt-1 @md:hidden">
-                  <FindingStatusDot status={f.status} />
+                {/* What a narrow table no longer shows in its own column. */}
+                <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-fg-muted @xl:hidden">
+                  {f.priority && <span className={cn("font-mono", show.prio)}>{PRIORITY[f.priority].label} ·</span>}
+                  {showHost && <span className={show.target}>{targetName} ·</span>}
+                  <FindingStatusDot status={f.status} className={show.status} />
                 </div>
               </Td>
               {showHost && (
                 <Td className={hide.target}>
                   {linkTarget ? (
-                    <Link
-                      to={targetPath(f.project_id, f.target_id)}
-                      onClick={stop}
-                      className="text-fg hover:underline"
-                    >
-                      {f.target_label || f.target_hostname}
+                    <Link to={targetPath(f.project_id, f.target_id)} onClick={stop} className="text-fg hover:underline">
+                      {targetName}
                     </Link>
                   ) : (
-                    <span className="text-fg">{f.target_label || f.target_hostname}</span>
+                    <span className="text-fg">{targetName}</span>
                   )}
                   {f.target_label && (
                     <div className="max-w-48 truncate font-mono text-xs text-fg-subtle" title={f.target_hostname}>
@@ -224,21 +288,31 @@ export function FindingsTable({
                   )}
                 </Td>
               )}
-              <Td className={hide.found}>
-                {found ? (
-                  <>
-                    <div className="whitespace-nowrap text-fg">{found}</div>
-                    {f.found_by?.finished_at && (
-                      <div className="text-xs text-fg-muted">
-                        {shortDate(f.found_by.finished_at)}
-                        {again && `, seen again ${again}`}
+              {!client && (
+                <Td className={hide.found}>
+                  {found ? (
+                    <>
+                      <div className="whitespace-nowrap text-fg">
+                        {f.found_by && linkTarget ? (
+                          <Link to={scanPath(f.found_by.scan_id)} onClick={stop} className="hover:underline">
+                            {found}
+                          </Link>
+                        ) : (
+                          found
+                        )}
                       </div>
-                    )}
-                  </>
-                ) : (
-                  <span className="text-fg-subtle">—</span>
-                )}
-              </Td>
+                      {f.found_by?.finished_at && (
+                        <div className="text-xs text-fg-muted">
+                          {shortDate(f.found_by.finished_at)}
+                          {again && `, seen again ${again}`}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-fg-subtle">—</span>
+                  )}
+                </Td>
+              )}
               <Td className={hide.status}>
                 <FindingStatusDot status={f.status} />
               </Td>
@@ -246,21 +320,18 @@ export function FindingsTable({
                 <span className="text-fg-muted">{f.assignee_name || "—"}</span>
               </Td>
               {rated && (
-                <Td className={cn("font-mono text-xs tabular-nums text-fg", hide.cvss)}>
+                <Td className={cn("font-mono text-xs tabular-nums", hide.cvss)}>
                   {f.cvss4_score > 0 ? (
-                    <span className="inline-flex items-center gap-1">
-                      {f.cvss4_score.toFixed(1)}
-                      <span
-                        aria-hidden
-                        title={f.severity_confirmed ? "Confirmed by a person" : "Proposed by the engine"}
-                        className={cn(
-                          "size-1.5 rounded-full",
-                          f.severity_confirmed ? "bg-accent-line" : "border border-fg-subtle",
-                        )}
-                      />
-                    </span>
+                    f.severity_confirmed ? (
+                      <span className="text-fg">{f.cvss4_score.toFixed(1)}</span>
+                    ) : (
+                      <span className="text-fg-subtle" title="Proposed: nobody has confirmed it yet">
+                        {f.cvss4_score.toFixed(1)}
+                        <span className="sr-only"> (proposed)</span>
+                      </span>
+                    )
                   ) : (
-                    "—"
+                    <span className="text-fg-subtle">—</span>
                   )}
                 </Td>
               )}
