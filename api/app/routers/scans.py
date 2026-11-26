@@ -48,6 +48,7 @@ from app.schemas import (
     ScanInputsOut,
     ScanOut,
     ScanPageOut,
+    ScanPlacesOut,
     ScanPlanIn,
     ScanPlanPreviewOut,
     ScanRequestOut,
@@ -595,6 +596,22 @@ def get_scan(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanPageOut:
         approved_by_name=name(scan.approved_by),
         decided_by=scan.approved_by or scan.decided_by,
         decided_by_name=name(scan.approved_by or scan.decided_by),
+    )
+
+
+@router.get("/scans/{scan_id}/places", response_model=ScanPlacesOut)
+def get_scan_places(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanPlacesOut:
+    """Every place of the target a value can be put in, as this scan knew
+    them: where each is, how it was learned and what kind of value was seen
+    there. No value is kept. Empty for a scan made before places were stored."""
+    scan = _get_scan(db, user, scan_id)  # scope-checked
+    held = scan.places if isinstance(scan.places, dict) else {}
+    found = held.get("places")
+    by_kind = held.get("by_kind")
+    return ScanPlacesOut(
+        places=[p for p in found if isinstance(p, dict)] if isinstance(found, list) else [],
+        by_kind=by_kind if isinstance(by_kind, dict) else {},
+        left_out=int(held.get("left_out") or 0),
     )
 
 

@@ -703,6 +703,18 @@ class ScanInputsOut(BaseModel):
     untested: dict[str, str] = Field(default_factory=dict)
 
 
+class ScanPlacesOut(BaseModel):
+    """Every place of the target a value can be put in, as a scan knew them
+    (app/scanning/places.py): a query parameter, a form field, a JSON field,
+    a path segment, a request header, a cookie. Their shape only: where each
+    is, how it was learned and what kind of value was seen there — no value."""
+
+    places: list[dict] = Field(default_factory=list)
+    by_kind: dict[str, int] = Field(default_factory=dict)
+    # Places past the cap of one run, which were not kept.
+    left_out: int = 0
+
+
 class ScanRequestOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

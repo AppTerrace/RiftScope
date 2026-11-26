@@ -102,6 +102,8 @@ from app.scanning import (
     killswitch,
     netscan,
     nuclei,
+    place_probes,
+    places,
     render,
     seen_api,
     signin_tests,
@@ -116,7 +118,7 @@ from app.scanning import stages as stage
 from app.scanning.access_matrix import Account
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.checkpoints import Writer as CheckpointWriter
-from app.scanning.crawl import Crawler
+from app.scanning.crawl import Crawler, path_template
 from app.scanning.egress_proxy import BUDGET_SPENT
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize, storable
@@ -417,6 +419,10 @@ class ScanOutcome:
     # application's own API, without their values (app/scanning/seen_api.py);
     # None for a run whose browser saw none.
     seen_api: dict | None = None
+    # Every place of the target a value can be put in, as this run knew them
+    # (app/scanning/places.py): their shape, no values. None for a run that
+    # knew none.
+    places: dict | None = None
     # What walking a recorded flow learned (app/scanning/flows.py): the
     # flow's id, its chain and what its last page said. None for a run that
     # walked none.
@@ -1767,6 +1773,16 @@ def _run_scan(
                 # …and what the server does not write back, the page's own
                 # script may: asked of the browser, where there is one.
                 dom_xss_of(page.url, tuple(page.params), reflected)
+        if tc in place_probes.CHECKS:
+            # …and the places the check did not reach by asking about query
+            # parameters: the path, a few request headers, the cookies the
+            # application set (scanning/place_probes.py).
+            asked_of = place_probes.chosen(places_of_run(), client)
+            for place in asked_of:
+                for rf in place_probes.run(tc, client, place, check_ctx):
+                    keep(rf, uuid.UUID(place.function_id) if place.function_id else None)
+            if asked_of:
+                given.extend(dict.fromkeys(pl.url for pl in asked_of))
         if tc == TestClass.INPUT_REFLECTION and renderer is not None:
             # The browser was kept for this check; nothing after it needs one.
             renderer.close()
@@ -1804,6 +1820,49 @@ def _run_scan(
     check_ctx.functions.extend(
         api_functions or api_attacks.functions_of(scan.plan.get("account_functions") or [])
     )
+
+    # Every place of the target a value can be put in, as this run knows
+    # them (scanning/places.py): filled once, from what the run has by then.
+    run_places = places.Places()
+    places_filled = False
+
+    def places_of_run() -> places.Places:
+        """The run's places: the parameters and the path of each address the
+        crawl read and of the base URL, the cookies their answers set that
+        are not the session, the request headers of a few of them, and the
+        parameters of each approved function that is read."""
+        nonlocal places_filled
+        if places_filled:
+            return run_places
+        places_filled = True
+        addresses: list[tuple[str, tuple[str, ...]]] = [(target.base_url, ())]
+        if crawler is not None:
+            addresses += [(pg.url, tuple(pg.params)) for pg in crawler.checkable()]
+        for page in scan.plan.get("pages") or [] if crawler is None else ():
+            if isinstance(page, dict) and isinstance(page.get("url"), str):
+                addresses.append((page["url"], ()))
+        # A cookie the session holds is the session's, whatever it is named.
+        session_cookies = list(auth_session.cookies()) if auth_session is not None else []
+        with_headers = 0
+        kinds_of_page: set[str] = set()
+        for url, names in addresses:
+            run_places.extend(places.of_address(url, names=names))
+            run_places.extend(places.of_path(url))
+            answer = check_ctx.pages.get(url)
+            if answer is not None:
+                run_places.extend(
+                    places.of_cookies(
+                        url, answer.headers.get("set-cookie", ""), session_names=session_cookies
+                    )
+                )
+            kind = path_template(urlsplit(url).path or "/")
+            if with_headers < place_probes.MAX_HEADER_ADDRESSES and kind not in kinds_of_page:
+                kinds_of_page.add(kind)
+                with_headers += 1
+                run_places.extend(places.of_headers(url, user_agent=user_agent))
+        for function in api_functions:
+            run_places.extend(places.of_function(function, target.base_url, api_attacks.sample))
+        return run_places
 
     def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
         """Every answer the check went by: the requests it sent, and the pages
@@ -2559,6 +2618,7 @@ def _run_scan(
             if crawler is not None
             else None
         ),
+        places=_storable(places_of_run().document(masked=client.masked)),
         flow=learned_flow,
     )
 
@@ -3327,6 +3387,8 @@ def _execute(
         scan.found_spec = outcome.found_spec
     if outcome.seen_api is not None:
         scan.seen_api = outcome.seen_api
+    if outcome.places is not None:
+        scan.places = outcome.places
     if outcome.flow is not None:
         # What a walk learned replaces the flow's chain, and what was said
         # and approved of the earlier one goes with it.

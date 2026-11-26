@@ -448,6 +448,11 @@ class Scan(TimestampMixin, Base):
     # application's own API: a recording without its values
     # (app/scanning/seen_api.py). A person sends them to the Function Catalog.
     seen_api: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # Every place of the target a value can be put in, as the run knew them
+    # (app/scanning/places.py): ``{"places": […], "by_kind": {…}, "left_out":
+    # n}`` — where each is and what kind of value was seen there, never a
+    # value. NULL for a run that knew none. Loaded only when asked for.
+    places: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
 
     target: Mapped[Target] = relationship(lazy="joined")
 

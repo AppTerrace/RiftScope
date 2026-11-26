@@ -44,6 +44,8 @@ from app.scanning import (
     graphql_check,
     input_tests,
     netscan,
+    place_probes,
+    places,
     session_checks,
     target_settings,
     xss_confirm,
@@ -302,6 +304,9 @@ def estimate_requests(
         host += len(wordlists.sensitive_files) + min(
             len(wordlists.sensitive_files), MAX_SENSITIVE_CATCH_ALLS
         )
+    # The places beyond the query (the path, a few request headers, cookies)
+    # that the reflection check and the injection probes also ask about.
+    host += place_probes.request_bound(present, max(urls, 1) + crawl_pages)
     total = per_url * max(urls, 1) + host
     if crawl_pages > 0:
         total += crawl_pages + crawling.SEED_REQUESTS  # the crawl's own fetches
@@ -902,6 +907,15 @@ def build_plan(
         )
     if profile == ScanProfile.FOCUS and scoped:
         notes.append(f"Focus: scoped to {len(scoped)} approved spec function(s)")
+    if place_probes.CHECKS & set(checks):
+        notes.append(
+            "Beyond query parameters: the reflection check and the injection probes also "
+            f"ask about up to {place_probes.MAX_PLACES_PER_RUN} other places a run — path "
+            "segments that hold an id or a file name, the request headers "
+            + ", ".join(places.PROBED_HEADERS)
+            + ", and cookies the application set that are not the session. GET only; no line "
+            "break is sent in a header"
+        )
     if TestClass.INJECTION_PROBES in checks:
         notes.append(
             f"Injection probes: up to {active_probes.MAX_INJECTION_PARAMS} parameters a page "
