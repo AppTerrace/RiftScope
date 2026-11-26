@@ -233,9 +233,9 @@ describe("a mobile app's target page", () => {
   const renderTarget = (permissions: string[]) =>
     renderApp(
       <Routes>
-        <Route path="/projects/:projectId/targets/:targetId" element={<TargetPage />} />
+        <Route path="/targets/:targetId" element={<TargetPage />} />
       </Routes>,
-      { permissions, url: "/projects/p1/targets/t2" },
+      { permissions, url: "/targets/t2" },
     );
 
   it("has builds where another target has scans, and nothing about the network", async () => {
@@ -243,8 +243,10 @@ describe("a mobile app's target page", () => {
     renderTarget(["targets:read", "targets:manage", "scans:run", "findings:read"]);
     expect(await screen.findByRole("heading", { name: "Builds" })).toBeInTheDocument();
     expect(screen.getByText("com.example.shop")).toBeInTheDocument();
-    // The header says why there is no gate to pass.
-    expect(screen.getByTitle(REASON)).toHaveTextContent("Static analysis");
+    // The header says why there is no gate to pass, when its state is opened.
+    expect(screen.getByRole("button", { name: `Static analysis only: ${REASON}` })).toBeInTheDocument();
+    // The next build is asked for from the header, whatever tab is open.
+    expect(screen.getByRole("button", { name: "Analyse a build" })).toBeInTheDocument();
     expect(await screen.findByText("2.3.0 (41)")).toBeInTheDocument();
     for (const absent of ["Scans", "Schedules", "Gate", "Verification", "Login", "Function catalog"]) {
       expect(screen.queryByRole("heading", { name: absent })).not.toBeInTheDocument();
@@ -259,6 +261,22 @@ describe("a mobile app's target page", () => {
     const calls = serve((method, path) => (method === "POST" && path === "/targets/t2/apk" ? DETAIL : undefined));
     renderTarget(["targets:read", "scans:run", "findings:read"]);
     await screen.findByText("2.3.0 (41)");
+    await userEvent.upload(screen.getByLabelText("APK file"), new File(["PK"], "shop-2.4.0.apk"));
+    expect(await screen.findByRole("dialog", { name: "Shop" })).toBeInTheDocument();
+    expect(calls).toContain("POST /targets/t2/apk");
+  });
+
+  it("analyses the next build from the header, whatever tab is open", async () => {
+    const calls = serve((method, path) => (method === "POST" && path === "/targets/t2/apk" ? DETAIL : undefined));
+    renderApp(
+      <Routes>
+        <Route path="/targets/:targetId" element={<TargetPage />} />
+      </Routes>,
+      { permissions: ["targets:read", "scans:run", "findings:read"], url: "/targets/t2?tab=findings" },
+    );
+    expect(await screen.findByRole("tab", { name: /^Findings/ })).toHaveAttribute("aria-selected", "true");
+    // One way to ask for it: the header's.
+    expect(screen.getAllByRole("button", { name: "Analyse a build" })).toHaveLength(1);
     await userEvent.upload(screen.getByLabelText("APK file"), new File(["PK"], "shop-2.4.0.apk"));
     expect(await screen.findByRole("dialog", { name: "Shop" })).toBeInTheDocument();
     expect(calls).toContain("POST /targets/t2/apk");
@@ -312,7 +330,12 @@ describe("a mobile app's target page", () => {
     renderTarget(["targets:read", "scans:run", "findings:read"]);
     const row = (await screen.findByText("2.3.0 (41)")).closest("tr")!;
     expect(within(row).getByText("iOS")).toBeInTheDocument();
-    expect(screen.getByText(/This target is an iOS app/)).toHaveTextContent("An iOS app is not decompiled");
+    // What an iOS app's analysis cannot do is behind the panel's ⓘ.
+    await userEvent.click(screen.getByRole("button", { name: "About How it is tested" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "About How it is tested" })).getByText(/An iOS app is not decompiled/),
+    ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     // The upload on an iOS app's page asks for an IPA.
     expect(screen.queryByLabelText("APK file")).not.toBeInTheDocument();
     await userEvent.upload(screen.getByLabelText("IPA file"), new File(["PK"], "Shop-2.4.0.ipa"));

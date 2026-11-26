@@ -43,7 +43,7 @@ export const VERIFICATION_STATUS: Record<
 > = {
   unverified: { label: "Unverified", tone: "pending" },
   pending: { label: "Check failed", tone: "danger" },
-  pending_review: { label: "Awaiting review", tone: "pending" },
+  pending_review: { label: "Letter in review", tone: "pending" },
   verified: { label: "Verified", tone: "accent" },
   revoked: { label: "Revoked", tone: "danger" },
 };

@@ -2,20 +2,27 @@ import { describe, expect, it } from "vitest";
 
 import type { Pentest } from "@/lib/types_ext";
 import { finding, ref, scan } from "./overview.fixtures";
+import type { TargetLastRun } from "@/lib/types_ext";
 import {
   byUrgency,
   foundBy,
   foundByNote,
   latestCompleted,
+  lastRunName,
+  lastRunNote,
   latestScan,
   notRunYet,
   openByLatestRun,
   pentestFacts,
   runAction,
   runNote,
+  runTitle,
   runWhat,
   severityCounts,
+  shortDate,
+  shortDateTime,
   sinceLatestScan,
+  span,
   waitingOn,
 } from "./targetOverview";
 
@@ -94,11 +101,12 @@ describe("what a target's overview reads off its rows", () => {
   it("names the run that found a finding, and what has happened since", () => {
     const by = (id: string) => ROWS.find((f) => f.id === id)!;
     expect(foundBy(by("sqli"))).toBe("Pentest round 2");
-    expect(foundBy(by("cookie"))).toMatch(/^Quick scan · Nov 19/);
+    // Dates in the glossary's order: "19 Nov".
+    expect(foundBy(by("cookie"))).toBe("Quick scan · 19 Nov");
     expect(foundBy(by("manual"))).toBe("Manual");
     expect(foundByNote(by("sqli"), FULL)).toBe("Not re-tested since");
-    expect(foundByNote(by("host"), FULL)).toMatch(/^No longer seen Nov 24/);
-    expect(foundByNote(by("xss"), FULL)).toMatch(/^Seen again Nov 24/);
+    expect(foundByNote(by("host"), FULL)).toBe("No longer seen 24 Nov");
+    expect(foundByNote(by("xss"), FULL)).toBe("Seen again 24 Nov");
     expect(foundByNote(by("new1"), FULL)).toBeNull();
     expect(foundByNote(by("manual"), FULL)).toBeNull();
   });
@@ -165,5 +173,42 @@ describe("what a target's overview reads off its rows", () => {
     expect(notRunYet([])).toBe("");
     expect(notRunYet(["Directories and sensitive files"])).toBe("Not run yet: Directories and sensitive files");
     expect(notRunYet(["A", "B", "C", "D"])).toBe("Not run yet: A, B and 2 more");
+  });
+
+  it("names a run by its kind, a pentest's round as a run like any other", () => {
+    expect(runTitle(FULL)).toBe("Full scan");
+    expect(runTitle(OLD)).toBe("Quick scan");
+    expect(runTitle(R2)).toBe("Pentest round 2");
+  });
+
+  it("puts a target's newest run in two lines, whatever ran", () => {
+    const last = (over: Partial<TargetLastRun>): TargetLastRun => ({
+      kind: "scan",
+      id: "x",
+      status: "completed",
+      profile: "full",
+      round: null,
+      version: "",
+      created_at: "2026-11-26T04:00:00Z",
+      finished_at: "2026-11-26T04:05:00Z",
+      findings_total: 25,
+      findings_new: 0,
+      findings_reopened: 0,
+      ...over,
+    });
+    expect(lastRunName(last({}))).toBe("Full scan");
+    expect(lastRunNote(last({}))).toBe("26 Nov · 25 findings");
+    expect(lastRunName(last({ kind: "round", round: 2 }))).toBe("Pentest round 2");
+    expect(lastRunName(last({ kind: "build", profile: null, version: "3.4.1 (341)" }))).toBe("Build 3.4.1 (341) analysed");
+    expect(lastRunNote(last({ status: "awaiting_approval", finished_at: null }))).toBe("26 Nov · plan waiting for approval");
+    expect(lastRunNote(last({ status: "failed" }))).toBe("26 Nov · failed");
+  });
+
+  it("writes dates in the glossary's order, with the year only when it is not this one", () => {
+    const year = new Date().getFullYear();
+    expect(shortDate(`${year}-11-17T04:04:00Z`)).toBe("17 Nov");
+    expect(shortDateTime(`${year}-11-17T04:04:00Z`)).toBe("17 Nov, 04:04");
+    expect(shortDateTime(`${year + 1}-11-17T04:04:00Z`)).toBe(`17 Nov ${year + 1}, 04:04`);
+    expect(span(`${year}-11-23T16:30:00Z`, `${year}-11-23T19:21:00Z`)).toBe("23 Nov, 16:30 to 19:21");
   });
 });

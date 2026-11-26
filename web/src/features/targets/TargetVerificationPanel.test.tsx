@@ -163,10 +163,53 @@ describe("TargetVerificationPanel", () => {
     expect(screen.queryByText(/A range is verified by a signed authorization letter/)).not.toBeInTheDocument();
   });
 
+  it("revokes a verification only after saying that what runs on the target stops", async () => {
+    const calls = stubApi((method, path) => {
+      if (path === "/targets/t1/verification") return INSTRUCTIONS;
+      if (path === "/targets/t1/attempts") return [];
+      if (path === "/targets/t1/scans") {
+        return [
+          { id: "s1", status: "running" },
+          { id: "s2", status: "queued" },
+          { id: "s3", status: "completed" },
+        ];
+      }
+      if (path === "/targets/t1/verification/revoke" && method === "POST") return target({ verification_status: "revoked" });
+      return undefined;
+    });
+    renderApp(
+      <TargetVerificationPanel
+        target={target({ status: "ready", verification_status: "verified", verification_method: "dns_txt", verified_at: "2026-10-01T00:00:00Z" })}
+      />,
+      { permissions: ["targets:read", "targets:manage", "targets:verify"] },
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Revoke verification…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Revoke the verification?" }));
+    expect(dialog.getByText(/goes back to draft/)).toBeInTheDocument();
+    expect(await dialog.findByText("1 running scan stops now. 1 approved or queued scan will not start.")).toBeInTheDocument();
+    expect(calls).not.toContain("POST /targets/t1/verification/revoke");
+    await userEvent.click(dialog.getByRole("button", { name: "Revoke verification" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /targets/t1/verification/revoke"));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("offers Revoke only to who may revoke: a Lead or Admin", async () => {
+    stubApi((_method, path) => (path === "/targets/t1/attempts" ? [] : undefined));
+    renderApp(
+      <TargetVerificationPanel
+        target={target({ status: "ready", verification_status: "verified", verification_method: "dns_txt", verified_at: "2026-10-01T00:00:00Z" })}
+      />,
+      { permissions: ["targets:read"] },
+    );
+    await screen.findByText("Marked ready");
+    expect(screen.queryByRole("button", { name: /Revoke/ })).not.toBeInTheDocument();
+  });
+
   it("says so when revoking fails", async () => {
     stubApi((method, path) => {
       if (path === "/targets/t1/verification") return INSTRUCTIONS;
       if (path === "/targets/t1/attempts") return [];
+      if (path === "/targets/t1/scans") return [];
       if (path === "/targets/t1/verification/revoke" && method === "POST") return apiError(409, "A scan is running");
       return undefined;
     });
@@ -174,9 +217,52 @@ describe("TargetVerificationPanel", () => {
       <TargetVerificationPanel
         target={target({ status: "ready", verification_status: "verified", verification_method: "dns_txt", verified_at: "2026-10-01T00:00:00Z" })}
       />,
-      { permissions: ["targets:read", "targets:manage"] },
+      { permissions: ["targets:read", "targets:manage", "targets:verify"] },
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke verification…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke verification" }));
     await vi.waitFor(() => expect(hasToast("Couldn't revoke")).toBe(true));
+  });
+
+  it("says a letter is in review and who sent it, and disables Approve for its uploader with the reason", async () => {
+    const calls = stubApi((_method, path) => (path === "/targets/t1/attempts" ? [] : undefined));
+    renderApp(
+      <TargetVerificationPanel
+        target={{
+          ...target({ verification_status: "pending_review", verification_method: "signed_letter", letter_document_id: "d7" }),
+          letter_uploaded_by_name: "Priya Raman",
+          can_approve_letter: false,
+        }}
+      />,
+      { permissions: ["targets:read", "targets:verify"] },
+    );
+    expect(await screen.findByText("· uploaded by Priya Raman")).toBeInTheDocument();
+    expect(screen.getAllByText("Letter in review").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Approve letter" })).toBeDisabled();
+    expect(
+      screen.getByText("A second Lead or Admin approves it: not whoever uploaded the letter or registered its targets."),
+    ).toBeInTheDocument();
+    expect(calls).not.toContain("POST /targets/t1/verify/letter/approve");
+  });
+
+  it("lets a second reviewer approve the letter", async () => {
+    const calls = stubApi((method, path) => {
+      if (path === "/targets/t1/attempts") return [];
+      if (path === "/targets/t1/verify/letter/approve" && method === "POST") return target({ verification_status: "verified" });
+      return undefined;
+    });
+    renderApp(
+      <TargetVerificationPanel
+        target={{
+          ...target({ verification_status: "pending_review", verification_method: "signed_letter", letter_document_id: "d7" }),
+          letter_uploaded_by_name: "Priya Raman",
+          can_approve_letter: true,
+        }}
+      />,
+      { permissions: ["targets:read", "targets:verify"] },
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Approve letter" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /targets/t1/verify/letter/approve"));
+    expect(screen.queryByText(/A second Lead or Admin approves it/)).not.toBeInTheDocument();
   });
 });

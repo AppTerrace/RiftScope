@@ -2,9 +2,22 @@
    its findings (GET /targets/{id}/findings), its scans (GET
    /targets/{id}/scans) and its pentests. Nothing here asks the API. */
 import { formatDuration } from "@/lib/format";
-import { FINDING_STATUS, SCAN_INTENSITY, SCAN_PROFILE, UNRESOLVED_STATUSES } from "@/lib/labels";
+import { FINDING_STATUS, SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, UNRESOLVED_STATUSES } from "@/lib/labels";
 import type { FindingRow, RunRef, ScanRow, Severity } from "@/lib/types";
-import type { Pentest, PentestRound } from "@/lib/types_ext";
+import type { Pentest, PentestRound, TargetLastRun } from "@/lib/types_ext";
+
+/** The tabs of a target's page. */
+export type TargetTab = "overview" | "findings" | "runs" | "coverage" | "settings" | "activity";
+
+/** Each tab's name, for the tabs and for the picker that stands in for them on a phone. */
+export const TAB_LABEL: Record<TargetTab, string> = {
+  overview: "Overview",
+  findings: "Findings",
+  runs: "Runs",
+  coverage: "Coverage",
+  settings: "Settings",
+  activity: "Activity",
+};
 
 /** Still needs work: the statuses the project's "open findings" count too. */
 export const isOpen = (f: Pick<FindingRow, "status">) => UNRESOLVED_STATUSES.includes(f.status);
@@ -53,6 +66,11 @@ export function latestScan(scans: readonly ScanRow[]): ScanRow | null {
 
 /** "Full scan", "Quick scan": a scan by its profile. */
 export const scanNoun = (s: Pick<ScanRow, "profile">) => (s.profile === "full" ? "full scan" : "scan");
+
+/** "Pentest round 2", "Full scan": a run by its kind. */
+export function runTitle(s: Pick<ScanRow, "pentest_id" | "round" | "profile">): string {
+  return s.pentest_id ? `Pentest round ${s.round ?? "?"}` : `${SCAN_PROFILE[s.profile].label} scan`;
+}
 
 /** "Full · Active". */
 export const recipe = (s: Pick<RunRef, "profile" | "intensity">) =>
@@ -274,18 +292,21 @@ export function notRunYet(titles: readonly string[]): string {
 
 const thisYear = (d: Date) => d.getFullYear() === new Date().getFullYear();
 
-/** "Nov 24", with the year when it is not this year's. */
+// The glossary's order, "17 Nov 2026, 04:04", whatever the browser's language.
+const DATES = "en-GB";
+
+/** "24 Nov", with the year when it is not this year's. */
 export function shortDate(iso: string): string {
   const d = new Date(iso);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(thisYear(d) ? {} : { year: "numeric" }) });
+  return d.toLocaleDateString(DATES, { day: "numeric", month: "short", ...(thisYear(d) ? {} : { year: "numeric" }) });
 }
 
-/** "Nov 24, 16:19". */
+/** "24 Nov, 16:19". */
 export function shortDateTime(iso: string): string {
   const d = new Date(iso);
-  return d.toLocaleString(undefined, {
-    month: "short",
+  return d.toLocaleString(DATES, {
     day: "numeric",
+    month: "short",
     ...(thisYear(d) ? {} : { year: "numeric" }),
     hour: "2-digit",
     minute: "2-digit",
@@ -295,12 +316,41 @@ export function shortDateTime(iso: string): string {
 
 /** "16:19": the time of a moment, for the end of a span on the same day. */
 export function timeOfDay(iso: string): string {
-  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return new Date(iso).toLocaleTimeString(DATES, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
-/** "Nov 23, 16:30 to 19:21", or "Nov 23, 16:30 to Nov 24, 09:10". */
+/** "23 Nov, 16:30 to 19:21", or "23 Nov, 16:30 to 24 Nov, 09:10". */
 export function span(from: string, to: string | null): string {
   if (!to) return `from ${shortDateTime(from)}`;
   const sameDay = new Date(from).toDateString() === new Date(to).toDateString();
   return `${shortDateTime(from)} to ${sameDay ? timeOfDay(to) : shortDateTime(to)}`;
+}
+
+/* ── A target's newest run, as the lists give it ─────────────────────── */
+
+/** "Pentest round 2", "Full scan", "Build 3.4.1 (341) analysed". */
+export function lastRunName(r: TargetLastRun): string {
+  if (r.kind === "build") return r.version ? `Build ${r.version} analysed` : "Build analysed";
+  if (r.kind === "round") return `Pentest round ${r.round ?? "?"}`;
+  return `${SCAN_PROFILE[r.profile ?? "full"].label} scan`;
+}
+
+/** "26 Nov · 21 findings", "26 Nov · plan waiting for approval". */
+export function lastRunNote(r: TargetLastRun): string {
+  const day = shortDate(r.finished_at ?? r.created_at);
+  switch (r.status) {
+    case "completed":
+      return `${day} · ${plural(r.findings_total, "finding")}`;
+    case "awaiting_approval":
+      return `${day} · plan waiting for approval`;
+    case "approved":
+    case "queued":
+      return `${day} · waiting to start`;
+    case "running":
+      return `${day} · running now`;
+    case "awaiting_triage":
+      return `${day} · its findings wait for triage`;
+    default:
+      return `${day} · ${SCAN_STATUS[r.status].label.toLowerCase()}`;
+  }
 }

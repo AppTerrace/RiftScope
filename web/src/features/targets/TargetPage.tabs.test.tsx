@@ -4,9 +4,10 @@
    (Activity). Only the open tab asks the API for anything of its own. */
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { Project } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { entitlements } from "@/test/entitlements";
 import { renderApp, stubApi } from "@/test/harness";
@@ -24,7 +25,7 @@ const WEB = {
   project_name: "Q4 Assessment",
   project_status: "active",
   window_open: true,
-  type: "web",
+  type: "web_app",
   label: "Shop",
   base_url: "https://shop.example",
   hostname: "shop.example",
@@ -41,24 +42,52 @@ const WEB = {
   scan_settings: {},
 } as unknown as TargetRow;
 
-function serve(url = "/projects/p1/targets/t1", over: (path: string) => unknown = () => undefined) {
+const PROJECT = {
+  id: "p1",
+  name: "Q4 Assessment",
+  organization_name: "Larkspur Health",
+  status: "active",
+  window_start: "2026-01-01T00:00:00Z",
+  window_end: "2099-11-29T18:00:00Z",
+  roe_document: { id: "d1", filename: "roe.pdf" },
+  roe_signed_by: "J. Park",
+  roe_signed_on: "2026-11-14",
+  allow_destructive: true,
+  allow_private_ips: false,
+  allow_port_scan: false,
+} as unknown as Project;
+
+const PERMISSIONS = ["targets:read", "targets:manage", "scans:run", "findings:read", "audit:read", "projects:read"];
+
+function Where() {
+  const at = useLocation();
+  return <div data-testid="where">{at.pathname + at.search}</div>;
+}
+
+function serve(
+  url = "/targets/t1",
+  over: (path: string, method: string) => unknown = () => undefined,
+  permissions = PERMISSIONS,
+) {
   vi.stubGlobal("ResizeObserver", NoopResizeObserver);
-  const calls = stubApi((method, path) => {
-    if (method !== "GET") return undefined;
-    const custom = over(path);
+  const calls = stubApi((method, path, body) => {
+    const custom = over(path, method);
     if (custom !== undefined) return custom;
+    if (method === "PATCH" && path === "/targets/t1") return { ...WEB, ...(body as object) };
+    if (method !== "GET") return undefined;
     if (path === "/targets/t1") return WEB;
+    if (path === "/projects/p1") return PROJECT;
     if (/^\/targets\/t1\/(scans|findings|schedules|pentests|attempts|specs|flows)/.test(path)) return [];
     return undefined;
   });
   renderApp(
-    <Routes>
-      <Route path="/projects/:projectId/targets/:targetId" element={<TargetPage />} />
-    </Routes>,
-    {
-      permissions: ["targets:read", "targets:manage", "scans:run", "findings:read", "audit:read", "projects:read"],
-      url,
-    },
+    <>
+      <Where />
+      <Routes>
+        <Route path="/targets/:targetId" element={<TargetPage />} />
+      </Routes>
+    </>,
+    { permissions, url },
   );
   return calls;
 }
@@ -69,10 +98,10 @@ const tabNames = () => screen.getAllByRole("tab").map((t) => t.getAttribute("ari
 describe("a web target's page", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("opens on its results and what to do next — the panels a tab away", async () => {
+  it("opens on its results and whether it can be tested — the panels a tab away", async () => {
     const calls = serve();
     expect(await screen.findByRole("heading", { name: "Risk now" })).toBeInTheDocument();
-    for (const present of ["Latest results", "Open findings, most urgent first", "Recent runs", "Next steps", "Authorization"]) {
+    for (const present of ["Latest run", "Can it be tested now?", "Open findings, most urgent first", "Recent runs"]) {
       expect(screen.getByRole("heading", { name: present })).toBeInTheDocument();
     }
     for (const elsewhere of [
@@ -86,27 +115,87 @@ describe("a web target's page", () => {
       "This target",
       "Function catalog",
       "Flows",
+      "Authorization",
     ]) {
       expect(screen.queryByRole("heading", { name: elsewhere })).not.toBeInTheDocument();
     }
     expect(await screen.findByRole("tab", { name: "Runs, 0" })).toBeInTheDocument();
     expect(tabNames()).toEqual(["Overview", "Findings, 0 open", "Runs, 0", "Coverage", "Settings", "Activity"]);
     // One state in the header, in place of the Verified, READY and Actionable badges.
-    expect(screen.getByText("Ready to scan")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Ready to scan/ })).toBeInTheDocument();
     expect(screen.queryByText("Actionable")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New scan/ })).toBeInTheDocument();
     // The settings' panels were not mounted, so they asked for nothing.
     expect(calls.some((c) => /\/specs|\/flows|\/attempts/.test(c))).toBe(false);
   });
 
-  it("says why it can be scanned from the ⓘ in its state", async () => {
+  it("names its project, its client, its kind and address, and its window under its name", async () => {
     serve();
-    await userEvent.click(await screen.findByRole("button", { name: "Why this target can be scanned" }));
-    expect(
-      within(screen.getByRole("dialog", { name: "Why this target can be scanned" })).getByText(
-        "Every authorization check passes.",
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
+    const about = within(screen.getByRole("list", { name: "About this target" }));
+    expect(about.getByRole("link", { name: "Project: Q4 Assessment" })).toHaveAttribute("href", "/projects/p1");
+    expect(await about.findByRole("link", { name: "Client: Larkspur Health" })).toHaveAttribute(
+      "href",
+      "/projects?q=Larkspur%20Health",
+    );
+    expect(about.getByText("shop.example")).toBeInTheDocument();
+    expect(about.getByText(/^Web app/)).toBeInTheDocument();
+    expect(about.getByText("Window closes 29 Nov 2099")).toBeInTheDocument();
+    // The shell's trail leads back to Targets: no link back of its own.
+    expect(screen.queryByRole("link", { name: /Back|← / })).not.toBeInTheDocument();
+  });
+
+  it("says why it can be scanned when its state is opened, and offers the scan", async () => {
+    serve();
+    await userEvent.click(await screen.findByRole("button", { name: /^Ready to scan/ }));
+    const why = within(screen.getByRole("dialog", { name: "Why this target can be scanned" }));
+    expect(why.getByText("Every authorization check passes.")).toBeInTheDocument();
+    expect(why.getByRole("link", { name: "New scan" })).toHaveAttribute("href", "/scans?new=1&target=t1");
+  });
+
+  it("is renamed and retyped from Edit… in More actions", async () => {
+    const calls = serve();
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Edit…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Edit target" }));
+    const name = dialog.getByLabelText("Name");
+    await userEvent.clear(name);
+    await userEvent.type(name, "Shop front");
+    await userEvent.click(dialog.getByRole("combobox", { name: "Type" }));
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual(["Web app", "API", "Host"]);
+    await userEvent.click(screen.getByRole("option", { name: "API" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(calls).toContain("PATCH /targets/t1"));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit target" })).not.toBeInTheDocument());
+  });
+
+  it("keeps a network range a range: its type is not offered for a change", async () => {
+    serve("/targets/t1", (path, method) =>
+      method === "GET" && path === "/targets/t1"
+        ? { ...WEB, type: "network_range", base_url: "10.0.0.0/24", hostname: "10.0.0.0/24", label: "Office" }
+        : undefined,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Edit…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Edit target" }));
+    expect(dialog.getByRole("combobox", { name: "Type" })).toBeDisabled();
+  });
+
+  it("puts its tabs in one picker as well, for a phone", async () => {
+    serve();
+    await screen.findByRole("heading", { name: "Risk now" });
+    await userEvent.click(screen.getByRole("combobox", { name: "Section" }));
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual([
+      "Overview",
+      "Findings · 0",
+      "Runs · 0",
+      "Coverage",
+      "Settings",
+      "Activity",
+    ]);
+    await userEvent.click(screen.getByRole("option", { name: "Settings" }));
+    expect(screen.getByTestId("where")).toHaveTextContent("/targets/t1?tab=settings");
+    expect(await screen.findByRole("heading", { name: "Verification" })).toBeInTheDocument();
   });
 
   it("keeps the findings, and the pentest, scans and schedules, a tab each", async () => {
@@ -132,7 +221,7 @@ describe("a web target's page", () => {
   });
 
   it("puts one line in place of each setting the edition lacks", async () => {
-    serve("/projects/p1/targets/t1?tab=settings", (path) =>
+    serve("/targets/t1?tab=settings", (path) =>
       path === "/system/entitlements" ? entitlements("community") : undefined,
     );
     const panel = async (name: string) =>
@@ -151,7 +240,7 @@ describe("a web target's page", () => {
   });
 
   it("keeps a flow recorded before, readable, whatever the edition", async () => {
-    serve("/projects/p1/targets/t1?tab=settings", (path) =>
+    serve("/targets/t1?tab=settings", (path) =>
       path === "/system/entitlements"
         ? entitlements("community")
         : path === "/targets/t1/flows"
@@ -160,6 +249,63 @@ describe("a web target's page", () => {
     );
     expect(await screen.findByText("Checkout")).toBeInTheDocument();
     expect(screen.queryByText("Flows need Standard.")).not.toBeInTheDocument();
+  });
+
+  it("asks the Spec agent to review a catalog nobody has reviewed yet, once", async () => {
+    const SPEC = {
+      id: "sp1",
+      project_id: "p1",
+      target_id: "t1",
+      filename: "orders.md",
+      source_format: "markdown",
+      size: 120,
+      sha256: "ab",
+      function_count: 4,
+      approved_count: 0,
+      approved_at: null,
+      created_at: "2026-11-20T00:00:00Z",
+    };
+    const sent: unknown[] = [];
+    let proposed = false;
+    const calls = stubApi((method, path, body) => {
+      if (method === "GET" && path === "/targets/t1") return WEB;
+      if (method === "GET" && path === "/projects/p1") return PROJECT;
+      if (method === "GET" && path === "/targets/t1/specs") return [SPEC];
+      if (method === "GET" && path.startsWith("/ai/proposals?")) {
+        return proposed ? [{ id: "ap1", agent: "spec", subject_id: "sp1", status: "pending" }] : [];
+      }
+      if (method === "POST" && path === "/ai/proposals") {
+        sent.push(body);
+        proposed = true;
+        return { id: "ap1", agent: "spec", subject_id: "sp1", status: "pending", title: "Catalog review" };
+      }
+      if (method === "GET" && /^\/targets\/t1\/(scans|findings|schedules|pentests|attempts|flows)/.test(path)) return [];
+      return undefined;
+    });
+    vi.stubGlobal("ResizeObserver", NoopResizeObserver);
+    renderApp(
+      <Routes>
+        <Route path="/targets/:targetId" element={<TargetPage />} />
+      </Routes>,
+      { permissions: [...PERMISSIONS, "ai:propose"], url: "/targets/t1?tab=settings" },
+    );
+    const panel = within((await screen.findByRole("heading", { name: "Function catalog" })).closest("section")!);
+    await userEvent.click(await panel.findByRole("button", { name: "Propose a catalog review" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ agent: "spec", subject_id: "sp1" }]));
+    // Proposed: it waits for a decision, and is not offered again.
+    expect(await panel.findByText("Review proposed · waiting for approval")).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Propose a catalog review" })).not.toBeInTheDocument();
+    expect(calls.filter((c) => c === "POST /ai/proposals")).toHaveLength(1);
+  });
+
+  it("offers no catalog review to someone who may not ask the agents", async () => {
+    serve("/targets/t1?tab=settings", (path, method) =>
+      method === "GET" && path === "/targets/t1/specs"
+        ? [{ id: "sp1", function_count: 4, approved_count: 0, approved_at: null }]
+        : undefined,
+    );
+    expect(await screen.findByRole("button", { name: /Manage catalog/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Propose a catalog review" })).not.toBeInTheDocument();
   });
 
   it("deletes the target from More actions, after asking", async () => {
@@ -172,7 +318,7 @@ describe("a web target's page", () => {
   });
 
   it("opens the tab the address names", async () => {
-    serve("/projects/p1/targets/t1?tab=activity");
+    serve("/targets/t1?tab=activity");
     expect(await screen.findByRole("heading", { name: "Activity" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
   });
