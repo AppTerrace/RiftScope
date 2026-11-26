@@ -13,7 +13,7 @@ import { byFramework } from "./compliance";
 
 /** The compliance controls a person mapped this finding to. A mapping is never
  *  set here: it is proposed (from the finding's classification, not its
- *  evidence) and approved in the AI Console, like every other AI suggestion. */
+ *  evidence) and approved under AI agents, like every other AI suggestion. */
 export function ComplianceCard({ finding: f }: { finding: Finding }) {
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -25,7 +25,7 @@ export function ComplianceCard({ finding: f }: { finding: Finding }) {
       for (const key of [["ai-proposals"], ["ai-stats"]]) qc.invalidateQueries({ queryKey: key });
       toast("Mapping proposed", {
         tone: "success",
-        description: `${p.title}. It waits in the AI Console for a decision; the finding is unchanged until then.`,
+        description: `${p.title}. It waits under AI agents for a decision; the finding is unchanged until then.`,
       });
     },
     onError: (e) => toast("Couldn't propose a mapping", { tone: "error", description: (e as ApiError).message }),
@@ -44,7 +44,7 @@ export function ComplianceCard({ finding: f }: { finding: Finding }) {
             <p>
               A mapping is proposed here and approved in the{" "}
               <Link to="/admin/ai" className="text-fg underline underline-offset-2">
-                AI Console
+                AI agents
               </Link>
               .
             </p>

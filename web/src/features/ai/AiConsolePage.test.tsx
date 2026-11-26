@@ -51,12 +51,14 @@ describe("AiConsolePage · proposal tabs", () => {
     renderApp(<AiConsolePage />, { permissions: ["ai:propose"] });
 
     await screen.findByText("Waiting for review");
-    // The tab's count: the applied proposal and the approved (advisory) one.
-    await userEvent.click(screen.getByRole("radio", { name: /^Approved\s*2$/ }));
+    expect(screen.getByRole("tab", { name: /^Waiting\s*1$/ })).toBeInTheDocument();
+    expect(screen.queryByText("Declined suggestion")).not.toBeInTheDocument();
+    // Decided: the applied proposal, the approved (advisory) one and the rejected one.
+    await userEvent.click(screen.getByRole("tab", { name: /^Decided\s*3$/ }));
     expect(screen.getByText("Priority written to the finding")).toBeInTheDocument();
     expect(screen.getByText("Advisory summary accepted")).toBeInTheDocument();
+    expect(screen.getByText("Declined suggestion")).toBeInTheDocument();
     expect(screen.queryByText("Waiting for review")).not.toBeInTheDocument();
-    expect(screen.queryByText("Declined suggestion")).not.toBeInTheDocument();
   });
 });
 

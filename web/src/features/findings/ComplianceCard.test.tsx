@@ -57,7 +57,7 @@ describe("ComplianceCard", () => {
     // Where a proposal is decided is said behind the ⓘ.
     await userEvent.click(screen.getByRole("button", { name: "About Compliance" }));
     expect(
-      within(screen.getByRole("dialog", { name: "About Compliance" })).getByRole("link", { name: "AI Console" }),
+      within(screen.getByRole("dialog", { name: "About Compliance" })).getByRole("link", { name: "AI agents" }),
     ).toHaveAttribute("href", "/admin/ai");
     await userEvent.keyboard("{Escape}");
 

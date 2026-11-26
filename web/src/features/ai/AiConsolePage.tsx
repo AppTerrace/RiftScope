@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   ClipboardCheck,
-  Cpu,
   EyeOff,
   FileSearch,
   FileText,
@@ -14,18 +13,18 @@ import {
   Route,
   ShieldAlert,
   Smartphone,
-  ShieldCheck,
   Sparkles,
-  WifiOff,
   Wrench,
   X,
   TextCursorInput,
 } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { percent, type Period } from "./impact";
-import { ImpactPanel } from "./ImpactPanel";
+import { ImpactPanel, OversightExport } from "./ImpactPanel";
 import { PromptPreview } from "./PromptPreview";
+import { decision, proposes, subjectLink } from "./proposals";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
@@ -54,6 +53,10 @@ import {
   type Severity,
   Table,
   TableSkeleton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   Tbody,
   Td,
   Th,
@@ -61,14 +64,15 @@ import {
   Tooltip,
   Tr,
 } from "@/components/ui";
+import { stamp, waited } from "@/features/admin/when";
 import { useAuth } from "@/features/auth/useAuth";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { dateTime } from "@/lib/format";
 import { CATALOG_STATUS, DATA_SENSITIVITY, INPUT_TEST } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import { useDebounced } from "@/lib/useDebounced";
+import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { byFramework } from "@/features/findings/compliance";
 import type {
   AgentKind,
@@ -76,9 +80,8 @@ import type {
   AiAgentStats,
   AiBatchResult,
   AiProposal,
-  AiStats,
   AiStatus,
-  ProposalStatus,
+  NamedProposal,
 } from "@/lib/types_ext";
 import type { DataSensitivity, Project, FindingRow, SpecDocumentDetail } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
@@ -98,16 +101,6 @@ const AGENT_ICON: Record<AgentKind, typeof Bot> = {
 /** About what an agent card's two lines of description hold. */
 const AGENT_LINES = 100;
 
-const STATUS_META: Record<
-  ProposalStatus,
-  { label: string; dot: "accent" | "neutral" | "danger" | "pending"; badge: "accent" | "outline" | "danger" }
-> = {
-  pending: { label: "Pending", dot: "pending", badge: "outline" },
-  applied: { label: "Applied", dot: "accent", badge: "accent" },
-  approved: { label: "Approved", dot: "accent", badge: "accent" },
-  rejected: { label: "Rejected", dot: "danger", badge: "danger" },
-};
-
 /** What an agent works on, in words (the API names it spec_document, apk_analysis, …). */
 const SUBJECT_LABEL: Record<string, string> = {
   spec_document: "Spec",
@@ -119,22 +112,33 @@ const SUBJECT_LABEL: Record<string, string> = {
   pentest: "Pentest",
 };
 
+const TABS = ["waiting", "decided", "agents"] as const;
+type Tab = (typeof TABS)[number];
+const ANY = "any";
+
+/** What a dismissal records: nothing would change, so there is nothing to approve. */
+const NO_CHANGE_NOTE = "No change";
+
+/** The oversight page of the propose-only agents: what waits for a decision
+ *  first, each proposal named by the object it acts on, with what it would
+ *  change; what was decided, with before → after and a rejection's reason;
+ *  the agents and what their proposals came to. */
 export function AiConsolePage() {
   const { can } = useAuth();
   const canApprove = can("ai:approve");
-  const [filter, setFilter] = useState<ProposalStatus | "all">("pending");
+  const [params, setParams] = useQueryState({ tab: "waiting", agent: ANY, project: ANY });
+  const tab = oneOf<Tab>(params.tab, TABS, "waiting");
   const [days, setDays] = useState<Period>(30);
 
   const statusQ = useQuery({ queryKey: ["ai-status"], queryFn: () => api.get<AiStatus>("/ai") });
   const agentsQ = useQuery({ queryKey: ["ai-agents"], queryFn: () => api.get<AiAgent[]>("/ai/agents") });
   const proposalsQ = useQuery({
     queryKey: ["ai-proposals"],
-    queryFn: () => api.get<AiProposal[]>("/ai/proposals?limit=200"),
+    queryFn: () => api.get<NamedProposal[]>("/ai/proposals?limit=200"),
   });
-
   const statsQ = useQuery({
     queryKey: ["ai-stats", days],
-    queryFn: () => api.get<AiStats>(`/ai/stats?days=${days}`),
+    queryFn: () => api.get<import("@/lib/types_ext").AiStats>(`/ai/stats?days=${days}`),
     placeholderData: keepPreviousData,
   });
   const agentStats = useMemo(
@@ -143,30 +147,41 @@ export function AiConsolePage() {
   );
 
   const s = statusQ.data;
+  const agents = useMemo(() => agentsQ.data ?? [], [agentsQ.data]);
   const all = useMemo(() => proposalsQ.data ?? [], [proposalsQ.data]);
-  const counts = useMemo(() => {
-    const c: Record<string, number> = { all: all.length };
-    for (const p of all) c[p.status] = (c[p.status] ?? 0) + 1;
-    return c;
+  const agentName = useMemo(() => {
+    const titles = new Map(agents.map((a) => [a.kind, a.title]));
+    return (kind: AgentKind) => titles.get(kind) ?? kind.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+  }, [agents]);
+
+  // The filters' choices: the agents and projects proposals were made for.
+  const projects = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const p of all) if (p.project_id) seen.set(p.project_id, p.project_name || "A project");
+    return [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [all]);
-  // A human approved both "applied" (the change was written) and "approved"
-  // (advisory, nothing to write), so one tab lists and counts the two; each
-  // row's badge still says which it was.
-  const rows = useMemo(
-    () =>
-      filter === "all"
-        ? all
-        : all.filter((p) => p.status === filter || (filter === "applied" && p.status === "approved")),
-    [all, filter],
+  const kinds = useMemo(() => [...new Set(all.map((p) => p.agent))].sort(), [all]);
+  const agentFilter = params.agent;
+  const projectFilter = params.project;
+  const shown = all.filter(
+    (p) => (agentFilter === ANY || p.agent === agentFilter) && (projectFilter === ANY || p.project_id === projectFilter),
   );
+  // What waits comes first, oldest first; decisions newest first.
+  const waiting = shown
+    .filter((p) => p.status === "pending")
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  const decided = shown
+    .filter((p) => p.status !== "pending")
+    .sort((a, b) => Date.parse(b.reviewed_at ?? b.created_at) - Date.parse(a.reviewed_at ?? a.created_at));
+  const allWaiting = all.filter((p) => p.status === "pending");
+  const filtered = agentFilter !== ANY || projectFilter !== ANY;
 
   return (
-    <div>
+    <Tabs value={tab} onValueChange={(v) => setParams({ tab: v })}>
       <PageHeader
         title="AI agents"
-        description="The AI only proposes; a person approves every change."
-        info="The AI only proposes — every suggestion is reviewed and approved by a human before the deterministic engine acts. Target content is passed as data, never instructions, and evidence is redacted before any model sees it."
-        actions={<NewProposalButton agents={agentsQ.data ?? []} enabled={!!s?.enabled && s.mode !== "misconfigured"} />}
+        info="The agents only propose. A person approves every change before the deterministic engine acts; a rejection is kept with its reason. What a target sends back is passed to a model as data, never as instructions, and evidence is redacted before any model sees it."
+        actions={<NewProposalButton agents={agents} enabled={!!s?.enabled && s.mode !== "misconfigured"} />}
       />
       <PageBody className="space-y-4">
         {s?.error && (
@@ -178,141 +193,205 @@ export function AiConsolePage() {
         {s?.models_licensed === false && (
           <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-sm text-fg-muted">
             <Lock className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
-            <span>
-              Model-backed proposals are not part of this edition: the built-in proposer answers instead.
-            </span>
+            <span>Model-backed proposals are not part of this edition: the built-in proposer answers instead.</span>
             <EditionBadge feature="ai.models" />
           </div>
         )}
 
-        {/* Status strip */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <StatTile
-            label="AI layer"
-            loading={statusQ.isPending}
-            value={
-              s && (
-                <StatusDot
-                  tone={!s.enabled || s.mode === "disabled" ? "neutral" : s.mode === "misconfigured" ? "danger" : "accent"}
-                  label={!s.enabled ? "Disabled" : s.mode === "misconfigured" ? "Misconfigured" : "Propose-only"}
-                />
-              )
-            }
-            sub={s ? "Human approval required for every change" : ""}
-          />
-          <StatTile
-            label="Model"
-            loading={statusQ.isPending}
-            value={s && <span className="flex items-center gap-2"><Cpu className="size-4 text-fg-muted" />{s.model_label}</span>}
-            sub={
-              s && (
-                <span className="inline-flex items-center gap-1.5">
-                  {s.offline ? (
-                    <Badge tone="outline" mono><WifiOff /> offline</Badge>
-                  ) : (
-                    <Badge tone="outline" mono>hosted</Badge>
+        <StatusLine status={s} loading={statusQ.isPending} waiting={allWaiting} days={days} />
+
+        <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border">
+          <TabsList aria-label="AI agents">
+            <TabsTrigger value="waiting" count={waiting.length}>
+              Waiting
+            </TabsTrigger>
+            <TabsTrigger value="decided" count={decided.length}>
+              Decided
+            </TabsTrigger>
+            <TabsTrigger value="agents" count={agents.length}>
+              Agents
+            </TabsTrigger>
+          </TabsList>
+          {tab !== "agents" && (
+            <div className="flex flex-wrap items-center gap-2 pb-1.5">
+              <Select value={agentFilter} onValueChange={(v) => setParams({ agent: v })}>
+                <SelectTrigger className="w-40" aria-label="Filter by agent">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ANY}>Any agent</SelectItem>
+                  {kinds.map((k) => (
+                    <SelectItem key={k} value={k}>
+                      {agentName(k)}
+                    </SelectItem>
+                  ))}
+                  {agentFilter !== ANY && !kinds.includes(agentFilter as AgentKind) && (
+                    <SelectItem value={agentFilter}>{agentName(agentFilter as AgentKind)}</SelectItem>
                   )}
-                  {s.air_gapped && <Badge tone="outline" mono><ShieldCheck /> air-gapped</Badge>}
-                </span>
-              )
-            }
-          />
-          <StatTile
-            label="Safeguards"
-            loading={statusQ.isPending}
-            value={
-              s && (
-                <span className="flex items-center gap-2 text-base">
-                  <EyeOff className="size-4 text-fg-muted" />
-                  {s.redact_pii ? "Redaction on" : "Secrets redacted"}
-                </span>
-              )
-            }
-            sub="Data-boundary prompting · evidence redacted pre-model"
-          />
-        </div>
-
-        <ImpactPanel
-          stats={statsQ.data}
-          error={statsQ.isError ? (statsQ.error as Error) : null}
-          days={days}
-          onDays={setDays}
-        />
-
-        {/* Agents */}
-        <Panel>
-          <PanelHeader eyebrow="Agents" title="Propose-only agents" />
-          {agentsQ.isPending ? (
-            <PanelBody><TableSkeleton rows={2} cols={2} /></PanelBody>
-          ) : (
-            <PanelBody className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {(agentsQ.data ?? []).map((a) => {
-                const Icon = AGENT_ICON[a.kind] ?? Bot;
-                return (
-                  <div key={a.kind} className="flex gap-2.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
-                    <Icon className="mt-0.5 size-4 shrink-0 text-accent-text" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-medium text-fg">{a.title}</span>
-                        <Badge tone="outline">{SUBJECT_LABEL[a.subject_type] ?? a.subject_type}</Badge>
-                        {/* Two lines on the card; a longer description is all in the tip. */}
-                        {a.description.length > AGENT_LINES && <InfoTip label={`About ${a.title}`}>{a.description}</InfoTip>}
-                      </div>
-                      <p className="mt-0.5 line-clamp-2 text-xs text-fg-muted">{a.description}</p>
-                      <AgentRecord agent={a} stats={agentStats.get(a.kind)} days={days} />
-                    </div>
-                  </div>
-                );
-              })}
-            </PanelBody>
-          )}
-        </Panel>
-
-        {/* Proposals inbox */}
-        <Panel>
-          <PanelHeader
-            eyebrow="Review"
-            title="Proposals"
-            actions={
-              <Segmented<ProposalStatus | "all">
-                label="Filter proposals"
-                value={filter}
-                onChange={setFilter}
-                options={[
-                  { value: "pending", label: "Pending", count: counts.pending ?? 0 },
-                  { value: "applied", label: "Approved", count: (counts.applied ?? 0) + (counts.approved ?? 0) },
-                  { value: "rejected", label: "Rejected", count: counts.rejected ?? 0 },
-                  { value: "all", label: "All", count: counts.all ?? 0 },
-                ]}
-              />
-            }
-          />
-          {proposalsQ.isPending ? (
-            <PanelBody><TableSkeleton rows={3} cols={3} /></PanelBody>
-          ) : proposalsQ.isError ? (
-            <ErrorState message={(proposalsQ.error as Error).message} onRetry={() => void proposalsQ.refetch()} />
-          ) : rows.length === 0 ? (
-            <PanelBody>
-              <EmptyState
-                icon={Sparkles}
-                title={filter === "pending" ? "No proposals to review" : "No proposals yet"}
-                description="Use “Propose with AI” to generate a suggestion. Each one waits here for your approval."
-              />
-            </PanelBody>
-          ) : (
-            <div className="divide-y divide-border">
-              {rows.map((p) => (
-                <ProposalRow key={p.id} proposal={p} canApprove={canApprove} />
-              ))}
+                </SelectContent>
+              </Select>
+              <Select value={projectFilter} onValueChange={(v) => setParams({ project: v })}>
+                <SelectTrigger className="w-48" aria-label="Filter by project">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="max-h-72">
+                  <SelectItem value={ANY}>Any project</SelectItem>
+                  {projects.map(([id, name]) => (
+                    <SelectItem key={id} value={id}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                  {projectFilter !== ANY && !projects.some(([id]) => id === projectFilter) && (
+                    <SelectItem value={projectFilter}>A project</SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+              {filtered && (
+                <Button size="sm" variant="ghost" onClick={() => setParams({ agent: ANY, project: ANY })}>
+                  <X /> Clear
+                </Button>
+              )}
             </div>
           )}
-        </Panel>
+        </div>
+
+        <TabsContent value="waiting">
+          <Panel className="overflow-hidden">
+            <PanelHeader title={`${waiting.length} waiting`} />
+            {proposalsQ.isPending ? (
+              <PanelBody>
+                <TableSkeleton rows={3} cols={5} />
+              </PanelBody>
+            ) : proposalsQ.isError ? (
+              <ErrorState message={(proposalsQ.error as Error).message} onRetry={() => void proposalsQ.refetch()} />
+            ) : waiting.length === 0 ? (
+              <EmptyState
+                icon={Sparkles}
+                title={filtered ? "Nothing waits for these filters" : "Nothing waits for a decision"}
+                description={filtered ? undefined : "A proposal appears here when someone asks an agent for one."}
+                className="py-10"
+              />
+            ) : (
+              <ProposalTable rows={waiting} agentName={agentName} canApprove={canApprove} waitingList />
+            )}
+          </Panel>
+        </TabsContent>
+
+        <TabsContent value="decided">
+          <Panel className="overflow-hidden">
+            <PanelHeader title="Decided" />
+            {proposalsQ.isPending ? (
+              <PanelBody>
+                <TableSkeleton rows={3} cols={4} />
+              </PanelBody>
+            ) : proposalsQ.isError ? (
+              <ErrorState message={(proposalsQ.error as Error).message} onRetry={() => void proposalsQ.refetch()} />
+            ) : decided.length === 0 ? (
+              <EmptyState icon={Sparkles} title="Nothing decided yet" className="py-10" />
+            ) : (
+              <ProposalTable rows={decided} agentName={agentName} canApprove={canApprove} />
+            )}
+          </Panel>
+        </TabsContent>
+
+        <TabsContent value="agents" className="space-y-4">
+          <Panel>
+            <PanelHeader title="Agents" />
+            {agentsQ.isPending ? (
+              <PanelBody>
+                <TableSkeleton rows={2} cols={2} />
+              </PanelBody>
+            ) : (
+              <PanelBody className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {agents.map((a) => {
+                  const Icon = AGENT_ICON[a.kind] ?? Bot;
+                  return (
+                    <div key={a.kind} className="flex gap-2.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
+                      <Icon className="mt-0.5 size-4 shrink-0 text-accent-text" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-medium text-fg">{a.title}</span>
+                          <Badge tone="outline">{SUBJECT_LABEL[a.subject_type] ?? a.subject_type}</Badge>
+                          {/* Two lines on the card; a longer description is all in the tip. */}
+                          {a.description.length > AGENT_LINES && (
+                            <InfoTip label={`About ${a.title}`}>{a.description}</InfoTip>
+                          )}
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-xs text-fg-muted">{a.description}</p>
+                        <AgentRecord agent={a} stats={agentStats.get(a.kind)} days={days} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </PanelBody>
+            )}
+          </Panel>
+          <ImpactPanel
+            stats={statsQ.data}
+            error={statsQ.isError ? (statsQ.error as Error) : null}
+            days={days}
+            onDays={setDays}
+          />
+        </TabsContent>
       </PageBody>
-    </div>
+    </Tabs>
   );
 }
 
 /* ── pieces ──────────────────────────────────────────────────────────────── */
+
+/** Who answers a request for a proposal, and where: "Built-in proposer,
+ *  offline", "Claude, hosted", "Llama 3, self-hosted". */
+function answeredBy(s: AiStatus): string {
+  if (s.mode === "anthropic") return `${s.model_label}, hosted`;
+  if (s.mode === "self_hosted") return `${s.model_label}, self-hosted${s.air_gapped ? ", air-gapped" : ""}`;
+  return `Built-in proposer${s.offline ? ", offline" : ""}`;
+}
+
+/** One line for how the AI layer stands: on or off, who answers and where,
+ *  what is masked, and what waits. The oversight record is a click away. */
+function StatusLine({
+  status: s,
+  loading,
+  waiting,
+  days,
+}: {
+  status: AiStatus | undefined;
+  loading: boolean;
+  waiting: NamedProposal[];
+  days: Period;
+}) {
+  const oldest = waiting.reduce<string | null>((o, p) => (!o || p.created_at < o ? p.created_at : o), null);
+  const answers = s ? answeredBy(s) : "";
+  return (
+    <Panel aria-label="AI status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 text-sm text-fg-muted">
+      {loading || !s ? (
+        <span className="text-fg-subtle">Reading the AI layer…</span>
+      ) : (
+        <>
+          <Badge tone={!s.enabled || s.mode === "disabled" ? "neutral" : s.mode === "misconfigured" ? "danger" : "accent"}>
+            {!s.enabled || s.mode === "disabled" ? "Off" : s.mode === "misconfigured" ? "Misconfigured" : "Propose-only"}
+          </Badge>
+          <span>{answers}</span>
+          <span aria-hidden className="text-fg-subtle">·</span>
+          <span className="inline-flex items-center gap-1">
+            <EyeOff className="size-3.5 text-fg-subtle" aria-hidden />
+            {s.redact_pii ? "Secrets and personal data masked before any model" : "Secrets masked before any model"}
+          </span>
+          <span aria-hidden className="text-fg-subtle">·</span>
+          <span className="text-fg">
+            {waiting.length === 0
+              ? "Nothing waiting"
+              : `${waiting.length} waiting${oldest ? `, oldest ${waited(oldest)}` : ""}`}
+          </span>
+        </>
+      )}
+      <span className="ml-auto">
+        <OversightExport days={days} />
+      </span>
+    </Panel>
+  );
+}
 
 /** An agent's track record in the period: how often a person accepted what it
  *  proposed, and the minutes one accepted proposal is counted as saving. */
@@ -331,13 +410,55 @@ function AgentRecord({ agent, stats, days }: { agent: AiAgent; stats: AiAgentSta
   );
 }
 
-function StatTile({ label, value, sub, loading }: { label: string; value: ReactNode; sub: ReactNode; loading?: boolean }) {
+/** The table of proposals waiting (agent, what it is about, who asked, how
+ *  long it waits, what it proposes, the decision) or decided (agent, what it
+ *  is about, the decision, before → after or the reason). A proposal that
+ *  waits shows what approving applies beneath its row; a decided one, when
+ *  opened. */
+function ProposalTable({
+  rows,
+  agentName,
+  canApprove,
+  waitingList,
+}: {
+  rows: NamedProposal[];
+  agentName: (k: AgentKind) => string;
+  canApprove: boolean;
+  waitingList?: boolean;
+}) {
   return (
-    <Panel className="px-3.5 py-3">
-      <div className="label-mono mb-2">{label}</div>
-      <div className="text-base font-semibold text-fg">{loading ? <span className="text-fg-subtle">—</span> : value}</div>
-      <div className="mt-1 truncate text-xs text-fg-muted">{loading ? "" : sub}</div>
-    </Panel>
+    <Table
+      framed={false}
+      aria-label={waitingList ? "Waiting proposals" : "Decided proposals"}
+      className="@max-2xl:[&_tr>*:nth-child(3)]:hidden"
+    >
+      <Thead>
+        <Tr>
+          <Th className="w-32">Agent</Th>
+          <Th>About</Th>
+          {waitingList ? (
+            <>
+              <Th>Asked by</Th>
+              <Th className="w-24">Waiting</Th>
+              <Th>Proposes</Th>
+            </>
+          ) : (
+            <>
+              <Th>Decision</Th>
+              <Th>Before → after</Th>
+            </>
+          )}
+          <Th className="w-56">
+            <span className="sr-only">Decide</span>
+          </Th>
+        </Tr>
+      </Thead>
+      <Tbody>
+        {rows.map((p) => (
+          <ProposalRow key={p.id} proposal={p} agent={agentName(p.agent)} canApprove={canApprove} waitingList={!!waitingList} />
+        ))}
+      </Tbody>
+    </Table>
   );
 }
 
@@ -753,124 +874,200 @@ function redactionTotal(r: Record<string, number>): number {
   return Object.values(r).reduce((a, b) => a + b, 0);
 }
 
-function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApprove: boolean }) {
+
+/** What approving a proposal would apply, in full: the agent's own fields,
+ *  each shown whole, and the note a decision left. */
+function ProposalDetails({ proposal: p }: { proposal: NamedProposal }) {
+  const fixNoteKey = appliedFixNoteKey(p);
+  const redacted = redactionTotal(p.redaction);
+  return (
+    <div className="space-y-2 border-l border-border pl-3">
+      {p.title && p.subject_name && <p className="text-sm font-medium text-fg">{p.title}</p>}
+      {p.summary && <p className="text-sm text-fg-muted">{p.summary}</p>}
+      {p.rationale && <p className="text-sm text-fg-muted italic">{p.rationale}</p>}
+      {p.agent === "apk_review" && <ProposedCodeFindings proposed={p.proposed} />}
+      {p.agent === "spec" && <ProposedDispositions proposal={p} />}
+      {p.agent === "compliance" && <ProposedControls proposed={p.proposed} />}
+      {p.agent === "input_tests" && <ProposedInputTests proposed={p.proposed} />}
+      {p.agent === "round_designer" && <ProposedRound proposed={p.proposed} />}
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
+        {Object.entries(p.proposed)
+          .filter(
+            ([k]) =>
+              k !== "rationale" &&
+              !(p.agent === "apk_review" && k === "findings") &&
+              !(p.agent === "spec" && k === "dispositions") &&
+              !(p.agent === "compliance" && (k === "controls" || k === "not_in_catalog")) &&
+              !(p.agent === "input_tests" && k === "inputs") &&
+              !(p.agent === "round_designer" && k !== "notes" && k !== "round"),
+          )
+          .map(([k, v]) => (
+            <div key={k} className={`min-w-0 ${isLongValue(v) ? "sm:col-span-2" : ""}`}>
+              <dt className="label-mono">
+                {k.replace(/_/g, " ")}
+                {k === fixNoteKey && (
+                  <span className="font-sans tracking-normal text-fg-muted normal-case">
+                    {" "}
+                    · approving writes this to the finding's fix note
+                  </span>
+                )}
+              </dt>
+              <dd className="font-mono text-xs text-fg">
+                <ProposedValue value={v} />
+              </dd>
+            </div>
+          ))}
+      </dl>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-2xs text-fg-subtle">
+        <span>
+          {p.mode} · {p.model}
+        </span>
+        {redacted > 0 && (
+          <Tooltip content={Object.entries(p.redaction).map(([k, v]) => `${k}: ${v}`).join(", ")}>
+            <span className="inline-flex items-center gap-1 text-fg-muted">
+              <EyeOff className="size-3" /> {redacted} redacted before model
+            </span>
+          </Tooltip>
+        )}
+        <span>
+          asked by {p.created_by_name} · {stamp(p.created_at)}
+        </span>
+        {p.reviewed_by_name && (
+          <span>
+            decided by {p.reviewed_by_name}
+            {p.reviewed_at ? ` · ${stamp(p.reviewed_at)}` : ""}
+          </span>
+        )}
+      </div>
+      {p.decision_note && <p className="text-xs text-fg-subtle">Note: {p.decision_note}</p>}
+    </div>
+  );
+}
+
+function ProposalRow({
+  proposal: p,
+  agent,
+  canApprove,
+  waitingList,
+}: {
+  proposal: NamedProposal;
+  agent: string;
+  canApprove: boolean;
+  waitingList: boolean;
+}) {
   const qc = useQueryClient();
   // Approving applies what is proposed, so a proposal that waits for a
   // decision starts open: what it would change is on screen beside Approve.
   const [open, setOpen] = useState(p.status === "pending");
-  const fixNoteKey = appliedFixNoteKey(p);
-  const Icon = AGENT_ICON[p.agent] ?? Bot;
-  const meta = STATUS_META[p.status];
-  const redacted = redactionTotal(p.redaction);
+  const about = subjectLink(p);
+  const pending = p.status === "pending";
 
   const decide = useMutation({
     mutationFn: (v: { action: "approve" | "reject"; note?: string }) =>
       api.post<AiProposal>(`/ai/proposals/${p.id}/${v.action}`, v.action === "reject" ? { note: v.note ?? "" } : undefined),
-    onSuccess: (updated) => {
+    onSuccess: (updated, v) => {
       qc.invalidateQueries({ queryKey: ["ai-proposals"] });
       // The applied change may touch findings/scans/resolutions — refresh broadly.
       for (const key of [["findings"], ["scans"], ["resolutions"], ["ai-status"], ["ai-stats"], ["pentests"]]) {
         qc.invalidateQueries({ queryKey: key });
       }
-      toast(
-        updated.status === "rejected" ? "Proposal rejected" : "Proposal approved",
-        { tone: updated.status === "rejected" ? "default" : "success", description: updated.apply_ref || undefined },
-      );
+      const name = p.subject_name || p.title;
+      if (v.note === NO_CHANGE_NOTE) {
+        toast("Dismissed", { description: `${name}: nothing would have changed.` });
+      } else if (updated.status === "rejected") {
+        toast("Rejected", { description: `${name} stays as it is.` });
+      } else {
+        toast("Approved", { tone: "success", description: updated.apply_ref ? `${name}: ${updated.apply_ref}` : name });
+      }
     },
-    onError: (e) => toast("Couldn't record decision", { tone: "error", description: (e as ApiError).message }),
+    onError: (e) => toast("Couldn't record the decision", { tone: "error", description: (e as ApiError).message }),
   });
+  const { who, reason } = decision(p);
 
   return (
-    <div className="px-3.5 py-3">
-      <div className="flex items-start gap-3">
-        <Icon className="mt-0.5 size-4 shrink-0 text-fg-muted" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="outline" mono>{p.agent}</Badge>
-            <span className="text-sm font-medium text-fg">{p.title}</span>
-            <StatusDot tone={meta.dot} label={meta.label} />
-          </div>
-          {p.summary && <p className="mt-0.5 text-sm text-fg-muted">{p.summary}</p>}
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-2xs text-fg-subtle">
-            <span>{p.mode} · {p.model}</span>
-            {redacted > 0 && (
-              <Tooltip content={Object.entries(p.redaction).map(([k, v]) => `${k}: ${v}`).join(", ")}>
-                <span className="inline-flex items-center gap-1 text-fg-muted">
-                  <EyeOff className="size-3" /> {redacted} redacted before model
-                </span>
-              </Tooltip>
-            )}
-            <span>by {p.created_by_name}</span>
-            <span>{dateTime(p.created_at)}</span>
-            {p.reviewed_by_name && <span>· reviewed by {p.reviewed_by_name}</span>}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setOpen((o) => !o)}
-            aria-expanded={open}
-            className="grid size-7 place-items-center rounded-[var(--radius-sm)] text-fg-subtle hover:bg-surface-hover hover:text-fg"
-            aria-label="Toggle details"
-          >
-            <ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} />
-          </button>
-          {p.status === "pending" && canApprove && (
-            <>
-              <RejectButton
-                title={p.title}
-                loading={decide.isPending && decide.variables?.action === "reject"}
-                onReject={(note) => decide.mutate({ action: "reject", note })}
-              />
-              <Button size="sm" variant="primary" loading={decide.isPending && decide.variables?.action === "approve"} onClick={() => decide.mutate({ action: "approve" })}>
-                <Check /> Approve
-              </Button>
-            </>
+    <Fragment>
+      <Tr className={cn("align-top", open && "[&>td]:border-b-0")}>
+        <Td>
+          <Badge tone="outline">{agent}</Badge>
+        </Td>
+        <Td className="min-w-0">
+          {about.to ? (
+            <Link to={about.to} className="font-medium text-fg [overflow-wrap:anywhere] hover:underline">
+              {about.name}
+            </Link>
+          ) : (
+            <span className="font-medium text-fg [overflow-wrap:anywhere]">{about.name}</span>
           )}
-          <PromoteToLibrary proposal={p} />
-        </div>
-      </div>
-
+          <div className="text-xs text-fg-subtle">{about.context}</div>
+        </Td>
+        {waitingList ? (
+          <>
+            <Td className="text-fg-muted">{p.created_by_name}</Td>
+            <Td>
+              <span title={stamp(p.created_at)} className="font-mono text-xs text-fg-muted tabular-nums">
+                {waited(p.created_at)}
+              </span>
+            </Td>
+            <Td className={cn("[overflow-wrap:anywhere]", p.no_change ? "text-fg-subtle" : "text-fg")}>{proposes(p)}</Td>
+          </>
+        ) : (
+          <>
+            <Td>
+              <StatusDot tone={p.status === "rejected" ? "danger" : "accent"} label={who} />
+              {p.reviewed_at && <div className="font-mono text-2xs text-fg-subtle">{stamp(p.reviewed_at)}</div>}
+            </Td>
+            <Td className="text-fg [overflow-wrap:anywhere]">{reason || proposes(p)}</Td>
+          </>
+        )}
+        <Td>
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setOpen((o) => !o)}
+              aria-expanded={open}
+              className="grid size-7 place-items-center rounded-[var(--radius-sm)] text-fg-subtle hover:bg-surface-hover hover:text-fg"
+              aria-label={open ? "Hide details" : "Show details"}
+            >
+              <ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} />
+            </button>
+            {pending && canApprove && p.no_change && (
+              <Button
+                size="sm"
+                loading={decide.isPending}
+                onClick={() => decide.mutate({ action: "reject", note: NO_CHANGE_NOTE })}
+              >
+                Dismiss
+              </Button>
+            )}
+            {pending && canApprove && !p.no_change && (
+              <>
+                <RejectButton
+                  title={p.subject_name || p.title}
+                  loading={decide.isPending && decide.variables?.action === "reject"}
+                  onReject={(note) => decide.mutate({ action: "reject", note })}
+                />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={decide.isPending && decide.variables?.action === "approve"}
+                  onClick={() => decide.mutate({ action: "approve" })}
+                >
+                  <Check /> Approve
+                </Button>
+              </>
+            )}
+            <PromoteToLibrary proposal={p} />
+          </div>
+        </Td>
+      </Tr>
       {open && (
-        <div className="mt-3 ml-7 space-y-2 border-l border-border pl-3">
-          {p.rationale && <p className="text-sm text-fg-muted italic">{p.rationale}</p>}
-          {p.agent === "apk_review" && <ProposedCodeFindings proposed={p.proposed} />}
-          {p.agent === "spec" && <ProposedDispositions proposal={p} />}
-          {p.agent === "compliance" && <ProposedControls proposed={p.proposed} />}
-          {p.agent === "input_tests" && <ProposedInputTests proposed={p.proposed} />}
-          {p.agent === "round_designer" && <ProposedRound proposed={p.proposed} />}
-          <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
-            {Object.entries(p.proposed)
-              .filter(
-                ([k]) =>
-                  k !== "rationale" &&
-                  !(p.agent === "apk_review" && k === "findings") &&
-                  !(p.agent === "spec" && k === "dispositions") &&
-                  !(p.agent === "compliance" && (k === "controls" || k === "not_in_catalog")) &&
-                  !(p.agent === "input_tests" && k === "inputs") &&
-                  !(p.agent === "round_designer" && k !== "notes" && k !== "round"),
-              )
-              .map(([k, v]) => (
-                <div key={k} className={`min-w-0 ${isLongValue(v) ? "sm:col-span-2" : ""}`}>
-                  <dt className="label-mono">
-                    {k.replace(/_/g, " ")}
-                    {k === fixNoteKey && (
-                      <span className="font-sans tracking-normal text-fg-muted normal-case">
-                        {" "}
-                        · approving writes this to the finding's fix note
-                      </span>
-                    )}
-                  </dt>
-                  <dd className="font-mono text-xs text-fg">
-                    <ProposedValue value={v} />
-                  </dd>
-                </div>
-              ))}
-          </dl>
-          {p.decision_note && <p className="text-xs text-fg-subtle">Note: {p.decision_note}</p>}
-        </div>
+        <Tr className="[tbody_&]:hover:bg-transparent">
+          <Td colSpan={6} className="pt-0 pb-3">
+            <ProposalDetails proposal={p} />
+          </Td>
+        </Tr>
       )}
-    </div>
+    </Fragment>
   );
 }
 
@@ -1079,7 +1276,7 @@ function batchOutcome(r: AiBatchResult): { title: string; description: string; t
   }
   if (r.stopped) notes.push(`Stopped early: ${r.stopped}.`);
   if (r.remaining > 0) notes.push(`${r.remaining} more ${r.remaining === 1 ? "finding is" : "findings are"} eligible: run it again for the rest.`);
-  if (n > 0) notes.unshift("Each one waits below for its own decision.");
+  if (n > 0) notes.unshift("Each one waits under Waiting for its own decision.");
   return {
     title: n === 0 ? "No proposals were generated" : `${n} proposal${n === 1 ? "" : "s"} generated`,
     description: notes.join(" "),
@@ -1141,7 +1338,7 @@ function NewProposalButton({ agents, enabled }: { agents: AiAgent[]; enabled: bo
       refresh();
       setOpen(false);
       reset();
-      toast("Proposal generated", { tone: "success", description: "Review it below, then approve or reject." });
+      toast("Proposal generated", { tone: "success", description: "It waits under Waiting for a decision." });
     },
     onError: (e) => toast("Couldn't generate proposal", { tone: "error", description: (e as ApiError).message }),
   });
