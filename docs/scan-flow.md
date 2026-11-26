@@ -1083,6 +1083,8 @@ flowchart TD
     person -- false positive --> record[Kept as a decision:<br/>part of the record, not a finding]
     est --> report[The report's body, its figures,<br/>its risk rating, its compliance tables,<br/>the tracker, SARIF with a level]
     lead --> apart[Listed apart: a section of the technical report,<br/>a sentence in the executive one,<br/>SARIF kind *review*, counted in nothing]
+    apart --> high{Rated High<br/>or Critical}
+    high -- yes --> described[Described there as a finding is,<br/>marked *Unconfirmed*: still counted in nothing]
 ```
 
 | What | Holds |
@@ -1091,6 +1093,9 @@ flowchart TD
 | What makes it a finding | a person's decision on it: confirming it, accepting its risk, assigning it — or a later run whose check is sure of it: a finding seen again by a check that shows what an earlier one suspected takes that check's title and confidence (`runner.py`, `_refresh`). Seen again by a check that is less sure, it keeps what it had |
 | A report | counts what is established. Its totals, severities, risk rating, weakness ranking, compliance tables and the OJK annex do not move for a lead |
 | Where leads are shown | a section of their own in the PDF and Word technical reports (reference `LEAD-001`…), how many in the executive report and the closure letter, `leads` in the JSON export, `leads.json` in the audit pack. The tracker exports hold none |
+| A lead rated High or Critical | is described in the technical report as a finding is — its evidence, the request and answer kept, the fix — under the leads, marked *Unconfirmed*; the executive report says how many there are. It moves no total, rating or compliance table: a reader meets the worst thing a scan saw without it being counted as proven |
+| Attack paths | a finding a follow-up reached (`scanning/followups.py`) says in its evidence what an earlier test of the same scan had learned. The technical report lists those findings in a section of their own, each with what led to it; a report with none has no such section |
+| Steps to see it again | under a finding's kept request and answer, the technical report gives the same requests as numbered commands (`exchanges.steps`), masked as the proof is: a session that was masked stays masked |
 | SARIF | a lead is a result of kind `review` with level `none`, in a report and from the CI endpoints: a job that fails a build on `error` does not fail on a lead |
 | A lead the newest scan no longer reports | is in no list of a report. It stays in the application until someone closes it |
 | A delta | against a report made before leads were set apart says which of that report's open findings are leads now, and counts them with what left the open set |

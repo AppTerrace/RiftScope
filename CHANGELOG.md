@@ -7,6 +7,26 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **New scan asks who attacks.** *Attack as* — Outsider, Signed-in user, Two
+  users, API with its description — fills the form as a preset does and
+  shows what will run in counts and what the target still lacks for it: its
+  sign-in, a second account, approved functions. None of them switches on
+  state-changing tests; that stays your own choice.
+- **The engagement is on the target's Pentest panel**: its state, rounds and
+  requests used of the limits, whether state-changing tests are allowed,
+  its last day, and why it paused. Limits are set in a dialog and approved
+  there by a Lead or an Admin. One line under it counts the places, facts
+  and next steps the rounds have come to (`GET /api/pentests/{id}/knows`)
+  and opens to the kinds, the steps with what each would need, and how
+  often a round asked for an order of its tests and who answered.
+- **The technical report says more than a list** (PDF, HTML and Word, English
+  and Indonesian). *Attack paths*: the findings one test led to from what
+  an earlier one had learned, each with what led there. *To see it again*:
+  under a finding's kept request and answer, the same requests as numbered
+  commands, masked as the proof is. And a lead rated High or Critical is
+  now described as a finding is, marked *Unconfirmed*, in place of one line
+  of a table — still counted in no figure, risk rating or compliance table;
+  the executive report says how many there are.
 - **At the Half and Full AI levels, a model may choose where a scan begins**
   (`GET /api/ai/decisions?scan_id=`). A scan tests a bounded number of
   places, in the order it found them. Now the places a fact of the run

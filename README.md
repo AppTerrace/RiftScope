@@ -1186,8 +1186,8 @@ approved scan, a schedule) is checked again when it starts.
   | --- | --- |
   | No AI | nothing |
   | Less (the default) | the planning agents |
-  | Half | and triage of findings rated High or Critical and of leads, fix advice for one finding when a person asks (not a batch), the app review, the report summary |
-  | Full | every agent, for every finding |
+  | Half | and triage of findings rated High or Critical and of leads, fix advice for one finding when a person asks (not a batch), the app review, the report summary; the order of a scan's state-changing tests (the director, below) |
+  | Full | every agent, for every finding; the order of all of a scan's tests |
 
   - Where the level leaves an agent out, its built-in form answers; the
     proposal stores the level in force and why (`level`, `note`), and the
@@ -1205,6 +1205,28 @@ approved scan, a schedule) is checked again when it starts.
   - **One account an hour** (`RS_AI_PROPOSALS_PER_USER_PER_HOUR`, 120): the
     next model-backed proposal is refused with 429.
   - With the built-in proposer as the mode, every level is No AI.
+- **Engagement and director** *(done; `docs/plan-2026-11-26-flexible-attacker.md`,
+  Phases 4 and 5; `docs/scan-flow.md` section 7)*:
+  - **An engagement** (`api/app/engagements.py`; the target's Pentest panel)
+    is the limits of one pentest — rounds, requests, whether a round may
+    change state, its last day — approved once by a Lead or an Admin, never
+    by an API token. Inside them the next round is designed and started by
+    the system, each still an ordinary scan through the gate, the license
+    and the kill switch. Anything outside the limits pauses it with the
+    reason. With no model the built-in round designer runs it.
+  - **The director** (`api/app/ai/director.py`) decides the order of a run's
+    allowed tests and nothing else. The engine's own order always; a model
+    at Half and Full, shown the candidate moves by number and the run's
+    facts — no value, no answer of the target — and answering with numbers.
+    It cannot add a test, name an address, write a value or send anything.
+    Every decision is kept (`ai_decisions`, `GET /api/ai/decisions?scan_id=`)
+    and its tokens count toward the month's cap.
+  - **Attack as** on New scan — Outsider, Signed-in user, Two users, API with
+    its description — fills the form and says what the target still lacks.
+  - **The technical report** lists attack paths (a finding a follow-up
+    reached, with what led there), gives the steps to see a finding again
+    as commands, and describes a lead rated High or Critical as
+    *Unconfirmed* — counted in nothing.
 - **AI Console** *(done)*: where the propose-only agents are asked, and where
   a person decides (`api/app/ai/service.py`, `web/src/features/ai/`). Beyond
   the review queue it holds:
