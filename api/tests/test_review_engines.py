@@ -1063,7 +1063,7 @@ def test_the_plan_says_what_nuclei_may_send_and_what_binds_it() -> None:
     assert plan.estimated_requests == base.estimated_requests + 2 * 3600
     note = next(n for n in plan.notes if n.startswith("Nuclei: template-driven"))
     assert "at 2 requests/second (about 7,200 requests)" in note
-    assert "Counted against this plan's request budget of 5,000" in note
+    assert "Counted against this plan's request budget of 50,000" in note
     assert not any("below 1 request/second" in n for n in plan.notes)
     assert not any("Nuclei rate capped" in n for n in plan.notes)
 
@@ -1196,6 +1196,9 @@ def test_an_engine_leaves_the_stages_after_it_their_share() -> None:
     # Nothing left, and a run with no budget.
     assert share(0, estimated=500, sent=5000) == 0
     assert share(None, estimated=500, sent=10) is None
+    # A run where nothing follows the engines: no one to keep a share for.
+    assert share(3000, estimated=9000, sent=2000, more_follows=False) == 3000
+    assert share(None, estimated=9000, sent=2000, more_follows=False) is None
 
 
 def test_an_engine_is_not_started_when_the_budget_is_spent(monkeypatch) -> None:

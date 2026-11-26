@@ -196,6 +196,11 @@ built before versions were released is in `README.md`, *Build phases*.
   A plan made before the upgrade has no limit.
 
 ### Changed
+- **A scan's request budget is 50,000 by default**, not 5,000. Nuclei and
+  ZAP now count against it, and ZAP's attack on a large application used up
+  5,000 by itself. A budget an Admin set is kept. A new engagement suggests
+  200,000 requests in all (it was 20,000); what a person approves is still
+  what holds.
 - **Script files are read to 4 MB**, not 1 MB: a credential or a library's
   version past the first megabyte of a bundle was never seen.
 - **A description of its API a target serves is kept whole**: one longer
@@ -329,6 +334,11 @@ built before versions were released is in `README.md`, *Build phases*.
 - CI asks the advisory databases about the locked dependencies on every push.
 
 ### Upgrading
+- **Scans may send ten times as much as before** where *Request budget*
+  (System → Scan configuration) was never changed: the default is now 50,000
+  requests a scan. Set a figure there to keep a lower one. Plans made before
+  the upgrade keep the budget they were approved with; the scan's time limit
+  (240 minutes by default) is unchanged and ends a slow scan first.
 - Migrations `0056` (a column on `scan_executors`), `0057` (a schedule's
   time zone) and `0059` (a table, `scan_checkpoints`); the api applies them
   when it starts.

@@ -534,15 +534,19 @@ def _destructive_classes(scan: Scan) -> list[DestructiveClass]:
     return out
 
 
-def engine_share(left: int | None, estimated: int, sent: int) -> int | None:
+def engine_share(
+    left: int | None, estimated: int, sent: int, *, more_follows: bool = True
+) -> int | None:
     """What an engine may send of the run's request budget (None: the run
     has none). The engines run before the classes that need both keys and
     the input tests, and an engine sends as much as it is let: handed all
     that is left, it leaves them nothing. So it takes what the plan does not
     expect the stages after it to need — and never less than half of what is
-    left, the plan's estimate being an upper bound."""
-    if left is None:
-        return None
+    left, the plan's estimate being an upper bound. In a run where nothing
+    follows the engines (``more_follows`` false) all that is left is the
+    engine's: there is no one to keep it for."""
+    if left is None or not more_follows:
+        return left
     owed = max(0, estimated - sent)
     return max(left - owed, left // 2)
 
@@ -2370,9 +2374,15 @@ def _run_scan(
                 stored_xss=bool(scan.plan.get("zap_active_stored_xss")),
             )
 
+        # What runs after the engines: the classes that need both keys.
+        more_follows = allow_destructive and bool(_destructive_classes(scan))
+
         def engine_budget() -> int | None:
             return engine_share(
-                client.budget_left, int(scan.plan.get("estimated_requests") or 0), client.sent
+                client.budget_left,
+                int(scan.plan.get("estimated_requests") or 0),
+                client.sent,
+                more_follows=more_follows,
             )
 
         engine_raw, engines_report = _run_engines(

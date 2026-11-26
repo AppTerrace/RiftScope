@@ -48,8 +48,11 @@ class ScanSettings(BaseModel):
     request_timeout_seconds: float = Field(default=DEFAULT_TIMEOUT, ge=1.0, le=60.0)
     # Hard cap on requests one scan sends (0 = no cap): the built-in checks'
     # and, through the scope proxy, an external engine's. When reached the
-    # scan stops probing and keeps what it found.
-    max_requests_per_scan: int = Field(default=5000, ge=0, le=1_000_000)
+    # scan stops probing and keeps what it found. The default leaves room for
+    # an engine's attack beside the built-in checks: 5,000 was set when only
+    # the built-in checks were counted, and ZAP's active scan of a large
+    # application used it up alone.
+    max_requests_per_scan: int = Field(default=50_000, ge=0, le=1_000_000)
     # How long one scan may run, in minutes (0 = no limit). When reached the
     # scan sends nothing more, keeps what it found and is a partial result —
     # as with the request budget. An engine gets what is left of it.
