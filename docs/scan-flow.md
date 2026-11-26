@@ -289,7 +289,9 @@ found is kept, and the run says what it did not get to:
   seconds at most a time, ten minutes in all a run), and a request without a
   body is sent once more. Three such answers in a row halve the run's rate,
   down to an eighth of the plan's; it is given back as they stop, and is never
-  above the plan's.
+  above the plan's. A target that answers every request so is refusing, not
+  pacing: after three waits in a row that changed nothing, no more are kept
+  until it answers once.
 
 The request budget and the rate bind an external engine too: the scope proxy
 lets through what is left of the budget when the engine starts, paces what it
@@ -394,7 +396,7 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 
 - **Heartbeat.** Every executor writes a row to `scan_executors` on each poll.
 - **Reaper.** An executor silent for `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS`
-  (default 180) is taken for lost, on the second look. Its running scans become
+  (default 90) is taken for lost, on the second look. Its running scans become
   `failed` with *Interrupted: the scan executor … stopped responding*, an audit
   entry and a notification; the slot and the target are free again. Every
   executor does this for the others, and so does the API's housekeeping thread.
@@ -420,7 +422,8 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 | Executor shut down (SIGTERM) | `failed`, *Interrupted* | kept |
 | Executor could not read the kill switch | `failed`, *Interrupted* | kept |
 | Target answered nothing, or login failed | `failed` | none to keep |
-| Executor died (killed, crashed, host lost) | `failed`, *Interrupted* | lost; the request log and the stages up to the last report remain |
+| Executor died (killed, crashed, host lost) | `failed`, *Interrupted* | kept, up to the last stage that ended: each stage writes down what it found as it ends (`scan_checkpoints`), and whoever closes the scan out stores it. What the stage at work had found so far is lost |
+| The run's own store failed | `failed` | kept, from the same checkpoints |
 
 A partial or interrupted scan never makes earlier findings count as "no longer
 observed": coverage marks which checks did not run to their end.

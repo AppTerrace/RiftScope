@@ -530,6 +530,40 @@ class ScanLiveProgress(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class ScanCheckpoint(Base):
+    """What one stage of a running scan found, written as the stage ends.
+
+    A run stores its findings in one write at its end. Until then these rows
+    are the only copy outside the memory of the process running it: a run
+    whose executor is gone, or whose own store failed, is closed out with what
+    they hold (app/scanning/checkpoints.py). A run that ends as it should
+    takes its rows away with that last write.
+
+    ``findings`` are findings as the store takes them — fitted to the scan's
+    profile, masked, their proof cut to size — not yet folded with one
+    another: that is done once, over all of them."""
+
+    __tablename__ = "scan_checkpoints"
+    __table_args__ = (UniqueConstraint("scan_id", "seq", name="uq_scan_checkpoint_seq"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    stage: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    # Whether the run carried a session: what a finding seen in it is told.
+    authenticated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    findings: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class ScanRequest(Base):
     """One HTTP request a scan sent (or the egress policy refused), in order."""
 

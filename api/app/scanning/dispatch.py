@@ -569,6 +569,8 @@ def _fail(
                     scan.timeline = monitor._salvaged_timeline(db, scan_id, _INTERNAL_ERROR)
             if scan.timeline and not scan.partial_reason:
                 scan.partial_reason = _INTERNAL_ERROR
+            # What its stages had written down before it broke is stored now.
+            runner.salvage(db, scan)
             db.commit()
     except Exception:
         log.exception("could not mark scan %s failed", scan_id)
@@ -632,6 +634,7 @@ def close_ended(sm: SessionFactory, owner: str) -> list[uuid.UUID]:
             )
             scan.partial_reason = "the run could not record how it ended"
             scan.finished_at = now
+            runner.salvage(db, scan)
             closed.append(scan.id)
             events.append(
                 _scan_event(scan, "scan.interrupted", {"reason": "not_closed", "runner": owner})

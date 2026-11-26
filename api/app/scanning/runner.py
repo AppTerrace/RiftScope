@@ -73,6 +73,7 @@ from app.models import (
     FindingScreenshot,
     Project,
     Scan,
+    ScanCheckpoint,
     ScanLiveProgress,
     ScanRequest,
     Target,
@@ -85,6 +86,7 @@ from app.scanning import (
     api_properties,
     api_registration,
     attacks,
+    checkpoints,
     checks,
     cve_feed,
     cvss4,
@@ -113,6 +115,7 @@ from app.scanning import settings as scan_settings
 from app.scanning import stages as stage
 from app.scanning.access_matrix import Account
 from app.scanning.auth import AuthError, AuthSession
+from app.scanning.checkpoints import Writer as CheckpointWriter
 from app.scanning.crawl import Crawler
 from app.scanning.egress_proxy import BUDGET_SPENT
 from app.scanning.engines import ENGINES
@@ -479,6 +482,26 @@ _CONFIDENCE_RANK = {Confidence.LOW: 0, Confidence.MEDIUM: 1, Confidence.HIGH: 2}
 def _weight(n: NormalizedFinding) -> tuple[int, int]:
     """How much a finding showed, to choose between two of one fingerprint."""
     return _SEVERITY_RANK[n.severity], _CONFIDENCE_RANK.get(n.confidence, 0)
+
+
+def _folded(normalized: list[NormalizedFinding]) -> list[NormalizedFinding]:
+    """What a run found, each weakness once.
+
+    One finding per fingerprint: where two checks report the same weakness in
+    the same place — the reflection check saw a database error, the
+    destructive class made the database answer — the one that showed more is
+    kept: the higher severity, then the higher confidence. Then one finding
+    per place: a page the run reached under two spellings (``/docs`` and
+    ``/docs/``, two session ids in the path) is one page."""
+    by_fp: dict[str, NormalizedFinding] = {}
+    for n in normalized:
+        had = by_fp.get(n.fingerprint)
+        if had is None or _weight(n) > _weight(had):
+            by_fp[n.fingerprint] = n
+    by_place: dict[tuple, NormalizedFinding] = {}
+    for n in by_fp.values():
+        by_place.setdefault(_same_finding_key(n), n)
+    return list(by_place.values())
 
 
 def _destructive_classes(scan: Scan) -> list[DestructiveClass]:
@@ -1168,12 +1191,20 @@ def run_scan(
     write_request: Callable[[ScanRequest], None] | None = None,
     *,
     detach: bool = False,
+    write_checkpoint: Callable[[ScanCheckpoint], None] | None = None,
 ) -> ScanOutcome:
     """Execute a scan that has already passed the gate and been approved.
     See :func:`_run_scan`; this sees to it that what the run held open (its
     connections to the target) is closed however it ends."""
     with contextlib.ExitStack() as cleanup:
-        return _run_scan(db, scan, write_request, detach=detach, cleanup=cleanup)
+        return _run_scan(
+            db,
+            scan,
+            write_request,
+            detach=detach,
+            cleanup=cleanup,
+            write_checkpoint=write_checkpoint,
+        )
 
 
 def _run_scan(
@@ -1183,6 +1214,7 @@ def _run_scan(
     *,
     detach: bool,
     cleanup: contextlib.ExitStack,
+    write_checkpoint: Callable[[ScanCheckpoint], None] | None = None,
 ) -> ScanOutcome:
     """Execute a scan that has already passed the gate and been approved.
 
@@ -1473,6 +1505,63 @@ def _run_scan(
                 rf.endpoint,
             )
         raw_pairs.append((rf, func_id))
+
+    floor = Severity(scan.severity_floor)
+
+    def stored_form(rf: RawFinding, func_id: uuid.UUID | None) -> NormalizedFinding:
+        """A finding as the store takes it: normalized, masked, its proof cut
+        to size."""
+        # Every account's secrets, not the scan's own session's alone: a check
+        # that asks as another account has that account's session in its
+        # answers.
+        scrub = getattr(client, "masked", None)
+        if scrub is None and auth_session is not None:
+            scrub = auth_session.scrubber()
+        n = normalize(rf, str(target.id))
+        if func_id is not None:
+            n.extra["catalog_function_id"] = func_id
+        if scrub is not None:
+            # Belt-and-braces: a credential must never land in saved evidence,
+            # even if a probe echoed the authenticated request back to us.
+            n.evidence = scrub(n.evidence)
+        # The proof is masked here, where the run's mask is: with the mask of
+        # the moment each request was sent, and with the mask as it is now.
+        n.proof = [
+            exchanges.stored(p, scrub or exchanges.no_mask, position)
+            for position, p in enumerate(rf.proof[: exchanges.MAX_PER_FINDING])
+        ]
+        if project.keep_screenshots:
+            n.screenshot = rf.screenshot
+        return n
+
+    # What each stage found is written down as the stage ends, apart from the
+    # run's own transaction (app/scanning/checkpoints.py): a run that never
+    # gets to store its findings is closed out with what is there.
+    save_checkpoint = (
+        CheckpointWriter(scan_id, write_checkpoint, authenticated=auth_session is not None)
+        if write_checkpoint is not None
+        else None
+    )
+    checkpointed = 0
+
+    def checkpoint(stage_key: str) -> None:
+        """Write down what was found since the last checkpoint, as
+        ``stage_key``'s. Never the reason a run breaks."""
+        nonlocal checkpointed
+        fresh, checkpointed = raw_pairs[checkpointed:], len(raw_pairs)
+        if save_checkpoint is None or not fresh:
+            return
+        try:
+            save_checkpoint(
+                stage_key,
+                [
+                    stored_form(rf, func_id)
+                    for rf, func_id in fresh
+                    if _meets_floor(rf.severity, floor)
+                ],
+            )
+        except Exception:
+            log.exception("could not checkpoint stage %s of scan %s", stage_key, scan_id)
 
     # Requests each baseline check sent, for the per-check coverage report.
     check_requests: dict[str, int] = {}
@@ -1959,6 +2048,7 @@ def _run_scan(
                     detail=check_detail.get(tc.value, "")
                     or ("" if tc in checks.HOST_LEVEL_CHECKS else _templated_note(templated)),
                 )
+                checkpoint(tc.value)
 
         if unseen:
             partial.append(
@@ -2068,6 +2158,8 @@ def _run_scan(
                 entry["findings"] = max(0, int(entry.get("findings", 0)) - len(not_filed))
         for rf in engine_raw:
             raw_pairs.append((rf, None))
+        if engine_classes:
+            checkpoint("+".join(tc.value for tc in engine_classes))
         if zap_attack is not None and TestClass.ZAP.value in engines_report:
             _after_zap_attack(
                 engines_report[TestClass.ZAP.value],
@@ -2224,6 +2316,7 @@ def _run_scan(
                         # what this run asked about again (app/findings_scope.py).
                         "asked": destructive.asked(client, dc),
                     }
+                    checkpoint(dc.value)
     except ScanHalted:
         halted = True
         # The kill switch outranks the rest: if it is set, the scan was killed.
@@ -2261,50 +2354,14 @@ def _run_scan(
     # fold duplicates, and store it.
     stages.begin(stage.STORE_KEY, stage.STORE)
     _show(scan_id, {"phase": "store", "found": len(raw_pairs)})
-    floor = Severity(scan.severity_floor)
     normalized: list[NormalizedFinding] = []
     below_floor: dict[str, int] = {}
-    # Every account's secrets, not the scan's own session's alone: a check
-    # that asks as another account has that account's session in its answers.
-    scrub = getattr(client, "masked", None)
-    if scrub is None and auth_session is not None:
-        scrub = auth_session.scrubber()
     for rf, func_id in raw_pairs:
         if not _meets_floor(rf.severity, floor):
             below_floor[rf.test_class] = below_floor.get(rf.test_class, 0) + 1
             continue
-        n = normalize(rf, str(target.id))
-        if func_id is not None:
-            n.extra["catalog_function_id"] = func_id
-        if scrub is not None:
-            # Belt-and-braces: a credential must never land in saved evidence,
-            # even if a probe echoed the authenticated request back to us.
-            n.evidence = scrub(n.evidence)
-        # The proof is masked here, where the run's mask is: with the mask of
-        # the moment each request was sent, and with the mask as it is now.
-        n.proof = [
-            exchanges.stored(p, scrub or exchanges.no_mask, position)
-            for position, p in enumerate(rf.proof[: exchanges.MAX_PER_FINDING])
-        ]
-        if project.keep_screenshots:
-            n.screenshot = rf.screenshot
-        normalized.append(n)
-
-    # One finding per fingerprint. Where two checks report the same weakness
-    # in the same place — the reflection check saw a database error, the
-    # destructive class made the database answer — the one that showed more
-    # is kept: the higher severity, then the higher confidence.
-    by_fp: dict[str, NormalizedFinding] = {}
-    for n in normalized:
-        had = by_fp.get(n.fingerprint)
-        if had is None or _weight(n) > _weight(had):
-            by_fp[n.fingerprint] = n
-    # One finding per place: a page the run reached under two spellings
-    # (``/docs`` and ``/docs/``, two session ids in the path) is one page.
-    by_place: dict[tuple, NormalizedFinding] = {}
-    for n in by_fp.values():
-        by_place.setdefault(_same_finding_key(n), n)
-    found = list(by_place.values())
+        normalized.append(stored_form(rf, func_id))
+    found = _folded(normalized)
 
     # Whether the run carried a session, and how that session stood at the end
     # (none, verified, unverified or lost — as far as the client says).
@@ -3140,7 +3197,32 @@ def execute(
 
     Requests are logged through ``write_request``; by default they join ``db``'s
     transaction, so they appear when the scan commits. ``detach``: see
-    :func:`run_scan`."""
+    :func:`run_scan`.
+
+    A detached run — one a dispatcher started, which may be out for an hour —
+    also writes down what each of its stages found as the stage ends, in a
+    session of its own (app/scanning/checkpoints.py). They are cleared with
+    the write that stores the run's findings, and are what the run is closed
+    out with where it never got to that write."""
+    with contextlib.ExitStack() as held:
+        write_checkpoint = None
+        if detach:
+            try:
+                write_checkpoint, close_checkpoints = checkpoints.live_writer(get_sessionmaker())
+                held.callback(close_checkpoints)
+            except Exception:  # a safety net that cannot be hung is not why a scan fails
+                log.exception("scan %s runs without checkpoints", scan.id)
+        return _execute(db, scan, write_request, detach=detach, write_checkpoint=write_checkpoint)
+
+
+def _execute(
+    db: Session,
+    scan: Scan,
+    write_request: Callable[[ScanRequest], None] | None,
+    *,
+    detach: bool,
+    write_checkpoint: Callable[[ScanCheckpoint], None] | None,
+) -> Scan:
     scan.status = ScanStatus.RUNNING
     scan.started_at = scan.started_at or datetime.now(UTC)
     db.flush()
@@ -3157,7 +3239,9 @@ def execute(
         len(scan.test_classes or []),
     )
     try:
-        outcome = run_scan(db, scan, write_request, detach=detach)
+        outcome = run_scan(
+            db, scan, write_request, detach=detach, write_checkpoint=write_checkpoint
+        )
     except ScanHalted as e:  # halted before any probe could be collected (e.g. at login)
         scan.requests_made = e.requests_made
         scan.requests_blocked = e.requests_blocked
@@ -3210,6 +3294,8 @@ def execute(
         # What it sent, it sent: a failed scan is not one that made no requests.
         scan.requests_made, scan.requests_blocked = _TRAFFIC.get(scan_id, (0, 0))
         _close_out(scan, stage.FAILED, _storable(why[:200]))
+        # …and what its stages had found before it broke is not lost with it.
+        salvage(db, scan)
         db.flush()
         _log_end(scan)
         return scan
@@ -3248,6 +3334,8 @@ def execute(
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
     scan.timeline = outcome.timeline
+    # The findings are stored: what the stages wrote down on the way goes.
+    checkpoints.clear(db, scan.id)
     if outcome.withdrawn:
         # The gate closed under it; what it found while authorized is kept.
         scan.status = ScanStatus.CANCELLED
@@ -3294,6 +3382,54 @@ def execute(
     return scan
 
 
+KEPT_NOTE = "what its stages had found before that is kept"
+
+
+def salvage(db: Session, scan: Scan) -> int:
+    """Store what a scan's checkpoints hold, for a run that will not store its
+    own findings: its executor is gone, its process was killed, or its own
+    store failed. Returns how many findings were kept (0: it had none).
+
+    The findings go through the same fold and the same store as a run's own.
+    The scan is whoever closes it out's to mark — failed, and why; this adds
+    what was kept to that account, and takes the checkpoints away. In a
+    savepoint: a close-out must never be lost for what it could not salvage.
+    Does not commit."""
+    try:
+        with db.begin_nested():
+            kept = checkpoints.load(db, scan.id)
+            if not kept.findings:
+                checkpoints.clear(db, scan.id)
+                return 0
+            stored = _persist(db, scan, _folded(kept.findings), authenticated=kept.authenticated)
+            checkpoints.clear(db, scan.id)
+    except Exception:
+        log.exception("could not store what scan %s had found before it ended", scan.id)
+        return 0
+    scan.finding_ids = stored.finding_ids
+    scan.findings_total = len(stored.finding_ids)
+    scan.findings_new = stored.new
+    scan.findings_reopened = stored.reopened
+    said = (
+        f"{KEPT_NOTE}: {len(stored.finding_ids)} finding(s) of {len(kept.stages)} stage(s) — "
+        "the stage it was in when it ended is not among them"
+    )
+    scan.partial_reason = "; ".join(part for part in (scan.partial_reason or "", said) if part)
+    if scan.error and KEPT_NOTE not in scan.error:
+        ends = ". Plan the scan again."
+        scan.error = (
+            scan.error[: -len(ends)] + f"; {KEPT_NOTE}" + ends
+            if scan.error.endswith(ends)
+            else f"{scan.error}; {KEPT_NOTE}"
+        )
+    log.warning(
+        "scan %s: kept %d finding(s) its stages had written down before it ended",
+        scan.id,
+        len(stored.finding_ids),
+    )
+    return len(stored.finding_ids)
+
+
 def recover_interrupted(db: Session, owner: str | None = None) -> int:
     """Fail scans left 'running' by a process that has since died.
 
@@ -3321,6 +3457,7 @@ def recover_interrupted(db: Session, owner: str | None = None) -> int:
         scan.status = ScanStatus.FAILED
         scan.error = "Interrupted: the service restarted during this run. Plan the scan again."
         scan.finished_at = now
+        salvage(db, scan)
     db.flush()
     return len(stuck)
 

@@ -50,7 +50,16 @@ built before versions were released is in `README.md`, *Build phases*.
   body once more. Three such answers in a row and it halves its own rate,
   down to an eighth of the plan's; it takes that back as the target stops
   saying so, and never goes above the plan's rate. A request that was asked
-  again is judged by its second answer.
+  again is judged by its second answer. A target that answers every request
+  so is not waited on: after three waits that changed nothing the scan goes
+  on, at the slower rate.
+- **A scan whose worker dies keeps what it had found.** Each stage of a scan
+  now writes down what it found as it ends. A scan closed out because its
+  worker was killed, crashed or lost its host — or because its own last write
+  failed — is closed out with those findings, and says so: it used to read
+  "failed", with none. What the stage at work had found so far is still lost.
+- **A worker that has gone is noticed after 90 seconds** of silence instead
+  of 180 (`RS_SCAN_EXECUTOR_TIMEOUT_SECONDS`).
 - The scan's browser now starts on a fresh install: with its sandbox where
   the host allows it, and without where it does not (`RS_RENDER_SANDBOX=auto`).
   Before, it did not start until an operator set `RS_RENDER_NO_SANDBOX=true`,
@@ -99,6 +108,11 @@ built before versions were released is in `README.md`, *Build phases*.
 - CI asks the advisory databases about the locked dependencies on every push.
 
 ### Upgrading
-- Migrations `0056` (a column on `scan_executors`) and `0057` (a schedule's
-  time zone); the api applies them when it starts.
+- Migrations `0056` (a column on `scan_executors`), `0057` (a schedule's
+  time zone) and `0059` (a table, `scan_checkpoints`); the api applies them
+  when it starts.
+- An installation that set `RS_SCAN_SIGNAL_GRACE_SECONDS` to 90 or more and
+  left `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` unset does not start until one of
+  them is changed: the first has to stay below the second, whose default is
+  now 90. The message says so.
 - `RS_RENDER_NO_SANDBOX=true` keeps meaning what it meant.

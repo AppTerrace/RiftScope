@@ -498,8 +498,12 @@ def test_an_executor_loop_arms_and_feeds_the_switch(monkeypatch) -> None:
     assert loop.signal_grace() == 150.0
     monkeypatch.setattr(dispatch, "get_settings", lambda: Settings(scan_signal_grace_seconds=0))
     assert loop.signal_grace() == 0.0
-    # (Below the executor timeout of 180 s: a longer grace is refused at start.)
-    monkeypatch.setattr(dispatch, "get_settings", lambda: Settings(scan_signal_grace_seconds=170))
+    # (Below the executor timeout, here 180 s: a longer grace is refused at start.)
+    monkeypatch.setattr(
+        dispatch,
+        "get_settings",
+        lambda: Settings(scan_signal_grace_seconds=170, scan_executor_timeout_seconds=180),
+    )
 
     polled = threading.Event()
     real = loop.poll_once

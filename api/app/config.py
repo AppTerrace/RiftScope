@@ -141,9 +141,12 @@ class Settings(BaseSettings):
     # not go on sending traffic. 0 switches this off.
     scan_signal_grace_seconds: float = Field(default=60.0, ge=0.0, le=3600.0)
     # An executor that has not reported for this long is taken for lost: the
-    # scans it had claimed are closed out as interrupted, and their slots and
-    # targets are free again.
-    scan_executor_timeout_seconds: float = Field(default=180.0, ge=30.0, le=86_400.0)
+    # scans it had claimed are closed out as interrupted — with what their
+    # stages had found — and their slots and targets are free again. It
+    # reports every poll (two seconds), so this is some forty reports missed;
+    # it has to stay above the dead-man's grace above (a scan ends itself
+    # before its executor is taken for lost, not after).
+    scan_executor_timeout_seconds: float = Field(default=90.0, ge=30.0, le=86_400.0)
     # On shutdown the executor asks its running scans to end and waits this
     # long for them, so each keeps what it found and is closed out at once
     # rather than left "running" until the next start. Give the container at
