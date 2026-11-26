@@ -191,7 +191,8 @@ def run_family(
             continue
         outcome = t.run(run, place)
         for fact in outcome.facts:
-            run.facts.append(Fact(fact.kind, fact.value, fact.at or place.key, fact.by or t.key))
+            where = fact.at if any(fact.at) else place.key
+            run.facts.append(Fact(fact.kind, fact.value, where, fact.by or t.key))
         for finding in outcome.findings:
             finding.test_class = family
             yield finding

@@ -7,6 +7,25 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **What a scan learns about a target is kept** (`GET /api/targets/{id}/facts`):
+  a technology a response named, the database an error named, a filter in
+  front, where a value is written back or run, an address a script named
+  that answered, where a credential stands (its kind and its place, never
+  its value). Each with the scan that first saw it and the one that saw it
+  last. Upgrading adds one table (`target_facts`) and a column to `scans`.
+- **One result starts the next test.** A table of rules in code says what a
+  fact makes due: a database's complaint at a place starts the SQL-injection
+  class *at that place*; a value that was run starts the command class
+  there; the calls the browser saw are asked as the other accounts. Where
+  the scan holds the keys and its plan has the class, the step is taken in
+  the same scan, against the same request budget, and the finding says what
+  led to it. Otherwise it is listed with what it would need
+  (`GET /api/scans/{id}/next-steps`): both keys, a class the plan left out,
+  a second account. A follow-up never adds a class to a plan.
+- **Steps to see a finding again** (`GET /api/findings/{id}/steps`): what
+  its answer was compared with, then the request that showed it, each a
+  sentence and a command that sends the same request — made from the proof
+  that was kept, masked as it is.
 - **A database's complaint about a quote confirms itself.** Where a quote in
   a value makes a page show a database's syntax error, the value is asked
   about twice more: with the quote once, and twice. An error that comes with
@@ -213,6 +232,10 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A retest asks where the finding was found.** A finding at a request
+  header, a cookie or a segment of the path is asked about at that place; a
+  finding in the body of a function marked *Only reads* is not retested by
+  guessing (a scan scoped to the function asks again).
 - **A person pinned to one organization could approve, reject or file a
   proposal of another**, knowing its id: reading a proposal checked whose it
   was, deciding one did not. It is now not found, as when read.

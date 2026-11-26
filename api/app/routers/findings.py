@@ -53,6 +53,8 @@ from app.schemas import (
     FindingRemediationOut,
     FindingRowOut,
     FindingScreenshotOut,
+    FindingStepOut,
+    FindingStepsOut,
     FindingSummaryOut,
     FindingTriageIn,
     FindingViewsOut,
@@ -768,6 +770,17 @@ def get_finding_proof(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Fin
     return FindingProofOut(
         exchanges=rows,
         screenshot=FindingScreenshotOut.model_validate(shot) if shot is not None else None,
+    )
+
+
+@router.get("/findings/{finding_id}/steps", response_model=FindingStepsOut)
+def get_finding_steps(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingStepsOut:
+    """Steps to see the finding again: what its answer was compared with,
+    then the request that showed it, each with a command that sends the
+    same request. Made from the proof that was kept, masked as it is."""
+    finding = _get_finding(db, user, finding_id)
+    return FindingStepsOut(
+        steps=[FindingStepOut(**s) for s in exchanges.steps(_exchanges(db, finding.id))]
     )
 
 

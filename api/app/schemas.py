@@ -749,6 +749,40 @@ class AttackValuesOut(BaseModel):
     digest: str
 
 
+class TargetFactOut(BaseModel):
+    """Something a scan learned about a target (app/scanning/facts.py)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    kind: str
+    value: str
+    place: str = ""
+    seen_by: str = ""
+    first_scan_id: _uuid.UUID | None = None
+    last_scan_id: _uuid.UUID | None = None
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class NextStepOut(BaseModel):
+    """A follow-up a scan's facts made due and the scan did not take
+    (app/scanning/followups.py)."""
+
+    rule: str
+    then: str
+    place: str = ""
+    because: str = ""
+    tier: str
+    family: str
+    # What it would take: a key, a check in the plan, a second account.
+    needs: str = ""
+
+
+class ScanNextStepsOut(BaseModel):
+    steps: list[NextStepOut] = Field(default_factory=list)
+
+
 class ScanPlacesOut(BaseModel):
     """Every place of the target a value can be put in, as a scan knew them
     (app/scanning/places.py): a query parameter, a form field, a JSON field,
@@ -1206,6 +1240,21 @@ class FindingScreenshotOut(BaseModel):
 class FindingProofOut(BaseModel):
     exchanges: list[FindingExchangeOut]
     screenshot: FindingScreenshotOut | None = None
+
+
+class FindingStepOut(BaseModel):
+    n: int
+    says: str
+    role: str
+    curl: str
+    status: int
+
+
+class FindingStepsOut(BaseModel):
+    """Steps to see a finding again, made from the requests kept as its
+    proof (app/scanning/exchanges.py). Empty where none was kept."""
+
+    steps: list[FindingStepOut] = Field(default_factory=list)
 
 
 class FindingRowOut(BaseModel):

@@ -465,6 +465,13 @@ class Scan(TimestampMixin, Base):
     # n}`` — where each is and what kind of value was seen there, never a
     # value. NULL for a run that knew none. Loaded only when asked for.
     places: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # What the run's facts made due and the run did not take
+    # (app/scanning/followups.py): ``[{"rule", "then", "place", "because",
+    # "tier", "family", "needs"}, …]``. NULL for a run that had none, and for
+    # a scan made before follow-ups.
+    next_steps: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB, nullable=True, deferred=True
+    )
 
     target: Mapped[Target] = relationship(lazy="joined")
 
@@ -1575,6 +1582,37 @@ class MethodologyMark(TimestampMixin, Base):
     )
 
     marker: Mapped["User | None"] = relationship(lazy="joined")
+
+
+class TargetFact(Base):
+    """Something a scan learned about a target (app/scanning/facts.py): a
+    technology, the database an error named, a filter in front, where a
+    value is written back or run, an address a script named that answered,
+    where a credential stands. Kept from run to run, with the scan that
+    first saw it and the one that saw it last. ``value`` is masked and is
+    never a secret: a credential is its kind and its place."""
+
+    __tablename__ = "target_facts"
+    __table_args__ = (
+        UniqueConstraint("target_id", "kind", "value", "place", name="uq_target_fact"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    value: Mapped[str] = mapped_column(String(300), nullable=False)
+    place: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    seen_by: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    first_scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    last_scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class TargetIdentity(TimestampMixin, Base):

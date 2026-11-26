@@ -95,8 +95,10 @@ from app.scanning import (
     dom_xss,
     engines,
     exchanges,
+    facts,
     flows,
     focus,
+    followups,
     graphql_mutations,
     header_rules,
     input_tests,
@@ -425,6 +427,11 @@ class ScanOutcome:
     # (app/scanning/places.py): their shape, no values. None for a run that
     # knew none.
     places: dict | None = None
+    # What the run learned about the target (app/scanning/facts.py), masked;
+    # and what its facts made due that it did not take
+    # (app/scanning/followups.py). None for a run that had none.
+    facts: list | None = None
+    next_steps: list | None = None
     # What walking a recorded flow learned (app/scanning/flows.py): the
     # flow's id, its chain and what its last page said. None for a run that
     # walked none.
@@ -1935,21 +1942,61 @@ def _run_scan(
             run_places.extend(places.of_body(method, url, ctype, body, page=page_url))
         return run_places
 
-    def attack_places() -> list[places.Place]:
+    # The run's notes (scanning/facts.py), and the follow-ups it took
+    # (scanning/followups.py): (rule, place) pairs.
+    notes = facts.Notes()
+    followed: set[tuple[str, str]] = set()
+    # Per (class, place): the facts that pointed the class at it.
+    led_there: dict[tuple[str, tuple[str, str, str, str]], str] = {}
+
+    def learn() -> None:
+        """Take in what the tactics and the classes have learned so far."""
+        notes.take(tactic_run.facts)
+        for kind, value, where in attack_state.learned:
+            notes.add(kind, value, where, "attack class")
+
+    def where_a_fact_points(kind: str, wanted: str) -> set[str]:
+        """The places the run's facts of ``kind`` were seen at, as a place
+        is named in a fact."""
+        return {f.place for f in notes.of(kind) if f.place and wanted in f.value}
+
+    def attack_places(dc: DestructiveClass | None = None) -> list[places.Place]:
         """The places beyond forms and links that the two-key classes
-        attack: a field of a body a script sends first, then the path, the
-        cookies, the headers."""
+        attack: first those a fact of this run points at — a follow-up: the
+        place where a database complained is where the SQL class begins —
+        then a field of a body a script sends, the path, the cookies, the
+        headers."""
         order = {
             places.JSON: 0, places.FORM: 0, places.PATH: 1, places.COOKIE: 2, places.HEADER: 3,
         }  # fmt: skip
-        return sorted(
-            (
-                p
-                for p in places_of_run()
-                if p.kind in order and (p.kind != places.FORM or p.source == places.BROWSER)
-            ),
-            key=lambda p: order[p.kind],
-        )
+        learn()
+        pointed: set[str] = set()
+        rule = ""
+        if dc == DestructiveClass.ACTIVE_SQL_INJECTION:
+            pointed, rule = where_a_fact_points(facts.DATABASE, ""), "sql_at_the_error"
+        elif dc == DestructiveClass.COMMAND_INJECTION:
+            pointed = {
+                f.place for f in notes.of(facts.EVALUATES) if f.place and "operator" not in f.value
+            }
+            rule = "command_where_a_value_is_run"
+
+        def named(p: places.Place) -> str:
+            method, path, kind, name = p.key
+            return f"{method} {path} ({kind} {name})"
+
+        found = [
+            p
+            for p in places_of_run()
+            if p.kind in order and (p.kind != places.FORM or p.source == places.BROWSER)
+        ]
+        first = [p for p in found if named(p) in pointed]
+        followed.update((rule, named(p)) for p in first)
+        for p in first:
+            led_there[(dc.value if dc else "", p.key)] = "; ".join(
+                f"{f.kind}: {f.value}" for f in notes if f.place == named(p)
+            )
+        rest = sorted((p for p in found if named(p) not in pointed), key=lambda p: order[p.kind])
+        return [*first, *rest]
 
     def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
         """Every answer the check went by: the requests it sent, and the pages
@@ -2418,10 +2465,18 @@ def _run_scan(
                         # …and the places no form and no link shows: the
                         # path, a cookie, a request header, a field of a body
                         # a page's script sends (scanning/places.py).
-                        for place in attack_places():
+                        for place in attack_places(dc):
                             found_there = attacks.check_place(dc, client, place)
                             if found_there is not None:
                                 found_there.test_class = dc.value
+                                led = led_there.get((dc.value, place.key))
+                                if led:
+                                    # What led to it, kept with it: the first
+                                    # line of an attack path.
+                                    found_there.evidence = (
+                                        f"Reached by a follow-up: this scan had learned — {led} "
+                                        f"— at this place.\n{found_there.evidence}"
+                                    )[:4000]
                                 keep(
                                     found_there,
                                     uuid.UUID(place.function_id) if place.function_id else None,
@@ -2728,6 +2783,45 @@ def _run_scan(
             **({"seen_api": len(crawler.seen_api.calls)} if crawler.seen_api.calls else {}),
         }
 
+    # What the run learned, and what that makes due that it did not take.
+    learn()
+    base_answer = check_ctx.pages.get(target.base_url)
+    if base_answer is not None:
+        for header in ("server", "x-powered-by"):
+            said = (base_answer.headers.get(header) or "").strip()
+            if said:
+                notes.add(facts.TECHNOLOGY, f"{header}: {said}"[:200], "", "response header")
+    for rf in found:
+        if rf.param.startswith("secret:"):
+            # Its kind and where it stands: never the value.
+            notes.add(facts.CREDENTIAL, rf.param[len("secret:") :], rf.endpoint, "client scripts")
+    if crawler is not None:
+        for address in crawler.mined.endpoints:
+            page = crawler.pages.get(address.split("?", 1)[0])
+            if page is not None and page.answered_ok:
+                notes.add(facts.ENDPOINT, page.path, "", "a script file")
+    forms_with: dict[str, set[str]] = {"password": set(), "file": set()}
+    for entry in crawler.inputs.entries if crawler is not None else ():
+        if entry.kind in forms_with and (entry.form_action or entry.page):
+            forms_with[entry.kind].add(urlsplit(entry.form_action or entry.page).path or "/")
+    run_holds = followups.Held(
+        both_keys=allow_destructive,
+        families=frozenset(
+            [tc.value for tc in baseline_classes]
+            + [str(d) for d in scan.plan.get("destructive_classes") or [] if allow_destructive]
+        ),
+        login_forms=tuple(sorted(forms_with["password"]))[:10],
+        upload_forms=tuple(sorted(forms_with["file"]))[:10],
+        seen_calls=len(crawler.seen_api.calls) if crawler is not None else 0,
+        accounts=len(check_ctx.accounts),
+        filters_in_scope=attack_state.filters_in_scope,
+    )
+    if run_holds.seen_calls and not followups.why_not(
+        followups.Step(followups.BY_KEY["seen_calls_as_other_accounts"]), run_holds
+    ):
+        followed.add(("seen_calls_as_other_accounts", ""))
+    not_taken = followups.next_steps(notes, run_holds, followed)
+
     requests_blocked = sum(1 for r in client.records if not r.allowed)
     return ScanOutcome(
         requests_made=client.request_count,
@@ -2760,6 +2854,8 @@ def _run_scan(
             else None
         ),
         places=_storable(places_of_run().document(masked=client.masked)),
+        facts=_storable(notes.document(masked=client.masked)) if len(notes) else None,
+        next_steps=_storable(not_taken) if not_taken else None,
         flow=learned_flow,
     )
 
@@ -3530,6 +3626,16 @@ def _execute(
         scan.seen_api = outcome.seen_api
     if outcome.places is not None:
         scan.places = outcome.places
+    if outcome.next_steps is not None:
+        scan.next_steps = outcome.next_steps
+    if outcome.facts:
+        # What the run learned is the target's from now on. Never the reason
+        # a scan's own results are lost.
+        try:
+            with db.begin_nested():
+                facts.store(db, scan.target_id, scan.id, outcome.facts)
+        except Exception:
+            log.exception("could not store the facts of scan %s", scan.id)
     if outcome.flow is not None:
         # What a walk learned replaces the flow's chain, and what was said
         # and approved of the earlier one goes with it.

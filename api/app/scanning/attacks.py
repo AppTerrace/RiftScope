@@ -279,6 +279,9 @@ class RunState:
     # Findings that a filter can be passed, for the run to file (one a run).
     filter_findings: list[RawFinding] = field(default_factory=list)
     filter_reported: bool = False
+    # What the classes learned on the way (app/scanning/facts.py): (kind,
+    # value, where), for the run's notes.
+    learned: list[tuple[str, str, str]] = field(default_factory=list)
 
     def claim(
         self, test_class: DestructiveClass, key: tuple[str, ...], limit: int, kind: str = ""
@@ -792,6 +795,14 @@ def _past_the_filter(
     and nothing more is tried), or every spelling was refused."""
     state = state_of(client)
     where = f"{point.where()}, {point.name}"
+    state.learned.append(
+        (
+            "filter",
+            f"refuses a value that looks like an attack (HTTP "
+            f"{refused.status if refused is not None else '—'})",
+            where,
+        )
+    )
     if not state.filters_in_scope:
         state.note(
             test_class,
@@ -856,6 +867,9 @@ def _proof_of_impact(
     read = proof.sql_version(ask, database)
     if read is not None:
         state.proofs.append(read)
+        where = f"{point.where()}, {point.name}"
+        state.learned.append(("database", read.database, where))
+        state.learned.append(("proof", read.says(), where))
     return read
 
 
@@ -893,6 +907,9 @@ def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
         error = reflection.database_error(resp.text or "")
         if error is not None:
             database = attack_values.database_named(error[0])
+            state_of(client).learned.append(
+                ("database", database or error[0], f"{point.where()}, {point.name}")
+            )
             suspected = _sql_finding(
                 point,
                 f"A quote in it made the page show a syntax error from {error[0]}, which it "

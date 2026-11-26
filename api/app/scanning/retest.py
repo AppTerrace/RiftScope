@@ -60,6 +60,8 @@ from app.scanning import (
     header_rules,
     killswitch,
     nuclei_retest,
+    place_probes,
+    places,
     planner,
     runner,
     target_rate,
@@ -72,7 +74,9 @@ from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.runner import _build_auth_session, build_context
 from app.scanning.transport import (
     TLS_LEGACY_VERSIONS,
+    EgressDenied,
     RequestBudgetExhausted,
+    RequestFailed,
     RequestRecord,
     ScanHalted,
     ScopedHttpClient,
@@ -537,9 +541,17 @@ def retest_finding(
     try:
         if auth_session is not None:
             client.prepare()
-        for url in urls:
-            for raw in checks.iter_check(tc, client, url, check_ctx):
+        place = _place_of(tc, finding, urls, client)
+        if place is not None:
+            # A finding at a place beyond a page's own check — a header, a
+            # cookie, a segment of the path, a tactic's query parameter —
+            # is asked about at that place, by the tactics that found it.
+            for raw in place_probes.run(tc, client, place, check_ctx):
                 take(raw)
+        else:
+            for url in urls:
+                for raw in checks.iter_check(tc, client, url, check_ctx):
+                    take(raw)
         if tc == TestClass.OUT_OF_BAND:
             for raw in active_probes.settle(check_ctx):
                 take(raw)
@@ -668,6 +680,68 @@ def _retest_nuclei(
     if sent is not None:
         sent.note_engine(outcome)
     return outcome.reproduced
+
+
+# How a finding at a place beyond the query names it (place_probes.param_of).
+_PLACE_PARAM = re.compile(r"^(?P<name>.+) \((?P<label>request header|cookie)\)$")
+_SEGMENT_PARAM = re.compile(r"^path segment (?P<n>\d{1,3})$")
+# …and at a body's field, which a retest cannot rebuild: the body it was
+# sent in is the function's, and is read from a plan.
+_BODY_PARAM = re.compile(r" \((?:JSON field|form field|multipart field)\)$")
+# Findings of the tactics that are new to query parameters, by their titles:
+# the page's own check asks another question and would not see them.
+_QUERY_TACTIC_TITLES = ("Open redirect behind an allow-list", "takes query operators")
+
+
+def _place_of(
+    tc: TestClass, finding: Finding, urls: list[str], client: ScopedHttpClient
+) -> places.Place | None:
+    """The place a finding was found at, where that is not what its check
+    asks about by itself — or None: the check's own way. Raises
+    :class:`RetestInconclusive` for a place a retest cannot rebuild."""
+    if tc not in place_probes.CHECKS or not urls:
+        return None
+    param = finding.param or ""
+    if _BODY_PARAM.search(param):
+        raise RetestInconclusive(
+            "not started: this was found in the body of a function a person marked as only "
+            "reading, which a retest does not rebuild — a scan scoped to that function asks again"
+        )
+    url = urls[0]
+    if segment := _SEGMENT_PARAM.match(param):
+        index = int(segment.group("n")) - 1
+        return next(
+            (p for p in places.of_path(url) if p.name == f"#{index}"),
+            places.Place("GET", url.split("#", 1)[0], places.PATH, f"#{index}", "1"),
+        )
+    if named := _PLACE_PARAM.match(param):
+        name = named.group("name")
+        if named.group("label") == "request header":
+            return next(
+                (p for p in places.of_headers(url, user_agent=client.user_agent) if p.name == name),
+                places.Place("GET", url.split("#", 1)[0], places.HEADER, name),
+            )
+        # A cookie is sent back with the others as the page sets them now.
+        try:
+            page = client.get(url)
+        except (RequestFailed, EgressDenied):
+            page = None
+        pairs = places.cookie_pairs(page.headers.get("set-cookie", "")) if page is not None else []
+        held = dict(pairs).get(name, "")
+        if name not in dict(pairs):
+            pairs = [*pairs, (name, held)]
+        return places.Place(
+            "GET", url.split("#", 1)[0], places.COOKIE, name, held, tuple(pairs), source="answer"
+        )
+    if any(title in (finding.title or "") for title in _QUERY_TACTIC_TITLES):
+        found = [p for p in places.of_address(url) if p.name == param]
+        if not found:
+            raise RetestInconclusive(
+                "not started: the address this was found at, with the value it held, is no "
+                "longer in a scan's request log — the next scan asks again"
+            )
+        return found[0]
+    return None
 
 
 def _is_the_finding(tc: TestClass, seen: NormalizedFinding, finding: Finding) -> bool:
