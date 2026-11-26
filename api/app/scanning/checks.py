@@ -1646,6 +1646,23 @@ _GIT_LOG_LINE_RE = re.compile(r"(?m)^[0-9a-f]{40} [0-9a-f]{40} ")
 _YAML_LINE_RE = re.compile(r"(?m)^[ \t]*-?[ \t]*[A-Za-z_][\w.-]{0,80}:(?:[ \t]|$)")
 
 
+# What is served at one of those paths and is no file a deploy left behind:
+# said as what it is — (title, description, CWE) by path, lower-cased.
+_SERVED_AS: dict[str, tuple[str, str, str]] = {
+    "/metrics": (
+        "Application metrics are served to anyone: /metrics",
+        "/metrics answers anyone with what the application counts about itself for a "
+        "monitoring system (Prometheus's text format): its routes and how often each is "
+        "asked for, the versions of its runtime and libraries, memory, queues and error "
+        "counts. It tells a visitor which functions exist — the ones no page links to "
+        "among them — and when the application is under strain. Serve it on an internal "
+        "address or port only, or behind authentication.",
+        # System information given to whoever asks, not a file left where it is served.
+        "CWE-497",
+    ),
+}
+
+
 def _looks_like_the_file(path: str, content_type: str, body: str) -> bool:
     """Whether a 200 for a sensitive path that has no signature of its own
     holds what such a file holds. "Any answer that is not HTML" took a
@@ -1728,15 +1745,21 @@ def check_sensitive_files(
             continue
         matched = f"; contains {signature!r}" if signature is not None else ""
         severity = SENSITIVE_FILE_SEVERITY.get(path.lower(), Severity.HIGH)
-        yield RawFinding(
-            title=f"Sensitive file exposed: {path}",
-            description=(
+        title, description, cwe = _SERVED_AS.get(
+            path.lower(),
+            (
+                f"Sensitive file exposed: {path}",
                 f"{path} is reachable and returns its real contents. Such files routinely "
-                "leak credentials, source, or VCS history and should never be web-served."
+                "leak credentials, source, or VCS history and should never be web-served.",
+                "CWE-538",
             ),
+        )
+        yield RawFinding(
+            title=title,
+            description=description,
             severity=severity,
             confidence=Confidence.MEDIUM,
-            cwe="CWE-538",
+            cwe=cwe,
             owasp_category="A05:2021",
             # A vector that says what the severity says: not every file that
             # should not be served holds a secret.

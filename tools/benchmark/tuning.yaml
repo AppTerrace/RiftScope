@@ -310,3 +310,7 @@
     Juice Shop serves it, and its number moves because of it. (Its access
     logs under /support/logs are still missed: that path is the
     application's own, and a list fitted to it would find nothing elsewhere.)
+    The finding is worded and classed as what it is — system information
+    given to whoever asks (CWE-497) — and not as a file that leaks
+    credentials (CWE-538), which is how the first run on Juice Shop filed
+    it and why the answer key, rightly, did not count that as its weakness.

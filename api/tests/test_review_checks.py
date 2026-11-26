@@ -486,6 +486,13 @@ def test_metrics_served_to_anyone_are_reported_and_a_page_that_only_has_the_name
     (metrics,) = found
     assert metrics.endpoint == "/metrics"
     assert metrics.severity == Severity.MEDIUM
+    # Said as what it is: system information given to whoever asks, not a file
+    # that leaks credentials or source.
+    assert metrics.title == "Application metrics are served to anyone: /metrics"
+    assert metrics.cwe == "CWE-497"
+    assert "credentials" not in metrics.description
+    # None of the figures reach the evidence.
+    assert "1027" not in metrics.evidence
     assert _in_band(metrics)
     # A page of the application at that address — a dashboard called Metrics —
     # is not the exposition format, and is not reported.
