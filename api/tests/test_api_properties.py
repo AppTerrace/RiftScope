@@ -358,7 +358,7 @@ def test_one_scan_notes_and_a_later_plan_lists_what_it_sends(
         # Before anything was noted, a plan with both keys lists nothing, and says why.
         early = client.post(f"/api/targets/{target.id}/scans", json=attack).json()["plan"]
         assert "unoffered_properties" not in early
-        assert "no earlier scan of these functions noted one" in "\n".join(early["notes"])
+        assert "no earlier scan noted one" in "\n".join(early["notes"])
 
         # A scan that only reads.
         reading = {
@@ -371,7 +371,7 @@ def test_one_scan_notes_and_a_later_plan_lists_what_it_sends(
         r = client.post(f"/api/targets/{target.id}/scans", json=reading)
         assert r.status_code == 201, r.text
         first = r.json()
-        assert "the properties it shows that the write's specification does not offer" in (
+        assert "properties it shows that the write's specification does not offer are recorded" in (
             "\n".join(first["plan"]["notes"])
         )
         assert client.post(f"/api/scans/{first['id']}/approve", json={}).status_code == 200

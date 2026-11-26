@@ -245,7 +245,7 @@ def test_the_designer_plans_input_tests_and_the_engine_runs_them(
         # The page of comments has no input: it is read again because the
         # crawl found it.
         assert any(p.endswith("/comments") for p in done["plan"]["input_tests"]["sweep"])
-        assert any("read once more" in note for note in done["plan"]["notes"])
+        assert any("read again" in note for note in done["plan"]["notes"])
         listed = next(f for f in findings if (f["endpoint"], f["param"]) == ("/signup", "age"))
         age_finding = c.get(f"/api/findings/{listed['id']}").json()
         assert "(an age)" in age_finding["description"]

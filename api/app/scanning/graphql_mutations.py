@@ -606,45 +606,43 @@ def plan_notes(
         )
 
     notes = [
-        "GraphQL MUTATIONS ARE SENT, each by name as listed here and no other. A mutation "
-        "does what it does each time it is sent: WHAT IT MAKES — a post, a comment, an "
-        "imported document — IS MADE AND STAYS; nothing here can take it back. Never sent, "
-        "whoever lists it: a mutation that changes or removes what is already there, one "
-        "named for a payment, a message, an account, a password or a file, and one that "
-        "takes the name of a file. A mutation that is no longer in the schema as it was "
-        "noted is not sent"
+        "GraphQL MUTATIONS ARE SENT, each by name as listed here and no other. Each does "
+        "what it does every time: WHAT IT MAKES — a post, a comment, an imported document — "
+        "IS MADE AND STAYS; nothing here can take it back. Never sent, whoever lists it: a "
+        "mutation that changes or removes what is already there, one named for a payment, "
+        "a message, an account, a password or a file, and one that takes a file name. A "
+        "mutation no longer in the schema as noted is not sent"
     ]
     if named(STORED):
         notes.append(
             f"GraphQL mutations, stored markup — {named(STORED)}: each is sent ONCE, with a "
             "marked value in the arguments named (a marker, two quotes and an element named "
             "'x' — no script). Up to "
-            f"{min(pages, MAX_SWEEP_PAGES)} page(s) an earlier round was served are then read "
-            "again for the marker"
+            f"{min(pages, MAX_SWEEP_PAGES)} page(s) an earlier round saw are then read again "
+            "for the marker"
             + (
                 f", and the first {min(pages, MAX_SWEEP_PAGES, MAX_DRAWN_PAGES)} drawn in the "
-                "scan's browser: there, and only for this, a page's own script may send the "
-                "GraphQL endpoint a POST that holds a query — never a mutation — since that "
-                "is how such a page gets what it shows"
+                "scan's browser — where, for this only, a page's own script may POST the "
+                "GraphQL endpoint a query (never a mutation), as such pages load what they show"
                 if browser
-                else ". No browser is installed here: a page that gets what it shows by a "
-                "script of its own is not seen showing it, and the run says so"
+                else ". No browser is installed here: a page that loads what it shows by "
+                "script is not seen showing it, and the run says so"
             )
         )
     if named(FETCH):
         notes.append(
-            f"GraphQL mutations, fetch of an address — {named(FETCH)}: each is sent once for "
-            "each argument named, with an address of RiftScope's callback listener in it (for "
-            "a host, the listener's host, with its port and a path in the arguments beside "
-            "it). A request arriving at the listener is the finding"
+            f"GraphQL mutations, fetch of an address — {named(FETCH)}: each is sent once per "
+            "argument named, with a RiftScope callback address in it (for a host argument, "
+            "the listener's host, with its port and path in the arguments beside it). A "
+            "request reaching the listener is the finding"
         )
     if named(COMMAND):
         notes.append(
             f"GraphQL mutations, command in an argument — {named(COMMAND)}: each is sent once "
-            f"as it is and then, for each argument named, up to {_command_sends() // MAX_ARGS} "
-            "times with a command written after the value that prints the product of two "
-            f"numbers — at most {_command_sends()} times a mutation. The command is an echo: "
-            "nothing is read, written or started, and no pause is asked for"
+            f"as it is, then up to {_command_sends() // MAX_ARGS} times per argument named "
+            "with an echo command appended that prints the product of two numbers — at most "
+            f"{_command_sends()} times a mutation. Nothing is read, written or started, and "
+            "no pause is asked for"
         )
     return notes + unsent
 

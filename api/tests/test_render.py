@@ -147,7 +147,7 @@ def test_rendering_is_planned_with_a_crawl_where_a_browser_is(make_target) -> No
     # …and whether a page's own script writes a parameter into the page.
     from app.scanning import dom_xss
 
-    assert any(n.startswith("Markup a page's own script writes") for n in plan.notes)
+    assert any(n.startswith("DOM-based XSS is looked for there too") for n in plan.notes)
     assert plan.estimated_requests == plain.estimated_requests + (
         plan.crawl_max_pages * render.MAX_REQUESTS_PER_PAGE
         + xss_confirm.request_bound()

@@ -505,7 +505,7 @@ def test_the_plan_names_every_mutation_and_says_what_is_sent_and_what_stays(make
         "addBookmark (url); importFeed (host)",
         "addBookmark (url); importFeed (host, path); pingHost (host)",
         f"at most {gm._command_sends()} times a mutation",
-        "never a mutation — since that is how such a page gets what it shows",
+        "(never a mutation), as such pages load what they show",
         "no pause is asked for",
     ):
         assert said in notes, said

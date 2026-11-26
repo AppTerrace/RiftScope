@@ -446,8 +446,8 @@ def test_a_scan_with_both_keys_tests_the_sign_in_and_says_so_first(
         assert "3 for the account 'alice'" in notes
         assert "The account 'alice' is then sent 10 more wrong passwords in a row" in notes
         if "active_sql_injection" in plan["destructive_classes"]:
-            assert "with a quote, two quotes and a pause" in notes
-            assert "nothing that could sign anyone in" in notes
+            assert "SQL syntax (a quote, two quotes, a pause)" in notes
+            assert "could be true or sign anyone in" in notes
         assert "THE RUN CANNOT UNLOCK IT" in notes
         assert "No password-reset form is sent" in notes
         assert plan["accounts"] == [

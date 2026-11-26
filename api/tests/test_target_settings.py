@@ -309,9 +309,7 @@ def test_plan_rate_is_capped_by_the_target_and_says_so(db, make_target) -> None:
     assert capped.nuclei_rate_limit == 1
     assert any("Nuclei rate capped at 1" in n for n in capped.notes)
     # The exclusion is enforced in the built-in client; the plan says where it is not.
-    assert any(
-        "written to one of this target's excluded paths is not run" in n for n in capped.notes
-    )
+    assert any("templates written to an excluded path are not run" in n for n in capped.notes)
     assert not any("Nuclei does NOT" in n for n in free.notes)
     notes = " | ".join(capped.notes)
     assert "never requested — /admin/" in notes

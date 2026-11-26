@@ -655,8 +655,8 @@ def test_a_scan_asks_the_page_and_sends_what_it_refuses(
         plan = planned["plan"]
         assert plan["input_tests"]["asks_page"] is True
         notes = " ".join(plan["notes"])
-        assert "rules only a page's script would know" in notes
-        assert "with nothing allowed out" in notes
+        assert "rules only a page's script knows" in notes
+        assert "with every request blocked" in notes
 
         spa.calls.clear()
         assert c.post(f"/api/scans/{planned['id']}/approve", json={}).status_code == 200
