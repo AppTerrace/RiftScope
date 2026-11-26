@@ -63,6 +63,7 @@ from app.scanning.checks import (
     GRAPHQL_PATHS,
     MAX_PAGE_ATTEMPTS,
     MAX_PAGE_PARAMS,
+    MAX_PARAM_FINDINGS,
     MAX_REDIRECT_BYPASS_PARAMS,
     MAX_REDIRECT_HOPS,
     MAX_ROBOTS_DIRS,
@@ -252,6 +253,9 @@ def estimate_requests(
         # Each listed name and each the page itself shows, and one request
         # with a made-up name when a probe is answered with an error.
         per_url += len(wordlists.reflection_params) + MAX_PAGE_PARAMS + 1
+        # …and, for a parameter a database complained about, the quote once
+        # and twice more: what tells the query's own error from any error.
+        per_url += 2 * MAX_PARAM_FINDINGS
     if TestClass.OPEN_REDIRECT in present:
         per_url += len(wordlists.redirect_params) + MAX_PAGE_PARAMS
         # A parameter that steers a redirect is asked again, in two more forms.
@@ -919,7 +923,31 @@ def build_plan(
             "segments that hold an id or a file name, the request headers "
             + ", ".join(places.PROBED_HEADERS)
             + ", and cookies the application set that are not the session. GET only; no line "
-            "break is sent in a header"
+            "break is sent in a header. A database's complaint about a quote is asked about "
+            "twice more (the quote once, and twice) to tell the query's own error from any"
+        )
+    if {TestClass.OPEN_REDIRECT, TestClass.INJECTION_PROBES} & set(checks):
+        notes.append(
+            f"At up to {place_probes.MAX_QUERY_PLACES_PER_RUN} query parameters that hold a "
+            "value: "
+            + " and ".join(
+                said
+                for check, said in (
+                    (
+                        TestClass.OPEN_REDIRECT,
+                        "one that holds an address of another site is given an address of ours "
+                        "that carries the allowed one inside it (a redirect behind an "
+                        "allow-list)",
+                    ),
+                    (
+                        TestClass.INJECTION_PROBES,
+                        "each is sent once as an object holding a comparison, to see whether "
+                        "it is taken as a query operator (document databases)",
+                    ),
+                )
+                if check in checks
+            )
+            + ". GET only"
         )
     if TestClass.INJECTION_PROBES in checks:
         notes.append(

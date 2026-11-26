@@ -26,6 +26,7 @@ from app.enums import Confidence, Severity, TestClass
 from app.scanning import (
     access_matrix,
     active_probes,
+    exchanges,
     graphql_check,
     input_tests,
     jslibs,
@@ -1320,6 +1321,12 @@ def check_input_reflection(
     endpoint = urlsplit(base_url).path or "/"
     reported = 0
     cut: list[str] = []
+    # What each parameter of the page's own address holds: what a quote is
+    # written after when a database's complaint is asked about once more.
+    try:
+        own_values = dict(parse_qsl(urlsplit(base_url).query, keep_blank_values=True))
+    except ValueError:
+        own_values = {}
     # What any request carrying the probe is answered with, whatever the
     # parameter (a filter in front that refuses a quote): asked once, the
     # first time a probe gets an error, with a parameter that cannot exist.
@@ -1347,19 +1354,45 @@ def check_input_reflection(
                 if plain is not None and reflection.database_error(plain.text or "") is None:
                     dbms, line = db_error
                     reported += 1
+                    # A lead confirms itself: a quote ends a string in the
+                    # text of a query, and the same quote written twice is
+                    # one character of that string. An error that follows
+                    # the number of quotes is the query's own.
+                    held = own_values.get(field, "")
+                    once = _probe_page(client, _with_query(base_url, {field: held + "'"}), cut)
+                    twice = _probe_page(client, _with_query(base_url, {field: held + "''"}), cut)
+                    established = (
+                        once is not None
+                        and twice is not None
+                        and reflection.database_error(once.text or "") is not None
+                        and reflection.database_error(twice.text or "") is None
+                    )
                     yield RawFinding(
                         title=(
-                            f"Parameter '{field}' causes a database error (possible SQL injection)"
+                            f"SQL injection: a quote in parameter '{field}' breaks the query"
+                            if established
+                            else f"Parameter '{field}' causes a database error "
+                            "(possible SQL injection)"
                         ),
                         description=(
                             f"A quote character in '{field}' made the page show a syntax error "
-                            f"from {dbms}, which it does not show otherwise. The value is then "
-                            "being placed into the text of a query rather than passed as a "
-                            "parameter — the condition SQL injection needs. Nothing was sent "
-                            "beyond the quote: a human must confirm what can be done with it."
+                            f"from {dbms}, which it does not show otherwise. "
+                            + (
+                                "Asked again, the error came with one quote and not with two: "
+                                "the value is placed into the text of a query, where a doubled "
+                                "quote is one character of a string and a single one ends it. "
+                                "Whoever can end the string can write the rest of the query. "
+                                "Nothing was sent beyond the quotes, and nothing was read from "
+                                "the database."
+                                if established
+                                else "The value is then being placed into the text of a query "
+                                "rather than passed as a parameter — the condition SQL "
+                                "injection needs. Nothing was sent beyond the quote: a human "
+                                "must confirm what can be done with it."
+                            )
                         ),
                         severity=Severity.HIGH,
-                        confidence=Confidence.MEDIUM,
+                        confidence=Confidence.HIGH if established else Confidence.MEDIUM,
                         cwe="CWE-89",
                         owasp_category="A03:2021",
                         # AC:H: seen, not exploited.
@@ -1370,6 +1403,19 @@ def check_input_reflection(
                             f"Sent {field}={probe!r} -> HTTP {resp.status}; the response "
                             f"carries a syntax error from {dbms} that the page without the "
                             f"parameter does not:\n{line}"
+                            + (
+                                f"\nWith one quote after the value -> HTTP {once.status}, the "
+                                f"error again; with two -> HTTP {twice.status}, no error."
+                                if established and once is not None and twice is not None
+                                else ""
+                            )
+                        ),
+                        proof=(
+                            exchanges.proof(once, "one quote: the database complains")
+                            + exchanges.compared(twice, "two quotes: it does not")
+                            if established
+                            else exchanges.proof(resp, "the quote", around=line[:60])
+                            + exchanges.compared(plain, "the page as it is")
                         ),
                     )
                     continue  # the error is the finding; the status adds nothing

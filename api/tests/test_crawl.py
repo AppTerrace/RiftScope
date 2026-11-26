@@ -324,6 +324,9 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     # The names the page itself shows, for both probes, and the reflection
     # check's one request with a made-up parameter.
     per_url += 2 * MAX_PAGE_PARAMS + 1
+    # …and, for a parameter a database complained about, the quote once and
+    # twice more.
+    per_url += 2 * checks.MAX_PARAM_FINDINGS
     # The injection probes: a bounded number of the page's known parameters.
     per_url += MAX_INJECTION_PARAMS * INJECTION_REQUESTS_PER_PARAM
     # The crawl's fetches, the per-page checks on every page it may find, and

@@ -107,6 +107,7 @@ from app.scanning import (
     render,
     seen_api,
     signin_tests,
+    tactics,
     target_settings,
     wordlists,
     xss_confirm,
@@ -1820,9 +1821,9 @@ def _run_scan(
             # …and the places the check did not reach by asking about query
             # parameters: the path, a few request headers, the cookies the
             # application set (scanning/place_probes.py).
-            asked_of = place_probes.chosen(places_of_run(), client)
+            asked_of = place_probes.chosen(places_of_run(), client, family=tc.value)
             for place in asked_of:
-                for rf in place_probes.run(tc, client, place, check_ctx):
+                for rf in place_probes.run(tc, client, place, check_ctx, of_run=tactic_run):
                     keep(rf, uuid.UUID(place.function_id) if place.function_id else None)
             if asked_of:
                 given.extend(dict.fromkeys(pl.url for pl in asked_of))
@@ -1868,6 +1869,9 @@ def _run_scan(
     # at a time, in the Function Catalog).
     client.reads_only = tuple(api_attacks.reads_only_addresses(api_functions, target.base_url))
 
+    # What the tactics of this run are handed, and what they learn
+    # (scanning/tactics.py): the keys the run holds, and its facts.
+    tactic_run = tactics.Run(client, check_ctx, both_keys=allow_destructive)
     # Every place of the target a value can be put in, as this run knows
     # them (scanning/places.py): filled once, from what the run has by then.
     run_places = places.Places()

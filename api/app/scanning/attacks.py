@@ -67,7 +67,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
-from app.scanning import forms, markup, reflection
+from app.scanning import attack_values, forms, markup, reflection
 from app.scanning.actions import NOWHERE, action_word
 from app.scanning.answers import Usual as _Usual
 from app.scanning.normalize import RawFinding
@@ -99,13 +99,22 @@ DELAY_SECONDS = 3
 # agree on — the time it took to make, a counter — and a false condition that
 # "took it away" twice did nothing of the kind.
 CONFIRM_ROUNDS = 4
-# The most one parameter costs: the page twice as it is, the quote, three
-# true and false pairs and the repeat of one, the confirmation of one that
-# was followed, six pauses and the two requests that confirm one.
-SQL_REQUESTS_PER_POINT = 2 + 1 + 6 + 2 + 3 * CONFIRM_ROUNDS + 6 + 2
-# …the page as it is, eight commands that print, the repeat, six that pause
+# How many of the values a class has (app/scanning/attack_values.py) one
+# place is sent: a set may hold more, and those that fit what is known of the
+# place — the database an error named — are the ones tried.
+MAX_CONDITIONS_PER_POINT = 4
+MAX_SQL_PAUSES_PER_POINT = 6
+MAX_PRINTS_PER_POINT = 8
+MAX_COMMAND_PAUSES_PER_POINT = 6
+# The most one parameter costs: the page twice as it is, the quote, the true
+# and false pairs and the repeat of one, the confirmation of one that was
+# followed, the pauses and the two requests that confirm one.
+SQL_REQUESTS_PER_POINT = (
+    2 + 1 + 2 * MAX_CONDITIONS_PER_POINT + 2 + 3 * CONFIRM_ROUNDS + MAX_SQL_PAUSES_PER_POINT + 2
+)
+# …the page as it is, the commands that print, the repeat, those that pause
 # and the two that confirm one.
-COMMAND_REQUESTS_PER_POINT = 1 + 8 + 1 + 6 + 2
+COMMAND_REQUESTS_PER_POINT = 1 + MAX_PRINTS_PER_POINT + 1 + MAX_COMMAND_PAUSES_PER_POINT + 2
 # Login forms a run guesses at, and the sign-in addresses it asks for when no
 # page it was given holds one.
 MAX_LOGIN_FORMS = 2
@@ -245,6 +254,9 @@ class RunState:
     # Per class: sentences for the stage's detail — files left on the target,
     # forms left alone, a login that began to refuse.
     notes: dict[str, list[str]] = field(default_factory=dict)
+    # What the classes write after a value (app/scanning/attack_values.py):
+    # the built-in values, unless the run was given a set of its own.
+    values: attack_values.AttackValues = field(default_factory=lambda: attack_values.DEFAULT)
 
     def claim(
         self, test_class: DestructiveClass, key: tuple[str, ...], limit: int, kind: str = ""
@@ -705,20 +717,33 @@ def _sql_finding(point: Point, how: str, evidence: str, *, proven: bool) -> RawF
     )
 
 
-def _sql_conditions(point: Point) -> list[tuple[str, str]]:
+def _sql_conditions(
+    point: Point, values: attack_values.AttackValues | None = None
+) -> list[tuple[str, str]]:
     """(what is written after the value for a true condition, for a false
     one), with ``{n}`` and ``{m}`` two different numbers: after a number where
     the value is one, after a text value, and after a text value the
     application wraps in wildcards (``LIKE '%value%'``: the value's own
     closing wildcard is written back, and the query's lands on the condition,
-    which ``LIKE`` still holds with)."""
-    out = [
-        ("' AND '{n}' LIKE '{n}", "' AND '{n}' LIKE '{m}"),
-        ("%' AND '{n}' LIKE '{n}", "%' AND '{n}' LIKE '{m}"),
+    which ``LIKE`` still holds with). From the run's values
+    (app/scanning/attack_values.py), a bounded number a place."""
+    values = values or attack_values.DEFAULT
+    after_text = [
+        v
+        for v in values.of(attack_values.SQL_CONDITION, context=attack_values.TEXT)
+        if v.context != attack_values.NUMBER
     ]
+    chosen = after_text
     if point.value.isascii() and point.value.isdigit():
-        out.insert(0, (" AND {n}={n}", " AND {n}={m}"))
-    return out
+        # After a number: the first form written for one, then those for
+        # text (a number is as often compared as text), then the rest.
+        after_number = [
+            v
+            for v in values.of(attack_values.SQL_CONDITION, context=attack_values.NUMBER)
+            if v.context == attack_values.NUMBER
+        ]
+        chosen = [*after_number[:1], *after_text[:2], *after_number[1:], *after_text[2:]]
+    return [(v.text, v.pair) for v in chosen[:MAX_CONDITIONS_PER_POINT]]
 
 
 def check_active_sql_injection(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
@@ -743,11 +768,15 @@ def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
     # The quote. A database error the page does not show otherwise is a
     # finding of its own when nothing stronger follows.
     suspected: RawFinding | None = None
+    values = state_of(client).values
+    # The database an error names: which of the pauses is tried first.
+    database = ""
     broken = plain + "'\"("
     resp = point.send(client, broken)
     if resp is not None and reflection.database_error(first.text or "") is None:
         error = reflection.database_error(resp.text or "")
         if error is not None:
+            database = attack_values.database_named(error[0])
             suspected = _sql_finding(
                 point,
                 f"A quote in it made the page show a syntax error from {error[0]}, which it "
@@ -759,7 +788,7 @@ def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
 
     # A condition the page follows.
     if usual is not None:
-        for true, false in _sql_conditions(point):
+        for true, false in _sql_conditions(point, values):
             seen = _follows_the_condition(client, point, usual, true, false)
             if seen is _VARIES:
                 # The page changes by itself in what a condition seemed to
@@ -781,9 +810,14 @@ def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
     # A pause the database takes.
     if _can_wait(client):
         usual_ms = max(first.elapsed_ms, second.elapsed_ms)
-        for database, tail, kind in _SQL_PAUSES:
-            if kind == "number" and not (plain.isascii() and plain.isdigit()):
-                continue
+        numeric = plain.isascii() and plain.isdigit()
+        pauses = [
+            v
+            for v in values.of(attack_values.SQL_PAUSE, database=database)
+            if numeric or v.context != attack_values.NUMBER
+        ][:MAX_SQL_PAUSES_PER_POINT]
+        for pause in pauses:
+            database, tail = pause.database or "a database", pause.text
             slow = point.send(client, plain + tail.format(d=DELAY_SECONDS))
             if not _took_the_pause(slow, usual_ms):
                 continue
@@ -939,7 +973,9 @@ def _command_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
     usual = point.send(client, plain)
     if usual is None:
         return None
-    for tail in _PRINTS:
+    values = state_of(client).values
+    prints = [v.text for v in values.of(attack_values.COMMAND_PRINT)][:MAX_PRINTS_PER_POINT]
+    for tail in prints:
         first = _printed(client, point, tail, usual.text or "")
         if first is None:
             continue
@@ -957,7 +993,8 @@ def _command_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
         break  # it came back once and not again: not a command's doing
     if not _can_wait(client):
         return None
-    for tail in _PAUSES:
+    waits = [v.text for v in values.of(attack_values.COMMAND_PAUSE)]
+    for tail in waits[:MAX_COMMAND_PAUSES_PER_POINT]:
         pause = {"d": DELAY_SECONDS, "n": DELAY_SECONDS + 1}
         none = {"d": 0, "n": 1}
         slow = point.send(client, plain + tail.format(**pause))

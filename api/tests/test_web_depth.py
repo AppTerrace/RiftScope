@@ -169,6 +169,39 @@ def test_a_quote_that_reaches_the_query_is_reported_as_possible_sql_injection() 
     assert 7.0 <= cvss_base_score(f.cvss_vector) < 9.0
 
 
+def test_an_error_that_follows_the_number_of_quotes_is_established() -> None:
+    """A lead confirms itself: one quote ends the string in the query's text,
+    two are one character of it. An error that comes with one and not with
+    two is the query's own, and no longer waits for a person to confirm."""
+
+    def handler(m, u, h):
+        if _q(u, "id").count("'") % 2:
+            return _html(f"<html>{MYSQL}</html>", status=500)
+        return _html("<html>product</html>")
+
+    found, client = _run(TestClass.INPUT_REFLECTION, handler)
+    f = _only(found)
+    assert f.title == "SQL injection: a quote in parameter 'id' breaks the query"
+    assert f.confidence is Confidence.HIGH and (f.param, f.cwe) == ("id", "CWE-89")
+    assert "with two -> HTTP 200, no error" in f.evidence
+    assert "nothing was read from the database" in f.description
+    # The request that showed it, and the one it was compared with.
+    assert [p.role for p in f.proof] == ["proof", "compared"]
+    asked = [_q(r.url, "id") for r in client.records if "id=" in r.url]
+    assert asked[-2:] == ["'", "''"]
+
+
+def test_an_error_that_comes_with_any_quote_stays_a_lead() -> None:
+    def handler(m, u, h):
+        if "'" in _q(u, "id"):
+            return _html(f"<html>{MYSQL}</html>")
+        return _html("<html>product</html>")
+
+    f = _only(_run(TestClass.INPUT_REFLECTION, handler)[0])
+    assert f.confidence is Confidence.MEDIUM and "possible SQL injection" in f.title
+    assert [p.role for p in f.proof] == ["proof", "compared"]
+
+
 def test_a_database_error_behind_a_500_is_one_finding_not_two() -> None:
     def handler(m, u, h):
         if "'" in _q(u, "id"):

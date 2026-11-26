@@ -420,16 +420,16 @@ def test_which_places_a_run_asks_about() -> None:
 
 
 def test_the_estimate_counts_them() -> None:
+    """(What each place costs is the tactics' to say: tests/test_tactics.py.)"""
     both = {TestClass.INPUT_REFLECTION, TestClass.INJECTION_PROBES}
     assert place_probes.request_bound({TestClass.SECURITY_HEADERS}, 5) == 0
-    # One address: three headers, two segments, four cookies — nine places.
-    assert place_probes.request_bound({TestClass.INPUT_REFLECTION}, 1) == 9
-    assert place_probes.request_bound(both, 1) == 9 * 4
-    # Never more places than a run asks about.
-    assert place_probes.request_bound(both, 500) == place_probes.MAX_PLACES_PER_RUN * 4
+    one = place_probes.request_bound({TestClass.INPUT_REFLECTION}, 1)
+    assert 0 < one < place_probes.request_bound(both, 1)
+    # Never more places than a run asks about, however many addresses it visits.
+    assert place_probes.request_bound(both, 500) == place_probes.request_bound(both, 5000)
     wl = wordlists.DEFAULTS
     with_them = estimate_requests([TestClass.INPUT_REFLECTION], wl, urls=1)
-    assert with_them - estimate_requests([], wl, urls=1) >= 9
+    assert with_them - estimate_requests([], wl, urls=1) >= one
 
 
 # ── a whole scan ─────────────────────────────────────────────────────────────
