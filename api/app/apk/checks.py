@@ -1856,7 +1856,7 @@ def check_components(ctx: Context) -> Iterator[RawFinding]:
                 else "The imported CVE feed has no entries"
             )
             + f", so the {len(found)} libraries identified were not checked for known CVEs. "
-            "Import one under Licensing & Offline."
+            "Import one under Admin › Licensing & offline."
         )
         return
     if not found:

@@ -464,6 +464,13 @@ class AuditLogOut(BaseModel):
     target_id: _uuid.UUID | None
     details: dict
     hash: str
+    # Names for the ids above, looked up when the log is read (``GET /audit``):
+    # the log itself keeps ids and the actor's email only. "" when unknown or
+    # gone (a deleted target keeps its entries, not its name).
+    actor_name: str = ""
+    entity_name: str = ""
+    target_name: str = ""
+    project_name: str = ""
 
 
 class AuditPageOut(BaseModel):
@@ -1788,6 +1795,19 @@ class AiProposalOut(BaseModel):
     reviewed_at: datetime | None = None
     decision_note: str
     created_at: datetime
+    # The object it is about, named when read (app/ai/subjects.py): a finding's
+    # title, a target's or a project's name. The target it belongs to links it.
+    subject_name: str = ""
+    subject_target_id: _uuid.UUID | None = None
+    subject_target_name: str = ""
+    project_name: str = ""
+    # What the subject holds now that the proposal is about (a finding's
+    # rating, whether it has a fix note, its compliance mapping), and what it
+    # held when the proposal was made.
+    subject_now: dict = Field(default_factory=dict)
+    subject_before: dict = Field(default_factory=dict)
+    # Approving would change nothing: the finding already has what it proposes.
+    no_change: bool = False
 
 
 class AiPreviewOut(BaseModel):
@@ -1894,3 +1914,35 @@ class TargetSummaryOut(TargetRowOut):
     open_findings: dict[Severity, int]
     last_scan_at: datetime | None
     last_scan_status: ScanStatus | None
+
+
+# ── Area F (UX review 2): users, about ───────────────────────────────────────
+
+
+class UserRowOut(UserOut):
+    """A user as the Users page lists them. ``locked_until`` is set while too
+    many failed sign-ins keep the account locked, and null otherwise."""
+
+    locked_until: datetime | None = None
+
+
+class PasswordResetOut(BaseModel):
+    """A new password an admin set for someone. It is returned this once and
+    stored only as a hash; the person's sessions were ended."""
+
+    password: str
+
+
+class AboutEngineOut(BaseModel):
+    key: str
+    name: str
+    available: bool
+
+
+class AboutOut(BaseModel):
+    """This installation, as a person quotes it when asking for help."""
+
+    version: str
+    # What the image was built from (RS_BUILD), "" when not recorded.
+    build: str
+    engines: list[AboutEngineOut]

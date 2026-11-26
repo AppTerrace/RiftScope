@@ -1048,7 +1048,7 @@ def test_without_a_feed_the_check_is_skipped_and_nothing_looks_fixed(tester, db,
 
 def test_an_imported_cve_bundle_is_what_the_apk_is_matched_against(make_user, login, db, make_app):
     """No stand-in for the feed: a signed bundle is imported, as an admin does
-    under Licensing & Offline, and the next upload is checked against it."""
+    under Licensing & offline, and the next upload is checked against it."""
     import json
     import os
     import tempfile

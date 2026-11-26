@@ -436,7 +436,7 @@ def _run_review(db: Session, analysis: ApkAnalysis) -> None:
         finished_at=_now(),
         detail=(
             f"{proposed} finding{'' if proposed == 1 else 's'} proposed — waiting for a "
-            "person to approve in the AI Console"
+            "person to approve under Admin › AI agents"
             if proposed
             else "The review proposed no findings"
         ),

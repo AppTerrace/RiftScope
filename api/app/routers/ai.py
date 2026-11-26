@@ -12,9 +12,10 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy.orm import object_session
 
 from app import entitlements, pentests
-from app.ai import service
+from app.ai import service, subjects
 from app.ai.agents import REGISTRY, AgentError
 from app.ai.agents.remediation import GuideExists
 from app.ai.agents.rounds import RoundDesignerAgent
@@ -64,6 +65,8 @@ def _name(u: User | None) -> str | None:
 
 
 def _out(p: AiProposal) -> AiProposalOut:
+    # What it is about, by name, read in the session the proposal came from.
+    about = subjects.describe(object_session(p), p)
     return AiProposalOut(
         id=p.id,
         agent=p.agent,
@@ -85,6 +88,13 @@ def _out(p: AiProposal) -> AiProposalOut:
         reviewed_at=p.reviewed_at,
         decision_note=p.decision_note,
         created_at=p.created_at,
+        subject_name=about.name,
+        subject_target_id=about.target_id,
+        subject_target_name=about.target_name,
+        project_name=about.project_name,
+        subject_now=about.now,
+        subject_before=p.subject_state or {},
+        no_change=about.no_change,
     )
 
 

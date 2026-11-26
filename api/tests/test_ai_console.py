@@ -1,4 +1,4 @@
-"""The AI Console's working surface: what the layer did (stats), what it would
+"""The AI agents page's working surface: what the layer did (stats), what it would
 send (preview), a whole project at once (batch) and the record of who decided
 what (oversight).
 

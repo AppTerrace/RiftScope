@@ -400,3 +400,16 @@ def system_state_out(state, db=None, viewer=None):
         halted_by_name=name,
         can_resume=can_resume,
     )
+
+
+# ── Area F (UX review 2): users ──────────────────────────────────────────────
+
+
+from app.schemas import UserRowOut  # noqa: E402
+
+
+def user_row_out(user: User, now: datetime | None = None) -> UserRowOut:
+    """A user for the Users page: ``locked_until`` only while the lock holds."""
+    now = now or datetime.now(UTC)
+    locked = user.locked_until if user.locked_until and user.locked_until > now else None
+    return UserRowOut(**user_out(user).model_dump(), locked_until=locked)
