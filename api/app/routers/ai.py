@@ -149,14 +149,14 @@ def write_settings(
     return _settings_out(db)
 
 
-@router.put("/settings/level", response_model=AiSettingsOut, dependencies=[HumanOnly])
+@router.put("/settings/level", response_model=AiSettingsOut)
 def write_level(
     body: AiLevelIn, request: Request, actor: SettingsManager, db: DbSession
 ) -> AiSettingsOut:
     """Choose how much of the AI layer's work a model does — No AI, Less, Half
     or Full — and, with it, a second model for the roles that read findings
     and the most tokens a month may spend. It applies at the next proposal.
-    A person's choice, not an API token's: it decides what is spent."""
+    For whoever manages the system, as the mode and the model are."""
     try:
         ai_settings.save_level(
             db,
