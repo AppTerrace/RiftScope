@@ -993,6 +993,44 @@ class CatalogFunction(TimestampMixin, Base):
     spec: Mapped[SpecDocument] = relationship(back_populates="functions")
 
 
+class AiDecision(Base):
+    """One decision of a run's director (app/ai/director.py): which of the
+    run's allowed moves came first, who said so — the engine's own order or
+    a model — and, where a model was asked, what it was shown and what it
+    answered. Kept so that a decision can be read again."""
+
+    __tablename__ = "ai_decisions"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    family: Mapped[str] = mapped_column(String(64), nullable=False)
+    tier: Mapped[str] = mapped_column(String(16), nullable=False)
+    # "model", or "built-in" where a model was to be asked and the engine's
+    # own order stood (``fell_back`` says why).
+    by: Mapped[str] = mapped_column(String(16), nullable=False)
+    fell_back: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    candidates: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    chosen: Mapped[list[int]] = mapped_column(JSONB, nullable=False, default=list)
+    why: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # What the model was shown (shapes and facts, masked: no value of the
+    # target's) and what it answered, with the hash of the whole prompt.
+    prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class Engagement(TimestampMixin, Base):
     """The limits of a pentest, approved once (app/engagements.py): how many
     rounds, how many requests in all, whether a round may carry both keys,

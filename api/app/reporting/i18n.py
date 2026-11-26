@@ -398,6 +398,24 @@ _STRINGS: dict[str, dict[str, str]] = {
         "setiap putaran dirancang dari hasil putaran sebelumnya dan disetujui oleh seseorang "
         "sebelum dijalankan. Lampiran cakupan pengujian mencantumkannya.",
     },
+    # Said only of a report where it happened: rounds a person approved ahead
+    # of time, and a model that put a run's tests in an order.
+    "method.engagement": {
+        "en": " {n} of those rounds ran inside an engagement: a person approved its limits once "
+        "— how many rounds, how many requests, which tests — and the rounds inside them were "
+        "started in that person's name.",
+        "id": " {n} dari putaran itu berjalan di dalam sebuah engagement: seseorang menyetujui "
+        "batasnya satu kali — jumlah putaran, jumlah permintaan, pengujian yang mana — dan "
+        "putaran di dalam batas itu dimulai atas nama orang tersebut.",
+    },
+    "method.director": {
+        "en": " In {n} places a model chose the order in which a scan ran tests its plan "
+        "already allowed; it was shown no data of the target, could add no test and sent "
+        "nothing, and each choice is kept.",
+        "id": " Di {n} tempat, sebuah model memilih urutan pengujian yang sudah diizinkan oleh "
+        "rencana pemindaian; model tidak diperlihatkan data target, tidak dapat menambah "
+        "pengujian dan tidak mengirim apa pun, dan setiap pilihan disimpan.",
+    },
     # The families of tests a round holds (app/scanning/families.py).
     "fam.recon": {"en": "reconnaissance", "id": "pengintaian"},
     "fam.enumeration": {
@@ -979,6 +997,11 @@ def method_text(dataset: dict, lang: str) -> str:
     text = t(lang, "method.text_destructive" if destructive else "method.text")
     if any(m.get("rounds") for m in dataset.get("methodology") or []):
         text += t(lang, "method.rounds")
+    coverage = dataset.get("coverage") or {}
+    if coverage.get("engagement_rounds"):
+        text += t(lang, "method.engagement", n=coverage["engagement_rounds"])
+    if coverage.get("director_decisions"):
+        text += t(lang, "method.director", n=coverage["director_decisions"])
     return text
 
 

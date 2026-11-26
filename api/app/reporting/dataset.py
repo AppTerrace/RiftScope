@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Collection
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
 from app import compliance, methodology, pentests, triage
@@ -30,6 +30,7 @@ from app.enums import (
 )
 from app.findings_scope import in_latest_scan, latest_scans
 from app.models import (
+    AiDecision,
     ApkAnalysis,
     Finding,
     FindingExchange,
@@ -509,6 +510,32 @@ def _ran_destructive(db: Session, targets: list[Target]) -> bool:
     )
 
 
+def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
+    """What ran without a person's click for each scan, so that the report's
+    method says it: rounds started inside the limits of an engagement a
+    person approved once, and decisions about the order of a run's tests
+    that a model answered (app/ai/director.py)."""
+    if not targets:
+        return {"engagement_rounds": 0, "director_decisions": 0}
+    ids = [t.id for t in targets]
+    rounds = db.scalar(
+        select(func.count())
+        .select_from(Scan)
+        .where(
+            Scan.target_id.in_(ids),
+            Scan.engagement_id.is_not(None),
+            Scan.started_at.is_not(None),
+        )
+    )
+    decisions = db.scalar(
+        select(func.count())
+        .select_from(AiDecision)
+        .join(Scan, Scan.id == AiDecision.scan_id)
+        .where(Scan.target_id.in_(ids), AiDecision.by == "model")
+    )
+    return {"engagement_rounds": int(rounds or 0), "director_decisions": int(decisions or 0)}
+
+
 def _rounds(db: Session, target: Target) -> list[dict]:
     """The rounds of the target's newest pentest that were started
     (app/pentests.py): what each ran, when, and who approved it. A round
@@ -758,6 +785,7 @@ def build_dataset(
         "coverage": {
             **_coverage(db, targets, latest),
             "destructive": _ran_destructive(db, targets),
+            **_ahead_of_time(db, targets),
         },
         # Which test cases of the method were run, found something, or are
         # left for a person — per target.

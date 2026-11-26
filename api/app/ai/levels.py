@@ -25,6 +25,12 @@ out, that form answers, and the proposal says so.
             the report summary.
     Full    every agent, for every finding.
 
+One role is not an agent and proposes nothing: the **director**
+(app/ai/director.py) puts a run's already-allowed moves in an order. A model
+is asked for that at Half (for the classes that need both keys, a few times a
+run) and at Full (for the read-only tactics too); below Half the engine's own
+order stands.
+
 The level is the installation's (Admin → AI settings; ``RS_AI_LEVEL`` where
 none is saved), and it is the most any project may use: a project may choose
 a lower one, never a higher. It needs a model to mean anything — with the

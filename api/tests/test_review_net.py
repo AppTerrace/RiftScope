@@ -1654,7 +1654,10 @@ def test_many_gzip_members_are_still_held_to_the_cap(no_outbound_proxy) -> None:
     try:
         with _live_client(target) as client:
             assert len(client.get(target.url("/")).text) == 64 * 1024
-            assert len(client.get(target.url("/"), max_body=10**9).text) == 2 * 1024 * 1024
+            from app.scanning.transport import MAX_LARGE_BODY_BYTES
+
+            asked = client.get(target.url("/"), max_body=10**9).text
+            assert len(asked) == MAX_LARGE_BODY_BYTES == 4 * 1024 * 1024
     finally:
         target.close()
 

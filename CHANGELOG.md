@@ -7,6 +7,19 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **At the Half and Full AI levels, a model may choose where a scan begins**
+  (`GET /api/ai/decisions?scan_id=`). A scan tests a bounded number of
+  places, in the order it found them. Now the places a fact of the run
+  points at come first, and — at Half for the classes that need both keys,
+  at Full for the read-only tests too — a model may be asked for the order.
+  It is shown the candidate moves by number, with the kind of place and its
+  name, and the run's facts: no value, no body, no answer of the target. It
+  answers with numbers. It cannot add a test, take one away, name an
+  address or write a value, and it sends nothing; where it does not answer,
+  the scan's own order stands. Each decision is kept with what the model was
+  shown and what it answered, and its tokens count toward the month's cap.
+  At No AI and Less nothing changes. A report's method paragraph says so
+  where it happened. Upgrading adds one table (`ai_decisions`).
 - **An engagement: the limits of a pentest, approved once**
   (`GET`/`PUT /api/pentests/{id}/engagement`, `POST …/approve`,
   `POST …/cancel`). A pentest's rounds were each approved by a person. An

@@ -440,7 +440,10 @@ observed": coverage marks which checks did not run to their end.
 
 A pentest of a target is scans run one after another, each designed from what
 the ones before it found. Every round is a scan of sections 1 to 6: nothing
-below adds a way to send anything, and nothing below approves anything.
+below adds a way to send anything, and nothing below approves anything —
+with one exception, stated once and in full under *An engagement* at the end
+of this section: a person may approve a pentest's limits ahead of time, and
+the rounds inside them are then approved in that person's name.
 
 ```mermaid
 flowchart TD
@@ -533,6 +536,56 @@ check, class or engine of it that a round planned recorded that it ran to the
 end; *cut short* otherwise, with what the run said. The built-in proposer
 puts a family into a round while it is not done and has been tried fewer than
 twice, and proposes nothing when none is left.
+
+### An engagement: the limits of a pentest, approved once
+
+`api/app/engagements.py`, `api/app/dispatch.py` (`tick_engagements`)
+
+Without an engagement, every round waits for a person twice (the proposal,
+the plan). An engagement is one decision made ahead of time, for one pentest:
+
+| What a person approves | What it bounds |
+|---|---|
+| The most rounds, and the most requests in all | counted over the rounds it started, by what each scan sent (`scans.requests_made`) |
+| Whether a round may carry both keys | the project's destructive authorization is still its own, and still needed |
+| Which families a round may hold | none named: whichever the round designer proposes |
+| The most a model does for the round designer | never above the project's or the installation's AI level |
+| When it stops by itself | a Critical finding proven; the day it ends |
+
+Approving it is a person's (`POST /pentests/{id}/engagement/approve`: never
+an API token, permission `ai:approve`). From then on the system designs the
+next round and approves the proposal and its plan *as that person*, through
+the same two functions a click calls — so the gate, the license, the
+destructive grant, the approval policy, the queue and the kill switch are
+asked again for every round. What an engagement cannot do:
+
+| It never | Instead |
+|---|---|
+| holds a family, or both keys, it was not given | it pauses, with the reason, and a person decides |
+| stands in for a second approver the policy asks for | it pauses |
+| follows the target's name to other addresses | the addresses are kept at approval; where the name resolves to others, it pauses before anything is sent |
+| outlives a change to its limits | changing them clears the approval |
+
+### The director: the order of a run's moves
+
+`api/app/ai/director.py`
+
+Inside one run, the places a class is sent to are bounded, and which of them
+come first decides what the budget is spent on. That order is the
+director's, and nothing else is:
+
+| | |
+|---|---|
+| Who orders | the engine's own order, always. A model instead, where the AI level is Half (the classes that need both keys) or Full (the read-only tactics too), a model is configured and licensed, and the month's cap is not used up |
+| What a model is shown | the candidate moves by number: method, kind of page, kind of place, its name, what kind of value was seen there; the run's facts; what is left of the budget. No value, no body, no header, no answer of the target |
+| What a model can answer | some of those numbers, in an order, and one line of why. Anything else in the answer is dropped; the moves it did not name follow in the engine's order |
+| What it cannot do | add a move, take one away, name an address, write a value, change what a move sends. Each move goes through the scan's client (section 3) like any other request |
+| When it does not answer | the engine's order stands, and the decision says so |
+| What is kept | every decision: the prompt, the answer, the model, the tokens (`ai_decisions`; `GET /ai/decisions?scan_id=`), counted in the month's spend |
+
+So "the AI never acts on its own" now reads: a model never sends anything,
+never chooses what is sent, and never approves. At Half and Full it may put
+a run's already-allowed moves in an order, and each such choice is stored.
 
 ## 8. Asking as another account
 

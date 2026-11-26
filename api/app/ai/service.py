@@ -40,7 +40,7 @@ from app.ai.redaction import credential_scrubber, scrub_input, scrub_text
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import Settings, get_settings
 from app.enums import ResolutionStack
-from app.models import AiProposal, Finding, Project, ResolutionGuide, User
+from app.models import AiDecision, AiProposal, Finding, Project, ResolutionGuide, User
 from app.reporting.textsafe import scrub as storable
 from app.scanning.auth import Scrubber
 from app.scoping import can_see_organization, is_restricted, visible_projects
@@ -241,6 +241,17 @@ def month_spend(db: Session, settings: Settings) -> dict:
         )
         tokens += spent
         by_role[levels.ROLE.get(AgentKind(agent), "plans")] += spent
+    # …and what a run's director asked a model (app/ai/director.py).
+    directed = 0
+    for (usage,) in db.execute(
+        select(AiDecision.usage).where(AiDecision.created_at >= since, AiDecision.by == "model")
+    ):
+        directed += _count((usage or {}).get("input_tokens")) + _count(
+            (usage or {}).get("output_tokens")
+        )
+    if directed:
+        tokens += directed
+        by_role["directs"] = directed
     cap = int(getattr(settings, "ai_monthly_token_cap", 0) or 0)
     return {
         "since": since,

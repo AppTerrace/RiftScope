@@ -749,6 +749,31 @@ class AttackValuesOut(BaseModel):
     digest: str
 
 
+class AiDecisionOut(BaseModel):
+    """One decision of a run's director (app/ai/director.py), with what a
+    model was shown and what it answered."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    scan_id: _uuid.UUID
+    position: int
+    family: str
+    tier: str
+    by: str
+    fell_back: str = ""
+    candidates: int = 0
+    chosen: list[int] = Field(default_factory=list)
+    why: str = ""
+    mode: str = ""
+    model: str = ""
+    usage: dict[str, int] = Field(default_factory=dict)
+    prompt: str = ""
+    prompt_sha256: str = ""
+    answer: str = ""
+    created_at: datetime
+
+
 class TargetFactOut(BaseModel):
     """Something a scan learned about a target (app/scanning/facts.py)."""
 

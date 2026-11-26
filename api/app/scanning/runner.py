@@ -51,6 +51,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, suppressions, target_identities, triage
 from app import flows as target_flows
+from app.ai import director as ai_director
 from app.db import get_sessionmaker
 from app.enums import (
     ACCOUNT_TEST_CLASSES,
@@ -68,6 +69,7 @@ from app.enums import (
     TestClass,
 )
 from app.models import (
+    AiDecision,
     Finding,
     FindingExchange,
     FindingScreenshot,
@@ -432,6 +434,9 @@ class ScanOutcome:
     # (app/scanning/followups.py). None for a run that had none.
     facts: list | None = None
     next_steps: list | None = None
+    # The decisions of the run's director where a model was asked, or was to
+    # be (app/ai/director.py). None for a run that asked none.
+    decisions: list | None = None
     # What walking a recorded flow learned (app/scanning/flows.py): the
     # flow's id, its chain and what its last page said. None for a run that
     # walked none.
@@ -1830,6 +1835,17 @@ def _run_scan(
             # parameters: the path, a few request headers, the cookies the
             # application set (scanning/place_probes.py).
             asked_of = place_probes.chosen(places_of_run(), client, family=tc.value)
+            learn()
+            asked_of = [
+                asked_of[i]
+                for i in director.order(
+                    tc.value,
+                    ai_director.READ_ONLY,
+                    [p.shape() for p in asked_of],
+                    notes.document(),
+                    client.budget_left,
+                )
+            ]
             for place in asked_of:
                 for rf in place_probes.run(tc, client, place, check_ctx, of_run=tactic_run):
                     keep(rf, uuid.UUID(place.function_id) if place.function_id else None)
@@ -1885,6 +1901,9 @@ def _run_scan(
     # What the project's Rules of Engagement allow beside both keys.
     attack_state.proof_allowed = allow_destructive and bool(project.allow_proof)
     attack_state.filters_in_scope = allow_destructive and bool(project.filters_in_scope)
+    # Which of the run's allowed moves comes first: the engine's own order,
+    # or — where the AI level says so — a model's (ai/director.py).
+    director = ai_director.for_run(db, project.id, masked=client.masked)
     tactic_run = tactics.Run(
         client,
         check_ctx,
@@ -1996,6 +2015,19 @@ def _run_scan(
                 f"{f.kind}: {f.value}" for f in notes if f.place == named(p)
             )
         rest = sorted((p for p in found if named(p) not in pointed), key=lambda p: order[p.kind])
+        if dc is not None:
+            # What a follow-up points at stays first; of the rest, which
+            # comes first is the director's to say.
+            rest = [
+                rest[i]
+                for i in director.order(
+                    dc.value,
+                    ai_director.BOTH_KEYS,
+                    [p.shape() for p in rest],
+                    notes.document(),
+                    client.budget_left,
+                )
+            ]
         return [*first, *rest]
 
     def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
@@ -2856,6 +2888,10 @@ def _run_scan(
         places=_storable(places_of_run().document(masked=client.masked)),
         facts=_storable(notes.document(masked=client.masked)) if len(notes) else None,
         next_steps=_storable(not_taken) if not_taken else None,
+        decisions=_storable(
+            [d.document() for d in director.decisions if d.by == "model" or d.fell_back]
+        )
+        or None,
         flow=learned_flow,
     )
 
@@ -3628,6 +3664,28 @@ def _execute(
         scan.places = outcome.places
     if outcome.next_steps is not None:
         scan.next_steps = outcome.next_steps
+    for position, decided in enumerate(outcome.decisions or []):
+        # What the director decided, and what a model was shown: on record.
+        db.add(
+            AiDecision(
+                scan_id=scan.id,
+                project_id=scan.project_id,
+                position=position,
+                family=str(decided.get("family", ""))[:64],
+                tier=str(decided.get("tier", ""))[:16],
+                by=str(decided.get("by", ""))[:16],
+                fell_back=str(decided.get("fell_back", ""))[:300],
+                candidates=int(decided.get("candidates") or 0),
+                chosen=list(decided.get("chosen") or []),
+                why=str(decided.get("why", ""))[:300],
+                mode=str(decided.get("mode", ""))[:32],
+                model=str(decided.get("model", ""))[:80],
+                usage=dict(decided.get("usage") or {}),
+                prompt=str(decided.get("prompt", "")),
+                prompt_sha256=str(decided.get("prompt_sha256", ""))[:64],
+                answer=str(decided.get("answer", "")),
+            )
+        )
     if outcome.facts:
         # What the run learned is the target's from now on. Never the reason
         # a scan's own results are lost.

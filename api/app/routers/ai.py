@@ -1,9 +1,11 @@
 """Phase 8: AI layer API — propose-only agents behind a human approval gate.
 
 Requesting a proposal needs ai:propose; approving/rejecting (which applies a change)
-needs ai:approve plus the permission the agent's apply would require. The AI never
+needs ai:approve plus the permission the agent's apply would require. No agent
 acts on its own: these endpoints write proposals and, on human approval, run the
-agent's apply through the same gated mutations used elsewhere.
+agent's apply through the same gated mutations used elsewhere. (Inside a run, a
+model may be asked for the *order* of moves the plan already allows — the
+director, app/ai/director.py — and its decisions are read here.)
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
 from app import entitlements, pentests
@@ -24,7 +27,7 @@ from app.ai.providers import AiConfigError, AiDisabled, ProviderError
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import get_settings
 from app.deps import DbSession, HumanOnly, client_ip, require
-from app.models import AiProposal, Scan, User
+from app.models import AiDecision, AiProposal, Scan, User
 from app.rbac import Permission, has_permission
 from app.scanning import approval, plan_basis
 from app.scanning import settings as scan_settings
@@ -34,6 +37,7 @@ from app.schemas import (
     AiBatchEligibleOut,
     AiBatchIn,
     AiBatchOut,
+    AiDecisionOut,
     AiLevelIn,
     AiOversightRowOut,
     AiPreviewOut,
@@ -171,6 +175,18 @@ def write_level(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
     db.commit()
     return _settings_out(db)
+
+
+@router.get("/decisions", response_model=list[AiDecisionOut])
+def list_decisions(scan_id: uuid.UUID, user: SettingsManager, db: DbSession) -> list[AiDecisionOut]:
+    """What the director of one scan decided where a model was asked, or was
+    to be: which of the run's allowed moves it put first, its one line of
+    why, the model, the tokens — and what the model was shown, as it was
+    sent. For whoever manages the system."""
+    rows = db.scalars(
+        select(AiDecision).where(AiDecision.scan_id == scan_id).order_by(AiDecision.position)
+    ).all()
+    return [AiDecisionOut.model_validate(row) for row in rows]
 
 
 @router.post("/settings/test", response_model=AiSettingsTestOut)
