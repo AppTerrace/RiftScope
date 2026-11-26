@@ -288,3 +288,95 @@ def test_cancelled_or_halted_it_starts_nothing(
         assert _run_tick() == []
         assert len(_open(lead, target.id)["rounds"]) == 1
         assert ScanStatus.COMPLETED.value == "completed"
+
+
+# ── what the rounds have come to, in counts ─────────────────────────────────
+
+
+def test_what_a_pentest_knows_is_counts_of_what_its_rounds_kept(
+    client, make_user, login, make_project, db, quick
+) -> None:
+    """The panel's line: places as the latest round that kept any knew them,
+    what is known of the target by kind, the steps a round listed, and how
+    often a round asked for an order of its tests — and who answered."""
+    from app.models import AiDecision, TargetFact
+
+    with serving() as shop:
+        target = _target(db, make_project, shop.port, destructive=False)
+        lead = login(make_user(Role.LEAD))
+        scan = _first_round(lead, target.id)
+        pid = _open(lead, target.id)["id"]
+
+        row = db.get(Scan, uuid.UUID(scan["id"]))
+        db.refresh(row)
+        knows = lead.get(f"/api/pentests/{pid}/knows").json()
+        stored = row.places if isinstance(row.places, dict) else {}
+        assert knows["places"]["found"] == len(stored.get("places") or [])
+        assert knows["places"]["found"] > 0 and knows["places"]["scan_id"] == scan["id"]
+        assert sum(knows["places"]["by_kind"].values()) == knows["places"]["found"]
+        facts = db.scalars(select(TargetFact).where(TargetFact.target_id == target.id)).all()
+        assert knows["facts"]["total"] == len(facts)
+        assert knows["next_steps"]["total"] == len(row.next_steps or [])
+        # No model: nothing was asked, and nothing is said of one.
+        assert knows["decisions"] == {"total": 0, "by_model": 0, "last": None}
+
+        db.add_all(
+            [
+                AiDecision(
+                    scan_id=row.id,
+                    project_id=target.project_id,
+                    position=0,
+                    family="reflection",
+                    tier="read_only",
+                    by="built-in",
+                    fell_back="the model did not answer (ProviderTimeout)",
+                ),
+                AiDecision(
+                    scan_id=row.id,
+                    project_id=target.project_id,
+                    position=1,
+                    family="active_sql_injection",
+                    tier="both_keys",
+                    by="model",
+                    why="the id reaches a query",
+                    chosen=[2, 0],
+                ),
+            ]
+        )
+        db.commit()
+        said = lead.get(f"/api/pentests/{pid}/knows").json()["decisions"]
+        assert (said["total"], said["by_model"]) == (2, 1)
+        assert said["last"]["family"] == "active_sql_injection" and said["last"]["by"] == "model"
+        # Counts and one line: what the model was shown is the Admin's route.
+        assert "prompt" not in said["last"]
+
+
+def test_a_decision_of_another_organizations_scan_is_not_found(
+    client, make_user, login, make_project, db, quick
+) -> None:
+    from app.models import AiDecision, Organization
+
+    with serving() as shop:
+        target = _target(db, make_project, shop.port, destructive=False)
+        admin = login(make_user(Role.ADMIN, email="boss@example.test"))
+        scan = _first_round(admin, target.id)
+        sid = uuid.UUID(scan["id"])
+        db.add(
+            AiDecision(
+                scan_id=sid,
+                project_id=target.project_id,
+                family="reflection",
+                tier="read_only",
+                by="model",
+            )
+        )
+        other = Organization(name="Another firm")
+        db.add(other)
+        db.commit()
+        assert len(admin.get(f"/api/ai/decisions?scan_id={sid}").json()) == 1
+
+        outsider = login(
+            make_user(Role.ADMIN, email="admin@another.test", organization_id=other.id)
+        )
+        assert outsider.get(f"/api/ai/decisions?scan_id={sid}").status_code == 404
+        assert outsider.get(f"/api/ai/decisions?scan_id={uuid.uuid4()}").status_code == 404

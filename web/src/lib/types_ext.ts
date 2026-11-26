@@ -858,3 +858,37 @@ export interface TargetSummary {
   /** The newest scan, round of a pentest or analysed build; null when nothing ran. */
   last_run?: TargetLastRun | null;
 }
+
+/** The limits of a pentest, approved once (app/engagements.py): inside them
+ *  the next round is designed and started without a person's click. */
+export interface Engagement {
+  id: string;
+  pentest_id: string;
+  status: "draft" | "approved" | "paused" | "done" | "cancelled";
+  /** Why it paused or ended, in a sentence. */
+  paused_reason: string;
+  max_rounds: number;
+  max_requests: number;
+  both_keys: boolean;
+  families: string[];
+  ai_level: string | null;
+  stop_on_critical: boolean;
+  expires_at: string | null;
+  used: { rounds: number; requests: number };
+  resolved_ips: string[];
+  created_by_name?: string | null;
+  approved_by_name?: string | null;
+  approved_at: string | null;
+}
+
+/** What a pentest's rounds have come to, in counts. */
+export interface PentestKnows {
+  places: { found: number; by_kind: Record<string, number>; left_out: number; scan_id: string | null };
+  facts: { total: number; by_kind: Record<string, number> };
+  next_steps: { total: number; steps: { then: string; needs: string; family: string }[]; scan_id: string | null };
+  decisions: {
+    total: number;
+    by_model: number;
+    last: { family: string; by: string; why: string; fell_back: string } | null;
+  };
+}

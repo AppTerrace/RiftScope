@@ -183,8 +183,12 @@ def list_decisions(scan_id: uuid.UUID, user: SettingsManager, db: DbSession) -> 
     to be: which of the run's allowed moves it put first, its one line of
     why, the model, the tokens — and what the model was shown, as it was
     sent. For whoever manages the system."""
+    scan = db.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan not found")
+    get_project_or_404(db, user, scan.target.project_id)  # another organization's: 404
     rows = db.scalars(
-        select(AiDecision).where(AiDecision.scan_id == scan_id).order_by(AiDecision.position)
+        select(AiDecision).where(AiDecision.scan_id == scan.id).order_by(AiDecision.position)
     ).all()
     return [AiDecisionOut.model_validate(row) for row in rows]
 
