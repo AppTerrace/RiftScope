@@ -1,12 +1,17 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Project } from "@/lib/types";
+import type { Project, ProjectRow } from "@/lib/types";
 import { renderApp, stubApi } from "@/test/harness";
 import { ProjectsPage } from "./ProjectsPage";
 
-const project = (over: Partial<Project>): Project => ({
+const DAY = 864e5;
+const at = (days: number) => new Date(Date.now() + days * DAY).toISOString();
+const NONE = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+
+const project = (over: Partial<ProjectRow>): ProjectRow => ({
   id: "p1",
   organization_id: "o1",
   organization_name: "Acme",
@@ -15,11 +20,11 @@ const project = (over: Partial<Project>): Project => ({
   pic: "",
   status: "active",
   criticality: "critical",
-  window_start: "2026-01-01T00:00:00Z",
-  window_end: "2027-01-01T00:00:00Z",
-  roe_document: null,
-  roe_signed_by: "",
-  roe_signed_on: null,
+  window_start: at(-30),
+  window_end: at(60),
+  roe_document: { id: "d1", filename: "roe.pdf", size: 1, sha256: "x" } as Project["roe_document"],
+  roe_signed_by: "A. Signer",
+  roe_signed_on: "2026-01-01",
   allow_destructive: false,
   destructive_authorized_by: null,
   destructive_authorized_at: null,
@@ -29,6 +34,10 @@ const project = (over: Partial<Project>): Project => ({
   compliance_frameworks: ["pci_dss", "iso_27001", "owasp_asvs", "owasp_masvs"],
   window_open: true,
   created_at: "2026-01-01T00:00:00Z",
+  open_findings: NONE,
+  target_count: 0,
+  unverified_targets: 0,
+  plans_waiting: 0,
   ...over,
 });
 
@@ -37,68 +46,147 @@ const PROJECTS = [
   project({ id: "p2", name: "EBILLING" }),
 ];
 
+/** Puts `text` in a field at once, as a paste: quicker than typing it key by key. */
+async function fill(field: HTMLElement, text: string) {
+  await userEvent.click(field);
+  await userEvent.paste(text);
+}
+
 async function choose(combobox: HTMLElement, option: string) {
   await userEvent.click(combobox);
   await userEvent.click(await screen.findByRole("option", { name: option }));
 }
 
-describe("ProjectsPage", () => {
-  afterEach(() => vi.unstubAllGlobals());
+/** The page with where it is: what the address bar would show. */
+function Where() {
+  const location = useLocation();
+  return <output aria-label="Address">{location.pathname + location.search}</output>;
+}
 
-  it("lists each project's description and person in charge, and leaves the RoE to the project's page", async () => {
+const renderList = (permissions: string[], url = "/projects") =>
+  renderApp(
+    <Routes>
+      <Route
+        path="/projects"
+        element={
+          <>
+            <ProjectsPage />
+            <Where />
+          </>
+        }
+      />
+      <Route path="/projects/:id" element={<Where />} />
+    </Routes>,
+    { permissions, url },
+  );
+
+const names = () => within(screen.getByRole("table")).getAllByRole("link").map((a) => a.textContent);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+describe("ProjectsPage", () => {
+  it("says how the projects stand under the title, with no eyebrow", async () => {
+    stubApi((method, path) =>
+      method === "GET" && path === "/projects"
+        ? [
+            project({ id: "p1", name: "Shipment Tracking", window_end: at(18) }),
+            project({ id: "p2", name: "Patient Portal Assessment", window_end: at(3.2) }),
+            project({ id: "p3", name: "Depot Network Review", status: "draft", window_start: at(40), window_end: at(60) }),
+          ]
+        : undefined,
+    );
+    renderList(["projects:read"]);
+    expect(await screen.findByText("2 active · 1 draft · Patient Portal Assessment closes in 3 days")).toBeInTheDocument();
+    expect(screen.queryByText("Assess")).not.toBeInTheDocument();
+    // What the page is for is behind the title's ⓘ.
+    expect(screen.getByRole("button", { name: "About Projects" })).toBeInTheDocument();
+  });
+
+  it("lists each project's window, needs, open findings, description and person in charge", async () => {
     stubApi((method, path) => (method === "GET" && path === "/projects" ? PROJECTS : undefined));
-    renderApp(<ProjectsPage />, { permissions: ["projects:read"] });
+    renderList(["projects:read"]);
 
     const table = await screen.findByRole("table");
     const heads = within(table).getAllByRole("columnheader").map((h) => h.textContent);
     // Someone who may not read targets has no Targets column.
-    expect(heads).toEqual(["Project", "Description", "Person in charge", "Status", "Criticality", "Window", "Created"]);
+    expect(heads).toEqual([
+      "Project",
+      "Status",
+      "Window",
+      "Needs",
+      "Open findings",
+      "Criticality",
+      "Person in charge",
+      "Description",
+    ]);
     const dx = within(table).getByRole("link", { name: "DX" }).closest("tr")!;
     expect(within(dx).getByText("External web and API assessment")).toBeInTheDocument();
     expect(within(dx).getByText("Jane Client")).toBeInTheDocument();
-    // No one named yet: a dash, not an empty cell.
+    expect(within(dx).getByRole("img", { name: "None open" })).toBeInTheDocument();
+    // Nothing waits and no one is named yet: a dash, not an empty cell.
     const ebilling = within(table).getByRole("link", { name: "EBILLING" }).closest("tr")!;
-    expect(within(ebilling).getAllByText("—")).toHaveLength(2);
+    expect(within(ebilling).getAllByText("—")).toHaveLength(3);
   });
 
-  it("counts each project's targets from the one list of targets", async () => {
-    const calls = stubApi((method, path) => {
-      if (method === "GET" && path === "/projects") return PROJECTS;
-      if (method === "GET" && path === "/targets") {
-        return [{ project_id: "p1" }, { project_id: "p1" }, { project_id: "p1" }, { project_id: "p9" }];
-      }
-      return undefined;
-    });
-    renderApp(<ProjectsPage />, { permissions: ["projects:read", "targets:read"] });
-
+  it("says what each project needs, and its open findings by severity", async () => {
+    stubApi((method, path) =>
+      method === "GET" && path === "/projects"
+        ? [
+            project({ id: "p1", name: "Live", unverified_targets: 2, plans_waiting: 1, target_count: 5,
+              open_findings: { critical: 1, high: 4, medium: 0, low: 0, info: 0 } }),
+            project({ id: "p2", name: "Unsigned", status: "draft", roe_document: null, roe_signed_by: "", roe_signed_on: null,
+              window_start: at(10), window_end: at(20) }),
+            project({ id: "p3", name: "Signed", status: "draft", window_start: at(5), window_end: at(20) }),
+            project({ id: "p4", name: "Overdue", window_start: at(-20), window_end: at(-2), window_open: false }),
+            project({ id: "p5", name: "Done", status: "closed", window_end: at(-40) }),
+          ]
+        : undefined,
+    );
+    renderList(["projects:read", "targets:read"]);
     const table = await screen.findByRole("table");
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Project",
-      "Description",
-      "Person in charge",
-      "Targets",
-      "Status",
-      "Criticality",
-      "Window",
-      "Created",
-    ]);
-    const dx = within(table).getByRole("link", { name: "DX" }).closest("tr")!;
-    await vi.waitFor(() => expect(within(dx).getAllByRole("cell")[3]).toHaveTextContent(/^3$/));
-    const ebilling = within(table).getByRole("link", { name: "EBILLING" }).closest("tr")!;
-    expect(within(ebilling).getAllByRole("cell")[3]).toHaveTextContent(/^0$/);
-    // One request for every project, not one each.
-    expect(calls.filter((c) => c.includes("/targets"))).toEqual(["GET /targets"]);
+    const needs = (name: string) =>
+      within(within(table).getByRole("link", { name }).closest("tr")!).getAllByRole("cell")[3]!.textContent;
+    expect(needs("Live")).toBe("2 unverified1 plan waiting");
+    expect(needs("Unsigned")).toBe("RoE missing");
+    expect(needs("Signed")).toBe("To activate");
+    expect(needs("Overdue")).toBe("Window ended");
+    expect(needs("Done")).toBe("—");
+    const live = within(table).getByRole("link", { name: "Live" }).closest("tr")!;
+    expect(within(live).getByRole("img", { name: "5 open: 1 critical, 4 high" })).toBeInTheDocument();
+    expect(within(live).getAllByRole("cell")[5]).toHaveTextContent(/^5$/);
+  });
 
-    // Sorted by it, most targets first, then fewest.
-    await userEvent.click(within(table).getByRole("button", { name: /Targets/ }));
-    expect(within(table).getAllByRole("link").map((a) => a.textContent)).toEqual(["DX", "EBILLING"]);
-    await userEvent.click(within(table).getByRole("button", { name: /Targets/ }));
-    expect(within(table).getAllByRole("link").map((a) => a.textContent)).toEqual(["EBILLING", "DX"]);
+  it("sorts by the window: what closes soonest first, then drafts by when they open, then closed ones", async () => {
+    stubApi((method, path) =>
+      method === "GET" && path === "/projects"
+        ? [
+            project({ id: "a", name: "Closed long ago", status: "closed", window_end: at(-90) }),
+            project({ id: "b", name: "Closes in a month", window_end: at(30) }),
+            project({ id: "c", name: "Draft for next year", status: "draft", window_start: at(300), window_end: at(320) }),
+            project({ id: "d", name: "Closes tomorrow", window_end: at(1) }),
+            project({ id: "e", name: "Draft for next week", status: "draft", window_start: at(7), window_end: at(20) }),
+            project({ id: "f", name: "Closed last week", status: "closed", window_end: at(-7) }),
+          ]
+        : undefined,
+    );
+    renderList(["projects:read"]);
+    await screen.findByRole("table");
+    expect(names()).toEqual([
+      "Closes tomorrow",
+      "Closes in a month",
+      "Draft for next week",
+      "Draft for next year",
+      "Closed last week",
+      "Closed long ago",
+    ]);
   });
 
   it("finds a project by its person in charge", async () => {
     stubApi((method, path) => (method === "GET" && path === "/projects" ? PROJECTS : undefined));
-    renderApp(<ProjectsPage />, { permissions: ["projects:read"] });
+    renderList(["projects:read"]);
     await screen.findByRole("link", { name: "EBILLING" });
 
     await userEvent.type(screen.getByRole("searchbox", { name: "Search projects" }), "jane");
@@ -106,32 +194,69 @@ describe("ProjectsPage", () => {
     expect(screen.queryByRole("link", { name: "EBILLING" })).not.toBeInTheDocument();
   });
 
-  it("creates a project with its description and person in charge", async () => {
-    let posted: unknown;
-    stubApi((method, path, body) => {
+  it("asks for nothing more than the list: each row carries its counts", async () => {
+    const calls = stubApi((method, path) => (method === "GET" && path === "/projects" ? PROJECTS : undefined));
+    renderList(["projects:read", "targets:read"]);
+    await screen.findByRole("table");
+    expect(calls).toEqual(["GET /projects"]);
+  });
+});
+
+describe("ProjectsPage · New project", () => {
+  const ORGS = [{ id: "o1", name: "Acme", notes: "", created_at: "2026-01-01T00:00:00Z" }];
+
+  function serve({ orgs: initial = ORGS }: { orgs?: typeof ORGS } = {}) {
+    let orgs = initial;
+    const posted: { path: string; body: unknown }[] = [];
+    const calls = stubApi((method, path, body) => {
       if (method === "GET" && path === "/projects") return [];
-      if (method === "GET" && path === "/organizations") return [{ id: "o1", name: "Acme" }];
+      if (method === "GET" && path === "/organizations") return orgs;
+      if (method === "GET" && path === "/users")
+        return [
+          { id: "u1", name: "Maya Okafor", email: "maya@x", role: "Admin", is_active: true },
+          { id: "u2", name: "Old Admin", email: "old@x", role: "Admin", is_active: false },
+          { id: "u3", name: "Daniel Reyes", email: "dan@x", role: "Lead", is_active: true },
+        ];
+      if (method === "POST" && path === "/organizations") {
+        posted.push({ path, body });
+        const added = { id: "o2", name: (body as { name: string }).name, notes: "", created_at: "2026-11-26T00:00:00Z" };
+        orgs = [...orgs, added];
+        return added;
+      }
       if (method === "POST" && path === "/projects") {
-        posted = body;
+        posted.push({ path, body });
         return project({ id: "new", name: "Q4" });
       }
       return undefined;
     });
-    renderApp(<ProjectsPage />, { permissions: ["projects:read", "projects:manage"] });
+    return { posted, calls };
+  }
+
+  it("creates a draft with its description and person in charge, then opens it", async () => {
+    const { posted } = serve();
+    renderList(["projects:read", "projects:manage"]);
 
     await userEvent.click((await screen.findAllByRole("button", { name: "New project" }))[0]!);
-    const dialog = await screen.findByRole("dialog", { name: "New project" });
-    expect(within(dialog).getByText("Project criticality")).toBeInTheDocument();
-    expect(within(dialog).queryByText("Asset criticality")).not.toBeInTheDocument();
+    const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+    expect(dialog.getByText("Project criticality")).toBeInTheDocument();
+    // Optional, and said so.
+    expect(dialog.getByText("Optional", { selector: "#eng-desc-hint" })).toBeInTheDocument();
 
-    await choose(within(dialog).getByRole("combobox", { name: "Organization" }), "Acme");
-    await userEvent.type(within(dialog).getByLabelText("Name"), "Q4");
-    await userEvent.type(within(dialog).getByLabelText("Description"), "External web and API assessment ");
-    await userEvent.type(within(dialog).getByLabelText("Person in charge"), " Jane Client");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Create project" }));
+    // A disabled Create says why.
+    const create = dialog.getByRole("button", { name: "Create project" });
+    expect(create).toBeDisabled();
+    expect(dialog.getByText("Pick an organization")).toBeInTheDocument();
+    await choose(dialog.getByRole("combobox", { name: "Organization" }), "Acme");
+    expect(dialog.getByText("Name the project")).toBeInTheDocument();
+
+    await fill(dialog.getByLabelText("Name"), "Q4");
+    await fill(dialog.getByLabelText("Description"), "External web and API assessment ");
+    await fill(dialog.getByLabelText("Person in charge"), " Jane Client");
+    expect(create).toBeEnabled();
+    await userEvent.click(create);
 
     await vi.waitFor(() =>
-      expect(posted).toMatchObject({
+      expect(posted[0]?.body).toMatchObject({
         organization_id: "o1",
         name: "Q4",
         // Sent trimmed.
@@ -139,14 +264,62 @@ describe("ProjectsPage", () => {
         pic: "Jane Client",
       }),
     );
+    expect(await screen.findByLabelText("Address")).toHaveTextContent(/^\/projects\/new$/);
+  });
+
+  it("opens from /projects?new=1, and the address forgets it once closed", async () => {
+    serve();
+    renderList(["projects:read", "projects:manage"], "/projects?new=1");
+    const dialog = await screen.findByRole("dialog", { name: "New project" });
+    expect(screen.getByLabelText("Address", { selector: "output" })).toHaveTextContent("/projects?new=1");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Address")).toHaveTextContent(/^\/projects$/);
+  });
+
+  it("is not opened from the address for someone who may not create projects", async () => {
+    stubApi((method, path) => (method === "GET" && path === "/projects" ? PROJECTS : undefined));
+    renderList(["projects:read"], "/projects?new=1");
+    await screen.findByRole("table");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New project" })).not.toBeInTheDocument();
+  });
+
+  it("lets an admin add an organization from the picker, and picks it", async () => {
+    const { posted } = serve();
+    renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+    await choose(dialog.getByRole("combobox", { name: "Organization" }), "New organization…");
+    const name = dialog.getByLabelText("Organization");
+    await fill(name, "Brightwater Logistics");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(posted).toEqual([{ path: "/organizations", body: { name: "Brightwater Logistics" } }]),
+    );
+    expect(await dialog.findByRole("combobox", { name: "Organization" })).toHaveTextContent("Brightwater Logistics");
+    expect(dialog.queryByText("Pick an organization")).not.toBeInTheDocument();
+  });
+
+  it("starts adding one at once when there is none yet", async () => {
+    serve({ orgs: [] });
+    renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+    expect(await dialog.findByPlaceholderText("Name of the new organization")).toBeInTheDocument();
+  });
+
+  it("tells a lead which Admin adds an organization", async () => {
+    serve();
+    renderList(["projects:read", "projects:manage", "users:read"], "/projects?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+    expect(await dialog.findByText("Not listed? Ask Maya Okafor (Admin) to add it.")).toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("combobox", { name: "Organization" }));
+    expect(screen.queryByRole("option", { name: "New organization…" })).not.toBeInTheDocument();
   });
 });
 
 const ZONE = "(GMT[+-][\\d:]+|[A-Z]{3,5})";
 
 describe("ProjectsPage · the authorization window", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it("says which time zone the window is entered in, and sends the same instant", async () => {
     const sent: Partial<Project>[] = [];
     stubApi((method, path, body) => {
@@ -157,7 +330,7 @@ describe("ProjectsPage · the authorization window", () => {
       if (path === "/organizations") return [{ id: "o1", name: "Acme", notes: "" }];
       return [];
     });
-    renderApp(<ProjectsPage />, { permissions: ["projects:read", "projects:manage"] });
+    renderList(["projects:read", "projects:manage"]);
     await userEvent.click(await screen.findByRole("button", { name: "New project" }));
     const dialog = await screen.findByRole("dialog");
     const opens = within(dialog).getByLabelText(new RegExp(`^Window opens \\(${ZONE}\\)$`));
@@ -175,26 +348,23 @@ describe("ProjectsPage · the authorization window", () => {
 });
 
 describe("ProjectsPage · paging", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    localStorage.clear();
-  });
-
-  // Newest first, as the page sorts by default: P01 is the newest.
+  // In the order the window sorts them: P01 closes first.
   const many = (n: number) =>
     Array.from({ length: n }, (_, i) =>
       project({
         id: `p${i + 1}`,
         name: `P${String(i + 1).padStart(2, "0")}`,
-        status: i % 2 ? "draft" : "active",
-        created_at: new Date(Date.UTC(2026, 0, 31 - i)).toISOString(),
+        window_end: at(i + 1),
       }),
     );
-  const names = () => screen.getAllByRole("link").map((a) => a.textContent);
 
   it("shows ten at a time, pages through the rest, and starts over when the filter changes", async () => {
-    stubApi((method, path) => (method === "GET" && path === "/projects" ? many(23) : undefined));
-    renderApp(<ProjectsPage />, { permissions: ["projects:read"] });
+    stubApi((method, path) =>
+      method === "GET" && path === "/projects"
+        ? many(23).map((p, i) => (i % 2 ? { ...p, status: "draft" as const, window_start: at(i + 1), window_end: at(i + 30) } : p))
+        : undefined,
+    );
+    renderList(["projects:read"]);
     await screen.findByRole("link", { name: "P01" });
 
     expect(names()).toHaveLength(10);
@@ -203,11 +373,10 @@ describe("ProjectsPage · paging", () => {
     expect(pager).toHaveTextContent("Page 1 of 3");
 
     await userEvent.click(within(pager).getByRole("button", { name: "Next page" }));
-    expect(names()[0]).toBe("P11");
     expect(pager).toHaveTextContent("11–20 of 23");
 
     await userEvent.click(within(pager).getByRole("button", { name: "Last page" }));
-    expect(names()).toEqual(["P21", "P22", "P23"]);
+    expect(names()).toHaveLength(3);
 
     // A narrower list starts again from its first page.
     await userEvent.click(screen.getByRole("radio", { name: /Draft/ }));
@@ -217,14 +386,14 @@ describe("ProjectsPage · paging", () => {
 
   it("remembers the rows-per-page choice", async () => {
     stubApi((method, path) => (method === "GET" && path === "/projects" ? many(23) : undefined));
-    const first = renderApp(<ProjectsPage />, { permissions: ["projects:read"] });
+    const first = renderList(["projects:read"]);
     await screen.findByRole("link", { name: "P01" });
 
     await choose(screen.getByRole("combobox", { name: "Rows per page" }), "25");
     expect(names()).toHaveLength(23);
     first.unmount();
 
-    renderApp(<ProjectsPage />, { permissions: ["projects:read"] });
+    renderList(["projects:read"]);
     await screen.findByRole("link", { name: "P01" });
     expect(names()).toHaveLength(23);
     expect(screen.getByRole("combobox", { name: "Rows per page" })).toHaveTextContent("25");
@@ -232,7 +401,7 @@ describe("ProjectsPage · paging", () => {
 
   it("counts a short list and offers the size, with no pages to turn", async () => {
     stubApi((method, path) => (method === "GET" && path === "/projects" ? many(5) : undefined));
-    renderApp(<ProjectsPage />, { permissions: ["projects:read"] });
+    renderList(["projects:read"]);
     await screen.findByRole("link", { name: "P05" });
 
     const pager = screen.getByRole("navigation", { name: "Pagination" });

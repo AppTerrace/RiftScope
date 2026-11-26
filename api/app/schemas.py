@@ -1989,3 +1989,23 @@ class LetterReviewOut(BaseModel):
     can_approve: bool
     # Why not, in a sentence ("" when they may).
     cannot_approve_reason: str = ""
+
+
+# ── Area B (UX review 2): the projects list ─────────────────────────────────
+
+
+class ProjectRowOut(ProjectOut):
+    """A row of the projects list (GET /projects): the project, and what the
+    list says of it, counted for every project at once rather than with a
+    request per project."""
+
+    # Findings still needing work (OPEN_FINDING_STATUSES), by severity; every
+    # severity is present, zero when there are none.
+    open_findings: dict[Severity, int]
+    # For whoever may read targets and scans, null for anyone else (a client
+    # viewer): how many targets the project has; how many of its network
+    # targets are not verified yet (a mobile app and a retired target need no
+    # verification); and how many scan plans wait for approval.
+    target_count: int | None = None
+    unverified_targets: int | None = None
+    plans_waiting: int | None = None

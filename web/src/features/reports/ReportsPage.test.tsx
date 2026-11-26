@@ -2,6 +2,9 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { Route, Routes, useLocation } from "react-router-dom";
+
+import { toastStore } from "@/lib/toast";
 import type { Report } from "@/lib/types";
 import { renderApp, stubApi } from "@/test/harness";
 import { ReportsPage } from "./ReportsPage";
@@ -67,7 +70,7 @@ describe("ReportsPage", () => {
 
   it("lists every project's reports: project, kind, format, language, findings, who and when, and a download", async () => {
     page();
-    expect(await screen.findByText("3 reports from 2 projects.")).toBeInTheDocument();
+    expect(await screen.findByText("3 reports from 2 projects · 1 out of date")).toBeInTheDocument();
     expect(rows()).toHaveLength(3);
 
     const tech = within(screen.getByText("Laporan Teknis").closest("tr")!);
@@ -126,5 +129,100 @@ describe("ReportsPage", () => {
     expect(screen.getByText("Reports are generated from a project.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open projects" })).toHaveAttribute("href", "/projects");
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  });
+});
+
+/** What the address bar would show. */
+function Where() {
+  const location = useLocation();
+  return <output aria-label="Address">{location.pathname + location.search}</output>;
+}
+
+describe("ReportsPage · generating", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const GENERATE = ["reports:read", "reports:generate", "projects:read"];
+
+  function serve() {
+    const posted: { path: string; body: unknown }[] = [];
+    stubApi((method, path, body) => {
+      if (path === "/reports?limit=500") return REPORTS;
+      if (method === "GET" && path === "/projects")
+        return [{ id: "pr1", name: "Q4 External Assessment", organization_name: "Acme", status: "active" }];
+      if (method === "GET" && path === "/projects/pr1/reports") return REPORTS.slice(0, 2);
+      if (method === "POST") {
+        posted.push({ path, body });
+        return { ...base, id: "new", ...(body as object) };
+      }
+      return undefined;
+    });
+    return posted;
+  }
+
+  const renderReports = (permissions: string[], url = "/reports") =>
+    renderApp(
+      <Routes>
+        <Route
+          path="/reports"
+          element={
+            <>
+              <ReportsPage />
+              <Where />
+            </>
+          }
+        />
+      </Routes>,
+      { permissions, url },
+    );
+
+  it("generates a report from here, the project its first field", async () => {
+    const posted = serve();
+    renderReports(GENERATE);
+    await screen.findByText("Executive Summary");
+    await userEvent.click(screen.getByRole("button", { name: "Generate report" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Generate report" }));
+    expect(dialog.getAllByRole("combobox")[0]).toHaveAccessibleName("Project");
+    expect(screen.getByLabelText("Address")).toHaveTextContent("/reports?new=1");
+
+    await userEvent.click(dialog.getByRole("combobox", { name: "Project" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Q4 External Assessment/ }));
+    await userEvent.click(dialog.getByRole("button", { name: "Generate" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ path: "/projects/pr1/reports", body: { kind: "executive", format: "pdf" } });
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Address")).toHaveTextContent(/^\/reports$/);
+  });
+
+  it("opens Generate report from /reports?new=1", async () => {
+    serve();
+    renderReports(GENERATE, "/reports?new=1");
+    expect(await screen.findByRole("dialog", { name: "Generate report" })).toBeInTheDocument();
+  });
+
+  it("offers nothing to generate to someone who may only read reports", async () => {
+    page();
+    await screen.findByText("Executive Summary");
+    expect(screen.queryByRole("button", { name: "Generate report" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Regenerate/ })).not.toBeInTheDocument();
+  });
+
+  it("regenerates an out-of-date report with the same options, and offers the new one to download", async () => {
+    const posted = serve();
+    renderReports(GENERATE);
+    const tech = within((await screen.findByText("Laporan Teknis")).closest("tr")!);
+    // Only the out-of-date row offers it.
+    expect(within(screen.getByText("Executive Summary").closest("tr")!).queryByRole("button", { name: /^Regenerate/ })).toBeNull();
+    await userEvent.click(tech.getByRole("button", { name: "Regenerate Laporan Teknis" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({
+      path: "/projects/pr1/reports",
+      body: { kind: "technical", format: "docx", lang: "id", base_report_id: null, target_ids: ["t1"] },
+    });
+    expect(toastStore.getSnapshot()).toContainEqual(
+      expect.objectContaining({
+        title: "Report generated",
+        action: { label: "Download", href: "/api/reports/new/download", download: true },
+      }),
+    );
   });
 });
