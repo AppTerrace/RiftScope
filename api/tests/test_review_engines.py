@@ -1179,6 +1179,25 @@ def test_an_engine_is_held_to_what_is_left_of_the_request_budget(monkeypatch) ->
     assert "max_requests" not in _CountingProxy.told
 
 
+def test_an_engine_leaves_the_stages_after_it_their_share() -> None:
+    """Found by the benchmark, on Gitea: ZAP's attack ran before the classes
+    that need both keys and the input tests, was handed all that was left of
+    the budget, and used it — fourteen findings of the stages after it were
+    never looked for."""
+    share = runner.engine_share
+    # The plan expects 1,500 more of its own requests: an engine takes the rest.
+    assert share(3000, estimated=3500, sent=2000) == 1500
+    # An estimate above the budget (it is an upper bound): half each.
+    assert share(3000, estimated=9000, sent=2000) == 1500
+    assert share(3000, estimated=4800, sent=2000) == 1500
+    # The built-in stages are done: all that is left is the engine's.
+    assert share(3000, estimated=2000, sent=2000) == 3000
+    assert share(3000, estimated=1200, sent=2000) == 3000
+    # Nothing left, and a run with no budget.
+    assert share(0, estimated=500, sent=5000) == 0
+    assert share(None, estimated=500, sent=10) is None
+
+
 def test_an_engine_is_not_started_when_the_budget_is_spent(monkeypatch) -> None:
     engine = _Engine()
     spent: list[int] = []

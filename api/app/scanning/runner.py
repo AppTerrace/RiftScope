@@ -534,6 +534,19 @@ def _destructive_classes(scan: Scan) -> list[DestructiveClass]:
     return out
 
 
+def engine_share(left: int | None, estimated: int, sent: int) -> int | None:
+    """What an engine may send of the run's request budget (None: the run
+    has none). The engines run before the classes that need both keys and
+    the input tests, and an engine sends as much as it is let: handed all
+    that is left, it leaves them nothing. So it takes what the plan does not
+    expect the stages after it to need — and never less than half of what is
+    left, the plan's estimate being an upper bound."""
+    if left is None:
+        return None
+    owed = max(0, estimated - sent)
+    return max(left - owed, left // 2)
+
+
 def _run_engines(
     engine_classes: list[TestClass],
     base_url: str,
@@ -2356,6 +2369,12 @@ def _run_scan(
                 tuple(zap.Seed(m, u, b) for m, u, b in requests_to_attack),
                 stored_xss=bool(scan.plan.get("zap_active_stored_xss")),
             )
+
+        def engine_budget() -> int | None:
+            return engine_share(
+                client.budget_left, int(scan.plan.get("estimated_requests") or 0), client.sent
+            )
+
         engine_raw, engines_report = _run_engines(
             engine_classes,
             target.base_url,
@@ -2397,7 +2416,7 @@ def _run_scan(
             results=engine_results,
             # The run's request budget, its request log: an engine's traffic
             # is the run's traffic.
-            budget_left=lambda: client.budget_left,
+            budget_left=engine_budget,
             spent=client.count_external,
             record=log_engine_requests,
             # …and so are its limits: the time that is left, a target that
