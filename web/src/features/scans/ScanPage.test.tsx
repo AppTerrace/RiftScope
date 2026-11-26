@@ -211,7 +211,7 @@ describe("a scan's page · a finished run", () => {
     await screen.findByRole("region", { name: "Findings from this scan" });
     expect(screen.queryByText("Coverage")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: /Requests/ }));
-    expect(await screen.findByText("Coverage")).toBeInTheDocument();
+    expect(await screen.findByText(/^Coverage · /)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Plan" }));
     expect(await screen.findByRole("region", { name: "What it sends" })).toBeInTheDocument();
     expect(screen.getByText(/Approved 26 Nov 2026, \d\d:05 by Daniel Reyes/)).toBeInTheDocument();

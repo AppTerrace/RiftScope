@@ -14,6 +14,7 @@ import {
   SeverityBadge,
   Spinner,
 } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
 import { cn } from "@/lib/cn";
 import { isNetworkFinding } from "@/lib/format";
 import { ENGINE_LABEL, FINDING_STATUS, TEST_CLASS } from "@/lib/labels";
@@ -21,6 +22,16 @@ import type { FindingRow, Scan, ScanPlan, ScanProgress, ScanRequest, TestClass }
 import type { ScanSummary } from "@/lib/types_scans";
 import { useNow } from "@/lib/useNow";
 import { usePagination } from "@/lib/usePagination";
+import {
+  CHECK_STATE,
+  RUN_DETAILS_PERMISSION,
+  checkState,
+  coverageNotes,
+  coverageRows,
+  summarizeCoverage,
+  type CheckState,
+} from "./coverage";
+import { RunDetails } from "./RunDetails";
 import { PlanAgainButton } from "./ScanActions";
 import { PlannedInputTests } from "./ScanInputs";
 import { findingMarks, hasRun, useScanFindings, type FindingFilter } from "./scanRun";
@@ -157,18 +168,32 @@ export function IncompleteNotice({ count }: { count: number }) {
   );
 }
 
-/** Why the run did not finish its plan (a budget, a time limit). */
-export function PartialNotice({ reason }: { reason: string }) {
+/** The run did not finish its plan (a budget, a time limit, a check that
+ *  broke off). It says how many checks finished; which ones did not is in
+ *  Coverage. Why, in the run's own words, is in the tip, for whoever may
+ *  read that (RunDetails). */
+export function PartialNotice({ scan }: { scan: Scan }) {
+  const { can } = useAuth();
+  const sum = summarizeCoverage(coverageRows(scan).map((r) => checkState(r.c)));
   return (
     <div className={DANGER_BOX}>
       <div className="flex items-center gap-1.5 text-sm font-medium text-fg">
         Partial results
         <InfoTip label="About partial results">
-          What it found is kept; checks that did not finish are marked in Coverage, and their earlier findings are
-          not treated as fixed.
+          <p>
+            What it found is kept; checks that did not finish are marked in Coverage, and their earlier findings are
+            not treated as fixed.
+          </p>
+          {can(RUN_DETAILS_PERMISSION) && scan.partial_reason && (
+            <p className="[overflow-wrap:anywhere]">What the run recorded: {scan.partial_reason}.</p>
+          )}
         </InfoTip>
       </div>
-      <p className="mt-1 text-xs text-fg-muted">This run did not finish its plan: {reason}.</p>
+      <p className="mt-1 text-xs text-fg-muted">
+        {sum.total > 0 && sum.done < sum.total
+          ? `${sum.done.toLocaleString()} of ${sum.total.toLocaleString()} checks finished. The others are marked in Coverage.`
+          : "This run did not finish its plan. See Coverage."}
+      </p>
     </div>
   );
 }
@@ -354,8 +379,24 @@ export function ScanFindings({
 /** Host discovery and the port scan: they open TCP connections, they request no page. */
 const isNetworkCheck = (tc: string) => TEST_CLASS[tc as TestClass]?.network === true;
 
-/** What each check did: requests sent, findings kept, findings the profile filtered out.
- *  Clicking a check filters the request log to it. */
+// A hue only where a check did not go as planned, as the stages have it.
+const CHECK_TONE: Record<CheckState, string> = {
+  done: "text-fg-subtle",
+  partial: "text-sev-medium",
+  stopped: "text-sev-medium",
+  incomplete: "text-danger",
+  failed: "text-danger",
+  unavailable: "text-danger",
+  not_run: "text-fg-subtle",
+};
+
+const COVERAGE_ROW = "grid grid-cols-[1fr_4.5rem_4.5rem_4.5rem] gap-2 px-3 py-1.5";
+
+/** What each check did: how it ended, requests sent, findings kept, findings
+ *  the profile filtered out — and, above them, how many checks finished.
+ *  Clicking a check filters the request log to it. What a check said of itself
+ *  in words (an engine's error, what it left out) is not on the page: see
+ *  RunDetails. */
 export function Coverage({
   scan,
   selected,
@@ -365,97 +406,64 @@ export function Coverage({
   selected: string | null;
   onSelect: (tc: string | null) => void;
 }) {
-  // The crawl (when the plan had one) ran before the checks and has its own
-  // entry; the destructive classes ran after them, and have one each once run.
-  const rows = [
-    ...(scan.engines.crawl ? ["crawl"] : []),
-    ...(scan.plan.test_classes ?? []),
-    ...(scan.plan.destructive_classes ?? []).filter((dc) => scan.engines[dc]),
-  ].map((tc) => ({
-    tc,
-    c: scan.engines[tc],
-  }));
+  const rows = coverageRows(scan).map((r) => ({ ...r, state: checkState(r.c) }));
+  const sum = summarizeCoverage(rows.map((r) => r.state));
   const filtered = rows.reduce((n, r) => n + (r.c?.below_floor ?? 0), 0);
   return (
     <div>
-      <div className="label-mono mb-1.5">Coverage</div>
+      <div className="label-mono mb-1.5">
+        Coverage · {sum.total} check{sum.total === 1 ? "" : "s"} · {sum.done} done
+        {sum.others.map(({ state, n }) => (
+          <span key={state} className={CHECK_TONE[state]}>
+            {" "}
+            · {n} {CHECK_STATE[state].toLowerCase()}
+          </span>
+        ))}
+      </div>
       <div className="divide-y divide-border rounded-[var(--radius-md)] border border-border text-xs">
-        <div className="grid grid-cols-[1fr_4.5rem_4.5rem_4.5rem] gap-2 px-3 py-1.5 text-fg-subtle">
+        <div className={cn(COVERAGE_ROW, "text-fg-subtle")}>
           <span>Check</span>
           <span className="text-right">Requests</span>
           <span className="text-right">Findings</span>
           <span className="text-right">Filtered</span>
         </div>
-        {rows.map(({ tc, c }) => (
-          <button
-            type="button"
-            key={tc}
-            title="Show this check's requests"
-            onClick={() => onSelect(selected === tc ? null : tc)}
-            className={cn(
-              "grid w-full grid-cols-[1fr_4.5rem_4.5rem_4.5rem] gap-2 px-3 py-1.5 text-left hover:bg-bg-subtle",
-              selected === tc && "bg-bg-subtle",
-            )}
-          >
+        {rows.map(({ tc, c, state }) => (
+          // The row is the button's: it is stretched under the whole of it, so
+          // the details beside the name can be a button of their own.
+          <div key={tc} className={cn(COVERAGE_ROW, "relative hover:bg-bg-subtle", selected === tc && "bg-bg-subtle")}>
             <span className="text-fg">
-              {checkLabel(tc)}
-              {/* Engines report what happened here: unavailable, failed, stopped, or templates run. */}
-              {c && (c.detail || !c.available) && (
-                <span
-                  className={cn(
-                    "ml-1.5",
-                    // A time limit reached with findings kept is a partial result, not a failure.
-                    c.available && c.partial && !c.failed
-                      ? "text-sev-medium"
-                      : c.available && !c.failed && c.complete !== false
-                        ? "text-fg-subtle"
-                        : "text-danger",
-                  )}
-                >
-                  · {c.partial ? "partial: " : ""}
-                  {c.detail || "unavailable"}
-                </span>
-              )}
-              {/* The scope proxy doing its job: worth knowing, but not an engine error. */}
-              {c && (c.refused ?? 0) > 0 && (
-                <span className="ml-1.5 text-fg-subtle" title={c.refused_example}>
-                  · {c.refused?.toLocaleString()} out-of-scope connection{c.refused === 1 ? "" : "s"} blocked by the
-                  scope proxy
-                  {c.refused_example ? ` (${c.refused_example})` : ""}
-                </span>
-              )}
-              {/* What a destructive class says beside its findings: a file it left, a form it left alone. */}
-              {c?.said && <span className="ml-1.5 text-fg-subtle">· {c.said}</span>}
-              {/* Left out on purpose, before the engine started: not a run cut short. */}
-              {c?.held_back && <span className="ml-1.5 text-fg-subtle">· {c.held_back}</span>}
-              {/* Said by the engine and not filed: information, or a claim that did not hold. */}
-              {c?.noted && c.noted.length > 0 && (
-                <span className="ml-1.5 text-fg-subtle" title={c.noted.join("\n")}>
-                  · noted, not filed as findings: {c.noted.slice(0, 4).join("; ")}
-                  {c.noted.length > 4 ? ` … and ${c.noted.length - 4} more` : ""}
-                </span>
-              )}
-              {tc === "crawl" && c?.pages && !c.detail && (
+              <button
+                type="button"
+                title="Show this check's requests"
+                aria-pressed={selected === tc}
+                onClick={() => onSelect(selected === tc ? null : tc)}
+                className="text-left after:absolute after:inset-0 after:content-['']"
+              >
+                {checkLabel(tc)}
+              </button>
+              {state !== "done" && <span className={cn("ml-1.5", CHECK_TONE[state])}>· {CHECK_STATE[state]}</span>}
+              {tc === "crawl" && c?.pages && (
                 <span className="ml-1.5 text-fg-subtle">
-                  · {c.pages.length} page{c.pages.length === 1 ? "" : "s"} found for the per-page checks
+                  · {c.pages.length} page{c.pages.length === 1 ? "" : "s"} found
                   {c.truncated ? " (page cap reached)" : ""}
                 </span>
               )}
               {/* A range's scan: the hosts discovery found, whose services were then asked. */}
               {c?.hosts && (
-                <span className="ml-1.5 text-fg-subtle" title={c.hosts.join(", ")}>
+                <span className="relative z-10 ml-1.5 text-fg-subtle" title={c.hosts.join(", ")}>
                   · {c.hosts.length} host{c.hosts.length === 1 ? "" : "s"} {tc === "host_discovery" ? "found" : "asked"}
                 </span>
               )}
               {/* The header-reading checks share one fetch of the page. */}
-              {tc !== "crawl" && !isNetworkCheck(tc) && c && c.complete !== false && !c.detail && c.requests === 0 && (
+              {tc !== "crawl" && !isNetworkCheck(tc) && state === "done" && !c?.detail && c?.requests === 0 && (
                 <span className="ml-1.5 text-fg-subtle">· reused the page already fetched</span>
               )}
+              <RunDetails about={checkLabel(tc)} notes={coverageNotes(c)} />
             </span>
             <span className="text-right font-mono tabular-nums text-fg-muted">{c?.requests?.toLocaleString() ?? "—"}</span>
             <span className="text-right font-mono tabular-nums text-fg">{c ? c.findings.toLocaleString() : "—"}</span>
             <span className="text-right font-mono tabular-nums text-fg-subtle">{c?.below_floor?.toLocaleString() ?? "—"}</span>
-          </button>
+          </div>
         ))}
       </div>
       {filtered > 0 && (

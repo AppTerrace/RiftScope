@@ -127,14 +127,48 @@ describe("scan detail · an engine stopped at its time limit", () => {
     renderApp(<ScanDetailDialog scan={PARTIAL} open onOpenChange={() => {}} />, { permissions: ["targets:read"] });
     const dialog = await screen.findByRole("dialog");
 
+    // How many checks finished, and the state of the one that did not: a word, no account of why.
     expect(await within(dialog).findByText("Partial results")).toBeInTheDocument();
-    expect(within(dialog).getByText(/the nuclei engine reached its time limit/)).toBeInTheDocument();
-    const detail = within(dialog).getByText(/partial: stopped at its 900 s time limit, 62% through/);
-    expect(detail).toHaveClass("text-sev-medium");
-    expect(detail).not.toHaveClass("text-danger");
-    const refused = within(dialog).getByText(/3 out-of-scope connections blocked by the scope proxy/);
-    expect(refused).toHaveClass("text-fg-subtle");
-    expect(refused).toHaveTextContent("app.example:43800");
+    expect(within(dialog).getByText("0 of 1 checks finished. The others are marked in Coverage.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/Coverage · 1 check · 0 done/)).toHaveTextContent("1 partial");
+    const state = within(dialog).getByText("· Partial");
+    expect(state).toHaveClass("text-sev-medium");
+    expect(state).not.toHaveClass("text-danger");
+    // What the run said in its own words is not on the page, nor behind a button.
+    expect(within(dialog).queryByText(/reached its time limit/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/900 s time limit/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/out-of-scope connections/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /^Details of/ })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "About partial results" }));
+    expect(await screen.findByText(/What it found is kept/)).toBeInTheDocument();
+    expect(screen.queryByText(/What the run recorded/)).not.toBeInTheDocument();
+  });
+
+  it("keeps what the run said of itself behind a click, for whoever runs the installation", async () => {
+    stubApi((_method, path) => {
+      if (path.split("?")[0] === "/targets/t1/scans") return [PARTIAL];
+      if (path === "/scans/s1") return PARTIAL;
+      if (path === "/scans/s1/findings" || path.startsWith("/scans/s1/requests")) return [];
+      return undefined;
+    });
+    renderApp(<ScanDetailDialog scan={PARTIAL} open onOpenChange={() => {}} />, {
+      permissions: ["targets:read", "system:manage"],
+    });
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("Partial results");
+    expect(within(dialog).queryByText(/900 s time limit/)).not.toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "About partial results" }));
+    expect(await screen.findByText(/What the run recorded: the nuclei engine reached its time limit/)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Details of Nuclei" }));
+    expect(await screen.findByText(/stopped at its 900 s time limit, 62% through/)).toBeInTheDocument();
+    expect(screen.getByText(/3 out-of-scope connections blocked by the scope proxy/)).toHaveTextContent(
+      "app.example:43800",
+    );
+    // Opening the details does not filter the request log to the check.
+    expect(within(dialog).getByRole("button", { name: "Nuclei" })).toHaveAttribute("aria-pressed", "false");
   });
 
   it("shows templates held back apart from how the engine's run went", async () => {
@@ -164,11 +198,11 @@ describe("scan detail · an engine stopped at its time limit", () => {
     });
     const dialog = await screen.findByRole("dialog");
 
-    // The run itself reads as a run that finished; what was left out is said beside it.
-    const detail = await within(dialog).findByText(/9904 templates run/);
-    expect(detail).not.toHaveClass("text-danger");
-    const held = within(dialog).getByText(/232 HTTP template\(s\) were not run/);
-    expect(held).toHaveClass("text-fg-subtle");
+    // The run reads as a run that finished: templates left out on purpose do not make it less.
+    expect(await within(dialog).findByText(/Coverage · 1 check · 1 done/)).toBeInTheDocument();
+    expect(within(dialog).queryByText("Partial results")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/templates run/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/were not run/)).not.toBeInTheDocument();
   });
 });
 

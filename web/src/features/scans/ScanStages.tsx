@@ -5,6 +5,7 @@ import { Spinner } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { ScanStage, ScanStageState } from "@/lib/types_scans";
 import { useNow } from "@/lib/useNow";
+import { RunDetails } from "./RunDetails";
 import { formatStageTime, STAGE_STATE, stageLabel, stageSeconds, summarizeStages } from "./stages";
 
 // One segment per stage. Ink for what is done, the accent for the stage at
@@ -232,22 +233,39 @@ export function ScanStages({
               );
             }
             const began = s.state !== "pending" && s.state !== "skipped";
-            const body = (
-              <>
+            // A stage that sent something leads to its requests in the log.
+            const opens = onSelect && began && s.kind !== "store" && s.kind !== "engine";
+            const name = cn(s.state === "pending" || s.state === "skipped" ? "text-fg-subtle" : "text-fg");
+            return (
+              // Where the row opens the log, its button is stretched under the
+              // whole of it, so the details beside the name can be a button too.
+              <div
+                key={s.key}
+                className={cn(ROW, opens && "relative hover:bg-bg-subtle", opens && selected === s.key && "bg-bg-subtle")}
+              >
                 <span className="flex h-4 items-center">
                   <Marker state={s.state} />
                 </span>
                 <span className="min-w-0">
-                  <span className={cn(s.state === "pending" || s.state === "skipped" ? "text-fg-subtle" : "text-fg")}>
-                    {stageLabel(s.key)}
-                  </span>
+                  {opens ? (
+                    <button
+                      type="button"
+                      title="Show this stage's requests"
+                      aria-pressed={selected === s.key}
+                      onClick={() => onSelect(selected === s.key ? null : s.key)}
+                      className={cn(name, "text-left after:absolute after:inset-0 after:content-['']")}
+                    >
+                      {stageLabel(s.key)}
+                    </button>
+                  ) : (
+                    <span className={name}>{stageLabel(s.key)}</span>
+                  )}
                   {s.state !== "done" && s.state !== "pending" && (
                     <span className={cn("ml-1.5", TONE[s.state])}>· {STAGE_STATE[s.state]}</span>
                   )}
                   {foldLater && s === next && <span className="ml-1.5 text-fg-subtle">· Next</span>}
-                  {s.detail && (
-                    <span className="block text-fg-muted [overflow-wrap:anywhere]">{s.detail}</span>
-                  )}
+                  {/* What the stage said of itself is not on the page: see RunDetails. */}
+                  <RunDetails about={stageLabel(s.key)} notes={s.detail ? [s.detail] : []} />
                 </span>
                 <span className="text-right font-mono tabular-nums text-fg-muted">
                   {formatStageTime(stageSeconds(s, now))}
@@ -255,23 +273,6 @@ export function ScanStages({
                 <span className="text-right font-mono tabular-nums text-fg-muted">
                   {began ? requestsOf(s).toLocaleString() : "—"}
                 </span>
-              </>
-            );
-            // A stage that sent something leads to its requests in the log.
-            return onSelect && began && s.kind !== "store" && s.kind !== "engine" ? (
-              <button
-                type="button"
-                key={s.key}
-                title="Show this stage's requests"
-                aria-pressed={selected === s.key}
-                onClick={() => onSelect(selected === s.key ? null : s.key)}
-                className={cn(ROW, "hover:bg-bg-subtle", selected === s.key && "bg-bg-subtle")}
-              >
-                {body}
-              </button>
-            ) : (
-              <div key={s.key} className={ROW}>
-                {body}
               </div>
             );
           })}

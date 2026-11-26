@@ -110,7 +110,7 @@ export function runNote(s: ScanRow): string {
       if (s.findings_reopened > 0) parts.push(`${s.findings_reopened.toLocaleString()} reopened`);
       const gone = s.summary?.counts.no_longer_observed ?? 0;
       if (gone > 0) parts.push(`${gone.toLocaleString()} no longer seen`);
-      if (s.partial_reason) parts.push(`incomplete: ${s.partial_reason}`);
+      if (s.partial_reason) parts.push("partial results");
       return parts.length > 0 ? parts.join(" · ") : "Nothing new";
     }
   }
