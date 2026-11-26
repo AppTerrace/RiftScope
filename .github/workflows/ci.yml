@@ -80,6 +80,30 @@ jobs:
       - name: Build
         run: pnpm build
 
+  audit:
+    name: Dependencies with known vulnerabilities
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: API (the locked packages the image installs)
+        working-directory: api
+        run: |
+          # What `uv sync --no-dev` puts in the image, asked of the Python
+          # advisory database. A finding here is fixed by raising that package
+          # in uv.lock (uv lock --upgrade-package <name>).
+          uv export --no-dev --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Web (what is shipped to the browser)
+        working-directory: web
+        run: pnpm audit --prod
+
   compose:
     name: Docker Compose smoke test
     runs-on: ubuntu-latest
@@ -91,6 +115,8 @@ jobs:
           echo "RS_ADMIN_PASSWORD=ci-admin-password-123" >> .env
           echo "RS_DB_PASSWORD=ci-db-$(openssl rand -hex 16)" >> .env
           echo "RS_MOBSF_API_KEY=ci-mobsf-$(openssl rand -hex 16)" >> .env
+          # As .env.example has it: the profile that lets Chromium keep its sandbox.
+          echo "RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json" >> .env
           docker compose up -d --build
       - name: Wait for the API to become healthy
         run: |
@@ -162,9 +188,31 @@ jobs:
           # started by RiftScope's Renderer against a single-page application in
           # the same container (.github/smoke-render): the script's requests are
           # seen, the server receives only what the scan admitted, and Chromium
-          # itself reaches nothing. Without its sandbox: this container allows
-          # no user namespaces, which is the case RS_RENDER_NO_SANDBOX is for.
-          docker compose exec -T -e RS_RENDER_NO_SANDBOX=true worker python - < .github/smoke-render/check_render.py
+          # itself reaches nothing. As an installation runs it
+          # (RS_RENDER_SANDBOX=auto): with its sandbox where this runner allows
+          # the profile's user namespaces, without where it does not — the
+          # line printed first says which it was.
+          docker compose exec -T worker python -c \
+            'from app.scanning import render; print("the scan browser on this runner:", render.probe())'
+          docker compose exec -T worker python - < .github/smoke-render/check_render.py
+      - name: The system check finds nothing that does not work
+        run: |
+          # What Admin → System check shows, asked as a monitoring system
+          # would: 503 while a check stands at "problem" (a browser that does
+          # not start, a worker that does not report, a database behind this
+          # version). Warnings — no TLS on localhost, mail not set up — pass.
+          api=http://localhost:8080/api
+          curl -fsS -b jar "$api/system/checks?strict=true" | jq -c '.counts, (.checks[] | {key, state, says})'
+      - name: The web app, in a browser, against the stack
+        run: |
+          # A real browser on the real pages, API and database
+          # (.github/smoke-web): signs in as the seeded administrator, opens
+          # every page of the menu and of Admin, adds an organization, reads
+          # the system check, reloads, signs out. Fails on a page that does
+          # not come up, a script that throws, or a 5xx from the API.
+          npm install --no-save --no-package-lock playwright@1.49.1
+          npx playwright install --with-deps chromium
+          node .github/smoke-web/check_web.cjs http://localhost:8080 admin@riftscope.local ci-admin-password-123
       - name: Tear down
         if: always()
         run: docker compose down -v

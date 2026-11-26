@@ -984,6 +984,7 @@ def test_a_worker_whose_loop_breaks_drains_and_exits_with_an_error(monkeypatch) 
     from app import worker
 
     events: list[str] = []
+    looked = threading.Event()
 
     class BrokenLoop:
         poll_seconds, tick_seconds = 2.0, 30.0
@@ -993,6 +994,10 @@ def test_a_worker_whose_loop_breaks_drains_and_exits_with_an_error(monkeypatch) 
 
         def stop(self) -> None:
             events.append("stop")
+
+        def look_around(self) -> None:
+            # Beside the loop, for the system check: no part of its order.
+            looked.set()
 
         def run_forever(self) -> None:
             events.append("run")
@@ -1009,6 +1014,8 @@ def test_a_worker_whose_loop_breaks_drains_and_exits_with_an_error(monkeypatch) 
     with pytest.raises(SystemExit) as exit_:
         worker.main()
     assert exit_.value.code == 1 and events == ["run", "drain"]
+    # The worker looked at its host beside the loop, whatever became of the loop.
+    assert looked.wait(5)
 
 
 def test_settings_under_which_a_scan_outlives_its_row_are_refused(monkeypatch) -> None:

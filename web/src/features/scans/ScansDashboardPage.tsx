@@ -431,7 +431,7 @@ function ScanLine({
       <Td>
         <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
         {s.status === "completed" && s.partial_reason && (
-          <Badge tone="outline" className="ml-1.5" title={s.partial_reason}>
+          <Badge tone="outline" className="ml-1.5" title="This run did not finish its plan">
             partial
           </Badge>
         )}

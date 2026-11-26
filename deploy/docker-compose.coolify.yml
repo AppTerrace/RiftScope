@@ -41,6 +41,15 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.api
+    # Docker's own seccomp profile unless RS_SECCOMP_PROFILE names another. The
+    # scan's browser (Chromium) needs user namespaces for its sandbox, which
+    # that profile refuses, so it then runs without it and Admin → System check
+    # says so. To keep the sandbox: switch on "Preserve Repository During
+    # Deployment" for this resource and set
+    #   RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json
+    # (the path must exist where Coolify starts the stack, or the deploy fails).
+    security_opt:
+      - seccomp=${RS_SECCOMP_PROFILE:-builtin}
     environment:
       RS_ENV: production
       RS_DATABASE_URL: "postgresql+psycopg://${SERVICE_USER_POSTGRES}:${SERVICE_PASSWORD_POSTGRES}@db:5432/${POSTGRES_DB:-riftscope}"
@@ -67,6 +76,33 @@ services:
       RS_MOBSF_API_KEY: "${RS_MOBSF_API_KEY:-}"
       RS_APK_MAX_MB: "${RS_APK_MAX_MB:-200}"
       RS_APK_REVIEW_HOSTED: "${RS_APK_REVIEW_HOSTED:-false}"
+      # Everything below is optional and set in Coolify's environment
+      # variables; left unset, each keeps the default shown. The same names
+      # mean the same as in the repository's compose.yaml and .env.example.
+      # The scan's browser: auto | required | off (see security_opt above).
+      RS_RENDER_SANDBOX: "${RS_RENDER_SANDBOX:-auto}"
+      RS_RENDER_NO_SANDBOX: "${RS_RENDER_NO_SANDBOX:-false}"
+      # Single sign-on (OpenID Connect).
+      RS_OIDC_ISSUER: "${RS_OIDC_ISSUER:-}"
+      RS_OIDC_CLIENT_ID: "${RS_OIDC_CLIENT_ID:-}"
+      RS_OIDC_CLIENT_SECRET: "${RS_OIDC_CLIENT_SECRET:-}"
+      RS_OIDC_PROVIDER_NAME: "${RS_OIDC_PROVIDER_NAME:-SSO}"
+      RS_OIDC_AUTO_PROVISION: "${RS_OIDC_AUTO_PROVISION:-false}"
+      RS_OIDC_DEFAULT_ROLE: "${RS_OIDC_DEFAULT_ROLE:-Developer}"
+      RS_PASSWORD_LOGIN_ENABLED: "${RS_PASSWORD_LOGIN_ENABLED:-true}"
+      # Email for notifications.
+      RS_SMTP_HOST: "${RS_SMTP_HOST:-}"
+      RS_SMTP_PORT: "${RS_SMTP_PORT:-587}"
+      RS_SMTP_USER: "${RS_SMTP_USER:-}"
+      RS_SMTP_PASSWORD: "${RS_SMTP_PASSWORD:-}"
+      RS_SMTP_FROM: "${RS_SMTP_FROM:-RiftScope <riftscope@localhost>}"
+      RS_SMTP_STARTTLS: "${RS_SMTP_STARTTLS:-true}"
+      RS_SMTP_IMPLICIT_TLS: "${RS_SMTP_IMPLICIT_TLS:-}"
+      RS_NOTIFY_ALLOW_HTTP: "${RS_NOTIFY_ALLOW_HTTP:-false}"
+      RS_NOTIFY_ALLOW_PRIVATE: "${RS_NOTIFY_ALLOW_PRIVATE:-false}"
+      # The callback listener's address as targets reach it (out-of-band
+      # checks); unset, none is planned.
+      RS_OAST_PUBLIC_URL: "${RS_OAST_PUBLIC_URL:-}"
     volumes:
       - offline-data:/data/offline
     expose:

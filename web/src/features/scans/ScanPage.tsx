@@ -457,7 +457,7 @@ function RunState({ scan, sentSoFar }: { scan: ScanPageData; sentSoFar: number }
           {scan.decision_note && <p className="mt-1 text-xs text-fg-muted">“{scan.decision_note}”</p>}
         </div>
       )}
-      {ran && scan.partial_reason && !ended && <PartialNotice reason={scan.partial_reason} />}
+      {ran && scan.partial_reason && !ended && <PartialNotice scan={scan} />}
       {ran && <ScanStats scan={scan} />}
     </>
   );

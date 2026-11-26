@@ -20,6 +20,15 @@ services:
 
   api:
     build: ./api
+    # Chromium's sandbox needs user namespaces, which Docker's default seccomp
+    # profile refuses. deploy/seccomp-chromium.json is that profile with the two
+    # calls allowed; .env.example sets RS_SECCOMP_PROFILE to it. Unset, the
+    # container gets Docker's own profile ("builtin") and the browser runs
+    # without its sandbox (deploy/README.md, "The sandbox"). A platform that
+    # deploys this file without the repository beside it (Coolify, unless it
+    # preserves the repository) must leave it unset: the path would not exist.
+    security_opt:
+      - seccomp=${RS_SECCOMP_PROFILE:-builtin}
     environment:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:?set RS_DB_PASSWORD in .env}@db:5432/riftscope
       RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
@@ -55,6 +64,7 @@ services:
       RS_SMTP_PASSWORD: ${RS_SMTP_PASSWORD:-}
       RS_SMTP_FROM: ${RS_SMTP_FROM:-RiftScope <riftscope@localhost>}
       RS_SMTP_STARTTLS: ${RS_SMTP_STARTTLS:-true}
+      RS_SMTP_IMPLICIT_TLS: ${RS_SMTP_IMPLICIT_TLS:-}
       RS_NOTIFY_ALLOW_HTTP: ${RS_NOTIFY_ALLOW_HTTP:-false}
       RS_NOTIFY_ALLOW_PRIVATE: ${RS_NOTIFY_ALLOW_PRIVATE:-false}
       # Scans, and the deep analysis of uploaded APKs, run in the `worker`
@@ -74,9 +84,12 @@ services:
       # The callback listener's address as targets reach it (the `callback`
       # service below). Unset: no out-of-band check is planned.
       RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
-      # A rendering crawl starts Chromium on the target's pages. Its sandbox
-      # needs user namespaces, which a container usually lacks: true runs it
-      # without (deploy/README.md, "Rendering crawl").
+      # The scan's browser (Chromium) runs pages a target wrote. "auto": with
+      # its sandbox where the host allows it (see security_opt below),
+      # without where it does not — Admin → System check says which.
+      # "required": never without. "off": never with. The older
+      # RS_RENDER_NO_SANDBOX=true still means "off".
+      RS_RENDER_SANDBOX: ${RS_RENDER_SANDBOX:-auto}
       RS_RENDER_NO_SANDBOX: ${RS_RENDER_NO_SANDBOX:-false}
     volumes:
       - content-data:/data/offline
@@ -103,6 +116,15 @@ services:
     # It starts beside the api, which applies the database migrations: if it
     # is first, it stops on the old schema and is started again.
     restart: unless-stopped
+    # Chromium's sandbox needs user namespaces, which Docker's default seccomp
+    # profile refuses. deploy/seccomp-chromium.json is that profile with the two
+    # calls allowed; .env.example sets RS_SECCOMP_PROFILE to it. Unset, the
+    # container gets Docker's own profile ("builtin") and the browser runs
+    # without its sandbox (deploy/README.md, "The sandbox"). A platform that
+    # deploys this file without the repository beside it (Coolify, unless it
+    # preserves the repository) must leave it unset: the path would not exist.
+    security_opt:
+      - seccomp=${RS_SECCOMP_PROFILE:-builtin}
     environment:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:?set RS_DB_PASSWORD in .env}@db:5432/riftscope
       RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
@@ -128,9 +150,12 @@ services:
       # The callback listener's address as targets reach it (the `callback`
       # service below). Unset: no out-of-band check is planned.
       RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
-      # A rendering crawl starts Chromium on the target's pages. Its sandbox
-      # needs user namespaces, which a container usually lacks: true runs it
-      # without (deploy/README.md, "Rendering crawl").
+      # The scan's browser (Chromium) runs pages a target wrote. "auto": with
+      # its sandbox where the host allows it (see security_opt below),
+      # without where it does not — Admin → System check says which.
+      # "required": never without. "off": never with. The older
+      # RS_RENDER_NO_SANDBOX=true still means "off".
+      RS_RENDER_SANDBOX: ${RS_RENDER_SANDBOX:-auto}
       RS_RENDER_NO_SANDBOX: ${RS_RENDER_NO_SANDBOX:-false}
     volumes:
       - content-data:/data/offline

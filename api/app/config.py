@@ -109,8 +109,13 @@ class Settings(BaseSettings):
     # A crawl that renders pages starts Chromium on pages the target wrote.
     # Chromium's own sandbox needs user namespaces, which a container often
     # does not allow; without it a flaw in the browser is a flaw in this
-    # container. False (the default) keeps the sandbox, and a rendering crawl
-    # says so when the browser cannot start with it; true runs it without.
+    # container. "auto" (the default) starts it with its sandbox and, where
+    # the host refuses that, without — and the system check says which it
+    # was. "required" never runs it without: the browser then does not start
+    # and the scan says so. "off" does not try the sandbox at all.
+    # deploy/seccomp-chromium.json is the Docker profile that allows it.
+    render_sandbox: Literal["auto", "required", "off"] = "auto"
+    # The older switch: true means "off" above, whatever render_sandbox says.
     render_no_sandbox: bool = False
 
     # ── Scan execution ──────────────────────────────────────────────────────
@@ -237,6 +242,10 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_from: str = "RiftScope <riftscope@localhost>"
     smtp_starttls: bool = True
+    # TLS from the first byte (what port 465 is for), instead of STARTTLS on a
+    # plain connection. Unset: yes on port 465, no on any other. Set it for a
+    # relay that speaks implicit TLS on a port of its own.
+    smtp_implicit_tls: bool | None = None
 
     # Background workers (notification sender, hourly sweep). They start only
     # from the app's startup hook; set false to keep this process from running
@@ -255,7 +264,7 @@ class Settings(BaseSettings):
     max_concurrent_requests: int = Field(default=16, ge=1, le=32)
     request_queue_seconds: float = Field(default=10.0, ge=0.05, le=120.0)
 
-    @field_validator("cookie_secure", mode="before")
+    @field_validator("cookie_secure", "smtp_implicit_tls", mode="before")
     @classmethod
     def _blank_is_unset(cls, v: object) -> object:
         # A compose file passes an unset variable through as an empty string.

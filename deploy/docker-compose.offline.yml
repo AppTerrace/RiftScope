@@ -44,6 +44,14 @@ services:
       dockerfile: deploy/Dockerfile.api
     image: riftscope/api:offline
     restart: unless-stopped
+    # The scan's browser (Chromium) keeps its sandbox: this is Docker's seccomp
+    # profile with the user namespaces the sandbox needs allowed. The file is
+    # in the deploy/ directory carried to the host with this one. Set
+    # RS_SECCOMP_PROFILE=builtin in offline.env to use Docker's own profile
+    # instead (the browser then runs without its sandbox, and Admin → System
+    # check says so).
+    security_opt:
+      - seccomp=${RS_SECCOMP_PROFILE:-./seccomp-chromium.json}
     env_file:
       - offline.env
     environment:

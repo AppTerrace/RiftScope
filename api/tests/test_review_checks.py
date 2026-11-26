@@ -469,6 +469,37 @@ def test_a_sensitive_file_that_is_there_is_reported_and_rated_for_what_it_is() -
     assert not any("hunter2" in f.evidence or "apr1" in f.evidence for f in found)
 
 
+_METRICS = (
+    "# HELP http_requests_total Total number of HTTP requests\n"
+    "# TYPE http_requests_total counter\n"
+    'http_requests_total{method="GET",route="/api/orders",status="200"} 1027\n'
+    "# TYPE process_resident_memory_bytes gauge\n"
+    "process_resident_memory_bytes 1.4e+08\n"
+)
+
+
+def test_metrics_served_to_anyone_are_reported_and_a_page_that_only_has_the_name_is_not() -> None:
+    """What a monitoring system scrapes (Prometheus's text format) tells a
+    visitor the routes, the versions and how busy the application is."""
+    site = _by_path({"/metrics": (200, {"Content-Type": "text/plain; version=0.0.4"}, _METRICS)})
+    found, _ = _run(TestClass.SENSITIVE_FILES, site)
+    (metrics,) = found
+    assert metrics.endpoint == "/metrics"
+    assert metrics.severity == Severity.MEDIUM
+    # Said as what it is: system information given to whoever asks, not a file
+    # that leaks credentials or source.
+    assert metrics.title == "Application metrics are served to anyone: /metrics"
+    assert metrics.cwe == "CWE-497"
+    assert "credentials" not in metrics.description
+    # None of the figures reach the evidence.
+    assert "1027" not in metrics.evidence
+    assert _in_band(metrics)
+    # A page of the application at that address — a dashboard called Metrics —
+    # is not the exposition format, and is not reported.
+    page = _by_path({"/metrics": (200, {"Content-Type": "text/html"}, "<h1>Metrics</h1>")})
+    assert _run(TestClass.SENSITIVE_FILES, page)[0] == []
+
+
 def test_the_estimate_counts_the_made_up_names_the_file_check_may_ask_for() -> None:
     # Every file there, each of its own shape: the most the check can send.
     paths = [p for p, _ in wordlists.DEFAULT_SENSITIVE_FILES]

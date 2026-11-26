@@ -781,6 +781,26 @@ class ScanMonitorOut(BaseModel):
     alerts: list[ScanMonitorAlertOut]
 
 
+class SystemCheckItemOut(BaseModel):
+    key: str
+    label: str
+    state: str  # ok | warning | problem | off
+    says: str
+    fix: str = ""
+    # The process it is about, where it is about one.
+    where: str = ""
+
+
+class SystemCheckOut(BaseModel):
+    """Whether this installation can do what it is asked to (app/system_check.py)."""
+
+    generated_at: datetime
+    # False while a check stands at "problem".
+    ok: bool
+    counts: dict[str, int]
+    checks: list[SystemCheckItemOut]
+
+
 class WordlistEntryIn(BaseModel):
     category: str
     value: str = Field(max_length=4096)

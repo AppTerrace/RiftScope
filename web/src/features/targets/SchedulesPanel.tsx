@@ -52,6 +52,7 @@ import {
   WEEKDAYS,
   type CadenceDraft,
 } from "./schedules";
+import { TimeZoneSelect } from "./TimeZoneSelect";
 import { EditionLock } from "@/features/licensing/EditionLock";
 
 /** A target's recurring scans. A schedule runs only under a standing approval,
@@ -373,7 +374,7 @@ function ScheduleDialog({
       <DialogContent
         className="max-w-md"
         title={editing ? `Edit ${schedule.name}` : "New schedule"}
-        description="A recurring, non-destructive scan of this target. All times are UTC."
+        description="A recurring, non-destructive scan of this target."
         footer={
           <>
             <DialogClose asChild>
@@ -431,16 +432,29 @@ function ScheduleDialog({
                   />
                 </Field>
               ) : (
-                <Field id="schedule-time" label="Time (UTC)" error={whenProblem || undefined}>
-                  <Input
-                    id="schedule-time"
-                    type="time"
-                    value={when.time}
-                    aria-invalid={!!whenProblem}
-                    onChange={(e) => setWhen((w) => ({ ...w, time: e.target.value }))}
-                    className="w-32 font-mono text-xs"
-                  />
-                </Field>
+                <>
+                  <Field id="schedule-time" label="Time" error={whenProblem || undefined}>
+                    <Input
+                      id="schedule-time"
+                      type="time"
+                      value={when.time}
+                      aria-invalid={!!whenProblem}
+                      onChange={(e) => setWhen((w) => ({ ...w, time: e.target.value }))}
+                      className="w-32 font-mono text-xs"
+                    />
+                  </Field>
+                  <Field
+                    id="schedule-zone"
+                    label="Time zone"
+                    tip="The time and the days are this zone's: 02:00 stays 02:00 there when its clocks change."
+                  >
+                    <TimeZoneSelect
+                      id="schedule-zone"
+                      value={when.zone}
+                      onChange={(zone) => setWhen((w) => ({ ...w, zone }))}
+                    />
+                  </Field>
+                </>
               )}
               {when.cadence === "weekly" && (
                 <div role="group" aria-label="Days of the week" className="flex flex-wrap gap-x-3 gap-y-1">

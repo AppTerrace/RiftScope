@@ -2,7 +2,8 @@
 
 A schedule says *what* to run on one target (profile, intensity, optional check
 selection, rate, Nuclei — never destructive) and *when* (every N hours, daily
-at HH:MM UTC, or weekly on given weekdays at HH:MM UTC).
+at HH:MM, or weekly on given weekdays at HH:MM — in the schedule's time zone,
+which is UTC unless one was chosen).
 
 It is not a way around approval. A schedule runs only while a human's
 **standing approval** is recorded on it; changing what or when it runs clears
@@ -44,6 +45,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -86,6 +88,7 @@ APPROVED_FIELDS = (
     "interval_hours",
     "time_of_day",
     "weekdays",
+    "timezone",
 )
 # A scheduled run that has not reached a terminal status yet.
 _UNFINISHED = (
@@ -96,9 +99,22 @@ _UNFINISHED = (
 )
 
 
-def _at(day: datetime, hhmm: str) -> datetime:
+def zone(name: str | None) -> ZoneInfo:
+    """The zone a schedule's time of day is in. Raises ValueError for a name
+    that is none (the API refuses those; a row never holds one)."""
+    try:
+        return ZoneInfo(name or "UTC")
+    except (ZoneInfoNotFoundError, ValueError, OSError) as e:
+        raise ValueError(f"{name!r} is not a time zone") from e
+
+
+def _at(day: datetime, hhmm: str, tz: ZoneInfo) -> datetime:
+    """``hhmm`` on the calendar day of ``day`` (which is in ``tz``), as the
+    moment it is in UTC. A wall-clock time a change of the clocks skips is
+    the moment the clock shows next; one it shows twice is the first."""
     hour, minute = (int(p) for p in hhmm.split(":"))
-    return datetime.combine(day.date(), time(hour, minute), tzinfo=UTC)
+    local = datetime.combine(day.date(), time(hour, minute), tzinfo=tz)
+    return local.astimezone(UTC)
 
 
 def next_run(
@@ -109,28 +125,36 @@ def next_run(
     time_of_day: str | None = None,
     weekdays: list[int] | None = None,
     previous: datetime | None = None,
+    timezone: str | None = None,
 ) -> datetime:
     """The first run time strictly after ``after`` (UTC).
 
     For an interval, ``previous`` (the run time just served) keeps the rhythm:
     the next one is ``previous + N hours`` unless that has already passed, in
-    which case missed runs are not replayed — it is ``after + N hours``."""
+    which case missed runs are not replayed — it is ``after + N hours``.
+
+    A daily or weekly schedule's time of day and weekdays are those of
+    ``timezone``: "02:00" in Asia/Jakarta is 19:00 UTC the day before, and
+    its Monday begins seven hours before UTC's."""
     after = after.astimezone(UTC)
     if cadence == "interval":
         step = timedelta(hours=interval_hours or 24)
         if previous is not None and previous + step > after:
             return previous + step
         return after + step
+    tz = zone(timezone)
     hhmm = time_of_day or "00:00"
-    if cadence == "daily":
-        candidate = _at(after, hhmm)
-        return candidate if candidate > after else candidate + timedelta(days=1)
-    days = set(weekdays or [])
-    for offset in range(8):
-        candidate = _at(after + timedelta(days=offset), hhmm)
-        if candidate > after and candidate.weekday() in days:
+    days = set(weekdays or []) if cadence == "weekly" else set(range(7))
+    if not days:
+        raise ValueError("a weekly schedule needs at least one weekday")
+    # The calendar days of the schedule's zone, from the one ``after`` falls on.
+    today = after.astimezone(tz)
+    for offset in range(9):
+        day = today + timedelta(days=offset)
+        candidate = _at(day, hhmm, tz)
+        if candidate > after and day.weekday() in days:
             return candidate
-    raise ValueError("a weekly schedule needs at least one weekday")
+    raise ValueError("no run time was found in the nine days ahead")
 
 
 def schedule_next(sched: ScanSchedule, now: datetime, previous: datetime | None = None) -> datetime:
@@ -141,6 +165,7 @@ def schedule_next(sched: ScanSchedule, now: datetime, previous: datetime | None 
         time_of_day=sched.time_of_day,
         weekdays=sched.weekdays,
         previous=previous,
+        timezone=sched.timezone,
     )
 
 
@@ -155,11 +180,14 @@ def latest_slot(sched: ScanSchedule, served: datetime, now: datetime) -> datetim
         step = timedelta(hours=sched.interval_hours or 24)
         return served + step * ((now - served) // step)
     now = now.astimezone(UTC)
+    tz = zone(sched.timezone)
     hhmm = sched.time_of_day or "00:00"
     days = set(sched.weekdays or []) if sched.cadence == "weekly" else set(range(7))
-    for offset in range(8):
-        candidate = _at(now - timedelta(days=offset), hhmm)
-        if candidate <= now and candidate.weekday() in days:
+    today = now.astimezone(tz)
+    for offset in range(-1, 9):
+        day = today - timedelta(days=offset)
+        candidate = _at(day, hhmm, tz)
+        if candidate <= now and day.weekday() in days:
             return max(candidate, served)
     return served
 
@@ -181,11 +209,12 @@ def describe(sched: ScanSchedule) -> str:
     if sched.cadence == "interval":
         n = sched.interval_hours or 0
         return f"every {n} hour{'s' if n != 1 else ''}"
+    where = sched.timezone or "UTC"
     if sched.cadence == "daily":
-        return f"daily at {sched.time_of_day} UTC"
+        return f"daily at {sched.time_of_day} {where}"
     names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     days = ", ".join(names[d] for d in sorted(set(sched.weekdays or [])))
-    return f"weekly on {days} at {sched.time_of_day} UTC"
+    return f"weekly on {days} at {sched.time_of_day} {where}"
 
 
 def window_closed(sched: ScanSchedule, now: datetime) -> bool:

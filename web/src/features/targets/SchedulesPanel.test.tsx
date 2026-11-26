@@ -10,7 +10,7 @@ import type { ScanSchedule } from "@/lib/types_scans";
 import { entitlements } from "@/test/entitlements";
 import { renderApp, stubApi } from "@/test/harness";
 import { SchedulesPanel } from "./SchedulesPanel";
-import { approvalState, cadenceBody, cadenceProblem, lastResultText, nextRunText } from "./schedules";
+import { approvalState, cadenceBody, cadenceProblem, lastResultText, nextRunText, type CadenceDraft } from "./schedules";
 
 
 const SCHEDULE: ScanSchedule = {
@@ -92,24 +92,34 @@ describe("schedule helpers", () => {
   });
 
   it("builds and validates the cadence", () => {
-    expect(cadenceBody({ cadence: "interval", intervalHours: "6", time: "02:00", weekdays: [0] })).toEqual({
+    const draft = (over: Partial<CadenceDraft> & Pick<CadenceDraft, "cadence">): CadenceDraft => ({
+      intervalHours: "6",
+      time: "02:00",
+      weekdays: [0],
+      zone: "Asia/Jakarta",
+      ...over,
+    });
+    // An interval has no time of day for a zone to place.
+    expect(cadenceBody(draft({ cadence: "interval" as const }))).toEqual({
       cadence: "interval",
       interval_hours: 6,
       time_of_day: null,
       weekdays: null,
+      timezone: "UTC",
     });
-    expect(cadenceBody({ cadence: "weekly", intervalHours: "6", time: "02:00", weekdays: [3, 0] })).toEqual({
+    expect(cadenceBody(draft({ cadence: "weekly" as const, weekdays: [3, 0] }))).toEqual({
       cadence: "weekly",
       interval_hours: null,
       time_of_day: "02:00",
       weekdays: [0, 3],
+      timezone: "Asia/Jakarta",
     });
-    expect(cadenceBody({ cadence: "daily", intervalHours: "6", time: "23:15", weekdays: [3] }).weekdays).toBeNull();
-    expect(cadenceProblem({ cadence: "interval", intervalHours: "0", time: "", weekdays: [] })).not.toBe("");
-    expect(cadenceProblem({ cadence: "interval", intervalHours: "1.5", time: "", weekdays: [] })).not.toBe("");
-    expect(cadenceProblem({ cadence: "weekly", intervalHours: "1", time: "02:00", weekdays: [] })).toMatch(/one day/);
-    expect(cadenceProblem({ cadence: "daily", intervalHours: "1", time: "25:00", weekdays: [] })).not.toBe("");
-    expect(cadenceProblem({ cadence: "daily", intervalHours: "1", time: "02:00", weekdays: [] })).toBe("");
+    expect(cadenceBody(draft({ cadence: "daily" as const, time: "23:15", weekdays: [3] })).weekdays).toBeNull();
+    expect(cadenceProblem(draft({ cadence: "interval" as const, intervalHours: "0", time: "", weekdays: [] }))).not.toBe("");
+    expect(cadenceProblem(draft({ cadence: "interval" as const, intervalHours: "1.5", time: "", weekdays: [] }))).not.toBe("");
+    expect(cadenceProblem(draft({ cadence: "weekly" as const, weekdays: [] }))).toMatch(/one day/);
+    expect(cadenceProblem(draft({ cadence: "daily" as const, time: "25:00", weekdays: [] }))).not.toBe("");
+    expect(cadenceProblem(draft({ cadence: "daily" as const, weekdays: [] }))).toBe("");
   });
 
   it("says when it runs next, or why it will not", () => {
@@ -185,11 +195,15 @@ describe("SchedulesPanel", () => {
     expect(screen.queryByRole("button", { name: /New schedule/ })).not.toBeInTheDocument();
   });
 
-  it("opens the form with a UTC time and no Focus profile", async () => {
+  it("opens the form with a time in the reader's zone and no Focus profile", async () => {
     renderPanel([], "u1");
     await userEvent.click(await screen.findByRole("button", { name: /New schedule/ }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByLabelText("Time (UTC)")).toHaveValue("02:00");
+    expect(within(dialog).getByLabelText("Time")).toHaveValue("02:00");
+    // The zone offered is the browser's own, and UTC can be chosen.
+    const zone = within(dialog).getByLabelText("Time zone");
+    expect(zone).toHaveValue(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+    expect(within(zone).getByRole("option", { name: "UTC" })).toBeInTheDocument();
     const profiles = within(within(dialog).getByRole("radiogroup", { name: "Scan profile" })).getAllByRole("radio");
     expect(profiles.map((p) => p.textContent)).toEqual(["Quick", "Full"]);
     // Without a name there is nothing to create.

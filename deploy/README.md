@@ -552,6 +552,77 @@ Operational notes:
 
 ---
 
+## Backup, restore and upgrade
+
+What an installation holds is in two places: the **database** (everything
+RiftScope records) and the **content volume** (uploaded Nuclei templates,
+content bundles, uploaded apps waiting for analysis). A third thing is not
+data and matters as much: **`RS_SECRET_KEY`**. It encrypts the stored
+credentials of targets, so a backup restored under another key has every
+target's login unreadable. Keep the key with the backups, and not in the same
+place.
+
+### Back up
+
+From the directory the stack is started from:
+
+```bash
+deploy/backup.sh /srv/backups
+```
+
+It writes `/srv/backups/riftscope-<UTC time>/` with `database.dump`
+(`pg_dump`, custom format), `content.tar.gz` and a `MANIFEST` (version,
+database revision, checksums), and checks that the dump can be read back.
+Scans may run meanwhile: the dump is one consistent moment, and a scan running
+at that moment is restored as one that was interrupted. Run it on a schedule
+(cron) and copy the directory off the host.
+
+For the offline or the Coolify stack, say how the stack is addressed:
+
+```bash
+RS_COMPOSE="docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml" \
+  deploy/backup.sh /srv/backups
+```
+
+### Restore
+
+Into a running stack whose `RS_SECRET_KEY` is the one the backup was taken
+under — the same installation, or a new one on another host:
+
+```bash
+deploy/restore.sh /srv/backups/riftscope-20261126T093516Z --yes
+```
+
+It **replaces** what is there: it checks the checksums, stops the api (and the
+worker), empties the database and loads the dump, replaces the content volume,
+and starts them again. The api applies the migrations a newer version adds. A
+backup from a *newer* version than the images that run is refused. Afterwards,
+sign in and open **Admin → System check**.
+
+Try a restore once before you need one: on a second host, or in a second
+compose project (`-p`).
+
+### Upgrade
+
+1. Read `CHANGELOG.md` for the version you are going to: *Upgrading* names the
+   migrations and any setting that changed.
+2. `deploy/backup.sh` — and keep that backup until the new version has been
+   used for a while.
+3. Get the new version: released images (`ghcr.io/<owner>/riftscope-api:<version>`
+   and `riftscope-web:<version>`), or the new source and `docker compose build`.
+   Air-gapped: `docker load` the new tarball (§2).
+4. `docker compose up -d`. The api applies the database migrations when it
+   starts; the worker starts beside it and, if it is first, is started again
+   once the schema is there. Scans that were running are marked *interrupted*
+   and what they had found is kept; scans waiting in the queue start afterwards.
+5. **Admin → System check**, and *About RiftScope* for the version and build.
+
+To go back: start the previous version's images and `deploy/restore.sh` the
+backup of step 2. A database a newer version has migrated is not opened by an
+older one.
+
+---
+
 ## Running scans in a separate worker
 
 Left to its defaults the **api** process runs scans itself, in background
@@ -716,19 +787,40 @@ Chromium for PDF reports; nothing is installed for this.
   fetched, so a page that depends on a CDN may not come up; the crawl says how
   many were held back.
 - **The sandbox.** The pages are the target's and their scripts run in a
-  browser inside the executor's container. Chromium's own sandbox needs user
-  namespaces, which Docker's default seccomp profile does not allow, so out of
-  the box the browser does not start and the crawl says so (it goes on without
-  rendering). Either allow them for the executor (a seccomp profile that
-  permits `clone`/`unshare` with `CLONE_NEWUSER`, or
-  `--security-opt seccomp=unconfined`), or set `RS_RENDER_NO_SANDBOX=true` to
-  run Chromium without its sandbox. Without it, a flaw in the browser is a
-  flaw in that container — which holds the database address and the secret
-  key. Prefer the separate worker (`RS_SCAN_WORKER=external`) for it, with
-  `deploy/worker-egress.sh` in place. (Builds before *Input boxes II* started
-  Chromium in a way it refuses with its sandbox kept, so rendering worked
-  only with `RS_RENDER_NO_SANDBOX=true`; with the sandbox allowed as above,
-  it now starts.)
+  browser inside the executor's container. Chromium walls those pages off
+  with its own sandbox, which needs user namespaces — and Docker's default
+  seccomp profile refuses them.
+  [`seccomp-chromium.json`](seccomp-chromium.json) is Docker's default profile
+  (moby v28.0.0) with those two calls, `clone` and `unshare`, allowed; nothing
+  else in it is changed. The api and the worker are given it:
+  - the root `compose.yaml` reads `RS_SECCOMP_PROFILE`, which `.env.example`
+    sets to `./deploy/seccomp-chromium.json`;
+  - `docker-compose.offline.yml` uses the copy beside it in `deploy/`;
+  - `docker-compose.coolify.yml` leaves it to you, because Coolify starts the
+    stack without the repository beside it: switch on *Preserve Repository
+    During Deployment* and set `RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json`.
+
+  A path that does not exist where the stack is started stops the deploy
+  ("opening seccomp profile failed"); `RS_SECCOMP_PROFILE=builtin` is Docker's
+  own profile. Allowing user namespaces to a container is what the default
+  profile withholds on purpose: they have been a way into kernel bugs. The
+  trade is that against a browser with no sandbox at all.
+
+  What happens where the host still refuses the sandbox (no profile, or a host
+  that forbids unprivileged user namespaces altogether) is `RS_RENDER_SANDBOX`:
+
+  | Value | The scan's browser |
+  |---|---|
+  | `auto` (default) | starts with its sandbox; where the host refuses, without it. It asks once per process. |
+  | `required` | never runs without it: it does not start, and the crawl, the input tests and a browser sign-in say so. |
+  | `off` | never tries the sandbox. `RS_RENDER_NO_SANDBOX=true`, the older switch, means the same. |
+
+  Without the sandbox, a flaw in the browser is a flaw in that container —
+  which holds the database address and the secret key. Prefer the separate
+  worker (`RS_SCAN_WORKER=external`) for it, with `deploy/worker-egress.sh`
+  in place. **Admin → System check** says, for each process that starts a
+  browser, whether it starts and whether with its sandbox; so does
+  `GET /api/system/checks`.
 - **Signing in.** A target whose login method is *Sign in with a browser*
   is signed in to by this browser too — for a scan, and for **Test login**
   on the API host. It is the one thing for which the browser sends a POST,

@@ -31,10 +31,12 @@ import { api, ApiError, errorReasons } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
 import { isAppTarget, targetState, type TargetState } from "@/lib/targetState";
+import { browserZone } from "@/lib/timezones";
 import { toast } from "@/lib/toast";
 import type { Project, Scan, SystemState, Target } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import type { ScanPlanPreview, ScanScheduleBody } from "@/lib/types_scans";
+import { TimeZoneSelect } from "@/features/targets/TimeZoneSelect";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { PlanRefusal, ScanSettingsForm } from "./ScanSettingsForm";
 import { useScanForm, type ScanForm } from "./useScanForm";
@@ -519,11 +521,12 @@ function ScanSteps({
   );
 }
 
-/** "Mondays 02:00 UTC" and the like: the schedule a Repeat makes. */
+/** "Mondays 02:00 Asia/Jakarta" and the like: the schedule a Repeat makes. */
 function repeatBody(
   form: ScanForm,
   repeat: Exclude<Repeat, "never">,
   time: string,
+  zone: string,
   weekdays: number[],
   name: string,
 ): ScanScheduleBody {
@@ -548,6 +551,7 @@ function repeatBody(
     interval_hours: null,
     time_of_day: time,
     weekdays: repeat === "weekly" ? [...weekdays].sort((a, b) => a - b) : null,
+    timezone: zone,
     enabled: true,
   };
 }
@@ -571,6 +575,8 @@ function ReviewAndSend({
   const target = form.target;
   const [repeat, setRepeat] = useState<Repeat>("never");
   const [time, setTime] = useState("02:00");
+  // The reader's own zone: 02:00 means 02:00 where they are.
+  const [zone, setZone] = useState(browserZone);
   const [weekdays, setWeekdays] = useState<number[]>([0]);
   const [note, setNote] = useState("");
   const kind = form.range
@@ -602,7 +608,7 @@ function ReviewAndSend({
   const send = useMutation({
     mutationFn: () =>
       repeating
-        ? api.post(`/targets/${target.id}/schedules`, repeatBody(form, repeat, time, weekdays, name))
+        ? api.post(`/targets/${target.id}/schedules`, repeatBody(form, repeat, time, zone, weekdays, name))
         : api.post<Scan>(`/targets/${target.id}/scans`, { ...form.body(), note: note.trim() }),
     onSuccess: () => {
       refresh();
@@ -696,7 +702,7 @@ function ReviewAndSend({
               <div className="flex flex-wrap items-end gap-3">
                 <div className="w-28">
                   <Label htmlFor="repeat-time" className="mb-1.5 block">
-                    At (UTC)
+                    At
                   </Label>
                   <Input
                     id="repeat-time"
@@ -706,6 +712,12 @@ function ReviewAndSend({
                     placeholder="02:00"
                     className="font-mono text-xs"
                   />
+                </div>
+                <div className="w-52">
+                  <Label htmlFor="repeat-zone" className="mb-1.5 block">
+                    Time zone
+                  </Label>
+                  <TimeZoneSelect id="repeat-zone" value={zone} onChange={setZone} />
                 </div>
                 {repeat === "weekly" && (
                   <fieldset>

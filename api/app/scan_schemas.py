@@ -91,13 +91,24 @@ class ScanRecipe(BaseModel):
 
 class ScanScheduleIn(ScanRecipe):
     name: str = Field(min_length=1, max_length=120)
-    # "interval": every interval_hours. "daily": at time_of_day (UTC).
-    # "weekly": on weekdays (0 = Monday … 6 = Sunday) at time_of_day (UTC).
+    # "interval": every interval_hours. "daily": at time_of_day.
+    # "weekly": on weekdays (0 = Monday … 6 = Sunday) at time_of_day.
+    # Both in ``timezone``, an IANA name ("Asia/Jakarta"); UTC when not given.
     cadence: str
     interval_hours: int | None = Field(default=None, ge=1, le=24 * 60)
     time_of_day: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     weekdays: list[int] | None = None
+    timezone: str = Field(default="UTC", min_length=1, max_length=64)
     enabled: bool = True
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, v: str) -> str:
+        from app.scanning import schedules
+
+        v = v.strip()
+        schedules.zone(v)  # ValueError for a name that is not a zone
+        return v
 
     @field_validator("name")
     @classmethod
@@ -121,9 +132,11 @@ class ScanScheduleIn(ScanRecipe):
                 raise ValueError("An interval schedule needs interval_hours")
             self.time_of_day = None
             self.weekdays = None
+            # An interval has no time of day for a zone to place.
+            self.timezone = "UTC"
         elif self.cadence in ("daily", "weekly"):
             if self.time_of_day is None:
-                raise ValueError("A daily or weekly schedule needs time_of_day (HH:MM, UTC)")
+                raise ValueError("A daily or weekly schedule needs time_of_day (HH:MM)")
             self.interval_hours = None
             if self.cadence == "weekly":
                 days = sorted(set(self.weekdays or []))
@@ -152,7 +165,8 @@ class ScanScheduleOut(BaseModel):
     interval_hours: int | None
     time_of_day: str | None
     weekdays: list[int] | None
-    # The cadence in words, e.g. "weekly on Mon, Thu at 02:00 UTC".
+    timezone: str = "UTC"
+    # The cadence in words, e.g. "weekly on Mon, Thu at 02:00 Asia/Jakarta".
     cadence_label: str
     enabled: bool
     next_run_at: datetime | None

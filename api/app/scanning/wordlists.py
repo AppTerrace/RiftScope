@@ -76,6 +76,9 @@ DEFAULT_SENSITIVE_FILES: tuple[tuple[str, str | None], ...] = (
     ("/.ssh/id_rsa", "PRIVATE KEY"),
     ("/.npmrc", None),
     ("/server-status", "Apache Server Status"),
+    # The metrics a monitoring system scrapes (Prometheus's text format):
+    # request counts by route, versions, queue and memory figures.
+    ("/metrics", "# TYPE "),
     ("/config.php.bak", "<?php"),
     ("/wp-config.php.bak", "<?php"),
     ("/.DS_Store", None),
@@ -100,6 +103,7 @@ SENSITIVE_FILE_SEVERITY: dict[str, Severity] = {
     "/.vscode/settings.json": Severity.LOW,  # an editor's preferences
     "/.htaccess": Severity.MEDIUM,  # rewrite rules and access rules
     "/server-status": Severity.MEDIUM,  # the requests being served
+    "/metrics": Severity.MEDIUM,  # what the application counts about itself
     "/phpinfo.php": Severity.MEDIUM,  # the runtime's configuration
     "/web-inf/web.xml": Severity.MEDIUM,  # the application's servlet map
 }

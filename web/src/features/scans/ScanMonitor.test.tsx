@@ -79,9 +79,10 @@ describe("the stages of a run", () => {
       "Nuclei: Failed",
       "Store findings: Done",
     ]);
-    // The state is said in words beside the stage, with why.
+    // The state is said in words beside the stage; why is not on the page.
     expect(screen.getByText("· Incomplete")).toBeInTheDocument();
-    expect(screen.getByText("nuclei did not finish (OSError: no space left on device)")).toBeInTheDocument();
+    expect(screen.queryByText(/no space left on device/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Details of/ })).not.toBeInTheDocument();
     // A built-in stage filters the request log; an engine's requests are not in it.
     await userEvent.click(screen.getByRole("button", { name: /CORS policy/ }));
     expect(onSelect).toHaveBeenCalledWith("cors_misconfig");
@@ -130,7 +131,8 @@ describe("the stages of a run", () => {
       );
       renderApp(<ScanStages stages={broken} live selected="insecure_cookies" onSelect={() => {}} />);
       expect(screen.getByRole("button", { name: /3 stages done/ })).toBeInTheDocument();
-      expect(screen.getByText("Incomplete — 2 of 6 request(s) got no answer")).toBeInTheDocument();
+      expect(screen.getByText("· Incomplete")).toBeInTheDocument();
+      expect(screen.queryByText(/got no answer/)).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Cookie flags/ })).toHaveAttribute("aria-pressed", "true");
       // In the order they ran: the fold stands where its first stage stood.
       expect(rows().slice(1, 4)).toEqual([
@@ -149,7 +151,8 @@ describe("the stages of a run", () => {
       ];
       renderApp(<ScanStages stages={ended} />);
       expect(screen.getByRole("button", { name: /6 stages done · 1 not run/ })).toHaveTextContent(/2\.6 s\s*10$/);
-      expect(screen.getByText("nuclei did not finish (OSError: no space left on device)")).toBeInTheDocument();
+      expect(screen.getByText("· Failed")).toBeInTheDocument();
+      expect(screen.queryByText(/no space left on device/)).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Show all stages" })).toBeInTheDocument();
     });
   });
@@ -160,7 +163,17 @@ describe("the stages of a run", () => {
     expect(screen.getByText("Longest: Security headers, 0.4 s")).toBeInTheDocument();
     expect(screen.queryByText("Stage")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Show stages" }));
-    expect(screen.getByText("4 finding(s) stored, 4 new")).toBeInTheDocument();
+    expect(screen.getByText("Store findings")).toBeInTheDocument();
+    expect(screen.queryByText("4 finding(s) stored, 4 new")).not.toBeInTheDocument();
+  });
+
+  it("opens what a stage said of itself on a click, for whoever runs the installation", async () => {
+    const onSelect = vi.fn();
+    renderApp(<ScanStages stages={RUN} selected={null} onSelect={onSelect} />, { permissions: ["system:manage"] });
+    expect(screen.queryByText(/no space left on device/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Details of Nuclei" }));
+    expect(await screen.findByText("nuclei did not finish (OSError: no space left on device)")).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
   });
 });
 
@@ -224,7 +237,7 @@ describe("scan detail · the run as it happens", () => {
     expect(within(dialog).getByText(/Run · stage 2 of 3/)).toBeInTheDocument();
     expect(within(dialog).getByText("· Running")).toBeInTheDocument();
     // The stage at work shows what it has sent so far: 5 in all, 1 by the stage before it.
-    expect(within(dialog).getByRole("button", { name: /CORS policy/ })).toHaveTextContent(/4$/);
+    expect(within(dialog).getByRole("button", { name: /CORS policy/ }).closest("div")).toHaveTextContent(/4$/);
 
     // The executor was shut down mid-run: failed, but what it found is kept and shown.
     scan = {
@@ -249,8 +262,10 @@ describe("scan detail · the run as it happens", () => {
     expect(await within(dialog).findByText("This scan did not finish", undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(within(dialog).getByText(/the scan executor was shut down; what it had found is kept/)).toBeInTheDocument();
     expect(within(dialog).getByText(/Run · 3 stages/)).toHaveTextContent("1 did not finish cleanly");
-    expect(within(dialog).getByText("· Stopped")).toBeInTheDocument();
-    expect(within(dialog).getByText("Coverage")).toBeInTheDocument();
+    // Said by the stage, and by the check in Coverage: a word each, and no account of why.
+    expect(within(dialog).getAllByText("· Stopped")).toHaveLength(2);
+    expect(within(dialog).getByText(/Coverage · 2 checks · 1 done/)).toHaveTextContent("1 stopped");
+    expect(within(dialog).queryByText("stopped before it finished")).not.toBeInTheDocument();
   }, 15_000);
 });
 

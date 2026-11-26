@@ -228,7 +228,7 @@ export function ScanDetailDialog({
             <BlockedNotice reasons={scan.blocked_reasons} />
           ) : ran ? (
             <>
-              {scan.partial_reason && !ended && <PartialNotice reason={scan.partial_reason} />}
+              {scan.partial_reason && !ended && <PartialNotice scan={scan} />}
               <ScanStats scan={scan} />
             </>
           ) : running ? (

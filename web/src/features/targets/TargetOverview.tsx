@@ -349,7 +349,7 @@ function LatestRun({
             {gone > 0 && <Count n={gone}>no longer seen</Count>}
           </ul>
           {latest.partial_reason && (
-            <p className="text-xs text-fg-muted [overflow-wrap:anywhere]">Incomplete: {latest.partial_reason}</p>
+            <p className="text-xs text-fg-muted">Partial results: this run did not finish its plan.</p>
           )}
         </>
       ) : (

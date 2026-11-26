@@ -766,6 +766,10 @@ class ExecutorLoop:
         self.started_at = datetime.now(UTC)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # What this process found of its host (app/system_check.py), looked
+        # at once by :meth:`look_around`, and whether it has been written.
+        self._environment: dict | None = None
+        self._environment_written = False
         # How often the loop broke and was started again (embedded only).
         self.restarts = 0
 
@@ -803,6 +807,10 @@ class ExecutorLoop:
                     running=len(runner._ACTIVE),
                     stopped=stopped,
                 )
+                if self._environment is not None and not self._environment_written:
+                    self._environment_written = monitor.note_environment(
+                        db, self.owner, self._environment
+                    )
                 db.commit()
             return True
         except Exception:
@@ -927,6 +935,19 @@ class ExecutorLoop:
                 # Asked to stop meanwhile: the shutdown's drain takes it from here.
                 runner.disarm_signal_watch()
                 return
+
+    def look_around(self) -> None:
+        """Find out, once, what a scan would find of this host — does its
+        browser start, and with its sandbox; which engines are here — for the
+        system check. The next heartbeat writes it. A worker does this beside
+        its loop when it starts (app/worker.py); the API, asked for the system
+        check, looks at its own host then. A failure is only logged."""
+        try:
+            from app import system_check
+
+            self._environment = system_check.executor_environment()
+        except Exception:
+            log.exception("executor %s could not look at its host", self.owner)
 
     def start(self) -> threading.Thread:
         if problem := get_settings().scan_executor_problem:

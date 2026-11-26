@@ -30,6 +30,9 @@ const OrganizationsPage = lazyPage(() =>
 );
 const NotificationsPage = lazyPage(() => import("@/features/system/NotificationsPage").then((m) => m.NotificationsPage));
 const OfflinePage = lazyPage(() => import("@/features/system/OfflinePage").then((m) => m.OfflinePage));
+const SystemCheckPage = lazyPage(() =>
+  import("@/features/system/SystemCheckPage").then((m) => m.SystemCheckPage),
+);
 const ScanConfigurationPage = lazyPage(() =>
   import("@/features/system/ScanConfigurationPage").then((m) => m.ScanConfigurationPage),
 );
@@ -222,6 +225,14 @@ export function App() {
             element={
               <ProtectedRoute permission="system:manage">
                 <OfflinePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="system-check"
+            element={
+              <ProtectedRoute permission="system:manage">
+                <SystemCheckPage />
               </ProtectedRoute>
             }
           />

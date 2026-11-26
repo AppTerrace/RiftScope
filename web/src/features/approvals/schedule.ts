@@ -1,9 +1,10 @@
 /* When a schedule would run once approved, in words: its cadence in the
    reader's own time, until when, and how many times. The rules are the
-   API's (api/app/scanning/schedules.py, `next_run`): a schedule's times are
-   kept in UTC; approving it counts the next run from the moment it is
-   approved. */
+   API's (api/app/scanning/schedules.py, `next_run`): a schedule's time of
+   day and weekdays are those of its own zone (UTC unless it names one);
+   approving it counts the next run from the moment it is approved. */
 import { fmt, shortDate } from "@/features/home/format";
+import { dateIn, zonedTime } from "@/lib/timezones";
 import type { ScanSchedule } from "@/lib/types_scans";
 
 const HOUR = 3600_000;
@@ -13,7 +14,7 @@ const MOST = 5000;
 
 const DAYS_PLURAL = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
 
-type Cadence = Pick<ScanSchedule, "cadence" | "interval_hours" | "time_of_day" | "weekdays">;
+type Cadence = Pick<ScanSchedule, "cadence" | "interval_hours" | "time_of_day" | "weekdays" | "timezone">;
 
 /** The run times after `from` and before `until` (milliseconds), the first
  *  `most` of them. */
@@ -26,13 +27,17 @@ export function runTimes(s: Cadence, from: number, until: number, most = MOST): 
   }
   const [h, m] = (s.time_of_day ?? "00:00").split(":").map(Number);
   const days = s.cadence === "weekly" ? new Set(s.weekdays ?? []) : null;
-  const start = new Date(from);
-  let day = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
-  for (; day < until && out.length < most; day += DAY) {
-    const t = day + (h ?? 0) * HOUR + (m ?? 0) * 60_000;
-    if (t <= from || t >= until) continue;
-    // The API numbers weekdays from Monday (0) to Sunday (6).
-    if (days && !days.has((new Date(day).getUTCDay() + 6) % 7)) continue;
+  const zone = s.timezone || "UTC";
+  // The calendar days of the schedule's zone, from the one `from` falls on.
+  const start = dateIn(zone, from);
+  const last = Math.ceil((until - from) / DAY) + 2;
+  for (let i = 0; i <= last && out.length < most; i++) {
+    const t = zonedTime(zone, start.year, start.month, start.day + i, h ?? 0, m ?? 0);
+    if (t >= until) break;
+    if (t <= from) continue;
+    // The API numbers weekdays from Monday (0) to Sunday (6), in the zone.
+    const weekday = (new Date(Date.UTC(start.year, start.month, start.day + i)).getUTCDay() + 6) % 7;
+    if (days && !days.has(weekday)) continue;
     out.push(t);
   }
   return out;

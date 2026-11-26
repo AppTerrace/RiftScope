@@ -1,5 +1,6 @@
 import { scanStatusLabel } from "@/features/scans/queue";
 import { dateTime } from "@/lib/format";
+import { browserZone } from "@/lib/timezones";
 import type { ScanSchedule, ScanScheduleBody, ScheduleCadence } from "@/lib/types_scans";
 
 export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
@@ -8,12 +9,21 @@ export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as con
 export interface CadenceDraft {
   cadence: ScheduleCadence;
   intervalHours: string;
-  /** "HH:MM", UTC. */
+  /** "HH:MM", in `zone`. */
   time: string;
   weekdays: number[];
+  /** The IANA zone the time and the days are in. */
+  zone: string;
 }
 
-export const EMPTY_CADENCE: CadenceDraft = { cadence: "daily", intervalHours: "24", time: "02:00", weekdays: [0] };
+/** A new schedule's time is the reader's own: 02:00 means 02:00 where they are. */
+export const EMPTY_CADENCE: CadenceDraft = {
+  cadence: "daily",
+  intervalHours: "24",
+  time: "02:00",
+  weekdays: [0],
+  zone: browserZone(),
+};
 
 export function cadenceFrom(s: ScanSchedule): CadenceDraft {
   return {
@@ -21,6 +31,8 @@ export function cadenceFrom(s: ScanSchedule): CadenceDraft {
     intervalHours: String(s.interval_hours ?? 24),
     time: s.time_of_day ?? "02:00",
     weekdays: s.weekdays ?? [0],
+    // An interval has no time of day; should it become one, the reader's zone is offered.
+    zone: s.cadence === "interval" ? browserZone() : s.timezone || "UTC",
   };
 }
 
@@ -30,22 +42,29 @@ export function cadenceProblem(d: CadenceDraft): string {
     const n = Number(d.intervalHours);
     return Number.isInteger(n) && n >= 1 && n <= 1440 ? "" : "Between 1 and 1,440 hours";
   }
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time)) return "A time as HH:MM (UTC)";
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.time)) return "A time as HH:MM";
   if (d.cadence === "weekly" && d.weekdays.length === 0) return "Pick at least one day";
   return "";
 }
 
 export function cadenceBody(
   d: CadenceDraft,
-): Pick<ScanScheduleBody, "cadence" | "interval_hours" | "time_of_day" | "weekdays"> {
+): Pick<ScanScheduleBody, "cadence" | "interval_hours" | "time_of_day" | "weekdays" | "timezone"> {
   if (d.cadence === "interval") {
-    return { cadence: "interval", interval_hours: Number(d.intervalHours), time_of_day: null, weekdays: null };
+    return {
+      cadence: "interval",
+      interval_hours: Number(d.intervalHours),
+      time_of_day: null,
+      weekdays: null,
+      timezone: "UTC",
+    };
   }
   return {
     cadence: d.cadence,
     interval_hours: null,
     time_of_day: d.time,
     weekdays: d.cadence === "weekly" ? [...d.weekdays].sort((a, b) => a - b) : null,
+    timezone: d.zone,
   };
 }
 

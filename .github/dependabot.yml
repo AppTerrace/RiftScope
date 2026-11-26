@@ -1,0 +1,21 @@
+# Weekly, one pull request per ecosystem: the packages the API and the web app
+# are locked to, the base images, and the actions the workflows use. CI's
+# "Dependencies with known vulnerabilities" job says when one cannot wait.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /api
+    schedule: {interval: weekly}
+    groups:
+      api: {patterns: ["*"]}
+  - package-ecosystem: npm
+    directory: /web
+    schedule: {interval: weekly}
+    groups:
+      web: {patterns: ["*"]}
+  - package-ecosystem: docker
+    directories: [/api, /web, /deploy]
+    schedule: {interval: weekly}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}

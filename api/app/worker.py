@@ -133,6 +133,9 @@ def main() -> None:
         loop.poll_seconds,
         loop.tick_seconds,
     )
+    # Beside the loop: whether the scan's browser starts here, for the system
+    # check. It takes a few seconds and the queue does not wait for it.
+    threading.Thread(target=loop.look_around, daemon=True, name="scan-worker-look").start()
     failed = False
     try:
         loop.run_forever()

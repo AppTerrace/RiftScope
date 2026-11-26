@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
+  Stethoscope,
   UsersRound,
 } from "lucide-react";
 
@@ -105,6 +106,9 @@ export const ADMIN_NAV: NavItem[] = [
   { id: "licensing", label: "Licensing & offline", to: "/admin/licensing", icon: KeyRound,
     group: "Admin", section: "Installation", key: "e", permission: "system:manage",
     description: "Signed licenses and offline content bundles" },
+  { id: "system-check", label: "System check", to: "/admin/system-check", icon: Stethoscope,
+    group: "Admin", section: "Installation", key: "y", permission: "system:manage",
+    description: "Whether the scanner, its browser and its engines work on this server" },
 ];
 
 /** Starting work from anywhere: the command palette's Start group and the N

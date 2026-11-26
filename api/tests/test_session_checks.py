@@ -10,6 +10,7 @@ import json
 import time
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from cvss import CVSS3
 
 from app.enums import Confidence, Severity, TargetAuthKind
@@ -347,3 +348,46 @@ def test_a_run_reports_the_default_sign_in_of_an_account_it_was_given() -> None:
     with serving() as shop:
         found, gaps, limits = _run(shop, "alice")
         assert "Account signs in with a default password" not in {f.title for f in found}
+
+
+# ── the secrets a token is tried against ─────────────────────────────────────
+
+
+def _hs256(secret: str, claims: dict | None = None) -> str:
+    def part(value: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    signing_input = f"{part({'alg': 'HS256', 'typ': 'JWT'})}.{part(claims or {'sub': 'u1'})}"
+    made = hmac.new(secret.encode(), signing_input.encode(), hashlib.sha256).digest()
+    return f"{signing_input}.{base64.urlsafe_b64encode(made).rstrip(b'=').decode()}"
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "secret",
+        "random",
+        "your-256-bit-secret",
+        "keyboard cat",
+        "CHANGEME",
+        "Secret",
+        "My-Secret",
+        "",
+    ],
+)
+def test_a_token_signed_with_a_well_known_secret_is_recognised(secret: str) -> None:
+    """As written, in capitals, capitalised — and with no key at all."""
+    assert session_checks.signed_with(_hs256(secret), "HS256") == secret
+
+
+def test_a_token_signed_with_a_secret_of_its_own_is_not() -> None:
+    assert session_checks.signed_with(_hs256("f3b1c9a07d5e42c88a6f0e1d"), "HS256") is None
+    # An algorithm that is not a shared-secret one says nothing of a secret.
+    assert session_checks.signed_with(_hs256("secret"), "RS256") is None
+
+
+def test_the_candidates_are_each_tried_once() -> None:
+    tried = list(session_checks.candidate_secrets())
+    assert len(tried) == len(set(tried))
+    # A few hundred hashes: nothing a scan notices.
+    assert 150 < len(tried) < 1000

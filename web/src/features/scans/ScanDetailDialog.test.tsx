@@ -266,10 +266,10 @@ describe("scan detail · a network range's scan", () => {
 
   it("names its two checks and says how many hosts were found and asked", async () => {
     const dialog = within(await open());
-    const discovery = await dialog.findByRole("button", { name: /^Host discovery/ });
+    const discovery = (await dialog.findByRole("button", { name: /^Host discovery/ })).closest("div")!;
     expect(discovery).toHaveTextContent("2 hosts found");
     expect(within(discovery).getByTitle("10.0.0.5, 10.0.0.9")).toBeInTheDocument();
-    const services = dialog.getByRole("button", { name: /^Network services/ });
+    const services = dialog.getByRole("button", { name: /^Network services/ }).closest("div")!;
     expect(services).toHaveTextContent("2 hosts asked");
     // That is about a page a web check shares; a port scan fetches none.
     expect(services).not.toHaveTextContent("reused the page already fetched");

@@ -1,0 +1,120 @@
+# Install and run RiftScope
+
+For the person who runs the server. It covers a first installation with Docker
+Compose and what to do afterwards; `deploy/README.md` is the reference for
+every setting, the air-gapped installation and Coolify.
+
+## What you need
+
+- A Linux host with Docker and the Compose plugin. Plan for 4 CPU cores, 8 GB
+  of memory and 40 GB of disk: the scanner image is about 3 GB (it carries
+  Chromium, Nuclei, ZAP, jadx and apktool) and MobSF is larger.
+- A way from that host to the systems you are authorized to test, and no more
+  than that (`deploy/README.md`, *Network posture*).
+- An address people will use, with TLS in front of it (a reverse proxy).
+
+## Install
+
+1. Copy the settings and fill in the three secrets, each a long random value
+   (`openssl rand -hex 32`):
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Set `RS_SECRET_KEY`, `RS_DB_PASSWORD` and `RS_MOBSF_API_KEY`, and
+   `RS_PUBLIC_URL` to the address people will use. **Keep `RS_SECRET_KEY`
+   safe and backed up**: it encrypts the stored logins of targets.
+
+2. Start it:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   Five things start: the database, the API, the scanner (`worker`), MobSF and
+   the web application. The first start downloads and builds for a while.
+
+3. Sign in at your address as `admin@riftscope.local` (or `RS_ADMIN_EMAIL`).
+   If you set no `RS_ADMIN_PASSWORD`, the password was generated and printed
+   once:
+
+   ```bash
+   docker compose logs api | grep -i password
+   ```
+
+## Check the installation
+
+Open **Admin → System check**. It looks at the database, the process that runs
+scans, the scan's browser, the engines in the image, mail, updates, the
+address and the disk, and says for each how it stands and what to do where it
+does not stand well.
+
+| It says | Meaning |
+|---|---|
+| OK | It works. |
+| Warning | It works, and something about it should be known — for example, the scan's browser runs without its sandbox. |
+| Problem | Something that was set up does not work. Fix this before scanning. |
+| Not set up | An optional part nobody configured (mail, the callback listener, updates). |
+
+The same is served for a monitoring system at `/api/system/checks?strict=true`,
+which answers 503 while a problem stands; `/api/system/scan-monitor?strict=true`
+does the same for the scan queue.
+
+### The scan's browser and its sandbox
+
+Scans open pages of the target in Chromium. `.env.example` gives the scanner a
+Docker profile (`RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json`) that lets
+Chromium keep its sandbox. Where a host still refuses it, the browser runs
+without the sandbox and the system check says so. `RS_RENDER_SANDBOX=required`
+forbids that; scans then say that their browser did not start.
+
+## Then
+
+- **License.** Without one RiftScope runs as Community (2 tester seats, 5
+  active targets, 1 scan at a time, watermarked reports). Install a license
+  file or paste a license key under **Admin → Licensing & offline**.
+- **Content.** Nuclei needs templates and the CVE checks need their database:
+  install a content bundle on the same page, or let it check the vendor's
+  Update Server (`RS_UPDATE_SERVER_URL`).
+- **People.** Add users under **Admin → Users**, or connect single sign-on
+  (`RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID`, `RS_OIDC_CLIENT_SECRET`).
+- **Mail.** `RS_SMTP_HOST` and its companions, then a channel under
+  **Admin → Notifications**.
+
+## Keep it running
+
+- **Back up** on a schedule and copy the result off the host:
+
+  ```bash
+  deploy/backup.sh /srv/backups
+  ```
+
+  A backup is the database and the content volume. `RS_SECRET_KEY` is not in
+  it and is needed to use it.
+
+- **Restore** into a running stack with the same `RS_SECRET_KEY`:
+
+  ```bash
+  deploy/restore.sh /srv/backups/riftscope-<time> --yes
+  ```
+
+- **Upgrade**: read `CHANGELOG.md`, back up, get the new version,
+  `docker compose up -d`, and open the system check. The API applies the
+  database changes when it starts. To go back, start the previous version and
+  restore the backup.
+
+Each of these is described in full in `deploy/README.md`, *Backup, restore and
+upgrade*.
+
+## If something is wrong
+
+| What you see | Where to look |
+|---|---|
+| A scan's checks end *Incomplete* or *Not available* | **Admin → System check**; then the ⓘ beside the check on the scan's page (administrators only), which shows what the run recorded. |
+| Approved scans stay *Queued* | The scanner is not running: `docker compose ps worker`, `docker compose logs worker`. |
+| Nobody can sign in after a restart | `docker compose logs api`: the API refuses to start on a placeholder `RS_SECRET_KEY`. |
+| A deploy stops with "opening seccomp profile failed" | `RS_SECCOMP_PROFILE` names a file that is not there. Point it at `deploy/seccomp-chromium.json`, or set it to `builtin`. |
+
+When asking for help, quote the version and build from the account menu →
+**About RiftScope**.

@@ -11,6 +11,16 @@ listed as theirs to test, not passed over.
 > **Authorized use only.** Nothing is scanned until target ownership is verified
 > and a signed Rules of Engagement is on file. Unauthorized scanning is illegal.
 
+## Guides
+
+- [Install and run RiftScope](docs/guide/install.md) — for whoever runs the
+  server: a first installation, the system check, backups and upgrades.
+- [Using RiftScope](docs/guide/using.md) — for testers and the people who read
+  results: an assessment from its project to its report.
+- [`deploy/README.md`](deploy/README.md) — every deployment setting, the
+  air-gapped installation and Coolify.
+- [`CHANGELOG.md`](CHANGELOG.md) and [`SECURITY.md`](SECURITY.md).
+
 ## Non-negotiable invariants
 
 These hold in every phase of the build:
