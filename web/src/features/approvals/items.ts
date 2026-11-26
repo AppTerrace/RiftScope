@@ -1,24 +1,38 @@
 import { capitalize, fmt } from "@/features/home/format";
+import { planFacts as factsOfPlan, type PlanChange, type PlanLike } from "@/features/scans/planFacts";
 import { errorReasons } from "@/lib/api";
 import { PRIORITY, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
-import type { Finding, Priority, ScanIntensity, ScanPlan, ScanProfile, ScanRow } from "@/lib/types";
+import type { Finding, Priority, ScanIntensity, ScanProfile, ScanRow, TargetType } from "@/lib/types";
 import type { AgentKind, AiProposal } from "@/lib/types_ext";
+import type { LetterReview, ScheduleRow } from "./types";
 
 /** The kinds of decision the inbox holds, in the order its tabs list them. */
-export type ApprovalKind = "scan" | "round" | "ai";
-export const APPROVAL_KINDS: readonly ApprovalKind[] = ["scan", "round", "ai"];
+export type ApprovalKind = "scan" | "round" | "letter" | "schedule" | "ai";
+export const APPROVAL_KINDS: readonly ApprovalKind[] = ["scan", "round", "letter", "schedule", "ai"];
 
 export const KIND_TAB: Record<ApprovalKind, string> = {
   scan: "Scan plans",
   round: "Pentest rounds",
+  letter: "Letters",
+  schedule: "Schedules",
   ai: "AI proposals",
 };
 
+interface ItemBase {
+  key: string;
+  at: string;
+  /** It waits for someone else, and why: shown, never counted as needing this person. */
+  waiting?: string;
+}
+
 /** One decision waiting for a person: a scan plan (a pentest's round is one
- *  too, once planned), or an AI proposal (the round designer's included). */
+ *  too, once planned), an authorization letter, a schedule, or an AI
+ *  proposal (the round designer's included). */
 export type ApprovalItem =
-  | { kind: "scan" | "round"; key: string; at: string; scan: ScanRow; proposal?: undefined }
-  | { kind: "round" | "ai"; key: string; at: string; proposal: AiProposal; scan?: undefined };
+  | (ItemBase & { kind: "scan" | "round"; scan: ScanRow })
+  | (ItemBase & { kind: "round" | "ai"; proposal: AiProposal })
+  | (ItemBase & { kind: "letter"; letter: LetterReview })
+  | (ItemBase & { kind: "schedule"; schedule: ScheduleRow });
 
 /** What approving a proposal applies needs, besides ai:approve: the same
  *  permission the change itself takes (api/app/ai/agents, `apply_permission`). */
@@ -36,27 +50,60 @@ export const APPLY_PERMISSION: Record<AgentKind, string> = {
 
 type Can = (permission: string) => boolean;
 
-/** Whether this person can accept or reject the proposal. */
+/** Whether this person can approve or reject the proposal. */
 export function canDecideProposal(p: Pick<AiProposal, "agent">, can: Can): boolean {
   return can("ai:approve") && can("ai:propose") && can(APPLY_PERMISSION[p.agent] ?? "ai:approve");
 }
 
-/** Every decision this person may take, scan plans first, newest first within
- *  a kind. Plans take scans:run; proposals take ai:approve and the permission
- *  of the change they make. */
-export function approvalItems(
-  scans: readonly ScanRow[] | undefined,
-  proposals: readonly AiProposal[] | undefined,
-  can: Can,
-): ApprovalItem[] {
+/** The kinds this person decides: plans and schedules with scans:run,
+ *  letters with targets:verify, proposals with ai:approve. */
+export function decidedKinds(can: Can): ApprovalKind[] {
+  const plans = can("scans:run");
+  const ai = can("ai:approve") && can("ai:propose");
+  return APPROVAL_KINDS.filter((k) =>
+    k === "scan" || k === "schedule" ? plans : k === "round" ? plans || ai : k === "letter" ? can("targets:verify") : ai,
+  );
+}
+
+export interface ApprovalSources {
+  scans?: readonly ScanRow[];
+  proposals?: readonly AiProposal[];
+  letters?: readonly LetterReview[];
+  schedules?: readonly ScheduleRow[];
+}
+
+export const SECOND_PERSON = "You asked for it: the approval policy needs someone else to approve it.";
+export const SECOND_PERSON_SCHEDULE = "You last changed it: the approval policy needs someone else to approve it.";
+
+/** A schedule that runs only once a person approves it: switched on, with no
+ *  standing approval that holds. */
+export const awaitsApproval = (s: Pick<ScheduleRow, "enabled" | "approval_problem">) => s.enabled && !!s.approval_problem;
+
+/** Every decision this person may take, in the order of the tabs and newest
+ *  first within a kind. What waits for someone else — their own plan, when
+ *  the approval policy asks for a second person, or a letter they uploaded —
+ *  is kept, marked `waiting`, after the rest. */
+export function approvalItems(sources: ApprovalSources, can: Can, me: string | null | undefined): ApprovalItem[] {
   const out: ApprovalItem[] = [];
   if (can("scans:run")) {
-    for (const s of scans ?? []) {
+    for (const s of sources.scans ?? []) {
       if (s.status !== "awaiting_approval") continue;
-      out.push({ kind: s.pentest_id ? "round" : "scan", key: `scan:${s.id}`, at: s.created_at, scan: s });
+      const waiting = s.plan.second_approver_required && s.requested_by === me ? SECOND_PERSON : undefined;
+      out.push({ kind: s.pentest_id ? "round" : "scan", key: `scan:${s.id}`, at: s.created_at, scan: s, waiting });
+    }
+    for (const s of sources.schedules ?? []) {
+      if (!awaitsApproval(s)) continue;
+      const waiting = s.second_approver_required && s.changed_by === me ? SECOND_PERSON_SCHEDULE : undefined;
+      out.push({ kind: "schedule", key: `schedule:${s.id}`, at: s.updated_at, schedule: s, waiting });
     }
   }
-  for (const p of proposals ?? []) {
+  if (can("targets:verify")) {
+    for (const l of sources.letters ?? []) {
+      const waiting = l.can_approve ? undefined : l.cannot_approve_reason || "Another Lead or Admin approves it.";
+      out.push({ kind: "letter", key: `letter:${l.project_id}:${l.document_id}`, at: l.uploaded_at, letter: l, waiting });
+    }
+  }
+  for (const p of sources.proposals ?? []) {
     if (p.status !== "pending" || !canDecideProposal(p, can)) continue;
     out.push({
       kind: p.agent === "round_designer" ? "round" : "ai",
@@ -65,13 +112,18 @@ export function approvalItems(
       proposal: p,
     });
   }
-  const rank = (i: ApprovalItem) => APPROVAL_KINDS.indexOf(i.kind) * 2 + (i.scan ? 0 : 1);
+  const rank = (i: ApprovalItem) => (i.waiting ? 100 : 0) + APPROVAL_KINDS.indexOf(i.kind) * 2 + ("proposal" in i ? 1 : 0);
   return out.sort((a, b) => rank(a) - rank(b) || Date.parse(b.at) - Date.parse(a.at));
 }
 
+/** How many decisions wait for this person, by kind: what waits for someone else is not counted. */
 export function countByKind(items: readonly ApprovalItem[]): Record<ApprovalKind | "all", number> {
-  const out = { all: items.length, scan: 0, round: 0, ai: 0 };
-  for (const i of items) out[i.kind] += 1;
+  const out = { all: 0, scan: 0, round: 0, letter: 0, schedule: 0, ai: 0 };
+  for (const i of items) {
+    if (i.waiting) continue;
+    out.all += 1;
+    out[i.kind] += 1;
+  }
   return out;
 }
 
@@ -88,62 +140,42 @@ export interface Fact {
   tone?: "safe" | "danger";
 }
 
-/** What each state-changing class leaves on the target, in a few words. The
- *  plan's own notes say it in full (Review). */
-const CHANGES: Record<string, string> = {
-  active_sql_injection: "forms sent again and again (SQL injection)",
-  command_injection: "forms sent again and again (command injection)",
-  brute_force: "wrong sign-ins: an account may lock",
-  file_upload_abuse: "small test files left behind",
-  api_access_control: "objects changed as other accounts, then restored",
-  api_input_validation: "API writes with values it should refuse",
-  business_flow: "what the flow makes is made and stays",
-};
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
-const NETWORK = new Set(["host_discovery", "network_services"]);
-
-const minutes = (seconds: number | undefined) => Math.max(1, Math.round((seconds ?? 0) / 60));
+function changesFact(changes: readonly PlanChange[]): Fact {
+  if (changes.length === 0) return { label: "Changes to the target", value: "None", tone: "safe" };
+  const titles = changes.map((c) => c.title);
+  const value =
+    titles.length <= 2 ? titles.join("; ") : `${titles.slice(0, 2).join("; ")} and ${fmt(titles.length - 2)} more`;
+  return { label: "Changes to the target", value, tone: "danger" };
+}
 
 /** Sends, Changes to the target, Limits: what a reviewer asks of a plan
- *  before anything else. */
-export function planFacts(plan: Partial<ScanPlan>, destructive: boolean): Fact[] {
-  const checks = plan.test_classes ?? [];
-  const network = checks.some((c) => NETWORK.has(c));
-  const rangeOnly = checks.length > 0 && checks.every((c) => NETWORK.has(c));
+ *  before anything else, as its card says them. The facts are the plan's own
+ *  summary's (scans/planFacts.ts): one rule for both. */
+export function cardFacts(plan: PlanLike, destructive: boolean): Fact[] {
+  const f = factsOfPlan(plan, destructive);
+  const facts: Fact[] = [
+    {
+      label: "Sends",
+      // Connection attempts mean little without what they go to.
+      value: f.range ? `${f.methods} · ${lowerFirst(f.scope)}` : f.methods,
+      tone: f.destructive ? "danger" : undefined,
+    },
+    changesFact(f.changes),
+  ];
+  if (f.limits.length > 0) facts.push({ label: "Limits", value: f.limits.join(" + ") });
+  return facts;
+}
 
-  const sends: Fact = destructive
-    ? { label: "Sends", value: "State-changing requests too", tone: "danger" }
-    : {
-        label: "Sends",
-        value: rangeOnly ? "TCP connections only" : network ? "GET, HEAD, OPTIONS + TCP connections" : "GET, HEAD, OPTIONS",
-      };
-
-  let changes: Fact = { label: "Changes to the target", value: "None", tone: "safe" };
-  if (destructive) {
-    const named = [
-      ...(plan.destructive_classes ?? []).map((c) => CHANGES[c] ?? c.replace(/_/g, " ")),
-      ...(plan.zap_active ? ["ZAP attacks"] : []),
-      ...((plan.input_tests?.forms ?? []).some((f) => f.method === "POST") ? ["forms submitted by POST"] : []),
-    ];
-    const value =
-      named.length === 0
-        ? "Yes, see the plan"
-        : named.length <= 2
-          ? named.join("; ")
-          : `${named.slice(0, 2).join("; ")} and ${named.length - 2} more`;
-    changes = { label: "Changes to the target", value: value.charAt(0).toUpperCase() + value.slice(1), tone: "danger" };
-  }
-
-  const limits: string[] = [];
-  const unit = rangeOnly ? "connection attempts" : "requests";
-  if (plan.max_requests) limits.push(`${fmt(plan.max_requests)} ${unit}`);
-  else if (plan.estimated_requests) limits.push(`Up to ${fmt(plan.estimated_requests)} ${unit}`);
-  if (!rangeOnly) {
-    if (checks.includes("nuclei")) limits.push(`Nuclei ${minutes(plan.nuclei_timeout_seconds ?? 3600)} min`);
-    if (checks.includes("zap")) limits.push(`ZAP ${minutes(plan.zap_timeout_seconds ?? 900)} min`);
-  }
-
-  return limits.length > 0 ? [sends, changes, { label: "Limits", value: limits.join(" + ") }] : [sends, changes];
+/** What a schedule's runs would send: never state-changing (a schedule
+ *  cannot be), with a port scan when it asks for one. */
+export function scheduleSends(s: Pick<ScheduleRow, "checks" | "options">, type?: TargetType): string {
+  const checks =
+    type === "network_range"
+      ? ["host_discovery", "network_services"]
+      : [...(s.checks?.length ? s.checks : ["security_headers"]), ...(s.options?.port_scan ? ["network_services"] : [])];
+  return factsOfPlan({ test_classes: checks }, false).methods;
 }
 
 /* ── AI proposals ───────────────────────────────────────────────────────── */
@@ -174,6 +206,31 @@ export const AGENT_NAME: Record<AgentKind, string> = {
   round_designer: "Round designer",
 };
 
+/** Where an approved proposal goes: what approving it does (api/app/ai/agents, `apply`). */
+export function whereItGoes(p: Pick<AiProposal, "agent" | "proposed">): string {
+  switch (p.agent) {
+    case "triage":
+      return p.proposed.false_positive
+        ? "Approved, the finding is marked a false positive."
+        : "Approved, it becomes the finding's rating.";
+    case "remediation":
+      return "Approved, it becomes the finding's fix note.";
+    case "compliance":
+      return "Approved, the finding is mapped to these controls.";
+    case "planner":
+    case "input_tests":
+      return "Approved, it becomes a scan plan that waits here for approval.";
+    case "spec":
+      return "Approved, the catalog's functions are approved or left out as proposed.";
+    case "apk_review":
+      return "Approved, its findings join the app's findings.";
+    case "reporter":
+      return "Approved, it is kept as an approved draft; nothing in the project changes.";
+    default:
+      return "Approved, it is applied as proposed.";
+  }
+}
+
 /** Proposals about one finding: their card names the finding. */
 export const FINDING_AGENTS: ReadonlySet<AgentKind> = new Set(["triage", "remediation", "compliance"]);
 
@@ -202,6 +259,67 @@ export function proposalKinds(proposals: readonly Pick<AiProposal, "agent">[]): 
 /** The text of a proposed value, when it is one. */
 export const text = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(text).filter(Boolean) : []);
+
+/** What a proposal says in words, for its card: paragraphs, then lists under
+ *  a heading. Empty when its facts say all of it. */
+export interface ProposalText {
+  paragraphs: string[];
+  lists: { title: string; items: string[] }[];
+}
+
+export function proposalText(p: Pick<AiProposal, "agent" | "proposed" | "summary" | "title">): ProposalText {
+  const v = p.proposed;
+  const split = (s: string) => s.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+  switch (p.agent) {
+    case "reporter":
+      return {
+        paragraphs: split(text(v.executive_summary) || p.summary),
+        lists: [
+          { title: "Key risks", items: strings(v.key_risks) },
+          { title: "Next steps", items: strings(v.recommended_next_steps) },
+        ].filter((l) => l.items.length > 0),
+      };
+    case "remediation":
+      return {
+        paragraphs: [
+          ...split(text(v.summary) || p.summary),
+          ...(text(v.short_term) ? [`Short term: ${text(v.short_term)}`] : []),
+          ...(text(v.permanent_fix) ? [`Permanent fix: ${text(v.permanent_fix)}`] : []),
+        ],
+        lists: [],
+      };
+    case "triage":
+      return { paragraphs: [], lists: [] };
+    default:
+      return { paragraphs: p.summary && p.summary !== p.title ? split(p.summary) : [], lists: [] };
+  }
+}
+
+/** A rating that would leave the finding as it is: the same priority, score
+ *  and severity it has now. */
+export function sameRating(
+  p: Pick<AiProposal, "agent" | "proposed">,
+  finding: Pick<Finding, "priority" | "cvss4_score" | "severity"> | null | undefined,
+): boolean {
+  if (p.agent !== "triage" || !finding || p.proposed.false_positive) return false;
+  const score = Number(p.proposed.cvss4_score);
+  const severity = text(p.proposed.severity);
+  return (
+    !!finding.priority &&
+    finding.priority === text(p.proposed.priority) &&
+    Number.isFinite(score) &&
+    Math.abs((finding.cvss4_score ?? 0) - score) < 0.05 &&
+    (!severity || severity === finding.severity)
+  );
+}
+
+/** "P3 · CVSS 4.0 5.3": a rating in a line. */
+export const ratingWords = (f: Pick<Finding, "priority" | "cvss4_score">) =>
+  [f.priority ? PRIORITY[f.priority].label : null, f.cvss4_score ? `CVSS 4.0 ${f.cvss4_score.toFixed(1)}` : null]
+    .filter(Boolean)
+    .join(" · ");
+
 /** What a proposal would change, as facts for its card. With the finding it
  *  is about, a rating says what it changes from. */
 export function proposalFacts(
@@ -229,7 +347,9 @@ export function proposalFacts(
       ];
     }
     case "remediation":
-      return [{ label: "Proposes", value: text(v.summary) || text(v.permanent_fix) || p.summary || p.title }];
+    case "reporter":
+      // Its text says it, on the card.
+      return [];
     case "planner": {
       const profile = SCAN_PROFILE[text(v.profile) as ScanProfile]?.label;
       const intensity = SCAN_INTENSITY[text(v.intensity) as ScanIntensity]?.label;

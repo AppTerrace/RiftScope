@@ -330,6 +330,8 @@ def finding_row_out(
         assignee_name=assignee_name,
         found_by=run_ref_out(found_by),
         last_seen_by=run_ref_out(last_seen_by),
+        last_retest_at=finding.last_retest_at,
+        retest_reproduced=finding.retest_reproduced,
     )
 
 

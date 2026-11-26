@@ -38,7 +38,7 @@ export function NeedsYou({
     <Panel className="overflow-hidden">
       <PanelHeader
         title="Needs you"
-        info="What waits for you, for what your role can act on: plans to approve, findings to triage or fix, fixes to retest. Each row opens the list or the record it is about."
+        info="What waits for you, for what your role can act on: plans, rounds, letters, schedules and AI proposals to decide, a plan of yours that was rejected, findings to triage or fix, fixes to retest. Each row opens the list or the record it is about. A row with a hollow dot waits for someone else, and is not counted."
         actions={!isLoading && count > 0 ? <Badge tone="accent" mono>{count}</Badge> : undefined}
       />
       {isLoading ? (

@@ -6,7 +6,7 @@ enabling, deleting, approving and "run now" need ``scans:run``.
 
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -17,12 +17,12 @@ from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
 from app.enums import TargetType
 from app.gate import MOBILE_APP_REASON
-from app.models import ScanSchedule, User
+from app.models import Organization, Project, ScanSchedule, User
 from app.rbac import Permission
-from app.scan_schemas import ScanScheduleIn, ScanScheduleOut
+from app.scan_schemas import ScanScheduleIn, ScanScheduleOut, ScanScheduleRowOut
 from app.scanning import dispatch, schedules
 from app.scanning import settings as scan_settings
-from app.scoping import get_target_or_404
+from app.scoping import get_target_or_404, visible_projects
 from app.serializers import scan_out
 
 router = APIRouter(tags=["schedules"])
@@ -177,6 +177,51 @@ def create_schedule(
     )
     db.commit()
     return schedule_out(db, sched)
+
+
+@router.get("/schedules", response_model=list[ScanScheduleRowOut])
+def list_all_schedules(
+    user: Reader,
+    db: DbSession,
+    state: Literal["awaiting_approval"] | None = None,
+) -> list[ScanScheduleRowOut]:
+    """Every schedule of the targets ``user`` can see, the latest changed first.
+
+    ``state=awaiting_approval`` keeps those a person has to approve before
+    they run: switched on, in a project whose window has not closed, and
+    without a standing approval that holds (never given, cleared by a change,
+    or void since: see ``schedules.approval_problem``)."""
+    eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
+    rows = db.scalars(
+        select(ScanSchedule)
+        .where(ScanSchedule.project_id.in_(eng_ids))
+        .order_by(ScanSchedule.updated_at.desc(), ScanSchedule.id)
+    ).all()
+    now = datetime.now(UTC)
+    orgs: dict[uuid.UUID, str] = {}
+    out: list[ScanScheduleRowOut] = []
+    for sched in rows:
+        if state == "awaiting_approval" and (
+            not sched.enabled or schedules.window_closed(sched, now)
+        ):
+            continue
+        row = schedule_out(db, sched)
+        if state == "awaiting_approval" and not row.approval_problem:
+            continue
+        project = sched.target.project
+        if project.organization_id not in orgs:
+            org = db.get(Organization, project.organization_id)
+            orgs[project.organization_id] = org.name if org is not None else ""
+        out.append(
+            ScanScheduleRowOut(
+                **row.model_dump(),
+                target_label=sched.target.label,
+                target_hostname=sched.target.hostname,
+                project_name=project.name,
+                organization_name=orgs[project.organization_id],
+            )
+        )
+    return out
 
 
 @router.get("/schedules/{schedule_id}", response_model=ScanScheduleOut)

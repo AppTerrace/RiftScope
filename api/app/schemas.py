@@ -664,6 +664,10 @@ class ScanRowOut(ScanOut):
     # For a round of a pentest: how many findings its rounds reported between
     # them, each counted once (a finding two rounds report is one finding).
     pentest_findings: int | None = None
+    # Who decided the plan: approved it, or rejected it (none, and "", while it
+    # waits for a decision). The approver alone is also ``approved_by``.
+    decided_by: _uuid.UUID | None = None
+    decided_by_name: str = ""
 
 
 class ScanInputsOut(BaseModel):
@@ -1147,6 +1151,10 @@ class FindingRowOut(BaseModel):
     assignee_name: str = ""
     found_by: RunRefOut | None = None
     last_seen_by: RunRefOut | None = None
+    # The latest retest of a claimed fix: when, and whether it still saw the
+    # issue (null: never retested, or no verdict).
+    last_retest_at: datetime | None = None
+    retest_reproduced: bool | None = None
 
 
 class FindingViewsOut(BaseModel):
@@ -1946,3 +1954,38 @@ class AboutOut(BaseModel):
     # What the image was built from (RS_BUILD), "" when not recorded.
     build: str
     engines: list[AboutEngineOut]
+
+
+# ── Area A: authorization letters waiting for a second reviewer ─────────────
+
+
+class LetterTargetOut(BaseModel):
+    """A target a letter in review covers."""
+
+    id: _uuid.UUID
+    type: TargetType
+    label: str
+    hostname: str
+    base_url: str
+    # Who added it: they may not approve its letter.
+    registered_by_name: str
+
+
+class LetterReviewOut(BaseModel):
+    """One signed authorization letter waiting for review, with every target of
+    its project it covers. Approving it verifies them all at once."""
+
+    document_id: _uuid.UUID
+    filename: str
+    uploaded_at: datetime
+    uploaded_by_name: str
+    project_id: _uuid.UUID
+    project_name: str
+    organization_name: str
+    window_end: datetime
+    targets: list[LetterTargetOut]
+    # Whether the reader may approve it: not whoever uploaded the letter, nor
+    # whoever added a target it covers (the four-eyes rule of targets.py).
+    can_approve: bool
+    # Why not, in a sentence ("" when they may).
+    cannot_approve_reason: str = ""

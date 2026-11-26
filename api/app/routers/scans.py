@@ -458,6 +458,13 @@ def _scan_page(db: DbSession, response: Response, where, limit: int, offset: int
         names = dict(db.execute(select(User.id, User.name).where(User.id.in_(asked))).all())
         for row in out:
             row.requested_by_name = names.get(row.requested_by) or ""
+    # Who decided each plan, by name: whoever approved it, or rejected it.
+    deciders = {s.approved_by or s.decided_by for s in rows} - {None}
+    if deciders:
+        decided = dict(db.execute(select(User.id, User.name).where(User.id.in_(deciders))).all())
+        for scan, row in zip(rows, out, strict=True):
+            row.decided_by = scan.approved_by or scan.decided_by
+            row.decided_by_name = (decided.get(row.decided_by) or "") if row.decided_by else ""
     # A pentest's rounds are listed as one run: what they found between them.
     pentest_ids = {s.pentest_id for s in rows if s.pentest_id is not None}
     if pentest_ids:
