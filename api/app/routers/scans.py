@@ -586,7 +586,8 @@ def get_scan(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanPageOut:
         project_name=project.name,
         organization_name=project.organization.name,
         approved_by_name=name(scan.approved_by),
-        decided_by_name=name(scan.decided_by),
+        decided_by=scan.approved_by or scan.decided_by,
+        decided_by_name=name(scan.approved_by or scan.decided_by),
     )
 
 

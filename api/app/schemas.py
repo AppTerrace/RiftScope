@@ -1923,5 +1923,6 @@ class ScanPageOut(ScanRowOut):
     project_name: str = ""
     organization_name: str = ""
     approved_by_name: str = ""
-    # Who rejected the plan, for a rejected one.
+    # Who decided the plan: approved it, or rejected it (as a scan row says it).
+    decided_by: _uuid.UUID | None = None
     decided_by_name: str = ""

@@ -212,12 +212,12 @@ class ScanPresetOut(BaseModel):
     updated_at: datetime
 
 
-# ── Area D (Scans): every schedule the reader may see, named ────────────────
+# ── Area A: schedules across the targets a reader can see ───────────────────
 
 
 class ScanScheduleRowOut(ScanScheduleOut):
-    """A schedule as a list across targets shows it: its target, project and
-    client by name."""
+    """A schedule as a list across targets shows it (GET /schedules): with the
+    target and project it belongs to, by name."""
 
     target_label: str
     target_hostname: str
