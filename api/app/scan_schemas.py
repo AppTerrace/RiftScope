@@ -210,3 +210,16 @@ class ScanPresetOut(BaseModel):
     options: dict
     created_at: datetime
     updated_at: datetime
+
+
+# ── Area D (Scans): every schedule the reader may see, named ────────────────
+
+
+class ScanScheduleRowOut(ScanScheduleOut):
+    """A schedule as a list across targets shows it: its target, project and
+    client by name."""
+
+    target_label: str
+    target_hostname: str
+    project_name: str
+    organization_name: str

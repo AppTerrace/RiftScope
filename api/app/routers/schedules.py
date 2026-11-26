@@ -6,9 +6,9 @@ enabling, deleting, approving and "run now" need ``scans:run``.
 
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 
 from app import audit
@@ -17,12 +17,12 @@ from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
 from app.enums import TargetType
 from app.gate import MOBILE_APP_REASON
-from app.models import ScanSchedule, User
+from app.models import Project, ScanSchedule, User
 from app.rbac import Permission
-from app.scan_schemas import ScanScheduleIn, ScanScheduleOut
+from app.scan_schemas import ScanScheduleIn, ScanScheduleOut, ScanScheduleRowOut
 from app.scanning import dispatch, schedules
 from app.scanning import settings as scan_settings
-from app.scoping import get_target_or_404
+from app.scoping import get_target_or_404, visible_projects
 from app.serializers import scan_out
 
 router = APIRouter(tags=["schedules"])
@@ -137,6 +137,43 @@ def list_schedules(target_id: uuid.UUID, user: Reader, db: DbSession) -> list[Sc
         .order_by(ScanSchedule.created_at)
     )
     return [schedule_out(db, s) for s in rows]
+
+
+@router.get("/schedules", response_model=list[ScanScheduleRowOut])
+def list_all_schedules(
+    user: Reader,
+    db: DbSession,
+    state: Annotated[Literal["awaiting_approval"] | None, Query()] = None,
+) -> list[ScanScheduleRowOut]:
+    """Every schedule the reader may see, across the projects they see, each
+    with its target, project and client named.
+
+    ``state=awaiting_approval``: only those that wait for a person — switched
+    on, and without a standing approval that holds (never given, cleared by a
+    change, or lapsed), so they will not run until someone approves them."""
+    visible = select(visible_projects(select(Project.id), user).subquery().c.id)
+    rows = db.scalars(
+        select(ScanSchedule)
+        .where(ScanSchedule.project_id.in_(visible))
+        .order_by(ScanSchedule.created_at, ScanSchedule.id)
+    ).all()
+    out: list[ScanScheduleRowOut] = []
+    for sched in rows:
+        row = schedule_out(db, sched)
+        if state == "awaiting_approval" and not (sched.enabled and row.approval_problem):
+            continue
+        target = sched.target
+        project = target.project
+        out.append(
+            ScanScheduleRowOut(
+                **row.model_dump(),
+                target_label=target.label,
+                target_hostname=target.hostname,
+                project_name=project.name,
+                organization_name=project.organization.name,
+            )
+        )
+    return out
 
 
 @router.post(

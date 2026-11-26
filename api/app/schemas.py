@@ -1894,3 +1894,34 @@ class TargetSummaryOut(TargetRowOut):
     open_findings: dict[Severity, int]
     last_scan_at: datetime | None
     last_scan_status: ScanStatus | None
+
+
+# ── Area D (Scans): a plan read before it is made, the note that goes with it,
+#    and one scan as its own page shows it ─────────────────────────────────────
+
+
+class ScanPlanIn(ScanStartIn):
+    """A plan asked for, with what the person asking says to whoever approves it."""
+
+    note: str = Field(default="", max_length=2000)
+
+
+class ScanPlanPreviewOut(BaseModel):
+    """The plan a scan of a target would get now, read before it is made:
+    nothing is saved, nothing waits for approval, nobody is told."""
+
+    plan: dict
+    destructive: bool
+
+
+class ScanPageOut(ScanRowOut):
+    """One scan as its page shows it: its target, project and people by name
+    (never an address), so a tester need not read /users."""
+
+    target_label: str = ""
+    target_base_url: str = ""
+    project_name: str = ""
+    organization_name: str = ""
+    approved_by_name: str = ""
+    # Who rejected the plan, for a rejected one.
+    decided_by_name: str = ""

@@ -42,11 +42,14 @@ from app.scanning import changes as scan_changes
 from app.scanning import inputs as inventory
 from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
-from app.scanning.planner import build_plan
+from app.scanning.planner import ScanPlan, build_plan
 from app.schemas import (
     ScanDecisionIn,
     ScanInputsOut,
     ScanOut,
+    ScanPageOut,
+    ScanPlanIn,
+    ScanPlanPreviewOut,
     ScanRequestOut,
     ScanRowOut,
     ScanStartIn,
@@ -95,13 +98,10 @@ def _flow_plan(db: DbSession, target: Target, body: ScanStartIn) -> dict:
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
 
 
-@router.post(
-    "/targets/{target_id}/scans", response_model=ScanOut, status_code=status.HTTP_201_CREATED
-)
-def plan_scan(
-    target_id: uuid.UUID, body: ScanStartIn, actor: Runner, db: DbSession, request: Request
-) -> ScanOut:
-    """Step 1: build a plan. It AWAITS HUMAN APPROVAL before anything runs."""
+def _admit(db: DbSession, actor: User, target_id: uuid.UUID, body: ScanStartIn) -> Target:
+    """What a plan and its preview check before anything else: the kill
+    switch, the license for what is asked, the target (scope-checked) and a
+    request that cannot be one."""
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     # The license: what this request asks for, before anything is recorded.
@@ -127,6 +127,24 @@ def plan_scan(
             "ZAP's active scan sends attack requests: it needs ZAP in the plan and the "
             "destructive authorization — the scan's own and the project's",
         )
+    return target
+
+
+def _gate_refusal(e: TargetNotActionable) -> HTTPException:
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        {"message": "Target is not actionable; scan refused", "reasons": e.reasons},
+    )
+
+
+@router.post(
+    "/targets/{target_id}/scans", response_model=ScanOut, status_code=status.HTTP_201_CREATED
+)
+def plan_scan(
+    target_id: uuid.UUID, body: ScanPlanIn, actor: Runner, db: DbSession, request: Request
+) -> ScanOut:
+    """Step 1: build a plan. It AWAITS HUMAN APPROVAL before anything runs."""
+    target = _admit(db, actor, target_id, body)
 
     # The hard gate: refuse to even plan a scan on an unauthorized target.
     try:
@@ -156,11 +174,82 @@ def plan_scan(
             details={"reasons": e.reasons},
         )
         db.commit()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {"message": "Target is not actionable; scan refused", "reasons": e.reasons},
-        ) from e
+        raise _gate_refusal(e) from e
 
+    plan = _build(db, target, body)
+    # An earlier scan's input tests, or a flow: that and nothing else (_build).
+    again = body.input_tests_from is not None or body.flow_id is not None
+    document = plan_basis.stamp(plan.as_dict(), db, target)
+    # What the person asking says to whoever approves it, kept with the plan.
+    note = body.note.strip()
+    if note:
+        document["request_note"] = note
+    scan = Scan(
+        project_id=target.project_id,
+        target_id=target.id,
+        requested_by=actor.id,
+        status=ScanStatus.AWAITING_APPROVAL,
+        profile=body.profile,
+        intensity=body.intensity,
+        severity_floor=plan.severity_floor,
+        test_classes=[t.value for t in plan.test_classes],
+        destructive=body.destructive,
+        # With the fingerprint of what the plan does not freeze (the probe
+        # lists, the target's settings and credentials, ...): asked again at
+        # approval and at start.
+        plan=document,
+    )
+    db.add(scan)
+    db.flush()
+    audit.record(
+        db,
+        actor=actor,
+        action="scan.plan",
+        entity_type="scan",
+        entity_id=scan.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={
+            "profile": body.profile.value,
+            "intensity": body.intensity.value,
+            "estimated_requests": plan.estimated_requests,
+            "destructive": body.destructive,
+            "checks": [t.value for t in plan.test_classes],
+            "rate_per_second": plan.rate_per_second,
+            "crawl": plan.crawl,
+            **({"crawl_render": True} if plan.crawl_render else {}),
+            **({"input_tests_from": str(body.input_tests_from)} if again else {}),
+            **({"note": note} if note else {}),
+        },
+    )
+    notify.scan_awaiting_approval(db, scan)  # notification: a plan is waiting
+    db.commit()
+    return scan_out(scan)
+
+
+@router.post("/targets/{target_id}/scans/preview", response_model=ScanPlanPreviewOut)
+def preview_scan(
+    target_id: uuid.UUID, body: ScanStartIn, actor: Runner, db: DbSession
+) -> ScanPlanPreviewOut:
+    """The plan a scan of this target with these settings would get now — what
+    whoever approves it will read — made the way ``POST /targets/{id}/scans``
+    makes it and refused where that would be, but not saved: nothing waits for
+    approval and nobody is told until the plan is asked for. A target the gate
+    refuses is answered with the gate's reasons, and no attempt is recorded."""
+    target = _admit(db, actor, target_id, body)
+    try:
+        assert_actionable(target)
+    except TargetNotActionable as e:
+        raise _gate_refusal(e) from e
+    plan = _build(db, target, body)
+    return ScanPlanPreviewOut(plan=plan.as_dict(), destructive=body.destructive)
+
+
+def _build(db: DbSession, target: Target, body: ScanStartIn) -> ScanPlan:
+    """The plan a scan of ``target`` with these settings gets, once the gate
+    has let it through: the project's grants checked, an earlier scan's input
+    tests or a flow resolved, and a plan with nothing to run refused."""
     # Second-key check: a destructive scan requires the project to carry the
     # destructive grant (itself RoE-gated and manager-only). Without it, refuse.
     if body.destructive and not target.project.allow_destructive:
@@ -249,47 +338,7 @@ def plan_scan(
             "This plan has nothing to run: every selected check is switched off in "
             "Scan configuration (or none was selected)",
         )
-    scan = Scan(
-        project_id=target.project_id,
-        target_id=target.id,
-        requested_by=actor.id,
-        status=ScanStatus.AWAITING_APPROVAL,
-        profile=body.profile,
-        intensity=body.intensity,
-        severity_floor=plan.severity_floor,
-        test_classes=[t.value for t in plan.test_classes],
-        destructive=body.destructive,
-        # With the fingerprint of what the plan does not freeze (the probe
-        # lists, the target's settings and credentials, ...): asked again at
-        # approval and at start.
-        plan=plan_basis.stamp(plan.as_dict(), db, target),
-    )
-    db.add(scan)
-    db.flush()
-    audit.record(
-        db,
-        actor=actor,
-        action="scan.plan",
-        entity_type="scan",
-        entity_id=scan.id,
-        project_id=target.project_id,
-        target_id=target.id,
-        ip=client_ip(request),
-        details={
-            "profile": body.profile.value,
-            "intensity": body.intensity.value,
-            "estimated_requests": plan.estimated_requests,
-            "destructive": body.destructive,
-            "checks": [t.value for t in plan.test_classes],
-            "rate_per_second": plan.rate_per_second,
-            "crawl": plan.crawl,
-            **({"crawl_render": True} if plan.crawl_render else {}),
-            **({"input_tests_from": str(body.input_tests_from)} if again else {}),
-        },
-    )
-    notify.scan_awaiting_approval(db, scan)  # notification: a plan is waiting
-    db.commit()
-    return scan_out(scan)
+    return plan
 
 
 def _scoped_endpoints(db: DbSession, target, body: ScanStartIn) -> list[dict]:
@@ -513,9 +562,32 @@ def list_project_scans(
     return _scan_page(db, response, Scan.project_id == project_id, limit, offset)
 
 
-@router.get("/scans/{scan_id}", response_model=ScanOut)
-def get_scan(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanOut:
-    return scan_out(_get_scan(db, user, scan_id))
+@router.get("/scans/{scan_id}", response_model=ScanPageOut)
+def get_scan(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanPageOut:
+    """One scan, as its page shows it: its target, project and the people who
+    asked for it and decided on it, by name."""
+    scan = _get_scan(db, user, scan_id)
+    target = scan.target
+    project = target.project
+    people = [p for p in (scan.requested_by, scan.approved_by, scan.decided_by) if p]
+    names: dict[uuid.UUID, str] = dict(
+        db.execute(select(User.id, User.name).where(User.id.in_(people))).tuples().all()
+    )
+
+    def name(user_id: uuid.UUID | None) -> str:
+        return names.get(user_id, "") if user_id is not None else ""
+
+    return ScanPageOut(
+        **scan_out(scan).model_dump(),
+        target_hostname=target.hostname,
+        requested_by_name=name(scan.requested_by),
+        target_label=target.label,
+        target_base_url=target.base_url,
+        project_name=project.name,
+        organization_name=project.organization.name,
+        approved_by_name=name(scan.approved_by),
+        decided_by_name=name(scan.decided_by),
+    )
 
 
 @router.get("/scans/{scan_id}/inputs", response_model=ScanInputsOut)
