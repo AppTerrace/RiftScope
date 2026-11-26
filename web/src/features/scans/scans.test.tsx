@@ -1,11 +1,13 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { toastStore } from "@/lib/toast";
 import type { ScanRow } from "@/lib/types";
 import { apiError, renderApp, stubApi } from "@/test/harness";
 import { KillSwitch } from "./KillSwitch";
+import { ScanDetailDialog } from "./ScanDetailDialog";
 import { ScansDashboardPage } from "./ScansDashboardPage";
 import { ScansPanel } from "./ScansPanel";
 
@@ -66,20 +68,29 @@ describe("scan lists · keyboard access", () => {
       return undefined;
     });
 
-  it("opens a scan from the target's scan history without a mouse", async () => {
+  /** The list at `/`, and a scan's page at its own address. */
+  const withPage = (list: React.ReactNode) => (
+    <Routes>
+      <Route path="/" element={list} />
+      <Route path="/scans" element={list} />
+      <Route path="/scans/:scanId" element={<p>The scan's page</p>} />
+    </Routes>
+  );
+
+  it("opens a scan's page from the target's scan history without a mouse", async () => {
     api();
-    renderApp(<ScansPanel targetId="t1" />, { permissions: ["targets:read"] });
-    await screen.findByRole("button", { name: /^Open scan details: Full, Active, Completed/ });
-    await openByKeyboard(/^Open scan details/);
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    renderApp(withPage(<ScansPanel targetId="t1" />), { permissions: ["targets:read"] });
+    await screen.findByRole("link", { name: /^Open the scan: Full, Active, Completed/ });
+    await openByKeyboard(/^Open the scan/);
+    expect(await screen.findByText("The scan's page")).toBeInTheDocument();
   });
 
-  it("opens a scan from the dashboard without a mouse", async () => {
+  it("opens a scan's page from the dashboard without a mouse", async () => {
     api();
-    renderApp(<ScansDashboardPage />, { permissions: ["targets:read"], url: "/scans" });
-    await screen.findByRole("button", { name: "Open scan details: shop.example, Full, Completed" });
-    await openByKeyboard(/^Open scan details/);
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    renderApp(withPage(<ScansDashboardPage />), { permissions: ["targets:read"], url: "/scans" });
+    await screen.findByRole("link", { name: "Open the scan: shop.example, Full, Completed" });
+    await openByKeyboard(/^Open the scan/);
+    expect(await screen.findByText("The scan's page")).toBeInTheDocument();
   });
 });
 
@@ -113,8 +124,7 @@ describe("scan detail · an engine stopped at its time limit", () => {
       if (path === "/scans/s1/findings" || path.startsWith("/scans/s1/requests")) return [];
       return undefined;
     });
-    renderApp(<ScansPanel targetId="t1" />, { permissions: ["targets:read"] });
-    await userEvent.click(await screen.findByRole("button", { name: /^Open scan details/ }));
+    renderApp(<ScanDetailDialog scan={PARTIAL} open onOpenChange={() => {}} />, { permissions: ["targets:read"] });
     const dialog = await screen.findByRole("dialog");
 
     expect(await within(dialog).findByText("Partial results")).toBeInTheDocument();
@@ -149,8 +159,9 @@ describe("scan detail · an engine stopped at its time limit", () => {
       if (path === "/scans/s1/findings" || path.startsWith("/scans/s1/requests")) return [];
       return undefined;
     });
-    renderApp(<ScansPanel targetId="t1" />, { permissions: ["targets:read"] });
-    await userEvent.click(await screen.findByRole("button", { name: /^Open scan details/ }));
+    renderApp(<ScanDetailDialog scan={WHOLE as unknown as ScanRow} open onOpenChange={() => {}} />, {
+      permissions: ["targets:read"],
+    });
     const dialog = await screen.findByRole("dialog");
 
     // The run itself reads as a run that finished; what was left out is said beside it.
@@ -164,18 +175,61 @@ describe("scan detail · an engine stopped at its time limit", () => {
 describe("KillSwitch", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("says so when resuming fails", async () => {
+  const HALTED = {
+    scanning_halted: true,
+    halted_at: "2026-11-26T14:02:00Z",
+    halt_reason: "client asked",
+    halted_by_name: "Daniel Reyes",
+    can_resume: true,
+  };
+
+  it("says who halted it and why, asks before resuming, and says so when resuming fails", async () => {
     stubApi((method, path) => {
-      if (path === "/system/scan-state") return { scanning_halted: true, halted_at: null, halt_reason: "client asked" };
+      if (path === "/system/scan-state") return HALTED;
       if (path === "/system/resume" && method === "POST") return apiError(403, "Not allowed");
       return undefined;
     });
     renderApp(<KillSwitch />, { permissions: ["targets:read", "scans:run"] });
-    await userEvent.click(await screen.findByRole("button", { name: "Resume scanning" }));
+    expect(await screen.findByText(/by Daniel Reyes · 26 Nov 2026, \d\d:02 · “client asked”/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Resume…" }));
+    const ask = within(await screen.findByRole("dialog", { name: "Resume scanning?" }));
+    await userEvent.click(ask.getByRole("button", { name: "Resume scanning" }));
     await vi.waitFor(() =>
       expect(toastStore.getSnapshot()).toContainEqual(
         expect.objectContaining({ title: "Couldn't resume", description: "Not allowed", tone: "error" }),
       ),
     );
+  });
+
+  it("offers Resume only to whoever may resume", async () => {
+    stubApi((_method, path) => (path === "/system/scan-state" ? { ...HALTED, can_resume: false } : undefined));
+    renderApp(<KillSwitch />, { permissions: ["targets:read", "scans:run"] });
+    expect(await screen.findByText("Scanning is halted")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Resume/ })).not.toBeInTheDocument();
+  });
+
+  it("says what a halt stops and cancels, and asks why before halting", async () => {
+    const bodies: unknown[] = [];
+    stubApi((method, path, body) => {
+      if (path === "/system/scan-state") return { scanning_halted: false, halted_at: null, halt_reason: "" };
+      if (path === "/system/scan-monitor")
+        return { running: [{ id: "a" }, { id: "b" }], queue: { waiting: 3, oldest_wait_seconds: 5, awaiting_approval: 1 } };
+      if (path === "/system/kill-switch" && method === "POST") {
+        bodies.push(body);
+        return { scanning_halted: true, halted_at: null, halt_reason: "Client reported an outage" };
+      }
+      return undefined;
+    });
+    renderApp(<KillSwitch />, { permissions: ["targets:read", "scans:run"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Kill switch" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Halt all scanning?" }));
+    expect(await dialog.findByText(/2 running scans/)).toBeInTheDocument();
+    expect(dialog.getByText(/3 queued or approved/)).toBeInTheDocument();
+    const halt = dialog.getByRole("button", { name: "Halt everything" });
+    // The reason is shown to everyone until it resumes: it is asked for.
+    expect(halt).toBeDisabled();
+    await userEvent.type(dialog.getByRole("textbox", { name: "Why" }), "Client reported an outage");
+    await userEvent.click(halt);
+    await vi.waitFor(() => expect(bodies).toEqual([{ reason: "Client reported an outage" }]));
   });
 });
