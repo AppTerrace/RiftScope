@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button, Dialog, DialogClose, DialogContent } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, type ApiError } from "@/lib/api";
+import { dayTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { SystemState } from "@/lib/types";
 
@@ -31,9 +32,7 @@ export function HaltedLine() {
   });
   const s = state.data;
   if (!s?.scanning_halted) return null;
-  const when = s.halted_at
-    ? new Date(s.halted_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
-    : "";
+  const when = s.halted_at ? dayTime(s.halted_at) : "";
   const who = [s.halted_by_name ? `by ${s.halted_by_name}` : "", when].filter(Boolean).join(" · ");
   return (
     <span role="status" className="flex min-w-0 items-center gap-2 text-danger">

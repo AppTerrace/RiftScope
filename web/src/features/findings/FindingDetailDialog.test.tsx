@@ -484,7 +484,7 @@ describe("FindingsTable", () => {
     renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read", "targets:read"] });
     const row = (title: string) => within(screen.getByRole("row", { name: `Open finding: ${title}` }));
     expect(row("From a pentest").getByText("Pentest round 2")).toBeInTheDocument();
-    expect(row("From a pentest").getByText(/Nov 23, seen again Nov 24/)).toBeInTheDocument();
+    expect(row("From a pentest").getByText(/23 Nov, seen again 24 Nov/)).toBeInTheDocument();
     // The target by its name, its address under it.
     expect(row("From a pentest").getByRole("link", { name: "Shop web" })).toHaveAttribute("href", "/targets/t1");
     expect(row("From a pentest").getByText("shop.example")).toBeInTheDocument();

@@ -1,6 +1,6 @@
 /* What a finding is, where it stands and what can be done next, as the list,
    the finding's page and its dialog all say it. Pure functions, no requests. */
-import { isNetworkFinding } from "@/lib/format";
+import { dayDate, isNetworkFinding } from "@/lib/format";
 import { FINDING_STATUS, RETESTABLE_TEST_CLASSES } from "@/lib/labels";
 import type { Finding, FindingRow, FindingStatus, LatestRun, RunRef, ScanProfile } from "@/lib/types";
 
@@ -311,12 +311,10 @@ export function scoreRating(score: number): string {
 
 /* ── Dates ────────────────────────────────────────────────────────────────── */
 
-const sameYear = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const otherYear = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
-
-/** A day, as a list shows it: "Nov 23", with the year when it is not this one. */
+/** A day, as a list shows it: "23 Nov", with the year when it is not this
+ *  one ("23 Nov 2025"), in the order the app writes every date. */
 export function shortDate(iso: string | null | undefined, now = new Date()): string {
   if (!iso) return "";
-  const d = new Date(iso);
-  return (d.getFullYear() === now.getFullYear() ? sameYear : otherYear).format(d);
+  const day = dayDate(iso, "");
+  return new Date(iso).getFullYear() === now.getFullYear() ? day.replace(/ \d{4}$/, "") : day;
 }
