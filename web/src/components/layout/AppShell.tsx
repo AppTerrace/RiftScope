@@ -297,7 +297,10 @@ export function AppShell() {
     staleTime: 60_000,
   });
   const pending = usePendingApprovals();
-  const counts = { findings: views.data?.open, approvals: pending.count };
+  // The Findings badge counts the queue this person opens on: their own
+  // assigned findings for a developer, open work for everyone else.
+  const findingsCount = user?.role === "Developer" ? views.data?.mine : views.data?.open;
+  const counts = { findings: findingsCount, approvals: pending.count };
 
   const crumbs = useBreadcrumbs(location.pathname);
   // Remember the record on screen, for the command palette's "Recently opened".
