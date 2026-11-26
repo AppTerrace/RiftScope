@@ -162,8 +162,9 @@ export function useFindingActions(f: Finding) {
     patch.mutate({ body: { fix_note: fixNote }, said: "Fix note saved" });
   }
 
-  /** "Retest this check": a retest, or on an open finding a look again. */
-  const rerunKind = checkRerun(f, canRun);
+  /** "Retest this check": a retest, or on an open finding a look again —
+   *  not once the server has refused to re-run it. */
+  const rerunKind = autoRefused ? null : checkRerun(f, canRun);
   function rerun() {
     if (rerunKind === "verify") verify.mutate();
     else if (rerunKind === "retest") retest.mutate();

@@ -88,10 +88,11 @@ const ADVICE: FindingRemediation = {
 const STAFF = ["findings:read", "findings:triage", "targets:read"];
 
 /** Serves one finding; a PATCH changes it as asked. Returns the calls and the bodies sent. */
-function serve(initial: Finding, { history }: { history?: AuditPage } = {}) {
+function serve(initial: Finding, { history, refuse = [] }: { history?: AuditPage; refuse?: string[] } = {}) {
   let current = initial;
   const bodies: Record<string, unknown>[] = [];
   const calls = stubApi((method, path, body) => {
+    if (refuse.includes(`${method} ${path}`)) return apiError(409, "Target is not actionable; retest refused");
     if (path === "/findings/f1" && method === "GET") return current;
     if (path === "/findings/f1" && method === "PATCH") {
       bodies.push(body as Record<string, unknown>);
@@ -236,6 +237,18 @@ describe("FindingPage", () => {
     renderPage([...STAFF, "scans:run"]);
     await userEvent.click(await screen.findByRole("button", { name: /Retest this check/ }));
     await waitFor(() => expect(calls).toContain("POST /findings/f1/retest"));
+  });
+
+  it("falls back to a manual retest when the server refuses to re-run the check", async () => {
+    const { calls } = serve(finding({ status: "fix_claimed", allowed_transitions: ["retest", "in_progress"] }), {
+      refuse: ["POST /findings/f1/retest"],
+    });
+    renderPage([...STAFF, "scans:run"]);
+    await userEvent.click(await screen.findByRole("button", { name: /Retest this check/ }));
+    await waitFor(() => expect(calls).toContain("POST /findings/f1/retest"));
+    expect(await screen.findByText("The automated retest was refused.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send to manual retest" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Retest this check/ })).not.toBeInTheDocument();
   });
 
   it("offers no re-run for a finding written by hand", async () => {

@@ -351,6 +351,33 @@ describe("FindingsPage · saved views", () => {
   });
 });
 
+describe("FindingsPage · a finding written down by hand", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens the new finding's page once it is recorded", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/targets") {
+          return new Response(JSON.stringify([{ id: "t1", hostname: "shop.example", project_name: "Q4" }]), { headers: json });
+        }
+        if (init?.method === "POST" && url === "/api/targets/t1/findings") {
+          return new Response(JSON.stringify(row({ id: "new1", is_manual: true })), { status: 201, headers: json });
+        }
+        return serve(FINDINGS, url);
+      }),
+    );
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "New finding" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "New finding" }));
+    await userEvent.click(dialog.getByRole("combobox", { name: "Target" }));
+    await userEvent.click(await screen.findByRole("option", { name: /shop\.example/ }));
+    await userEvent.type(dialog.getByLabelText("Title"), "IDOR on invoice export");
+    await userEvent.click(dialog.getByRole("button", { name: "Add finding" }));
+    await vi.waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/findings/new1"));
+  });
+});
+
 describe("FindingsPage · changing many findings at once", () => {
   let all: FindingRow[] = [];
   const patches: { id: string; body: Record<string, unknown> }[] = [];

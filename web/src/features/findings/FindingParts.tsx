@@ -348,6 +348,9 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
       detail: dateTime(f.created_at),
     });
   }
+  if (f.lead) {
+    items.push({ key: "lead", tone: "neutral", title: "Not confirmed yet", detail: "The engine was not sure of it" });
+  }
   if (f.last_seen_by && f.found_by && f.last_seen_by.scan_id !== f.found_by.scan_id) {
     items.push({
       key: "again",

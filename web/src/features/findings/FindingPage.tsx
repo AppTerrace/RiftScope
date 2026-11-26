@@ -109,8 +109,13 @@ function FindingView({ finding: f }: { finding: Finding }) {
             <TabsList aria-label="Finding sections">
               <TabsTrigger value="details">Details</TabsTrigger>
               <TabsTrigger value="fix">Fix guidance</TabsTrigger>
-              <TabsTrigger value="history" count={history.data?.total || undefined}>
+              <TabsTrigger value="history">
                 History
+                {!!history.data?.total && (
+                  <span className="font-mono text-2xs text-fg-subtle tabular-nums">
+                    {history.data.total.toLocaleString()}
+                  </span>
+                )}
               </TabsTrigger>
             </TabsList>
           </div>

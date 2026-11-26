@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download, Plus, X } from "lucide-react";
 import { useState } from "react";
-import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
@@ -38,6 +38,7 @@ import { BulkBar } from "./BulkBar";
 import { exportFindingsCsv } from "./bulk";
 import { FindingsTable } from "./FindingsTable";
 import { FINDING_SORT_DESC_FIRST, FINDING_SORT_PARAM, type FindingSortKey } from "./findingSort";
+import { findingPath } from "./lifecycle";
 import { ManualFindingDialog } from "./ManualFindingDialog";
 
 type SevFilter = Severity | "all";
@@ -134,6 +135,11 @@ const EMPTY: Record<FindingView, [string, string]> = {
 
 const count = (n: number) => n.toLocaleString();
 
+/** A tab's count, with its thousands separated. */
+function Count({ n }: { n: number }) {
+  return <span className="font-mono text-2xs text-fg-subtle tabular-nums">{count(n)}</span>;
+}
+
 /** The findings queue (/findings). An address from before the finding's own
  *  page (/findings?finding=…) leads to that page. */
 export function FindingsPage() {
@@ -145,6 +151,7 @@ export function FindingsPage() {
 
 function FindingsQueue() {
   const { user, can } = useAuth();
+  const navigate = useNavigate();
   // The view and filters live in the URL: Home links to a view, and a list
   // can be shared by its address.
   const [params, setParams] = useQueryState({
@@ -239,7 +246,8 @@ function FindingsQueue() {
     (v) => v !== "mine" || user?.role === "Developer" || (counts?.mine ?? 0) > 0 || view === "mine",
   );
   const sevCounts = summary.data;
-  const [emptyTitle, emptyText] = EMPTY[view];
+  // With no finding at all, every view says how findings come.
+  const [emptyTitle, emptyText] = EMPTY[counts?.all === 0 ? "all" : view];
 
   return (
     <Tabs value={view} onValueChange={(v) => filter({ view: v === "open" ? "" : v, status: "" })}>
@@ -264,6 +272,8 @@ function FindingsQueue() {
               <Download /> Export CSV
             </Button>
             <ManualFindingDialog
+              // A finding written down by hand is triaged next: on its page.
+              onCreated={(f) => navigate(findingPath(f.id))}
               trigger={
                 <Button variant="primary">
                   <Plus /> New finding
@@ -275,8 +285,9 @@ function FindingsQueue() {
       >
         <TabsList aria-label="Saved views">
           {shown.map((v) => (
-            <TabsTrigger key={v} value={v} count={counts?.[v]} title={FINDING_VIEW[v].hint}>
+            <TabsTrigger key={v} value={v} title={FINDING_VIEW[v].hint}>
               {FINDING_VIEW[v].label}
+              {counts && <Count n={counts[v]} />}
             </TabsTrigger>
           ))}
         </TabsList>
