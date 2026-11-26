@@ -1,13 +1,18 @@
-/* A finding's own page: where it is and what showed it first, one next step
-   for where it stands, the rest under More, its trace, owner and rating. */
+/* A finding's own page: where it is and what showed it first, the Triage
+   area for those who decide about it, one next step for the person fixing
+   it, the rest under More, its trace, owner, rating and history, the AI's
+   proposals about it, and the list it was opened from. */
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AuditPage, Finding, FindingRemediation, RunRef } from "@/lib/types";
+import { toastStore } from "@/lib/toast";
+import type { Finding, FindingRemediation, FindingRow, Me, RunRef } from "@/lib/types";
+import type { AiProposal } from "@/lib/types_ext";
 import { apiError, renderApp, stubApi } from "@/test/harness";
 import { FindingPage } from "./FindingPage";
+import type { FindingHistoryEntry } from "./useFindingActions";
 
 const run = (over: Partial<RunRef> = {}): RunRef => ({
   scan_id: "s2",
@@ -86,10 +91,24 @@ const ADVICE: FindingRemediation = {
 };
 
 const STAFF = ["findings:read", "findings:triage", "targets:read"];
+const LEAD = [...STAFF, "findings:write", "findings:accept_risk", "projects:manage", "scans:run"];
+const DEVELOPER = ["findings:read", "findings:fix", "targets:read", "ai:propose"];
+const DEV: Me = { id: "u-dev", name: "Tom Lindqvist", role: "Developer" } as Me;
+const assignedToDev = { id: "u-dev", name: "Tom Lindqvist", email: null, role: null };
+
+interface Serve {
+  history?: FindingHistoryEntry[];
+  refuse?: string[];
+  /** The list the page is opened from: GET /findings answers with it. */
+  list?: FindingRow[];
+  proposals?: AiProposal[];
+  others?: Finding[];
+}
 
 /** Serves one finding; a PATCH changes it as asked. Returns the calls and the bodies sent. */
-function serve(initial: Finding, { history, refuse = [] }: { history?: AuditPage; refuse?: string[] } = {}) {
+function serve(initial: Finding, { history = [], refuse = [], list, proposals = [], others = [] }: Serve = {}) {
   let current = initial;
+  let rows = list ?? [];
   const bodies: Record<string, unknown>[] = [];
   const calls = stubApi((method, path, body) => {
     if (refuse.includes(`${method} ${path}`)) return apiError(409, "Target is not actionable; retest refused");
@@ -97,29 +116,55 @@ function serve(initial: Finding, { history, refuse = [] }: { history?: AuditPage
     if (path === "/findings/f1" && method === "PATCH") {
       bodies.push(body as Record<string, unknown>);
       current = { ...current, ...(body as Partial<Finding>) };
+      // A decision takes it out of To triage.
+      rows = rows.filter((r) => r.id !== "f1" || ["open", "reopened"].includes(current.status));
       return current;
     }
+    const other = others.find((o) => path === `/findings/${o.id}` && method === "GET");
+    if (other) return other;
     if (method === "POST" && path.startsWith("/findings/f1/")) {
       bodies.push(body as Record<string, unknown>);
+      if (path.endsWith("/false-positive-rule")) return { finding: current, rule: { id: "r1" }, also_marked: 2 };
       return current;
     }
+    if (method === "POST" && path.startsWith("/ai/proposals")) {
+      bodies.push({ path, ...(body as object) });
+      return { ...proposals[0], ...(body as object), id: "p-new", title: "Proposal" };
+    }
+    if (path.startsWith("/ai/proposals?")) return proposals;
     if (path === "/findings/f1/proof") return { exchanges: [], screenshot: null };
     if (path.startsWith("/findings/f1/remediation")) return ADVICE;
     if (path === "/findings/f1/issue") return { tracker: null, link: null };
+    if (path === "/findings/f1/history") return history;
     if (path === "/assignees") return [{ id: "u-sam", name: "Sam Developer", email: "sam@acme.test", role: "Developer" }];
     if (path === "/targets/t1") return { id: "t1", auth_kind: "none" };
-    if (path.startsWith("/audit?")) return history ?? { items: [], total: 0, limit: 100, offset: 0 };
+    if (path.startsWith("/findings?")) {
+      const p = new URLSearchParams(path.split("?")[1]);
+      const offset = Number(p.get("offset") ?? 0);
+      const page = rows.slice(offset, offset + Number(p.get("limit") ?? 200));
+      return new Response(JSON.stringify(page), {
+        headers: { "content-type": "application/json", "X-Total-Count": String(rows.length) },
+      });
+    }
     return undefined;
   });
   return { calls, bodies };
 }
 
-const renderPage = (permissions = STAFF, url = "/findings/f1") =>
+function Where() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="where">{pathname + search}</output>;
+}
+
+const renderPage = (permissions = STAFF, url = "/findings/f1", user: Me | null = null) =>
   renderApp(
-    <Routes>
-      <Route path="/findings/:findingId" element={<FindingPage />} />
-    </Routes>,
-    { permissions, url },
+    <>
+      <Routes>
+        <Route path="/findings/:findingId" element={<FindingPage />} />
+      </Routes>
+      <Where />
+    </>,
+    { permissions, url, user },
   );
 
 /** The steps under the More menu. */
@@ -131,6 +176,13 @@ async function moreActions(): Promise<string[]> {
 }
 
 const region = (name: string) => within(screen.getByRole("region", { name }));
+/** The page's primary buttons (the accent ones), wherever they are. */
+const primaries = () =>
+  screen
+    .getAllByRole("button")
+    .filter((b) => b.className.includes("bg-accent") && !b.getAttribute("role"))
+    .map((b) => b.textContent?.trim());
+const lastToast = () => toastStore.getSnapshot().at(-1);
 
 describe("FindingPage", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -141,7 +193,7 @@ describe("FindingPage", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "SQL injection in product search" })).toBeInTheDocument();
     expect(screen.getByText("Critical")).toBeInTheDocument();
     expect(screen.getByText("· fix now")).toBeInTheDocument();
-    expect(screen.getAllByText("Not re-tested")[0]).toBeInTheDocument();
+    expect(screen.getAllByText("Not checked by latest run")[0]).toBeInTheDocument();
     // Target · request · parameter · CWE · OWASP, the target linked to its page.
     expect(screen.getAllByRole("link", { name: "Shop web" })[0]).toHaveAttribute("href", "/targets/t1");
     expect(screen.getByText(/^parameter/)).toHaveTextContent("parameter q");
@@ -164,42 +216,167 @@ describe("FindingPage", () => {
     expect(await screen.findByRole("region", { name: "How to fix it" })).toBeInTheDocument();
   });
 
+  it("shows the team's note first on Details", async () => {
+    serve(finding({ triage_note: "Reproduced by hand: q=1%27 returns a MySQL error." }));
+    renderPage(["findings:read"]);
+    await screen.findByRole("heading", { level: 1 });
+    const panels = within(screen.getByRole("tabpanel"))
+      .getAllByRole("region")
+      .map((r) => r.getAttribute("aria-label"));
+    expect(panels[0]).toBe("Note");
+    expect(region("Note").getByText(/returns a MySQL error/)).toBeInTheDocument();
+  });
+
   it.each([
-    ["open", ["confirmed", "false_positive", "risk_accepted"], "Confirm"],
-    ["confirmed", ["assigned", "open", "false_positive", "risk_accepted"], "Assign to a developer"],
-    ["assigned", ["in_progress", "confirmed", "risk_accepted", "false_positive"], "Start fixing"],
-    ["in_progress", ["fix_claimed", "assigned", "risk_accepted"], "Claim fix"],
-    ["fix_claimed", ["retest", "in_progress"], "Retest this check"],
-    ["reopened", ["assigned", "in_progress", "risk_accepted", "false_positive"], "Assign to a developer"],
-  ] as const)("offers one next step for a finding that is %s", async (status, allowed, step) => {
+    ["open", ["confirmed", "false_positive", "risk_accepted"], ["Confirm"]],
+    ["confirmed", ["assigned", "open", "false_positive", "risk_accepted"], ["Assign…"]],
+    ["reopened", ["assigned", "in_progress", "risk_accepted", "false_positive"], ["Assign…"]],
+  ] as const)("gathers the triage decisions of a finding that is %s in its Triage area", async (status, allowed, main) => {
     serve(finding({ status, allowed_transitions: [...allowed] }));
-    renderPage([...STAFF, "scans:run"]);
-    await screen.findByRole("heading", { level: 1 });
-    const primary = screen
-      .getAllByRole("button")
-      .filter((b) => b.className.includes("bg-accent") && !b.getAttribute("role"));
-    expect(primary.map((b) => b.textContent?.trim())).toEqual([step]);
+    renderPage(LEAD);
+    const triage = within(await screen.findByRole("region", { name: "Triage" }));
+    expect(primaries()).toEqual(main);
+    expect(triage.getByRole("button", { name: "Mark false positive…" })).toBeInTheDocument();
+    expect(triage.getByRole("button", { name: /Assign…/ })).toBeInTheDocument();
+    // Not offered twice: More keeps what the Triage area does not.
+    const more = await moreActions();
+    expect(more).not.toContain("Confirm");
+    expect(more).not.toContain("Mark false positive…");
   });
 
-  it("has no next step for a closed finding: reopening it is under More", async () => {
-    serve(finding({ status: "closed", allowed_transitions: ["reopened"] }));
-    renderPage();
+  it.each([
+    ["assigned", ["in_progress", "confirmed", "risk_accepted", "false_positive"], []],
+    ["in_progress", ["fix_claimed", "assigned", "risk_accepted"], []],
+    ["fix_claimed", ["retest", "in_progress"], ["Retest this check"]],
+  ] as const)("leaves a finding that is %s to the person fixing it, but for a retest", async (status, allowed, main) => {
+    serve(finding({ status, allowed_transitions: [...allowed], assignee: { id: "u-sam", name: "Sam", email: null, role: null } }));
+    renderPage(LEAD);
     await screen.findByRole("heading", { level: 1 });
-    expect(screen.queryByRole("button", { name: /Confirm|Assign|Start|Claim|Retest/ })).not.toBeInTheDocument();
-    expect(await moreActions()).toEqual(["Reopen", "Copy as ticket", "Copy link"]);
+    expect(screen.queryByRole("region", { name: "Triage" })).not.toBeInTheDocument();
+    expect(primaries()).toEqual(main);
   });
 
-  it("confirms an open finding", async () => {
-    const { bodies } = serve(finding({ status: "open", allowed_transitions: ["confirmed", "false_positive", "risk_accepted"] }));
+  it("confirms with the note, and moves on to the next finding of the list", async () => {
+    const rows = [
+      { id: "f1", title: "SQL injection in product search" },
+      { id: "f2", title: "Login accepts default credentials" },
+      { id: "f3", title: "Session cookie without Secure" },
+    ] as FindingRow[];
+    const f2 = finding({ id: "f2", title: "Login accepts default credentials", status: "open", allowed_transitions: ["confirmed"] });
+    const { bodies } = serve(finding({ status: "open", allowed_transitions: ["confirmed", "false_positive", "risk_accepted"] }), {
+      list: rows,
+      others: [f2],
+    });
+    renderPage(STAFF, `/findings/f1?${new URLSearchParams({ from: "view=triage", at: "0" })}`);
+    const pager = within(await screen.findByRole("navigation", { name: "Findings in this list" }));
+    expect(pager.getByText(/1 of 3 in/)).toBeInTheDocument();
+    expect(pager.getByRole("link", { name: "To triage" })).toHaveAttribute("href", "/findings?view=triage");
+    expect(pager.getByRole("button", { name: "Previous finding" })).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText("Note for the team"), "Reproduced by hand");
+    await userEvent.click(within(screen.getByRole("region", { name: "Triage" })).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(bodies).toEqual([{ status: "confirmed", triage_note: "Reproduced by hand" }]));
+    // On to the next one: confirmed, the first has left To triage.
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Login accepts default credentials" }, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent("/findings/f2?from=view%3Dtriage&at=1");
+    expect(await screen.findByText(/1 of 2 in/, {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(lastToast()?.title).toBe("Confirmed");
+  }, 15_000);
+
+  it("walks the list with Next, Previous, J and K", async () => {
+    const rows = [
+      { id: "f0", title: "First" },
+      { id: "f1", title: "SQL injection in product search" },
+      { id: "f2", title: "Third" },
+    ] as FindingRow[];
+    serve(finding(), {
+      list: rows,
+      others: [finding({ id: "f0", title: "First" }), finding({ id: "f2", title: "Third" })],
+    });
+    renderPage(STAFF, `/findings/f1?${new URLSearchParams({ from: "view=open&sev=critical", at: "1" })}`);
+    const pager = within(await screen.findByRole("navigation", { name: "Findings in this list" }));
+    expect(await pager.findByText(/2 of 3 in/)).toBeInTheDocument();
+    expect(pager.getByRole("link", { name: "Next finding" })).toHaveAttribute(
+      "href",
+      `/findings/f2?${new URLSearchParams({ from: "view=open&sev=critical", at: "2" })}`,
+    );
+    await userEvent.keyboard("j");
+    expect(await screen.findByRole("heading", { level: 1, name: "Third" })).toBeInTheDocument();
+    await userEvent.keyboard("k");
+    expect(await screen.findByRole("heading", { level: 1, name: "SQL injection in product search" })).toBeInTheDocument();
+    await userEvent.keyboard("k");
+    expect(await screen.findByRole("heading", { level: 1, name: "First" })).toBeInTheDocument();
+  });
+
+  it("has no pager for a finding not opened from a list", async () => {
+    serve(finding());
     renderPage();
-    await userEvent.click(await screen.findByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(bodies).toEqual([{ status: "confirmed" }]));
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("navigation", { name: "Findings in this list" })).not.toBeInTheDocument();
+  });
+
+  it("marks a false positive with its reason, for this finding alone", async () => {
+    const { bodies, calls } = serve(finding({ status: "open", allowed_transitions: ["confirmed", "false_positive"] }));
+    renderPage(STAFF);
+    await userEvent.click(await screen.findByRole("button", { name: "Mark false positive…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Mark false positive" }));
+    expect(dialog.getByRole("button", { name: "Mark false positive" })).toBeDisabled();
+    expect(dialog.getByRole("radio", { name: "Only this finding" })).toBeChecked();
+    // Each rule says it reaches new findings too; the project's is a Lead's.
+    expect(dialog.getByRole("radio", { name: /This check on Shop web, and new ones as scans find them/ })).toBeEnabled();
+    expect(dialog.getByRole("radio", { name: /across the project, and new ones as scans find them/ })).toBeDisabled();
+    expect(dialog.queryByLabelText("Expires")).not.toBeInTheDocument();
+    await userEvent.type(dialog.getByLabelText("Why is it not a real issue?"), "The quote is escaped server-side");
+    await userEvent.click(dialog.getByRole("button", { name: "Mark false positive" }));
+    await waitFor(() =>
+      expect(bodies).toEqual([{ status: "false_positive", triage_note: "The quote is escaped server-side" }]),
+    );
+    expect(calls).not.toContain("POST /findings/f1/false-positive-rule");
+  });
+
+  it("makes a rule for the check on the project, with an expiry, for a Lead", async () => {
+    const { bodies } = serve(finding({ status: "open", allowed_transitions: ["confirmed", "false_positive"] }));
+    renderPage(LEAD);
+    await userEvent.click(await screen.findByRole("button", { name: "Mark false positive…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Mark false positive" }));
+    await userEvent.type(dialog.getByLabelText("Why is it not a real issue?"), "Framing is blocked by the CDN");
+    await userEvent.click(dialog.getByRole("radio", { name: /across the project/ }));
+    await userEvent.click(dialog.getByRole("combobox", { name: "Expires" }));
+    await userEvent.click(await screen.findByRole("option", { name: "On a date…" }));
+    expect(dialog.getByRole("button", { name: "Mark false positive" })).toBeDisabled();
+    await userEvent.type(dialog.getByLabelText("Expiry date"), "2027-06-30");
+    await userEvent.click(dialog.getByRole("button", { name: "Mark false positive" }));
+    await waitFor(() =>
+      expect(bodies).toEqual([{ reason: "Framing is blocked by the CDN", scope: "project", expires_on: "2027-06-30" }]),
+    );
+    expect(lastToast()?.description).toBe("2 other open findings in this project marked too. New ones in this project will be as scans find them.");
+  });
+
+  it("assigns an open finding, confirming it first", async () => {
+    const { bodies } = serve(finding({ status: "open", allowed_transitions: ["confirmed", "false_positive"] }));
+    renderPage(STAFF);
+    await userEvent.type(await screen.findByLabelText("Note for the team"), "Real");
+    await userEvent.click(screen.getByRole("button", { name: /Assign…/ }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Assign to a developer" }));
+    expect(dialog.getByRole("button", { name: "Confirm and assign" })).toBeDisabled();
+    await userEvent.click(dialog.getByRole("combobox", { name: "Assignee" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Sam Developer/ }));
+    await userEvent.click(dialog.getByRole("button", { name: "Confirm and assign" }));
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        { status: "confirmed", triage_note: "Real" },
+        { assignee_id: "u-sam", status: "assigned" },
+      ]),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
   it("assigns a confirmed finding to a developer and moves it to Assigned in one go", async () => {
     const { bodies } = serve(finding());
     renderPage();
-    await userEvent.click(await screen.findByRole("button", { name: "Assign to a developer" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Assign…/ }));
     const dialog = within(await screen.findByRole("dialog", { name: "Assign to a developer" }));
     expect(dialog.getByRole("button", { name: "Assign" })).toBeDisabled();
     await userEvent.click(dialog.getByRole("combobox", { name: "Assignee" }));
@@ -209,27 +386,60 @@ describe("FindingPage", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("puts the other steps under More, and accepts a risk with its date", async () => {
+  it("puts the other steps under More, and accepts a risk only with the right and a reason", async () => {
     const { calls, bodies } = serve(finding());
-    renderPage();
-    expect(await moreActions()).toEqual([
-      "Back to open",
-      "Mark false positive",
-      "Accept risk…",
-      "Copy as ticket",
-      "Copy link",
-    ]);
+    const tester = renderPage(STAFF);
+    // A tester triages but does not accept risks.
+    expect(await moreActions()).toEqual(["Back to open", "Copy as ticket", "Copy link"]);
+    tester.unmount();
+
+    renderPage(LEAD);
+    expect(await moreActions()).toEqual(["Back to open", "Accept risk…", "Copy as ticket", "Copy link"]);
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Accept risk…" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Accept the risk" }));
-    // What accepting it changes, before it is done.
-    expect(dialog.getByText("After this day the finding is open again.")).toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Accept risk" })).toBeDisabled();
     await userEvent.type(dialog.getByLabelText("Expires"), "2027-01-31");
-    await userEvent.type(dialog.getByLabelText("Reason"), "WAF rule in place");
+    // The reason is required.
+    expect(dialog.getByRole("button", { name: "Accept risk" })).toBeDisabled();
+    await userEvent.type(dialog.getByLabelText("Why is the risk accepted?"), "WAF rule in place");
     await userEvent.click(dialog.getByRole("button", { name: "Accept risk" }));
     await waitFor(() => expect(calls).toContain("POST /findings/f1/risk-accept"));
     expect(bodies).toEqual([{ until: "2027-01-31", reason: "WAF rule in place" }]);
+  });
+
+  it("gives a developer the fixing steps of a finding assigned to them, and nothing else", async () => {
+    const { bodies } = serve(
+      finding({ status: "assigned", assignee: assignedToDev, allowed_transitions: ["in_progress", "confirmed", "risk_accepted", "false_positive"] }),
+    );
+    renderPage(DEVELOPER, "/findings/f1", DEV);
+    await screen.findByRole("heading", { level: 1 });
+    expect(primaries()).toEqual(["Start fixing"]);
+    expect(screen.getByRole("button", { name: "Claim fix" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Triage" })).not.toBeInTheDocument();
+    expect(region("Rating").queryByRole("button", { name: /Rate|Change|Confirm/ })).not.toBeInTheDocument();
+    expect(await moreActions()).toEqual(["Copy as ticket", "Copy link"]);
+
+    // Claiming the fix straight away is two steps the API takes one at a time.
+    await userEvent.type(screen.getByLabelText("Fix note"), "Parameterised the query");
+    await userEvent.click(screen.getByRole("button", { name: "Claim fix" }));
+    await waitFor(() =>
+      expect(bodies).toEqual([{ status: "in_progress" }, { status: "fix_claimed", fix_note: "Parameterised the query" }]),
+    );
+  });
+
+  it("lets a developer take back a claimed fix, and gives them nothing on someone else's finding", async () => {
+    serve(finding({ status: "fix_claimed", assignee: assignedToDev, allowed_transitions: ["retest", "in_progress"] }));
+    const mine = renderPage(DEVELOPER, "/findings/f1", DEV);
+    expect(await moreActions()).toEqual(["Back to in progress", "Copy as ticket", "Copy link"]);
+    mine.unmount();
+    vi.unstubAllGlobals();
+
+    serve(finding({ status: "assigned", assignee: { id: "u-sam", name: "Sam", email: null, role: null }, allowed_transitions: ["in_progress"] }));
+    renderPage(DEVELOPER, "/findings/f1", DEV);
+    await screen.findByRole("heading", { level: 1 });
+    expect(primaries()).toEqual([]);
+    expect(screen.queryByLabelText("Fix note")).not.toBeInTheDocument();
   });
 
   it("re-runs the check where it can, as a second button", async () => {
@@ -259,7 +469,7 @@ describe("FindingPage", () => {
     expect(region("Trace").getByText("Recorded by hand")).toBeInTheDocument();
   });
 
-  it("shows where the finding is on its path, or the state it left the path for", async () => {
+  it("shows where the finding is on its path as flat steps, or the state it left the path for", async () => {
     serve(finding());
     const { unmount } = renderPage();
     const path = within(await screen.findByRole("list", { name: "Status" }));
@@ -269,10 +479,14 @@ describe("FindingPage", () => {
       "Assigned",
       "In progress",
       "Fix claimed",
-      "Retest",
+      "Fix to verify",
       "Closed",
     ]);
     expect(path.getByText("Confirmed").closest("li")).toHaveAttribute("aria-current", "step");
+    // Nothing in it looks or acts like a button.
+    expect(path.queryByRole("button")).not.toBeInTheDocument();
+    // On a phone: one line, with the next step.
+    expect(screen.getByText(/step 2 of 7 · next: Assign/)).toBeInTheDocument();
     unmount();
     vi.unstubAllGlobals();
 
@@ -283,17 +497,16 @@ describe("FindingPage", () => {
     expect(screen.queryByRole("list", { name: "Status" })).not.toBeInTheDocument();
   });
 
-  it("traces the finding to the runs that reported it", async () => {
+  it("traces the finding to the runs that reported it, each linked to its page", async () => {
     serve(finding());
     renderPage();
     await screen.findByRole("heading", { level: 1 });
     const trace = region("Trace");
-    expect(await trace.findByText("Found by pentest round 2")).toBeInTheDocument();
+    expect(await trace.findByRole("link", { name: "Found by pentest round 2" })).toHaveAttribute("href", "/scans/s2");
     // When, and how it was run, under each run.
     expect(trace.getAllByText(/Full · Active/)).toHaveLength(2);
-    expect(trace.getByRole("link", { name: "Open the target" })).toHaveAttribute("href", "/targets/t1");
-    expect(trace.getByText("Seen again by a full scan")).toBeInTheDocument();
-    expect(trace.getByText("Not re-tested by the latest scan")).toBeInTheDocument();
+    expect(trace.getByRole("link", { name: "Seen again by a full scan" })).toHaveAttribute("href", "/scans/s3");
+    expect(trace.getByText("Not checked by the latest scan")).toBeInTheDocument();
     expect(trace.getByText(/Seen 2 times/)).toBeInTheDocument();
   });
 
@@ -321,8 +534,18 @@ describe("FindingPage", () => {
     const rating = region("Rating");
     expect(await rating.findByText("9.3 Critical")).toBeInTheDocument();
     expect(rating.getByText("Proposed")).toBeInTheDocument();
-    await userEvent.click(rating.getByRole("button", { name: "Confirm" }));
+    await userEvent.click(rating.getByRole("button", { name: "Confirm score" }));
     await waitFor(() => expect(bodies).toEqual([{ cvss4_vector: vector }]));
+  });
+
+  it("does not show a client viewer the engine's own score", async () => {
+    serve(finding());
+    renderPage(["findings:read"], "/findings/f1", { id: "u-client", role: "ClientViewer" } as Me);
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").queryByText("Engine score (CVSS 3.1)")).not.toBeInTheDocument();
+    expect(region("Rating").getByText("CVSS 4.0")).toBeInTheDocument();
+    // The path starts where a client reads an open finding: awaiting review.
+    expect(within(screen.getByRole("list", { name: "Status" })).getByText("Awaiting review")).toBeInTheDocument();
   });
 
   it("lets a triager set the priority, and shows it to others", async () => {
@@ -346,46 +569,38 @@ describe("FindingPage", () => {
     expect(await moreActions()).toEqual(["Copy as ticket", "Copy link"]);
   });
 
-  it("lists who changed what for those who may read the audit log", async () => {
-    const { calls } = serve(finding(), {
-      history: {
-        items: [
-          {
-            id: 2,
-            created_at: "2026-11-24T09:12:00Z",
-            actor_email: "riko@acme-review.test",
-            action: "finding.update",
-            entity_type: "finding",
-            entity_id: "f1",
-            project_id: "p1",
-            target_id: "t1",
-            details: { from: "open", to: "confirmed", changed: ["status", "priority"] },
-            hash: "h",
-          },
-        ],
-        total: 1,
-        limit: 100,
-        offset: 0,
+  it("lists who changed what, by name, for anyone who reads the finding", async () => {
+    const history: FindingHistoryEntry[] = [
+      {
+        id: 3,
+        created_at: "2026-11-24T10:00:00Z",
+        action: "finding.update",
+        actor_name: "Priya Raman",
+        details: { from: "confirmed", to: "assigned", changed: ["assignee_id", "status"], assignee: "Tom Lindqvist" },
       },
-    });
-    const { unmount } = renderPage([...STAFF, "audit:read"]);
-    expect(await screen.findByRole("tab", { name: /History\s*1/ })).toBeInTheDocument();
+      {
+        id: 2,
+        created_at: "2026-11-24T09:12:00Z",
+        action: "finding.update",
+        actor_name: "Priya Raman",
+        details: { from: "open", to: "confirmed", changed: ["priority", "status"] },
+      },
+      { id: 1, created_at: "2026-11-24T09:00:00Z", action: "finding.retest_done", actor_name: "", details: { reproduced: true } },
+    ];
+    const { calls } = serve(finding(), { history });
+    // A developer reads the finding, not the audit log.
+    renderPage(["findings:read", "targets:read"]);
+    expect(await screen.findByRole("tab", { name: /History\s*3/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: /History/ }));
     const changes = region("Changes");
     expect(await changes.findByText("Moved from Open to Confirmed")).toBeInTheDocument();
     expect(changes.getByText("Priority changed")).toBeInTheDocument();
-    expect(changes.getByText(/riko@acme-review\.test/)).toBeInTheDocument();
-    expect(calls.find((c) => c.startsWith("GET /audit?"))).toContain("q=f1");
-    unmount();
-    vi.unstubAllGlobals();
-
-    // Without the audit log: the facts the finding carries.
-    const second = serve(finding());
-    renderPage(STAFF, "/findings/f1?tab=history");
-    expect(await screen.findByRole("region", { name: "Lifecycle" })).toBeInTheDocument();
-    expect(region("Lifecycle").getByText("First found")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Changes" })).not.toBeInTheDocument();
-    expect(second.calls.some((c) => c.startsWith("GET /audit"))).toBe(false);
+    expect(changes.getByText("Assigned to Tom Lindqvist")).toBeInTheDocument();
+    expect(changes.getAllByText(/Priya Raman/)).toHaveLength(2);
+    expect(changes.getByText(/RiftScope/)).toBeInTheDocument();
+    expect(calls).toContain("GET /findings/f1/history");
+    expect(calls.some((c) => c.startsWith("GET /audit"))).toBe(false);
+    expect(region("Lifecycle").getByRole("link", { name: "Pentest round 2" })).toHaveAttribute("href", "/scans/s2");
   });
 
   it("says when the finding does not exist", async () => {
@@ -393,5 +608,77 @@ describe("FindingPage", () => {
     renderPage();
     expect(await screen.findByText("Finding not found")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to Findings" })).toHaveAttribute("href", "/findings");
+  });
+});
+
+describe("FindingPage · AI agents", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const pending = (over: Partial<AiProposal> = {}): AiProposal => ({
+    id: "p1",
+    agent: "triage",
+    status: "pending",
+    subject_type: "finding",
+    subject_id: "f1",
+    project_id: "p1",
+    title: "Critical · CVSS 9.3 · P1",
+    summary: "",
+    proposed: { priority: "p1", cvss4_score: 9.3, severity: "critical" },
+    rationale: "The evidence shows a database error for a quote.",
+    mode: "heuristic",
+    model: "",
+    redaction: {},
+    usage: {},
+    apply_ref: "",
+    created_by_name: "Priya Raman",
+    reviewed_by_name: null,
+    reviewed_at: null,
+    decision_note: "",
+    created_at: new Date(Date.now() - 12 * 60_000).toISOString(),
+    ...over,
+  });
+
+  it("shows what waits for a decision about this finding, and who may take it", async () => {
+    const { calls } = serve(finding({ priority: "p2" }), { proposals: [pending()] });
+    const tester = renderPage([...STAFF, "ai:propose"]);
+    const strip = within(await screen.findByRole("group", { name: "Triage agent proposal" }));
+    expect(strip.getByText("Priority P2 → P1 · CVSS 4.0 9.3 Critical")).toBeInTheDocument();
+    expect(strip.getByText(/asked by Priya Raman 12 min\. ago · waiting for a Lead or Admin/)).toBeInTheDocument();
+    expect(strip.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(calls.find((c) => c.startsWith("GET /ai/proposals?"))).toBe(
+      "GET /ai/proposals?subject_id=f1&status=pending&limit=20",
+    );
+    await userEvent.click(strip.getByRole("button", { name: "Details" }));
+    expect(strip.getByText("The evidence shows a database error for a quote.")).toBeInTheDocument();
+    tester.unmount();
+
+    renderPage([...LEAD, "ai:propose", "ai:approve"]);
+    const lead = within(await screen.findByRole("group", { name: "Triage agent proposal" }));
+    await userEvent.click(lead.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(calls).toContain("POST /ai/proposals/p1/approve"));
+  });
+
+  it("asks the triage and remediation agents for a proposal", async () => {
+    const { bodies } = serve(finding(), { proposals: [] });
+    renderPage([...STAFF, "ai:propose"]);
+    const ai = within(await screen.findByRole("region", { name: "AI agents" }));
+    await userEvent.click(ai.getByRole("button", { name: "Propose triage" }));
+    await waitFor(() => expect(bodies).toEqual([{ path: "/ai/proposals", agent: "triage", subject_id: "f1" }]));
+    await userEvent.click(ai.getByRole("button", { name: "Propose fix guidance" }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toEqual({ path: "/ai/proposals", agent: "remediation", subject_id: "f1" });
+  });
+
+  it("asks nothing of an agent for those who may not, or once it has proposed", async () => {
+    serve(finding(), { proposals: [pending(), pending({ id: "p2", agent: "remediation", title: "Remediation for CWE-89", proposed: { summary: "Use bound parameters" } })] });
+    const tester = renderPage([...STAFF, "ai:propose"]);
+    expect(await screen.findByText("Use bound parameters")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Propose triage" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Propose fix guidance" })).not.toBeInTheDocument();
+    tester.unmount();
+
+    renderPage(STAFF);
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("region", { name: "AI agents" })).not.toBeInTheDocument();
   });
 });

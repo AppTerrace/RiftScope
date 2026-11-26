@@ -4,28 +4,91 @@
    rather than sent. */
 import { api, ApiError } from "@/lib/api";
 import { downloadText, toCsv } from "@/lib/csv";
-import { CONFIDENCE, FINDING_STATUS, PRIORITY } from "@/lib/labels";
+import { CONFIDENCE, FINDING_STATUS, PRIORITY, UNRESOLVED_STATUSES } from "@/lib/labels";
 import type { Assignee, FindingRow, FindingStatus, Priority } from "@/lib/types";
 import { foundByLabel, TRANSITIONS } from "./lifecycle";
 
 export type BulkChange =
   | { kind: "assign"; who: Assignee | null }
-  | { kind: "status"; to: FindingStatus }
+  /** `note`: the reason or note the step is saved with (the triage note). */
+  | { kind: "status"; to: FindingStatus; note?: string }
   | { kind: "priority"; priority: Priority };
 
-/** The statuses a bulk change offers. A risk is accepted one finding at a
- *  time (it takes an expiry and a reason), and a retest is that finding's
- *  own: neither is offered here. */
-export const BULK_STATUSES: FindingStatus[] = [
-  "confirmed",
-  "assigned",
-  "in_progress",
-  "fix_claimed",
-  "closed",
-  "reopened",
-  "open",
-  "false_positive",
+const findings = (n: number) => `${n.toLocaleString()} finding${n === 1 ? "" : "s"}`;
+
+/** A step many findings can take at once, named as a finding's page names it,
+ *  with the question asked before it is taken and what it says once done. A
+ *  risk is accepted one finding at a time (it takes an expiry), a retest is
+ *  that finding's own, and Assigned comes with Assign…: none is here. */
+export interface BulkStep {
+  to: FindingStatus;
+  /** The menu's name for it. */
+  action: string;
+  /** The confirmation's question, for the findings that can take it. */
+  ask: (n: number) => string;
+  /** The confirmation's button. */
+  button: string;
+  /** The toast's title, once taken. */
+  done: (n: number) => string;
+  /** A reason the step is saved with: needed, or welcome. */
+  note?: { label: string; required: boolean };
+}
+
+export const BULK_STEPS: BulkStep[] = [
+  {
+    to: "confirmed",
+    action: "Confirm",
+    ask: (n) => `Confirm ${findings(n)}?`,
+    button: "Confirm",
+    done: (n) => `Confirmed ${findings(n)}`,
+    note: { label: "Note for the team", required: false },
+  },
+  {
+    to: "false_positive",
+    action: "Mark false positive…",
+    ask: (n) => `Mark ${findings(n)} false positive?`,
+    button: "Mark false positive",
+    done: (n) => `Marked ${findings(n)} false positive`,
+    note: { label: "Why are they not real issues?", required: true },
+  },
+  {
+    to: "in_progress",
+    action: "Start fixing",
+    ask: (n) => `Start fixing ${findings(n)}?`,
+    button: "Start fixing",
+    done: (n) => `Started fixing ${findings(n)}`,
+  },
+  {
+    to: "fix_claimed",
+    action: "Claim fix",
+    ask: (n) => `Claim the fix of ${findings(n)}?`,
+    button: "Claim fix",
+    done: (n) => `Claimed the fix of ${findings(n)}`,
+  },
+  {
+    to: "closed",
+    action: "Close as fixed",
+    ask: (n) => `Close ${findings(n)} as fixed?`,
+    button: "Close as fixed",
+    done: (n) => `Closed ${findings(n)} as fixed`,
+  },
+  {
+    to: "reopened",
+    action: "Reopen",
+    ask: (n) => `Reopen ${findings(n)}?`,
+    button: "Reopen",
+    done: (n) => `Reopened ${findings(n)}`,
+  },
+  {
+    to: "open",
+    action: "Back to open",
+    ask: (n) => `Move ${findings(n)} back to open?`,
+    button: "Back to open",
+    done: (n) => `Moved ${findings(n)} back to open`,
+  },
 ];
+
+const stepTo = (to: FindingStatus) => BULK_STEPS.find((s) => s.to === to);
 
 /** Whether `row` can take `to` from where it is: a step its status allows,
  *  and for Assigned, someone to be assigned. */
@@ -44,8 +107,11 @@ export function bulkBody(row: FindingRow, change: BulkChange): Record<string, un
       if (change.who && (row.status === "confirmed" || row.status === "reopened")) body.status = "assigned";
       return body;
     }
-    case "status":
-      return canMove(row, change.to) ? { status: change.to } : null;
+    case "status": {
+      if (!canMove(row, change.to)) return null;
+      const note = change.note?.trim();
+      return note ? { status: change.to, triage_note: note } : { status: change.to };
+    }
     case "priority":
       return { priority: change.priority };
   }
@@ -88,15 +154,13 @@ export async function runBulk(rows: FindingRow[], change: BulkChange, parallel =
   return out;
 }
 
-const findings = (n: number) => `${n.toLocaleString()} finding${n === 1 ? "" : "s"}`;
-
 /** The one toast that says how a bulk change went. */
 export function bulkMessage(change: BulkChange, o: BulkOutcome): { title: string; description?: string; tone: "success" | "error" | "default" } {
   const title =
     o.changed === 0
       ? "Nothing changed"
       : change.kind === "status"
-        ? `Moved ${findings(o.changed)} to ${FINDING_STATUS[change.to].label}`
+        ? (stepTo(change.to)?.done(o.changed) ?? `Moved ${findings(o.changed)} to ${FINDING_STATUS[change.to].label}`)
         : change.kind === "assign"
           ? change.who
             ? `Assigned ${findings(o.changed)} to ${change.who.name}`
@@ -116,6 +180,37 @@ export function bulkMessage(change: BulkChange, o: BulkOutcome): { title: string
     description: notes.join(" ") || undefined,
     tone: o.failed > 0 ? "error" : o.changed > 0 ? "success" : "default",
   };
+}
+
+/** Whether the triage agent can usefully be asked about `row`: still being
+ *  worked, and its rating not confirmed by a person (a proposal would be
+ *  refused on approval). */
+export function triageable(row: Pick<FindingRow, "status" | "severity_confirmed">): boolean {
+  return UNRESOLVED_STATUSES.includes(row.status) && !row.severity_confirmed;
+}
+
+/** Asks the triage agent about each row it can usefully propose for, a few at
+ *  a time. Each proposal waits for its own decision; none changes a finding. */
+export async function proposeTriage(rows: FindingRow[], parallel = 3): Promise<BulkOutcome> {
+  const out: BulkOutcome = { changed: 0, skipped: 0, failed: 0 };
+  const queue = rows.filter((r) => {
+    if (triageable(r)) return true;
+    out.skipped += 1;
+    return false;
+  });
+  async function worker() {
+    for (let row = queue.shift(); row; row = queue.shift()) {
+      try {
+        await api.post("/ai/proposals", { agent: "triage", subject_id: row.id });
+        out.changed += 1;
+      } catch (e) {
+        out.failed += 1;
+        out.error ??= (e as Error).message;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(parallel, queue.length) }, worker));
+  return out;
 }
 
 /** The rows as a CSV file the browser saves. */

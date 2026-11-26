@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Finding, FindingRow } from "@/lib/types";
+import type { Finding, FindingRow, Me } from "@/lib/types";
 import { renderApp, stubApi } from "@/test/harness";
 import { FindingDetailDialog } from "./FindingDetailDialog";
 import { FindingsTable } from "./FindingsTable";
@@ -113,7 +113,7 @@ describe("FindingDetailDialog lifecycle", () => {
     await new Promise((r) => setTimeout(r, 1500));
     expect(calls.filter((c) => c === "GET /findings/f1")).toHaveLength(1);
 
-    expect(currentStep()).toBe("Retest");
+    expect(currentStep()).toBe("Fix to verify");
     await userEvent.click(screen.getByRole("button", { name: "Close as fixed" }));
     await vi.waitFor(() => expect(calls).toContain("PATCH /findings/f1"));
     await vi.waitFor(() => expect(currentStep()).toBe("Closed"));
@@ -272,12 +272,74 @@ describe("FindingDetailDialog · the fix note", () => {
 });
 
 describe("ManualFindingDialog", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("offers New finding only to someone who may record one", () => {
     const { unmount } = renderApp(<ManualFindingDialog />, { permissions: ["findings:read", "findings:triage"] });
     expect(screen.queryByRole("button", { name: "New finding" })).not.toBeInTheDocument();
     unmount();
     renderApp(<ManualFindingDialog />, { permissions: TESTER });
     expect(screen.getByRole("button", { name: "New finding" })).toBeInTheDocument();
+  });
+
+  const TARGETS = [
+    { id: "t1", label: "Shipment tracking", hostname: "127.0.0.1", base_url: "http://127.0.0.1:8103", project_name: "Shipment Tracking & Partner API", project_status: "active" },
+    { id: "t2", label: "Patient portal", hostname: "127.0.0.1", base_url: "http://127.0.0.1:8101", project_name: "Patient Portal Assessment", project_status: "active" },
+    { id: "t3", label: "Partner API", hostname: "127.0.0.1", base_url: "http://127.0.0.1:8104", project_name: "Shipment Tracking & Partner API", project_status: "active" },
+    { id: "t4", label: "Telehealth booking", hostname: "127.0.0.1", base_url: "http://127.0.0.1:8105", project_name: "Telehealth Pilot Review", project_status: "closed" },
+  ];
+
+  it("names each target first, by project, and leaves a closed project's out", async () => {
+    stubApi((_method, path) => (path === "/targets" ? TARGETS : undefined));
+    renderApp(<ManualFindingDialog />, { permissions: TESTER });
+    await userEvent.click(screen.getByRole("button", { name: "New finding" }));
+    await userEvent.click(await screen.findByRole("combobox", { name: "Target" }));
+    const options = await screen.findAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual([
+      "Patient portalhttp://127.0.0.1:8101",
+      "Partner APIhttp://127.0.0.1:8104",
+      "Shipment trackinghttp://127.0.0.1:8103",
+    ]);
+    expect(screen.getByText("Patient Portal Assessment")).toBeInTheDocument();
+    expect(screen.getByText("Shipment Tracking & Partner API")).toBeInTheDocument();
+    expect(screen.queryByText("Telehealth booking")).not.toBeInTheDocument();
+  });
+
+  it("sends the evidence, the parameter and a CVSS 4.0 vector, which sets the severity", async () => {
+    const posted: unknown[] = [];
+    stubApi((method, path, body) => {
+      if (path === "/targets") return TARGETS;
+      if (method === "POST" && path === "/targets/t2/findings") {
+        posted.push(body);
+        return finding({ id: "new1" });
+      }
+      return undefined;
+    });
+    renderApp(<ManualFindingDialog />, { permissions: TESTER });
+    await userEvent.click(screen.getByRole("button", { name: "New finding" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "New finding" }));
+    await userEvent.click(dialog.getByRole("combobox", { name: "Target" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Patient portal/ }));
+    await userEvent.type(dialog.getByLabelText("Title"), "IDOR on letters");
+    // Pasted, as long text is: typing it key by key is slow in a busy test run.
+    const paste = async (label: string, text: string) => {
+      await userEvent.click(dialog.getByLabelText(label));
+      await userEvent.paste(text);
+    };
+    await paste("Description", "Changing the number\nshows another patient's letter");
+    await paste("Parameter", "id");
+    await paste("Evidence", "GET /documents/download?id=2\n200");
+    await paste("CVSS 4.0 vector", "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N");
+    expect(dialog.getByText("Set by the CVSS vector")).toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("button", { name: "Add finding" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({
+      title: "IDOR on letters",
+      description: "Changing the number\nshows another patient's letter",
+      param: "id",
+      evidence: "GET /documents/download?id=2\n200",
+      cvss4_vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+    });
   });
 });
 
@@ -395,7 +457,7 @@ describe("FindingsTable", () => {
     ] as FindingRow[];
     renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read"] });
     const row = (title: string) => within(screen.getByRole("row", { name: `Open finding: ${title}` }));
-    expect(row("Not looked for").getByText("Not re-tested")).toBeInTheDocument();
+    expect(row("Not looked for").getByText("Not checked by latest run")).toBeInTheDocument();
     expect(row("Gone from the latest scan").getByText("No longer seen")).toBeInTheDocument();
     expect(row("Gone from the latest build").getByText("Not in latest build")).toBeInTheDocument();
     expect(row("Still reported").queryByRole("button")).not.toBeInTheDocument();
@@ -443,5 +505,64 @@ describe("FindingsTable", () => {
     });
     expect(screen.getByRole("columnheader", { name: /CVSS 4\.0/ })).toBeInTheDocument();
     expect(screen.getByText("7.1")).toBeInTheDocument();
+  });
+
+  it("greys a score nobody has confirmed, and says why behind the column's ⓘ", async () => {
+    const rows = [
+      { ...ROW, id: "a", title: "Rated by a person", cvss4_score: 7.1, severity_confirmed: true },
+      { ...ROW, id: "b", title: "Proposed by the engine", cvss4_score: 9.3, severity_confirmed: false },
+    ] as FindingRow[];
+    renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read"] });
+    expect(within(screen.getByRole("row", { name: "Open finding: Rated by a person" })).getByText("7.1")).toHaveClass("text-fg");
+    const proposed = within(screen.getByRole("row", { name: "Open finding: Proposed by the engine" })).getByText("9.3");
+    expect(proposed).toHaveClass("text-fg-subtle");
+    expect(proposed).toHaveTextContent("9.3 (proposed)");
+    await userEvent.click(screen.getByRole("button", { name: "About CVSS 4.0" }));
+    expect(within(screen.getByRole("dialog", { name: "About CVSS 4.0" })).getByText(/A grey score is proposed/)).toBeInTheDocument();
+  });
+
+  it("links the run that found a finding to its page, for someone who can open it", () => {
+    const found = { scan_id: "s7", profile: "full" as const, intensity: "active" as const, pentest_id: "pt", round: 1, finished_at: null };
+    const rows = [{ ...ROW, is_manual: false, found_by: found }] as FindingRow[];
+    const tester = renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, {
+      permissions: ["findings:read", "targets:read"],
+    });
+    expect(screen.getByRole("link", { name: "Pentest round 1" })).toHaveAttribute("href", "/scans/s7");
+    tester.unmount();
+    renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read"] });
+    expect(screen.queryByRole("link", { name: "Pentest round 1" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the priority, the target and the status under the title for a narrow table", () => {
+    renderApp(<FindingsTable rows={[{ ...ROW, target_label: "Shop web" }]} isPending={false} isError={false} />, {
+      permissions: ["findings:read"],
+    });
+    const row = within(screen.getByRole("row", { name: "Open finding: IDOR on invoice export" }));
+    // The line a phone shows (its parts hidden while their own columns show).
+    expect(row.getByText("P2 ·")).toBeInTheDocument();
+    expect(row.getByText("Shop web ·")).toBeInTheDocument();
+    expect(row.getAllByText("Open")).toHaveLength(2);
+  });
+
+  it("shows a client viewer no Found by, and an open finding as awaiting review", () => {
+    renderApp(<FindingsTable rows={[{ ...ROW, is_manual: false, lead: true }]} isPending={false} isError={false} />, {
+      permissions: ["findings:read"],
+      user: { id: "u-client", role: "ClientViewer" } as Me,
+    });
+    expect(screen.queryByRole("columnheader", { name: "Found by" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Awaiting review")[0]).toBeInTheDocument();
+    // Said once: no "Unconfirmed" beside it.
+    expect(screen.queryByText("Unconfirmed")).not.toBeInTheDocument();
+  });
+
+  it("leads a row where its list says", () => {
+    renderApp(
+      <FindingsTable rows={[ROW]} isPending={false} isError={false} linkTo={(f, i) => `/findings/${f.id}?from=view%3Dopen&at=${i + 25}`} />,
+      { permissions: ["findings:read"] },
+    );
+    expect(screen.getByRole("link", { name: "IDOR on invoice export" })).toHaveAttribute(
+      "href",
+      "/findings/f1?from=view%3Dopen&at=25",
+    );
   });
 });

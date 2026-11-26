@@ -1,4 +1,4 @@
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { PageBody } from "@/components/layout/PageHeader";
 import {
@@ -11,19 +11,22 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui";
-import { useAuth } from "@/features/auth/useAuth";
 import { ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import type { Finding } from "@/lib/types";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { ComplianceCard } from "./ComplianceCard";
 import { FalsePositiveMemory } from "./FalsePositiveMemory";
 import { FindingActionBar } from "./FindingActionBar";
+import { FindingAiStrip } from "./FindingAiStrip";
 import { FindingHistory } from "./FindingHistory";
 import { FindingMarkers, PriorityBadge } from "./FindingMarkers";
+import { FindingPager } from "./FindingPager";
 import {
   EvidencePanel,
   FindingState,
   FixInShort,
+  NotePanel,
   RatingPanel,
   TracePanel,
   WhereLine,
@@ -31,15 +34,20 @@ import {
   WhoPanel,
 } from "./FindingParts";
 import { IssueTrackerCard } from "./IssueTrackerCard";
+import { actionLabel, nextStep, showsTriage } from "./lifecycle";
 import { RemediationCard } from "./RemediationCard";
 import { StatusPath } from "./StatusPath";
-import { useFinding, useFindingActions, useFindingHistory } from "./useFindingActions";
+import { TriagePanel } from "./TriagePanel";
+import { useFinding, useFindingActions, useFindingHistory, type FindingActions } from "./useFindingActions";
+import { useFindingWalk } from "./useFindingWalk";
 
 type Tab = "details" | "fix" | "history";
 const TABS: Tab[] = ["details", "fix", "history"];
 
 /** One finding on a page of its own (/findings/:findingId): where it is and
- *  what showed it first, the one next step, the fix, and its history. */
+ *  what showed it first, the one next step, the fix, and its history. Opened
+ *  from a list, it walks that list: Previous, Next, J and K, and a triage
+ *  decision moves on to the next finding. */
 export function FindingPage() {
   const { findingId = "" } = useParams();
   const query = useFinding(findingId);
@@ -72,13 +80,33 @@ export function FindingPage() {
   return <FindingView key={query.data.id} finding={query.data} />;
 }
 
+/** The name of the step this person would take next, for the status line. */
+function nextName(a: FindingActions): string | null {
+  const f = a.finding;
+  if (showsTriage(a)) return f.status === "open" ? "Confirm" : "Assign";
+  const step = nextStep(f, a);
+  if (!step) return null;
+  if (step.kind === "retest") return "Retest this check";
+  if (step.kind === "assign") return "Assign";
+  return actionLabel(f.status, step.to);
+}
+
 function FindingView({ finding: f }: { finding: Finding }) {
   const a = useFindingActions(f);
-  const { can } = useAuth();
-  // The tab is in the address, so "Fix guidance" can be linked to.
+  const navigate = useNavigate();
+  const walk = useFindingWalk(f.id);
+  // The tab is in the address, so "Fix guidance" can be linked to; the list
+  // the finding was opened from is kept beside it.
   const [state, setState] = useQueryState({ tab: "details" });
   const tab = oneOf<Tab>(state.tab, TABS, "details");
-  const history = useFindingHistory(f.id, can("audit:read"));
+  const history = useFindingHistory(f.id);
+  const triage = showsTriage(a);
+  // Decided: on to the next finding of the list, worked out before the
+  // decision moved this one.
+  const next = walk?.next ?? null;
+  const moveOn = () => {
+    if (next) navigate(next, { replace: true });
+  };
 
   return (
     <div>
@@ -93,27 +121,35 @@ function FindingView({ finding: f }: { finding: Finding }) {
             <h1 className="text-xl font-semibold tracking-[-0.015em] [overflow-wrap:anywhere] text-fg">{f.title}</h1>
             <WhereLine finding={f} />
           </div>
-          <div className="shrink-0">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 md:flex-col md:items-end">
+            {walk && <FindingPager walk={walk} />}
             <FindingActionBar a={a} />
           </div>
         </div>
         <div className="space-y-2 pb-4">
-          <StatusPath finding={f} />
+          <StatusPath finding={f} next={nextName(a)} />
           <FindingState a={a} />
         </div>
+        <FindingAiStrip finding={f} />
       </header>
 
-      <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <Tabs value={tab} onValueChange={(v) => setState({ tab: v })} className="min-w-0">
+      <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px] xl:grid-rows-[auto_1fr]">
+        {/* First on a phone, beside the evidence on a wide screen. */}
+        {triage && <TriagePanel a={a} onDecided={moveOn} className="xl:col-start-2 xl:row-start-1" />}
+        <Tabs
+          value={tab}
+          onValueChange={(v) => setState({ tab: v })}
+          className="min-w-0 xl:col-start-1 xl:row-span-2 xl:row-start-1"
+        >
           <div className="border-b border-border">
             <TabsList aria-label="Finding sections">
               <TabsTrigger value="details">Details</TabsTrigger>
               <TabsTrigger value="fix">Fix guidance</TabsTrigger>
               <TabsTrigger value="history">
                 History
-                {!!history.data?.total && (
+                {!!history.data?.length && (
                   <span className="font-mono text-2xs text-fg-subtle tabular-nums">
-                    {history.data.total.toLocaleString()}
+                    {history.data.length.toLocaleString()}
                   </span>
                 )}
               </TabsTrigger>
@@ -121,6 +157,7 @@ function FindingView({ finding: f }: { finding: Finding }) {
           </div>
           {/* Only the open tab is mounted, so only it asks the API for anything. */}
           <TabsContent value="details" className="mt-4 space-y-4">
+            <NotePanel finding={f} />
             <EvidencePanel finding={f} />
             <FixInShort finding={f} onOpenFix={() => setState({ tab: "fix" })} />
             <WherePanel finding={f} />
@@ -138,7 +175,10 @@ function FindingView({ finding: f }: { finding: Finding }) {
         {/* Beside the tabs on a wide screen; under them, two by two, on a tablet. */}
         <aside
           aria-label="Trace, owner and rating"
-          className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)]"
+          className={cn(
+            "grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-2 xl:col-start-2 xl:grid-cols-[minmax(0,1fr)]",
+            triage ? "xl:row-start-2" : "xl:row-span-2 xl:row-start-1",
+          )}
         >
           <TracePanel finding={f} />
           <WhoPanel a={a} />

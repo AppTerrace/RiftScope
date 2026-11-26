@@ -2041,3 +2041,22 @@ class ScanPageOut(ScanRowOut):
     # Who decided the plan: approved it, or rejected it (as a scan row says it).
     decided_by: _uuid.UUID | None = None
     decided_by_name: str = ""
+
+
+# ── Area E: findings ─────────────────────────────────────────────────────────
+
+
+class FindingHistoryEntryOut(BaseModel):
+    """One change to a finding, as its History tab shows it to anyone who may
+    read the finding (GET /findings/{id}/history): what moved and who moved it,
+    by name. Never an address, a token, or the rest of the audit log."""
+
+    id: int
+    created_at: datetime
+    action: str
+    # The person who made the change, by name; "" when RiftScope made it
+    # itself (a retest's result, a rule, an expiry).
+    actor_name: str
+    # What changed: the statuses it moved between, the fields changed, a
+    # score, a reason, an expiry. Only what the History tab says.
+    details: dict[str, object]

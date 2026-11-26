@@ -8,9 +8,11 @@ import { ComplianceCard } from "./ComplianceCard";
 import { FalsePositiveMemory } from "./FalsePositiveMemory";
 import { FindingActionBar } from "./FindingActionBar";
 import { FindingMarkers, PriorityBadge } from "./FindingMarkers";
+import { FindingAiStrip } from "./FindingAiStrip";
 import {
   EvidencePanel,
   FindingState,
+  NotePanel,
   RatingPanel,
   TracePanel,
   WhereLine,
@@ -18,9 +20,10 @@ import {
   WhoPanel,
 } from "./FindingParts";
 import { IssueTrackerCard } from "./IssueTrackerCard";
-import { findingPath } from "./lifecycle";
+import { findingPath, showsTriage } from "./lifecycle";
 import { RemediationCard } from "./RemediationCard";
 import { StatusPath } from "./StatusPath";
+import { TriagePanel } from "./TriagePanel";
 import { useFinding, useFindingActions } from "./useFindingActions";
 
 /** A finding over the page it was opened from (a scan's findings): the same
@@ -87,6 +90,9 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
         </Link>
         <FindingActionBar a={a} />
       </div>
+      <FindingAiStrip finding={f} />
+      {showsTriage(a) && <TriagePanel a={a} />}
+      <NotePanel finding={f} />
       <EvidencePanel finding={f} />
       <WherePanel finding={f} />
       <TracePanel finding={f} />

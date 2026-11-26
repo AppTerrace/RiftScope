@@ -14,17 +14,23 @@ import {
   DropdownMenuTrigger,
   Field,
   Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
 } from "@/components/ui";
 import { toast } from "@/lib/toast";
 import type { FindingStatus } from "@/lib/types";
-import { actionLabel, findingPath, isAutoRetestable, nextStep, type NextStep } from "./lifecycle";
+import { AssignDialog } from "./AssignDialog";
+import { FalsePositiveDialog } from "./FalsePositiveDialog";
+import { TextArea } from "./fields";
+import {
+  actionLabel,
+  findingPath,
+  isAutoRetestable,
+  isFixerMove,
+  nextStep,
+  showsTriage,
+  type NextStep,
+} from "./lifecycle";
 import { copyTicket, remediationQuery } from "./remediation";
-import { useAssignees, type FindingActions } from "./useFindingActions";
+import type { FindingActions } from "./useFindingActions";
 
 /** The order the other steps are listed in the More menu: onward first, back
  *  after, then leaving the path. */
@@ -33,27 +39,44 @@ const MENU_ORDER: FindingStatus[] = [
   "false_positive", "risk_accepted",
 ];
 
-/** The finding's actions: ONE main button for the step suggested where it is,
- *  "Retest this check" where its check can be re-run, and the rest under More. */
+/** The decisions the Triage area holds, while it is shown. */
+const TRIAGE_DECISIONS: FindingStatus[] = ["confirmed", "assigned", "false_positive"];
+
+/** The moves this person may make from where the finding is, beside the main
+ *  step: everything for a triager (accepting a risk only with that right),
+ *  the fixing moves for the person it is assigned to. */
+function otherMoves(a: FindingActions, step: NextStep | null): FindingStatus[] {
+  const f = a.finding;
+  const auto = isAutoRetestable(f) && !a.autoRefused;
+  const triage = showsTriage(a);
+  return f.allowed_transitions
+    .filter((t) => (a.canTriage ? t !== "risk_accepted" || a.canAcceptRisk : a.fixer && isFixerMove(f.status, t)))
+    .filter((t) => !(step?.kind === "status" && step.to === t))
+    .filter((t) => !(triage && TRIAGE_DECISIONS.includes(t)))
+    .filter((t) => !(t === "retest" && auto))
+    .sort((x, y) => MENU_ORDER.indexOf(x) - MENU_ORDER.indexOf(y));
+}
+
+/** The finding's actions: ONE main button for the step suggested where it is
+ *  (the triage decisions are the Triage area's), "Retest this check" where its
+ *  check can be re-run, and the rest under More. The person fixing a finding
+ *  starts the fix and claims it; on a finding not started they may claim it
+ *  straight away. */
 export function FindingActionBar({ a }: { a: FindingActions }) {
   const f = a.finding;
   const qc = useQueryClient();
   const step = nextStep(f, a);
   const [assigning, setAssigning] = useState(false);
   const [accepting, setAccepting] = useState(false);
-  // The automated retest stands in for the hand-over to a manual one.
-  const auto = isAutoRetestable(f) && !a.autoRefused;
-
-  const others = a.canTriage
-    ? f.allowed_transitions
-        .filter((t) => !(step?.kind === "status" && step.to === t))
-        .filter((t) => !(step?.kind === "assign" && t === "assigned"))
-        .filter((t) => !(t === "retest" && auto))
-        .sort((x, y) => MENU_ORDER.indexOf(x) - MENU_ORDER.indexOf(y))
-    : [];
+  const [marking, setMarking] = useState(false);
+  const others = otherMoves(a, step);
+  // Not started yet: the person fixing it may claim the fix in one go.
+  const claimToo =
+    step?.kind === "status" && step.to === "in_progress" && (f.status === "assigned" || f.status === "reopened");
 
   function take(to: FindingStatus) {
     if (to === "risk_accepted") setAccepting(true);
+    else if (to === "false_positive") setMarking(true);
     // Assigned needs someone to be assigned.
     else if (to === "assigned" && !f.assignee) setAssigning(true);
     else a.transition(to);
@@ -81,7 +104,7 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
     }
   };
 
-  const busy = a.patch.isPending || a.rerunning;
+  const busy = a.patch.isPending || a.decide.isPending || a.rerunning;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -94,10 +117,13 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
         <DropdownMenuContent>
           {others.map((t) => (
             <DropdownMenuItem key={t} disabled={busy} onSelect={() => take(t)}>
-              {actionLabel(f.status, t)}
+              {t === "false_positive" ? "Mark false positive…" : actionLabel(f.status, t)}
             </DropdownMenuItem>
           ))}
-          {others.length > 0 && <DropdownMenuSeparator />}
+          {a.canTriage && f.status === "false_positive" && !f.suppressed_by_rule_id && (
+            <DropdownMenuItem onSelect={() => setMarking(true)}>Apply to matching findings…</DropdownMenuItem>
+          )}
+          {(others.length > 0 || (a.canTriage && f.status === "false_positive")) && <DropdownMenuSeparator />}
           <DropdownMenuItem onSelect={() => void ticket()}>Copy as ticket</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void copyLink()}>Copy link</DropdownMenuItem>
         </DropdownMenuContent>
@@ -105,6 +131,11 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
       {a.rerunKind && step?.kind !== "retest" && (
         <Button loading={a.rerunning} disabled={busy} onClick={a.rerun}>
           <RotateCw /> Retest this check
+        </Button>
+      )}
+      {claimToo && (
+        <Button loading={a.decide.isPending} disabled={busy} onClick={a.claimNow}>
+          Claim fix
         </Button>
       )}
       {step && (
@@ -127,59 +158,15 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
       )}
       {assigning && <AssignDialog a={a} onClose={() => setAssigning(false)} />}
       {accepting && <RiskAcceptDialog a={a} onClose={() => setAccepting(false)} />}
+      {marking && (
+        <FalsePositiveDialog finding={f} remember={f.status === "false_positive"} onClose={() => setMarking(false)} />
+      )}
     </div>
   );
 }
 
-/** Choose who fixes the finding; it moves to Assigned in the same request. */
-function AssignDialog({ a, onClose }: { a: FindingActions; onClose: () => void }) {
-  const f = a.finding;
-  const people = useAssignees(true);
-  const [who, setWho] = useState(f.assignee?.id ?? "");
-  const chosen = people.data?.find((u) => u.id === who) ?? (f.assignee?.id === who ? f.assignee : null);
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent
-        title="Assign to a developer"
-        description={f.title}
-        footer={
-          <>
-            <DialogClose asChild>
-              <Button size="sm">Cancel</Button>
-            </DialogClose>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!chosen}
-              loading={a.patch.isPending}
-              onClick={() => chosen && a.assign(chosen, true, onClose)}
-            >
-              Assign
-            </Button>
-          </>
-        }
-      >
-        <Field id="assign-to" label="Assignee">
-          <Select value={who} onValueChange={setWho}>
-            <SelectTrigger id="assign-to">
-              <SelectValue placeholder={people.isPending ? "Loading people…" : "Choose someone"} />
-            </SelectTrigger>
-            <SelectContent>
-              {(people.data ?? []).map((u) => (
-                <SelectItem key={u.id} value={u.id}>
-                  {u.name} · {u.role}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** Accept the risk until a date, with the reason; the person is recorded as
- *  the one who accepted it. */
+/** Accept the risk until a date, with the reason on record (both required);
+ *  the person is recorded as the one who accepted it. */
 function RiskAcceptDialog({ a, onClose }: { a: FindingActions; onClose: () => void }) {
   const f = a.finding;
   const [until, setUntil] = useState("");
@@ -197,9 +184,9 @@ function RiskAcceptDialog({ a, onClose }: { a: FindingActions; onClose: () => vo
             <Button
               size="sm"
               variant="primary"
-              disabled={!until}
+              disabled={!until || !reason.trim()}
               loading={a.riskAccept.isPending}
-              onClick={() => a.riskAccept.mutate({ until, reason }, { onSuccess: onClose })}
+              onClick={() => a.riskAccept.mutate({ until, reason: reason.trim() }, { onSuccess: onClose })}
             >
               Accept risk
             </Button>
@@ -207,18 +194,18 @@ function RiskAcceptDialog({ a, onClose }: { a: FindingActions; onClose: () => vo
         }
       >
         <div className="space-y-3">
-          <Field id="risk-until" label="Expires" hint="After this day the finding is open again.">
+          <Field id="risk-until" label="Expires" tip="After this day the finding is open again.">
             <Input id="risk-until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} />
           </Field>
-          <Field id="risk-reason" label="Reason" aside={<span className="text-xs text-fg-subtle">Optional</span>}>
-            <Input
+          <Field id="risk-reason" label="Why is the risk accepted?" hint="Required · kept on record with your name">
+            <TextArea
               id="risk-reason"
+              maxLength={2000}
               placeholder="Compensating control…"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />
           </Field>
-          <p className="text-xs text-fg-muted">You are recorded as the person who accepted it.</p>
         </div>
       </DialogContent>
     </Dialog>

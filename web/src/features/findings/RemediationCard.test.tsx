@@ -101,4 +101,17 @@ describe("RemediationCard", () => {
     await screen.findByRole("region", { name: "How to fix it" });
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
+
+  it("names a CVE reference by its id, not by the site it is on", async () => {
+    renderCard({
+      ...ADVICE,
+      references: ["https://nvd.nist.gov/vuln/detail/CVE-2021-41773", "https://nvd.nist.gov/vuln/detail/CVE-2021-42013"],
+    });
+    expect(await screen.findByRole("link", { name: "CVE-2021-41773" })).toHaveAttribute(
+      "href",
+      "https://nvd.nist.gov/vuln/detail/CVE-2021-41773",
+    );
+    expect(screen.getByRole("link", { name: "CVE-2021-42013" })).toBeInTheDocument();
+    expect(screen.queryByText("nvd.nist.gov")).not.toBeInTheDocument();
+  });
 });

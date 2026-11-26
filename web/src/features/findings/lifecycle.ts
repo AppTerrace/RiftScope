@@ -28,9 +28,41 @@ export const PATH: { status: FindingStatus; label: string }[] = [
   { status: "assigned", label: "Assigned" },
   { status: "in_progress", label: "In progress" },
   { status: "fix_claimed", label: "Fix claimed" },
-  { status: "retest", label: "Retest" },
+  { status: "retest", label: "Fix to verify" },
   { status: "closed", label: "Closed" },
 ];
+
+/** Where a finding waits for a triage decision: is it real (Confirm, Mark
+ *  false positive), and who fixes it (Assign). A finding's page gathers
+ *  those decisions in its Triage area. */
+export const TRIAGE_STATES: readonly FindingStatus[] = ["open", "confirmed", "reopened"];
+
+/** Whether a finding's page shows its Triage area to this person: a
+ *  triager, on a finding that waits for a triage decision. */
+export function showsTriage(a: { canTriage: boolean; finding: Pick<Finding, "status"> }): boolean {
+  return a.canTriage && TRIAGE_STATES.includes(a.finding.status);
+}
+
+/** The moves the person fixing a finding may make without triage rights, on
+ *  a finding assigned to them (api/app/routers/findings.py, _FIXER_MOVES):
+ *  start fixing, claim the fix, take the claim back. */
+const FIXER_MOVES: ReadonlySet<string> = new Set([
+  "assigned>in_progress",
+  "reopened>in_progress",
+  "in_progress>fix_claimed",
+  "fix_claimed>in_progress",
+]);
+
+export function isFixerMove(from: FindingStatus, to: FindingStatus): boolean {
+  return FIXER_MOVES.has(`${from}>${to}`);
+}
+
+/** A status as its reader says it: to a client viewer an open finding is one
+ *  the testers have not reviewed yet. */
+export function statusName(status: FindingStatus, { client = false }: { client?: boolean } = {}): string {
+  if (client && status === "open") return "Awaiting review";
+  return status === "retest" ? "Fix to verify" : FINDING_STATUS[status].label;
+}
 
 /** Where a status is on the path; -1 for one that is off it (reopened, a
  *  false positive, a risk accepted). An old "remediated" is closed. */
@@ -90,39 +122,61 @@ export type NextStep =
 export interface Abilities {
   canTriage: boolean;
   canRun: boolean;
+  /** The finding is assigned to this person, who may fix it (findings:fix,
+   *  or triage rights): starting the fix and claiming it are theirs. */
+  fixer?: boolean;
   /** The server refused to re-run the check (the target can no longer be
    *  scanned): the fix is verified by hand instead. */
   autoRefused?: boolean;
 }
 
+/** Whether this person may move `f` to `to`: a step its status allows, and
+ *  theirs to take — any with triage rights, the fixing moves for the person
+ *  it is assigned to. */
+export function mayMove(
+  f: Pick<Finding, "status" | "allowed_transitions">,
+  to: FindingStatus,
+  { canTriage, fixer = false }: Pick<Abilities, "canTriage" | "fixer">,
+): boolean {
+  if (!f.allowed_transitions.includes(to)) return false;
+  return canTriage || (fixer && isFixerMove(f.status, to));
+}
+
 /** The suggested next step for where the finding is, among what it may do and
  *  what the person may do; null when there is none (closed, waiting for a
- *  retest that is running, or not this person's to take). */
+ *  retest that is running, or not this person's to take). The triage
+ *  decisions (Confirm, Mark false positive, Assign) are not a next step: the
+ *  finding's Triage area holds them. Starting the fix and claiming it are the
+ *  next step of the person the finding is assigned to. */
 export function nextStep(
   f: Pick<Finding, "status" | "allowed_transitions" | "is_manual" | "test_class" | "param">,
-  { canTriage, canRun, autoRefused = false }: Abilities,
+  abilities: Abilities,
 ): NextStep | null {
-  const may = (to: FindingStatus) => canTriage && f.allowed_transitions.includes(to);
+  const { canTriage, canRun, fixer = false, autoRefused = false } = abilities;
+  const may = (to: FindingStatus) => mayMove(f, to, abilities);
   const auto = isAutoRetestable(f) && !autoRefused;
   switch (f.status) {
-    case "open":
-      return may("confirmed") ? { kind: "status", to: "confirmed" } : null;
-    case "confirmed":
     case "reopened":
-      return may("assigned") ? { kind: "assign" } : null;
     case "assigned":
-      return may("in_progress") ? { kind: "status", to: "in_progress" } : null;
+      return fixer && may("in_progress") ? { kind: "status", to: "in_progress" } : null;
     case "in_progress":
-      return may("fix_claimed") ? { kind: "status", to: "fix_claimed" } : null;
+      return fixer && may("fix_claimed") ? { kind: "status", to: "fix_claimed" } : null;
     case "fix_claimed":
       if (auto) return canRun ? { kind: "retest" } : null;
-      return may("retest") ? { kind: "status", to: "retest" } : null;
+      return canTriage && may("retest") ? { kind: "status", to: "retest" } : null;
     case "retest":
       // An automated retest is running: its result moves the finding.
-      return !auto && may("closed") ? { kind: "status", to: "closed" } : null;
+      return !auto && canTriage && may("closed") ? { kind: "status", to: "closed" } : null;
     default:
       return null;
   }
+}
+
+/** "Open · step 1 of 7": where a finding is on its path, in one line for a
+ *  narrow screen; null for one that has left it. */
+export function pathPlace(status: FindingStatus): { index: number; total: number } | null {
+  const at = pathIndex(status);
+  return at < 0 ? null : { index: at, total: PATH.length };
 }
 
 /** What "Retest this check" does for a finding where it can: on an open
@@ -151,11 +205,12 @@ export interface Marker {
 
 /** What sets a finding apart from one a person has decided about and the
  *  latest run reported: no one has confirmed it, the latest run did not look
- *  for it, or it looked and no longer saw it. */
-export function findingMarkers(f: Marked): Marker[] {
+ *  for it, or it looked and no longer saw it. A client viewer reads "Awaiting
+ *  review" as the status of a finding nobody confirmed, so is not told twice. */
+export function findingMarkers(f: Marked, { client = false }: { client?: boolean } = {}): Marker[] {
   const app = f.engine === "apk";
   const out: Marker[] = [];
-  if (f.lead) {
+  if (f.lead && !client) {
     out.push({
       key: "lead",
       label: "Unconfirmed",
@@ -166,7 +221,7 @@ export function findingMarkers(f: Marked): Marker[] {
   if (f.latest_run === "not_checked") {
     out.push({
       key: "not_checked",
-      label: "Not re-tested",
+      label: "Not checked by latest run",
       reason: app
         ? "The latest analysed build did not check for it: its check did not run in full, or read only chosen code. Not taken as fixed."
         : "The latest scan of this target did not look for it: a narrower or partial run. Not taken as fixed.",

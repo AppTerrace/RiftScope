@@ -6,10 +6,11 @@ import { useState } from "react";
 
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { FINDING_STATUS, PRIORITY } from "@/lib/labels";
+import { PRIORITY } from "@/lib/labels";
 import { toast } from "@/lib/toast";
-import type { Assignee, AuditPage, Finding, FindingProof, FindingStatus, Priority } from "@/lib/types";
-import { checkRerun, isAutoRetestable } from "./lifecycle";
+import type { Assignee, Finding, FindingProof, FindingStatus, Priority } from "@/lib/types";
+import type { AiProposal } from "@/lib/types_ext";
+import { checkRerun, isAutoRetestable, statusName } from "./lifecycle";
 
 /** Everything a change to findings can move: the finding (or every finding),
  *  its history, the lists and their counts, a target's findings and a
@@ -22,13 +23,17 @@ export function invalidateFindings(qc: QueryClient, id?: string) {
   void qc.invalidateQueries({ queryKey: ["project-targets"] });
 }
 
-/** One finding (GET /findings/{id}), under the key the app shell's breadcrumb
- *  reads its title from. An automated retest is followed to its result; a
- *  manual one has nothing to wait for. */
+/** GET /findings/{id}, as a query: under the key the app shell's breadcrumb
+ *  reads its title from. */
+export function findingQuery(id: string) {
+  return { queryKey: ["finding", id], queryFn: () => api.get<Finding>(`/findings/${id}`) };
+}
+
+/** One finding (GET /findings/{id}). An automated retest is followed to its
+ *  result; a manual one has nothing to wait for. */
 export function useFinding(id: string | null | undefined, { enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
-    queryKey: ["finding", id],
-    queryFn: () => api.get<Finding>(`/findings/${id}`),
+    ...findingQuery(id ?? ""),
     enabled: enabled && !!id,
     refetchInterval: (q) => {
       const d = q.state.data as Finding | undefined;
@@ -46,16 +51,44 @@ export function useFindingProof(id: string) {
   });
 }
 
-/** What the audit log holds about one finding, newest first: who changed what
- *  and when. Only for those who may read the audit log (the API refuses
- *  others). */
-export function useFindingHistory(id: string, enabled: boolean) {
+/** One change to a finding, as GET /findings/{id}/history gives it. */
+export interface FindingHistoryEntry {
+  id: number;
+  created_at: string;
+  action: string;
+  /** Who made it, by name; "" when RiftScope did (a retest, a rule, an expiry). */
+  actor_name: string;
+  details: Record<string, unknown>;
+}
+
+/** Who changed the finding and what, newest first: for anyone who may read
+ *  the finding (GET /findings/{id}/history). */
+export function useFindingHistory(id: string) {
   return useQuery({
     queryKey: ["finding-history", id],
+    queryFn: () => api.get<FindingHistoryEntry[]>(`/findings/${id}/history`),
+  });
+}
+
+/** The proposals waiting for a decision about one finding
+ *  (GET /ai/proposals?subject_id=…&status=pending). Only those who may ask
+ *  for proposals may read them (the API refuses others). */
+export function useFindingProposals(findingId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["ai-proposals", "subject", findingId],
     queryFn: () =>
-      api.get<AuditPage>(`/audit?${new URLSearchParams({ entity_type: "finding", q: id, limit: "100" })}`),
+      api.get<AiProposal[]>(
+        `/ai/proposals?${new URLSearchParams({ subject_id: findingId, status: "pending", limit: "20" })}`,
+      ),
     enabled,
   });
+}
+
+/** Whether the signed-in person reads findings as the client: confirmed
+ *  findings counted apart from those awaiting the testers' review, and none
+ *  of the team's own working detail. */
+export function useClientView(): boolean {
+  return useAuth().user?.role === "ClientViewer";
 }
 
 /** The people a finding can be assigned to. Only someone who can triage is
@@ -79,14 +112,23 @@ export type FindingActions = ReturnType<typeof useFindingActions>;
  *  in another. */
 export function useFindingActions(f: Finding) {
   const qc = useQueryClient();
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const canTriage = can("findings:triage");
+  const canAcceptRisk = can("findings:accept_risk");
+  // The person fixing it: the finding is theirs, and so are starting the fix
+  // and claiming it. Without triage rights that is all they change.
+  const mine = !!user && f.assignee?.id === user.id;
+  const fixer = mine && (canTriage || can("findings:fix"));
   // Re-running a check takes scans:run, not findings:triage.
   const canRun = can("scans:run");
   const [autoRefused, setAutoRefused] = useState(false);
   const [fixNote, setFixNote] = useState(f.fix_note);
-  // The note is written while the fix is under way or claimed.
-  const noteShown = canTriage && (f.status === "in_progress" || f.status === "fix_claimed");
+  // The note is written while the fix is under way or claimed; the person
+  // fixing it may write it before claiming the fix straight away.
+  const noteStates: FindingStatus[] = fixer
+    ? ["assigned", "reopened", "in_progress", "fix_claimed"]
+    : ["in_progress", "fix_claimed"];
+  const noteShown = (canTriage || fixer) && noteStates.includes(f.status);
   const noteChanged = noteShown && fixNote !== f.fix_note;
   const done = () => invalidateFindings(qc, f.id);
 
@@ -137,12 +179,34 @@ export function useFindingActions(f: Finding) {
     },
     onError: failed("Couldn't save the rating"),
   });
+  // A triage decision: one or two requests (confirm, then assign), told
+  // apart from the page's other changes so its own button shows the wait.
+  const decide = useMutation({
+    mutationFn: async (bodies: Record<string, unknown>[]) => {
+      for (const body of bodies) await api.patch<Finding>(`/findings/${f.id}`, body);
+    },
+    onSuccess: done,
+    onError: (e) => {
+      // A first step may have been saved before a second was refused.
+      done();
+      failed("Can't do that")(e);
+    },
+  });
 
   /** Move the finding on. An edited fix note goes with whichever step it is. */
   function transition(to: FindingStatus, extra: Record<string, unknown> = {}) {
     const body: Record<string, unknown> = { status: to, ...extra };
     if (noteChanged) body.fix_note = fixNote;
-    patch.mutate({ body, said: `Moved to ${FINDING_STATUS[to].label}` });
+    patch.mutate({ body, said: `Moved to ${statusName(to)}` });
+  }
+
+  /** Start fixing and claim the fix in one go, for the person fixing it: the
+   *  API takes them one step at a time. */
+  function claimNow() {
+    const note = noteChanged ? { fix_note: fixNote } : {};
+    decide.mutate([{ status: "in_progress" }, { status: "fix_claimed", ...note }], {
+      onSuccess: () => toast("Fix claimed", { tone: "success", description: "It waits for a retest." }),
+    });
   }
 
   /** Give the finding to someone (or no one). `andMove` also moves it to
@@ -173,6 +237,8 @@ export function useFindingActions(f: Finding) {
   return {
     finding: f,
     canTriage,
+    canAcceptRisk,
+    fixer,
     canRun,
     autoRefused,
     fixNote,
@@ -180,11 +246,13 @@ export function useFindingActions(f: Finding) {
     noteShown,
     noteChanged,
     patch,
+    decide,
     retest,
     verify,
     riskAccept,
     rate,
     transition,
+    claimNow,
     assign,
     setPriority,
     saveNote,

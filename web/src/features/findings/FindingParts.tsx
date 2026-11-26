@@ -27,8 +27,8 @@ import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { absoluteTime, dateTime, isNetworkFinding } from "@/lib/format";
-import { CONFIDENCE, PRIORITY, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
-import { targetPath } from "@/lib/nav";
+import { CONFIDENCE, PRIORITY, ROLE_LABEL, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
+import { scanPath, targetPath } from "@/lib/nav";
 import type { Finding, Priority, RunRef } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { Cvss4Builder } from "./Cvss4Builder";
@@ -146,6 +146,20 @@ export function FindingState({ a }: { a: FindingActions }) {
 }
 
 /* ── Details ──────────────────────────────────────────────────────────────── */
+
+/** The note the team wrote when it decided about the finding (confirmed it,
+ *  dismissed it with a reason, accepted its risk), or a rule's. */
+export function NotePanel({ finding: f }: { finding: Finding }) {
+  if (!f.triage_note) return null;
+  return (
+    <Panel aria-label="Note">
+      <PanelHeader title="Note" />
+      <PanelBody>
+        <p className="text-sm break-words whitespace-pre-line text-fg">{f.triage_note}</p>
+      </PanelBody>
+    </Panel>
+  );
+}
 
 /** What showed the finding, first: the redacted evidence, what it means, the
  *  requests kept, and what the last retest saw. */
@@ -313,13 +327,16 @@ interface TraceItem {
   tone: "danger" | "accent" | "neutral";
   title: string;
   detail?: string;
-  link?: ReactNode;
+  /** The run's own page, for those who can open it. */
+  to?: string;
 }
 
 /** Which runs reported the finding, how it stands with the latest, and what
  *  the last retest saw. */
 export function TracePanel({ finding: f }: { finding: Finding }) {
   const { can } = useAuth();
+  // A scan's page is in the Scans section, for those who read targets.
+  const runTo = (run: RunRef) => (can("targets:read") ? scanPath(run.scan_id) : undefined);
   const app = f.engine === "apk";
   const latest = app ? "the latest build" : "the latest scan";
   const items: TraceItem[] = [];
@@ -331,14 +348,7 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
       tone: "danger",
       title: `Found by ${runPhrase(f.found_by)}`,
       detail: runDetail(f.found_by),
-      link: can("targets:read") ? (
-        <Link
-          to={targetPath(f.project_id, f.target_id)}
-          className="text-xs font-medium text-accent-text underline-offset-2 hover:underline"
-        >
-          Open the target
-        </Link>
-      ) : undefined,
+      to: runTo(f.found_by),
     });
   } else {
     items.push({
@@ -357,10 +367,11 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
       tone: "danger",
       title: `Seen again by ${runPhrase(f.last_seen_by)}`,
       detail: runDetail(f.last_seen_by),
+      to: runTo(f.last_seen_by),
     });
   }
   if (f.latest_run === "not_checked") {
-    items.push({ key: "latest", tone: "neutral", title: `Not re-tested by ${latest}`, detail: "Not taken as fixed" });
+    items.push({ key: "latest", tone: "neutral", title: `Not checked by ${latest}`, detail: "Not taken as fixed" });
   } else if (f.latest_run === "no_longer_observed") {
     items.push({ key: "latest", tone: "accent", title: `No longer seen by ${latest}` });
   }
@@ -388,9 +399,14 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
                 )}
               />
               <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-sm font-medium text-fg">{it.title}</span>
+                {it.to ? (
+                  <Link to={it.to} className="text-sm font-medium text-fg underline-offset-2 hover:underline">
+                    {it.title}
+                  </Link>
+                ) : (
+                  <span className="text-sm font-medium text-fg">{it.title}</span>
+                )}
                 {it.detail && <span className="text-xs text-fg-muted">{it.detail}</span>}
-                {it.link}
               </span>
             </li>
           ))}
@@ -429,7 +445,7 @@ export function WhoPanel({ a }: { a: FindingActions }) {
                   {options.map((u) => (
                     <SelectItem key={u.id} value={u.id}>
                       {u.name}
-                      {u.role ? ` · ${u.role}` : ""}
+                      {u.role ? ` · ${ROLE_LABEL[u.role] ?? u.role}` : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -492,6 +508,9 @@ export function WhoPanel({ a }: { a: FindingActions }) {
  *  confirms, and how sure the engine was. */
 export function RatingPanel({ a }: { a: FindingActions }) {
   const f = a.finding;
+  const { user } = useAuth();
+  // The engine's own score is the team's working detail, not the client's.
+  const team = user?.role !== "ClientViewer";
   const [rating, setRating] = useState(false);
   const proposed = f.cvss4_vector || f.cvss4_proposed_vector;
   const scored = !!f.cvss4_vector;
@@ -499,14 +518,20 @@ export function RatingPanel({ a }: { a: FindingActions }) {
     <Panel aria-label="Rating">
       <PanelHeader
         title="Rating"
-        info="The engine scores what it finds with CVSS 3.1. The finding's severity is CVSS 4.0: the engine may propose a vector, and a person rates or confirms it."
+        info={
+          team
+            ? "The engine scores what it finds with CVSS 3.1. The finding's severity is CVSS 4.0: the engine may propose a vector, and a person rates or confirms it."
+            : "The finding's severity is CVSS 4.0. A proposed score has not been confirmed by a tester yet."
+        }
       />
       <dl className="divide-y divide-border px-3.5 text-sm">
-        <Row label="Engine score (CVSS 3.1)">
-          <span title={f.cvss_vector || undefined}>
-            {f.cvss_score > 0 ? `${f.cvss_score.toFixed(1)} ${scoreRating(f.cvss_score)}` : "—"}
-          </span>
-        </Row>
+        {team && (
+          <Row label="Engine score (CVSS 3.1)">
+            <span title={f.cvss_vector || undefined}>
+              {f.cvss_score > 0 ? `${f.cvss_score.toFixed(1)} ${scoreRating(f.cvss_score)}` : "—"}
+            </span>
+          </Row>
+        )}
         <Row label="CVSS 4.0">
           <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
             {scored ? (
@@ -519,7 +544,7 @@ export function RatingPanel({ a }: { a: FindingActions }) {
             {scored && !f.severity_confirmed && <Badge tone="outline">Proposed</Badge>}
             {a.canTriage && proposed && !f.severity_confirmed && (
               <Button size="sm" loading={a.rate.isPending} onClick={() => a.rate.mutate(proposed)}>
-                Confirm
+                Confirm score
               </Button>
             )}
             {a.canTriage && (

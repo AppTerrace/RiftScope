@@ -50,3 +50,28 @@ export async function copyTicket(f: Finding, r: FindingRemediation) {
   }
 }
 
+/** What a reference link says: the CVE or CWE it is about ("CVE-2021-41773"),
+ *  otherwise the site it is on. Two links that would read the same also say
+ *  the last part of their path. */
+export function referenceLabels(urls: string[]): string[] {
+  const own = urls.map((u) => {
+    const cve = /CVE-\d{4}-\d{4,}/i.exec(u);
+    if (cve) return cve[0].toUpperCase();
+    const cwe = /cwe\.mitre\.org\/data\/definitions\/(\d+)/i.exec(u);
+    if (cwe) return `CWE-${cwe[1]}`;
+    try {
+      return new URL(u).hostname.replace(/^www\./, "");
+    } catch {
+      return u;
+    }
+  });
+  return own.map((label, i) => {
+    if (own.indexOf(label) === own.lastIndexOf(label)) return label;
+    try {
+      const tail = new URL(urls[i]!).pathname.split("/").filter(Boolean).pop();
+      return tail ? `${label} · ${decodeURIComponent(tail).replace(/\.html?$/, "")}` : label;
+    } catch {
+      return label;
+    }
+  });
+}

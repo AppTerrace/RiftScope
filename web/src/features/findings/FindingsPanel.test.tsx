@@ -70,11 +70,11 @@ describe("a target's findings", () => {
       "The App uses the encryption mode CBC",
     ]);
     // What the latest build did not look for is left out, and said to be.
-    expect(screen.getByText("1 finding not re-tested by the latest build is left out here.")).toBeInTheDocument();
+    expect(screen.getByText("1 finding not checked by the latest build is left out here.")).toBeInTheDocument();
     // Why, and that it is not taken as fixed, behind the ⓘ.
-    await userEvent.click(screen.getByRole("button", { name: "About findings not re-tested" }));
+    await userEvent.click(screen.getByRole("button", { name: "About findings not checked by the latest run" }));
     expect(
-      within(screen.getByRole("dialog", { name: "About findings not re-tested" })).getByText(/not taken as fixed/),
+      within(screen.getByRole("dialog", { name: "About findings not checked by the latest run" })).getByText(/not taken as fixed/),
     ).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
 
@@ -83,12 +83,12 @@ describe("a target's findings", () => {
     expect(screen.getByText("5 open")).toBeInTheDocument();
     expect(screen.queryByText(/left out here/)).not.toBeInTheDocument();
     const notChecked = screen.getByRole("row", { name: "Open finding: Certificate validation is overridden" });
-    expect(within(notChecked).getByText("Not re-tested")).toBeInTheDocument();
+    expect(within(notChecked).getByText("Not checked by latest run")).toBeInTheDocument();
     expect(within(notChecked).queryByText("Not in latest build")).not.toBeInTheDocument();
     const gone = screen.getByRole("row", { name: "Open finding: Android app is debuggable" });
     expect(within(gone).getByText("Not in latest build")).toBeInTheDocument();
     const reported = screen.getByRole("row", { name: "Open finding: Native libraries without stack canary (3)" });
-    expect(within(reported).queryByText("Not re-tested")).not.toBeInTheDocument();
+    expect(within(reported).queryByText("Not checked by latest run")).not.toBeInTheDocument();
     expect(within(reported).queryByText("Not in latest build")).not.toBeInTheDocument();
   });
 
@@ -101,7 +101,7 @@ describe("a target's findings", () => {
 
     expect(await screen.findByRole("radio", { name: /^Latest scan\s*0$/ })).toBeChecked();
     expect(screen.getByText("Latest scan reported nothing")).toBeInTheDocument();
-    expect(screen.getByText("2 findings not re-tested by the latest scan are left out here.")).toBeInTheDocument();
+    expect(screen.getByText("2 findings not checked by the latest scan are left out here.")).toBeInTheDocument();
     expect(screen.queryByText("Latest scan is clean")).not.toBeInTheDocument();
   });
 
@@ -110,7 +110,7 @@ describe("a target's findings", () => {
     renderApp(<FindingsPanel targetId="t2" />);
 
     expect(await screen.findByText("Latest scan is clean")).toBeInTheDocument();
-    expect(screen.queryByText(/not re-tested/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/not checked by the latest/i)).not.toBeInTheDocument();
   });
 });
 
@@ -128,6 +128,6 @@ describe("a target's findings · after a pentest", () => {
     });
     renderApp(<FindingsPanel targetId="t2" />, { permissions: ["findings:read"] });
     expect(await screen.findByRole("radio", { name: /Latest pentest/ })).toBeInTheDocument();
-    expect(screen.getByText("1 finding not re-tested by the latest pentest is left out here.")).toBeInTheDocument();
+    expect(screen.getByText("1 finding not checked by the latest pentest is left out here.")).toBeInTheDocument();
   });
 });

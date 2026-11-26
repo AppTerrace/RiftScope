@@ -569,6 +569,7 @@ def list_proposals(
     project_id: uuid.UUID | None = None,
     limit: int = 100,
     viewer: User | None = None,
+    subject_id: uuid.UUID | None = None,
 ) -> list[AiProposal]:
     stmt = select(AiProposal).order_by(AiProposal.created_at.desc())
     if viewer is not None and is_restricted(viewer):
@@ -580,6 +581,9 @@ def list_proposals(
         stmt = stmt.where(AiProposal.agent == agent_filter)
     if project_id is not None:
         stmt = stmt.where(AiProposal.project_id == project_id)
+    if subject_id is not None:
+        # What was proposed about one object: a finding's page lists its own.
+        stmt = stmt.where(AiProposal.subject_id == subject_id)
     return list(db.scalars(stmt.limit(limit)))
 
 

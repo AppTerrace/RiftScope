@@ -196,7 +196,10 @@ def list_proposals(
     agent: AgentKind | None = None,
     project_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    subject_id: uuid.UUID | None = None,
 ) -> list[AiProposalOut]:
+    """Proposals newest first; ``subject_id`` keeps those about one object (a
+    finding, a target, a scan…), as its page shows them."""
     rows = service.list_proposals(
         db,
         status_filter=status_filter,
@@ -204,6 +207,7 @@ def list_proposals(
         project_id=project_id,
         limit=limit,
         viewer=user,
+        subject_id=subject_id,
     )
     return [_out(p) for p in rows]
 
