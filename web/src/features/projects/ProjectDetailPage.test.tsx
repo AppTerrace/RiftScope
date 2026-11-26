@@ -681,6 +681,27 @@ describe("ProjectDetailPage · settings for whoever cannot change them", () => {
   });
 });
 
+describe("ProjectDetailPage · depth of testing", () => {
+  it("has proof of impact and filters in scope off until a person switches one on", async () => {
+    const { sent } = serve(project());
+    renderPage(["projects:read", "projects:manage"], "settings");
+    const depth = await panel("Depth of testing");
+    const proof = depth.getByRole("switch", { name: "Proof of impact" });
+    const filters = depth.getByRole("switch", { name: "Filters in scope" });
+    expect(proof).not.toBeChecked();
+    expect(filters).not.toBeChecked();
+    // What each means is behind a tip, not a paragraph on the screen.
+    expect(screen.queryByText(/No table is named and no row is read/)).not.toBeInTheDocument();
+    await userEvent.click(proof);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ method: "PATCH", path: "/projects/p1", body: { allow_proof: true } });
+    await vi.waitFor(() => expect(depth.getByRole("switch", { name: "Proof of impact" })).toBeChecked());
+    await userEvent.click(depth.getByRole("switch", { name: "Filters in scope" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.body).toEqual({ filters_in_scope: true });
+  });
+});
+
 describe("ProjectDetailPage · how much AI a project uses", () => {
   const ai = (over: Record<string, unknown> = {}) => ({
     enabled: true,

@@ -46,6 +46,7 @@ from app.scanning import (
     netscan,
     place_probes,
     places,
+    proof,
     session_checks,
     target_settings,
     xss_confirm,
@@ -1280,6 +1281,12 @@ def build_plan(
             attack = attacks.page_reads(attacked, signed_in) + sum(
                 destructive_checks.request_bound(d, scoped=bool(scoped)) for d in runnable
             )
+            proves = (
+                bool(getattr(getattr(target, "project", None), "allow_proof", False))
+                and DestructiveClass.ACTIVE_SQL_INJECTION in runnable
+            )
+            if proves:
+                attack += proof.MAX_PROOFS_PER_RUN * proof.REQUESTS
             notes.append(
                 f"Destructive: {len(runnable)} authorized attack class(es) — "
                 + ", ".join(d.value.replace("_", " ") for d in runnable)
@@ -1292,6 +1299,15 @@ def build_plan(
                 for d in runnable
                 if (said := destructive_checks.effects(d))
             ]
+            if proves:
+                notes.append(
+                    "Proof of impact is on for this project: where SQL injection is proven, "
+                    "the database's own name for its version is read through the same "
+                    f"condition, one character at a time — its first {proof.MAX_CHARS} "
+                    f"characters, for at most {proof.MAX_PROOFS_PER_RUN} finding(s) a run, up "
+                    f"to {proof.REQUESTS} request(s) each. That one value is all that is read "
+                    "out of a database: no table is named and no row is read"
+                )
             if done_to_it:
                 notes.append(
                     "Destructive: the attacks prove a weakness is there (a condition, a pause, "

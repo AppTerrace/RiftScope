@@ -165,6 +165,18 @@ class Project(TimestampMixin, Base):
     allow_port_scan: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # The RoE allows proof of impact: where a weakness is proven, one harmless
+    # fact is read to show it — a database's version (app/scanning/proof.py).
+    # Default deny; it needs both keys beside it.
+    allow_proof: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # The RoE puts the filters in front of the application in scope: a value
+    # a filter refuses is then tried in other spellings
+    # (app/scanning/filters.py). Default deny.
+    filters_in_scope: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     # How much of the AI layer's work a model does for this project
     # (app/ai/levels.py): NULL follows the installation's level, and a value
     # above it is read as it. A project may spend less on models than the

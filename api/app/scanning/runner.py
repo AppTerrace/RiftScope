@@ -1873,8 +1873,19 @@ def _run_scan(
     # What the tactics of this run are handed, and what they learn
     # (scanning/tactics.py): the keys the run holds, and its facts.
     run_values = attack_values.load(db)
-    attacks.state_of(client).values = run_values
-    tactic_run = tactics.Run(client, check_ctx, both_keys=allow_destructive, values=run_values)
+    attack_state = attacks.state_of(client)
+    attack_state.values = run_values
+    # What the project's Rules of Engagement allow beside both keys.
+    attack_state.proof_allowed = allow_destructive and bool(project.allow_proof)
+    attack_state.filters_in_scope = allow_destructive and bool(project.filters_in_scope)
+    tactic_run = tactics.Run(
+        client,
+        check_ctx,
+        both_keys=allow_destructive,
+        proof_allowed=attack_state.proof_allowed,
+        filters_in_scope=attack_state.filters_in_scope,
+        values=run_values,
+    )
     # Every place of the target a value can be put in, as this run knows
     # them (scanning/places.py): filled once, from what the run has by then.
     run_places = places.Places()
@@ -2399,6 +2410,10 @@ def _run_scan(
                                 rf,
                                 uuid.UUID(function.function_id) if function.function_id else None,
                             )
+                    for passed in attacks.filter_findings(client):
+                        # A filter that can be passed: a finding of its own.
+                        passed.test_class = dc.value
+                        keep(passed)
                     if dc in attacks.PLACE_CLASSES and destructive._built_in(dc):
                         # …and the places no form and no link shows: the
                         # path, a cookie, a request header, a field of a body
@@ -2411,6 +2426,9 @@ def _run_scan(
                                     found_there,
                                     uuid.UUID(place.function_id) if place.function_id else None,
                                 )
+                        for passed in attacks.filter_findings(client):
+                            passed.test_class = dc.value
+                            keep(passed)
                     if dc == DestructiveClass.API_ACCESS_CONTROL and api_functions:
                         # …and the functions that write to an object, sent as
                         # another account (scanning/api_objects.py).

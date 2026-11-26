@@ -132,7 +132,11 @@ def test_a_run_given_its_own_values_sends_them_and_never_one_that_was_refused() 
     attacks._command_point(client, point)
     assert not any("reboot" in v for v in sent)
     assert len(client.records) <= attacks.COMMAND_REQUESTS_PER_POINT
-    assert attacks.COMMAND_REQUESTS_PER_POINT == 1 + 8 + 1 + 6 + 2
+    from app.scanning import filters
+
+    # The page, the echoes and the repeat, the waits and their two checks —
+    # and, where a filter is in scope, its control and spellings.
+    assert attacks.COMMAND_REQUESTS_PER_POINT == 1 + 8 + 1 + 6 + 2 + filters.REQUESTS_PER_PLACE
 
 
 # ── an administrator's own, a vendor's, and what a plan was approved with ────

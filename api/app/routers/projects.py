@@ -189,6 +189,8 @@ def update_project(
         "allow_private_ips",
         "allow_metadata_ip",
         "allow_port_scan",
+        "allow_proof",
+        "filters_in_scope",
         "keep_screenshots",
     ):
         if field in data:

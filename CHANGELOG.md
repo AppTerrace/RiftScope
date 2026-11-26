@@ -7,6 +7,45 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A database's complaint about a quote confirms itself.** Where a quote in
+  a value makes a page show a database's syntax error, the value is asked
+  about twice more: with the quote once, and twice. An error that comes with
+  one and not with two is the query's own, and the finding is established
+  (*SQL injection: a quote in … breaks the query*) instead of a lead that
+  waits for a person. A plan's estimate counts the two requests.
+- **Two more read-only tests at query parameters**: a redirect behind an
+  allow-list that looks for the allowed address anywhere in the value, and a
+  parameter that is taken as a query operator when sent as an object
+  (document databases).
+- **Scan configuration → Attack values**: what the SQL-injection and
+  command-injection classes write after a value — a condition and its
+  opposite, a pause in one database's syntax, an echo, a wait — is a list an
+  administrator can add to, and a definition package can carry (kind
+  `AttackValueSet`). Each value is held to what its class promises before it
+  is saved, whoever wrote it: one pause, one echo, a condition joined with
+  AND, and nothing else. A value with a second statement, another command, a
+  redirection or a table's name is refused with the reason. Oracle's pause
+  is built in beside MySQL's, PostgreSQL's and SQL Server's, and the
+  database an error names is tried first. A plan that sends these classes is
+  stale once the values it was approved with have changed. Upgrading adds
+  one table (`scan_attack_values`).
+- **Proof of impact** (project → Settings → *Depth of testing*; off unless
+  switched on): where a scan with both keys proves SQL injection, it reads
+  one harmless fact through the same condition — the database's own name
+  for its version, its first 32 characters, for at most two findings a scan
+  — and the finding carries it. No table is named and no row is read. The
+  plan says so and counts the requests.
+- **Filters in scope** (the same panel; off unless switched on): where
+  something in front of the application refuses a value, a scan with both
+  keys writes the same value up to six other ways (keywords in mixed case,
+  tabs or line breaks for spaces, encoded once more). The finding says which
+  spelling was served, and that a filter can be passed is a finding of its
+  own. The scan's User-Agent, rate and request log do not change. Switched
+  off, a refused place is noted as not tested.
+- A finding from the reflection check and the injection probes now carries
+  **the request that showed it and the one it was compared with**, where it
+  was found at a path segment, a header, a cookie or by one of the tests
+  above.
 - **A scan asks about more than query parameters.** The reflection check and
   the injection probes also ask about path segments that hold an id or a
   file name (`/orders/17`, `/download/report.pdf`), the request headers

@@ -87,6 +87,10 @@ export interface Project {
   allow_private_ips: boolean;
   /** The RoE authorizes a port scan of the targets' hosts. */
   allow_port_scan: boolean;
+  /** The RoE allows proof of impact: one harmless fact read where a weakness is proven. */
+  allow_proof?: boolean;
+  /** The RoE puts the filters in front of the application in scope. */
+  filters_in_scope?: boolean;
   /** A finding the scan's browser witnessed keeps a picture of the page. */
   keep_screenshots: boolean;
   /** The project's own AI level; null follows the installation's. */

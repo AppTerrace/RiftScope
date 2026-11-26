@@ -67,7 +67,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
-from app.scanning import attack_values, forms, markup, reflection
+from app.scanning import attack_values, filters, forms, markup, proof, reflection
 from app.scanning.actions import NOWHERE, action_word
 from app.scanning.answers import Usual as _Usual
 from app.scanning.normalize import RawFinding
@@ -109,12 +109,23 @@ MAX_COMMAND_PAUSES_PER_POINT = 6
 # The most one parameter costs: the page twice as it is, the quote, the true
 # and false pairs and the repeat of one, the confirmation of one that was
 # followed, the pauses and the two requests that confirm one.
+# …and, where a filter refused the value and filters are in scope, a control
+# and the other spellings of it (app/scanning/filters.py).
 SQL_REQUESTS_PER_POINT = (
-    2 + 1 + 2 * MAX_CONDITIONS_PER_POINT + 2 + 3 * CONFIRM_ROUNDS + MAX_SQL_PAUSES_PER_POINT + 2
+    2
+    + 1
+    + 2 * MAX_CONDITIONS_PER_POINT
+    + 2
+    + 3 * CONFIRM_ROUNDS
+    + MAX_SQL_PAUSES_PER_POINT
+    + 2
+    + filters.REQUESTS_PER_PLACE
 )
 # …the page as it is, the commands that print, the repeat, those that pause
-# and the two that confirm one.
-COMMAND_REQUESTS_PER_POINT = 1 + MAX_PRINTS_PER_POINT + 1 + MAX_COMMAND_PAUSES_PER_POINT + 2
+# and the two that confirm one; and a filter's control and spellings.
+COMMAND_REQUESTS_PER_POINT = (
+    1 + MAX_PRINTS_PER_POINT + 1 + MAX_COMMAND_PAUSES_PER_POINT + 2 + filters.REQUESTS_PER_PLACE
+)
 # Login forms a run guesses at, and the sign-in addresses it asks for when no
 # page it was given holds one.
 MAX_LOGIN_FORMS = 2
@@ -257,6 +268,17 @@ class RunState:
     # What the classes write after a value (app/scanning/attack_values.py):
     # the built-in values, unless the run was given a set of its own.
     values: attack_values.AttackValues = field(default_factory=lambda: attack_values.DEFAULT)
+    # The project's switch for proof of impact (app/scanning/proof.py): off
+    # unless a person set it. And what such a proof read, for the run.
+    proof_allowed: bool = False
+    proofs: list[proof.Read] = field(default_factory=list)
+    # The project's Rules of Engagement put filters in scope
+    # (app/scanning/filters.py): a value a filter refuses is then tried in
+    # other spellings.
+    filters_in_scope: bool = False
+    # Findings that a filter can be passed, for the run to file (one a run).
+    filter_findings: list[RawFinding] = field(default_factory=list)
+    filter_reported: bool = False
 
     def claim(
         self, test_class: DestructiveClass, key: tuple[str, ...], limit: int, kind: str = ""
@@ -757,6 +779,86 @@ def check_active_sql_injection(client: ScopedHttpClient, base_url: str) -> Itera
             yield finding
 
 
+def _past_the_filter(
+    client: ScopedHttpClient,
+    point: Any,
+    usual_status: int,
+    refused: ScopedResponse | None,
+    test_class: DestructiveClass,
+    tail: str,
+) -> filters.Spelled | None:
+    """The point, respelled so that the filter in front of the application
+    serves it — or None: filters are not in scope for this project (noted,
+    and nothing more is tried), or every spelling was refused."""
+    state = state_of(client)
+    where = f"{point.where()}, {point.name}"
+    if not state.filters_in_scope:
+        state.note(
+            test_class,
+            f"a filter in front of the application refused the value at {where} (HTTP "
+            f"{refused.status if refused is not None else '—'}): the place was not tested. "
+            "Other spellings of a value are tried only where the project's Rules of "
+            "Engagement put filters in scope",
+        )
+        return None
+    respelled, reads_the_value = filters.passing(client, point, usual_status, tail)
+    if respelled is None:
+        state.note(
+            test_class,
+            f"a filter in front of the application refused the value at {where}"
+            + (
+                f" in every one of {len(filters.SPELLINGS)} spellings: the place was not tested"
+                if reads_the_value
+                else " whatever it held: the place was not tested"
+            ),
+        )
+        return None
+    if not state.filter_reported and refused is not None:
+        state.filter_reported = True
+        state.filter_findings.append(
+            filters.can_be_passed(point.where(), point.name, refused.status, respelled.spelling)
+        )
+    return respelled
+
+
+def filter_findings(client: ScopedHttpClient) -> list[RawFinding]:
+    """What the classes of this run found of a filter that can be passed,
+    handed over once."""
+    state = state_of(client)
+    found, state.filter_findings = list(state.filter_findings), []
+    return found
+
+
+def _proof_of_impact(
+    client: ScopedHttpClient, point: Point, usual: _Usual, true: str, database: str
+) -> proof.Read | None:
+    """One harmless fact, read through the condition the page was just shown
+    to follow: the database's version (app/scanning/proof.py). Only where the
+    project allows proof, and only so many a run."""
+    state = state_of(client)
+    put = proof.question(true)
+    if not state.proof_allowed or put is None:
+        return None
+    if not state.claim(
+        DestructiveClass.ACTIVE_SQL_INJECTION,
+        (point.method, point.path, point.name),
+        proof.MAX_PROOFS_PER_RUN,
+        kind="proof",
+    ):
+        return None
+    plain = point.value
+
+    def ask(predicate: str) -> bool | None:
+        sent = plain + put(predicate)
+        resp = point.send(client, sent)
+        return None if resp is None else usual.same(resp, sent, plain)
+
+    read = proof.sql_version(ask, database)
+    if read is not None:
+        state.proofs.append(read)
+    return read
+
+
 def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
     plain = point.value
     first = point.send(client, plain)
@@ -773,6 +875,20 @@ def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
     database = ""
     broken = plain + "'\"("
     resp = point.send(client, broken)
+    if filters.blocked(resp, first.status):
+        # A filter answered, not the application: nothing is known of it yet.
+        climbed = _past_the_filter(
+            client,
+            point,
+            first.status,
+            resp,
+            DestructiveClass.ACTIVE_SQL_INJECTION,
+            "' AND '1' LIKE '1",
+        )
+        if climbed is None:
+            return None
+        point = climbed  # type: ignore[assignment]
+        resp = point.send(client, broken)
     if resp is not None and reflection.database_error(first.text or "") is None:
         error = reflection.database_error(resp.text or "")
         if error is not None:
@@ -787,14 +903,38 @@ def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
             )
 
     # A condition the page follows.
+    conditions = _sql_conditions(point, values)
+    if (
+        usual is not None
+        and conditions
+        and state_of(client).filters_in_scope
+        and not isinstance(point, filters.Spelled)
+    ):
+        # A filter may let a quote through and refuse a condition: asked
+        # with the first one, as it is written.
+        true_tail = conditions[0][0].format(n=1, m=1)
+        tried = point.send(client, plain + true_tail)
+        if filters.blocked(tried, first.status):
+            climbed = _past_the_filter(
+                client,
+                point,
+                first.status,
+                tried,
+                DestructiveClass.ACTIVE_SQL_INJECTION,
+                true_tail,
+            )
+            if climbed is None:
+                return suspected
+            point = climbed  # type: ignore[assignment]
     if usual is not None:
-        for true, false in _sql_conditions(point, values):
+        for true, false in conditions:
             seen = _follows_the_condition(client, point, usual, true, false)
             if seen is _VARIES:
                 # The page changes by itself in what a condition seemed to
                 # take away: another condition would only be another chance.
                 break
             if seen is not None:
+                read = _proof_of_impact(client, point, usual, true, database)
                 return _sql_finding(
                     point,
                     "A condition written into the value is evaluated by the database: with "
@@ -802,8 +942,21 @@ def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
                     f"that is false it is another — {2 + CONFIRM_ROUNDS} times over with "
                     "different numbers, the page asked as it is in between. Whoever "
                     "can write a condition can ask the database anything, one answer at a "
-                    "time. Nothing was read from it.",
-                    seen,
+                    "time. "
+                    + (
+                        f"Proof of impact, which this project allows: {read.says()} — read "
+                        "through the same condition, one character at a time. Nothing else "
+                        "was read from the database."
+                        if read is not None
+                        else "Nothing was read from it."
+                    ),
+                    seen
+                    + (
+                        f"\nProof of impact: {read.says()} ({read.requests} questions of "
+                        "the kind \"is character 3 above 'm'?\")"
+                        if read is not None
+                        else ""
+                    ),
                     proven=True,
                 )
 
@@ -975,6 +1128,22 @@ def _command_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
         return None
     values = state_of(client).values
     prints = [v.text for v in values.of(attack_values.COMMAND_PRINT)][:MAX_PRINTS_PER_POINT]
+    if prints and state_of(client).filters_in_scope:
+        # Does a filter answer for the application? Asked with the first echo;
+        # where it does, the same commands are written another way.
+        tried = point.send(client, plain + prints[0].format(a=3, b=5))
+        if filters.blocked(tried, usual.status):
+            climbed = _past_the_filter(
+                client,
+                point,
+                usual.status,
+                tried,
+                DestructiveClass.COMMAND_INJECTION,
+                prints[0].format(a=3, b=5),
+            )
+            if climbed is None:
+                return None
+            point = climbed  # type: ignore[assignment]
     for tail in prints:
         first = _printed(client, point, tail, usual.text or "")
         if first is None:

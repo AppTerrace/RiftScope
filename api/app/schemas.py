@@ -180,6 +180,10 @@ class ProjectOut(BaseModel):
     allow_private_ips: bool
     allow_metadata_ip: bool
     allow_port_scan: bool = False
+    # The RoE allows proof of impact (one harmless fact read where a weakness
+    # is proven), and puts filters in front of the application in scope.
+    allow_proof: bool = False
+    filters_in_scope: bool = False
     keep_screenshots: bool = False
     # How much of the AI layer's work a model does for this project: its own
     # choice (null: the installation's), which is never more than the
@@ -226,6 +230,9 @@ class ProjectUpdateIn(BaseModel):
     allow_metadata_ip: bool | None = None
     # The RoE authorizes a port scan of the targets' hosts.
     allow_port_scan: bool | None = None
+    # The RoE allows proof of impact; the RoE puts filters in scope.
+    allow_proof: bool | None = None
+    filters_in_scope: bool | None = None
     # Keep a picture of the page for a finding the scan's browser witnessed.
     # A picture cannot be masked the way text is: off unless switched on.
     keep_screenshots: bool | None = None
