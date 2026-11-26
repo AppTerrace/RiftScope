@@ -8,6 +8,8 @@ proposes deterministically / the layer is off).
 
 from __future__ import annotations
 
+import os
+
 from app.ai.providers.anthropic import AnthropicProvider
 from app.ai.providers.base import (
     MODEL_MODES,
@@ -63,6 +65,12 @@ def current_mode(settings) -> AiMode:
             "allowed on an air-gapped deployment — use a self-hosted model or the "
             "built-in proposer"
         )
+    if mode == AiMode.ANTHROPIC and not (
+        settings.ai_api_key or os.environ.get("ANTHROPIC_API_KEY")
+    ):
+        # Without one the SDK only fails when the first proposal is asked for,
+        # and not as an error of its own that a caller would report.
+        raise AiConfigError("the hosted (anthropic) model requires RS_AI_API_KEY to be set")
     if mode == AiMode.SELF_HOSTED and not settings.ai_base_url:
         raise AiConfigError("self-hosted AI requires RS_AI_BASE_URL to be set")
     return mode

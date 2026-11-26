@@ -1,9 +1,10 @@
 """Hosted Claude provider (connected installs only).
 
-Uses the official ``anthropic`` SDK, which is an OPTIONAL dependency — an air-gapped
-image never needs it, so it is imported lazily and a clear error is raised if the
-provider is selected without it installed. The mode selector refuses this provider
-when the deployment is air-gapped (it would require outbound internet).
+Uses the official ``anthropic`` SDK. The images install it, but nothing imports it
+until this provider is asked: an installation on the built-in proposer or a
+self-hosted model never loads it, and an environment without it gets a clear error.
+The mode selector refuses this provider when the deployment is air-gapped (it would
+require outbound internet), and when no key is set.
 
 Defaults to ``claude-opus-5-5`` with adaptive thinking. The response is parsed as a
 JSON object; the boundary preamble instructs the model to return only that.

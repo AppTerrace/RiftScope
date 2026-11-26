@@ -264,7 +264,9 @@ class Settings(BaseSettings):
     max_concurrent_requests: int = Field(default=16, ge=1, le=32)
     request_queue_seconds: float = Field(default=10.0, ge=0.05, le=120.0)
 
-    @field_validator("cookie_secure", "smtp_implicit_tls", mode="before")
+    @field_validator(
+        "cookie_secure", "smtp_implicit_tls", "ai_api_key", "ai_base_url", mode="before"
+    )
     @classmethod
     def _blank_is_unset(cls, v: object) -> object:
         # A compose file passes an unset variable through as an empty string.

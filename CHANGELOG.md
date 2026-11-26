@@ -34,6 +34,18 @@ built before versions were released is in `README.md`, *Build phases*.
 - The Coolify compose file passes the settings for single sign-on, mail,
   notifications, the browser and the callback address.
 
+### Fixed
+- **A hosted or self-hosted AI model could not be switched on from `.env`.**
+  `compose.yaml` did not hand `RS_AI_MODE`, `RS_AI_MODEL`, `RS_AI_API_KEY` or
+  `RS_AI_BASE_URL` to the API or the worker (the Coolify file handed over the
+  mode alone), and the API image did not hold the `anthropic` package that
+  `RS_AI_MODE=anthropic` asks for. Both compose files now pass the four
+  through, the image installs the package, and `.env.example` lists them.
+  `RS_AI_MINUTES_SAVED` is passed to the API the same way.
+- `RS_AI_MODE=anthropic` with no key: the AI Console says the AI layer is
+  misconfigured and why. It used to say nothing until a proposal was asked
+  for, which then failed with a server error.
+
 ### Security
 - dnspython 2.9.2, opentelemetry-api 1.45.2 and pypdf 6.21.4, for the
   advisories against the versions before them.

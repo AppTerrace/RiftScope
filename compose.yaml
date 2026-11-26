@@ -81,6 +81,18 @@ services:
       RS_APK_MAX_MB: ${RS_APK_MAX_MB:-200}
       RS_APK_DECOMPILE: ${RS_APK_DECOMPILE:-true}
       RS_APK_REVIEW_HOSTED: ${RS_APK_REVIEW_HOSTED:-false}
+      # The AI layer (it only proposes; a person approves). "heuristic": the
+      # built-in proposer, which needs nothing else. "anthropic": hosted Claude,
+      # with RS_AI_API_KEY. "self_hosted": an OpenAI-compatible endpoint at
+      # RS_AI_BASE_URL, with a key if it asks for one. "disabled": off. A model
+      # answers only where the license includes model-backed proposals.
+      RS_AI_MODE: ${RS_AI_MODE:-heuristic}
+      RS_AI_MODEL: ${RS_AI_MODEL:-claude-opus-5-5}
+      RS_AI_API_KEY: ${RS_AI_API_KEY:-}
+      RS_AI_BASE_URL: ${RS_AI_BASE_URL:-}
+      # Minutes of work an accepted proposal stands in for, by agent, as JSON
+      # (the AI Console's "time saved"): {"triage": 6, "reporter": 60}.
+      RS_AI_MINUTES_SAVED: '${RS_AI_MINUTES_SAVED:-{}}'
       # The callback listener's address as targets reach it (the `callback`
       # service below). Unset: no out-of-band check is planned.
       RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
@@ -147,6 +159,15 @@ services:
       RS_MOBSF_TIMEOUT_SECONDS: ${RS_MOBSF_TIMEOUT_SECONDS:-1800}
       RS_APK_DECOMPILE: ${RS_APK_DECOMPILE:-true}
       RS_APK_REVIEW_HOSTED: ${RS_APK_REVIEW_HOSTED:-false}
+      # The AI layer (it only proposes; a person approves). "heuristic": the
+      # built-in proposer, which needs nothing else. "anthropic": hosted Claude,
+      # with RS_AI_API_KEY. "self_hosted": an OpenAI-compatible endpoint at
+      # RS_AI_BASE_URL, with a key if it asks for one. "disabled": off. A model
+      # answers only where the license includes model-backed proposals.
+      RS_AI_MODE: ${RS_AI_MODE:-heuristic}
+      RS_AI_MODEL: ${RS_AI_MODEL:-claude-opus-5-5}
+      RS_AI_API_KEY: ${RS_AI_API_KEY:-}
+      RS_AI_BASE_URL: ${RS_AI_BASE_URL:-}
       # The callback listener's address as targets reach it (the `callback`
       # service below). Unset: no out-of-band check is planned.
       RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
