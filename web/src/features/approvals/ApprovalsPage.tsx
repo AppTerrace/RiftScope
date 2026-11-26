@@ -58,7 +58,7 @@ export function ApprovalsPage() {
   function askedBy(s: ScanRow): string | null {
     if (s.plan.schedule) return `the schedule “${s.plan.schedule.name}”`;
     if (s.requested_by === user?.id) return "you";
-    return people.get(s.requested_by) ?? null;
+    return s.requested_by_name || people.get(s.requested_by) || null;
   }
 
   /** What a proposal is about and where to read it. */

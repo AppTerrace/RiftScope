@@ -651,6 +651,8 @@ class ScanOut(BaseModel):
 
 class ScanRowOut(ScanOut):
     target_hostname: str
+    # Who asked for the scan, by name only: a tester sees it without reading /users.
+    requested_by_name: str = ""
     # For a round of a pentest: how many findings its rounds reported between
     # them, each counted once (a finding two rounds report is one finding).
     pentest_findings: int | None = None

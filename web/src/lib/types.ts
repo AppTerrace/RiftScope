@@ -645,6 +645,8 @@ export interface PlannedInputForm {
 
 export interface ScanRow extends Scan {
   target_hostname: string;
+  /** Who asked for it, by name only ("" from an older server). */
+  requested_by_name?: string;
   /** For a round of a pentest: the findings its rounds reported between
    *  them, each counted once. */
   pentest_findings?: number | null;

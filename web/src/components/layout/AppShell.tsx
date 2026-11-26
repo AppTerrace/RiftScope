@@ -36,6 +36,7 @@ import {
   Tooltip,
 } from "@/components/ui";
 import { ChangePasswordDialog } from "@/features/account/ChangePasswordDialog";
+import { usePendingApprovals } from "@/features/approvals/usePendingApprovals";
 import { useAuth } from "@/features/auth/useAuth";
 import { LicenseBanner } from "@/features/licensing/LicenseBanner";
 import { api } from "@/lib/api";
@@ -297,7 +298,8 @@ export function AppShell() {
     enabled: can("findings:read"),
     staleTime: 60_000,
   });
-  const counts = { findings: views.data?.open };
+  const pending = usePendingApprovals();
+  const counts = { findings: views.data?.open, approvals: pending.count };
 
   const crumbs = useBreadcrumbs(location.pathname);
   // Tab title: most specific first ("Storefront · Q4 Assessment · Projects · RiftScope").

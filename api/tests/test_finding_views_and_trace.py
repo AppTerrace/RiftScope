@@ -40,7 +40,9 @@ def test_a_finding_says_which_runs_report_it(client, db, make_target, make_user,
     assert row["found_by"]["pentest_id"] == str(p.id) and row["found_by"]["round"] == 1
     assert row["last_seen_by"]["scan_id"] == str(later.id) and row["last_seen_by"]["round"] is None
     # Nothing ran to report it, so nothing is named.
-    assert rows["Noted by hand"]["found_by"] is None and rows["Noted by hand"]["assignee_name"] == ""
+    assert (
+        rows["Noted by hand"]["found_by"] is None and rows["Noted by hand"]["assignee_name"] == ""
+    )
 
     detail = client.get(f"/api/findings/{found.id}").json()
     assert detail["target_label"] == "Shop web" and detail["target_hostname"] == "api.example.test"
@@ -85,7 +87,9 @@ def test_the_queue_has_saved_views_and_says_how_many_each_holds(
     r = client.get("/api/findings", params={"view": "retest"})
     assert r.headers["X-Total-Count"] == "2"
     assert sorted(f["title"] for f in r.json()) == ["c", "d"]
-    assert [f["title"] for f in client.get("/api/findings", params={"view": "mine"}).json()] == ["e"]
+    assert [f["title"] for f in client.get("/api/findings", params={"view": "mine"}).json()] == [
+        "e"
+    ]
     closed = client.get("/api/findings/summary", params={"view": "closed"}).json()
     assert closed["total"] == 2
     assert client.get("/api/findings", params={"view": "nonsense"}).status_code == 422
@@ -148,3 +152,15 @@ def test_reports_of_every_visible_project_are_listed_newest_first(
     client.post("/api/auth/logout")
     login(make_user(Role.CLIENT_VIEWER, email="client@example.test"))
     assert client.get("/api/reports").json() == []
+
+
+def test_a_scan_row_names_who_asked_for_it(client, db, make_target, make_user, login) -> None:
+    target = make_target(ready=True)
+    lead = make_user(Role.LEAD, email="asker@example.test")
+    scan = _scan(db, target, finished_minutes_ago=5, checks=["security_headers"])
+    scan.requested_by = lead.id
+    db.commit()
+    # A tester cannot read the list of users, and still sees who asked.
+    login(make_user(Role.TESTER, email="tester@example.test"))
+    rows = client.get(f"/api/targets/{target.id}/scans").json()
+    assert [r["requested_by_name"] for r in rows] == ["Lead"]
