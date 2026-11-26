@@ -37,6 +37,11 @@ const ScanConfigurationPage = lazyPage(() =>
 const ApprovalsPage = lazyPage(() => import("@/features/approvals/ApprovalsPage").then((m) => m.ApprovalsPage));
 const ReportsPage = lazyPage(() => import("@/features/reports/ReportsPage").then((m) => m.ReportsPage));
 const UsersPage = lazyPage(() => import("@/features/users/UsersPage").then((m) => m.UsersPage));
+const AdminLayout = lazyPage(() => import("@/features/admin/AdminLayout").then((m) => m.AdminLayout));
+const AdminOverviewPage = lazyPage(() =>
+  import("@/features/admin/AdminOverviewPage").then((m) => m.AdminOverviewPage),
+);
+const AboutPage = lazyPage(() => import("@/features/admin/AboutPage").then((m) => m.AboutPage));
 const GalleryPage = lazyPage(() => import("@/pages/GalleryPage").then((m) => m.GalleryPage));
 
 export function App() {
@@ -141,70 +146,78 @@ export function App() {
           }
         />
         <Route path="suppressions" element={<Navigate to="/findings/rules" replace />} />
-        <Route
-          path="organizations"
-          element={
-            <ProtectedRoute permission="orgs:manage">
-              <OrganizationsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="audit"
-          element={
-            <ProtectedRoute permission="audit:read">
-              <AuditPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="users"
-          element={
-            <ProtectedRoute permission="users:read">
-              <UsersPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="system/offline"
-          element={
-            <ProtectedRoute permission="system:manage">
-              <OfflinePage />
-            </ProtectedRoute>
-          }
-        />
+        {/* The Admin area: one menu entry, its own side menu. The old addresses lead to it. */}
+        <Route path="admin" element={<AdminLayout />}>
+          <Route index element={<AdminOverviewPage />} />
+          <Route
+            path="organizations"
+            element={
+              <ProtectedRoute permission="orgs:manage">
+                <OrganizationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="users"
+            element={
+              <ProtectedRoute permission="users:read">
+                <UsersPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="audit"
+            element={
+              <ProtectedRoute permission="audit:read">
+                <AuditPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="scan-configuration"
+            element={
+              <ProtectedRoute permission="scans:run">
+                <ScanConfigurationPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="ai"
+            element={
+              <ProtectedRoute permission="ai:propose">
+                <AiConsolePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="notifications"
+            element={
+              <ProtectedRoute permission="system:manage">
+                <NotificationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="licensing"
+            element={
+              <ProtectedRoute permission="system:manage">
+                <OfflinePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="about" element={<AboutPage />} />
+        </Route>
+        <Route path="organizations" element={<Navigate to="/admin/organizations" replace />} />
+        <Route path="users" element={<Navigate to="/admin/users" replace />} />
+        <Route path="audit" element={<Navigate to="/admin/audit" replace />} />
+        <Route path="system/offline" element={<Navigate to="/admin/licensing" replace />} />
+        <Route path="system/notifications" element={<Navigate to="/admin/notifications" replace />} />
+        <Route path="system/scan-configuration" element={<Navigate to="/admin/scan-configuration" replace />} />
+        <Route path="system/scan-tuning" element={<Navigate to="/admin/scan-configuration" replace />} />
+        <Route path="system/ai" element={<Navigate to="/admin/ai" replace />} />
         {/* A mobile app is a target: its builds are on its own page. The page
             that listed them across projects is gone; its address leads here. */}
         <Route path="mobile" element={<Navigate to="/targets" replace />} />
-        <Route
-          path="system/notifications"
-          element={
-            <ProtectedRoute permission="system:manage">
-              <NotificationsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="system/scan-configuration"
-          element={
-            <ProtectedRoute permission="scans:run">
-              <ScanConfigurationPage />
-            </ProtectedRoute>
-          }
-        />
-        {/* Old path kept so existing links/bookmarks still resolve. */}
-        <Route
-          path="system/scan-tuning"
-          element={<Navigate to="/system/scan-configuration" replace />}
-        />
-        <Route
-          path="system/ai"
-          element={
-            <ProtectedRoute permission="ai:propose">
-              <AiConsolePage />
-            </ProtectedRoute>
-          }
-        />
         <Route path="account/tokens" element={<ApiTokensPage />} />
         <Route path="gallery" element={<GalleryPage />} />
       </Route>

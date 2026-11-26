@@ -14,15 +14,25 @@ async function probe(): Promise<number> {
   return Math.round(performance.now() - t0);
 }
 
-/** Instrument-style footer: live API health, environment, edition, role, key hints. */
+/** Instrument-style footer: key hints and the edition for everyone; the API's
+ *  health and round-trip time for whoever administers the installation. The
+ *  signed-in person and their role are in the header. */
 export function StatusBar() {
-  const { user } = useAuth();
-  const health = useQuery({ queryKey: ["health"], queryFn: probe, refetchInterval: 15_000, retry: 0 });
+  const { can } = useAuth();
+  const admin = can("system:manage");
+  const health = useQuery({
+    queryKey: ["health"],
+    queryFn: probe,
+    refetchInterval: 15_000,
+    retry: 0,
+    enabled: admin,
+  });
   const ok = health.isSuccess;
   const edition = useEntitlements().data;
 
   return (
     <footer className="flex h-[var(--statusbar-h)] shrink-0 items-center gap-4 border-t border-border bg-bg-subtle px-3 font-mono text-2xs text-fg-subtle">
+      {admin && (
       <Tooltip content={ok ? "API reachable — round-trip latency" : "API unreachable"}>
         <span className="flex items-center gap-1.5" role="status">
           <span
@@ -38,6 +48,7 @@ export function StatusBar() {
           </span>
         </span>
       </Tooltip>
+      )}
       <span className="hidden uppercase md:inline">
         scope <span className="text-fg-muted">authorized targets only</span>
       </span>
@@ -62,9 +73,6 @@ export function StatusBar() {
           </span>
         </Tooltip>
       )}
-      <span className="uppercase">
-        role <span className="text-fg-muted">{user?.role}</span>
-      </span>
     </footer>
   );
 }

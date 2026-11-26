@@ -114,7 +114,7 @@ describe("LicenseBanner", () => {
     const { unmount } = renderApp(<LicenseBanner />, { permissions: ["system:manage"] });
     const banner = await screen.findByRole("status");
     expect(banner).toHaveTextContent("The license has expired: running as Community.");
-    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/system/offline");
+    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/admin/licensing");
 
     await userEvent.click(screen.getByRole("button", { name: "Dismiss license notice" }));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -126,12 +126,21 @@ describe("LicenseBanner", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
-  it("comes back when the situation changes, without the link for someone who cannot manage it", async () => {
+  it("comes back when the situation changes", async () => {
     localStorage.setItem("rs-license-banner", "expired");
     serve(used(entitlements("community"), "active_targets", 5));
-    renderApp(<LicenseBanner />, { permissions: [] });
+    renderApp(<LicenseBanner />, { permissions: ["system:manage"] });
     expect(await screen.findByRole("status")).toHaveTextContent("Community edition: 5 of 5 active targets in use.");
-    expect(screen.queryByRole("link", { name: "Licensing" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/admin/licensing");
+  });
+
+  it("keeps a limit notice for whoever can act on it", async () => {
+    const calls = serve(used(entitlements("community"), "active_targets", 5));
+    renderApp(<LicenseBanner />, { permissions: [] });
+    // The entitlements arrive, and still nothing is shown to someone who cannot manage licenses.
+    await vi.waitFor(() => expect(calls).toContain("GET /system/entitlements"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   const unactivated = entitlements("community", {
@@ -152,7 +161,7 @@ describe("LicenseBanner", () => {
 
     renderApp(<LicenseBanner />, { permissions: ["system:manage"] });
     expect(await screen.findByRole("status")).toHaveTextContent("The license is not activated: running as Community.");
-    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/system/offline");
+    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/admin/licensing");
   });
 
   it("puts the not-activated warning away like any other, until the situation changes", async () => {
@@ -183,6 +192,6 @@ describe("LicenseBanner", () => {
     const banner = await screen.findByRole("status");
     expect(banner).toHaveTextContent("The Standard license is not activated: 3 days left, then RiftScope runs as Community.");
     expect(banner).not.toHaveClass("bg-danger-weak");
-    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/system/offline");
+    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/admin/licensing");
   });
 });

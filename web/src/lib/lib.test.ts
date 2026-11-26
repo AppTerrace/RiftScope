@@ -4,7 +4,7 @@ import { csvCell, toCsv } from "./csv";
 import { displayAddress, isNetworkFinding, relativeTime, utcTime, windowPhase, zonedTime, zoneName } from "./format";
 import { score } from "./fuzzy";
 import { BASELINE_TEST_CLASSES, summarizeAuditDetails, TARGET_TYPE, TEST_CLASS } from "./labels";
-import { inAppPath, NAV, navFor, returnPath, stashSsoReturn, takeSsoReturn } from "./nav";
+import { adminNavFor, canSee, inAppPath, NAV, navFor, returnPath, stashSsoReturn, takeSsoReturn } from "./nav";
 import { oneOf } from "./useQueryState";
 
 describe("score (command palette matching)", () => {
@@ -58,9 +58,21 @@ describe("nav", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
   it("resolves nested paths to their section", () => {
-    expect(navFor("/users")?.id).toBe("users");
-    expect(navFor("/")?.id).toBe("overview");
+    expect(navFor("/")?.id).toBe("home");
+    expect(navFor("/findings/123")?.id).toBe("findings");
+    expect(navFor("/findings-elsewhere")).toBeUndefined();
+    // Every page of the Admin area belongs to its one entry, and to its own item in the area's menu.
+    expect(navFor("/admin/users")?.id).toBe("admin");
+    expect(adminNavFor("/admin/users")?.id).toBe("users");
+    expect(adminNavFor("/admin")?.id).toBe("admin-overview");
     expect(navFor("/nope")).toBeUndefined();
+  });
+
+  it("shows an entry to whoever holds its permission, or any of a list", () => {
+    const can = (p: string) => p === "ai:approve";
+    expect(canSee({ permission: undefined }, can)).toBe(true);
+    expect(canSee({ permission: "scans:run" }, can)).toBe(false);
+    expect(canSee({ permission: ["scans:run", "ai:approve"] }, can)).toBe(true);
   });
 });
 

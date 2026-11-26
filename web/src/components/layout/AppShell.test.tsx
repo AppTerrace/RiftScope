@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -14,9 +14,15 @@ import { ThemeProvider } from "./ThemeProvider";
 
 const ME = { id: "u1", email: "ana@example.test", name: "Ana", role: "Lead", has_password: true } as Me;
 
-function renderShell(user: Me, page = <p>Overview page</p>) {
+function renderShell(user: Me, page = <p>Overview page</p>, permissions: string[] = []) {
   stubApi(() => undefined);
-  const auth: AuthValue = { user, isLoading: false, can: () => false, refetch: vi.fn(), logout: vi.fn() };
+  const auth: AuthValue = {
+    user,
+    isLoading: false,
+    can: (p) => permissions.includes(p),
+    refetch: vi.fn(),
+    logout: vi.fn(),
+  };
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthContext value={auth}>
@@ -81,5 +87,45 @@ describe("AppShell · a page fetched when first opened", () => {
     expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Account menu" })).toBeInTheDocument();
     vi.restoreAllMocks();
+  });
+});
+
+describe("AppShell · menu and header", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows who is signed in, and their role, at the top right", () => {
+    renderShell(ME);
+    const account = screen.getByRole("button", { name: "Account menu" });
+    expect(within(account).getByText("Ana")).toBeInTheDocument();
+    expect(within(account).getByText("Lead")).toBeInTheDocument();
+  });
+
+  it("names a client viewer's role in words", () => {
+    renderShell({ ...ME, role: "ClientViewer" } as Me);
+    expect(within(screen.getByRole("button", { name: "Account menu" })).getByText("Client viewer")).toBeInTheDocument();
+  });
+
+  it("keeps the admin pages behind one Admin entry, for whoever can open one of them", () => {
+    renderShell(ME, undefined, ["users:read", "projects:read"]);
+    const menu = screen.getByRole("navigation", { name: "Primary" });
+    expect(within(menu).getByRole("link", { name: /^Projects/ })).toHaveAttribute("href", "/projects");
+    expect(screen.getByRole("link", { name: /^Admin/ })).toHaveAttribute("href", "/admin");
+    expect(screen.queryByRole("link", { name: /^Users/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Design system/ })).not.toBeInTheDocument();
+  });
+
+  it("shows no Admin entry to someone who can open none of its pages", () => {
+    renderShell(ME, undefined, ["projects:read"]);
+    expect(screen.queryByRole("link", { name: /^Admin/ })).not.toBeInTheDocument();
+  });
+
+  it("opens the menu, with its names, from the header on a phone", async () => {
+    renderShell(ME, undefined, ["projects:read"]);
+    await userEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getByRole("link", { name: /^Home/ })).toHaveAttribute("href", "/");
+    expect(within(drawer).getByRole("link", { name: /^Projects/ })).toBeInTheDocument();
+    await userEvent.click(within(drawer).getByRole("button", { name: "Close menu" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
