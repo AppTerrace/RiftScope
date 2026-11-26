@@ -182,7 +182,7 @@ def test_a_pause_is_not_asked_for_when_the_scan_would_not_wait_for_it() -> None:
 def test_a_quote_that_only_breaks_the_query_is_reported_as_suspected(monkeypatch) -> None:
     """A database error and no condition followed: the weaker finding, said
     to be one."""
-    monkeypatch.setattr(attacks, "_sql_conditions", lambda point: [])
+    monkeypatch.setattr(attacks, "_sql_conditions", lambda *args, **kw: [])
     with serving() as target:
         found = _run(
             DestructiveClass.ACTIVE_SQL_INJECTION, _client(timeout=2.0), target.url + "/item?id=1"

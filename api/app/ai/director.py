@@ -173,6 +173,12 @@ class Director:
             elif cap_reached:
                 self._why_not = "the month's token cap is used up"
 
+    def masks_with(self, masked: Any) -> None:
+        """The run's own masking, once its client exists: what a secret of
+        the scan looks like is the client's to know."""
+        if masked is not None:
+            self._masked = masked
+
     def _model_for(self, tier: str) -> str:
         """Why a model is not asked for a decision of this tier ("" = it is)."""
         if self.level in (levels.AiLevel.NONE, levels.AiLevel.LESS):

@@ -1447,6 +1447,11 @@ def _run_scan(
             nuclei_templates_dir = nuclei.resolve_templates_dir(db)
         except Exception:  # the engine then reports that it has no templates
             log.exception("could not resolve the Nuclei templates for scan %s", scan_id)
+    # Read while the run still holds its connection: the values the tactics
+    # send, and who orders the run's moves (the AI level, the license, the
+    # month's cap). Nothing below asks the database again until the run ends.
+    run_values = attack_values.load(db)
+    director = ai_director.for_run(db, project.id)
     if detach:
         db.commit()
 
@@ -1895,7 +1900,6 @@ def _run_scan(
 
     # What the tactics of this run are handed, and what they learn
     # (scanning/tactics.py): the keys the run holds, and its facts.
-    run_values = attack_values.load(db)
     attack_state = attacks.state_of(client)
     attack_state.values = run_values
     # What the project's Rules of Engagement allow beside both keys.
@@ -1903,7 +1907,7 @@ def _run_scan(
     attack_state.filters_in_scope = allow_destructive and bool(project.filters_in_scope)
     # Which of the run's allowed moves comes first: the engine's own order,
     # or — where the AI level says so — a model's (ai/director.py).
-    director = ai_director.for_run(db, project.id, masked=client.masked)
+    director.masks_with(client.masked)
     tactic_run = tactics.Run(
         client,
         check_ctx,

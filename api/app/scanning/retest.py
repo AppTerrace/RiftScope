@@ -317,6 +317,13 @@ def _narrowed(tc: TestClass, finding: Finding, wl: wordlists.Wordlists) -> wordl
 
 def _budget(tc: TestClass, wl: wordlists.Wordlists, urls: int) -> int:
     estimate = planner.estimate_requests([tc], wl, urls=urls)
+    # A scan's estimate counts every place of a run beyond the query; a
+    # retest asks about the one place its finding is at.
+    estimate -= place_probes.request_bound({tc}, urls)
+    if tc in place_probes.CHECKS:
+        from app.scanning import tactics
+
+        estimate += tactics.request_bound(tc.value)
     return max(1, min(MAX_REQUESTS, estimate + _SESSION_ALLOWANCE))
 
 
