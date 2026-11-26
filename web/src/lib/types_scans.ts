@@ -176,3 +176,33 @@ export interface ScanMonitor {
   recent: { hours: number; partial: number } & Partial<Record<import("./types").ScanStatus, number>>;
   alerts: ScanMonitorAlert[];
 }
+
+/* ── Area D (Scans): one scan as its page reads it, every schedule named, and
+   a plan read before it is made ─────────────────────────────────────────── */
+
+/** GET /scans/{id}: one scan with its target, project and people by name. */
+export interface ScanPageData extends ScanRow {
+  /** Who approved it (absent from older types: the API always sends it). */
+  approved_by?: string | null;
+  target_label?: string;
+  target_base_url?: string;
+  project_name?: string;
+  organization_name?: string;
+  approved_by_name?: string;
+  /** Who rejected the plan, for a rejected one. */
+  decided_by_name?: string;
+}
+
+/** GET /schedules: a schedule with its target, project and client named. */
+export interface ScanScheduleRow extends ScanSchedule {
+  target_label: string;
+  target_hostname: string;
+  project_name: string;
+  organization_name: string;
+}
+
+/** POST /targets/{id}/scans/preview: the plan a scan would get now; nothing saved. */
+export interface ScanPlanPreview {
+  plan: Partial<import("./types").ScanPlan>;
+  destructive: boolean;
+}

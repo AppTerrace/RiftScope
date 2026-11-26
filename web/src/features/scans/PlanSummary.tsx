@@ -3,10 +3,10 @@ import { useId, useState, type ReactNode } from "react";
 
 import { Button, InfoTip } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { dateTime } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
 import { andList, checkLabel, checkNames, limitDuration, planFacts, plural, type PlanChange, type PlanLike } from "./planFacts";
 import { PlanNotes } from "./PlanNotes";
+import { fullDate } from "./scanWords";
 
 const sentenceStart = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -95,7 +95,7 @@ export function PlanSummary({
           {f.rate !== null && (
             <p className="text-fg-muted">
               {f.rate.toLocaleString()} {f.range ? "attempts per second" : "per second"}
-              {closes && ` · stops when the window closes, ${dateTime(closes)}`}
+              {closes && ` · stops when the window closes, ${fullDate(closes)}`}
             </p>
           )}
         </Block>

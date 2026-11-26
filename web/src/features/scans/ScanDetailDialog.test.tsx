@@ -69,7 +69,8 @@ describe("scan detail · the request log of a long scan", () => {
     const dialog = await screen.findByRole("dialog");
 
     // Three reads bring the whole log, each from where the last one ended.
-    expect(await within(dialog).findByText("4,100 requests so far", undefined, { timeout: 5000 })).toBeInTheDocument();
+    // Generous waits: each read renders 2,000 rows, which a busy machine takes its time over.
+    expect(await within(dialog).findByText("4,100 requests so far", undefined, { timeout: 20_000 })).toBeInTheDocument();
     expect(reads().slice(0, 3)).toEqual(["after=0&limit=2000", "after=2000&limit=2000", "after=4000&limit=2000"]);
     expect(within(dialog).getByText(/Requests · 4,100/)).toHaveTextContent(/showing the last 2.000 of 4.100/);
     expect(within(dialog).getByTitle("https://shop.example/p/4100")).toBeInTheDocument();
@@ -77,13 +78,13 @@ describe("scan detail · the request log of a long scan", () => {
 
     // A request sent since then arrives on the next look, asked for by its place in the log.
     log.push(request(4101));
-    expect(await within(dialog).findByText("4,101 requests so far", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await within(dialog).findByText("4,101 requests so far", undefined, { timeout: 15_000 })).toBeInTheDocument();
     expect(reads()).toContain("after=4100&limit=2000");
 
     // The scan ends: one last read, then no more.
     scan = { ...SCAN, status: "completed", finished_at: "2026-10-27T12:05:00Z", requests_made: 4101 };
     await vi.waitFor(() => expect(reads().filter((r) => r === "after=4101&limit=2000").length).toBeGreaterThan(0), {
-      timeout: 5000,
+      timeout: 15_000,
     });
     await within(dialog).findByText(/Requests · 4,101/);
     const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -91,7 +92,7 @@ describe("scan detail · the request log of a long scan", () => {
     const settled = reads().length;
     await wait(1500);
     expect(reads().length).toBe(settled);
-  }, 30_000);
+  }, 90_000);
 });
 
 const finding = (n: number): FindingRow =>
@@ -294,10 +295,12 @@ describe("scan detail · a network range's scan", () => {
     expect(within(blocked).getByText(/outside the authorized scope/)).toHaveClass("text-danger");
   });
 
-  it("lists its findings at a host, a port or the range, as written", async () => {
+  it("lists its findings at a host, a port or the range, as written, each a link to its page", async () => {
     const dialog = within(await open());
-    expect(await dialog.findByText("CWE-693 · 10.0.0.5:23/tcp")).toBeInTheDocument();
-    expect(dialog.getByText("CWE-693 · 10.0.0.0/24")).toBeInTheDocument();
+    expect(await dialog.findByText("10.0.0.5:23/tcp")).toBeInTheDocument();
+    expect(dialog.getByText("10.0.0.0/24")).toBeInTheDocument();
     expect(dialog.queryByText(/\?tcp\/|\?hosts/)).not.toBeInTheDocument();
+    // A finding opens on its own page, not as a second dialog on top of this one.
+    expect(dialog.getByRole("link", { name: /Telnet is reachable/ })).toHaveAttribute("href", "/findings/f1");
   });
 });

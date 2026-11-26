@@ -664,6 +664,7 @@ HANDLER_GATED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/targets/{target_id}/pentests"),  # the first round's features
         ("POST", "/pentests/{pentest_id}/rounds"),  # that round's features
         ("POST", "/targets/{target_id}/scans"),
+        ("POST", "/targets/{target_id}/scans/preview"),  # what the plan asks for, as above
         ("POST", "/scans/{scan_id}/approve"),
         ("POST", "/findings/{finding_id}/retest"),
         ("POST", "/findings/{finding_id}/verify"),
