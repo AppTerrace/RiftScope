@@ -575,6 +575,112 @@ def test_nothing_is_left_open_on_the_target_while_an_engine_runs(
         server.server_close()
 
 
+class _AskingEngine:
+    """Stands in for an engine that sends: ``wants`` GETs to the target,
+    through the scope proxy it is handed, noting how each was answered."""
+
+    engine = None  # set in the test
+
+    def __init__(self, port: int, wants: int) -> None:
+        self.port, self.wants = port, wants
+        self.statuses: list[int] = []
+
+    def is_available(self) -> bool:
+        return True
+
+    def run(self, base_url, proxy_url, **kw):
+        from app.scanning.engines import EngineResult
+
+        self.rate_told = kw.get("rate_limit")
+        with httpx.Client(proxy=proxy_url, trust_env=False, timeout=5) as c:
+            self.statuses = [
+                c.get(f"http://localhost:{self.port}/?engine={n}&key=ENGINEKEY").status_code
+                for n in range(self.wants)
+            ]
+        return EngineResult(self.engine, True, [], "")
+
+
+def test_what_an_engine_sends_is_logged_and_counted_against_the_runs_budget(
+    db, make_project, monkeypatch
+) -> None:
+    """An engine's traffic is the run's traffic: each request it asked the
+    scope proxy for is in the request log under the engine's name, and the
+    run's request budget stops it where it stops the built-in checks."""
+    from sqlalchemy import select
+
+    from app.enums import ScanEngine
+    from app.models import ScanRequest
+    from app.scanning import runner
+
+    _Site.opened = _Site.closed = 0
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    def run_with(engine, **settings):
+        engine.engine = ScanEngine.NUCLEI
+        monkeypatch.setitem(runner.ENGINES, ScanEngine.NUCLEI, engine)
+        plan = build_plan(
+            ScanProfile.FULL,
+            ScanIntensity.PASSIVE,
+            scan_target,
+            use_nuclei=True,
+            nuclei_available=True,
+            settings=scan_settings.ScanSettings(rate_passive=50, **settings),
+        )
+        scan = _approved_scan(db, scan_target, plan)
+        runner.execute(db, scan)
+        db.commit()
+        assert scan.status == ScanStatus.COMPLETED, scan.error
+        rows = db.scalars(
+            select(ScanRequest)
+            .where(ScanRequest.scan_id == scan.id, ScanRequest.check == "nuclei")
+            .order_by(ScanRequest.seq)
+        ).all()
+        return scan, rows
+
+    try:
+        scan_target = _ready_scannable_target(db, make_project, port)
+        # A run with room: everything the engine asked for went out, is logged
+        # as it was asked, and the engine was told the plan's own rate.
+        engine = _AskingEngine(port, wants=4)
+        scan, rows = run_with(engine, nuclei_rate_limit=500)
+        assert engine.statuses == [200] * 4 and engine.rate_told == 50
+        assert [(r.method, r.allowed) for r in rows] == [("GET", True)] * 4
+        assert rows[0].url.startswith(f"http://localhost:{port}/?engine=0&key=")
+        assert "over_budget" not in scan.engines["nuclei"]
+        sent_by_the_checks = scan.requests_made - scan.requests_blocked
+        assert sent_by_the_checks > 0
+
+        # The same run with three requests left when the engine starts: three
+        # go out, the rest are refused, and the coverage says so.
+        engine = _AskingEngine(port, wants=6)
+        scan, rows = run_with(
+            engine, nuclei_rate_limit=500, max_requests_per_scan=sent_by_the_checks + 3
+        )
+        assert engine.statuses == [200, 200, 200, 403, 403, 403]
+        assert [r.allowed for r in rows] == [True, True, True, False, False, False]
+        assert rows[3].reasons == ["the scan's request budget is used up"]
+        entry = scan.engines["nuclei"]
+        assert entry["over_budget"] == 3
+        assert (
+            "the scan's request budget was used up: 3 of its requests were not sent"
+            in (entry["incomplete"])
+        )
+        assert scan.partial_reason and "nuclei" in scan.partial_reason.lower()
+
+        # A run whose checks used all of it: the engine is not started.
+        engine = _AskingEngine(port, wants=2)
+        scan, rows = run_with(
+            engine, nuclei_rate_limit=500, max_requests_per_scan=sent_by_the_checks
+        )
+        assert engine.statuses == [] and rows == []
+        assert "not run — the request budget was reached" in scan.engines["nuclei"]["detail"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def _wait_for(condition, seconds: float = 3.0) -> None:
     deadline = time.monotonic() + seconds
     while not condition():

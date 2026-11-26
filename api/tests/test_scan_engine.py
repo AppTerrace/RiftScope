@@ -404,13 +404,22 @@ def test_plan_follows_settings_and_overrides(make_target) -> None:
 def test_plan_says_how_much_nuclei_can_send_in_its_time_limit(make_target) -> None:
     t = make_target(ready=True)
     cfg = scan_settings.ScanSettings(nuclei_rate_limit=10, nuclei_timeout_seconds=1800)
+    # A plan faster than Nuclei's setting: the setting is the ceiling.
     plan = build_plan(
         ScanProfile.FULL, ScanIntensity.PASSIVE, t, settings=cfg, use_nuclei=True,
-        nuclei_available=True,
+        nuclei_available=True, rate_per_second=20,
     )  # fmt: skip
     assert plan.as_dict()["nuclei_timeout_seconds"] == 1800
     assert any(
         "at most 30 min at 10 requests/second (about 18,000 requests)" in n for n in plan.notes
+    )
+    # At the intensity's own rate (Passive: 2 a second) Nuclei keeps to the plan's.
+    gentle = build_plan(
+        ScanProfile.FULL, ScanIntensity.PASSIVE, t, settings=cfg, use_nuclei=True,
+        nuclei_available=True,
+    )  # fmt: skip
+    assert any(
+        "at most 30 min at 2 requests/second (about 3,600 requests)" in n for n in gentle.notes
     )
     # A plan made before the setting existed runs with the built-in limit.
     from app.scanning.runner import _plan_settings

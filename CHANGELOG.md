@@ -42,6 +42,20 @@ built before versions were released is in `README.md`, *Build phases*.
   behind an ⓘ for an administrator only.
 - The Coolify compose file passes the settings for single sign-on, mail,
   notifications, the browser and the callback address.
+- **Nuclei keeps to a scan's own rate.** It was told the rate of its own
+  setting (20 requests a second by default) whatever the plan said, so a scan
+  approved at 4 a second had an engine sending 20. Its setting is now a
+  ceiling (*Nuclei rate, at most*): a scan's rate applies when it is lower.
+  A scan with Nuclei takes longer for it.
+- **The request budget counts what Nuclei and ZAP send.** It bound the
+  built-in checks only. The scope proxy now lets through what is left of it
+  and refuses the rest, the scan says how many requests were not sent, and an
+  engine is not started when nothing is left. A scan that relied on an engine
+  sending past the budget ends as a partial result: raise *Request budget* in
+  Scan configuration for it.
+- **A scan's request log holds what the engines asked for**, under the
+  engine's name: each request over plain HTTP, and each tunnel over HTTPS as
+  `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
 - **A hosted or self-hosted AI model could not be switched on from `.env`.**
@@ -56,6 +70,12 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **A credential sent in an address no longer reaches the scan worker's log
+  or a scan's error.** An API key in a query parameter, or a login sent by
+  GET, was written in clear to the worker's log on every request, and into a
+  scan's error and timeline when its login check could not be reached. Both
+  are masked now, as the request log always was. A worker log written by an
+  earlier version may hold such a key: rotate it, or remove the log.
 - dnspython 2.9.2, opentelemetry-api 1.45.2 and pypdf 6.21.4, for the
   advisories against the versions before them.
 - CI asks the advisory databases about the locked dependencies on every push.

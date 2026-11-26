@@ -18,8 +18,11 @@ import asyncio
 import contextlib
 import re
 import socket
+import threading
 import time
+from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import SplitResult, urlsplit
 
@@ -93,6 +96,24 @@ class _Refused(Exception):
         super().__init__(message)
 
 
+# What the proxy keeps of what it was asked for, at most: a run's request log
+# is for reading, and an engine can ask for tens of thousands.
+MAX_SEEN_KEPT = 20_000
+BUDGET_SPENT = "the scan's request budget is used up"
+
+
+@dataclass(frozen=True)
+class Proxied:
+    """One thing an engine asked the proxy for: a request over plain HTTP, or
+    a tunnel (``CONNECT``) to a host and port over HTTPS — what goes through a
+    tunnel the proxy does not see. ``url`` is as the engine wrote it."""
+
+    method: str
+    url: str
+    allowed: bool
+    reasons: tuple[str, ...] = ()
+
+
 class EgressProxy:
     def __init__(
         self,
@@ -103,6 +124,8 @@ class EgressProxy:
         host: str = "127.0.0.1",
         halt_check: Callable[[], bool] | None = None,
         excluded_paths: tuple[str, ...] = (),
+        max_requests: int | None = None,
+        rate: float | None = None,
     ) -> None:
         self.ctx = ctx
         self.halt_check = halt_check
@@ -122,6 +145,24 @@ class EgressProxy:
         self.denied = 0
         self.unreachable = 0
         self.denials: list[str] = []
+        # What is left of the run's request budget when the engine starts
+        # (None: the run has none). Each request and each tunnel the proxy
+        # lets through takes one; once they are gone the rest is refused and
+        # counted here. Inside a tunnel the proxy cannot count: an engine's own
+        # count, where it keeps one, is what the run goes on afterwards.
+        self.max_requests = max_requests
+        self._taken = 0
+        self.over_budget = 0
+        # At most this many requests or tunnels a second are let through,
+        # evenly spaced: the rate the engine itself was told, held here as
+        # well, for one that does not keep to what it was told.
+        self.rate = rate if rate and rate > 0 else None
+        self._next_at = 0.0
+        # What was asked for, in order, for the run's request log. Read from
+        # another thread (the run's) while the proxy is still at work.
+        self._seen: deque[Proxied] = deque()
+        self._seen_lock = threading.Lock()
+        self.seen_dropped = 0
         # host -> (when the answer goes stale, its addresses), and the lookups
         # in flight, so a burst of connections to a new host waits on one.
         self._resolved: dict[str, tuple[float, list[str]]] = {}
@@ -213,6 +254,43 @@ class EgressProxy:
         if len(self.denials) < MAX_DENIALS_KEPT:
             self.denials.append(f"{what} — {reason}")
 
+    def _note(self, method: str, url: str, allowed: bool, *reasons: str) -> None:
+        """Keep one thing the engine asked for, for the run's request log."""
+        with self._seen_lock:
+            if len(self._seen) >= MAX_SEEN_KEPT:
+                self.seen_dropped += 1
+                return
+            self._seen.append(Proxied(method[:16], url, allowed, tuple(r for r in reasons if r)))
+
+    def drain(self) -> list[Proxied]:
+        """What was asked for since the last call, oldest first. Safe to call
+        from another thread while the proxy runs."""
+        with self._seen_lock:
+            out = list(self._seen)
+            self._seen.clear()
+        return out
+
+    def _take(self) -> bool:
+        """One request out of what is left of the run's budget; False when
+        nothing is left. (No wait between the look and the taking: two
+        connections decided in the same moment cannot both have the last one.)"""
+        if self.max_requests is not None and self._taken >= self.max_requests:
+            self.over_budget += 1
+            return False
+        self._taken += 1
+        return True
+
+    async def _pace(self) -> None:
+        """Wait for this connection's turn at the proxy's rate."""
+        if self.rate is None:
+            return
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        at = max(now, self._next_at)
+        self._next_at = at + 1.0 / self.rate
+        if at > now:
+            await asyncio.sleep(at - now)
+
     @staticmethod
     async def _idle(awaitable):
         """``awaitable``, given up on after IDLE_TIMEOUT."""
@@ -274,10 +352,19 @@ class EgressProxy:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, port: int
     ) -> None:
         decision, ips = await self._check(host, port)
+        tunnel = f"{host}:{port}"
         if not decision.allowed:
-            self._deny(f"CONNECT {host}:{port}", "; ".join(decision.reasons))
+            self._deny(f"CONNECT {tunnel}", "; ".join(decision.reasons))
+            self._note("CONNECT", tunnel, False, *decision.reasons)
             await self._refuse(writer, 403, "Blocked by RiftScope egress policy")
             return
+        if not self._take():
+            self._deny(f"CONNECT {tunnel}", BUDGET_SPENT)
+            self._note("CONNECT", tunnel, False, BUDGET_SPENT)
+            await self._refuse(writer, 403, "Request budget reached")
+            return
+        self._note("CONNECT", tunnel, True)
+        await self._pace()
         # Drain the rest of the CONNECT headers.
         for _ in range(MAX_HEADER_LINES):
             line = await self._read_line(reader)
@@ -361,8 +448,10 @@ class EgressProxy:
         port: int,
     ) -> None:
         decision, ips = await self._check(host, port)
+        asked = url.geturl()
         if not decision.allowed:
             self._deny(f"{host}:{port}", "; ".join(decision.reasons))
+            self._note(method, asked, False, *decision.reasons)
             await self._refuse(writer, 403, "Blocked by RiftScope egress policy")
             return
         # On plain HTTP the proxy sees the request itself, so the engine is
@@ -372,27 +461,36 @@ class EgressProxy:
         # neither; there the engine's own configuration is all there is.)
         permitted = SAFE_METHODS | (DESTRUCTIVE_METHODS if self.ctx.allow_destructive else set())
         if method.upper() not in permitted:
-            self._deny(
-                f"{method[:16]} {host}:{port}",
+            why = (
                 "the method is not allowed: this scan sends GET, HEAD and OPTIONS only"
                 if method.upper() in DESTRUCTIVE_METHODS
-                else "the method is not one a scan sends",
+                else "the method is not one a scan sends"
             )
+            self._deny(f"{method[:16]} {host}:{port}", why)
+            self._note(method, asked, False, why)
             await self._refuse_unread(reader, writer, 403, "Method blocked by RiftScope")
             return
-        excluded = path_is_excluded(url.geturl(), self.excluded_paths)
+        excluded = path_is_excluded(asked, self.excluded_paths)
         if excluded is not None:
-            self._deny(
-                f"{host}:{port}",
-                f"target scan settings: paths under {excluded} are excluded from scans",
-            )
+            why = f"target scan settings: paths under {excluded} are excluded from scans"
+            self._deny(f"{host}:{port}", why)
+            self._note(method, asked, False, why)
             await self._refuse_unread(reader, writer, 403, "Excluded path blocked by RiftScope")
+            return
+        if not self._take():
+            self._deny(f"{host}:{port}", BUDGET_SPENT)
+            self._note(method, asked, False, BUDGET_SPENT)
+            await self._refuse_unread(reader, writer, 403, "Request budget reached")
             return
         try:
             lines, length, chunked = await self._read_head(reader)
         except _Refused as e:
-            self._deny(f"{host}:{port}", f"the request could not be relayed as sent ({e.message})")
+            why = f"the request could not be relayed as sent ({e.message})"
+            self._deny(f"{host}:{port}", why)
+            self._note(method, asked, False, why)
             raise
+        self._note(method, asked, True)
+        await self._pace()
         # Minimal forwarding: establish upstream (pinned to the vetted IP), relay.
         upstream = await self._open(ips, port)
         if upstream is None:

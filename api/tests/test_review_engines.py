@@ -4,6 +4,7 @@ and how it is read, and when a run that ended by itself is still not a whole
 one. Nuclei itself is never run here — a program stands in for it, started
 the way the real one is (CI runs the real one: .github/smoke-nuclei)."""
 
+import dataclasses
 import io
 import json
 import os
@@ -14,6 +15,7 @@ import time
 import zipfile
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -1042,7 +1044,7 @@ def test_the_scope_proxy_is_told_the_excluded_paths_when_it_takes_them(monkeypat
     assert seen["untaught"] and entry["detail"] == "5 templates run"
 
 
-def test_the_plan_says_what_nuclei_may_send_and_what_does_not_bind_it() -> None:
+def test_the_plan_says_what_nuclei_may_send_and_what_binds_it() -> None:
     cfg = ScanSettings(nuclei_rate_limit=20, nuclei_timeout_seconds=3600)
     target = Target(hostname="app.example", base_url="https://app.example")
     base = build_plan(ScanProfile.FULL, ScanIntensity.PASSIVE, target, settings=cfg)
@@ -1054,12 +1056,42 @@ def test_the_plan_says_what_nuclei_may_send_and_what_does_not_bind_it() -> None:
         use_nuclei=True,
         nuclei_available=True,
     )
+    # Nuclei keeps to the plan's own rate (Passive: 2 a second), under its
+    # setting as a ceiling: a plan approved at 2 is not one that sends 20.
+    assert plan.rate_per_second == 2 and plan.nuclei_rate_limit == 2
     # The estimate holds all Nuclei may send, not a token figure beside it.
-    assert plan.estimated_requests == base.estimated_requests + 20 * 3600
+    assert plan.estimated_requests == base.estimated_requests + 2 * 3600
     note = next(n for n in plan.notes if n.startswith("Nuclei: template-driven"))
-    assert "about 72,000 requests" in note
-    assert "Not counted against this plan's request budget of 5,000" in note
+    assert "at 2 requests/second (about 7,200 requests)" in note
+    assert "Counted against this plan's request budget of 5,000" in note
     assert not any("below 1 request/second" in n for n in plan.notes)
+    assert not any("Nuclei rate capped" in n for n in plan.notes)
+
+    # The setting is a ceiling, not a rate of its own.
+    held = build_plan(
+        ScanProfile.FULL,
+        ScanIntensity.THOROUGH,
+        target,
+        settings=ScanSettings(nuclei_rate_limit=3),
+        use_nuclei=True,
+        nuclei_available=True,
+    )
+    assert held.rate_per_second == 8 and held.nuclei_rate_limit == 3
+    # A plan slower than Nuclei can go says so.
+    crawl_slow = build_plan(
+        ScanProfile.FULL,
+        ScanIntensity.PASSIVE,
+        target,
+        settings=cfg,
+        use_nuclei=True,
+        nuclei_available=True,
+        rate_per_second=0.5,
+    )
+    assert crawl_slow.nuclei_rate_limit == 1
+    assert (
+        "Nuclei cannot go below 1 request/second: it runs at 1, above this plan's rate of "
+        "0.5 — leave Nuclei out if that is too fast for this target"
+    ) in crawl_slow.notes
 
     slow = build_plan(
         ScanProfile.FULL,
@@ -1101,3 +1133,122 @@ def test_what_the_session_says_about_an_engines_credentials_is_in_its_coverage(
         entry = _run(monkeypatch, _Engine(), auth=quiet, auth_headers={"Cookie": "sid=1"})
         assert entry["detail"] == "5 templates run"
     assert _run(monkeypatch, _Engine(), auth=auth)["detail"] == "5 templates run"
+
+
+# ── The run's rate and budget bind an engine ─────────────────────────────────
+
+
+def test_nuclei_is_told_the_plans_rate_and_never_more_than_its_setting() -> None:
+    from app.scanning.settings import nuclei_rate
+
+    assert nuclei_rate(4.0, 20) == 4  # the review's run: approved at 4, sent at 20
+    assert nuclei_rate(8.0, 3) == 3
+    assert nuclei_rate(2.9, 20) == 2
+    assert nuclei_rate(0.2, 20) == 1  # Nuclei takes no fewer than one
+
+
+class _CountingProxy(ProxyThread):
+    """The scope proxy as the runner starts it, noting what it was told."""
+
+    told: ClassVar[dict] = {}
+
+    def __init__(
+        self, ctx, halt_check=None, resolver=None, excluded_paths=(), max_requests=None, rate=None
+    ) -> None:
+        # Named one by one: the runner hands a proxy only what it takes by name.
+        type(self).told = {
+            k: v for k, v in (("max_requests", max_requests), ("rate", rate)) if v is not None
+        }
+        super().__init__(ctx, halt_check, resolver, excluded_paths, max_requests, rate)
+
+
+def test_an_engine_is_held_to_what_is_left_of_the_request_budget(monkeypatch) -> None:
+    monkeypatch.setattr(runner, "ProxyThread", _CountingProxy)
+    spent: list[int] = []
+    engine = _Engine()  # reports 40 requests of its own
+    entry = _run(monkeypatch, engine, rate_limit=4, budget_left=lambda: 300, spent=spent.append)
+    # The proxy lets through what is left and no more, at the rate the engine was told.
+    assert _CountingProxy.told["max_requests"] == 300 and _CountingProxy.told["rate"] == 4.0
+    assert engine.kwargs["rate_limit"] == 4
+    # What the engine says it sent is counted against the run's budget.
+    assert spent == [40]
+    assert entry["detail"] == "5 templates run" and "over_budget" not in entry
+
+    # A run with no budget tells the proxy none.
+    _run(monkeypatch, _Engine(), budget_left=lambda: None)
+    assert "max_requests" not in _CountingProxy.told
+
+
+def test_an_engine_is_not_started_when_the_budget_is_spent(monkeypatch) -> None:
+    engine = _Engine()
+    spent: list[int] = []
+    entry = _run(monkeypatch, engine, budget_left=lambda: 0, spent=spent.append)
+    assert engine.kwargs == {}  # never run
+    assert entry["detail"] == "not run — the request budget was reached"
+    assert entry["cut_short"] and entry["findings"] == 0
+    assert spent == []
+
+
+def test_requests_the_budget_refused_are_said_and_what_was_asked_is_logged(monkeypatch) -> None:
+    """An engine that asks for more than is left: the proxy refuses the rest,
+    the coverage says how many, and everything asked for reaches the request
+    log — let through or not."""
+    import http.server
+    import threading
+
+    import httpx
+
+    class _Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    class _Asks(_Engine):
+        def run(self, base_url, proxy_url, **kwargs):
+            with httpx.Client(proxy=proxy_url, trust_env=False, timeout=5) as c:
+                self.statuses = [
+                    c.get(f"http://localhost:{port}/p{n}?token=s3cret").status_code
+                    for n in range(5)
+                ]
+            return EngineResult(ScanEngine.NUCLEI, True, [], "5 templates run")
+
+    engine = _Asks()
+    logged: list = []
+    spent: list[int] = []
+    try:
+        entry = _run(
+            monkeypatch,
+            engine,
+            ctx=dataclasses.replace(_ctx(port), allowed_hosts=frozenset({"localhost"})),
+            budget_left=lambda: 3,
+            spent=spent.append,
+            record=lambda name, asked: logged.append((name, asked)),
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert engine.statuses == [200, 200, 200, 403, 403]
+    assert entry["over_budget"] == 2
+    assert (
+        "the scan's request budget was used up: 2 of its requests were not sent"
+        in (entry["incomplete"])
+    )
+    assert entry.get("partial") is True
+    # Out of budget is not out of scope: nothing was "refused" by the policy.
+    assert "refused" not in entry
+    # The engine counts nothing itself here: what the proxy let through is what it sent.
+    assert spent == [3]
+    [(name, asked)] = logged
+    assert name == "nuclei"
+    assert [(a.method, a.allowed) for a in asked] == [("GET", True)] * 3 + [("GET", False)] * 2
+    assert asked[0].url == f"http://localhost:{port}/p0?token=s3cret"
+    assert asked[3].reasons == ("the scan's request budget is used up",)

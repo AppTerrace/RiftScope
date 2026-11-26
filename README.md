@@ -272,9 +272,11 @@ approved scan, a schedule) is checked again when it starts.
   out in tabs (Engine, Presets, Nuclei templates, Header rules, Probe lists,
   APK rules, History); the open tab is in the URL (`?tab=…`). It covers:
   - **Engine settings** (`scanning/settings.py`): requests per second for each
-    intensity, the request timeout, a **request budget** (a hard cap on what the
-    built-in checks send in one scan), the **User-Agent** (so a target's owner
-    can recognise or allow-list assessment traffic), Nuclei's rate and its
+    intensity, the request timeout, a **request budget** (a hard cap on what
+    one scan sends: the built-in checks, and Nuclei and ZAP through the scope
+    proxy), the **User-Agent** (so a target's owner can recognise or
+    allow-list assessment traffic), the most Nuclei may send a second (it
+    keeps to a scan's own rate when that is lower) and its
     **time limit** (rate × limit is the most requests a Nuclei run can send; a
     run stopped at the limit keeps what it found, is reported as partial, and
     says how long a full run would need), built-in

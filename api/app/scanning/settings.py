@@ -46,13 +46,16 @@ class ScanSettings(BaseModel):
     rate_thorough: float = Field(default=8.0, ge=0.1, le=MAX_RATE)
     # How long one request may take before it is abandoned.
     request_timeout_seconds: float = Field(default=DEFAULT_TIMEOUT, ge=1.0, le=60.0)
-    # Hard cap on requests the built-in checks send in one scan (0 = no cap).
-    # When reached the scan stops probing and keeps what it found.
+    # Hard cap on requests one scan sends (0 = no cap): the built-in checks'
+    # and, through the scope proxy, an external engine's. When reached the
+    # scan stops probing and keeps what it found.
     max_requests_per_scan: int = Field(default=5000, ge=0, le=1_000_000)
     # Sent on every request, so the target's owner can recognise (or allow-list)
     # assessment traffic in their logs and WAF.
     user_agent: str = Field(default=DEFAULT_USER_AGENT, min_length=1, max_length=200)
-    # Nuclei's own request rate (it does not use the built-in limiter).
+    # The most requests a second Nuclei may send. It does not use the built-in
+    # limiter, so it is told a rate of its own: the plan's rate, and never
+    # more than this (see :func:`nuclei_rate`).
     nuclei_rate_limit: int = Field(default=20, ge=1, le=500)
     # Wall-clock cap on one Nuclei run. When it is reached the run is stopped
     # and what it found is kept (a partial result). Rate x limit is the most
@@ -129,6 +132,17 @@ class ScanSettings(BaseModel):
 
 
 DEFAULTS = ScanSettings()
+
+
+def nuclei_rate(plan_rate: float, ceiling: int) -> int:
+    """How many requests a second Nuclei is told to send for a plan that runs
+    at ``plan_rate``: that rate in whole requests — Nuclei takes no fewer
+    than one — and never more than ``ceiling``, the engine's own setting as
+    the target's scan settings cap it.
+
+    A plan a person approved at four requests a second is not one in which an
+    engine sends twenty."""
+    return max(1, min(int(ceiling), math.floor(plan_rate)))
 
 
 def format_duration(seconds: float) -> str:

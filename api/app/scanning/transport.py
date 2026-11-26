@@ -1272,6 +1272,20 @@ class ScopedHttpClient:
         self._resolved: dict[str, tuple[float, list[str]]] = {}
         self._connections = KeptConnections() if keep_connections else None
 
+    def count_external(self, requests: int) -> None:
+        """Count ``requests`` that something else sent to the target on this
+        run's behalf — an engine, through the scope proxy — against the run's
+        request budget, as its own are counted. They are not this client's
+        requests: its records and its request count stay its own."""
+        self.sent += max(0, int(requests))
+
+    @property
+    def budget_left(self) -> int | None:
+        """How many requests the run may still send (None: it has no budget)."""
+        if not self.max_requests:
+            return None
+        return max(0, self.max_requests - self.sent)
+
     def close(self) -> None:
         """Close the connections kept open to the target. Call it when the
         run is over; the client still works afterwards (it opens new ones)."""

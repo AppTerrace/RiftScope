@@ -465,8 +465,8 @@ def _zap_active_notes(cfg: ScanSettings, rate: float) -> list[str]:
         "Logins, file uploads, logouts and anything named delete, cancel or pay are not "
         "handed over. A POST form is sent many times, doing what it does each time: what it "
         f"creates stays. At most {zap_rate} request(s)/second for at most "
-        f"{format_duration(cfg.zap_active_timeout_seconds)}; not counted against this "
-        "plan's request budget",
+        f"{format_duration(cfg.zap_active_timeout_seconds)}; counted against this "
+        "plan's request budget, and stopped where that is reached",
         f"ZAP: only {len(rules)} vetted rules run — ids "
         + ", ".join(str(r.id) for r in rules)
         + ". All other rules are off, including any a newer ZAP adds. "
@@ -501,8 +501,8 @@ def _zap_notes(
     zap_rate = max(1, math.floor(rate))
     limits = (
         f"At most {zap_rate} request(s)/second for at most "
-        f"{format_duration(cfg.zap_timeout_seconds)}, through the scope proxy; not counted "
-        "against this plan's request budget"
+        f"{format_duration(cfg.zap_timeout_seconds)}, through the scope proxy; counted "
+        "against this plan's request budget, and stopped where that is reached"
     )
     if scoped:
         notes = [
@@ -836,7 +836,9 @@ def build_plan(
     tsettings = target_settings.load(target)
     asked_rate = rate
     rate = tsettings.cap_rate(rate)
-    nuclei_rate = tsettings.cap_engine_rate(cfg.nuclei_rate_limit)
+    # Nuclei keeps to the plan's own rate, under its setting as a ceiling.
+    nuclei_ceiling = tsettings.cap_engine_rate(cfg.nuclei_rate_limit)
+    nuclei_rate = scan_settings.nuclei_rate(rate, nuclei_ceiling)
     # Pages to go back to: for the classes, where no crawl finds them anew.
     given_pages = (
         _own_pages(target, pages, cfg.crawl_max_pages)
@@ -1382,8 +1384,8 @@ def build_plan(
     if run_nuclei:
         # Rate x time limit is the most Nuclei can send. A reviewer who sees it
         # here can tell before approving whether a full template run fits —
-        # and that it is far more than the request budget, which binds the
-        # built-in checks only.
+        # and that the request budget binds it as it binds the built-in
+        # checks: the scope proxy lets through what is left of it, no more.
         limit = cfg.nuclei_timeout_seconds
         budget = (
             f"this plan's request budget of {cfg.max_requests_per_scan:,}"
@@ -1394,8 +1396,8 @@ def build_plan(
             "Nuclei: template-driven CVE checks, for at most "
             f"{format_duration(limit)} at {nuclei_rate} requests/second (about "
             f"{nuclei_rate * limit:,} requests); a template set that needs more ends as a "
-            f"partial result. Not counted against {budget}; the estimate includes all it "
-            "may send"
+            f"partial result. Counted against {budget}: where that is reached Nuclei is "
+            "stopped there. The estimate includes all it may send"
         )
         if destructive:
             notes.append(
@@ -1422,10 +1424,17 @@ def build_plan(
                 "Nuclei also runs against the approved function paths this scan is scoped "
                 "to, not only the base address"
             )
-        if nuclei_rate < cfg.nuclei_rate_limit:
+        if nuclei_ceiling < cfg.nuclei_rate_limit and nuclei_rate == nuclei_ceiling:
             notes.append(
                 f"Nuclei rate capped at {nuclei_rate} requests/second by this target's "
                 "scan settings"
+            )
+        if rate < 1 and not (
+            tsettings.max_rate_per_second is not None and tsettings.max_rate_per_second < 1
+        ):
+            notes.append(
+                "Nuclei cannot go below 1 request/second: it runs at 1, above this plan's "
+                f"rate of {rate:g} — leave Nuclei out if that is too fast for this target"
             )
         if tsettings.excluded_paths:
             # Said plainly, so nobody approves this plan believing more: the

@@ -114,6 +114,7 @@ from app.scanning import stages as stage
 from app.scanning.access_matrix import Account
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.crawl import Crawler
+from app.scanning.egress_proxy import BUDGET_SPENT
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize, storable
 from app.scanning.policy import EgressContext, normalize_host, scope_ports
@@ -510,6 +511,9 @@ def _run_engines(
     auth: object | None = None,
     results: dict | None = None,
     zap_active: zap.Active | None = None,
+    budget_left: Callable[[], int | None] | None = None,
+    spent: Callable[[int], None] | None = None,
+    record: Callable[[str, list], None] | None = None,
 ) -> tuple[list, dict]:
     """``timeout`` and ``rate_limit`` are Nuclei's; ZAP has its own time limit,
     and keeps to the plan's own request rate. ``request_timeout`` and
@@ -518,6 +522,12 @@ def _run_engines(
     credentials an engine was given. ``results``, when given, receives each
     engine's own result by name — what the coverage entry leaves out, such as
     the ids of every template that ran.
+
+    The run's request budget binds an engine as it binds the built-in checks:
+    ``budget_left`` says what is left of it when an engine starts (None: the
+    run has none), the scope proxy lets that many requests through and no
+    more, and ``spent`` is told what the engine sent. ``record`` is handed
+    what each engine asked the proxy for, for the run's request log.
 
     An engine that raises (its adapter, or the scope proxy it runs behind) is
     reported as failed and the run goes on: what the built-in checks found is
@@ -566,11 +576,27 @@ def _run_engines(
             live["active_at"] = datetime.now(UTC).isoformat()
 
         refused: list[str] = []
-        unreachable = proxied = 0
+        unreachable = proxied = over_budget = let_through = 0
+        asked_for: list = []
         crashed = False
+        engine_rate = zap_rate if tc == TestClass.ZAP else rate_limit
+        left = budget_left() if budget_left is not None else None
+        taught = inspect.signature(ProxyThread.__init__).parameters
+        options = dict(proxy_options)
+        if left is not None and "max_requests" in taught:
+            options["max_requests"] = left
+        if engine_rate and "rate" in taught:
+            # The rate the engine is told, held by the proxy as well.
+            options["rate"] = float(engine_rate)
         try:
-            if engine.is_available():
-                with ProxyThread(ctx, halt_check=halt_check, **proxy_options) as proxy:
+            if left == 0 and engine.is_available():
+                # Nothing is left to send: starting the engine would only have
+                # the proxy refuse all of it.
+                result = EngineResult(
+                    engine.engine, True, [], "not run — the request budget was reached"
+                )
+            elif engine.is_available():
+                with ProxyThread(ctx, halt_check=halt_check, **options) as proxy:
                     result = engine.run(
                         base_url,
                         proxy.proxy_url,
@@ -580,7 +606,7 @@ def _run_engines(
                         halt_check=halt_check,
                         on_progress=heard,
                         auth_headers=auth_headers,
-                        rate_limit=zap_rate if tc == TestClass.ZAP else rate_limit,
+                        rate_limit=engine_rate,
                         urls=handed,
                         excluded_paths=excluded_paths,
                         user_agent=user_agent,
@@ -591,11 +617,17 @@ def _run_engines(
                         request_timeout=request_timeout,
                         severity_floor=severity_floor,
                     )
-                    refused = list(proxy.denials)
+                    over_budget = int(getattr(proxy, "over_budget", 0) or 0)
+                    # Out of scope is one thing, out of budget another: the
+                    # second is said by itself below.
+                    refused = [d for d in proxy.denials if not d.endswith(BUDGET_SPENT)]
                     # Connections the proxy allowed and then could not open,
                     # where it counts them.
                     unreachable = int(getattr(proxy, "unreachable", 0) or 0)
                     proxied = proxy.allowed + proxy.denied
+                    let_through = proxy.allowed
+                    drain = getattr(proxy, "drain", None)
+                    asked_for = drain() if callable(drain) else []
             else:
                 result = EngineResult(
                     engine.engine, False, [], f"{tc.value} is not installed on this host"
@@ -613,6 +645,14 @@ def _run_engines(
             )
         if results is not None:
             results[tc.value] = result
+        # What the engine sent counts against the run's budget: its own count
+        # where it keeps one (inside an HTTPS tunnel the proxy sees none of
+        # its requests), else what the proxy let through.
+        if spent is not None and (used := max(let_through, result.requests or 0)):
+            spent(used)
+        if record is not None and asked_for:
+            with contextlib.suppress(Exception):  # the log must never break the scan
+                record(tc.value, asked_for)
         entry: dict = {
             "available": result.available,
             "findings": len(result.findings),
@@ -635,6 +675,8 @@ def _run_engines(
             entry["refused_example"] = refused[0]
         if unreachable:
             entry["unreachable"] = unreachable
+        if over_budget:
+            entry["over_budget"] = over_budget
         if result.held_back:
             # Templates left out on purpose. Kept apart from ``detail`` as well:
             # the engine ran all it was allowed to, so this is no sign of a run
@@ -659,7 +701,15 @@ def _run_engines(
         if result.available and not crashed:
             # A run that ended by itself and still did not see everything: its
             # requests failed or were refused, or it could not report it all.
-            why = "; ".join(part for part in (result.incomplete, coverage_gap(entry)) if part)
+            spent_up = (
+                f"the scan's request budget was used up: {over_budget} of its requests were "
+                "not sent"
+                if over_budget
+                else ""
+            )
+            why = "; ".join(
+                part for part in (result.incomplete, spent_up, coverage_gap(entry)) if part
+            )
             if why:
                 entry["incomplete"] = why
                 notes.append(why)
@@ -1134,7 +1184,9 @@ def _run_scan(
     # lowered since.
     tsettings = target_settings.load(target)
     rate = tsettings.cap_rate(rate)
-    nuclei_rate = tsettings.cap_engine_rate(nuclei_rate)
+    # The plan's own rate binds Nuclei too — said again here for a plan made
+    # before the planner said it.
+    nuclei_rate = scan_settings.nuclei_rate(rate, tsettings.cap_engine_rate(nuclei_rate))
     request_log = RequestLog(scan.id, write_request or db.add)
     scan_id = scan.id
 
@@ -1288,6 +1340,22 @@ def _run_scan(
     def on_request(rec: RequestRecord) -> None:
         request_log(rec)
         _touch(scan_id, sent=request_log.seq)
+
+    def log_engine_requests(engine: str, asked: list) -> None:
+        """What an engine asked the scope proxy for, into the run's request
+        log under the engine's name: a request over plain HTTP as it was
+        asked, a tunnel over HTTPS as ``CONNECT host:port`` — the requests
+        inside one are the engine's own to count. Masked as the client's own
+        requests are."""
+        stage_was = request_log.check
+        request_log.check = engine
+        try:
+            for a in asked:
+                on_request(
+                    RequestRecord(client.masked(a.url), a.method, a.allowed, None, list(a.reasons))
+                )
+        finally:
+            request_log.check = stage_was
 
     client = ScopedHttpClient(
         ctx,
@@ -1905,6 +1973,11 @@ def _run_scan(
             severity_floor=Severity(scan.severity_floor),
             auth=auth_session,
             results=engine_results,
+            # The run's request budget, its request log: an engine's traffic
+            # is the run's traffic.
+            budget_left=lambda: client.budget_left,
+            spent=client.count_external,
+            record=log_engine_requests,
         )
         if zap_attack is not None and TestClass.ZAP.value in engines_report:
             # A pause ZAP reported is asked again by the scan's own client:

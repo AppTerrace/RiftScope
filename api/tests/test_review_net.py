@@ -1796,3 +1796,77 @@ def test_a_listing_does_not_take_the_whole_page_cap() -> None:
     assert crawler.finished and not crawler.truncated
     assert path_template("/product/17/reviews/3") == "/product/{n}/reviews/{n}"
     assert path_template("/v2/about") == "/v2/about"
+
+
+# ── The run's budget and rate at the proxy; what it keeps for the request log ─
+
+
+def test_the_proxy_lets_through_what_is_left_of_the_budget_and_no_more(recorder) -> None:
+    port = recorder
+    with ProxyThread(_live_ctx(port), max_requests=2) as proxy:
+        with httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c:
+            statuses = [c.get(f"http://localhost:{port}/p{n}").status_code for n in range(4)]
+            refused = c.get(f"http://localhost:{port}/p9")
+        assert statuses == [200, 200, 403, 403]
+        assert "Request budget reached" in refused.text
+        assert proxy.allowed == 2 and proxy.over_budget == 3
+        assert proxy.denials[0].endswith("the scan's request budget is used up")
+        asked = proxy.drain()
+        assert [(a.method, a.url, a.allowed) for a in asked] == [
+            ("GET", f"http://localhost:{port}/p0", True),
+            ("GET", f"http://localhost:{port}/p1", True),
+            ("GET", f"http://localhost:{port}/p2", False),
+            ("GET", f"http://localhost:{port}/p3", False),
+            ("GET", f"http://localhost:{port}/p9", False),
+        ]
+        assert asked[2].reasons == ("the scan's request budget is used up",)
+        assert proxy.drain() == []  # handed over once
+    # Nothing past the budget reached the target.
+    assert [p for _m, p, *_ in _Recorder.seen] == ["/p0", "/p1"]
+
+
+def test_the_proxy_keeps_what_it_refused_with_why_and_a_tunnel_by_its_host(recorder) -> None:
+    port = recorder
+    with ProxyThread(_live_ctx(port), excluded_paths=("/admin",)) as proxy:
+        with httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c:
+            assert c.post(f"http://localhost:{port}/x", content=b"a").status_code == 403
+            assert c.get(f"http://localhost:{port}/admin/users").status_code == 403
+            assert c.get("http://elsewhere.example/").status_code == 403
+        # Over HTTPS the proxy sees a tunnel to a host and a port, and no more.
+        opened = _raw(proxy.port, f"CONNECT localhost:{port} HTTP/1.1\r\n\r\n".encode(), 0.5)
+        assert opened.startswith(b"HTTP/1.1 200")
+        asked = proxy.drain()
+    kept = [(a.method, a.url, a.allowed) for a in asked]
+    assert kept == [
+        ("POST", f"http://localhost:{port}/x", False),
+        ("GET", f"http://localhost:{port}/admin/users", False),
+        ("GET", "http://elsewhere.example/", False),
+        ("CONNECT", f"localhost:{port}", True),
+    ]
+    assert "the method is not allowed" in asked[0].reasons[0]
+    assert "excluded from scans" in asked[1].reasons[0]
+    assert asked[2].reasons  # the egress policy's own words
+
+
+def test_the_proxy_holds_an_engine_to_the_rate_it_was_told(recorder) -> None:
+    """An engine that does not keep to the rate it was given is paced here:
+    five requests at ten a second cannot take less than four tenths."""
+    port = recorder
+    with (
+        ProxyThread(_live_ctx(port), rate=10) as proxy,
+        httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c,
+    ):
+        began = time.monotonic()
+        for n in range(5):
+            assert c.get(f"http://localhost:{port}/p{n}").status_code == 200
+        took = time.monotonic() - began
+    assert took >= 0.38, took
+    # Unpaced, the same five are quick.
+    with (
+        ProxyThread(_live_ctx(port)) as proxy,
+        httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c,
+    ):
+        began = time.monotonic()
+        for n in range(5):
+            c.get(f"http://localhost:{port}/q{n}")
+        assert time.monotonic() - began < 0.38
