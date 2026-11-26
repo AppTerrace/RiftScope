@@ -107,9 +107,10 @@ export function runNote(s: ScanRow): string {
   }
 }
 
-/** The one action a run's line offers; each opens the run. */
-export function runAction(s: Pick<ScanRow, "status">): string {
-  if (s.status === "awaiting_approval") return "Review plan";
+/** The one action a run's line offers; each opens the run. A plan is
+ *  reviewed by someone who may approve it (`canRun`); others open it. */
+export function runAction(s: Pick<ScanRow, "status">, canRun = true): string {
+  if (s.status === "awaiting_approval") return canRun ? "Review plan" : "Open";
   if (s.status === "failed" || s.status === "killed") return "Why it failed";
   if (s.status === "blocked") return "Why it was refused";
   return "Open";

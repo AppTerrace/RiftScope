@@ -155,6 +155,8 @@ describe("what a target's overview reads off its rows", () => {
       "Stopped after 30 s",
     );
     expect(runAction(WAITING)).toBe("Review plan");
+    // Someone who may not approve it opens it.
+    expect(runAction(WAITING, false)).toBe("Open");
     expect(runAction(failed)).toBe("Why it failed");
     expect(runAction(FULL)).toBe("Open");
   });

@@ -117,12 +117,21 @@ function Where() {
   return <div data-testid="where">{at.pathname + at.search}</div>;
 }
 
-const TESTER = ["targets:read", "targets:manage", "targets:verify", "scans:run", "findings:read", "projects:read"];
+/** A lead: runs scans, verifies targets and triages findings. */
+const LEAD = [
+  "targets:read",
+  "targets:manage",
+  "targets:verify",
+  "scans:run",
+  "findings:read",
+  "findings:triage",
+  "projects:read",
+];
 
 function serve(
   target: TargetRow = WEB,
   over: (path: string) => unknown = () => undefined,
-  { permissions = TESTER, user = null }: { permissions?: string[]; user?: Me | null } = {},
+  { permissions = LEAD, user = null }: { permissions?: string[]; user?: Me | null } = {},
 ) {
   vi.stubGlobal("ResizeObserver", NoopResizeObserver);
   const calls = stubApi((method, path) => {
@@ -287,6 +296,12 @@ describe("a target's overview", () => {
       expect(next.queryByText(theirs)).not.toBeInTheDocument();
     }
     expect(screen.queryByRole("button", { name: /New scan/ })).not.toBeInTheDocument();
+    // Nothing offered that would be refused: no retest, no plan to review.
+    const urgent = within(screen.getByRole("heading", { name: "Open findings, most urgent first" }).closest("section")!);
+    expect(await urgent.findByText("Fix claimed")).toBeInTheDocument();
+    expect(urgent.queryByRole("link", { name: "Retest" })).not.toBeInTheDocument();
+    const runs = within(screen.getByRole("heading", { name: "Recent runs" }).closest("section")!);
+    expect(within(runs.getAllByRole("listitem")[0]!).getByRole("button", { name: "Open" })).toBeInTheDocument();
   });
 
   it("counts the open findings and the runs on their tabs", async () => {

@@ -550,9 +550,16 @@ function Urgency({ f, className }: { f: FindingRow; className?: string }) {
   );
 }
 
+/** A finding's status, and the one thing to do about it for someone who may:
+ *  retest a claimed fix, or confirm the fix of one no longer seen. */
 function FindingStatusCell({ f }: { f: FindingRow }) {
+  const { can } = useAuth();
   const action =
-    f.status === "fix_claimed" ? "Retest" : f.latest_run === "no_longer_observed" ? "Confirm fixed" : null;
+    f.status === "fix_claimed" && can("scans:run")
+      ? "Retest"
+      : f.latest_run === "no_longer_observed" && can("findings:triage")
+        ? "Confirm fixed"
+        : null;
   return (
     <span className="inline-flex flex-wrap items-baseline gap-x-2 text-sm">
       <span className={f.status === "reopened" ? "font-medium text-danger" : "text-fg"}>{statusWords(f)}</span>
@@ -578,6 +585,7 @@ function RecentRuns({
   pending: boolean;
   onOpen: (s: ScanRow) => void;
 }) {
+  const canRun = useAuth().can("scans:run");
   const recent = scans.slice(0, 4);
   return (
     <Panel className="overflow-hidden">
@@ -616,7 +624,7 @@ function RecentRuns({
                   {shortDateTime(s.started_at ?? s.created_at)}
                 </span>
                 <Button size="sm" variant="ghost" onClick={() => onOpen(s)}>
-                  {runAction(s)}
+                  {runAction(s, canRun)}
                 </Button>
               </li>
             );
