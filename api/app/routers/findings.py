@@ -182,8 +182,8 @@ def _rows(db: DbSession, findings: list[Finding], *, ordered: bool = False) -> l
             latest_run(f, latest, apk),
             label=targets.get(f.target_id, ("", ""))[1] or "",
             assignee_name=names.get(f.assignee_id, "") if f.assignee_id else "",
-            found_by=runs.get(f.first_scan_id),
-            last_seen_by=runs.get(f.last_scan_id),
+            found_by=runs.get(f.first_scan_id) if f.first_scan_id else None,
+            last_seen_by=runs.get(f.last_scan_id) if f.last_scan_id else None,
         )
         for f in findings
     ]
@@ -639,8 +639,8 @@ def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOu
         out.target_label = target.label or ""
         out.target_hostname = target.hostname
     runs = _runs_of(db, [finding])
-    out.found_by = run_ref_out(runs.get(finding.first_scan_id))
-    out.last_seen_by = run_ref_out(runs.get(finding.last_scan_id))
+    out.found_by = run_ref_out(runs.get(finding.first_scan_id) if finding.first_scan_id else None)
+    out.last_seen_by = run_ref_out(runs.get(finding.last_scan_id) if finding.last_scan_id else None)
     apk = ApkScope(db, {finding.target_id} if finding.engine == ScanEngine.APK else set())
     out.latest_run = latest_run(finding, latest_scans(db, {finding.target_id}), apk)
     return out
