@@ -60,6 +60,13 @@ const IN_FILTER: Record<Filter, (s: MethodologyStatus) => boolean> = {
   tested: (s) => s === "tested" || s === "by_hand" || s === "not_applicable",
 };
 
+/** What an area's count is of, under each filter: "7 to do", never "7 of 10". */
+const IN_AREA: Record<Exclude<Filter, "all">, string> = {
+  open: "to do",
+  finding: "with findings",
+  tested: "done",
+};
+
 const pretty = (key: string) => key.replace(/_/g, " ");
 
 function sourceLine(s: MethodologySource): string {
@@ -168,8 +175,8 @@ export function CoveragePanel({ target }: { target: TargetRow }) {
                   {open ? <ChevronDown className="size-3.5 text-fg-subtle" /> : <ChevronRight className="size-3.5 text-fg-subtle" />}
                   <span className="text-sm font-medium text-fg">{group.title}</span>
                   <span className="font-mono text-2xs text-fg-subtle tabular-nums">
-                    {group.shown.length}
-                    {group.shown.length !== group.all.length ? ` of ${group.all.length}` : ""}
+                    {group.shown.length.toLocaleString()}
+                    {filter === "all" ? "" : ` ${IN_AREA[filter]}`}
                   </span>
                 </button>
                 {open && (

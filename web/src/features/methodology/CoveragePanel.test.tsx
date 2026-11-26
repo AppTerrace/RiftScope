@@ -83,7 +83,9 @@ describe("CoveragePanel", () => {
     // "To do" is the filter it opens on: the tested case and the finding are elsewhere.
     expect(screen.queryByRole("button", { name: /Information gathering/ })).not.toBeInTheDocument();
     const inputs = screen.getByRole("button", { name: /Input validation/ });
-    expect(inputs).toHaveTextContent("1 of 2");
+    // The count says what it counts: one to do, not "1 of 2".
+    expect(inputs).toHaveTextContent("1 to do");
+    expect(inputs).not.toHaveTextContent("of 2");
     expect(inputs).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(inputs);
 
