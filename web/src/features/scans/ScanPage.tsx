@@ -31,7 +31,7 @@ import type { Project, Scan } from "@/lib/types";
 import type { ScanPageData, ScanSummary } from "@/lib/types_scans";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { useNow } from "@/lib/useNow";
-import { checkNames } from "./planFacts";
+import { checkNames, planFacts } from "./planFacts";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { scanPollInterval, scanStatusLabel } from "./queue";
 import { PlanAgainButton, PlanDecisionFooter, ScanActions } from "./ScanActions";
@@ -300,7 +300,7 @@ function Chip({ icon, children, to }: { icon: ReactNode; children: ReactNode; to
 }
 
 /** The target (by name and port), the project, who asked and who approved,
- *  and the request budget. */
+ *  and the request budget (where the plan sends requests). */
 function Chips({ scan }: { scan: ScanPageData }) {
   const { user } = useAuth();
   const target = nameOf({ label: scan.target_label, hostname: scan.target_hostname });
@@ -313,7 +313,9 @@ function Chips({ scan }: { scan: ScanPageData }) {
   ]
     .filter(Boolean)
     .join(" · ");
-  const budget = scan.plan.max_requests;
+  // A plan that sends TCP connections and nothing else has no request budget
+  // to speak of: its limit is the connection attempts its facts give.
+  const budget = planFacts(scan.plan, false).range ? null : scan.plan.max_requests;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-1.5">
       <Chip icon={<Crosshair />} to={targetPath(scan.project_id, scan.target_id)}>

@@ -493,7 +493,7 @@ describe("FindingPage", () => {
     serve(finding({ status: "risk_accepted", risk_accepted_until: "2027-01-31", allowed_transitions: ["open", "reopened"] }));
     renderPage();
     expect(await screen.findByText("Risk accepted")).toBeInTheDocument();
-    expect(screen.getByText(/until Jan 31, 2027/)).toBeInTheDocument();
+    expect(screen.getByText(/until 31 Jan 2027/)).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Status" })).not.toBeInTheDocument();
   });
 

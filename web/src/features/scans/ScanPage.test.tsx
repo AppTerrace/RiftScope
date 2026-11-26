@@ -142,6 +142,18 @@ describe("a scan's page · a finished run", () => {
     expect(screen.getByText("Request budget 6,000")).toBeInTheDocument();
   });
 
+  it("names no request budget for a port scan, which sends connections, not requests", async () => {
+    const ports = {
+      ...DONE,
+      test_classes: ["network_services"],
+      plan: { ...DONE.plan, test_classes: ["network_services"], ports: [22, 80, 443] },
+    } as ScanPageData;
+    serve(ports);
+    open(ports);
+    expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
+    expect(screen.queryByText(/Request budget/)).not.toBeInTheDocument();
+  });
+
   it("puts what changed since the last run first, with the comparison a click away", async () => {
     serve(DONE);
     open(DONE);

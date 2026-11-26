@@ -19,42 +19,25 @@ export function relativeTime(iso: string | null, now = Date.now()): string {
   return rtf.format(Math.round(secs / 60), "minute");
 }
 
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-
-/** When something happened (or will), as a date and a time to the minute:
- *  "Nov 12, 2026, 14:05" in the browser's own order. `empty` stands in for no
- *  time at all. */
+/** When something happened (or will), as a date and a time to the minute,
+ *  the one way the app writes a moment: "12 Nov 2026, 14:05" (see
+ *  {@link dayTime}). `empty` stands in for no time at all. */
 export function dateTime(iso: string | null, empty = "Never"): string {
-  return iso ? dateTimeFormat.format(new Date(iso)) : empty;
+  return dayTime(iso, { empty });
 }
 
 /** The same moment as {@link dateTime}, as [date, time], for a narrow cell
- *  that puts one over the other. */
+ *  that puts one over the other: ["12 Nov 2026", "14:05"]. */
 export function splitDateTime(iso: string): [string, string] {
-  const parts = dateTimeFormat.formatToParts(new Date(iso));
-  const at = parts.findIndex((p) => p.type === "hour");
-  if (at <= 0) return [dateTimeFormat.format(new Date(iso)), ""]; // a time-first language
-  const date = parts.slice(0, at).map((p) => p.value).join("").replace(/[\s,]+$/, "");
-  const time = parts.slice(at).map((p) => p.value).join("");
-  return [date, time];
+  const shown = dayTime(iso, { empty: "" });
+  const at = shown.lastIndexOf(", ");
+  return at < 0 ? [shown, ""] : [shown.slice(0, at), shown.slice(at + 2)];
 }
 
-/** A calendar date the API sends bare ("2027-11-12"), as "Nov 12, 2027".
- *  Read at noon, so no time zone moves it to the day before. */
+/** A calendar date the API sends bare ("2027-11-12"), as "12 Nov 2027",
+ *  that day wherever the reader is (see {@link dayDate}). */
 export function calendarDate(iso: string | null, empty = "—"): string {
-  if (!iso) return empty;
-  return new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  return dayDate(iso, empty);
 }
 
 export function absoluteTime(iso: string | null): string {
