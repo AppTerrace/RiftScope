@@ -77,10 +77,27 @@ function storeSidebarCollapsed(collapsed: boolean): void {
  *  to icons), or always (the phone drawer). Each class is written out whole so
  *  Tailwind can see it. */
 type LabelMode = "lg" | "never" | "always";
-const LABELS: Record<LabelMode, { start: string; inline: string; flex: string; block: string }> = {
-  lg: { start: "lg:justify-start", inline: "lg:inline", flex: "lg:flex", block: "lg:block" },
-  never: { start: "", inline: "", flex: "", block: "" },
-  always: { start: "justify-start", inline: "inline", flex: "flex", block: "block" },
+/** Whole class lists per mode, none fighting another at the same breakpoint
+ *  ("hidden" beside "block" would leave the winner to the stylesheet's order). */
+const LABELS: Record<
+  LabelMode,
+  { justify: string; label: string; trail: string; heading: string; keys: string }
+> = {
+  lg: {
+    justify: "justify-center lg:justify-start",
+    label: "hidden truncate lg:inline",
+    trail: "ml-auto hidden items-center gap-1 lg:flex",
+    heading: "label-mono hidden px-2 pb-1 lg:block",
+    keys: "ml-auto hidden items-center gap-0.5 lg:flex",
+  },
+  never: { justify: "justify-center", label: "hidden", trail: "hidden", heading: "hidden", keys: "hidden" },
+  always: {
+    justify: "justify-start",
+    label: "truncate",
+    trail: "ml-auto flex items-center gap-1",
+    heading: "label-mono px-2 pb-1",
+    keys: "ml-auto flex items-center gap-0.5",
+  },
 };
 
 interface Crumb {
@@ -165,9 +182,9 @@ function NavEntry({
         onClick={onNavigate}
         className={({ isActive }) =>
           cn(
-            "group/nav relative flex h-8 items-center justify-center gap-2.5 rounded-[var(--radius-md)] px-2 text-sm",
+            "group/nav relative flex h-8 items-center gap-2.5 rounded-[var(--radius-md)] px-2 text-sm",
             "transition-colors duration-[var(--dur-fast)]",
-            l.start,
+            l.justify,
             isActive ? "bg-surface-active font-medium text-fg" : "text-fg-muted hover:bg-surface-hover hover:text-fg",
           )
         }
@@ -178,8 +195,8 @@ function NavEntry({
               <span aria-hidden className="absolute top-1.5 bottom-1.5 -left-2 w-[2px] rounded-r bg-accent-line" />
             )}
             <item.icon className="size-4 shrink-0" aria-hidden />
-            <span className={cn("hidden truncate", l.inline)}>{item.label}</span>
-            <span className={cn("ml-auto hidden items-center gap-1", l.flex)}>
+            <span className={l.label}>{item.label}</span>
+            <span className={l.trail}>
               {count ? (
                 <span
                   className={cn(
@@ -225,7 +242,7 @@ function NavSections({
           return (
             <div key={group} className="mt-3 first:mt-1">
               {group !== "Home" && (
-                <div className={cn("label-mono hidden px-2 pb-1", LABELS[mode].block)}>{group}</div>
+                <div className={LABELS[mode].heading}>{group}</div>
               )}
               <ul className="space-y-px">
                 {inGroup.map((n) => (
@@ -308,13 +325,13 @@ export function AppShell() {
         }}
         aria-label="Search pages, projects, targets and findings"
         className={cn(
-          "flex h-8 w-full items-center justify-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface px-2 text-sm whitespace-nowrap text-fg-subtle transition-colors hover:border-border-strong hover:text-fg-muted",
-          LABELS[mode].start,
+          "flex h-8 w-full items-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface px-2 text-sm whitespace-nowrap text-fg-subtle transition-colors hover:border-border-strong hover:text-fg-muted",
+          LABELS[mode].justify,
         )}
       >
         <Search className="size-3.5 shrink-0" aria-hidden />
-        <span className={cn("hidden truncate", LABELS[mode].inline)}>Search or jump to</span>
-        <span className={cn("ml-auto hidden items-center gap-0.5", LABELS[mode].flex)}>
+        <span className={LABELS[mode].label}>Search or jump to</span>
+        <span className={LABELS[mode].keys}>
           <Kbd>{modKey}</Kbd>
           <Kbd>K</Kbd>
         </span>
@@ -353,28 +370,30 @@ export function AppShell() {
         <div className="flex min-h-0 min-w-0 flex-col">
           <header className="flex h-[var(--topbar-h)] shrink-0 items-center justify-between gap-3 border-b border-border bg-bg px-2 sm:px-4">
             <div className="flex min-w-0 items-center gap-2">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="md:hidden"
-                aria-label="Open menu"
-                aria-expanded={drawerOpen}
-                onClick={() => setDrawerOpen(true)}
-              >
-                <Menu />
-              </Button>
-              <Tooltip content={collapsed ? "Expand sidebar  [" : "Collapse sidebar  ["}>
+              <div className="flex md:hidden">
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="hidden lg:inline-flex"
-                  aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-                  aria-expanded={!collapsed}
-                  onClick={toggleSidebar}
+                  aria-label="Open menu"
+                  aria-expanded={drawerOpen}
+                  onClick={() => setDrawerOpen(true)}
                 >
-                  {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+                  <Menu />
                 </Button>
-              </Tooltip>
+              </div>
+              <div className="hidden lg:flex">
+                <Tooltip content={collapsed ? "Expand sidebar  [" : "Collapse sidebar  ["}>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                    aria-expanded={!collapsed}
+                    onClick={toggleSidebar}
+                  >
+                    {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+                  </Button>
+                </Tooltip>
+              </div>
               <nav aria-label="Breadcrumb" className="min-w-0 text-sm">
                 <ol className="flex min-w-0 items-center gap-1.5">
                   {crumbs.map((c, i) => {

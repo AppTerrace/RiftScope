@@ -17,7 +17,7 @@ export function AdminLayout() {
     <div className="min-h-full lg:grid lg:grid-cols-[208px_minmax(0,1fr)]">
       <nav
         aria-label="Admin"
-        className="border-b border-border bg-bg-subtle px-3 py-2 lg:border-r lg:border-b-0 lg:py-4"
+        className="border-b border-border px-3 py-2 lg:sticky lg:top-0 lg:self-start lg:border-b-0 lg:py-4"
       >
         <div className="flex gap-1 overflow-x-auto lg:flex-col lg:gap-0 lg:overflow-visible">
           {SECTIONS.map((section) => {
