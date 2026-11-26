@@ -41,6 +41,9 @@ const RANGE = {
   tech_stack: "generic",
   actionable: true,
   gate_reasons: [],
+  // As the API says: a private range needs port scans and private addresses.
+  roe_needs: ["port_scans", "private_addresses"],
+  roe_gaps: [],
   scan_settings: {},
 } as TargetRow;
 
@@ -116,11 +119,25 @@ describe("adding a network range", () => {
 });
 
 describe("a network range's target page", () => {
-  function serve(target: TargetRow = RANGE, url = "/projects/p1/targets/t3") {
+  const RANGE_PROJECT = {
+    ...PROJECT,
+    organization_name: "Acme",
+    window_start: "2026-01-01T00:00:00Z",
+    window_end: "2099-01-01T00:00:00Z",
+    roe_document: { id: "d1", filename: "roe.pdf" },
+    roe_signed_by: "J. Park",
+    roe_signed_on: null,
+    allow_destructive: false,
+    allow_private_ips: true,
+    allow_port_scan: true,
+  } as unknown as Project;
+
+  function serve(target: TargetRow = RANGE, url = "/targets/t3") {
     vi.stubGlobal("ResizeObserver", NoopResizeObserver);
     const schedules: Record<string, unknown>[] = [];
     const calls = stubApi((method, path, body) => {
       if (path === "/targets/t3" && method === "GET") return target;
+      if (path === "/projects/p1" && method === "GET") return RANGE_PROJECT;
       if (path === "/targets/t3/schedules" && method === "GET") return [];
       if (path === "/targets/t3/schedules" && method === "POST") {
         schedules.push(body as Record<string, unknown>);
@@ -135,17 +152,17 @@ describe("a network range's target page", () => {
     });
     renderApp(
       <Routes>
-        <Route path="/projects/:projectId/targets/:targetId" element={<TargetPage />} />
+        <Route path="/targets/:targetId" element={<TargetPage />} />
       </Routes>,
       {
-        permissions: ["targets:read", "targets:manage", "targets:verify", "scans:run", "findings:read"],
+        permissions: ["targets:read", "targets:manage", "targets:verify", "scans:run", "findings:read", "projects:read"],
         url,
       },
     );
     return { calls, schedules };
   }
 
-  it("has runs, an authorization and its verification, and nothing that is about an application", async () => {
+  it("has runs, whether it can be tested and its verification, and nothing that is about an application", async () => {
     const { calls } = serve();
     expect(await screen.findByRole("heading", { name: "Office LAN" })).toBeInTheDocument();
     // The range as written: not a link, and no scheme put in front of it.
@@ -153,11 +170,16 @@ describe("a network range's target page", () => {
     expect(screen.queryByRole("link", { name: /10\.0\.0\.0/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/:\/\/10\.0\.0\.0/)).not.toBeInTheDocument();
     // Its type, in the header and over the panel that says how it is tested.
-    expect(screen.getAllByText("Network range")).toHaveLength(2);
+    expect(within(screen.getByRole("list", { name: "About this target" })).getByText(/^Network range/)).toBeInTheDocument();
+    expect(screen.getByText("Network range", { selector: "span.label-mono" })).toBeInTheDocument();
 
-    for (const present of ["Recent runs", "Next steps", "Authorization", "How it is tested"]) {
+    for (const present of ["Recent runs", "Can it be tested now?", "How it is tested"]) {
       expect(await screen.findByRole("heading", { name: present })).toBeInTheDocument();
     }
+    // What its RoE covers for it, among what testing needs.
+    expect(
+      await within(screen.getByRole("list", { name: "What testing needs" })).findByText(/port scans, private addresses/),
+    ).toBeInTheDocument();
     // A range has no pentest: its latest results are its latest scan alone.
     expect(screen.queryByRole("heading", { name: "Pentest" })).not.toBeInTheDocument();
     // Why it has none of them is a click away, beside the panel's title.
@@ -189,7 +211,7 @@ describe("a network range's target page", () => {
   });
 
   it("keeps the rate ceiling of its scan settings, and drops the paths, headers and certificate", async () => {
-    serve({ ...RANGE, scan_settings: { max_rate_per_second: 5 } } as TargetRow, "/projects/p1/targets/t3?tab=settings");
+    serve({ ...RANGE, scan_settings: { max_rate_per_second: 5 } } as TargetRow, "/targets/t3?tab=settings");
     const rate = await screen.findByLabelText("Maximum connection attempts per second");
     expect(rate).toHaveValue(5);
     expect(screen.queryByLabelText("Excluded paths")).not.toBeInTheDocument();
@@ -198,7 +220,7 @@ describe("a network range's target page", () => {
   });
 
   it("schedules a scan by its profile, ports and rate", async () => {
-    const { schedules } = serve(RANGE, "/projects/p1/targets/t3?tab=runs");
+    const { schedules } = serve(RANGE, "/targets/t3?tab=runs");
     await userEvent.click(await screen.findByRole("button", { name: /New schedule/ }));
     const dialog = within(await screen.findByRole("dialog", { name: "New schedule" }));
     const profiles = within(dialog.getByRole("radiogroup", { name: "Scan profile" })).getAllByRole("radio");

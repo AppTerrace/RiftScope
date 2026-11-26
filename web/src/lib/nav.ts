@@ -23,8 +23,9 @@ export interface NavItem {
   label: string;
   to: string;
   icon: LucideIcon;
-  /** The sidebar section it sits in; "Admin" pages sit in the Admin area's own menu. */
-  group: "Home" | "Work" | "Decide" | "Admin";
+  /** The sidebar section it sits in; "Admin" pages sit in the Admin area's own menu.
+   *  "Home" is the unheaded top of the menu: what waits for this person. */
+  group: "Home" | "Work" | "Admin";
   /** Second key of the `g` chord, e.g. "u" → press g then u. */
   key: string;
   /** Shown to whoever holds this permission — or, given a list, any of them. */
@@ -36,20 +37,25 @@ export interface NavItem {
   section?: "People" | "Scanning" | "Installation";
 }
 
-/** Whoever holds one of these sees the Admin entry: each opens one of its pages. */
+/** Whoever holds one of these sees the Admin entry: each opens one of its pages.
+ *  Admin is for administrators and leads; what testers and developers use daily
+ *  is in the main menu or on the page it acts on. */
 export const ADMIN_PERMISSIONS = [
   "orgs:manage",
   "users:read",
   "audit:read",
-  "scans:run",
-  "ai:propose",
+  "ai:approve",
   "system:manage",
 ];
 
-/** The sidebar: the daily work, then what waits for a decision. */
+/** The sidebar: what waits for this person first, then the work in the order it
+ *  is done: scope, targets, scans, findings, reports. */
 export const NAV: NavItem[] = [
   { id: "home", label: "Home", to: "/", icon: House, group: "Home", key: "h",
-    description: "What needs you, your targets and closing windows" },
+    description: "What needs you, and how your work stands" },
+  { id: "approvals", label: "Approvals", to: "/approvals", icon: Inbox, group: "Home", key: "a",
+    permission: ["scans:run", "ai:approve", "targets:verify"],
+    description: "Plans, schedules, letters and AI proposals waiting for a decision" },
   { id: "projects", label: "Projects", to: "/projects", icon: FolderKanban, group: "Work",
     key: "p", permission: "projects:read",
     description: "Scoped assessments under signed Rules of Engagement" },
@@ -58,14 +64,11 @@ export const NAV: NavItem[] = [
     description: "Every target, and whether it can be scanned now" },
   { id: "scans", label: "Scans", to: "/scans", icon: Radar, group: "Work", key: "s",
     permission: "targets:read",
-    description: "Plan, approve and follow scans; the kill switch lives here" },
+    description: "Every scan and schedule; the kill switch lives here" },
   { id: "findings", label: "Findings", to: "/findings", icon: ShieldAlert, group: "Work", key: "f",
     permission: "findings:read",
-    description: "Triage findings and drive them to closed" },
-  { id: "approvals", label: "Approvals", to: "/approvals", icon: Inbox, group: "Decide", key: "a",
-    permission: ["scans:run", "ai:approve"],
-    description: "Scan plans, pentest rounds and AI proposals waiting for a person" },
-  { id: "reports", label: "Reports", to: "/reports", icon: FileText, group: "Decide", key: "r",
+    description: "What was found, and where each finding stands" },
+  { id: "reports", label: "Reports", to: "/reports", icon: FileText, group: "Work", key: "r",
     permission: "reports:read",
     description: "Reports of every project you can see" },
 ];
@@ -91,23 +94,50 @@ export const ADMIN_NAV: NavItem[] = [
     section: "People", key: "l", permission: "audit:read",
     description: "Append-only record of privileged actions" },
   { id: "scan-configuration", label: "Scan configuration", to: "/admin/scan-configuration",
-    icon: SlidersHorizontal, group: "Admin", section: "Scanning", key: "n", permission: "scans:run",
-    description: "The checks, rules and probe lists every scan uses" },
+    icon: SlidersHorizontal, group: "Admin", section: "Scanning", key: "n", permission: "projects:manage",
+    description: "The checks, rules, probe lists and approval policy every scan uses" },
   { id: "ai", label: "AI agents", to: "/admin/ai", icon: Sparkles, group: "Admin",
-    section: "Scanning", key: "i", permission: "ai:propose",
-    description: "Propose-only agents and what their proposals came to" },
+    section: "Scanning", key: "i", permission: "ai:approve",
+    description: "What the propose-only agents proposed, and what became of it" },
   { id: "notifications", label: "Notifications", to: "/admin/notifications", icon: Bell,
     group: "Admin", section: "Scanning", key: "m", permission: "system:manage",
     description: "Webhook and email channels, and the delivery log" },
   { id: "licensing", label: "Licensing & offline", to: "/admin/licensing", icon: KeyRound,
     group: "Admin", section: "Installation", key: "e", permission: "system:manage",
     description: "Signed licenses and offline content bundles" },
-  { id: "about", label: "About", to: "/admin/about", icon: Info, group: "Admin",
-    section: "Installation", key: "v", permission: ADMIN_PERMISSIONS,
-    description: "This installation's version, and the design system" },
 ];
 
-export const GROUPS = ["Home", "Work", "Decide"] as const;
+/** Starting work from anywhere: the command palette's Start group and the N
+ *  shortcuts (N then the key). Each opens its page with the dialog open; the
+ *  page reads the query parameter (``?new=1`` or ``?add=1``) and opens it. */
+export interface StartAction {
+  id: string;
+  label: string;
+  key: string;
+  to: string;
+  icon: LucideIcon;
+  permission: string;
+}
+
+export const START_ACTIONS: StartAction[] = [
+  { id: "new-scan", label: "New scan…", key: "s", to: "/scans?new=1", icon: Radar, permission: "scans:run" },
+  { id: "add-targets", label: "Add targets…", key: "t", to: "/targets?add=1", icon: Crosshair,
+    permission: "targets:manage" },
+  { id: "new-project", label: "New project…", key: "p", to: "/projects?new=1", icon: FolderKanban,
+    permission: "projects:manage" },
+  { id: "new-finding", label: "Add a finding by hand…", key: "f", to: "/findings?new=1", icon: ShieldAlert,
+    permission: "findings:write" },
+  { id: "new-report", label: "Generate a report…", key: "r", to: "/reports?new=1", icon: FileText,
+    permission: "reports:generate" },
+];
+
+/** About this installation: in the account menu, for everyone. */
+export const ABOUT_ENTRY: NavItem = {
+  id: "about", label: "About RiftScope", to: "/about", icon: Info, group: "Home", key: "v",
+  description: "This installation's version and build",
+};
+
+export const GROUPS = ["Home", "Work"] as const;
 
 /** Whether `can` lets its holder see `item`. */
 export function canSee(item: Pick<NavItem, "permission">, can: (permission: string) => boolean): boolean {
@@ -129,9 +159,16 @@ export function adminNavFor(pathname: string): NavItem | undefined {
   return ADMIN_NAV.slice(1).find((n) => pathname === n.to || pathname.startsWith(`${n.to}/`));
 }
 
-/** The target page: one target's workspace inside its project. */
-export function targetPath(projectId: string, targetId: string): string {
-  return `/projects/${projectId}/targets/${targetId}`;
+/** A target's page. It has its own address in the Targets section; its project
+ *  is named in its header. (The project id is no longer part of the address; the
+ *  parameter stays so callers need not change.) */
+export function targetPath(_projectId: string, targetId: string): string {
+  return `/targets/${targetId}`;
+}
+
+/** A scan's page, in the Scans section. */
+export function scanPath(scanId: string): string {
+  return `/scans/${scanId}`;
 }
 
 /** `path` if it is a page of this app, else null: it starts with one "/" (so

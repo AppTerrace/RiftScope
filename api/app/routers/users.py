@@ -1,4 +1,6 @@
+import secrets
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -9,9 +11,9 @@ from app import audit, entitlements
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.models import Organization, User
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
-from app.schemas import RoleOut, UserCreateIn, UserOut, UserUpdateIn
+from app.schemas import PasswordResetOut, RoleOut, UserCreateIn, UserRowOut, UserUpdateIn
 from app.security import hash_password
-from app.serializers import user_out
+from app.serializers import user_row_out
 
 router = APIRouter(tags=["users"])
 
@@ -19,7 +21,10 @@ UserReader = Annotated[User, Depends(require(Permission.USERS_READ))]
 UserManager = Annotated[User, Depends(require(Permission.USERS_MANAGE))]
 
 _ORG_REQUIRED = "Choose the organization this client viewer belongs to"
-_ORG_NOT_ALLOWED = "Only a client viewer is assigned to an organization"
+_ORG_NOT_ALLOWED = "Only a client viewer or a developer is assigned to an organization"
+# Roles that may be pinned to one organization: a client viewer must be; a
+# developer may be (one who works for a client sees that client alone).
+_PINNABLE = {Role.CLIENT_VIEWER, Role.DEVELOPER}
 
 
 @router.get("/roles", response_model=list[RoleOut])
@@ -27,10 +32,10 @@ def list_roles(_: UserReader) -> list[RoleOut]:
     return [RoleOut(role=r, permissions=sorted(p)) for r, p in ROLE_PERMISSIONS.items()]
 
 
-@router.get("/users", response_model=list[UserOut])
-def list_users(_: UserReader, db: DbSession) -> list[UserOut]:
+@router.get("/users", response_model=list[UserRowOut])
+def list_users(_: UserReader, db: DbSession) -> list[UserRowOut]:
     users = db.scalars(select(User).order_by(User.created_at)).all()
-    return [user_out(u) for u in users]
+    return [user_row_out(u) for u in users]
 
 
 def _organization_for(
@@ -39,14 +44,17 @@ def _organization_for(
     """The organization a user of ``role`` is pinned to.
 
     A client viewer sees exactly one organization, so it must name one that
-    exists. Staff roles see every organization and are never pinned: a pin on
-    them would be invisible in the UI and only half-enforced.
+    exists. A developer may be pinned to one (a developer who works for a
+    client), or left unpinned (sees every organization). Admins, leads and
+    testers run assessments for every client and are never pinned.
     """
-    if role != Role.CLIENT_VIEWER:
+    if role not in _PINNABLE:
         if organization_id is not None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _ORG_NOT_ALLOWED)
         return None
     if organization_id is None:
+        if role == Role.DEVELOPER:
+            return None
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _ORG_REQUIRED)
     if db.get(Organization, organization_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
@@ -54,9 +62,14 @@ def _organization_for(
 
 
 @router.post(
-    "/users", response_model=UserOut, status_code=status.HTTP_201_CREATED, dependencies=[HumanOnly]
+    "/users",
+    response_model=UserRowOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[HumanOnly],
 )
-def create_user(body: UserCreateIn, actor: UserManager, db: DbSession, request: Request) -> UserOut:
+def create_user(
+    body: UserCreateIn, actor: UserManager, db: DbSession, request: Request
+) -> UserRowOut:
     entitlements.assert_user_change(db, role=body.role, active=True)
     user = User(
         email=body.email,
@@ -87,7 +100,7 @@ def create_user(body: UserCreateIn, actor: UserManager, db: DbSession, request: 
         },
     )
     db.commit()
-    return user_out(user)
+    return user_row_out(user)
 
 
 def _active_admin_count(db: DbSession) -> int:
@@ -99,10 +112,10 @@ def _active_admin_count(db: DbSession) -> int:
     )
 
 
-@router.patch("/users/{user_id}", response_model=UserOut, dependencies=[HumanOnly])
+@router.patch("/users/{user_id}", response_model=UserRowOut, dependencies=[HumanOnly])
 def update_user(
     user_id: uuid.UUID, body: UserUpdateIn, actor: UserManager, db: DbSession, request: Request
-) -> UserOut:
+) -> UserRowOut:
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
@@ -130,8 +143,9 @@ def update_user(
         new_org = _organization_for(db, new_role, body.organization_id)
     elif new_role != user.role:
         # Becoming a client viewer needs an organization in the same request;
-        # leaving that role drops the pin, since staff see every organization.
-        keep = user.organization_id if new_role == Role.CLIENT_VIEWER else None
+        # moving between client viewer and developer keeps the pin; any other
+        # role drops it, since admins, leads and testers see every organization.
+        keep = user.organization_id if new_role in _PINNABLE else None
         new_org = _organization_for(db, new_role, keep)
     else:
         # Nothing about the pin was asked for; an account that predates the
@@ -176,7 +190,60 @@ def update_user(
         # What the user may see or do changed: end their outstanding sessions.
         user.session_version += 1
     db.commit()
-    return user_out(user)
+    return user_row_out(user)
+
+
+# Letters and digits that cannot be read as one another (no 0/o, 1/l/i).
+_READABLE = "abcdefghjkmnpqrstuvwxyz23456789"
+
+
+def _new_password() -> str:
+    """Four groups of five, e.g. ``k7qmz-2xrtw-pa9fh-3ncve``: about 99 bits,
+    and easy to read out or type from a screen."""
+    groups = ("".join(secrets.choice(_READABLE) for _ in range(5)) for _ in range(4))
+    return "-".join(groups)
+
+
+@router.post(
+    "/users/{user_id}/reset-password",
+    response_model=PasswordResetOut,
+    dependencies=[HumanOnly],
+)
+def reset_password(
+    user_id: uuid.UUID, actor: UserManager, db: DbSession, request: Request
+) -> PasswordResetOut:
+    """Give an account a new password, for someone who forgot theirs.
+
+    The password is returned this once, to the admin who asked, and stored
+    only as a hash; the admin passes it on. The account's sessions end, and a
+    lock from failed sign-ins is lifted. An admin's own password is changed
+    from their account menu, which asks for the current one.
+    """
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if user.id == actor.id:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Change your own password from your account menu"
+        )
+    password = _new_password()
+    was_locked = user.locked_until is not None and user.locked_until > datetime.now(UTC)
+    user.password_hash = hash_password(password)
+    user.failed_logins = 0
+    user.locked_until = None
+    user.session_version += 1
+    audit.record(
+        db,
+        actor=actor,
+        action="user.password_reset",
+        entity_type="user",
+        entity_id=user.id,
+        ip=client_ip(request),
+        # That it happened, never the password.
+        details={"email": user.email, "unlocked": was_locked},
+    )
+    db.commit()
+    return PasswordResetOut(password=password)
 
 
 _HAS_HISTORY = (

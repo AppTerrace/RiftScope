@@ -24,9 +24,10 @@ the code; each section names the file it is drawn from.
 `api/app/routers/scans.py`, `api/app/scanning/dispatch.py`
 
 A scan is a plan first. Nothing is sent until a human approves it, and the
-gate (ownership verified, RoE on file, inside the window) is asked four times:
-when the plan is made, when it is approved, when it starts, and every few
-seconds while it runs.
+gate (ownership verified, RoE on file, inside the window, and the RoE covering
+what the target takes: port scans for a network range, private addresses for
+a target at one) is asked four times: when the plan is made, when it is
+approved, when it starts, and every few seconds while it runs.
 
 ```mermaid
 stateDiagram-v2

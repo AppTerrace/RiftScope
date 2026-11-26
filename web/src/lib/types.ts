@@ -669,6 +669,10 @@ export interface SystemState {
   scanning_halted: boolean;
   halted_at: string | null;
   halt_reason: string;
+  /** Who pressed the kill switch, by name ("" from an older server). */
+  halted_by_name?: string;
+  /** Whether the reader may resume: a Lead, an Admin, or whoever halted. */
+  can_resume?: boolean;
 }
 
 /** One compliance control a finding is mapped to, resolved against the catalog. */
@@ -991,4 +995,51 @@ export interface FindingExchange {
 export interface FindingProof {
   exchanges: FindingExchange[];
   screenshot: { content_type: string; size: number; created_at: string } | null;
+}
+
+// ── Area F (UX review 2): users, audit, about ─────────────────────────────
+
+/** A user as the Users page lists them (`GET /users`). */
+export interface UserRow extends User {
+  /** While failed sign-ins keep the account locked: until when. */
+  locked_until?: string | null;
+}
+
+/** An audit entry with the names of what it is about, as they are now
+ *  (`GET /audit`); "" when unknown or gone. */
+export interface NamedAuditEntry extends AuditEntry {
+  actor_name?: string;
+  entity_name?: string;
+  target_name?: string;
+  project_name?: string;
+}
+
+export interface NamedAuditPage {
+  items: NamedAuditEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** This installation, for everyone signed in (`GET /system/about`). */
+export interface AboutInfo {
+  version: string;
+  /** What the image was built from; "" when not recorded. */
+  build: string;
+  engines: { key: string; name: string; available: boolean }[];
+}
+
+// ── Area B (UX review 2): the projects list ─────────────────────────────────
+
+/** A row of the projects list (GET /projects): the project, and what the list
+ *  says of it. */
+export interface ProjectRow extends Project {
+  /** Findings still needing work, by severity (every severity present). */
+  open_findings: Record<Severity, number>;
+  /** For whoever may read targets and scans; null for anyone else: how many
+   *  targets it has, how many of its network targets are not verified yet,
+   *  and how many scan plans wait for approval. */
+  target_count: number | null;
+  unverified_targets: number | null;
+  plans_waiting: number | null;
 }

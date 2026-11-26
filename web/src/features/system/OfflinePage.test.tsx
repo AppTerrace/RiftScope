@@ -1,4 +1,4 @@
-/* Licensing & Offline: the edition in force, its limits and features, this
+/* Licensing & offline: the edition in force, its limits and features, this
    installation's id; a license goes up as one small request, from its file or
    pasted as a key, a content bundle in pieces; a license that must be
    activated shows the request for the vendor and takes the activation key. */
@@ -751,7 +751,7 @@ describe("OfflinePage package bundles", () => {
     // Manual is what a new install does, and the page says so.
     expect(await packages.findByRole("radio", { name: "Manual" })).toBeChecked();
     expect(screen.getByText("RiftScope contacts the vendor's Update Server only when an administrator asks.")).toBeInTheDocument();
-    expect(await tipText("About Licensing & Offline")).toMatch(/only when an administrator asks, to activate the license or check/);
+    expect(await tipText("About Licensing & offline")).toMatch(/only when an administrator asks, to activate the license or check/);
     // A check nobody is looking at any more still says how it ended.
     expect(packages.getByText(/Last checked/)).toHaveTextContent(
       `Last checked ${dateTime("2026-11-13T02:00:00Z")} by an administrator · Update failed: The vendor's server could not be reached`,
@@ -782,7 +782,7 @@ describe("OfflinePage package bundles", () => {
       await screen.findByText("Automatic updates: RiftScope asks the vendor's Update Server for definitions about every 6 hours."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/only when an administrator asks/)).not.toBeInTheDocument();
-    const statement = await tipText("About Licensing & Offline");
+    const statement = await tipText("About Licensing & offline");
     expect(statement).toMatch(/An administrator switched on automatic updates/);
     expect(statement).toMatch(/about every 6 hours with nobody asking/);
     expect(statement).not.toMatch(/only when an administrator asks, to activate the license or check/);
@@ -797,7 +797,7 @@ describe("OfflinePage package bundles", () => {
         screen.getByText("Automatic updates: RiftScope asks the vendor's Update Server for definitions about every 12 hours."),
       ).toBeInTheDocument(),
     );
-    expect(await tipText("About Licensing & Offline")).toMatch(/about every 12 hours with nobody asking/);
+    expect(await tipText("About Licensing & offline")).toMatch(/about every 12 hours with nobody asking/);
 
     // Switching it off takes one click, and takes the button with it.
     expect(packages.getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
@@ -806,7 +806,7 @@ describe("OfflinePage package bundles", () => {
     expect(sent[2]).toEqual({ mode: "off", interval_hours: 12 });
     await waitFor(() => expect(packages.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument());
     expect(screen.getByText("Update checks are off: definitions arrive as signed bundles.")).toBeInTheDocument();
-    expect(await tipText("About Licensing & Offline")).toMatch(/Checking the vendor's Update Server for definitions is switched off/);
+    expect(await tipText("About Licensing & offline")).toMatch(/Checking the vendor's Update Server for definitions is switched off/);
     expect(packages.queryByText(/Next check/)).not.toBeInTheDocument();
     expect(calls).not.toContain("POST /system/definitions/check");
   });

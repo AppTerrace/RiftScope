@@ -163,7 +163,7 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
             Connect a tracker
           </Button>
         ) : (
-          <p className="text-xs text-fg-subtle">Only a project manager can connect one.</p>
+          <p className="text-xs text-fg-subtle">Only a Lead or Admin can connect one.</p>
         )}
       </PanelBody>
 

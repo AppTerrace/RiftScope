@@ -203,7 +203,7 @@ export function OfflinePage() {
   return (
     <div>
       <PageHeader
-        title="Licensing & Offline"
+        title="Licensing & offline"
         description={vendorSummary(online, mode, intervalHours)}
         info={vendorContact(online, mode, intervalHours)}
         actions={

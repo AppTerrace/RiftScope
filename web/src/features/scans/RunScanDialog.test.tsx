@@ -10,10 +10,10 @@ import { RunScanDialog } from "./RunScanDialog";
 
 const TARGET = { id: "t1", project_id: "p1", hostname: "shop.example", type: "web_app" } as Target;
 
-/** Opens the dialog and presses "Create plan"; the server answers `refusal`. */
+/** Opens the dialog and presses "Review the plan"; the server answers `refusal`. */
 async function buildPlan(refusal: Response) {
   stubApi((method, path) => {
-    if (method === "POST" && path === "/targets/t1/scans") return refusal;
+    if (method === "POST" && path === "/targets/t1/scans/preview") return refusal;
     if (path === "/system/scan-state") return { scanning_halted: false, halted_at: null, halt_reason: "" };
     if (path === "/system/scan-engines") return { nuclei: { available: false, templates: false } };
     if (path === "/system/scan-presets") return [];
@@ -32,7 +32,7 @@ async function buildPlan(refusal: Response) {
     { permissions: ["scans:run"] },
   );
   await userEvent.click(screen.getByRole("button", { name: "Run scan" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Create plan" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Review the plan" }));
   return within(await screen.findByRole("dialog")).findByRole("alert");
 }
 
@@ -67,7 +67,7 @@ describe("RunScanDialog · a plan the server refuses", () => {
     expect(alert).toHaveTextContent("Scanning is halted by the kill switch");
     expect(alert).not.toHaveTextContent("The gate refused");
     // The panel is the one place it is said.
-    expect(toastStore.getSnapshot().some((t) => t.title === "Couldn't plan scan")).toBe(false);
+    expect(toastStore.getSnapshot().some((t) => t.title === "Couldn't plan the scan")).toBe(false);
   });
 });
 
@@ -78,7 +78,7 @@ describe("RunScanDialog · rendering the crawl's pages", () => {
   async function opened(engines: Record<string, unknown>) {
     const bodies: Record<string, unknown>[] = [];
     stubApi((method, path, body) => {
-      if (method === "POST" && path === "/targets/t1/scans") {
+      if (method === "POST" && path === "/targets/t1/scans/preview") {
         bodies.push(body as Record<string, unknown>);
         return apiError(409, "not planned in this test");
       }
@@ -100,7 +100,7 @@ describe("RunScanDialog · rendering the crawl's pages", () => {
       { permissions: ["scans:run"] },
     );
     await userEvent.click(screen.getByRole("button", { name: "Run scan" }));
-    await screen.findByRole("button", { name: "Create plan" });
+    await screen.findByRole("button", { name: "Review the plan" });
     return bodies;
   }
 
@@ -110,7 +110,7 @@ describe("RunScanDialog · rendering the crawl's pages", () => {
     expect(screen.queryByRole("switch", { name: "Render pages in a browser" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("switch", { name: "Crawl the site first" }));
     await userEvent.click(await screen.findByRole("switch", { name: "Render pages in a browser" }));
-    await userEvent.click(screen.getByRole("button", { name: "Create plan" }));
+    await userEvent.click(screen.getByRole("button", { name: "Review the plan" }));
     await vi.waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ crawl: true, render: true });
   });
@@ -119,7 +119,7 @@ describe("RunScanDialog · rendering the crawl's pages", () => {
     const bodies = await opened({});
     await userEvent.click(screen.getByRole("switch", { name: "Crawl the site first" }));
     expect(screen.queryByRole("switch", { name: "Render pages in a browser" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Create plan" }));
+    await userEvent.click(screen.getByRole("button", { name: "Review the plan" }));
     await vi.waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ crawl: true, render: false });
   });
@@ -131,7 +131,7 @@ describe("RunScanDialog · ZAP's active scan", () => {
   it("is offered with ZAP, needs destructive testing switched on, and is asked for by name", async () => {
     const bodies: Record<string, unknown>[] = [];
     stubApi((method, path, body) => {
-      if (method === "POST" && path === "/targets/t1/scans") {
+      if (method === "POST" && path === "/targets/t1/scans/preview") {
         bodies.push(body as Record<string, unknown>);
         return apiError(409, "not planned in this test");
       }
@@ -181,7 +181,7 @@ describe("RunScanDialog · ZAP's active scan", () => {
       ),
     ).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
-    await userEvent.click(screen.getByRole("button", { name: "Create plan" }));
+    await userEvent.click(screen.getByRole("button", { name: "Review the plan" }));
     await vi.waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ use_zap: true, zap_active: true, destructive: true });
   });

@@ -40,6 +40,29 @@ from app.enums import ResolutionStack
 from app.models import AiProposal, Project, ResolutionGuide, User
 from app.reporting.textsafe import scrub as storable
 from app.scanning.auth import Scrubber
+from app.scoping import can_see_organization, is_restricted, visible_projects
+
+
+class NotVisible(Exception):
+    """The subject belongs to an organization the person may not see."""
+
+
+def _require_visible(db: Session, user: User | None, project_id: uuid.UUID | None) -> None:
+    """A person pinned to one organization proposes and reads only within it."""
+    if user is None or not is_restricted(user):
+        return
+    project = db.get(Project, project_id) if project_id is not None else None
+    if project is None or not can_see_organization(user, project.organization_id):
+        raise NotVisible("not found")
+
+
+def visible_to(db: Session, proposal: AiProposal, user: User) -> bool:
+    try:
+        _require_visible(db, user, proposal.project_id)
+    except NotVisible:
+        return False
+    return True
+
 
 # Not worth starting a model call with less time than this left.
 _MIN_CALL_S = 5
@@ -181,6 +204,7 @@ def propose(
 
     agent = get_agent(agent_kind)
     inp = agent.gather(db, subject_id)  # AgentError if the subject is missing/unsuitable
+    _require_visible(db, actor, inp.project_id)
     # The agent redacted secret *shapes*; now mask the credentials we actually
     # hold for this project's targets, whatever shape they were pasted in.
     scrubber = credential_scrubber(db, inp.project_id)
@@ -257,7 +281,9 @@ def _effective_mode(db: Session, settings: Settings) -> AiMode:
     return mode
 
 
-def preview(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID) -> dict:
+def preview(
+    db: Session, agent_kind: AgentKind, subject_id: uuid.UUID, viewer: User | None = None
+) -> dict:
     """What a proposal for this subject would hand a model, as it would be sent:
     gathered, redacted, stored credentials masked, fenced as data.
 
@@ -269,6 +295,7 @@ def preview(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID) -> dict:
     mode = _effective_mode(db, settings)
     agent = get_agent(agent_kind)
     inp = agent.gather(db, subject_id)
+    _require_visible(db, viewer, inp.project_id)
     scrubber = credential_scrubber(db, inp.project_id)
     masked = scrub_input(inp, scrubber)
     batches = agent.batches(inp) or [inp]
@@ -541,14 +568,22 @@ def list_proposals(
     agent_filter: AgentKind | None = None,
     project_id: uuid.UUID | None = None,
     limit: int = 100,
+    viewer: User | None = None,
+    subject_id: uuid.UUID | None = None,
 ) -> list[AiProposal]:
     stmt = select(AiProposal).order_by(AiProposal.created_at.desc())
+    if viewer is not None and is_restricted(viewer):
+        # Only proposals about the organization a pinned person may see.
+        stmt = stmt.where(AiProposal.project_id.in_(visible_projects(select(Project.id), viewer)))
     if status_filter is not None:
         stmt = stmt.where(AiProposal.status == status_filter)
     if agent_filter is not None:
         stmt = stmt.where(AiProposal.agent == agent_filter)
     if project_id is not None:
         stmt = stmt.where(AiProposal.project_id == project_id)
+    if subject_id is not None:
+        # What was proposed about one object: a finding's page lists its own.
+        stmt = stmt.where(AiProposal.subject_id == subject_id)
     return list(db.scalars(stmt.limit(limit)))
 
 

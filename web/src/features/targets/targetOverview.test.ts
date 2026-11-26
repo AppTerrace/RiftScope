@@ -1,21 +1,24 @@
 import { describe, expect, it } from "vitest";
 
-import type { Pentest } from "@/lib/types_ext";
+import type { Pentest, TargetLastRun } from "@/lib/types_ext";
 import { finding, ref, scan } from "./overview.fixtures";
 import {
   byUrgency,
   foundBy,
   foundByNote,
   latestCompleted,
-  latestScan,
+  lastRunName,
+  lastRunNote,
   notRunYet,
   openByLatestRun,
   pentestFacts,
   runAction,
   runNote,
+  runTitle,
   runWhat,
   severityCounts,
-  sinceLatestScan,
+  shortDate,
+  shortDateTime,
   waitingOn,
 } from "./targetOverview";
 
@@ -43,27 +46,10 @@ const ROWS = [
 ];
 
 describe("what a target's overview reads off its rows", () => {
-  it("takes the newest completed run, and the newest whole scan apart from a pentest's rounds", () => {
+  it("takes the newest completed run, a pentest's round as well as a scan", () => {
     expect(latestCompleted(SCANS)?.id).toBe("full");
     expect(latestCompleted([R1, R2, OLD])?.id).toBe("r2");
-    expect(latestScan([R1, R2, OLD])?.id).toBe("old");
-    expect(latestScan([WAITING])).toBeNull();
-  });
-
-  it("says what the latest scan changed, for the findings still open", () => {
-    const since = sinceLatestScan(ROWS, SCANS)!;
-    expect(since.scan.id).toBe("full");
-    expect(since.fresh.map((f) => f.id)).toEqual(["new1", "new2"]);
-    expect(since.reopened.map((f) => f.id)).toEqual(["reopened"]);
-    expect(since.gone).toBe(1);
-  });
-
-  it("does not guess what a scan no longer saw when a later round is what the rows speak of", () => {
-    const later = scan({ id: "r3", pentest_id: "pt", round: 3, finished_at: "2026-11-25T10:00:00Z", created_at: "2026-11-25T09:00:00Z" });
-    expect(sinceLatestScan(ROWS, [later, ...SCANS])!.gone).toBeNull();
-    // …unless the scan kept its own summary.
-    const kept = { ...FULL, summary: { previous_scan_id: null, previous_finished_at: null, counts: { new: 2, reopened: 1, no_longer_observed: 3, unchanged: 0, not_checked: 0 }, new: [], reopened: [], no_longer_observed: [] } };
-    expect(sinceLatestScan(ROWS, [later, kept, R2, R1])!.gone).toBe(3);
+    expect(latestCompleted([WAITING])).toBeNull();
   });
 
   it("counts what waits on someone, and who has the assigned ones", () => {
@@ -94,11 +80,12 @@ describe("what a target's overview reads off its rows", () => {
   it("names the run that found a finding, and what has happened since", () => {
     const by = (id: string) => ROWS.find((f) => f.id === id)!;
     expect(foundBy(by("sqli"))).toBe("Pentest round 2");
-    expect(foundBy(by("cookie"))).toMatch(/^Quick scan · Nov 19/);
+    // Dates in the glossary's order: "19 Nov".
+    expect(foundBy(by("cookie"))).toBe("Quick scan · 19 Nov");
     expect(foundBy(by("manual"))).toBe("Manual");
     expect(foundByNote(by("sqli"), FULL)).toBe("Not re-tested since");
-    expect(foundByNote(by("host"), FULL)).toMatch(/^No longer seen Nov 24/);
-    expect(foundByNote(by("xss"), FULL)).toMatch(/^Seen again Nov 24/);
+    expect(foundByNote(by("host"), FULL)).toBe("No longer seen 24 Nov");
+    expect(foundByNote(by("xss"), FULL)).toBe("Seen again 24 Nov");
     expect(foundByNote(by("new1"), FULL)).toBeNull();
     expect(foundByNote(by("manual"), FULL)).toBeNull();
   });
@@ -165,5 +152,41 @@ describe("what a target's overview reads off its rows", () => {
     expect(notRunYet([])).toBe("");
     expect(notRunYet(["Directories and sensitive files"])).toBe("Not run yet: Directories and sensitive files");
     expect(notRunYet(["A", "B", "C", "D"])).toBe("Not run yet: A, B and 2 more");
+  });
+
+  it("names a run by its kind, a pentest's round as a run like any other", () => {
+    expect(runTitle(FULL)).toBe("Full scan");
+    expect(runTitle(OLD)).toBe("Quick scan");
+    expect(runTitle(R2)).toBe("Pentest round 2");
+  });
+
+  it("puts a target's newest run in two lines, whatever ran", () => {
+    const last = (over: Partial<TargetLastRun>): TargetLastRun => ({
+      kind: "scan",
+      id: "x",
+      status: "completed",
+      profile: "full",
+      round: null,
+      version: "",
+      created_at: "2026-11-26T04:00:00Z",
+      finished_at: "2026-11-26T04:05:00Z",
+      findings_total: 25,
+      findings_new: 0,
+      findings_reopened: 0,
+      ...over,
+    });
+    expect(lastRunName(last({}))).toBe("Full scan");
+    expect(lastRunNote(last({}))).toBe("26 Nov · 25 findings");
+    expect(lastRunName(last({ kind: "round", round: 2 }))).toBe("Pentest round 2");
+    expect(lastRunName(last({ kind: "build", profile: null, version: "3.4.1 (341)" }))).toBe("Build 3.4.1 (341) analysed");
+    expect(lastRunNote(last({ status: "awaiting_approval", finished_at: null }))).toBe("26 Nov · plan waiting for approval");
+    expect(lastRunNote(last({ status: "failed" }))).toBe("26 Nov · failed");
+  });
+
+  it("writes dates in the glossary's order, with the year only when it is not this one", () => {
+    const year = new Date().getFullYear();
+    expect(shortDate(`${year}-11-17T04:04:00Z`)).toBe("17 Nov");
+    expect(shortDateTime(`${year}-11-17T04:04:00Z`)).toBe("17 Nov, 04:04");
+    expect(shortDateTime(`${year + 1}-11-17T04:04:00Z`)).toBe(`17 Nov ${year + 1}, 04:04`);
   });
 });

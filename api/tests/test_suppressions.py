@@ -223,9 +223,15 @@ def test_rules_need_triage_permission_and_are_scoped_to_the_organization(
     finding = _finding(db, _target(db, project, "a.example.test"))
     foreign = _finding(db, _other_org_target(db), title="Verbose error")
 
-    login(make_user(Role.TESTER))  # no findings:triage
+    login(make_user(Role.DEVELOPER))  # no findings:triage
     assert _remember(client, finding.id).status_code == 403
     assert client.get("/api/suppression-rules").status_code == 403
+    client.post("/api/auth/logout")
+
+    # A tester triages, but a rule for the whole organization or project is a Lead's.
+    login(make_user(Role.TESTER))
+    assert _remember(client, finding.id).status_code == 403
+    assert _remember(client, finding.id, scope="project").status_code == 403
     client.post("/api/auth/logout")
 
     login(make_user(Role.LEAD))
@@ -234,8 +240,8 @@ def test_rules_need_triage_permission_and_are_scoped_to_the_organization(
     assert {r["id"] for r in client.get("/api/suppression-rules").json()} == {rule_id, foreign_rule}
     client.post("/api/auth/logout")
 
-    # A triager pinned to one organization sees and manages only its rules.
-    pinned = make_user(Role.DEVELOPER, organization_id=org.id)
+    # Someone pinned to one organization sees and manages only its rules.
+    pinned = make_user(Role.LEAD, email="pinned-lead@example.test", organization_id=org.id)
     login(pinned)
     assert [r["id"] for r in client.get("/api/suppression-rules").json()] == [rule_id]
     assert (

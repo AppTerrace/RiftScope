@@ -582,6 +582,8 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/ai/proposals/{proposal_id}/reject"),
         ("DELETE", "/tokens/{token_id}"),
         ("DELETE", "/users/{user_id}"),  # only ever frees a seat
+        # Account recovery by an admin: it takes no seat and turns on nothing.
+        ("POST", "/users/{user_id}/reset-password"),
         ("PUT", "/system/apk-rules/{rule_id}"),
         ("DELETE", "/system/apk-rules/{rule_id}"),
         ("PATCH", "/findings/{finding_id}"),
@@ -664,6 +666,7 @@ HANDLER_GATED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/targets/{target_id}/pentests"),  # the first round's features
         ("POST", "/pentests/{pentest_id}/rounds"),  # that round's features
         ("POST", "/targets/{target_id}/scans"),
+        ("POST", "/targets/{target_id}/scans/preview"),  # what the plan asks for, as above
         ("POST", "/scans/{scan_id}/approve"),
         ("POST", "/findings/{finding_id}/retest"),
         ("POST", "/findings/{finding_id}/verify"),

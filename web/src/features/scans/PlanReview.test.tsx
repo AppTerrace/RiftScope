@@ -120,7 +120,7 @@ function serve(scan: Scan) {
 
 function open(scan: Scan, permissions = ["targets:read", "scans:run"], user: Me = ME) {
   renderApp(
-    <ScanDetailDialog scan={scan} open onOpenChange={() => {}} target={{ name: "Shop web", href: "/projects/p1/targets/t1" }} />,
+    <ScanDetailDialog scan={scan} open onOpenChange={() => {}} target={{ name: "Shop web", href: "/targets/t1" }} />,
     { permissions, user },
   );
   return screen.findByRole("dialog", { name: "Review scan plan" });
@@ -132,7 +132,7 @@ describe("a plan under review · the summary", () => {
   it("says what it sends, that it changes nothing, and what holds it in — in numbers a person reads", async () => {
     serve(WAITING);
     const dialog = within(await open(WAITING));
-    expect(dialog.getByText("Shop web")).toHaveAttribute("href", "/projects/p1/targets/t1");
+    expect(dialog.getByText("Shop web")).toHaveAttribute("href", "/targets/t1");
     expect(dialog.getByText("Nothing has been sent yet")).toBeInTheDocument();
 
     const sends = dialog.getByRole("region", { name: "What it sends" });
@@ -201,23 +201,44 @@ describe("a plan under review · the summary", () => {
 });
 
 describe("a plan under review · the decision", () => {
-  it("sits at the foot of the dialog, says who is recorded, and approves or rejects", async () => {
+  it("sits at the foot of the dialog, says who is recorded, and approves and runs a read-only plan at once", async () => {
     const { calls } = serve(WAITING);
     const dialog = within(await open(WAITING));
     expect(dialog.getByText("You are recorded as the approver.")).toBeInTheDocument();
     // After the summary, in the footer: the summary blocks come first in the dialog.
-    const approve = dialog.getByRole("button", { name: "Approve" });
+    const approve = dialog.getByRole("button", { name: "Approve and run" });
     const limits = dialog.getByRole("region", { name: "Limits" });
     expect(limits.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await userEvent.click(approve);
+    // It changes nothing on the target: no second question.
+    await vi.waitFor(() => expect(calls).toContain("POST /scans/s1/approve"));
+    expect(screen.queryByRole("dialog", { name: "Run a plan that changes the target?" })).not.toBeInTheDocument();
+  });
+
+  it("asks once more before running a plan that changes the target, restating what it changes", async () => {
+    const { calls } = serve(DESTRUCTIVE);
+    const dialog = within(await open(DESTRUCTIVE));
+    await userEvent.click(dialog.getByRole("button", { name: "Approve and run" }));
+    const confirm = within(await screen.findByRole("dialog", { name: "Run a plan that changes the target?" }));
+    expect(confirm.getByText("Shop web · shop.example")).toBeInTheDocument();
+    expect(confirm.getByText(/closes 13 Dec 2099/)).toBeInTheDocument();
+    expect(within(confirm.getByRole("list", { name: "What it changes on the target" })).getByText(/SQL injection/)).toBeInTheDocument();
+    expect(calls).not.toContain("POST /scans/s1/approve");
+    await userEvent.click(confirm.getByRole("button", { name: "Run it now" }));
     await vi.waitFor(() => expect(calls).toContain("POST /scans/s1/approve"));
   });
 
-  it("rejects from the same place", async () => {
-    const { calls } = serve(WAITING);
+  it("rejects from the same place, with a reason the person who asked reads", async () => {
+    const { calls, bodies } = serve(WAITING);
     const dialog = within(await open(WAITING));
-    await userEvent.click(dialog.getByRole("button", { name: "Reject" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Reject…" }));
+    const ask = within(await screen.findByRole("dialog", { name: "Reject this plan?" }));
+    // No reason, no rejection.
+    expect(ask.getByRole("button", { name: "Reject the plan" })).toBeDisabled();
+    await userEvent.type(ask.getByRole("textbox", { name: "Why" }), "Wait for the client's go-ahead");
+    await userEvent.click(ask.getByRole("button", { name: "Reject the plan" }));
     await vi.waitFor(() => expect(calls).toContain("POST /scans/s1/reject"));
+    expect(bodies["/scans/s1/reject"]).toEqual({ note: "Wait for the client's go-ahead" });
   });
 
   it("leaves approval to a second person where the policy asks for one", async () => {
@@ -227,7 +248,7 @@ describe("a plan under review · the decision", () => {
     expect(dialog.getByText("You asked for this scan: a second person must approve it.")).toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Needs a second approver" })).toBeDisabled();
     // Rejecting stays open to the one who asked.
-    expect(dialog.getByRole("button", { name: "Reject" })).toBeEnabled();
+    expect(dialog.getByRole("button", { name: "Reject…" })).toBeEnabled();
     expect(calls).not.toContain("POST /scans/s1/approve");
   });
 
@@ -235,9 +256,31 @@ describe("a plan under review · the decision", () => {
     serve(WAITING);
     const dialog = within(await open(WAITING, ["targets:read"]));
     expect(dialog.getByRole("region", { name: "What it sends" })).toBeInTheDocument();
-    expect(dialog.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
-    expect(dialog.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "Approve and run" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "Reject…" })).not.toBeInTheDocument();
     expect(dialog.queryByText("You are recorded as the approver.")).not.toBeInTheDocument();
+  });
+
+  it("names the target by its name and port, and shows the note of the person who asked", async () => {
+    const noted = {
+      ...WAITING,
+      target_label: "Patient portal",
+      target_hostname: "127.0.0.1",
+      target_base_url: "http://127.0.0.1:8101",
+      requested_by: "u2",
+      requested_by_name: "Priya Raman",
+      plan: { ...WAITING.plan, request_note: "Client asked for a passive run first" },
+    } as unknown as Scan;
+    serve(noted);
+    renderApp(<ScanDetailDialog scan={noted} open onOpenChange={() => {}} />, {
+      permissions: ["targets:read", "scans:run"],
+      user: ME,
+    });
+    const dialog = within(await screen.findByRole("dialog", { name: "Review scan plan" }));
+    expect(dialog.getByText("Patient portal")).toBeInTheDocument();
+    expect(dialog.getByText("127.0.0.1:8101")).toBeInTheDocument();
+    expect(dialog.getByText("Note from Priya Raman")).toBeInTheDocument();
+    expect(dialog.getByText("Client asked for a passive run first")).toBeInTheDocument();
   });
 });
 

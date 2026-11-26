@@ -1,4 +1,4 @@
-/* Figures and the oversight export of the AI Console, apart from the
+/* Figures and the oversight export of the AI agents page, apart from the
    components that show them. */
 import { toCsv } from "@/lib/csv";
 import type { AiOversightRow } from "@/lib/types_ext";

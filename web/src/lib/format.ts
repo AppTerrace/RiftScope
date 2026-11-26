@@ -19,42 +19,25 @@ export function relativeTime(iso: string | null, now = Date.now()): string {
   return rtf.format(Math.round(secs / 60), "minute");
 }
 
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-
-/** When something happened (or will), as a date and a time to the minute:
- *  "Nov 12, 2026, 14:05" in the browser's own order. `empty` stands in for no
- *  time at all. */
+/** When something happened (or will), as a date and a time to the minute,
+ *  the one way the app writes a moment: "12 Nov 2026, 14:05" (see
+ *  {@link dayTime}). `empty` stands in for no time at all. */
 export function dateTime(iso: string | null, empty = "Never"): string {
-  return iso ? dateTimeFormat.format(new Date(iso)) : empty;
+  return dayTime(iso, { empty });
 }
 
 /** The same moment as {@link dateTime}, as [date, time], for a narrow cell
- *  that puts one over the other. */
+ *  that puts one over the other: ["12 Nov 2026", "14:05"]. */
 export function splitDateTime(iso: string): [string, string] {
-  const parts = dateTimeFormat.formatToParts(new Date(iso));
-  const at = parts.findIndex((p) => p.type === "hour");
-  if (at <= 0) return [dateTimeFormat.format(new Date(iso)), ""]; // a time-first language
-  const date = parts.slice(0, at).map((p) => p.value).join("").replace(/[\s,]+$/, "");
-  const time = parts.slice(at).map((p) => p.value).join("");
-  return [date, time];
+  const shown = dayTime(iso, { empty: "" });
+  const at = shown.lastIndexOf(", ");
+  return at < 0 ? [shown, ""] : [shown.slice(0, at), shown.slice(at + 2)];
 }
 
-/** A calendar date the API sends bare ("2027-11-12"), as "Nov 12, 2027".
- *  Read at noon, so no time zone moves it to the day before. */
+/** A calendar date the API sends bare ("2027-11-12"), as "12 Nov 2027",
+ *  that day wherever the reader is (see {@link dayDate}). */
 export function calendarDate(iso: string | null, empty = "—"): string {
-  if (!iso) return empty;
-  return new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  return dayDate(iso, empty);
 }
 
 export function absoluteTime(iso: string | null): string {
@@ -130,4 +113,74 @@ export function windowPhase(
   if (now < s) return { phase: "upcoming", label: `opens ${relativeTime(start, now)}`, soon: false };
   if (now >= e) return { phase: "closed", label: `closed ${relativeTime(end, now)}`, soon: false };
   return { phase: "open", label: `closes ${relativeTime(end, now)}`, soon: e - now < 72 * 3600_000 };
+}
+
+/* ── Area B (UX review 2): one way to write a date ─────────────────────────
+   "17 Nov 2026, 04:04" in the reader's own time zone; the zone is named only
+   when a moment is shown in another one. */
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const partsFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** The calendar day and the time of `at` on the clock of `timeZone` (the
+ *  reader's unless given). */
+function clock(at: Date, timeZone?: string): { y: number; m: number; d: number; time: string } {
+  const key = timeZone ?? "";
+  let fmt = partsFormats.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    partsFormats.set(key, fmt);
+  }
+  const parts = fmt.formatToParts(at);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return { y: Number(get("year")), m: Number(get("month")), d: Number(get("day")), time: `${get("hour")}:${get("minute")}` };
+}
+
+/** A bare calendar date the API sends ("2026-11-17"), read as that day
+ *  wherever the reader is; anything else as a moment. */
+function calendarParts(iso: string): { y: number; m: number; d: number } | null {
+  const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (bare) return { y: Number(bare[1]), m: Number(bare[2]), d: Number(bare[3]) };
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? null : clock(at);
+}
+
+/** A moment as "17 Nov 2026, 04:04", on the reader's clock. Given another
+ *  `timeZone`, on that clock, and named: "17 Nov 2026, 03:04 UTC". */
+export function dayTime(iso: string | null, { timeZone, empty = "—" }: { timeZone?: string; empty?: string } = {}): string {
+  if (!iso) return empty;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return empty;
+  const shown = clock(at, timeZone);
+  // Named only where that clock reads otherwise than the reader's at that moment.
+  const own = timeZone ? clock(at) : shown;
+  const zone = shown.time !== own.time || shown.d !== own.d ? ` ${zoneName(at, timeZone)}` : "";
+  return `${shown.d} ${MONTHS[shown.m - 1]} ${shown.y}, ${shown.time}${zone}`;
+}
+
+/** A day as "17 Nov 2026": a bare calendar date ("2026-11-17") as it is, a
+ *  moment on the reader's clock. */
+export function dayDate(iso: string | null, empty = "—"): string {
+  const p = iso ? calendarParts(iso) : null;
+  return p ? `${p.d} ${MONTHS[p.m - 1]} ${p.y}` : empty;
+}
+
+/** The days from `start` to `end`, the year said once where both share it:
+ *  "12 Jan – 6 Feb 2027", "28 Dec 2026 – 6 Jan 2027", "12 Jan 2027". */
+export function daySpan(start: string, end: string): string {
+  const a = calendarParts(start);
+  const b = calendarParts(end);
+  if (!a || !b) return `${dayDate(start)} – ${dayDate(end)}`;
+  if (a.y === b.y && a.m === b.m && a.d === b.d) return dayDate(end);
+  if (a.y === b.y) return `${a.d} ${MONTHS[a.m - 1]} – ${b.d} ${MONTHS[b.m - 1]} ${b.y}`;
+  return `${dayDate(start)} – ${dayDate(end)}`;
 }

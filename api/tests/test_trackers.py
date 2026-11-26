@@ -225,14 +225,14 @@ def test_tracker_permissions(client, db, make_user, login, make_target, tracker)
     finding = _finding(db, target)
     pid = target.project_id
 
-    login(make_user(Role.TESTER))  # neither projects:manage nor findings:triage
+    login(make_user(Role.DEVELOPER))  # neither projects:manage nor findings:triage
     assert client.put(f"/api/projects/{pid}/tracker", json=JIRA).status_code == 403
     assert client.get(f"/api/projects/{pid}/tracker").status_code == 403
     assert client.post(f"/api/findings/{finding.id}/issue", json={}).status_code == 403
     assert client.get(f"/api/findings/{finding.id}/issue").status_code == 200  # findings:read
     client.post("/api/auth/logout")
 
-    login(make_user(Role.DEVELOPER))  # triage, but not projects:manage
+    login(make_user(Role.TESTER))  # triage, but not projects:manage
     assert client.put(f"/api/projects/{pid}/tracker", json=JIRA).status_code == 403
     assert client.delete(f"/api/projects/{pid}/tracker").status_code == 403
     assert client.get(f"/api/projects/{pid}/tracker").status_code == 200
@@ -244,7 +244,7 @@ def test_tracker_permissions(client, db, make_user, login, make_target, tracker)
     login(make_user(Role.LEAD))
     _connect(client, pid, JIRA)
     client.post("/api/auth/logout")
-    login(db.scalars(select(User).where(User.role == Role.DEVELOPER)).one())
+    login(db.scalars(select(User).where(User.role == Role.TESTER)).one())
     assert client.post(f"/api/findings/{finding.id}/issue", json={}).status_code == 201
 
 

@@ -29,6 +29,17 @@ export function Toaster() {
                 {t.description}
               </ToastPrimitive.Description>
             )}
+            {t.action && (
+              <ToastPrimitive.Action altText={t.action.label} asChild>
+                <a
+                  href={t.action.href}
+                  download={t.action.download ? "" : undefined}
+                  className="mt-1.5 inline-flex text-xs font-medium text-fg underline underline-offset-2 hover:opacity-80"
+                >
+                  {t.action.label}
+                </a>
+              </ToastPrimitive.Action>
+            )}
           </div>
           <ToastPrimitive.Close
             aria-label="Dismiss"

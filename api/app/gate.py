@@ -10,14 +10,19 @@ A mobile app target is never actionable: it has no address to send traffic to.
 Any other target is actionable only when ALL hold:
   - the target is 'ready' and ownership is 'verified';
   - its project is 'active' with a signed RoE on file;
-  - the current time is inside the project's authorization window.
+  - the current time is inside the project's authorization window;
+  - the RoE, as the project records it, covers what testing this target takes
+    at all: port scans for a network range, private addresses for a target at
+    one, the cloud metadata address for that address (see ``roe_needs``).
 """
 
+import ipaddress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from app.enums import ProjectStatus, TargetStatus, TargetType, VerificationStatus
 from app.models import Target
+from app.scanning.policy import ip_category
 
 # A mobile app target is a file that was analysed, not an address. Nothing that
 # sends traffic may act on it, whatever state it is in, so the gate never opens.
@@ -47,6 +52,74 @@ class GateDecision:
     reasons: list[str] = field(default_factory=list)
 
 
+# What the Rules of Engagement must cover before a target can be tested at all.
+# The project records what its signed RoE covers (allow_port_scan,
+# allow_private_ips, allow_metadata_ip); without it every connection would be
+# refused (the egress policy) or the scan refused outright (a network range,
+# which is nothing but a port scan), so the gate says so up front.
+PORT_SCANS = "port_scans"
+PRIVATE_ADDRESSES = "private_addresses"
+METADATA_ADDRESS = "metadata_address"
+
+ROE_REASONS = {
+    PORT_SCANS: "The Rules of Engagement do not cover port scans, and scanning a range is one",
+    PRIVATE_ADDRESSES: (
+        "The Rules of Engagement do not cover private addresses, and this target has one"
+    ),
+    METADATA_ADDRESS: (
+        "The Rules of Engagement do not cover the cloud metadata address, and this target is it"
+    ),
+}
+
+# The categories the egress policy refuses unless the RoE covers private addresses.
+_PRIVATE_CATEGORIES = ("private", "loopback", "link-local", "reserved")
+
+
+def _address_category(target: Target) -> str | None:
+    """The egress policy's category of the address a target is written as (a
+    range by its first address, as when it is added), or None for a public
+    address or a name: what a name resolves to is only known at scan time."""
+    host = target.hostname.strip().strip("[]")
+    try:
+        if target.type == TargetType.NETWORK_RANGE:
+            host = str(ipaddress.ip_network(host, strict=False).network_address)
+        else:
+            ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    category = ip_category(host)
+    return category if category in (*_PRIVATE_CATEGORIES, "metadata") else None
+
+
+def roe_needs(target: Target) -> list[str]:
+    """What the RoE must cover for this target to be tested at all, whether or
+    not its project records that it does: PORT_SCANS for a network range,
+    PRIVATE_ADDRESSES or METADATA_ADDRESS for a target written as such an
+    address. A mobile app is never sent anything, so it needs nothing."""
+    if target.type == TargetType.MOBILE_APP:
+        return []
+    needs = [PORT_SCANS] if target.type == TargetType.NETWORK_RANGE else []
+    category = _address_category(target)
+    if category == "metadata":
+        needs.append(METADATA_ADDRESS)
+    elif category is not None:
+        needs.append(PRIVATE_ADDRESSES)
+    return needs
+
+
+def roe_gaps(target: Target) -> list[str]:
+    """Of ``roe_needs``, what the project does not record its RoE as covering."""
+    eng = target.project
+    if eng is None:
+        return []
+    covered = {
+        PORT_SCANS: eng.allow_port_scan,
+        PRIVATE_ADDRESSES: eng.allow_private_ips,
+        METADATA_ADDRESS: eng.allow_metadata_ip,
+    }
+    return [need for need in roe_needs(target) if not covered[need]]
+
+
 def evaluate_target(target: Target, now: datetime | None = None) -> GateDecision:
     """Pure decision function. Requires target.project to be loaded."""
     if target.type == TargetType.MOBILE_APP:
@@ -70,6 +143,7 @@ def evaluate_target(target: Target, now: datetime | None = None) -> GateDecision
             reasons.append("Before the authorization window opens")
         if now >= eng.window_end:
             reasons.append("After the authorization window has closed")
+        reasons.extend(ROE_REASONS[gap] for gap in roe_gaps(target))
 
     return GateDecision(actionable=not reasons, reasons=reasons)
 

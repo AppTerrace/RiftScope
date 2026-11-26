@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, GitCompareArrows, Radar } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import {
   Badge,
@@ -27,21 +28,23 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
-import { dateTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
-import type { Scan, ScanProfile, ScanRow, ScanStatus } from "@/lib/types";
+import { scanPath } from "@/lib/nav";
+import type { ScanProfile, ScanRow, ScanStatus } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
 import { useNow } from "@/lib/useNow";
 import { useSort } from "@/lib/useSort";
 import { IN_FLIGHT, scanStatusLabel } from "./queue";
-import { ScanActions } from "./ScanActions";
+import { RowActions } from "./RowActions";
+import { rowClick } from "./scanRun";
 import { ScanCompareDialog } from "./ScanCompareDialog";
-import { ScanDetailDialog } from "./ScanDetailDialog";
+import { fullDate } from "./scanWords";
 import { COMPARABLE, entryScan, groupScans, pentestSummary, roundCount, type ScanEntry } from "./scanGroups";
 import { RoundsWhen, ScanWhen } from "./ScanWhen";
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 25;
 
 type SortKey = "scan" | "status" | "findings" | "requests" | "when";
 
@@ -63,9 +66,11 @@ const ENTRY_SORT: Record<SortKey, (e: ScanEntry) => string | number | null> = {
     Date.parse(e.kind === "pentest" ? pentestSummary(e.rounds).at : (e.scan.started_at ?? e.scan.created_at)),
 };
 
-/** One target's scan history, newest first. */
+/** One target's scan history, newest first. Each run opens on its own page;
+ *  a plan that waits is reviewed, never approved from its row. */
 export function ScansPanel({ targetId }: { targetId: string }) {
-  const [selected, setSelected] = useState<Scan | null>(null);
+  // Stopping and reviewing are for those who run scans; the rest read.
+  const operator = useAuth().can("scans:run");
   const [status, setStatus] = useState<ScanStatus | "all">("all");
   const [profile, setProfile] = useState<ScanProfile | "all">("all");
   // Up to two scans ticked for comparison (ids, oldest tick first), and the open comparison.
@@ -213,7 +218,7 @@ export function ScansPanel({ targetId }: { targetId: string }) {
               <SortTh sortKey="findings" sort={sort} onSort={toggle}>Findings</SortTh>
               <SortTh sortKey="requests" sort={sort} onSort={toggle}>Requests</SortTh>
               <SortTh sortKey="when" sort={sort} onSort={toggle} className="text-right">When</SortTh>
-              <Th className="text-right">Action</Th>
+              {operator && <Th className="text-right">Action</Th>}
             </Tr>
           </Thead>
           <Tbody>
@@ -226,7 +231,7 @@ export function ScansPanel({ targetId }: { targetId: string }) {
                     now={now}
                     picked={picked.includes(e.scan.id)}
                     onPick={() => togglePick(e.scan.id)}
-                    onOpen={() => setSelected(e.scan)}
+                    operator={operator}
                   />
                 );
               }
@@ -240,7 +245,7 @@ export function ScansPanel({ targetId }: { targetId: string }) {
                   onToggle={() => toggleOpen(e.id)}
                   picked={picked}
                   onPick={togglePick}
-                  onOpenRound={setSelected}
+                  operator={operator}
                 />
               );
             })}
@@ -257,32 +262,33 @@ export function ScansPanel({ targetId }: { targetId: string }) {
           description="Once this target is verified, ready and inside the window, run a scan."
         />
       )}
-      <ScanDetailDialog scan={selected} open={!!selected} onOpenChange={(o) => !o && setSelected(null)} />
       <ScanCompareDialog scans={comparing} open={!!comparing} onOpenChange={(o) => !o && setComparing(null)} />
     </Panel>
   );
 }
 
-/** One scan's line — on its own, or as a round inside its pentest. */
+/** One scan's line — on its own, or as a round inside its pentest. The line
+ *  opens the scan's page. */
 function ScanLine({
   scan: s,
   now,
   picked,
   onPick,
-  onOpen,
+  operator,
   round = false,
 }: {
   scan: ScanRow;
   now: number;
   picked: boolean;
   onPick: () => void;
-  onOpen: () => void;
+  operator: boolean;
   round?: boolean;
 }) {
+  const navigate = useNavigate();
   const st = SCAN_STATUS[s.status];
   const name = round ? `Round ${s.round}` : SCAN_PROFILE[s.profile].label;
   return (
-    <Tr className={round ? "cursor-pointer bg-bg-subtle" : "cursor-pointer"} onClick={onOpen}>
+    <Tr className={round ? "cursor-pointer bg-bg-subtle" : "cursor-pointer"} onClick={rowClick(() => navigate(scanPath(s.id)))}>
       <Td>
         <div className={round ? "flex items-start gap-2.5 pl-6" : "flex items-start gap-2.5"}>
           {/* The tick box lives in this cell so the column layout stays as it was. */}
@@ -295,23 +301,20 @@ function ScanLine({
                 ? "Select to compare with another scan"
                 : "Only a scan that ran has findings to compare"
             }
-            aria-label={`Select the ${round ? `round ${s.round}` : SCAN_PROFILE[s.profile].label} scan from ${dateTime(s.created_at)} to compare`}
+            aria-label={`Select the ${round ? `round ${s.round}` : SCAN_PROFILE[s.profile].label} scan from ${fullDate(s.created_at)} to compare`}
             onClick={(e) => e.stopPropagation()}
             onCheckedChange={onPick}
           />
           <div>
-            {/* A real button, so the scan's details open from the keyboard too. */}
-            <button
-              type="button"
+            {/* A real link, so the scan's page opens from the keyboard too. */}
+            <Link
+              to={scanPath(s.id)}
               className="block text-left text-sm text-fg hover:underline"
-              aria-label={`Open scan details: ${round ? `round ${s.round}, ` : ""}${SCAN_PROFILE[s.profile].label}, ${SCAN_INTENSITY[s.intensity].label}, ${scanStatusLabel(s)}, ${dateTime(s.created_at)}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpen();
-              }}
+              aria-label={`Open the scan: ${round ? `round ${s.round}, ` : ""}${SCAN_PROFILE[s.profile].label}, ${SCAN_INTENSITY[s.intensity].label}, ${scanStatusLabel(s)}, ${fullDate(s.created_at)}`}
+              onClick={(e) => e.stopPropagation()}
             >
               {name}
-            </button>
+            </Link>
             <div className="text-xs text-fg-subtle">
               {round && `${SCAN_PROFILE[s.profile].label} · `}
               {SCAN_INTENSITY[s.intensity].label}
@@ -343,11 +346,13 @@ function ScanLine({
       <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
         <ScanWhen scan={s} now={now} />
       </Td>
-      <Td className="text-right">
-        <div className="flex justify-end">
-          <ScanActions scan={s} />
-        </div>
-      </Td>
+      {operator && (
+        <Td className="text-right">
+          <div className="flex justify-end">
+            <RowActions scan={s} />
+          </div>
+        </Td>
+      )}
     </Tr>
   );
 }
@@ -361,7 +366,7 @@ function PentestLines({
   onToggle,
   picked,
   onPick,
-  onOpenRound,
+  operator,
 }: {
   rounds: ScanRow[];
   now: number;
@@ -369,7 +374,7 @@ function PentestLines({
   onToggle: () => void;
   picked: string[];
   onPick: (id: string) => void;
-  onOpenRound: (s: ScanRow) => void;
+  operator: boolean;
 }) {
   const p = pentestSummary(rounds);
   const st = SCAN_STATUS[p.shown.status];
@@ -422,11 +427,13 @@ function PentestLines({
         <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
           <RoundsWhen rounds={rounds} now={now} />
         </Td>
-        <Td className="text-right">
-          <div className="flex justify-end">
-            {p.open && <ScanActions scan={p.open} />}
-          </div>
-        </Td>
+        {operator && (
+          <Td className="text-right">
+            <div className="flex justify-end">
+              {p.open && <RowActions scan={p.open} />}
+            </div>
+          </Td>
+        )}
       </Tr>
       {open &&
         [...rounds].reverse().map((r) => (
@@ -437,7 +444,7 @@ function PentestLines({
             round
             picked={picked.includes(r.id)}
             onPick={() => onPick(r.id)}
-            onOpen={() => onOpenRound(r)}
+            operator={operator}
           />
         ))}
     </>

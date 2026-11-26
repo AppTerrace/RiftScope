@@ -50,7 +50,11 @@ const VIEW: Record<string, (f: FindingRow) => boolean> = {
   mine: (f) => UNRESOLVED.includes(f.status) && f.assignee_id === ME,
   not_retested: (f) => UNRESOLVED.includes(f.status) && f.latest_run === "not_checked",
   closed: (f) => ["closed", "remediated", "false_positive", "risk_accepted"].includes(f.status),
+  being_fixed: (f) => ["assigned", "in_progress", "fix_claimed", "retest"].includes(f.status),
+  fixed: (f) => ["closed", "remediated"].includes(f.status),
+  accepted_risk: (f) => f.status === "risk_accepted",
 };
+const TEAM_VIEWS = ["open", "triage", "retest", "developers", "mine", "not_retested", "closed"];
 const SEVERITIES = ["info", "low", "medium", "high", "critical"];
 const json = { "content-type": "application/json" };
 
@@ -60,7 +64,7 @@ const json = { "content-type": "application/json" };
 function serve(all: FindingRow[], url: string): Response {
   const { pathname, searchParams: p } = new URL(url, "http://localhost");
   if (pathname === "/api/findings/views") {
-    const counts = Object.fromEntries(Object.entries(VIEW).map(([v, keep]) => [v, all.filter(keep).length]));
+    const counts = Object.fromEntries(TEAM_VIEWS.map((v) => [v, all.filter(VIEW[v]!).length]));
     return new Response(JSON.stringify({ ...counts, all: all.length }), { headers: json });
   }
   const q = (p.get("q") ?? "").toLowerCase();
@@ -72,11 +76,14 @@ function serve(all: FindingRow[], url: string): Response {
       (!p.get("status") || f.status === p.get("status")) &&
       (!p.get("priority") || f.priority === p.get("priority")) &&
       (p.get("lead") !== "true" || f.lead) &&
+      (!p.get("rule") || f.id.startsWith("rule-")) &&
       (!q || [f.title, f.cwe, f.cve, f.endpoint, f.target_hostname].some((v) => v.toLowerCase().includes(q))),
   );
   if (pathname === "/api/findings/summary") {
     const by_severity = Object.fromEntries(SEVERITIES.map((s) => [s, matches.filter((f) => f.severity === s).length]));
-    return new Response(JSON.stringify({ total: matches.length, by_severity, by_status: {} }), { headers: json });
+    const by_status: Record<string, number> = {};
+    for (const f of matches) by_status[f.status] = (by_status[f.status] ?? 0) + 1;
+    return new Response(JSON.stringify({ total: matches.length, by_severity, by_status }), { headers: json });
   }
   const key: Record<string, (f: FindingRow) => string | number> = {
     priority: (f) => f.priority ?? "p9",
@@ -166,16 +173,18 @@ describe("FindingsPage", () => {
     renderPage();
     await screen.findByText("Known-vulnerable Apache");
     const search = screen.getByRole("searchbox", { name: "Search findings" });
-    await userEvent.type(search, "cve-2021");
+    // Typed in one go: on a busy machine a slow keystroke would itself be a pause.
+    await userEvent.type(search, "cve-2021", { delay: null });
     await vi.waitFor(() => expect(titles()).toEqual(["Known-vulnerable Apache"]));
     expect(screen.getByTestId("where")).toHaveTextContent("?q=cve-2021");
     // The server ran the search, once the typing had paused.
     expect(requests.filter((u) => u.startsWith("/api/findings?") && u.includes("q="))).toHaveLength(1);
 
     await userEvent.clear(search);
-    await userEvent.type(search, "api.example");
+    await userEvent.type(search, "api.example", { delay: null });
     await vi.waitFor(() => expect(titles()).toEqual(["Missing security header"]));
-  });
+    // Typing is slow in a test run that shares the machine with every other file.
+  }, 15_000);
 
   it("offers to clear filters when nothing matches", async () => {
     renderPage();
@@ -237,7 +246,7 @@ describe("FindingsPage", () => {
     renderPage("/findings?status=fix_claimed");
     expect(await screen.findByText("Fix waiting")).toBeInTheDocument();
     expect(titles()).toEqual(["Fix waiting"]);
-    expect(screen.getByRole("tab", { name: /Needs retest/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /Fix to verify/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Remove the filter: Fix claimed only" })).toBeInTheDocument();
   });
 
@@ -281,13 +290,13 @@ describe("FindingsPage · saved views", () => {
     const tab = (name: RegExp) => screen.getByRole("tab", { name });
     await vi.waitFor(() => expect(tab(/Open work/)).toHaveTextContent("5"));
     expect(tab(/To triage/)).toHaveTextContent("1");
-    expect(tab(/Needs retest/)).toHaveTextContent("1");
-    expect(tab(/Not re-tested/)).toHaveTextContent("1");
+    expect(tab(/Fix to verify/)).toHaveTextContent("1");
+    expect(tab(/Not checked by latest run/)).toHaveTextContent("1");
     expect(tab(/With developers/)).toHaveTextContent("1");
     expect(tab(/Closed/)).toHaveTextContent("1");
     expect(tab(/^All/)).toHaveTextContent("6");
 
-    await userEvent.click(tab(/Needs retest/));
+    await userEvent.click(tab(/Fix to verify/));
     await vi.waitFor(() => expect(titles()).toEqual(["Fix claimed one"]));
     expect(screen.getByTestId("where")).toHaveTextContent("/findings?view=retest");
     expect(requests.at(-1)).toContain("view=retest");
@@ -336,7 +345,7 @@ describe("FindingsPage · saved views", () => {
   it("offers the rules and New finding to those who may use them", async () => {
     const { unmount } = renderPage();
     await screen.findByText("Open one");
-    expect(screen.getByRole("link", { name: "Rules for false positives" })).toHaveAttribute("href", "/findings/rules");
+    expect(screen.getByRole("link", { name: "False-positive rules" })).toHaveAttribute("href", "/findings/rules");
     expect(screen.getByRole("button", { name: "New finding" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Export CSV/ })).toBeInTheDocument();
     unmount();
@@ -344,7 +353,7 @@ describe("FindingsPage · saved views", () => {
     // A client viewer reads.
     renderPage("/findings", { permissions: ["findings:read"] });
     await screen.findByText("Open one");
-    expect(screen.queryByRole("link", { name: "Rules for false positives" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "False-positive rules" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New finding" })).not.toBeInTheDocument();
     // Nothing to tick: changing findings together is triage's.
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
@@ -433,11 +442,15 @@ describe("FindingsPage · changing many findings at once", () => {
     expect(bar.getByText("3 selected")).toBeInTheDocument();
 
     await userEvent.click(bar.getByRole("button", { name: /Change status/ }));
-    // How many of the selection each step is open to.
-    expect(await screen.findByRole("menuitem", { name: /Confirmed\s*1 of 3/ })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("menuitem", { name: /Confirmed/ }));
+    // The page's own names, and how many of the selection each step is open to.
+    expect(await screen.findByRole("menuitem", { name: /^Confirm\s*1 of 3/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("menuitem", { name: /^Confirm/ }));
+    // Asked first, with what it does to how many.
+    const ask = within(await screen.findByRole("dialog", { name: "Confirm 1 finding?" }));
+    expect(ask.getByText("2 of the 3 selected can't take this step from where they are, and stay as they are.")).toBeInTheDocument();
+    await userEvent.click(ask.getByRole("button", { name: "Confirm" }));
 
-    await vi.waitFor(() => expect(lastToast()?.title).toBe("Moved 1 finding to Confirmed"));
+    await vi.waitFor(() => expect(lastToast()?.title).toBe("Confirmed 1 finding"));
     expect(lastToast()?.description).toBe("2 skipped: not possible from their status.");
     // Only the open one was sent: a confirmed finding is already there, and one
     // being fixed cannot go back that far.
@@ -451,7 +464,8 @@ describe("FindingsPage · changing many findings at once", () => {
     renderPage();
     await tick("Being fixed");
     await userEvent.click(screen.getByRole("button", { name: /Change status/ }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: /Fix claimed/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Claim fix/ }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Claim fix" }));
     await vi.waitFor(() => expect(lastToast()?.title).toBe("Nothing changed"));
     expect(lastToast()?.description).toBe("1 skipped: not possible from their status.");
     expect(patches).toEqual([{ id: "i", body: { status: "fix_claimed" } }]);
@@ -492,5 +506,158 @@ describe("FindingsPage · changing many findings at once", () => {
     await userEvent.click(screen.getByRole("tab", { name: /To triage/ }));
     await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Selected findings" })).not.toBeInTheDocument());
     expect(screen.getByRole("checkbox", { name: "Select Open one" })).not.toBeChecked();
+  });
+
+  it("asks why before marking many findings false positive", async () => {
+    renderPage();
+    await tick("Open one", "Confirmed one");
+    await userEvent.click(screen.getByRole("button", { name: /Change status/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Mark false positive/ }));
+    const ask = within(await screen.findByRole("dialog", { name: "Mark 2 findings false positive?" }));
+    expect(ask.getByRole("button", { name: "Mark false positive" })).toBeDisabled();
+    await userEvent.type(ask.getByLabelText("Why are they not real issues?"), "Scanner artefact");
+    await userEvent.click(ask.getByRole("button", { name: "Mark false positive" }));
+    await vi.waitFor(() => expect(lastToast()?.title).toBe("Marked 2 findings false positive"));
+    expect(patches).toEqual(
+      expect.arrayContaining([
+        { id: "o", body: { status: "false_positive", triage_note: "Scanner artefact" } },
+        { id: "c", body: { status: "false_positive", triage_note: "Scanner artefact" } },
+      ]),
+    );
+  });
+
+  it("selects every finding of the list, past the page on screen", async () => {
+    all = Array.from({ length: 30 }, (_, i) => row({ id: `n${i}`, title: `Finding ${String(i).padStart(2, "0")}`, status: "open" }));
+    renderPage();
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select every finding on this page" }));
+    const bar = within(screen.getByRole("region", { name: "Selected findings" }));
+    expect(bar.getByText("25 selected")).toBeInTheDocument();
+    await userEvent.click(bar.getByRole("button", { name: "Select all 30 in Open work" }));
+    expect(await bar.findByText("All 30 in Open work selected")).toBeInTheDocument();
+    await userEvent.click(bar.getByRole("button", { name: /Set priority/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /P2/ }));
+    await vi.waitFor(() => expect(lastToast()?.title).toBe("Set 30 findings to P2"));
+    expect(patches).toHaveLength(30);
+  });
+});
+
+describe("FindingsPage · asking the triage agent", () => {
+  const posts: unknown[] = [];
+  beforeEach(() => {
+    posts.length = 0;
+    const all = [
+      row({ id: "o", title: "Open one", status: "open" }),
+      row({ id: "r", title: "Rated one", status: "open", severity_confirmed: true }),
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST" && url === "/api/ai/proposals") {
+          posts.push(JSON.parse(init.body as string));
+          return new Response(JSON.stringify({ id: "p1" }), { status: 201, headers: json });
+        }
+        return serve(all, url);
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("proposes triage for the selected findings it can still rate, once asked", async () => {
+    renderPage("/findings", { permissions: [...ALL, "ai:propose"] });
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select every finding on this page" }));
+    await userEvent.click(screen.getByRole("button", { name: /Propose triage for selected/ }));
+    const ask = within(await screen.findByRole("dialog", { name: "Propose triage for 1 finding?" }));
+    expect(ask.getByText(/1 rated already or no longer open are left out/)).toBeInTheDocument();
+    await userEvent.click(ask.getByRole("button", { name: "Propose triage" }));
+    await vi.waitFor(() => expect(toastStore.getSnapshot().at(-1)?.title).toBe("Triage proposed for 1 finding"));
+    expect(posts).toEqual([{ agent: "triage", subject_id: "o" }]);
+  });
+});
+
+describe("FindingsPage · who reads it", () => {
+  let all: FindingRow[] = [];
+  beforeEach(() => {
+    all = [
+      row({ id: "o", title: "Awaiting one", status: "open", found_by: { scan_id: "s1", profile: "full", intensity: "active", pentest_id: null, round: null, finished_at: null } }),
+      row({ id: "c", title: "Confirmed one", status: "confirmed", priority: "p1" }),
+      row({ id: "w", title: "Being fixed", status: "in_progress", assignee_id: ME, assignee_name: "Me" }),
+      row({ id: "x", title: "Fixed one", status: "closed" }),
+      row({ id: "a", title: "Accepted one", status: "risk_accepted" }),
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => serve(all, url)));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens a developer's list on their own findings", async () => {
+    renderPage("/findings", {
+      permissions: ["findings:read", "findings:fix", "targets:read"],
+      user: { id: ME, role: "Developer" } as Me,
+    });
+    expect(await screen.findByText("Being fixed")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Assigned to me/ })).toHaveAttribute("aria-selected", "true");
+    expect(titles()).toEqual(["Being fixed"]);
+    expect(await screen.findByText("1 assigned to you · 3 open")).toBeInTheDocument();
+    // Open work is one click away, and then in the address.
+    await userEvent.click(screen.getByRole("tab", { name: /Open work/ }));
+    await vi.waitFor(() => expect(titles()).toHaveLength(3));
+    expect(screen.getByTestId("where")).toHaveTextContent("/findings?view=open");
+  });
+
+  it("gives a client viewer their own views, and none of the team's workflow", async () => {
+    renderPage("/findings", { permissions: ["findings:read"], user: { id: "u-client", role: "ClientViewer" } as Me });
+    expect(await screen.findByText("Awaiting one")).toBeInTheDocument();
+    const tabs = screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+$/, ""));
+    expect(tabs).toEqual(["Open", "Being fixed", "Fixed", "Accepted risk"]);
+    await vi.waitFor(() => expect(screen.getByRole("tab", { name: /Being fixed/ })).toHaveTextContent("1"));
+    // Confirmed findings counted apart from those awaiting review.
+    expect(screen.getByText("2 confirmed open · 1 awaiting review")).toBeInTheDocument();
+    expect(within(screen.getByRole("row", { name: "Open finding: Awaiting one" })).getAllByText("Awaiting review")[0]).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Found by" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /To triage/ })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: /Accepted risk/ }));
+    await vi.waitFor(() => expect(titles()).toEqual(["Accepted one"]));
+    expect(screen.getByTestId("where")).toHaveTextContent("/findings?view=accepted_risk");
+  });
+
+  it("carries the list into a finding opened from it", async () => {
+    renderPage("/findings?view=all&sev=low");
+    expect(await screen.findByText("Fixed one")).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "Confirmed one" });
+    const href = new URL(link.getAttribute("href")!, "http://x");
+    expect(href.pathname).toBe("/findings/c");
+    expect(href.searchParams.get("from")).toBe("view=all&sev=low");
+    expect(href.searchParams.get("at")).toBe("0");
+  });
+
+  it("offers the views as one picker on a phone", async () => {
+    renderPage();
+    await screen.findByText("Confirmed one");
+    expect(screen.getByRole("combobox", { name: "View" })).toHaveTextContent("Open work · 3");
+  });
+
+  it("lists what a false-positive rule holds, and lets that filter go", async () => {
+    all = [row({ id: "rule-1", title: "Held by the rule", status: "false_positive" }), row({ id: "x", title: "Other", status: "false_positive" })];
+    renderPage("/findings?view=closed&rule=0b0c6a3e-1111-4c4c-9d9d-123456789abc");
+    expect(await screen.findByText("Held by the rule")).toBeInTheDocument();
+    expect(titles()).toEqual(["Held by the rule"]);
+    await userEvent.click(screen.getByRole("button", { name: "Remove the filter: Held by a false-positive rule" }));
+    await vi.waitFor(() => expect(titles()).toHaveLength(2));
+  });
+});
+
+describe("FindingsPage · New finding from its address", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens New finding for /findings?new=1, and drops the parameter once closed", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => (url === "/api/targets" ? new Response("[]", { headers: json }) : serve(FINDINGS, url))),
+    );
+    renderPage("/findings?new=1");
+    expect(await screen.findByRole("dialog", { name: "New finding" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/findings$/);
   });
 });

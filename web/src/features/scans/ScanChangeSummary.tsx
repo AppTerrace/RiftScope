@@ -1,10 +1,10 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import { SeverityBadge } from "@/components/ui";
-import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
-import { absoluteTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import type { ScanFindingBrief, ScanSummary } from "@/lib/types_scans";
+import { fullDate } from "./scanWords";
 
 const GROUPS: {
   key: "new" | "reopened" | "no_longer_observed";
@@ -43,7 +43,6 @@ export function ScanChangeSummary({
   previous?: string;
 }) {
   const [openGroup, setOpenGroup] = useState<(typeof GROUPS)[number]["key"] | null>(null);
-  const [findingId, setFindingId] = useState<string | null>(null);
   const { counts } = summary;
   const scan = "previous_scan_id" in summary ? summary : null;
   const first = scan !== null && scan.previous_scan_id === null;
@@ -54,7 +53,7 @@ export function ScanChangeSummary({
     (first
       ? "First completed scan of this target — everything it found is new"
       : `Since the previous completed scan${
-          scan?.previous_finished_at ? ` (${absoluteTime(scan.previous_finished_at)})` : ""
+          scan?.previous_finished_at ? ` (${fullDate(scan.previous_finished_at)})` : ""
         }`);
 
   return (
@@ -98,10 +97,10 @@ export function ScanChangeSummary({
         <ul className="divide-y divide-border border-t border-border">
           {shown.map((f) => (
             <li key={f.id}>
-              <button
-                type="button"
+              {/* A finding opens on its own page, never as a dialog over the scan. */}
+              <Link
+                to={`/findings/${f.id}`}
                 className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-bg-subtle"
-                onClick={() => setFindingId(f.id)}
               >
                 <SeverityBadge severity={f.severity} />
                 <span className="min-w-0">
@@ -110,7 +109,7 @@ export function ScanChangeSummary({
                     {[f.cwe, f.endpoint].filter(Boolean).join(" · ")}
                   </span>
                 </span>
-              </button>
+              </Link>
             </li>
           ))}
           {openGroup && counts[openGroup] > shown.length && (
@@ -130,7 +129,6 @@ export function ScanChangeSummary({
             counts.not_checked === 1 ? "it is" : "they are"
           } not counted as gone.`}
       </p>
-      <FindingDetailDialog findingId={findingId} open={!!findingId} onOpenChange={(o) => !o && setFindingId(null)} />
     </section>
   );
 }

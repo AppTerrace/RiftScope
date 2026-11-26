@@ -1,13 +1,15 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Radar } from "lucide-react";
 import { useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
-import { PageBody, PageHeader } from "@/components/layout/PageHeader";
+import { PageBody } from "@/components/layout/PageHeader";
 import {
   Badge,
   Button,
   EmptyState,
   ErrorState,
+  InfoTip,
   Pagination,
   Panel,
   SearchInput,
@@ -16,53 +18,53 @@ import {
   StatusDot,
   Table,
   TableSkeleton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   Tbody,
   Td,
   Th,
   Thead,
   Tr,
 } from "@/components/ui";
-import { targetPath } from "@/lib/nav";
+import { useAuth } from "@/features/auth/useAuth";
+import { scanPath } from "@/lib/nav";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
-import type { Scan, ScanRow } from "@/lib/types";
+import type { ScanRow } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useNow } from "@/lib/useNow";
 import { useSort } from "@/lib/useSort";
-import { api } from "@/lib/api";
-import { toast } from "@/lib/toast";
 import { KillSwitch } from "./KillSwitch";
-import { NewScanButton } from "./NewScan";
+import { NewScanButton, NewScanFromAddress } from "./NewScan";
+import { RowActions } from "./RowActions";
 import { ScanMonitorPanel } from "./ScanMonitorPanel";
 import { IN_FLIGHT, scanPollInterval, scanStatusLabel } from "./queue";
 import { loadScanPages, SCAN_PAGE_SIZE } from "./scanPages";
-import { ScanActions } from "./ScanActions";
-import { ScanDetailDialog } from "./ScanDetailDialog";
+import { rowClick } from "./scanRun";
 import { entryScan, groupScans, pentestSummary, roundCount, type ScanEntry } from "./scanGroups";
+import { SchedulesList } from "./SchedulesList";
 import { RoundsWhen, ScanWhen } from "./ScanWhen";
 import { fetchTargets, TARGETS_KEY } from "./targets";
 
 // "active" is the URL's word for it (old links keep working): queued or running.
-const FILTERS = ["all", "active", "awaiting_approval"] as const;
+const FILTERS = ["all", "active", "awaiting_approval", "completed", "failed", "partial"] as const;
 type Filter = (typeof FILTERS)[number];
+const VIEWS = ["scans", "schedules"] as const;
+type View = (typeof VIEWS)[number];
 
-/** A target as a line names it: its name, and its host name beside it. */
+/** A target as a line names it: its name, the project it belongs to, and
+ *  its host name where it has no name. */
 interface Named {
   name: string;
-  host: string | null;
+  project: string;
 }
 
 /** A line of the list, with the target it names. */
 type Line = ScanEntry & { target: Named };
 
-/** A scan's target by its name, where the targets have been read; by its
- *  host name until then (or where it is not among them). */
-function targetOf(labels: ReadonlyMap<string, string>, s: ScanRow): Named {
-  const label = labels.get(s.target_id);
-  return label ? { name: label, host: s.target_hostname } : { name: s.target_hostname, host: null };
-}
-
-type SortKey = "target" | "scan" | "status" | "findings" | "when";
+type SortKey = "target" | "scan" | "status" | "findings" | "asked" | "when";
 const SORT: Record<SortKey, (e: Line) => string | number | null> = {
   target: (e) => e.target.name.toLowerCase(),
   scan: (e) =>
@@ -78,23 +80,55 @@ const SORT: Record<SortKey, (e: Line) => string | number | null> = {
       : e.scan.status === "completed"
         ? e.scan.findings_total
         : null,
+  asked: (e) => (e.kind === "pentest" ? e.rounds[0]! : e.scan).requested_by_name?.toLowerCase() ?? "",
   when: (e) =>
     Date.parse(e.kind === "pentest" ? pentestSummary(e.rounds).at : (e.scan.started_at ?? e.scan.created_at)),
 };
 
-/** Whether a line is in what a filter shows: a pentest by its open round. */
+/** A run that ran to its end. */
+const completed = (s: ScanRow) => s.status === "completed" && !s.partial_reason;
+/** A run that did not finish: it failed, the kill switch halted it, or the gate refused it. */
+const failed = (s: ScanRow) => ["failed", "killed", "blocked"].includes(s.status);
+/** A run that ended with part of its plan undone (a budget, a time limit). */
+const partial = (s: ScanRow) => s.status === "completed" && !!s.partial_reason;
+
+/** Whether a line is in what a filter shows: a pentest by its open round,
+ *  or — for how runs ended — by the round its line shows. */
 function shownBy(e: ScanEntry, filter: Filter): boolean {
   if (filter === "all") return true;
-  const s = e.kind === "pentest" ? pentestSummary(e.rounds).open : e.scan;
-  if (!s) return false;
-  return filter === "active" ? IN_FLIGHT.has(s.status) : s.status === "awaiting_approval";
+  if (filter === "active" || filter === "awaiting_approval") {
+    const s = e.kind === "pentest" ? pentestSummary(e.rounds).open : e.scan;
+    if (!s) return false;
+    return filter === "active" ? IN_FLIGHT.has(s.status) : s.status === "awaiting_approval";
+  }
+  const s = entryScan(e);
+  return filter === "completed" ? completed(s) : filter === "failed" ? failed(s) : partial(s);
+}
+
+/** "Nothing running · 3 waiting for approval": how scanning stands, from the
+ *  runs on the list. */
+function statusLine(scans: readonly ScanRow[], approvals: boolean): string {
+  const running = scans.filter((s) => s.status === "running").length;
+  const queued = scans.filter((s) => s.status === "queued" || s.status === "approved").length;
+  const waiting = scans.filter((s) => s.status === "awaiting_approval").length;
+  const parts = [
+    running > 0 ? `${running.toLocaleString()} running` : queued > 0 ? "" : "Nothing running",
+    queued > 0 ? `${queued.toLocaleString()} queued` : "",
+    approvals && waiting > 0 ? `${waiting.toLocaleString()} waiting for approval` : "",
+  ];
+  return parts.filter(Boolean).join(" · ");
 }
 
 export function ScansDashboardPage() {
-  const [params, setParams] = useQueryState({ q: "", filter: "all" });
-  const filter = oneOf<Filter>(params.filter, FILTERS, "all");
+  const { can } = useAuth();
+  const navigate = useNavigate();
+  // Approving and stopping are for those who run scans; the rest read.
+  const operator = can("scans:run");
+  const [params, setParams] = useQueryState({ q: "", filter: "all", view: "scans" });
+  const filters = FILTERS.filter((f) => operator || f !== "awaiting_approval");
+  const filter = oneOf<Filter>(params.filter, filters, "all");
+  const view = oneOf<View>(params.view, VIEWS, "scans");
   const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
-  const [selected, setSelected] = useState<Scan | null>(null);
   // The list arrives newest first, a page at a time; older pages load on demand.
   const [pages, setPages] = useState(1);
   // The pentests opened to show their rounds.
@@ -116,9 +150,13 @@ export function ScansDashboardPage() {
     // only awaits approval is not running: it is read at the idle rate.
     refetchInterval: (q) => scanPollInterval(q.state.data?.items, { inFlight: 1500, idle: 8000 }),
   });
-  // The targets' names: a scan row carries its host name only.
+  // The targets' names and projects: a scan row carries its host name only.
   const targets = useQuery({ queryKey: TARGETS_KEY, queryFn: fetchTargets });
-  const labels = useMemo(() => new Map((targets.data ?? []).map((t) => [t.id, t.label])), [targets.data]);
+  const named = useMemo(
+    () => new Map((targets.data ?? []).map((t) => [t.id, { name: t.label || t.hostname, project: t.project_name }])),
+    [targets.data],
+  );
+  const targetOf = (s: ScanRow): Named => named.get(s.target_id) ?? { name: s.target_hostname, project: "" };
 
   const all = useMemo(() => query.data?.items ?? [], [query.data]);
   const total = query.data?.total ?? all.length;
@@ -130,8 +168,10 @@ export function ScansDashboardPage() {
     if (!q) return entries;
     const matches = (s: ScanRow) =>
       [
-        labels.get(s.target_id) ?? "",
+        named.get(s.target_id)?.name ?? "",
+        named.get(s.target_id)?.project ?? "",
         s.target_hostname,
+        s.requested_by_name ?? "",
         SCAN_PROFILE[s.profile].label,
         SCAN_INTENSITY[s.intensity].label,
         SCAN_STATUS[s.status].label,
@@ -139,222 +179,243 @@ export function ScansDashboardPage() {
     return entries.filter((e) =>
       e.kind === "pentest" ? "pentest".includes(q) || e.rounds.some(matches) : matches(e.scan),
     );
-  }, [entries, labels, search]);
+  }, [entries, named, search]);
 
-  // Each tab counts the lines it would show, as the monitor above counts runs:
+  // Each filter counts the lines it would show, as the monitor above counts runs:
   // "Queued or running" is what its Running and Queue cells add up to.
   const counts = useMemo(
-    () => ({
-      all: searched.length,
-      active: searched.filter((e) => shownBy(e, "active")).length,
-      awaiting_approval: searched.filter((e) => shownBy(e, "awaiting_approval")).length,
-    }),
+    () => Object.fromEntries(FILTERS.map((f) => [f, searched.filter((e) => shownBy(e, f)).length])) as Record<Filter, number>,
     [searched],
   );
   const lines = useMemo<Line[]>(
     () =>
       searched
         .filter((e) => shownBy(e, filter))
-        .map((e) => ({ ...e, target: targetOf(labels, e.kind === "pentest" ? e.rounds[0]! : e.scan) })),
-    [searched, filter, labels],
+        .map((e) => ({ ...e, target: targetOf(e.kind === "pentest" ? e.rounds[0]! : e.scan) })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [searched, filter, named],
   );
-  // An alert names a scan by id: open it from the rows on screen, or fetch it.
-  const openScan = (scanId: string) => {
-    const row = all.find((s) => s.id === scanId);
-    if (row) return setSelected(row);
-    api
-      .get<Scan>(`/scans/${scanId}`)
-      .then(setSelected)
-      .catch((e: Error) => toast("Couldn't open the scan", { tone: "error", description: e.message }));
-  };
   const { sort, toggle, sorted } = useSort(lines, SORT, { key: "when", dir: "desc" });
   // A running scan's duration counts up; nothing ticks when none is running.
   const now = useNow(all.some((s) => s.status === "running"));
   const paging = usePagination(sorted, 15);
-  const selectedTarget = selected
-    ? {
-        name: labels.get(selected.target_id) ?? (selected as Partial<ScanRow>).target_hostname ?? "",
-        href: targetPath(selected.project_id, selected.target_id),
-      }
-    : undefined;
+  const labels: Record<Filter, string> = {
+    all: "All",
+    active: "Queued or running",
+    awaiting_approval: "Needs approval",
+    completed: "Completed",
+    failed: "Failed",
+    partial: "Partial",
+  };
 
   return (
-    <div>
-      <PageHeader
-        eyebrow="Assess"
-        title="Scans"
-        description="Every scan plans first and pauses for human approval before the engine runs."
-        info="The kill switch halts all traffic at once."
-        actions={
-          <>
+    <Tabs value={view} onValueChange={(v) => setParams({ view: v })}>
+      <div className="border-b border-border bg-surface px-4 pt-5 sm:px-6">
+        <div className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-semibold tracking-[-0.015em] text-fg">Scans</h1>
+              <InfoTip label="About Scans" side="bottom" align="start">
+                <p>Every scan is planned first and waits for a person&apos;s approval before anything is sent.</p>
+                <p>A schedule repeats a scan once it is approved; each run goes through the queue and the gate.</p>
+                <p>The kill switch halts all traffic at once.</p>
+              </InfoTip>
+            </div>
+            <p className="mt-1 text-sm text-fg-muted">{query.data ? statusLine(all, operator) : " "}</p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <KillSwitch />
             <NewScanButton size="sm" />
-          </>
-        }
-      />
-      <PageBody className="space-y-3">
-        {/* Is scanning healthy right now: who runs the scans, what runs and waits. */}
-        <ScanMonitorPanel onOpenScan={openScan} />
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-full sm:w-64">
-            <SearchInput
-              label="Search scans"
-              placeholder="Search target, profile, status"
-              value={search}
-              onChange={(q) => {
-                setSearch(q);
+          </div>
+        </div>
+        <TabsList aria-label="Scans and schedules">
+          <TabsTrigger value="scans">Scans</TabsTrigger>
+          <TabsTrigger value="schedules">Schedules</TabsTrigger>
+        </TabsList>
+      </div>
+      <TabsContent value="scans">
+        <PageBody className="space-y-3">
+          {/* Is scanning healthy right now: who runs the scans, what runs and waits. */}
+          <ScanMonitorPanel onOpenScan={(id) => navigate(scanPath(id))} />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-full sm:w-64">
+              <SearchInput
+                label="Search scans"
+                placeholder="Search target, project, person, status"
+                value={search}
+                onChange={(q) => {
+                  setSearch(q);
+                  paging.setPage(1);
+                }}
+              />
+            </div>
+            <Segmented<Filter>
+              label="Filter scans"
+              value={filter}
+              onChange={(f) => {
+                setParams({ filter: f });
                 paging.setPage(1);
               }}
+              options={filters.map((f) => ({ value: f, label: labels[f], count: counts[f] }))}
             />
           </div>
-          <Segmented<Filter>
-            label="Filter scans"
-            value={filter}
-            onChange={(f) => {
-              setParams({ filter: f });
-              paging.setPage(1);
-            }}
-            options={[
-              { value: "all", label: "All", count: counts.all },
-              { value: "active", label: "Queued or running", count: counts.active },
-              { value: "awaiting_approval", label: "Needs approval", count: counts.awaiting_approval },
-            ]}
-          />
-        </div>
-        <Panel className="overflow-hidden">
-          {query.isPending ? (
-            <TableSkeleton rows={5} cols={6} />
-          ) : query.isError ? (
-            <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
-          ) : lines.length > 0 ? (
-            <>
-              <Table
-                className="@max-3xl:[&_tr>*:nth-child(5)]:hidden @max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-sm:[&_tr>*:nth-child(3)]:hidden"
-                framed={false}
-              >
-                <Thead>
-                  <Tr>
-                    <SortTh sortKey="target" sort={sort} onSort={toggle}>Target</SortTh>
-                    <SortTh sortKey="scan" sort={sort} onSort={toggle}>Scan</SortTh>
-                    <SortTh sortKey="status" sort={sort} onSort={toggle}>Status</SortTh>
-                    <SortTh sortKey="findings" sort={sort} onSort={toggle}>Findings</SortTh>
-                    <SortTh sortKey="when" sort={sort} onSort={toggle}>When</SortTh>
-                    <Th className="text-right">Action</Th>
-                  </Tr>
-                </Thead>
-                <Tbody>
-                  {paging.pageItems.map((e) =>
-                    e.kind === "scan" ? (
-                      <ScanLine
-                        key={e.scan.id}
-                        scan={e.scan}
-                        target={e.target}
-                        now={now}
-                        onOpen={() => setSelected(e.scan)}
-                      />
-                    ) : (
-                      <PentestLines
-                        key={e.id}
-                        rounds={e.rounds}
-                        target={e.target}
-                        now={now}
-                        open={opened.has(e.id)}
-                        onToggle={() => toggleOpen(e.id)}
-                        onOpenRound={setSelected}
-                      />
-                    ),
-                  )}
-                </Tbody>
-              </Table>
-              <Pagination {...paging} />
-            </>
-          ) : all.length > 0 ? (
-            <EmptyState
-              title="No scans match"
-              description={
-                more > 0
-                  ? "Try a different search or filter, or load older scans below."
-                  : "Try a different search or filter."
-              }
-            />
-          ) : (
-            <EmptyState
-              icon={Radar}
-              title="No scans yet"
-              description="Start one with New scan: pick a target that is ready to scan."
-            />
-          )}
-          {/* Search, filters and counts cover what is loaded; say so and offer the rest. */}
-          {more > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2">
-              <span className="font-mono text-xs text-fg-muted tabular-nums">
-                Newest {all.length.toLocaleString()} of {total.toLocaleString()} scans loaded
-              </span>
-              <Button size="sm" loading={query.isFetching && query.isPlaceholderData} onClick={() => setPages((p) => p + 1)}>
-                Load {Math.min(SCAN_PAGE_SIZE, more).toLocaleString()} older
-              </Button>
-            </div>
-          )}
-        </Panel>
-      </PageBody>
-      <ScanDetailDialog
-        scan={selected}
-        open={!!selected}
-        onOpenChange={(o) => !o && setSelected(null)}
-        target={selectedTarget}
-      />
-    </div>
+          <Panel className="overflow-hidden">
+            {query.isPending ? (
+              <TableSkeleton rows={5} cols={6} />
+            ) : query.isError ? (
+              <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
+            ) : lines.length > 0 ? (
+              <>
+                <Table
+                  className="@max-3xl:[&_tr>*:nth-child(5)]:hidden @max-3xl:[&_tr>*:nth-child(6)]:hidden @max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-sm:[&_tr>*:nth-child(3)]:hidden"
+                  framed={false}
+                >
+                  <Thead>
+                    <Tr>
+                      <SortTh sortKey="target" sort={sort} onSort={toggle}>
+                        Target
+                      </SortTh>
+                      <SortTh sortKey="scan" sort={sort} onSort={toggle}>
+                        Scan
+                      </SortTh>
+                      <SortTh sortKey="status" sort={sort} onSort={toggle}>
+                        Status
+                      </SortTh>
+                      <SortTh sortKey="findings" sort={sort} onSort={toggle}>
+                        Findings
+                      </SortTh>
+                      <SortTh sortKey="asked" sort={sort} onSort={toggle}>
+                        Asked by
+                      </SortTh>
+                      <SortTh sortKey="when" sort={sort} onSort={toggle}>
+                        When
+                      </SortTh>
+                      {operator && <Th className="text-right">Action</Th>}
+                    </Tr>
+                  </Thead>
+                  <Tbody>
+                    {paging.pageItems.map((e) =>
+                      e.kind === "scan" ? (
+                        <ScanLine key={e.scan.id} scan={e.scan} target={e.target} now={now} operator={operator} />
+                      ) : (
+                        <PentestLines
+                          key={e.id}
+                          rounds={e.rounds}
+                          target={e.target}
+                          now={now}
+                          open={opened.has(e.id)}
+                          onToggle={() => toggleOpen(e.id)}
+                          operator={operator}
+                        />
+                      ),
+                    )}
+                  </Tbody>
+                </Table>
+                <Pagination {...paging} />
+              </>
+            ) : all.length > 0 ? (
+              <EmptyState
+                title="No scans match"
+                description={
+                  more > 0
+                    ? "Try a different search or filter, or load older scans below."
+                    : "Try a different search or filter."
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={Radar}
+                title="No scans yet"
+                description={operator ? "Start one with New scan." : "Scans of your projects show here."}
+              />
+            )}
+            {/* Search, filters and counts cover what is loaded; say so and offer the rest. */}
+            {more > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2">
+                <span className="font-mono text-xs text-fg-muted tabular-nums">
+                  Newest {all.length.toLocaleString()} of {total.toLocaleString()} scans loaded
+                </span>
+                <Button
+                  size="sm"
+                  loading={query.isFetching && query.isPlaceholderData}
+                  onClick={() => setPages((p) => p + 1)}
+                >
+                  Load {Math.min(SCAN_PAGE_SIZE, more).toLocaleString()} older
+                </Button>
+              </div>
+            )}
+          </Panel>
+        </PageBody>
+      </TabsContent>
+      <TabsContent value="schedules">
+        <PageBody>
+          <SchedulesList />
+        </PageBody>
+      </TabsContent>
+      <NewScanFromAddress />
+    </Tabs>
   );
 }
 
-/** The target's name over its host name; the name opens the line's scan
- *  (the whole line does too). */
-function TargetCell({ target, children }: { target: Named; children?: React.ReactNode }) {
+/** The target's name over its project; the name opens the line's scan on
+ *  its page (the whole line does too). */
+function TargetCell({ target, to, label }: { target: Named; to?: string; label?: string }) {
   return (
     <div className="min-w-0">
-      {children ?? <div className="truncate text-sm text-fg">{target.name}</div>}
-      {target.host && <div className="truncate font-mono text-xs text-fg-subtle">{target.host}</div>}
+      {to ? (
+        <Link
+          to={to}
+          aria-label={label}
+          className="block max-w-full truncate text-sm text-fg hover:underline"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {target.name}
+        </Link>
+      ) : (
+        <div className="truncate text-sm text-fg">{target.name}</div>
+      )}
+      {target.project && <div className="truncate text-xs text-fg-subtle">{target.project}</div>}
     </div>
   );
 }
 
-/** One scan's line: the target, the scan, how it stands. The line opens its details. */
+/** One scan's line: the target and its project, the scan, how it stands,
+ *  who asked. The line opens the scan's page. */
 function ScanLine({
   scan: s,
   target,
   now,
-  onOpen,
+  operator,
   round = false,
 }: {
   scan: ScanRow;
   target: Named;
   now: number;
-  onOpen: () => void;
+  operator: boolean;
   /** A round inside its pentest's lines: named by its number, indented. */
   round?: boolean;
 }) {
+  const navigate = useNavigate();
   const st = SCAN_STATUS[s.status];
   const pending = IN_FLIGHT.has(s.status) || s.status === "awaiting_approval";
   const kind = `${SCAN_PROFILE[s.profile].label} · ${SCAN_INTENSITY[s.intensity].label}`;
-  // A real button, so the scan's details open from the keyboard too.
-  const opener = (
-    <button
-      type="button"
-      className="block max-w-full truncate text-left text-sm text-fg hover:underline"
-      aria-label={`Open scan details: ${round ? `round ${s.round}, ` : ""}${target.name}, ${SCAN_PROFILE[s.profile].label}, ${scanStatusLabel(s)}`}
-      onClick={(e) => {
-        e.stopPropagation();
-        onOpen();
-      }}
-    >
-      {round ? `Round ${s.round}` : target.name}
-    </button>
-  );
+  const label = `Open the scan: ${round ? `round ${s.round}, ` : ""}${target.name}, ${SCAN_PROFILE[s.profile].label}, ${scanStatusLabel(s)}`;
   return (
-    <Tr className={round ? "cursor-pointer bg-bg-subtle" : "cursor-pointer"} onClick={onOpen}>
+    <Tr className={round ? "cursor-pointer bg-bg-subtle" : "cursor-pointer"} onClick={rowClick(() => navigate(scanPath(s.id)))}>
       <Td className="max-w-[18rem]">
         <div className={round ? "pl-6" : undefined}>
-          {round ? opener : <TargetCell target={target}>{opener}</TargetCell>}
+          {round ? (
+            <Link
+              to={scanPath(s.id)}
+              aria-label={label}
+              className="block text-sm text-fg hover:underline"
+              onClick={(e) => e.stopPropagation()}
+            >
+              Round {s.round}
+            </Link>
+          ) : (
+            <TargetCell target={target} to={scanPath(s.id)} label={label} />
+          )}
           {/* The Scan and Status columns fold in here when the table is narrow. */}
           <div className="text-xs text-fg-subtle @2xl:hidden">{kind}</div>
           <div className="mt-1 @sm:hidden">
@@ -369,25 +430,32 @@ function ScanLine({
       </Td>
       <Td>
         <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
+        {s.status === "completed" && s.partial_reason && (
+          <Badge tone="outline" className="ml-1.5" title={s.partial_reason}>
+            partial
+          </Badge>
+        )}
       </Td>
       <Td className="font-mono text-xs tabular-nums text-fg">
         {s.status === "completed" ? s.findings_total.toLocaleString() : pending ? "…" : "—"}
       </Td>
+      <Td className="max-w-[10rem] truncate text-xs text-fg-muted">{s.requested_by_name || "—"}</Td>
       <Td className="font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
         <ScanWhen scan={s} now={now} />
       </Td>
-      <Td className="text-right">
-        <div className="flex justify-end">
-          <ScanActions scan={s} />
-          {s.status === "blocked" && <Badge tone="danger">gate</Badge>}
-        </div>
-      </Td>
+      {operator && (
+        <Td className="text-right">
+          <div className="flex justify-end">
+            <RowActions scan={s} target={{ name: target.name }} />
+          </div>
+        </Td>
+      )}
     </Tr>
   );
 }
 
 /** A pentest's rounds as one line — its findings each counted once, its time
- *  added up, the round that waits and its actions — which opens to list
+ *  added up, the round that waits and its action — which opens to list
  *  each round. */
 function PentestLines({
   rounds,
@@ -395,14 +463,14 @@ function PentestLines({
   now,
   open,
   onToggle,
-  onOpenRound,
+  operator,
 }: {
   rounds: ScanRow[];
   target: Named;
   now: number;
   open: boolean;
   onToggle: () => void;
-  onOpenRound: (s: ScanRow) => void;
+  operator: boolean;
 }) {
   const p = pentestSummary(rounds);
   const st = SCAN_STATUS[p.shown.status];
@@ -448,17 +516,20 @@ function PentestLines({
         >
           {p.findings?.toLocaleString() ?? (p.open ? "…" : "—")}
         </Td>
+        <Td className="max-w-[10rem] truncate text-xs text-fg-muted">{rounds[0]!.requested_by_name || "—"}</Td>
         <Td className="font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
           <RoundsWhen rounds={rounds} now={now} />
         </Td>
-        <Td className="text-right">
-          <div className="flex justify-end">{p.open && <ScanActions scan={p.open} />}</div>
-        </Td>
+        {operator && (
+          <Td className="text-right">
+            <div className="flex justify-end">{p.open && <RowActions scan={p.open} target={{ name: target.name }} />}</div>
+          </Td>
+        )}
       </Tr>
       {open &&
         [...rounds]
           .reverse()
-          .map((r) => <ScanLine key={r.id} scan={r} target={target} now={now} round onOpen={() => onOpenRound(r)} />)}
+          .map((r) => <ScanLine key={r.id} scan={r} target={target} now={now} round operator={operator} />)}
     </>
   );
 }

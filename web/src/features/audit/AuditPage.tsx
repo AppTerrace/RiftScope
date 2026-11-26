@@ -12,6 +12,7 @@ import {
   ErrorState,
   Input,
   Kbd,
+  Label,
   Pagination,
   Panel,
   Select,
@@ -20,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
   Spinner,
+  Switch,
   Table,
   TableSkeleton,
   Tbody,
@@ -29,12 +31,15 @@ import {
   Tooltip,
   Tr,
 } from "@/components/ui";
+import { stamp } from "@/features/admin/when";
 import { api } from "@/lib/api";
 import { useSearchHotkey } from "@/lib/useSearchHotkey";
 import { cn } from "@/lib/cn";
-import { absoluteTime, dateTime } from "@/lib/format";
-import { auditActionLabel, auditEntityLabel, summarizeAuditDetails } from "@/lib/labels";
-import type { AuditEntry, AuditFacets, AuditPage as AuditPageData, AuditVerification } from "@/lib/types";
+import { absoluteTime } from "@/lib/format";
+import { auditActionLabel, auditEntityLabel } from "@/lib/labels";
+import type { AuditFacets, AuditVerification, NamedAuditEntry, NamedAuditPage } from "@/lib/types";
+import { DetailLine, Pieces, SentenceView } from "./AuditSentence";
+import { auditDetails, auditSentence, type Piece } from "./describe";
 
 const PAGE_SIZES = [25, 50, 100, 200] as const;
 const DEFAULT_PAGE_SIZE = 50;
@@ -61,6 +66,8 @@ interface Filters {
   entity: string;
   actor: string;
   period: Period;
+  /** "hide": sign-ins, sign-outs, failed sign-ins and lockouts are left out. */
+  signins: string;
 }
 
 function storedPageSize(): number {
@@ -91,6 +98,7 @@ function useAuditParams() {
     entity: params.get("entity") ?? ANY,
     actor: params.get("actor") ?? ANY,
     period: period in PERIODS ? (period as Period) : ANY,
+    signins: params.get("signins") === "hide" ? "hide" : ANY,
   };
   const size = Number(params.get("size"));
   const pageSize = (PAGE_SIZES as readonly number[]).includes(size) ? size : storedPageSize();
@@ -121,6 +129,7 @@ function auditQuery(f: Filters, page: number, pageSize: number): string {
   if (f.action !== ANY) qs.set("action", f.action);
   if (f.entity !== ANY) qs.set("entity_type", f.entity);
   if (f.actor !== ANY) qs.set("actor", f.actor === SYSTEM ? "" : f.actor);
+  if (f.signins === "hide") qs.set("no_sign_ins", "true");
   const { hours } = PERIODS[f.period];
   // Computed at fetch time, so a refetch slides the window forward.
   if (hours) qs.set("since", new Date(Date.now() - hours * 3600_000).toISOString());
@@ -136,7 +145,7 @@ export function AuditPage() {
 
   const log = useQuery({
     queryKey: ["audit", filters, page, pageSize],
-    queryFn: () => api.get<AuditPageData>(auditQuery(filters, page, pageSize)),
+    queryFn: () => api.get<NamedAuditPage>(auditQuery(filters, page, pageSize)),
     // Keep the current page on screen while the next one loads, instead of a skeleton flash.
     placeholderData: keepPreviousData,
   });
@@ -159,7 +168,7 @@ export function AuditPage() {
   const rows = log.data?.items ?? [];
   // Dropdown filters only; search stays visible, so it isn't counted on the toggle.
   const activeFilters = [filters.action, filters.entity, filters.actor, filters.period].filter((v) => v !== ANY).length;
-  const filtered = filters.q !== "" || activeFilters > 0;
+  const filtered = filters.q !== "" || activeFilters > 0 || filters.signins === "hide";
 
   // Landed past the end (the log shrank under a filter, or a stale link): go to the last page.
   const overshot = !log.isPlaceholderData && log.data !== undefined && page > pageCount;
@@ -180,7 +189,7 @@ export function AuditPage() {
   const clearFilters = () => {
     window.clearTimeout(debounce.current);
     setSearch("");
-    update({ q: "", action: ANY, entity: ANY, actor: ANY, period: ANY });
+    update({ q: "", action: ANY, entity: ANY, actor: ANY, period: ANY, signins: ANY });
   };
 
   const toggleFilters = () =>
@@ -207,8 +216,12 @@ export function AuditPage() {
     <div>
       <PageHeader
         title="Audit log"
-        description="Append-only, hash-chained record of every privileged action."
-        info="Rows cannot be edited or deleted."
+        description={
+          log.data
+            ? `${total.toLocaleString()} ${filtered ? (total === 1 ? "entry matches" : "entries match") : total === 1 ? "entry" : "entries"}, newest first`
+            : undefined
+        }
+        info="An append-only, hash-chained record of every privileged action. Rows cannot be edited or deleted; Re-verify recomputes the chain from the first entry. Names are as they are now: a renamed target shows its new name."
         actions={
           <ChainStatus
             verify={verify.data}
@@ -228,7 +241,7 @@ export function AuditPage() {
                 ref={searchRef}
                 type="search"
                 aria-label="Search the audit log"
-                placeholder="Search action, actor, entity, details…"
+                placeholder="Search names, actions, details…"
                 leading={<Search />}
                 trailing={
                   search ? (
@@ -268,6 +281,17 @@ export function AuditPage() {
               </Button>
             )}
             {log.isFetching && !log.isPending && <Spinner className="ml-1" />}
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <Switch
+                id="audit-hide-sign-ins"
+                checked={filters.signins === "hide"}
+                onCheckedChange={(hide) => update({ signins: hide ? "hide" : ANY })}
+                aria-label="Hide sign-ins"
+              />
+              <Label htmlFor="audit-hide-sign-ins" className="hidden cursor-pointer text-sm font-normal sm:inline">
+                Hide sign-ins
+              </Label>
+            </div>
           </div>
           {showFilters && (
             <div id="audit-filters" className="flex flex-wrap items-center gap-2">
@@ -319,8 +343,11 @@ export function AuditPage() {
             <ErrorState message={(log.error as Error).message} onRetry={() => void log.refetch()} />
           ) : rows.length > 0 ? (
             <>
+              {/* Fixed columns: a long detail wraps inside its own cell instead of
+                  pushing Actor, Entity and When out of view. */}
               <Table
                 className={cn(
+                  "table-fixed",
                   "@max-2xl:[&_tr>*:nth-child(4)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(1)]:hidden",
                   log.isPlaceholderData && "opacity-60 transition-opacity",
                 )}
@@ -329,10 +356,10 @@ export function AuditPage() {
                 <Thead>
                   <Tr>
                     <Th className="w-16">#</Th>
-                    <Th>Action</Th>
-                    <Th>Actor</Th>
-                    <Th>Entity</Th>
-                    <Th className="text-right">When</Th>
+                    <Th>What happened</Th>
+                    <Th className="w-44">Actor</Th>
+                    <Th className="w-48">Entity</Th>
+                    <Th className="w-40 text-right">When</Th>
                   </Tr>
                 </Thead>
                 <Tbody>
@@ -375,38 +402,64 @@ export function AuditPage() {
   );
 }
 
-function AuditRow({ entry: e }: { entry: AuditEntry }) {
+function AuditRow({ entry: e }: { entry: NamedAuditEntry }) {
+  const sentence = auditSentence(e);
+  const entity = entityLink(e);
   return (
-    <Tr>
+    <Tr className="align-top">
       <Td className="font-mono text-2xs text-fg-subtle tabular-nums">{e.id}</Td>
-      <Td>
-        <div className="font-medium text-fg">{auditActionLabel(e.action)}</div>
-        {hasDetail(e.details) && <code className="font-mono text-2xs text-fg-subtle">{summarizeAuditDetails(e.details)}</code>}
+      <Td className="min-w-0">
+        <div className="text-sm text-fg-muted">
+          <SentenceView sentence={sentence} who={false} />
+        </div>
+        <DetailLine text={auditDetails(e.details)} />
       </Td>
-      <Td>
+      <Td className="min-w-0">
         {e.actor_email ? (
-          <span className="flex items-center gap-2">
-            <Avatar name={e.actor_email} size="sm" />
-            <span className="text-fg-muted">{e.actor_email}</span>
+          <span className="flex min-w-0 items-center gap-2" title={e.actor_email}>
+            <Avatar name={e.actor_name || e.actor_email} size="sm" />
+            <span className="truncate text-fg-muted">{e.actor_name || e.actor_email}</span>
           </span>
         ) : (
-          <span className="text-fg-subtle">system</span>
+          <span className="text-fg-subtle">RiftScope</span>
         )}
       </Td>
-      <Td>
-        <Badge tone="outline" mono>
-          {auditEntityLabel(e.entity_type)}
-        </Badge>
+      <Td className="min-w-0">
+        <span className="block truncate text-sm">{entity ? <Pieces pieces={[entity]} /> : null}</span>
+        <span className="font-mono text-2xs text-fg-subtle">{auditEntityLabel(e.entity_type)}</span>
       </Td>
       <Td className="text-right">
         <Tooltip content={`${absoluteTime(e.created_at)} · hash ${e.hash.slice(0, 12)}…`}>
           <button type="button" className="cursor-default font-mono text-xs text-fg-muted tabular-nums">
-            {dateTime(e.created_at)}
+            {stamp(e.created_at)}
           </button>
         </Tooltip>
       </Td>
     </Tr>
   );
+}
+
+/** The entity column: the thing an entry is about, by name, linked to its page. */
+function entityLink(e: NamedAuditEntry): Piece | null {
+  const name = e.entity_name || "";
+  if (!name && e.entity_type !== "scan") return null;
+  switch (e.entity_type) {
+    case "finding":
+      return { text: name, to: `/findings/${e.entity_id}` };
+    case "target":
+      return { text: name, to: `/targets/${e.entity_id}` };
+    case "project":
+    case "engagement":
+      return { text: name, to: `/projects/${e.entity_id}` };
+    case "scan":
+      return { text: e.target_name ? `Scan of ${e.target_name}` : "Scan", to: `/scans/${e.entity_id}` };
+    case "organization":
+      return { text: name, to: `/admin/organizations?org=${e.entity_id}` };
+    case "ai_proposal":
+      return { text: name, to: "/admin/ai" };
+    default:
+      return { text: name };
+  }
 }
 
 function FilterSelect({
@@ -494,8 +547,4 @@ function ChainStatus({
       </Button>
     </div>
   );
-}
-
-function hasDetail(d: Record<string, unknown>): boolean {
-  return summarizeAuditDetails(d) !== "";
 }

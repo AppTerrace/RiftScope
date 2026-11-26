@@ -28,9 +28,16 @@ class Permission(StrEnum):
     TARGETS_MANAGE = "targets:manage"
     TARGETS_VERIFY = "targets:verify"
     SCANS_RUN = "scans:run"
+    # Resuming scanning after the kill switch; whoever halted it may also resume.
+    SCANS_RESUME = "scans:resume"
     FINDINGS_READ = "findings:read"
     FINDINGS_WRITE = "findings:write"
     FINDINGS_TRIAGE = "findings:triage"
+    # The person fixing a finding: start fixing, claim the fix and write the fix
+    # note, on findings assigned to them only. Triage covers everything else.
+    FINDINGS_FIX = "findings:fix"
+    # Accepting a finding's risk is a lead's call, with a reason on record.
+    FINDINGS_ACCEPT_RISK = "findings:accept_risk"
     REPORTS_READ = "reports:read"
     REPORTS_GENERATE = "reports:generate"  # create a report (stored and audited)
     AUDIT_READ = "audit:read"
@@ -52,9 +59,11 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.TARGETS_MANAGE,
             Permission.TARGETS_VERIFY,
             Permission.SCANS_RUN,
+            Permission.SCANS_RESUME,
             Permission.FINDINGS_READ,
             Permission.FINDINGS_WRITE,
             Permission.FINDINGS_TRIAGE,
+            Permission.FINDINGS_ACCEPT_RISK,
             Permission.REPORTS_READ,
             Permission.REPORTS_GENERATE,
             Permission.AUDIT_READ,
@@ -69,6 +78,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.SCANS_RUN,
             Permission.FINDINGS_READ,
             Permission.FINDINGS_WRITE,
+            Permission.FINDINGS_TRIAGE,
             Permission.REPORTS_READ,
             Permission.REPORTS_GENERATE,
             Permission.AI_PROPOSE,
@@ -79,7 +89,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.PROJECTS_READ,
             Permission.TARGETS_READ,
             Permission.FINDINGS_READ,
-            Permission.FINDINGS_TRIAGE,
+            Permission.FINDINGS_FIX,
             Permission.REPORTS_READ,
             Permission.AI_PROPOSE,
         }

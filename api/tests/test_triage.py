@@ -171,12 +171,42 @@ def test_lifecycle_transitions(client, make_user, login, make_project, db, vuln_
     assert "retest" in out["allowed_transitions"]
 
 
-def test_tester_cannot_triage(client, make_user, login, make_project, db, vuln_server) -> None:
+def test_tester_triages_and_a_developer_only_fixes(
+    client, make_user, login, make_project, db, vuln_server
+) -> None:
     target = _ready_scannable_target(db, make_project, vuln_server)
+    dev = make_user(Role.DEVELOPER)
+    other_dev = make_user(Role.DEVELOPER, email="other-dev@example.test")
     login(make_user(Role.TESTER))
     _run_full_scan(client, target.id)
     fid = _header_finding(client, target.id)["id"]
-    assert client.patch(f"/api/findings/{fid}", json={"status": "confirmed"}).status_code == 403
+
+    def patch(body):
+        return client.patch(f"/api/findings/{fid}", json=body)
+
+    # The tester who found it confirms and assigns it.
+    assert patch({"status": "confirmed", "triage_note": "seen by hand"}).status_code == 200
+    assert patch({"assignee_id": str(dev.id), "status": "assigned"}).status_code == 200
+    client.post("/api/auth/logout")
+
+    # Another developer cannot touch it.
+    login(other_dev)
+    assert patch({"status": "in_progress"}).status_code == 403
+    client.post("/api/auth/logout")
+
+    # The assignee fixes it, and does nothing else.
+    login(dev)
+    assert patch({"priority": "p1"}).status_code == 403
+    assert patch({"status": "false_positive"}).status_code == 403
+    assert patch({"triage_note": "not mine"}).status_code == 403
+    assert patch({"status": "in_progress"}).status_code == 200
+    out = patch({"status": "fix_claimed", "fix_note": "escaped the header"}).json()
+    assert out["status"] == "fix_claimed" and out["fix_note"] == "escaped the header"
+    assert patch({"status": "in_progress"}).status_code == 200  # takes the claim back
+    assert client.get("/api/assignees").status_code == 403
+    until = (date.today() + timedelta(days=30)).isoformat()
+    r = client.post(f"/api/findings/{fid}/risk-accept", json={"until": until, "reason": "x"})
+    assert r.status_code == 403
 
 
 # ── Manual entry ─────────────────────────────────────────────────────────────
@@ -229,7 +259,12 @@ def test_risk_accept(client, make_user, login, make_project, db, vuln_server) ->
     assert out["risk_accepted_by"] == str(lead.id)
     # Past expiry is rejected.
     past = (date.today() - timedelta(days=1)).isoformat()
-    assert client.post(f"/api/findings/{fid}/risk-accept", json={"until": past}).status_code == 400
+    r = client.post(f"/api/findings/{fid}/risk-accept", json={"until": past, "reason": "control"})
+    assert r.status_code == 400
+    # A reason is always given.
+    assert client.post(f"/api/findings/{fid}/risk-accept", json={"until": until}).status_code == 422
+    r = client.post(f"/api/findings/{fid}/risk-accept", json={"until": until, "reason": "   "})
+    assert r.status_code == 422
 
 
 # ── Resolution library ───────────────────────────────────────────────────────

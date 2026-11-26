@@ -1,6 +1,8 @@
-/* A target's Overview, results first: what is open and what changed, the
-   latest scan and pentest, the most urgent findings, the latest runs — and
-   beside them what to do next, whether it may be tested, and its coverage. */
+/* A target's Overview, results first: what is open beside the newest run of
+   any kind and what it changed; whether it can be tested now, line by line,
+   with who can lift what is missing; the most urgent findings, the latest
+   runs (each a page of its own) — and beside them what to do next and its
+   coverage. */
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";
@@ -151,22 +153,27 @@ function serve(
     <>
       <Where />
       <Routes>
-        <Route path="/projects/:projectId/targets/:targetId" element={<TargetPage />} />
+        <Route path="/targets/:targetId" element={<TargetPage />} />
       </Routes>
     </>,
-    { permissions, user, url: "/projects/p1/targets/t1" },
+    { permissions, user, url: "/targets/t1" },
   );
   return calls;
 }
 
-const section = (name: string) => within(screen.getByRole("heading", { name }).closest("section, article")!);
+const region = async (name: string) => within(await screen.findByRole("region", { name }));
+/** The lines of "Can it be tested now?", as read. */
+const testLines = async () =>
+  within(await screen.findByRole("list", { name: "What testing needs" }))
+    .getAllByRole("listitem")
+    .map((li) => li.textContent);
 
 describe("a target's overview", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("says how much is open, what the latest scan changed, and what waits on someone", async () => {
+  it("says how much is open, and what waits on someone", async () => {
     serve();
-    const risk = within(await screen.findByRole("region", { name: "Risk now" }));
+    const risk = await region("Risk now");
     expect(await risk.findByText("8")).toBeInTheDocument();
     expect(risk.getByText("open findings")).toBeInTheDocument();
     const bySeverity = risk.getByRole("list", { name: "Open findings by severity" });
@@ -177,44 +184,74 @@ describe("a target's overview", () => {
       "1 low",
       "1 info",
     ]);
-    expect(risk.getByText("Since the previous full scan")).toBeInTheDocument();
     const link = (text: RegExp) => risk.getByRole("link", { name: text });
-    expect(link(/^2 new$/)).toHaveAttribute("href", "/projects/p1/targets/t1?tab=findings");
-    expect(link(/^1 reopened$/)).toBeInTheDocument();
-    expect(link(/^1 no longer seen: confirm and close$/)).toBeInTheDocument();
     // Open and reopened ones wait for triage; the claimed fix, for a retest.
-    expect(link(/^4 to triage$/)).toBeInTheDocument();
+    expect(link(/^4 to triage$/)).toHaveAttribute("href", "/targets/t1?tab=findings");
     expect(link(/^1 fix to retest$/)).toBeInTheDocument();
     expect(link(/^2 assigned to Sam Developer$/)).toBeInTheDocument();
-  });
 
-  it("shows the latest full scan beside the pentest, and how the open ones add up", async () => {
-    serve();
-    const latest = within((await screen.findByRole("heading", { name: "Latest full scan" })).closest("article")!);
-    expect(latest.getByText(/^Full · Active · /)).toBeInTheDocument();
-    // A count is said with its noun: the number is bold, the words beside it.
-    expect(latest.getByText("reported")).toHaveTextContent(/^14 reported$/);
-    expect(latest.getByText("new")).toHaveTextContent(/^2 new$/);
-    expect(latest.getByText("no longer seen")).toHaveTextContent(/^1 no longer seen$/);
-
-    const pentest = section("Pentest");
-    expect(pentest.getByText(/^2 rounds · /)).toBeInTheDocument();
-    expect(pentest.getByText("found across rounds")).toHaveTextContent(/^3 found across rounds$/);
-    expect(pentest.getByText(/not re-tested by the .* scan/)).toHaveTextContent(/^2 not re-tested by the .* scan$/);
-    expect(pentest.getByRole("link", { name: "Plan round 3" })).toHaveAttribute("href", "/projects/p1/targets/t1?tab=runs");
-    expect(pentest.getByRole("link", { name: "Open pentest" })).toHaveAttribute("href", "/projects/p1/targets/t1?tab=runs");
-
-    await userEvent.click(screen.getByRole("button", { name: /How the 8 open add up/ }));
+    await userEvent.click(risk.getByRole("button", { name: /How the 8 open add up/ }));
     const tip = within(screen.getByRole("dialog", { name: "How the 8 open add up" }));
     expect(tip.getByText(/reported by the latest run/)).toHaveTextContent(/^5 reported by the latest run/);
     expect(tip.getByText(/it did not re-test/)).toHaveTextContent(/^2 it did not re-test/);
     expect(tip.getByText(/it no longer saw/)).toHaveTextContent(/^1 it no longer saw/);
   });
 
+  it("shows the newest run of any kind beside it, what it changed, and the plan after it", async () => {
+    serve();
+    const latest = await region("Latest run");
+    // The full scan of 24 Nov is newer than the pentest's rounds of 23 Nov.
+    expect(await latest.findByRole("link", { name: /^Full scan · 24 Nov/ })).toHaveAttribute("href", "/scans/full");
+    const changed = within(latest.getByRole("list", { name: "What it changed" }));
+    expect(changed.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "14 findings",
+      "2 new",
+      "0 reopened",
+      "1 no longer seen",
+    ]);
+    expect(changed.getByRole("link", { name: "2 new" })).toHaveAttribute("href", "/targets/t1?tab=findings");
+    // Nothing behind a zero.
+    expect(changed.queryByRole("link", { name: "0 reopened" })).not.toBeInTheDocument();
+    // The plan asked after it waits for approval: reviewed on its own page.
+    expect(latest.getByText("Full scan: Awaiting approval")).toBeInTheDocument();
+    expect(latest.getByRole("link", { name: "Review plan" })).toHaveAttribute("href", "/scans/waiting");
+    expect(latest.getByRole("link", { name: "All 7 runs" })).toHaveAttribute("href", "/targets/t1?tab=runs");
+    // A full scan finished: no line asking for one.
+    expect(screen.queryByText("No full scan of this target yet.")).not.toBeInTheDocument();
+  });
+
+  it("counts a pentest's round as a run, and asks for a full scan in one quiet line", async () => {
+    serve(WEB, (path) => (path === "/targets/t1/scans" ? [R2, R1] : undefined));
+    const latest = await region("Latest run");
+    expect(await latest.findByRole("link", { name: /^Pentest round 2 · 23 Nov/ })).toHaveAttribute("href", "/scans/r2");
+    expect(screen.queryByText("No scan has finished yet.")).not.toBeInTheDocument();
+    expect(await screen.findByText("No full scan of this target yet.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Plan a full scan" })).toHaveAttribute("href", "/scans?new=1&target=t1");
+    await userEvent.click(screen.getByRole("button", { name: "About a full scan" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "About a full scan" })).getByText(/Pentest rounds test what they plan/),
+    ).toBeInTheDocument();
+  });
+
+  it("answers whether it can be tested now, line by line", async () => {
+    serve();
+    const card = await region("Can it be tested now?");
+    expect(await card.findByText("Yes, any scan the RoE allows")).toBeInTheDocument();
+    expect(await testLines()).toEqual([
+      "Ownership verified by signed letter · 14 Nov",
+      "Rules of Engagement on file, by J. Park",
+      "Window open until 13 Dec 2099, 00:00",
+      "Project allows non-destructive tests only",
+      "Marked ready",
+    ]);
+    // In place of the Authorization card.
+    expect(screen.queryByRole("heading", { name: "Authorization" })).not.toBeInTheDocument();
+  });
+
   it("lists the five most urgent open findings, with the run that found each and where it stands", async () => {
     serve();
     const urgent = within((await screen.findByRole("heading", { name: "Open findings, most urgent first" })).closest("section")!);
-    expect(await urgent.findByRole("link", { name: "All 8 open" })).toHaveAttribute("href", "/projects/p1/targets/t1?tab=findings");
+    expect(await urgent.findByRole("link", { name: "All 8 open" })).toHaveAttribute("href", "/targets/t1?tab=findings");
     const rows = urgent.getAllByRole("row").slice(1);
     expect(rows.map((r) => within(r).getAllByRole("link")[0]!.textContent)).toEqual([
       "SQL injection in product search",
@@ -241,45 +278,36 @@ describe("a target's overview", () => {
     expect(xss!.getByText("Pentest round 1")).toBeInTheDocument();
   });
 
-  it("lists the latest four runs, a failed one with its reason, and opens a run", async () => {
+  it("lists the latest four runs, a failed one with its reason, each a page of its own", async () => {
     serve();
     const runs = within((await screen.findByRole("heading", { name: "Recent runs" })).closest("section")!);
-    expect(await runs.findByRole("link", { name: "All 7 runs" })).toHaveAttribute("href", "/projects/p1/targets/t1?tab=runs");
+    expect(await runs.findByRole("link", { name: "All 7 runs" })).toHaveAttribute("href", "/targets/t1?tab=runs");
     const items = runs.getAllByRole("listitem");
     expect(items).toHaveLength(4);
     expect(within(items[0]!).getByText("Awaiting approval")).toBeInTheDocument();
     expect(within(items[0]!).getByText("Nothing sent yet")).toBeInTheDocument();
+    expect(within(items[0]!).getByRole("link", { name: "Review plan" })).toHaveAttribute("href", "/scans/waiting");
     expect(within(items[1]!).getByText("Full · Active · 14 findings")).toBeInTheDocument();
     expect(within(items[2]!).getByText("Signing in again failed 3 times (login answered 429)")).toBeInTheDocument();
-    expect(within(items[2]!).getByRole("button", { name: "Why it failed" })).toBeInTheDocument();
+    expect(within(items[2]!).getByRole("link", { name: "Why it failed" })).toHaveAttribute("href", "/scans/failed");
     expect(within(items[3]!).getByText("Stopped after 30 s")).toBeInTheDocument();
-
-    // The waiting plan opens as the plan review, summary first.
-    await userEvent.click(within(items[0]!).getByRole("button", { name: "Review plan" }));
-    expect(await screen.findByRole("dialog", { name: "Review scan plan" })).toBeInTheDocument();
   });
 
-  it("puts what to do next beside the results, with the authorization and the coverage", async () => {
+  it("puts what to do next beside the results, with the coverage", async () => {
     serve();
     const next = within((await screen.findByRole("heading", { name: "Next steps" })).closest("section")!);
-    expect(await next.findByText("Approve the waiting plan")).toBeInTheDocument();
+    expect(await next.findByText("Review the waiting plan")).toBeInTheDocument();
+    expect(next.getByRole("link", { name: "Review plan" })).toHaveAttribute("href", "/scans/waiting");
     expect(next.getByText("Retest 1 claimed fix")).toBeInTheDocument();
     expect(next.getByText("Another customer's order readable by ID")).toBeInTheDocument();
     expect(await next.findByText("Plan pentest round 3")).toBeInTheDocument();
     expect(next.getByText("Not run yet: Directories and sensitive files")).toBeInTheDocument();
-    expect(next.getByRole("link", { name: "Plan round" })).toHaveAttribute("href", "/projects/p1/targets/t1?tab=runs");
-
-    const auth = within(screen.getByRole("heading", { name: "Authorization" }).closest("section")!);
-    expect(auth.getByText("Ownership").nextElementSibling).toHaveTextContent(/^Verified · signed letter · /);
-    expect(await auth.findByText("On file · no signing date")).toBeInTheDocument();
-    expect(auth.getByText("Window").nextElementSibling).toHaveTextContent(/^Open until /);
-    expect(auth.getByText("Allowed").nextElementSibling).toHaveTextContent("Non-destructive");
-    expect(auth.getByRole("link", { name: "Change in Settings" })).toHaveAttribute("href", "/projects/p1/targets/t1?tab=settings");
+    expect(next.getByRole("link", { name: "Plan round" })).toHaveAttribute("href", "/targets/t1?tab=runs");
 
     const coverage = within((await screen.findByRole("heading", { name: "Test coverage" })).closest("section")!);
     expect(coverage.getByText("OWASP Web Security Testing Guide v4.2: 4 of 97 cases tested, 23 with findings")).toBeInTheDocument();
     await userEvent.click(coverage.getByRole("link", { name: "Open coverage" }));
-    expect(screen.getByTestId("where")).toHaveTextContent("/projects/p1/targets/t1?tab=coverage");
+    expect(screen.getByTestId("where")).toHaveTextContent("/targets/t1?tab=coverage");
     expect(screen.getByRole("tab", { name: "Coverage" })).toHaveAttribute("aria-selected", "true");
   });
 
@@ -292,17 +320,27 @@ describe("a target's overview", () => {
     const next = within((await screen.findByRole("heading", { name: "Next steps" })).closest("section")!);
     expect(await next.findByText("Fix 2 findings assigned to you")).toBeInTheDocument();
     expect(next.getByText("Stored XSS in product review, and 1 more")).toBeInTheDocument();
-    expect(next.getByRole("link", { name: "Open the findings" })).toHaveAttribute("href", "/projects/p1/targets/t1?tab=findings");
-    for (const theirs of ["Approve the waiting plan", "Retest 1 claimed fix", "Plan pentest round 3"]) {
+    expect(next.getByRole("link", { name: "Open the findings" })).toHaveAttribute("href", "/targets/t1?tab=findings");
+    for (const theirs of ["Review the waiting plan", "Retest 1 claimed fix", "Plan pentest round 3"]) {
       expect(next.queryByText(theirs)).not.toBeInTheDocument();
     }
     expect(screen.queryByRole("button", { name: /New scan/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Plan a full scan" })).not.toBeInTheDocument();
     // Nothing offered that would be refused: no retest, no plan to review.
     const urgent = within(screen.getByRole("heading", { name: "Open findings, most urgent first" }).closest("section")!);
     expect(await urgent.findByText("Fix claimed")).toBeInTheDocument();
     expect(urgent.queryByRole("link", { name: "Retest" })).not.toBeInTheDocument();
     const runs = within(screen.getByRole("heading", { name: "Recent runs" }).closest("section")!);
-    expect(within(runs.getAllByRole("listitem")[0]!).getByRole("button", { name: "Open" })).toBeInTheDocument();
+    expect(within(runs.getAllByRole("listitem")[0]!).getByRole("link", { name: "Open" })).toBeInTheDocument();
+  });
+
+  it("shows no Next steps when nothing waits on the reader", async () => {
+    serve(WEB, (path) => (/\/(findings|scans|pentests)$/.test(path) ? [] : undefined), {
+      permissions: ["targets:read", "findings:read", "projects:read"],
+    });
+    await screen.findByRole("heading", { name: "Can it be tested now?" });
+    expect(screen.queryByRole("heading", { name: "Next steps" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Nothing waits on you here.")).not.toBeInTheDocument();
   });
 
   it("counts the open findings and the runs on their tabs", async () => {
@@ -325,24 +363,70 @@ describe("a target that cannot be scanned yet", () => {
     gate_reasons: ["Ownership is not verified"],
   } as unknown as TargetRow;
 
-  it("says so in one state, asks for the verification first, and offers no scan", async () => {
+  it("says so in one state, lists what is missing with who lifts it, and offers no scan", async () => {
     serve(UNVERIFIED, (path) => (/\/(findings|scans|pentests)$/.test(path) ? [] : undefined));
-    expect(await screen.findByText("Needs verification")).toBeInTheDocument();
-    expect(screen.getByTitle("Ownership is not verified")).toHaveTextContent("Needs verification");
+    expect(await screen.findByRole("button", { name: /^Needs verification/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /New scan/ })).not.toBeInTheDocument();
 
-    const next = within(screen.getByRole("heading", { name: "Next steps" }).closest("section")!);
-    expect(next.getByText("Verify ownership")).toBeInTheDocument();
-    expect(next.getByRole("link", { name: "Verify in Settings" })).toHaveAttribute(
-      "href",
-      "/projects/p1/targets/t1?tab=settings",
-    );
-    const auth = within(screen.getByRole("heading", { name: "Authorization" }).closest("section")!);
-    expect(auth.getByText("Ownership").nextElementSibling).toHaveTextContent("Unverified");
+    const card = await region("Can it be tested now?");
+    expect(await card.findByText("Not yet: 2 things are missing")).toBeInTheDocument();
+    expect(await testLines()).toEqual([
+      "Ownership not verified yet · a Lead or Admin verifies itVerify",
+      "Rules of Engagement on file, by J. Park",
+      "Window open until 13 Dec 2099, 00:00",
+      "Project allows non-destructive tests only",
+      "Marked ready not yet · once it is verified, a Lead or Admin marks it ready",
+    ]);
+    expect(card.getByRole("link", { name: "Verify" })).toHaveAttribute("href", "/targets/t1?tab=settings");
 
     // Nothing open, nothing run: said in words, not left blank.
-    expect(await screen.findByText("No scan has finished yet.", { selector: "article p" })).toBeInTheDocument();
+    expect(screen.getByText("Nothing has finished yet.")).toBeInTheDocument();
     expect(screen.getByText("No finding is open.")).toBeInTheDocument();
     expect(screen.getByText("Nothing has run yet.")).toBeInTheDocument();
+    expect(screen.getByText("No full scan of this target yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Plan a full scan" })).not.toBeInTheDocument();
+  });
+
+  it("says who reviews a letter in review, and lets someone else approve it", async () => {
+    const letter = {
+      ...UNVERIFIED,
+      verification_status: "pending_review",
+      letter_uploaded_by_name: "Priya Raman",
+      can_approve_letter: false,
+    } as unknown as TargetRow;
+    serve(letter, (path) => (/\/(findings|scans|pentests)$/.test(path) ? [] : undefined));
+    expect(await screen.findByRole("button", { name: /^Letter in review/ })).toBeInTheDocument();
+    expect((await testLines())[0]).toBe(
+      "Ownership letter in review · uploaded by Priya Raman · a second Lead or Admin approves it",
+    );
+    const card = await region("Can it be tested now?");
+    expect(card.queryByRole("link", { name: "Review the letter" })).not.toBeInTheDocument();
+  });
+
+  it("says what a range's Rules of Engagement must cover, and who records it", async () => {
+    const range = {
+      ...WEB,
+      type: "network_range",
+      label: "Depot office network",
+      base_url: "10.40.12.0/24",
+      hostname: "10.40.12.0/24",
+      actionable: false,
+      roe_needs: ["port_scans", "private_addresses"],
+      roe_gaps: ["port_scans", "private_addresses"],
+      gate_reasons: [
+        "The Rules of Engagement do not cover port scans, and scanning a range is one",
+        "The Rules of Engagement do not cover private addresses, and this target has one",
+      ],
+    } as unknown as TargetRow;
+    serve(range, (path) => (/\/(findings|scans)$/.test(path) ? [] : undefined), {
+      permissions: [...LEAD, "projects:manage"],
+    });
+    expect(await screen.findByRole("button", { name: /^Not covered by the RoE/ })).toBeInTheDocument();
+    const card = await region("Can it be tested now?");
+    expect(await card.findByText("Not yet: 1 thing is missing")).toBeInTheDocument();
+    expect(await testLines()).toContain(
+      "Rules of Engagement covers no port scans, no private addresses · if the signed RoE does, a Lead or Admin records it on the projectProject settings",
+    );
+    expect(card.getByRole("link", { name: "Project settings" })).toHaveAttribute("href", "/projects/p1?tab=settings");
   });
 });

@@ -8,6 +8,14 @@ import { api, ApiError } from "@/lib/api";
 import { displayAddress } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Project, Target } from "@/lib/types";
+import type { TargetRow } from "@/lib/types_ext";
+
+/** A target as a list gives it, with what its reader may do about its letter. */
+type LetterTarget = Target & Partial<Pick<TargetRow, "can_approve_letter" | "letter_uploaded_by_name">>;
+
+/** The four-eyes rule of a signed letter, as its reader is told it. */
+export const LETTER_REVIEWER =
+  "A second Lead or Admin approves it: not whoever uploaded the letter or registered its targets.";
 
 function useInvalidateTargets(projectId: string) {
   const qc = useQueryClient();
@@ -29,7 +37,7 @@ export function VerifyWithLetterDialog({
   onDone,
 }: {
   project: Project;
-  targets: Target[];
+  targets: Pick<Target, "id" | "base_url" | "label">[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDone: () => void;
@@ -127,8 +135,8 @@ export function VerifyWithLetterDialog({
 
 /** Letters awaiting review in this project, one row per letter with every target
  *  it covers, so a reviewer approves each letter once. */
-export function PendingLetters({ project, targets }: { project: Project; targets: Target[] }) {
-  const byLetter = new Map<string, Target[]>();
+export function PendingLetters({ project, targets }: { project: Project; targets: LetterTarget[] }) {
+  const byLetter = new Map<string, LetterTarget[]>();
   for (const t of targets) {
     if (t.verification_status === "pending_review" && t.letter_document_id) {
       byLetter.set(t.letter_document_id, [...(byLetter.get(t.letter_document_id) ?? []), t]);
@@ -151,9 +159,12 @@ function PendingLetterRow({
 }: {
   project: Project;
   documentId: string;
-  targets: Target[];
+  targets: LetterTarget[];
 }) {
   const { can } = useAuth();
+  // The API answers for each target; the letter is approved for all at once.
+  const may = targets.every((t) => t.can_approve_letter !== false);
+  const uploader = targets.find((t) => t.letter_uploaded_by_name)?.letter_uploaded_by_name;
   const invalidate = useInvalidateTargets(project.id);
   const approve = useMutation({
     mutationFn: () => api.post<Target[]>(`/projects/${project.id}/verify/letter/${documentId}/approve`),
@@ -173,12 +184,14 @@ function PendingLetterRow({
       <FileCheck2 className="size-4 shrink-0 text-fg-muted" aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="text-sm text-fg">
-          A signed letter covering {targets.length} target{targets.length === 1 ? "" : "s"} is awaiting review
+          Letter in review · covers {targets.length} target{targets.length === 1 ? "" : "s"}
+          {uploader && <span className="text-fg-muted"> · uploaded by {uploader}</span>}
         </div>
         <div className="truncate font-mono text-2xs text-fg-subtle">
           {shown.join(", ")}
           {more > 0 && ` and ${more} more`}
         </div>
+        {can("targets:verify") && !may && <div className="mt-0.5 text-xs text-fg-muted">{LETTER_REVIEWER}</div>}
       </div>
       <Button asChild size="sm" variant="ghost">
         <a href={`/api/documents/${documentId}`} target="_blank" rel="noreferrer">
@@ -186,7 +199,13 @@ function PendingLetterRow({
         </a>
       </Button>
       {can("targets:verify") && (
-        <Button size="sm" variant="primary" loading={approve.isPending} onClick={() => approve.mutate()}>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!may}
+          loading={approve.isPending}
+          onClick={() => approve.mutate()}
+        >
           <Check /> Approve for all
         </Button>
       )}

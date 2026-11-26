@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 import { Smartphone, TriangleAlert, Upload } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   Badge,
@@ -36,19 +36,99 @@ import { deepAnalysisActive, FOLLOW_MS, versionLabel } from "./version";
 
 const PAGE_SIZE = 5;
 
-/** A mobile app target's builds — where another target has its scans. Upload
- *  the next build to see what it fixed and what it brought back. */
-export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; readOnly?: boolean }) {
+/** Uploading the next build of a mobile app, and the analysis it opens. */
+interface BuildUpload {
+  analyse: UseMutationResult<ApkAnalysisDetail, unknown, File>;
+  progress: UploadProgress | null;
+  openId: string | null;
+  setOpenId: (id: string | null) => void;
+}
+
+function useBuildUpload(target: Target): BuildUpload {
+  const qc = useQueryClient();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
+  const analyse = useMutation({
+    mutationFn: (file: File) => uploadInPieces<ApkAnalysisDetail>("apk", `/targets/${target.id}/apk`, file, setProgress),
+    onSettled: () => setProgress(null),
+    onSuccess: (a) => {
+      apkAnalysed(qc, a);
+      setOpenId(a.id);
+    },
+    onError: (e) => toast("Couldn't analyse this file", { tone: "error", description: (e as ApiError).message }),
+  });
+  return { analyse, progress, openId, setOpenId };
+}
+
+const BuildUploadContext = createContext<BuildUpload | null>(null);
+
+/** A mobile app's page, with one upload of its next build shared by the
+ *  page's header (AnalyseBuildButton) and its Builds panel: the header asks
+ *  for the file from any tab, the panel shows how the upload goes, and what
+ *  was found opens wherever the reader is. */
+export function BuildUploadProvider({ target, children }: { target: Target; children: ReactNode }) {
+  const upload = useBuildUpload(target);
+  return (
+    <BuildUploadContext value={upload}>
+      {children}
+      <ApkAnalysisDialog
+        analysisId={upload.openId}
+        open={!!upload.openId}
+        onOpenChange={(o) => !o && upload.setOpenId(null)}
+      />
+    </BuildUploadContext>
+  );
+}
+
+/** "Analyse a build": the file picker for the next build, for whoever may
+ *  analyse one. Inside a BuildUploadProvider. */
+export function AnalyseBuildButton({ target, size }: { target: Target; size?: "sm" }) {
   const { can } = useAuth();
-  const canRun = can("scans:run") && !readOnly;
+  const upload = use(BuildUploadContext);
+  const canRun = can("scans:run");
   // A new build is analysed only with Enterprise or the Mobile add-on; the
   // builds already analysed stay readable.
   const licensed = useEntitlements({ enabled: canRun }).has("mobile");
-  const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
+  if (!canRun || !upload) return null;
   const ios = target.base_url.startsWith("ios://");
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [progress, setProgress] = useState<UploadProgress | null>(null);
+  return (
+    <>
+      <input
+        ref={fileRef}
+        type="file"
+        accept={ios ? ".ipa,application/octet-stream" : ".apk,application/vnd.android.package-archive"}
+        className="hidden"
+        aria-label={ios ? "IPA file" : "APK file"}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) upload.analyse.mutate(f);
+          e.target.value = ""; // the same file can be picked again
+        }}
+      />
+      <EditionBadge feature="mobile" />
+      <Button
+        size={size}
+        variant="primary"
+        disabled={upload.analyse.isPending || !licensed}
+        loading={upload.analyse.isPending}
+        onClick={() => fileRef.current?.click()}
+      >
+        <Upload /> Analyse a build
+      </Button>
+    </>
+  );
+}
+
+/** A mobile app target's builds — where another target has its scans. Upload
+ *  the next build to see what it fixed and what it brought back. Inside a
+ *  BuildUploadProvider the upload is the page's (its header has the button);
+ *  without one the panel has its own, unless it is `readOnly`. */
+export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; readOnly?: boolean }) {
+  const qc = useQueryClient();
+  const shared = use(BuildUploadContext);
+  const own = useBuildUpload(target);
+  const { analyse, progress, openId, setOpenId } = shared ?? own;
 
   const query = useQuery({
     queryKey: ["target", target.id, "apk"],
@@ -59,6 +139,7 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
   });
   const all = query.data ?? [];
   const paging = usePagination(all, PAGE_SIZE);
+  const ios = target.base_url.startsWith("ios://");
 
   // What a stage finds is filed with the target while the job runs. When a
   // build's job moves on, or its count changes, the lists that show the
@@ -80,16 +161,6 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
     qc.invalidateQueries({ queryKey: ["targets"] });
   }, [qc, jobs, target.id, target.project_id]);
 
-  const analyse = useMutation({
-    mutationFn: (file: File) => uploadInPieces<ApkAnalysisDetail>("apk", `/targets/${target.id}/apk`, file, setProgress),
-    onSettled: () => setProgress(null),
-    onSuccess: (a) => {
-      apkAnalysed(qc, a);
-      setOpenId(a.id);
-    },
-    onError: (e) => toast("Couldn't analyse this file", { tone: "error", description: (e as ApiError).message }),
-  });
-
   return (
     <Panel className="overflow-hidden">
       <PanelHeader
@@ -102,30 +173,10 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
                 {all.length} {all.length === 1 ? "build" : "builds"}
               </Badge>
             )}
-            {canRun && (
-              <>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept={ios ? ".ipa,application/octet-stream" : ".apk,application/vnd.android.package-archive"}
-                  className="hidden"
-                  aria-label={ios ? "IPA file" : "APK file"}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) analyse.mutate(f);
-                    e.target.value = ""; // the same file can be picked again
-                  }}
-                />
-                <EditionBadge feature="mobile" />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={analyse.isPending || !licensed}
-                  onClick={() => fileRef.current?.click()}
-                >
-                  <Upload /> Analyse a build
-                </Button>
-              </>
+            {!shared && !readOnly && (
+              <BuildUploadContext value={own}>
+                <AnalyseBuildButton target={target} size="sm" />
+              </BuildUploadContext>
             )}
           </>
         }
@@ -211,7 +262,10 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
           <Pagination {...paging} />
         </>
       )}
-      <ApkAnalysisDialog analysisId={openId} open={!!openId} onOpenChange={(o) => !o && setOpenId(null)} />
+      {/* With a provider, the page's own dialog opens what was found. */}
+      {!shared && (
+        <ApkAnalysisDialog analysisId={openId} open={!!openId} onOpenChange={(o) => !o && setOpenId(null)} />
+      )}
     </Panel>
   );
 }

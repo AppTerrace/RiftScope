@@ -4,85 +4,96 @@ import { Link } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import { Button, Skeleton } from "@/components/ui";
-import { useScans } from "@/features/approvals/queries";
+import { useProjects, useSchedules, useScans, useTargets } from "@/features/approvals/queries";
+import type { RetestedFinding } from "@/features/approvals/types";
 import { useAuth } from "@/features/auth/useAuth";
 import { ManualFindingDialog } from "@/features/findings/ManualFindingDialog";
 import { api } from "@/lib/api";
-import type { FindingSummary, Project } from "@/lib/types";
 import { useNow } from "@/lib/useNow";
 import { AssessmentWindows } from "./AssessmentWindows";
-import { LatestReports, RiskSummary } from "./ClientPanels";
+import { ClientHome } from "./ClientHome";
+import { RecentlyRetested, YourFindingsByTarget } from "./DeveloperPanels";
 import { firstName, fmt, greeting, plural } from "./format";
 import { NeedsYou } from "./NeedsYou";
 import { RecentActivity } from "./RecentActivity";
-import { SetupChecklist } from "./SetupChecklist";
-import { MINE_SHOWN, useNeedsYou } from "./useNeedsYou";
+import { useMineFindings, useNeedsYou, type MineCounts } from "./useNeedsYou";
 import { nearestClosing } from "./windows";
 import { YourTargets } from "./YourTargets";
 
-/** Home: built for the person signed in. Staff see what needs them, their
- *  targets, the windows of their projects and what happened lately; a client
- *  viewer sees where their projects stand and the latest reports. Nothing is
- *  shown that the role could only be told it may not see. */
+/** Home: built for the person signed in. Staff see what needs them first; a
+ *  developer, then their findings by target and the fixes retested lately;
+ *  the others, their targets, the windows of their projects and what
+ *  happened lately. A client viewer sees where their projects stand. Nothing
+ *  is shown that the role could only be told it may not see. */
 export function HomePage() {
+  const { user } = useAuth();
+  if (!user) return null;
+  return user.role === "ClientViewer" ? <ClientHome /> : <StaffHome />;
+}
+
+/** "1 fix failed its retest. 5 findings are assigned to you." */
+function developerLine(m: MineCounts): string {
+  const failed =
+    m.failed === 0 ? null : m.failed === 1 ? "1 fix failed its retest." : `${fmt(m.failed)} fixes failed their retest.`;
+  const assigned =
+    m.assigned === 0
+      ? "No finding is assigned to you."
+      : `${plural(m.assigned, "finding")} ${m.assigned === 1 ? "is" : "are"} assigned to you.`;
+  return [failed, assigned].filter(Boolean).join(" ");
+}
+
+function StaffHome() {
   const { user, can } = useAuth();
   const now = useNow(true, 60_000);
-  const client = user?.role === "ClientViewer";
+  const developer = user?.role === "Developer";
   const canTargets = can("targets:read");
-  const projects = useQuery({
-    queryKey: ["projects"],
-    queryFn: () => api.get<Project[]>("/projects"),
-    enabled: can("projects:read"),
-  });
-  const scans = useScans(!client && canTargets);
+  const projects = useProjects(can("projects:read"));
+  const scans = useScans(canTargets);
   const needs = useNeedsYou();
-  const open = useQuery({
-    queryKey: ["findings", "summary", { unresolved: true }],
-    queryFn: () => api.get<FindingSummary>("/findings/summary?unresolved=true"),
-    enabled: client && can("findings:read"),
+  // A developer's own findings, and the fixes of theirs that were closed lately.
+  const mine = useMineFindings(developer && needs.mine.assigned > 0);
+  const closed = useQuery({
+    queryKey: ["findings", "list", { status: "closed", latest: 100 }],
+    queryFn: () => api.get<RetestedFinding[]>("/findings?status=closed&sort=last_seen&dir=desc&limit=100"),
+    enabled: developer,
   });
+  const targets = useTargets(developer && canTargets);
+  const schedules = useSchedules(developer && canTargets);
 
   if (!user) return null;
 
-  const closing = projects.data ? nearestClosing(projects.data, now) : null;
   const count = needs.items.filter((i) => !i.waiting).length;
+  const closing = projects.data ? nearestClosing(projects.data, now) : null;
   // null while it is being worked out: a placeholder stands in for it.
-  let line: string | null;
-  if (client) {
-    line = open.data
-      ? open.data.total === 0
-        ? "No finding is open."
-        : `${plural(open.data.total, "finding")} open.`
-      : !can("findings:read") || open.isError
-        ? ""
-        : null;
-  } else {
-    line = needs.isLoading
-      ? null
-      : count === 0
-        ? "Nothing needs you right now."
-        : `${plural(count, "thing")} need${count === 1 ? "s" : ""} you.`;
-  }
+  const line = needs.isLoading
+    ? null
+    : developer
+      ? developerLine(needs.mine)
+      : [count === 0 ? "Nothing needs you right now." : `${plural(count, "thing")} need${count === 1 ? "s" : ""} you.`, closing]
+          .filter(Boolean)
+          .join(" ");
   const orgs = new Set((projects.data ?? []).map((p) => p.organization_id));
+  const retested = [
+    ...(mine.data ?? []),
+    ...(closed.data ?? []).filter((f) => f.assignee_id === user.id),
+  ];
 
   return (
     <div>
       <PageHeader
         title={`${greeting(new Date(now).getHours())}, ${firstName(user)}`}
-        description={
-          line === null ? (
-            <Skeleton className="mt-1 h-4 w-64" />
-          ) : (
-            [line, closing].filter(Boolean).join(" ")
-          )
-        }
+        description={line === null ? <Skeleton className="mt-1 h-4 w-64" /> : line}
         actions={
-          !client && (can("findings:write") || can("scans:run")) ? (
+          developer ? (
+            <Button asChild size="sm">
+              <Link to="/findings?view=mine">All my findings</Link>
+            </Button>
+          ) : can("findings:write") || can("scans:run") ? (
             <>
               <ManualFindingDialog />
               {can("scans:run") && (
                 <Button asChild size="sm" variant="primary">
-                  <Link to="/scans">
+                  <Link to="/scans?new=1">
                     <Plus /> New scan
                   </Link>
                 </Button>
@@ -92,44 +103,34 @@ export function HomePage() {
         }
       />
       <PageBody className="space-y-5">
-        {client ? (
-          can("findings:read") && <RiskSummary />
-        ) : (
-          <NeedsYou
-            items={needs.items}
-            isLoading={needs.isLoading}
-            footer={
-              user.role === "Developer" && needs.mineTotal > MINE_SHOWN ? (
-                <Link
-                  to="/findings?view=mine"
-                  className="block border-t border-border px-3.5 py-2 text-xs font-medium text-fg-muted hover:text-fg hover:underline"
-                >
-                  All {fmt(needs.mineTotal)} findings assigned to you
-                </Link>
-              ) : undefined
-            }
-          />
-        )}
+        <NeedsYou items={needs.items} isLoading={needs.isLoading} />
 
-        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-          <div className="space-y-5">
-            {canTargets && !client && <YourTargets projects={projects.data} scans={scans.data} />}
-            {client && can("reports:read") && <LatestReports />}
+        {developer ? (
+          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+            <YourFindingsByTarget
+              rows={needs.mine.assigned > 0 ? mine.data : []}
+              pending={needs.isLoading || (needs.mine.assigned > 0 && mine.isPending)}
+              error={mine.error}
+              onRetry={() => void mine.refetch()}
+              targets={targets.data}
+              schedules={schedules.data}
+              scans={scans.data}
+            />
+            <RecentlyRetested rows={retested} pending={closed.isPending} />
           </div>
-          <div className="space-y-5">
-            {user.role === "Admin" && <SetupChecklist projects={projects.data} scans={scans.data} />}
-            {can("projects:read") && (
-              <AssessmentWindows projects={projects.data} canManage={can("projects:manage")} showOrg={orgs.size > 1} />
-            )}
-            {!client && (can("audit:read") || canTargets) && (
-              <RecentActivity
-                projects={projects.data}
-                scans={scans.data}
-                scansPending={canTargets && scans.isPending}
-              />
-            )}
+        ) : (
+          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+            <div className="space-y-5">{canTargets && <YourTargets projects={projects.data} scans={scans.data} />}</div>
+            <div className="space-y-5">
+              {can("projects:read") && (
+                <AssessmentWindows projects={projects.data} canManage={can("projects:manage")} showOrg={orgs.size > 1} />
+              )}
+              {(can("audit:read") || canTargets) && (
+                <RecentActivity projects={projects.data} scans={scans.data} scansPending={canTargets && scans.isPending} />
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </PageBody>
     </div>
   );

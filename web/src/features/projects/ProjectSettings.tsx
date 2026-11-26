@@ -1,0 +1,525 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CircleCheck, FileText, Swords } from "lucide-react";
+import { useState } from "react";
+
+import { PageBody } from "@/components/layout/PageHeader";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  InfoTip,
+  Panel,
+  PanelBody,
+  PanelHeader,
+  Switch,
+} from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
+import { EditionLock } from "@/features/licensing/EditionLock";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
+import { api, ApiError } from "@/lib/api";
+import { dayDate, dayTime } from "@/lib/format";
+import { toast } from "@/lib/toast";
+import type { ComplianceFramework, Project } from "@/lib/types";
+import { invalidateProject } from "./queries";
+import { inWords, NETWORK_GRANT, NETWORK_GRANTS, roeMissingWords, roeParts, type NetworkGrant } from "./readiness";
+import { RoeForm } from "./RoeForm";
+import { TrackerPanel } from "./TrackerPanel";
+
+function useFrameworks() {
+  return useQuery({
+    queryKey: ["compliance-frameworks"],
+    queryFn: () => api.get<ComplianceFramework[]>("/system/compliance-frameworks"),
+    staleTime: Infinity,
+  });
+}
+
+/** How the project is set up: its Rules of Engagement, what a scan may do,
+ *  what it keeps, what its findings are mapped to, where they are sent. A Lead
+ *  or Admin changes it; everyone else reads a summary. `record`: grants the
+ *  Overview asked to record, confirmed here first. */
+export function ProjectSettingsTab({
+  project: e,
+  record,
+  onRecordDone,
+}: {
+  project: Project;
+  record: NetworkGrant[];
+  onRecordDone: () => void;
+}) {
+  const { can } = useAuth();
+  const editable = can("projects:manage") && e.status !== "closed";
+  if (!editable) {
+    return (
+      <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
+        <SettingsSummary project={e} />
+        <TrackerPanel projectId={e.id} />
+      </PageBody>
+    );
+  }
+  return (
+    <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-2">
+      <div className="space-y-5">
+        <RoePanel project={e} />
+        <DestructiveAuthPanel project={e} />
+        <NetworkAuthPanel project={e} record={record} onRecordDone={onRecordDone} />
+        <EvidencePanel project={e} />
+      </div>
+      <div className="space-y-5">
+        <CompliancePanel project={e} />
+        <TrackerPanel projectId={e.id} />
+      </div>
+    </PageBody>
+  );
+}
+
+/* ── For whoever cannot change them ──────────────────────────────────────── */
+
+function SummaryRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3.5 py-2.5">
+      <dt className="text-fg-muted">{label}</dt>
+      <dd className="min-w-0 text-right text-fg">{children}</dd>
+    </div>
+  );
+}
+
+const allowed = (on: boolean) => (on ? "Allowed" : "Not allowed");
+
+/** The settings as they stand, in words: nothing to switch. */
+function SettingsSummary({ project: e }: { project: Project }) {
+  const catalog = useFrameworks();
+  const frameworks = (catalog.data ?? []).filter((f) => e.compliance_frameworks.includes(f.key)).map((f) => f.short);
+  const missing = roeParts(e);
+  return (
+    <Panel aria-label="Settings">
+      <PanelHeader title="Settings" actions={<Badge tone="outline">Read only</Badge>} />
+      <dl className="divide-y divide-border text-sm">
+        <SummaryRow label="Rules of Engagement">
+          {e.roe_document ? (
+            <a
+              href={`/api/documents/${e.roe_document.id}`}
+              className="inline-flex max-w-full min-w-0 items-center gap-1.5 underline-offset-2 hover:underline"
+            >
+              <FileText className="size-3.5 shrink-0 text-fg-muted" />
+              <span className="truncate">{e.roe_document.filename}</span>
+            </a>
+          ) : (
+            "Not uploaded"
+          )}
+          {e.roe_signed_by && (
+            <span className="block text-xs text-fg-muted">
+              Signed by {e.roe_signed_by}
+              {e.roe_signed_on && ` on ${dayDate(e.roe_signed_on)}`}
+            </span>
+          )}
+          {missing.length > 0 && e.roe_document && (
+            <span className="block text-xs text-[var(--sev-medium)]">Missing: {roeMissingWords(e)}</span>
+          )}
+        </SummaryRow>
+        <SummaryRow label="Destructive testing">
+          {e.allow_destructive ? `Authorized ${dayTime(e.destructive_authorized_at)}` : "Off"}
+        </SummaryRow>
+        {NETWORK_GRANTS.map((g) => (
+          <SummaryRow key={g} label={NETWORK_GRANT[g].short}>
+            {allowed(e[g])}
+          </SummaryRow>
+        ))}
+        <SummaryRow label="Screenshots">{e.keep_screenshots ? "Kept" : "Not kept"}</SummaryRow>
+        <SummaryRow label="Compliance frameworks">
+          {frameworks.length ? frameworks.join(" · ") : `${e.compliance_frameworks.length}`}
+        </SummaryRow>
+      </dl>
+      <p className="border-t border-border px-3.5 py-2 text-xs text-fg-subtle">
+        {e.status === "closed" ? "A closed project can't be changed." : "A Lead or Admin changes these."}
+      </p>
+    </Panel>
+  );
+}
+
+/* ── For a Lead or Admin ─────────────────────────────────────────────────── */
+
+/** The signed Rules of Engagement: the document, who signed it and when. */
+function RoePanel({ project: e }: { project: Project }) {
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Authorization"
+        title="Rules of Engagement"
+        actions={
+          e.roe_document ? (
+            <Badge tone="accent" mono>
+              <CircleCheck /> on file
+            </Badge>
+          ) : (
+            <Badge tone="outline" mono>
+              required
+            </Badge>
+          )
+        }
+      />
+      <PanelBody>
+        <RoeForm project={e} layout="stack" />
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function DestructiveAuthPanel({ project: e }: { project: Project }) {
+  const qc = useQueryClient();
+  const missing = roeParts(e);
+  // Granting needs the edition and the whole signed RoE; revoking needs neither.
+  const ent = useEntitlements();
+  const locked = !!ent.needs("scan.destructive");
+  const canGrant = missing.length === 0 && !locked;
+  const editable = e.allow_destructive || canGrant;
+
+  const toggle = useMutation({
+    mutationFn: (on: boolean) =>
+      on
+        ? api.post<Project>(`/projects/${e.id}/destructive-authorization`)
+        : api.del<Project>(`/projects/${e.id}/destructive-authorization`),
+    onSuccess: (_data, on) => {
+      void qc.invalidateQueries({ queryKey: ["project", e.id] });
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+      toast(on ? "Destructive testing authorized" : "Destructive authorization revoked", {
+        tone: on ? "success" : "default",
+      });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Authorization"
+        title="Destructive testing"
+        info="Off by default. Turn on only when the signed RoE authorizes it; each scan still opts in, and a reviewer approves its plan."
+        actions={
+          e.allow_destructive ? (
+            <Badge tone="danger" mono>
+              <Swords /> enabled
+            </Badge>
+          ) : (
+            <Badge tone="outline" mono>
+              off
+            </Badge>
+          )
+        }
+      />
+      <PanelBody className="space-y-2">
+        {editable && (
+          <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
+            <span className="min-w-0">
+              <span className="block text-sm text-fg">Allow destructive scans</span>
+              <span className="block text-xs text-fg-subtle">
+                Injection, default passwords, file uploads, intrusive templates, API access tests
+              </span>
+            </span>
+            <Switch
+              checked={e.allow_destructive}
+              onCheckedChange={(on) => toggle.mutate(on)}
+              disabled={toggle.isPending || (!canGrant && !e.allow_destructive)}
+              aria-label="Allow destructive scans"
+              className="data-[state=checked]:border-danger data-[state=checked]:bg-danger"
+            />
+          </div>
+        )}
+        {!e.allow_destructive && (
+          <>
+            {locked && <EditionLock feature="scan.destructive" />}
+            {missing.length > 0 && (
+              <p className="text-xs text-fg-muted">Missing from the Rules of Engagement: {roeMissingWords(e)}.</p>
+            )}
+          </>
+        )}
+        {e.allow_destructive && e.destructive_authorized_at && (
+          <p className="text-xs text-fg-muted">
+            Authorized on <span className="text-fg">{dayTime(e.destructive_authorized_at)}</span>.
+          </p>
+        )}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+/** What the Rules of Engagement authorize on the network: addresses inside a
+ *  private network, and a port scan of the targets' hosts. Switching one on
+ *  records what the signed RoE allows, so it asks first; off is at once. */
+function NetworkAuthPanel({
+  project: e,
+  record,
+  onRecordDone,
+}: {
+  project: Project;
+  record: NetworkGrant[];
+  onRecordDone: () => void;
+}) {
+  const qc = useQueryClient();
+  // A switch turned on, waiting for its confirmation.
+  const [asked, setAsked] = useState<NetworkGrant[]>([]);
+  // The Overview's "Record in Settings…" opens the confirmation for what is still off.
+  const fromOverview = record.filter((g) => !e[g]);
+  const recording = asked.length > 0 ? asked : fromOverview;
+
+  const switchOff = useMutation({
+    mutationFn: (grant: NetworkGrant) => api.patch<Project>(`/projects/${e.id}`, { [grant]: false }),
+    onSuccess: (_data, grant) => {
+      // Whether a target passes the gate, and what a scan may ask, depend on these.
+      invalidateProject(qc, e.id);
+      toast(NETWORK_GRANT[grant].off);
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Authorization"
+        title="Network"
+        info="Off by default. Record only what the signed RoE authorizes: the RoE, not a setting, is what allows it."
+      />
+      <PanelBody className="space-y-2">
+        <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
+          {NETWORK_GRANTS.map((grant) => (
+            <li key={grant} className="flex items-center justify-between gap-3 px-3 py-2">
+              <span className="min-w-0">
+                <span className="block text-sm text-fg">{NETWORK_GRANT[grant].label}</span>
+                <span className="block text-xs text-fg-subtle">{NETWORK_GRANT[grant].hint}</span>
+              </span>
+              <Switch
+                checked={e[grant]}
+                onCheckedChange={(on) => (on ? setAsked([grant]) : switchOff.mutate(grant))}
+                disabled={switchOff.isPending}
+                aria-label={NETWORK_GRANT[grant].label}
+              />
+            </li>
+          ))}
+        </ul>
+      </PanelBody>
+      <RecordGrantsDialog
+        project={e}
+        grants={recording}
+        open={recording.length > 0}
+        onOpenChange={(o) => {
+          if (o) return;
+          setAsked([]);
+          if (fromOverview.length > 0 || record.length > 0) onRecordDone();
+        }}
+      />
+    </Panel>
+  );
+}
+
+/** "Does the signed RoE allow this?": recording a network grant, confirmed. */
+function RecordGrantsDialog({
+  project,
+  grants,
+  open,
+  onOpenChange,
+}: {
+  project: Project;
+  grants: NetworkGrant[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {open && <RecordGrants project={project} grants={grants} onDone={() => onOpenChange(false)} />}
+    </Dialog>
+  );
+}
+
+function RecordGrants({ project: e, grants, onDone }: { project: Project; grants: NetworkGrant[]; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [chosen, setChosen] = useState<Set<NetworkGrant>>(new Set(grants));
+  const picked = grants.filter((g) => chosen.has(g));
+  const save = useMutation({
+    mutationFn: () => api.patch<Project>(`/projects/${e.id}`, Object.fromEntries(picked.map((g) => [g, true]))),
+    onSuccess: () => {
+      invalidateProject(qc, e.id);
+      onDone();
+      toast(
+        picked.length === 1
+          ? NETWORK_GRANT[picked[0]!].on
+          : `${inWords(picked.map((g) => NETWORK_GRANT[g].short.toLowerCase()))} allowed`.replace(/^./, (c) => c.toUpperCase()),
+        { tone: "success" },
+      );
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+  const one = grants.length === 1 ? grants[0]! : null;
+  return (
+    <DialogContent
+      title={one ? `Record that the RoE allows ${NETWORK_GRANT[one].short.toLowerCase()}?` : "Record what the RoE allows?"}
+      description="Record only what the signed Rules of Engagement authorize. The RoE, not this setting, is what allows it."
+      footer={
+        <>
+          <DialogClose asChild>
+            <Button size="sm">Cancel</Button>
+          </DialogClose>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={picked.length === 0}
+            loading={save.isPending}
+            onClick={() => save.mutate()}
+          >
+            Record
+          </Button>
+        </>
+      }
+    >
+      {one ? (
+        <p className="text-sm text-fg-muted">
+          <span className="text-fg">{NETWORK_GRANT[one].short}</span>: {NETWORK_GRANT[one].hint}
+        </p>
+      ) : (
+        <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
+          {grants.map((g) => (
+            <li key={g}>
+              <label htmlFor={`record-${g}`} className="flex cursor-pointer items-start gap-2.5 px-3 py-2">
+                <Checkbox
+                  id={`record-${g}`}
+                  className="mt-0.5"
+                  checked={chosen.has(g)}
+                  onCheckedChange={(on) =>
+                    setChosen((cur) => {
+                      const next = new Set(cur);
+                      if (on === true) next.add(g);
+                      else next.delete(g);
+                      return next;
+                    })
+                  }
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm text-fg">{NETWORK_GRANT[g].short}</span>
+                  <span className="block text-xs text-fg-subtle">{NETWORK_GRANT[g].hint}</span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+    </DialogContent>
+  );
+}
+
+/** Whether a finding the scan's browser witnessed keeps a picture of the page.
+ *  Off until switched on: a picture cannot be masked the way text is, and a
+ *  page may show personal data. */
+function EvidencePanel({ project: e }: { project: Project }) {
+  const qc = useQueryClient();
+  const label = "Keep screenshots";
+
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => api.patch<Project>(`/projects/${e.id}`, { keep_screenshots: on }),
+    onSuccess: (_data, on) => {
+      invalidateProject(qc, e.id);
+      toast(on ? "Screenshots are kept from the next scan" : "Screenshots are no longer kept", {
+        tone: on ? "success" : "default",
+      });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+
+  return (
+    <Panel>
+      <PanelHeader eyebrow="Evidence" title="Screenshots" />
+      <PanelBody>
+        <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
+          <span className="min-w-0">
+            <span className="flex items-center gap-1.5 text-sm text-fg">
+              {label}
+              <InfoTip label={`About ${label}`}>
+                A picture of the page where a finding is seen. Passwords and the session are blanked; names and
+                addresses on the page are not.
+              </InfoTip>
+            </span>
+            <span className="block text-xs text-fg-subtle">Names and addresses on the page are not blanked.</span>
+          </span>
+          <Switch
+            checked={e.keep_screenshots}
+            onCheckedChange={(on) => toggle.mutate(on)}
+            disabled={toggle.isPending}
+            aria-label={label}
+          />
+        </div>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+/** A framework's name without the list of instruments a report cites in
+ *  brackets ("OJK — commercial banks (POJK …)" reads "OJK — commercial
+ *  banks"): the list is shown when the count beside it is pointed at. */
+const plainName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
+
+/** Which compliance frameworks the project is held to: what a finding of it
+ *  may be mapped to, and what its reports list. A bank is not a payment
+ *  provider — a mapping to rules that do not bind the client is noise. */
+function CompliancePanel({ project: e }: { project: Project }) {
+  const qc = useQueryClient();
+  const catalog = useFrameworks();
+  const chosen = new Set(e.compliance_frameworks);
+
+  const choose = useMutation({
+    mutationFn: (keys: string[]) => api.patch<Project>(`/projects/${e.id}`, { compliance_frameworks: keys }),
+    onSuccess: () => {
+      invalidateProject(qc, e.id);
+      toast("Compliance frameworks updated", {
+        tone: "success",
+        description: "They apply to new mappings and to the next report.",
+      });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+  const toggle = (key: string, on: boolean) => {
+    const next = (catalog.data ?? []).map((f) => f.key).filter((k) => (k === key ? on : chosen.has(k)));
+    if (next.length === 0) {
+      toast("Choose at least one", { tone: "error", description: "A project is held to at least one framework." });
+      return;
+    }
+    choose.mutate(next);
+  };
+
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Compliance"
+        title="Frameworks"
+        info="Findings are mapped to these, and reports list them. A mapping aids judgement; it is not legal advice."
+      />
+      <PanelBody>
+        <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
+          {(catalog.data ?? []).map((f) => {
+            const name = plainName(f.label);
+            return (
+              <li key={f.key} className="flex items-center justify-between gap-3 px-3 py-2">
+                <span className="min-w-0 text-sm text-fg">
+                  {name}
+                  <span
+                    className="ml-2 text-xs text-fg-subtle"
+                    title={f.instruments.length ? `Read in: ${f.instruments.map((i) => i.title).join("; ")}` : undefined}
+                  >
+                    {f.controls} controls
+                    {f.instruments.length > 0 &&
+                      ` · ${f.instruments.length} regulation${f.instruments.length === 1 ? "" : "s"}`}
+                  </span>
+                </span>
+                <Switch
+                  checked={chosen.has(f.key)}
+                  onCheckedChange={(on) => toggle(f.key, on)}
+                  disabled={choose.isPending}
+                  aria-label={name}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      </PanelBody>
+    </Panel>
+  );
+}

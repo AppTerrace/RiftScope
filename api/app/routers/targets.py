@@ -1,9 +1,9 @@
 import ipaddress
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import (
     APIRouter,
@@ -16,7 +16,8 @@ from fastapi import (
     UploadFile,
     status,
 )
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -42,6 +43,8 @@ from app.gate import (
     TargetNotActionable,
     assert_actionable,
     evaluate_target,
+    roe_gaps,
+    roe_needs,
 )
 from app.models import (
     ApkAnalysis,
@@ -75,6 +78,7 @@ from app.schemas import (
     TargetIdentityCreateIn,
     TargetIdentityIn,
     TargetIdentityOut,
+    TargetLastRunOut,
     TargetOut,
     TargetRowOut,
     TargetSummaryOut,
@@ -94,68 +98,163 @@ TVerifier = Annotated[User, Depends(require(Permission.TARGETS_VERIFY))]
 Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 
 
-@router.get("/targets", response_model=list[TargetRowOut])
-def list_all_targets(user: TReader, db: DbSession) -> list[TargetRowOut]:
-    """Flat list of every target the user can see, with its live gate decision."""
+@router.get("/targets", response_model=list[TargetSummaryOut])
+def list_all_targets(user: TReader, db: DbSession) -> list[TargetSummaryOut]:
+    """Flat list of every target the user can see, newest first, each with its
+    live gate decision, open findings by severity and newest run."""
     eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
-    stmt = select(Target).where(Target.project_id.in_(eng_ids)).order_by(Target.created_at.desc())
-    return [target_row_out(t) for t in db.scalars(stmt)]
+    targets = db.scalars(
+        select(Target).where(Target.project_id.in_(eng_ids)).order_by(Target.created_at.desc())
+    ).all()
+    return _summaries(db, user, targets, lambda model: model.project_id.in_(eng_ids))
 
 
 @router.get("/projects/{project_id}/targets", response_model=list[TargetSummaryOut])
 def list_targets(project_id: uuid.UUID, user: TReader, db: DbSession) -> list[TargetSummaryOut]:
     """The project's targets, oldest first, each with its gate decision, open
-    findings by severity and latest scan. Three queries, however many targets."""
+    findings by severity and newest run. A few queries, however many targets."""
     get_project_or_404(db, user, project_id)
     targets = db.scalars(
         select(Target).where(Target.project_id == project_id).order_by(Target.created_at)
     ).all()
+    return _summaries(db, user, targets, lambda model: model.project_id == project_id)
 
+
+def _summaries(
+    db: Session,
+    viewer: User,
+    targets: Sequence[Target],
+    in_scope: Callable[[Any], ColumnElement[bool]],
+) -> list[TargetSummaryOut]:
+    """``targets`` as their lists show them. ``in_scope`` narrows a model with a
+    ``project_id`` (findings, scans, analyses) to the projects listed."""
     open_counts: dict[uuid.UUID, dict[Severity, int]] = {}
     for target_id, severity, n in db.execute(
         select(Finding.target_id, Finding.severity, func.count())
-        .where(Finding.project_id == project_id, Finding.status.in_(OPEN_FINDING_STATUSES))
+        .where(in_scope(Finding), Finding.status.in_(OPEN_FINDING_STATUSES))
         .group_by(Finding.target_id, Finding.severity)
     ):
         open_counts.setdefault(target_id, {})[severity] = n
-    # Newest scan per target (DISTINCT ON keeps the first row of each target).
-    last_scans = {
-        row.target_id: row
-        for row in db.execute(
-            select(Scan.target_id, Scan.status, Scan.created_at)
-            .where(Scan.project_id == project_id)
-            .distinct(Scan.target_id)
-            .order_by(Scan.target_id, Scan.created_at.desc())
+
+    # Newest scan per target, a pentest's rounds included (DISTINCT ON keeps
+    # the first row of each target).
+    last_scans: dict[uuid.UUID, TargetLastRunOut] = {}
+    for row in db.execute(
+        select(
+            Scan.id,
+            Scan.target_id,
+            Scan.status,
+            Scan.profile,
+            Scan.pentest_id,
+            Scan.round,
+            Scan.created_at,
+            Scan.finished_at,
+            Scan.findings_total,
+            Scan.findings_new,
+            Scan.findings_reopened,
         )
-    }
+        .where(in_scope(Scan))
+        .ext(distinct_on(Scan.target_id))
+        .order_by(Scan.target_id, Scan.created_at.desc())
+    ):
+        last_scans[row.target_id] = TargetLastRunOut(
+            kind="round" if row.pentest_id is not None else "scan",
+            id=row.id,
+            status=row.status,
+            profile=row.profile,
+            round=row.round,
+            created_at=row.created_at,
+            finished_at=row.finished_at,
+            findings_total=row.findings_total,
+            findings_new=row.findings_new,
+            findings_reopened=row.findings_reopened,
+        )
 
     # A mobile app has analyses where another target has scans: its newest
-    # analysis is its "last scan", and an analysis that is stored has completed.
-    last_analyses = dict(
-        db.execute(
-            select(ApkAnalysis.target_id, func.max(ApkAnalysis.created_at))
-            .where(ApkAnalysis.project_id == project_id)
-            .group_by(ApkAnalysis.target_id)
-        ).all()
-    )
+    # analysis is its last run, and an analysis that is stored has completed.
+    last_builds: dict[uuid.UUID, TargetLastRunOut] = {}
+    for build in db.execute(
+        select(
+            ApkAnalysis.id,
+            ApkAnalysis.target_id,
+            ApkAnalysis.version_name,
+            ApkAnalysis.version_code,
+            ApkAnalysis.created_at,
+            ApkAnalysis.findings_total,
+            ApkAnalysis.findings_new,
+            ApkAnalysis.findings_reopened,
+        )
+        .where(in_scope(ApkAnalysis))
+        .ext(distinct_on(ApkAnalysis.target_id))
+        .order_by(ApkAnalysis.target_id, ApkAnalysis.created_at.desc())
+    ):
+        version = build.version_name or ""
+        if build.version_code:
+            version = f"{version} ({build.version_code})" if version else build.version_code
+        last_builds[build.target_id] = TargetLastRunOut(
+            kind="build",
+            id=build.id,
+            status=ScanStatus.COMPLETED,
+            version=version,
+            created_at=build.created_at,
+            finished_at=build.created_at,
+            findings_total=build.findings_total,
+            findings_new=build.findings_new,
+            findings_reopened=build.findings_reopened,
+        )
 
+    uploaders = _letter_uploaders(db, targets)
     out = []
     for t in targets:
         counts = open_counts.get(t.id, {})
-        last = last_scans.get(t.id)
-        last_at = last.created_at if last else None
-        last_status = last.status if last else None
-        if t.type == TargetType.MOBILE_APP and t.id in last_analyses:
-            last_at, last_status = last_analyses[t.id], ScanStatus.COMPLETED
+        last = last_builds.get(t.id) if t.type == TargetType.MOBILE_APP else None
+        last = last or last_scans.get(t.id)
         out.append(
             TargetSummaryOut(
-                **target_row_out(t).model_dump(),
+                **_row(t, viewer, uploaders).model_dump(),
                 open_findings={sev: counts.get(sev, 0) for sev in Severity},
-                last_scan_at=last_at,
-                last_scan_status=last_status,
+                last_scan_at=last.created_at if last else None,
+                last_scan_status=last.status if last else None,
+                last_run=last,
             )
         )
     return out
+
+
+def _letter_uploaders(
+    db: Session, targets: Sequence[Target]
+) -> dict[uuid.UUID, tuple[uuid.UUID, str]]:
+    """Who uploaded each signed letter the targets carry: document → (user, name)."""
+    ids = {t.letter_document_id for t in targets if t.letter_document_id is not None}
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(Document.id, User.id, User.name, User.email)
+        .join(User, User.id == Document.uploaded_by)
+        .where(Document.id.in_(ids))
+    )
+    return {doc_id: (user_id, name or email) for doc_id, user_id, name, email in rows}
+
+
+def _row(
+    target: Target, viewer: User, uploaders: dict[uuid.UUID, tuple[uuid.UUID, str]]
+) -> TargetRowOut:
+    """A target as its reader sees it: the gate's decision, what its Rules of
+    Engagement must cover, who uploaded its letter and whether the reader may
+    approve that letter (the four-eyes rule of _require_independent_reviewer)."""
+    row = target_row_out(target)
+    row.roe_needs = roe_needs(target)
+    row.roe_gaps = roe_gaps(target)
+    uploader = uploaders.get(target.letter_document_id) if target.letter_document_id else None
+    row.letter_uploaded_by_name = uploader[1] if uploader else None
+    row.can_approve_letter = bool(
+        uploader is not None
+        and target.verification_status == VerificationStatus.PENDING_REVIEW
+        and has_permission(viewer.role, Permission.TARGETS_VERIFY)
+        and uploader[0] != viewer.id
+        and target.created_by != viewer.id
+    )
+    return row
 
 
 @router.post(
@@ -390,8 +489,10 @@ def bulk_create_targets(
 
 @router.get("/targets/{target_id}", response_model=TargetRowOut)
 def get_target(target_id: uuid.UUID, user: TReader, db: DbSession) -> TargetRowOut:
-    """One target with its project and live gate decision, for the target page."""
-    return target_row_out(get_target_or_404(db, user, target_id))
+    """One target with its project and live gate decision, for the target page,
+    as its reader sees it (see _row)."""
+    target = get_target_or_404(db, user, target_id)
+    return _row(target, user, _letter_uploaders(db, [target]))
 
 
 @router.patch("/targets/{target_id}", response_model=TargetOut)

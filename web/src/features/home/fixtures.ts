@@ -1,25 +1,29 @@
 /* Sample records for the Home and Approvals tests: a fictional client, Acme
    Retail, with one active project and one draft, three targets, and the
-   roles' permissions as the API's matrix (api/app/rbac.py) gives them. */
+   roles' permissions as the API's matrix (api/app/rbac.py) gives them, as
+   the second UX review decided: testers triage, developers fix what is
+   assigned to them, leads accept risks. */
+import type { LetterReview, ScheduleRow } from "@/features/approvals/types";
 import type { FindingRow, Me, Project, Role, ScanRow, Severity } from "@/lib/types";
 import type { AiProposal, Pentest, TargetSummary } from "@/lib/types_ext";
 
 export const PERMISSIONS: Record<Role, string[]> = {
   Admin: [
     "users:read", "users:manage", "orgs:manage", "projects:read", "projects:manage", "projects:delete",
-    "targets:read", "targets:manage", "targets:verify", "scans:run", "findings:read", "findings:write",
-    "findings:triage", "reports:read", "reports:generate", "audit:read", "system:manage", "ai:propose", "ai:approve",
+    "targets:read", "targets:manage", "targets:verify", "scans:run", "scans:resume", "findings:read",
+    "findings:write", "findings:triage", "findings:fix", "findings:accept_risk", "reports:read",
+    "reports:generate", "audit:read", "system:manage", "ai:propose", "ai:approve",
   ],
   Lead: [
     "users:read", "projects:read", "projects:manage", "targets:read", "targets:manage", "targets:verify",
-    "scans:run", "findings:read", "findings:write", "findings:triage", "reports:read", "reports:generate",
-    "audit:read", "ai:propose", "ai:approve",
+    "scans:run", "scans:resume", "findings:read", "findings:write", "findings:triage", "findings:accept_risk",
+    "reports:read", "reports:generate", "audit:read", "ai:propose", "ai:approve",
   ],
   Tester: [
-    "projects:read", "targets:read", "scans:run", "findings:read", "findings:write", "reports:read",
-    "reports:generate", "ai:propose",
+    "projects:read", "targets:read", "scans:run", "findings:read", "findings:write", "findings:triage",
+    "reports:read", "reports:generate", "ai:propose",
   ],
-  Developer: ["projects:read", "targets:read", "findings:read", "findings:triage", "reports:read", "ai:propose"],
+  Developer: ["projects:read", "targets:read", "findings:read", "findings:fix", "reports:read", "ai:propose"],
   ClientViewer: ["projects:read", "findings:read", "reports:read"],
 };
 
@@ -182,6 +186,7 @@ export function scan(over: Partial<ScanRow>): ScanRow {
       estimated_requests: 78238,
       max_requests: 5000,
       rate_per_second: 4,
+      nuclei_rate_limit: 20,
       nuclei_timeout_seconds: 3600,
       destructive_classes: [],
       second_approver_required: false,
@@ -321,6 +326,75 @@ export function proposal(over: Partial<AiProposal>): AiProposal {
     reviewed_at: null,
     decision_note: "",
     created_at: new Date(Date.now() - 3600_000).toISOString(),
+    ...over,
+  };
+}
+
+/** A signed letter for the Admin portal, uploaded by Dana, waiting for review. */
+export function letter(over: Partial<LetterReview>): LetterReview {
+  return {
+    document_id: "d-letter",
+    filename: "admin-portal-authorization.pdf",
+    uploaded_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+    uploaded_by_name: "Dana Lead",
+    project_id: ACTIVE.id,
+    project_name: ACTIVE.name,
+    organization_name: ACTIVE.organization_name,
+    window_end: ACTIVE.window_end,
+    targets: [
+      {
+        id: ADMIN_PORTAL.id,
+        type: "web_app",
+        label: ADMIN_PORTAL.label,
+        hostname: ADMIN_PORTAL.hostname,
+        base_url: ADMIN_PORTAL.base_url,
+        registered_by_name: "Riko Tester",
+      },
+    ],
+    can_approve: true,
+    cannot_approve_reason: "",
+    ...over,
+  };
+}
+
+/** Riko's weekly quick scan of the Public API, waiting for its standing approval. */
+export function schedule(over: Partial<ScheduleRow>): ScheduleRow {
+  return {
+    id: "sch1",
+    project_id: ACTIVE.id,
+    target_id: API.id,
+    name: "Weekly passive",
+    profile: "quick",
+    intensity: "passive",
+    checks: null,
+    rate_per_second: null,
+    use_nuclei: false,
+    options: {},
+    cadence: "weekly",
+    interval_hours: null,
+    time_of_day: "02:00",
+    weekdays: [0],
+    cadence_label: "weekly on Mon at 02:00 UTC",
+    enabled: true,
+    next_run_at: at(3),
+    last_run_at: null,
+    last_result: "",
+    last_detail: "",
+    last_scan: null,
+    created_by: "u-tester",
+    changed_by: "u-tester",
+    changed_by_name: "Riko Tester",
+    approved_by: null,
+    approved_by_name: null,
+    approved_at: null,
+    second_approver_required: false,
+    approval_problem: "The schedule has no standing approval",
+    created_at: new Date(Date.now() - 40 * 60_000).toISOString(),
+    updated_at: new Date(Date.now() - 40 * 60_000).toISOString(),
+    target_label: API.label,
+    target_hostname: API.hostname,
+    project_name: ACTIVE.name,
+    organization_name: ACTIVE.organization_name,
     ...over,
   };
 }

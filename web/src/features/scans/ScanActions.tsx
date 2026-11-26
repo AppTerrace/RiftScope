@@ -1,13 +1,17 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, RotateCw, Square, X } from "lucide-react";
+import { Play, RotateCw, Square, X } from "lucide-react";
+import { useState } from "react";
 
-import { Button, DialogClose } from "@/components/ui";
+import { Button, Dialog, DialogClose, DialogContent, Field, inputClass } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
 import type { Scan } from "@/lib/types";
+import { planFacts } from "./planFacts";
 import { portsSpec } from "./ports";
 import { approvedToast, WAITING } from "./queue";
+import { fullDate } from "./scanWords";
 
 /** Approving, rejecting and stopping one scan, with what each refreshes and
  *  says. `can` is false for someone who may not run scans: every one of
@@ -37,10 +41,10 @@ function useScanDecision(scan: Scan) {
     onError: (e) => toast("Couldn't approve", { tone: "error", description: (e as ApiError).message }),
   });
   const reject = useMutation({
-    mutationFn: () => api.post<Scan>(`/scans/${scan.id}/reject`, {}),
+    mutationFn: (note: string) => api.post<Scan>(`/scans/${scan.id}/reject`, { note }),
     onSuccess: () => {
       invalidate();
-      toast("Plan rejected");
+      toast("Plan rejected", { description: "The person who asked sees your reason." });
     },
     onError: (e) => toast("Couldn't reject", { tone: "error", description: (e as ApiError).message }),
   });
@@ -62,94 +66,200 @@ function useScanDecision(scan: Scan) {
   return { can: can("scans:run"), needsOther, waiting, approve, reject, stop };
 }
 
-/** Inline approve/reject actions, reused in the dashboard and detail. */
+/** Stop for a scan that runs or waits in the queue. Nothing else: a plan is
+ *  decided at the foot of its review, with its facts in view, never from a
+ *  row of a list. */
 export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) {
-  const { can, needsOther, waiting, approve, reject, stop } = useScanDecision(scan);
+  const { can, waiting, stop } = useScanDecision(scan);
 
   // All actions call scans:run endpoints; viewers without it would only get a 403.
   if (!can) return null;
-
-  if (scan.status === "running" || waiting) {
-    // A stop already asked for (here or by someone else) is winding the run down.
-    const stopping = stop.isSuccess || (scan.status === "running" && !!scan.stop_requested);
-    return (
-      <Button
-        size={size}
-        variant="danger"
-        loading={stop.isPending}
-        disabled={stopping}
-        title={waiting ? "Take this scan out of the queue; it will not run" : undefined}
-        onClick={(e) => {
-          e.stopPropagation();
-          stop.mutate();
-        }}
-      >
-        <Square /> {stopping ? "Stopping…" : "Stop"}
-      </Button>
-    );
-  }
-
-  if (scan.status === "awaiting_approval") {
-    return (
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        <Button
-          size={size}
-          variant="danger"
-          loading={reject.isPending}
-          onClick={(e) => {
-            e.stopPropagation();
-            reject.mutate();
-          }}
-        >
-          <X /> Reject
-        </Button>
-        <Button
-          size={size}
-          variant="primary"
-          loading={approve.isPending}
-          disabled={needsOther}
-          title={needsOther ? "You requested this scan — a second person must approve it" : undefined}
-          onClick={(e) => {
-            e.stopPropagation();
-            approve.mutate();
-          }}
-        >
-          <Check /> {needsOther ? "Needs a second approver" : "Approve"}
-        </Button>
-      </div>
-    );
-  }
-  return null;
+  if (scan.status !== "running" && !waiting) return null;
+  // A stop already asked for (here or by someone else) is winding the run down.
+  const stopping = stop.isSuccess || (scan.status === "running" && !!scan.stop_requested);
+  return (
+    <Button
+      size={size}
+      variant="danger"
+      loading={stop.isPending}
+      disabled={stopping}
+      title={waiting ? "Take this scan out of the queue; it will not run" : undefined}
+      onClick={(e) => {
+        e.stopPropagation();
+        stop.mutate();
+      }}
+    >
+      <Square /> {stopping ? "Stopping…" : "Stop"}
+    </Button>
+  );
 }
 
-/** The decision on a plan, at the foot of the dialog that shows it — after
- *  the summary, not above it: who is recorded, then Reject and Approve.
- *  Renders nothing for a scan that waits for no decision, or for someone
- *  who may not make one. */
-export function PlanDecisionFooter({ scan }: { scan: Scan }) {
+/** What the confirmation before running a state-changing plan restates. */
+export interface PlanContext {
+  /** The target by name and port: "Patient portal · 127.0.0.1:8101". */
+  target: string;
+  project?: string;
+  windowEnd?: string | null;
+}
+
+/** The decision on a plan, at the foot of the review that shows it — after
+ *  the summary, not above it: who is recorded, then Reject and Approve and
+ *  run. Approving starts the run, so a plan that changes the target asks
+ *  once more, restating the target, the project, the window and what it
+ *  changes. Rejecting asks why: the person who asked reads it. Renders
+ *  nothing for a scan that waits for no decision, or for someone who may not
+ *  make one. `inDialog` adds Close. */
+export function PlanDecisionFooter({
+  scan,
+  context,
+  inDialog = true,
+}: {
+  scan: Scan;
+  context?: PlanContext;
+  inDialog?: boolean;
+}) {
   const { can, needsOther, approve, reject } = useScanDecision(scan);
+  const [confirming, setConfirming] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   if (!can || scan.status !== "awaiting_approval") return null;
+  const changes = planFacts(scan.plan, scan.destructive).changes;
   return (
     <DecisionBar
       note={needsOther ? "You asked for this scan: a second person must approve it." : "You are recorded as the approver."}
     >
-      <DialogClose asChild>
-        <Button size="sm">Close</Button>
-      </DialogClose>
-      <Button size="sm" variant="danger" loading={reject.isPending} onClick={() => reject.mutate()}>
-        <X /> Reject
+      {inDialog && (
+        <DialogClose asChild>
+          <Button size="sm">Close</Button>
+        </DialogClose>
+      )}
+      <Button size="sm" variant="danger" onClick={() => setRejecting(true)}>
+        <X /> Reject…
       </Button>
       <Button
         size="sm"
         variant="primary"
-        loading={approve.isPending}
+        loading={approve.isPending && !confirming}
         disabled={needsOther}
         title={needsOther ? "You requested this scan — a second person must approve it" : undefined}
-        onClick={() => approve.mutate()}
+        onClick={() => (changes.length > 0 ? setConfirming(true) : approve.mutate())}
       >
-        <Check /> {needsOther ? "Needs a second approver" : "Approve"}
+        <Play /> {needsOther ? "Needs a second approver" : "Approve and run"}
       </Button>
+      {confirming && (
+        <Dialog open onOpenChange={(o) => !o && setConfirming(false)}>
+          <DialogContent
+            title="Run a plan that changes the target?"
+            description="Approving starts it now, or as soon as a slot is free."
+            footer={
+              <>
+                <DialogClose asChild>
+                  <Button size="sm">Cancel</Button>
+                </DialogClose>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  loading={approve.isPending}
+                  onClick={() => approve.mutate(undefined, { onSuccess: () => setConfirming(false) })}
+                >
+                  <Play /> Run it now
+                </Button>
+              </>
+            }
+          >
+            <dl className="space-y-1.5 text-sm">
+              {context?.target && (
+                <div className="flex gap-2">
+                  <dt className="w-20 shrink-0 text-fg-muted">Target</dt>
+                  <dd className="min-w-0 text-fg [overflow-wrap:anywhere]">{context.target}</dd>
+                </div>
+              )}
+              {context?.project && (
+                <div className="flex gap-2">
+                  <dt className="w-20 shrink-0 text-fg-muted">Project</dt>
+                  <dd className="min-w-0 text-fg">{context.project}</dd>
+                </div>
+              )}
+              {context?.windowEnd && (
+                <div className="flex gap-2">
+                  <dt className="w-20 shrink-0 text-fg-muted">Window</dt>
+                  <dd className="min-w-0 text-fg">closes {fullDate(context.windowEnd)}</dd>
+                </div>
+              )}
+              <div className="flex gap-2">
+                <dt className="w-20 shrink-0 text-fg-muted">Changes</dt>
+                <dd className="min-w-0">
+                  <ul aria-label="What it changes on the target" className="space-y-0.5">
+                    {changes.map((c) => (
+                      <li key={c.title} className="text-danger [overflow-wrap:anywhere]">
+                        {c.title}
+                        {c.detail && <span className="text-fg-muted"> — {c.detail}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            </dl>
+          </DialogContent>
+        </Dialog>
+      )}
+      {rejecting && (
+        <RejectDialog
+          pending={reject.isPending}
+          onCancel={() => setRejecting(false)}
+          onReject={(note) => reject.mutate(note, { onSuccess: () => setRejecting(false) })}
+        />
+      )}
     </DecisionBar>
+  );
+}
+
+/** Why the plan is rejected: asked before it is, shown to the person who asked. */
+function RejectDialog({
+  pending,
+  onCancel,
+  onReject,
+}: {
+  pending: boolean;
+  onCancel: () => void;
+  onReject: (note: string) => void;
+}) {
+  const [note, setNote] = useState("");
+  const reason = note.trim();
+  return (
+    <Dialog open onOpenChange={(o) => !o && onCancel()}>
+      <DialogContent
+        title="Reject this plan?"
+        description="Nothing is sent. The person who asked can plan it again."
+        footer={
+          <>
+            <DialogClose asChild>
+              <Button size="sm">Cancel</Button>
+            </DialogClose>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={!reason}
+              title={reason ? undefined : "Say why first"}
+              loading={pending}
+              onClick={() => onReject(reason)}
+            >
+              <X /> Reject the plan
+            </Button>
+          </>
+        }
+      >
+        <Field id="reject-reason" label="Why" hint="Shown to the person who asked">
+          <textarea
+            id="reject-reason"
+            rows={3}
+            maxLength={2000}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className={cn(inputClass, "h-auto py-2")}
+          />
+        </Field>
+      </DialogContent>
+    </Dialog>
   );
 }
 

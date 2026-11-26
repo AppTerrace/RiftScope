@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -42,7 +42,6 @@ describe("SuppressionRulesPage", () => {
     );
     renderApp(<SuppressionRulesPage />, { permissions: ["findings:read", "findings:triage"], url: "/findings/rules" });
     expect(screen.getByRole("heading", { level: 1, name: "False-positive rules" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Findings" })).toHaveAttribute("href", "/findings");
     expect(await screen.findByText("2 rules · 4 findings marked")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "About False-positive rules" }));
@@ -65,5 +64,57 @@ describe("SuppressionRulesPage", () => {
     renderApp(<SuppressionRulesPage />, { permissions: ["findings:read", "findings:triage"] });
     expect(await screen.findByText("No false-positive rules")).toBeInTheDocument();
     expect(screen.queryByText(/rules ·/)).not.toBeInTheDocument();
+  });
+
+  it("links what a rule marked to those findings", async () => {
+    stubApi((method, path) =>
+      method === "GET" && path === "/suppression-rules" ? [rule({}), rule({ id: "r2", title: "Unused", suppressed_findings: 0 })] : undefined,
+    );
+    renderApp(<SuppressionRulesPage />, { permissions: ["findings:read", "findings:triage"] });
+    expect(
+      await screen.findByRole("link", { name: "3 findings marked by the rule for Missing security header: x-frame-options" }),
+    ).toHaveAttribute("href", "/findings?view=closed&rule=r1");
+    expect(within(screen.getByRole("row", { name: /Unused/ })).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("asks before an expiry that opens the findings it marked again", async () => {
+    const patches: unknown[] = [];
+    stubApi((method, path, body) => {
+      if (method === "GET" && path === "/suppression-rules") return [rule({})];
+      if (method === "PATCH" && path === "/suppression-rules/r1") {
+        patches.push(body);
+        return rule({ expires_on: (body as { expires_on: string }).expires_on });
+      }
+      return undefined;
+    });
+    renderApp(<SuppressionRulesPage />, { permissions: ["findings:read", "findings:triage"] });
+    const row = within(await screen.findByRole("row", { name: /Missing security header/ }));
+    expect(row.getByText(/^Never/)).toBeInTheDocument();
+    await userEvent.click(row.getByRole("button", { name: /Set an expiry of the rule/ }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Set when the rule expires" }));
+    // Nothing is saved on picking a day: the dialog asks first, and says what follows.
+    await userEvent.type(dialog.getByLabelText("Last day the rule applies"), "2099-06-30");
+    expect(patches).toEqual([]);
+    expect(dialog.getByRole("status")).toHaveTextContent("the 3 findings it marked are open again");
+    await userEvent.click(dialog.getByRole("button", { name: "Set expiry" }));
+    await waitFor(() => expect(patches).toEqual([{ expires_on: "2099-06-30" }]));
+  });
+
+  it("leaves a rule for a whole project to a Lead or Admin", async () => {
+    stubApi((method, path) =>
+      method === "GET" && path === "/suppression-rules" ? [rule({ scope: "project", target_id: null, target_label: null })] : undefined,
+    );
+    const tester = renderApp(<SuppressionRulesPage />, { permissions: ["findings:read", "findings:triage"] });
+    const row = within(await screen.findByRole("row", { name: /Missing security header/ }));
+    expect(row.getByText(/Lead or Admin/)).toBeInTheDocument();
+    expect(row.getByRole("switch")).toBeDisabled();
+    expect(row.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
+    expect(row.queryByRole("button", { name: /expiry/ })).not.toBeInTheDocument();
+    tester.unmount();
+
+    renderApp(<SuppressionRulesPage />, { permissions: ["findings:read", "findings:triage", "projects:manage"] });
+    const lead = within(await screen.findByRole("row", { name: /Missing security header/ }));
+    expect(lead.getByRole("switch")).toBeEnabled();
+    expect(lead.getByRole("button", { name: /Delete/ })).toBeInTheDocument();
   });
 });

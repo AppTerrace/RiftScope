@@ -110,8 +110,12 @@ describe("TargetScanSettingsPanel", () => {
     renderPanel(target());
     // A field's explanation is still what a reader hears on it.
     expect(screen.getByLabelText("Excluded paths")).toHaveAccessibleDescription(
-      "One path prefix per line The scanner never requests them; each refusal is in the scan's request log.",
+      "One path prefix per line, such as /admin/ The scanner never requests them; each refusal is in the scan's request log.",
     );
+    // An example is a hint under the field, never a value that looks entered.
+    for (const field of ["Excluded paths", "Extra request headers", "Reset form path", "Account field", "Account you own"]) {
+      expect(screen.getByLabelText(field)).not.toHaveAttribute("placeholder");
+    }
     expect(screen.queryByText(/skip certificate verification/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "About Accept this target's certificate" }));
     expect(

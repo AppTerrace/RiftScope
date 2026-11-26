@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, FileCheck2, FileText, Globe, ScanLine } from "lucide-react";
+import { Check, FileCheck2, FileText, Globe, ScanLine, ShieldOff } from "lucide-react";
 import { useRef, useState } from "react";
 
 import {
   Button,
   CopyField,
+  Dialog,
+  DialogContent,
   InfoTip,
   LoadingState,
   Panel,
@@ -19,11 +21,17 @@ import { absoluteTime, dateTime } from "@/lib/format";
 import { VERIFICATION_METHOD, VERIFICATION_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type {
+  ScanRow,
   Target,
   VerificationAttempt,
   VerificationInstructions,
   VerificationMethod,
 } from "@/lib/types";
+import type { TargetRow } from "@/lib/types_ext";
+import { LETTER_REVIEWER } from "./SharedLetter";
+
+/** A target as its page has it: with whether its reader may approve its letter. */
+type VerifiedTarget = Target & Partial<Pick<TargetRow, "can_approve_letter" | "letter_uploaded_by_name">>;
 
 /** A bare IP has no DNS name to hold a TXT record. */
 function isIpHost(hostname: string): boolean {
@@ -32,11 +40,12 @@ function isIpHost(hostname: string): boolean {
 
 /** Proving the right to test this target: the check or letter, the second
  *  reviewer's approval, marking it ready, and every attempt so far. */
-export function TargetVerificationPanel({ target }: { target: Target }) {
+export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) {
   const { can } = useAuth();
   const qc = useQueryClient();
   const canVerify = can("targets:verify");
   const canManage = can("targets:manage");
+  const [revoking, setRevoking] = useState(false);
   // A range is many hosts: only a letter that names it speaks for all of them.
   const range = target.type === "network_range";
   const ipHost = isIpHost(target.hostname);
@@ -103,14 +112,22 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
     mutationFn: () => api.post<Target>(`/targets/${target.id}/verification/revoke`),
     onSuccess: () => {
       invalidate();
+      // Running scans stopped: the runs follow.
+      qc.invalidateQueries({ queryKey: ["target", target.id, "scans"] });
+      setRevoking(false);
       toast("Verification revoked", { tone: "success", description: "Target returned to draft." });
     },
-    onError: (e) => toast("Couldn't revoke", { tone: "error", description: (e as ApiError).message }),
+    onError: (e) => {
+      setRevoking(false);
+      toast("Couldn't revoke", { tone: "error", description: (e as ApiError).message });
+    },
   });
 
   const vs = VERIFICATION_STATUS[target.verification_status];
   const verified = target.verification_status === "verified";
   const pendingReview = target.verification_status === "pending_review";
+  // The API answers for its reader: an older answer without it leaves the button to the API.
+  const mayApprove = target.can_approve_letter !== false;
 
   return (
     <Panel>
@@ -210,9 +227,12 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
 
         {pendingReview && (
           <div className="rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
-            <div className="flex items-center gap-2 text-sm text-fg">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-fg">
               <FileCheck2 className="size-4 text-fg-muted" />
-              A signed letter is awaiting review.
+              Letter in review
+              {target.letter_uploaded_by_name && (
+                <span className="text-fg-muted">· uploaded by {target.letter_uploaded_by_name}</span>
+              )}
             </div>
             {/* Whoever approves it, or waits for the approval, can read what was submitted. */}
             {target.letter_document_id && (
@@ -228,14 +248,13 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
                   variant="primary"
                   size="sm"
                   className="mt-3"
+                  disabled={!mayApprove}
                   loading={approveLetter.isPending}
                   onClick={() => approveLetter.mutate()}
                 >
                   <Check /> Approve letter
                 </Button>
-                <p className="mt-2 text-xs text-fg-subtle">
-                  Only a reviewer other than the one who registered the target can approve.
-                </p>
+                {!mayApprove && <p className="mt-2 text-xs text-fg-muted">{LETTER_REVIEWER}</p>}
               </>
             )}
           </div>
@@ -254,16 +273,18 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
                   : "Mark ready to allow scans."}
               </div>
             </div>
-            {canManage &&
-              (target.status === "ready" ? (
-                <Button size="sm" variant="danger" loading={revoke.isPending} onClick={() => revoke.mutate()}>
-                  Revoke
-                </Button>
-              ) : (
+            <div className="flex shrink-0 flex-wrap justify-end gap-2">
+              {canManage && target.status !== "ready" && (
                 <Button size="sm" variant="primary" loading={markReady.isPending} onClick={() => markReady.mutate()}>
                   Mark ready
                 </Button>
-              ))}
+              )}
+              {canVerify && (
+                <Button size="sm" variant="danger" onClick={() => setRevoking(true)}>
+                  Revoke verification…
+                </Button>
+              )}
+            </div>
           </div>
         )}
 
@@ -299,6 +320,74 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
           )}
         </div>
       </div>
+      {canVerify && (
+        <RevokeDialog
+          target={target}
+          open={revoking}
+          pending={revoke.isPending}
+          onOpenChange={setRevoking}
+          onRevoke={() => revoke.mutate()}
+        />
+      )}
     </Panel>
+  );
+}
+
+/** The confirmation of "Revoke verification…": consent is withdrawn, so the
+ *  target goes back to draft and what is running on it stops. */
+function RevokeDialog({
+  target,
+  open,
+  pending,
+  onOpenChange,
+  onRevoke,
+}: {
+  target: Target;
+  open: boolean;
+  pending: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRevoke: () => void;
+}) {
+  // The target page's own list of runs, by its key: what would stop.
+  const scans = useQuery({
+    queryKey: ["target", target.id, "scans", "page"],
+    queryFn: () => api.getPage<ScanRow>(`/targets/${target.id}/scans`),
+    enabled: open,
+  });
+  const items = scans.data?.items ?? [];
+  const running = items.filter((s) => s.status === "running").length;
+  const waiting = items.filter((s) => s.status === "approved" || s.status === "queued").length;
+  const name = target.label || target.hostname;
+  return (
+    <Dialog open={open} onOpenChange={(o) => !pending && onOpenChange(o)}>
+      <DialogContent
+        title="Revoke the verification?"
+        description={<span className="font-mono text-xs">{target.base_url}</span>}
+        footer={
+          <>
+            <Button size="sm" disabled={pending} onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="danger" loading={pending} onClick={onRevoke}>
+              <ShieldOff /> Revoke verification
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2 text-sm text-fg-muted">
+          <p>
+            <span className="font-medium text-fg">{name}</span> goes back to draft: nothing can be sent to it until its
+            ownership is verified again.
+          </p>
+          <p className="font-medium text-fg">
+            {running > 0
+              ? `${running.toLocaleString()} running scan${running === 1 ? "" : "s"} stop${running === 1 ? "s" : ""} now.`
+              : "A scan running on it would stop at once; none is running now."}
+            {waiting > 0 &&
+              ` ${waiting.toLocaleString()} approved or queued scan${waiting === 1 ? "" : "s"} will not start.`}
+          </p>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

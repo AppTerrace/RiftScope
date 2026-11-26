@@ -1,20 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import {
-  ChevronDown,
-  ChevronRight,
-  KeyRound,
-  Keyboard,
-  LockKeyhole,
-  LogOut,
-  Menu,
-  Monitor,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
-  Sun,
-  X,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, Info, KeyRound, Keyboard, LockKeyhole, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
@@ -41,9 +26,11 @@ import { useAuth } from "@/features/auth/useAuth";
 import { LicenseBanner } from "@/features/licensing/LicenseBanner";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { ADMIN_ENTRY, ADMIN_NAV, GROUPS, NAV, adminNavFor, canSee, navFor, type NavItem } from "@/lib/nav";
+import { ADMIN_ENTRY, ADMIN_NAV, GROUPS, NAV, START_ACTIONS, adminNavFor, canSee, navFor, type NavItem } from "@/lib/nav";
+import { ROLE_LABEL, UNRESOLVED_STATUSES, scanLabel } from "@/lib/labels";
+import { recentKindOf, rememberRecent } from "@/lib/recent";
 import type { Theme } from "@/lib/theme";
-import type { Finding, FindingViewCounts, Project } from "@/lib/types";
+import type { Finding, FindingSummary, FindingViewCounts, Project, ScanRow } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { modKey, useHotkeys } from "@/lib/useHotkeys";
@@ -56,7 +43,7 @@ import { StatusBar } from "./StatusBar";
 const SIDEBAR_KEY = "rs-sidebar-collapsed";
 
 /** How a role reads in the header (the API sends "ClientViewer"). */
-const ROLE_LABEL: Record<string, string> = { ClientViewer: "Client viewer" };
+
 
 function getStoredSidebarCollapsed(): boolean {
   try {
@@ -110,11 +97,14 @@ interface Crumb {
  *  they show; they read the same cached queries those pages load, so this
  *  costs no extra request. */
 function useBreadcrumbs(pathname: string): Crumb[] {
+  const { can } = useAuth();
   const projectMatch = useMatch("/projects/:id");
-  const targetMatch = useMatch("/projects/:projectId/targets/:targetId");
+  const targetMatch = useMatch("/targets/:targetId");
+  const scanMatch = useMatch("/scans/:scanId");
   const findingMatch = useMatch("/findings/:findingId");
   const projectId = projectMatch?.params.id;
   const targetId = targetMatch?.params.targetId;
+  const scanId = scanMatch?.params.scanId;
   const findingId = findingMatch && findingMatch.params.findingId !== "rules" ? findingMatch.params.findingId : undefined;
   const project = useQuery({
     queryKey: ["project", projectId],
@@ -125,7 +115,14 @@ function useBreadcrumbs(pathname: string): Crumb[] {
   const target = useQuery({
     queryKey: ["target", targetId],
     queryFn: () => api.get<TargetRow>(`/targets/${targetId}`),
-    enabled: !!targetId,
+    // A role that may not read targets is told so by the page; the trail asks nothing.
+    enabled: !!targetId && can("targets:read"),
+    retry: false,
+  });
+  const scan = useQuery({
+    queryKey: ["scan", scanId],
+    queryFn: () => api.get<ScanRow>(`/scans/${scanId}`),
+    enabled: !!scanId && can("targets:read"),
     retry: false,
   });
   const finding = useQuery({
@@ -137,7 +134,8 @@ function useBreadcrumbs(pathname: string): Crumb[] {
 
   // Account pages are reached from the account menu, not the sidebar.
   if (pathname === "/account/tokens") return [{ label: "Account" }, { label: "API tokens" }];
-  if (pathname === "/gallery") return [{ label: "Admin", to: "/admin" }, { label: "Design system" }];
+  if (pathname === "/gallery") return [{ label: "About RiftScope", to: "/about" }, { label: "Design system" }];
+  if (pathname === "/about") return [{ label: "About RiftScope" }];
   const current = navFor(pathname);
   if (!current) return [{ label: "Not found" }];
   if (current.id === ADMIN_ENTRY.id) {
@@ -146,13 +144,15 @@ function useBreadcrumbs(pathname: string): Crumb[] {
     return [{ label: "Admin", to: "/admin" }, { label: page.label }];
   }
   if (projectId) return [{ label: "Projects", to: "/projects" }, { label: project.data?.name ?? "Project" }];
+  // A target and a scan sit in their own sections; where they belong (project,
+  // client, target) is named in the page's own header.
   if (targetId) {
     const t = target.data;
-    return [
-      { label: "Projects", to: "/projects" },
-      { label: t?.project_name ?? "Project", to: `/projects/${t?.project_id ?? targetMatch?.params.projectId}` },
-      { label: t ? t.label || t.hostname : "Target" },
-    ];
+    return [{ label: "Targets", to: "/targets" }, { label: t ? t.label || t.hostname : "Target" }];
+  }
+  if (scanId) {
+    const s = scan.data;
+    return [{ label: "Scans", to: "/scans" }, { label: s ? scanLabel(s) : "Scan" }];
   }
   if (pathname === "/findings/rules") {
     return [{ label: "Findings", to: "/findings" }, { label: "False-positive rules" }];
@@ -292,16 +292,40 @@ export function AppShell() {
 
   const visible = NAV.filter((n) => canSee(n, can));
   const showAdmin = ADMIN_NAV.slice(1).some((n) => canSee(n, can));
+  const client = user?.role === "ClientViewer";
   const views = useQuery({
     queryKey: ["findings", "views"],
     queryFn: () => api.get<FindingViewCounts>("/findings/views"),
-    enabled: can("findings:read"),
+    enabled: can("findings:read") && !client,
+    staleTime: 60_000,
+  });
+  // A client viewer's counts come by status, as their Findings page reads them.
+  const everyStatus = useQuery({
+    queryKey: ["findings", "summary", "by-status"],
+    queryFn: () => api.get<FindingSummary>("/findings/summary"),
+    enabled: can("findings:read") && client,
     staleTime: 60_000,
   });
   const pending = usePendingApprovals();
-  const counts = { findings: views.data?.open, approvals: pending.count };
+  // The Findings badge counts the queue this person opens on: their own
+  // assigned findings for a developer; for a client viewer, the confirmed
+  // open findings, not those still awaiting the testers' review; open work
+  // for everyone else.
+  const findingsCount = client
+    ? confirmedOpen(everyStatus.data)
+    : user?.role === "Developer"
+      ? views.data?.mine
+      : views.data?.open;
+  const counts = { findings: findingsCount, approvals: pending.count };
 
   const crumbs = useBreadcrumbs(location.pathname);
+  // Remember the record on screen, for the command palette's "Recently opened".
+  const recentLabel = crumbs[crumbs.length - 1]?.label ?? "";
+  useEffect(() => {
+    const kind = recentKindOf(location.pathname);
+    const generic = ["Project", "Target", "Scan", "Finding"].includes(recentLabel);
+    if (kind && recentLabel && !generic) rememberRecent({ kind, label: recentLabel, to: location.pathname });
+  }, [location.pathname, recentLabel]);
   // Tab title: most specific first ("Storefront · Q4 Assessment · Projects · RiftScope").
   useDocumentTitle(...crumbs.map((c) => c.label).reverse());
 
@@ -312,6 +336,10 @@ export function AppShell() {
     onGo: (key) => {
       const target = [...visible, ...ADMIN_NAV.filter((n) => canSee(n, can))].find((n) => n.key === key);
       if (target) navigate(target.to);
+    },
+    onStart: (key) => {
+      const action = START_ACTIONS.find((a) => a.key === key && can(a.permission));
+      if (action) navigate(action.to);
     },
   });
 
@@ -475,6 +503,9 @@ export function AppShell() {
                 <DropdownMenuItem onSelect={() => setHelpOpen(true)} shortcut={<Kbd>?</Kbd>}>
                   <Keyboard /> Keyboard shortcuts
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => navigate("/about")}>
+                  <Info /> About RiftScope
+                </DropdownMenuItem>
                 <DropdownMenuItem destructive onSelect={() => void logout()}>
                   <LogOut /> Sign out
                 </DropdownMenuItem>
@@ -537,4 +568,12 @@ export function AppShell() {
       <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
     </div>
   );
+}
+
+/** Findings still needing work that the testers have confirmed: every
+ *  unresolved status but "open", which awaits their review. */
+function confirmedOpen(summary: FindingSummary | undefined): number | undefined {
+  if (!summary) return undefined;
+  const unresolved = UNRESOLVED_STATUSES.reduce((n, s) => n + (summary.by_status[s] ?? 0), 0);
+  return unresolved - (summary.by_status.open ?? 0);
 }

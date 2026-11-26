@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Plus } from "lucide-react";
+import { AlertTriangle, FileCheck2, Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import {
   Badge,
@@ -22,16 +22,18 @@ import {
 } from "@/components/ui";
 import { apkAnalysed } from "@/features/apk/analysed";
 import { ApkFileField } from "@/features/apk/ApkFileField";
+import { useAuth } from "@/features/auth/useAuth";
 import { licenseName, neededLabel } from "@/features/licensing/editions";
 import { ENTITLEMENTS_KEY, useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { displayAddress } from "@/lib/format";
 import { TARGET_TYPE } from "@/lib/labels";
 import { targetPath } from "@/lib/nav";
-import { toast } from "@/lib/toast";
-import type { Project, TargetBulkOutcome, TargetBulkResult, TargetType } from "@/lib/types";
+import type { Project, TargetBulkOutcome, TargetBulkResult, TargetBulkRow, TargetType } from "@/lib/types";
 import type { ApkAnalysisDetail } from "@/lib/types_apk";
 import { uploadInPieces, type UploadProgress } from "@/lib/upload";
+import { VerifyWithLetterDialog } from "./SharedLetter";
 
 /** Matches the API's per-paste limit. */
 const MAX_LINES = 256;
@@ -62,16 +64,27 @@ function entryLines(text: string): string[] {
  *  scheme, so none is asked.
  *
  *  A mobile app has no address: it is added by uploading its APK, which is
- *  analysed on the spot and becomes a target named after the app's package. */
+ *  analysed on the spot and becomes a target named after the app's package.
+ *
+ *  Opened from a project's page it adds to that `project`; from the Targets
+ *  page the project is its first field, chosen from `projects`. Once targets
+ *  are added it ends on how to verify them: one letter for them all, or one by
+ *  one — none can be scanned until then. */
 export function AddTargetsDialog({
-  project,
+  project: fixed,
+  projects = [],
+  projectsPending = false,
   open: openProp,
   onOpenChange,
   trigger,
   showProject = false,
 }: {
-  project: Project;
-  /** Opened from elsewhere (the Targets page's project menu) instead of by its own button. */
+  /** The project they go to; without it, they go to one of `projects`. */
+  project?: Project;
+  /** The projects to choose from, when no `project` is given. */
+  projects?: Project[];
+  projectsPending?: boolean;
+  /** Opened from elsewhere (the Targets page) instead of by its own button. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** The button that opens it; null for none. */
@@ -80,12 +93,21 @@ export function AddTargetsDialog({
   showProject?: boolean;
 }) {
   const qc = useQueryClient();
+  const { can } = useAuth();
   const [openState, setOpenState] = useState(false);
   const open = openProp ?? openState;
   const setOpen = (o: boolean) => {
     if (openProp === undefined) setOpenState(o);
     onOpenChange?.(o);
   };
+  // One project to choose is chosen already.
+  const [chosenId, setChosenId] = useState("");
+  const project =
+    fixed ?? projects.find((p) => p.id === chosenId) ?? (projects.length === 1 ? projects[0]! : null);
+  // What was added, once it is: the dialog then asks how to verify them.
+  const [added, setAdded] = useState<{ rows: TargetBulkRow[]; skipped: number } | null>(null);
+  const [oneByOne, setOneByOne] = useState(false);
+  const [letterFor, setLetterFor] = useState<{ project: Project; rows: TargetBulkRow[] } | null>(null);
   const [type, setType] = useState<TargetType>("web_app");
   const [scheme, setScheme] = useState<Scheme>("https");
   const [text, setText] = useState("");
@@ -106,27 +128,23 @@ export function AddTargetsDialog({
 
   const body = (dryRun: boolean) => ({ type, default_scheme: scheme, lines, dry_run: dryRun });
   const preview = useMutation({
-    mutationFn: () => api.post<TargetBulkResult>(`/projects/${project.id}/targets/bulk`, body(true)),
+    mutationFn: () => api.post<TargetBulkResult>(`/projects/${project!.id}/targets/bulk`, body(true)),
   });
   const create = useMutation({
-    mutationFn: () => api.post<TargetBulkResult>(`/projects/${project.id}/targets/bulk`, body(false)),
+    mutationFn: () => api.post<TargetBulkResult>(`/projects/${project!.id}/targets/bulk`, body(false)),
     onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: ["project-targets", project.id] });
+      qc.invalidateQueries({ queryKey: ["project-targets", project!.id] });
       qc.invalidateQueries({ queryKey: ["targets"] });
       qc.invalidateQueries({ queryKey: ENTITLEMENTS_KEY }); // active targets in use
-      const skipped = r.rows.length - r.created;
-      toast(`Added ${r.created} target${r.created === 1 ? "" : "s"}`, {
-        tone: "success",
-        description: skipped
-          ? `${skipped} line${skipped === 1 ? "" : "s"} skipped. Verify ownership before marking targets ready.`
-          : "Verify ownership before marking them ready.",
+      setAdded({
+        rows: r.rows.filter((row) => row.outcome === "created" && row.target_id),
+        skipped: r.rows.length - r.created,
       });
-      close();
     },
   });
 
   const addApp = useMutation({
-    mutationFn: () => uploadInPieces<ApkAnalysisDetail>("apk", `/projects/${project.id}/apk`, apk!, setProgress),
+    mutationFn: () => uploadInPieces<ApkAnalysisDetail>("apk", `/projects/${project!.id}/apk`, apk!, setProgress),
     onSettled: () => setProgress(null),
     onSuccess: (a) => {
       apkAnalysed(qc, a);
@@ -138,20 +156,23 @@ export function AddTargetsDialog({
 
   // Re-check the paste shortly after typing stops, so the preview tracks the text.
   const { mutate: runPreview, reset: resetPreview } = preview;
+  const projectId = project?.id;
   useEffect(() => {
     window.clearTimeout(timer.current);
-    if (!open || mobile || entries === 0 || tooMany) {
+    if (!open || mobile || !projectId || entries === 0 || tooMany) {
       resetPreview();
       return;
     }
     timer.current = window.setTimeout(() => runPreview(), PREVIEW_DEBOUNCE_MS);
     return () => window.clearTimeout(timer.current);
-  }, [open, mobile, text, type, scheme, entries, tooMany, runPreview, resetPreview]);
+  }, [open, mobile, projectId, text, type, scheme, entries, tooMany, runPreview, resetPreview]);
 
   function close() {
     setOpen(false);
     setText("");
     setApk(null);
+    setAdded(null);
+    setOneByOne(false);
     preview.reset();
     create.reset();
     addApp.reset();
@@ -167,12 +188,36 @@ export function AddTargetsDialog({
 
   function onSubmit(ev: FormEvent) {
     ev.preventDefault();
+    if (!project) return;
     if (mobile) {
       if (apk && !addApp.isPending) addApp.mutate();
     } else if (ready) create.mutate();
   }
 
-  return (
+  const dialog = added && project ? (
+    <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
+      {trigger === undefined ? (
+        <Button variant="primary" size="sm" onClick={() => setOpen(true)}>
+          <Plus /> Add targets
+        </Button>
+      ) : (
+        trigger
+      )}
+      <AddedTargets
+        project={project}
+        rows={added.rows}
+        skipped={added.skipped}
+        oneByOne={oneByOne}
+        canVerify={can("targets:verify")}
+        onOneByOne={() => setOneByOne(true)}
+        onLetter={() => {
+          setLetterFor({ project, rows: added.rows });
+          close();
+        }}
+        onDone={close}
+      />
+    </Dialog>
+  ) : (
     // An upload in flight is not abandoned by a stray click outside.
     <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : addApp.isPending ? undefined : close())}>
       {trigger === undefined ? (
@@ -209,7 +254,14 @@ export function AddTargetsDialog({
               </Button>
             </DialogClose>
             {mobile ? (
-              <Button type="submit" form="add-targets" size="sm" variant="primary" disabled={!apk} loading={addApp.isPending}>
+              <Button
+                type="submit"
+                form="add-targets"
+                size="sm"
+                variant="primary"
+                disabled={!apk || !project}
+                loading={addApp.isPending}
+              >
                 Add mobile app
               </Button>
             ) : (
@@ -221,10 +273,34 @@ export function AddTargetsDialog({
         }
       >
         <form id="add-targets" className="space-y-4" onSubmit={onSubmit}>
-          {showProject && (
+          {!fixed && (
+            <Field
+              id="bt-project"
+              label="Project"
+              hint={!projectsPending && projects.length === 0 ? "No project is open." : undefined}
+            >
+              <Select
+                value={project?.id ?? ""}
+                onValueChange={setChosenId}
+                disabled={addApp.isPending || create.isPending}
+              >
+                <SelectTrigger id="bt-project">
+                  <SelectValue placeholder={projectsPending ? "Loading…" : "Choose a project"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id} hint={p.status === "draft" ? "Draft" : p.organization_name}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+          {fixed && showProject && (
             <p className="text-sm text-fg-muted">
-              To <span className="font-medium text-fg">{project.name}</span>
-              {project.organization_name && ` · ${project.organization_name}`}
+              To <span className="font-medium text-fg">{fixed.name}</span>
+              {fixed.organization_name && ` · ${fixed.organization_name}`}
             </p>
           )}
           <div className="flex flex-wrap items-end gap-4">
@@ -387,5 +463,107 @@ export function AddTargetsDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+
+  return (
+    <>
+      {dialog}
+      {letterFor && (
+        <VerifyWithLetterDialog
+          project={letterFor.project}
+          targets={letterFor.rows.map((r) => ({ id: r.target_id!, base_url: r.base_url ?? r.input, label: r.label }))}
+          open
+          onOpenChange={(o) => !o && setLetterFor(null)}
+          onDone={() => setLetterFor(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/** Where adding targets ends: what was added, and how to verify it — one
+ *  signed letter for them all, or each on its own page. */
+function AddedTargets({
+  project,
+  rows,
+  skipped,
+  oneByOne,
+  canVerify,
+  onOneByOne,
+  onLetter,
+  onDone,
+}: {
+  project: Project;
+  rows: TargetBulkRow[];
+  skipped: number;
+  oneByOne: boolean;
+  canVerify: boolean;
+  onOneByOne: () => void;
+  onLetter: () => void;
+  onDone: () => void;
+}) {
+  const n = rows.length;
+  const these = n === 1 ? "this one" : `these ${n.toLocaleString()}`;
+  return (
+    <DialogContent
+      className="max-w-lg"
+      title={`Added ${n.toLocaleString()} target${n === 1 ? "" : "s"}`}
+      description={
+        <>
+          To <span className="font-medium text-fg">{project.name}</span>
+          {skipped > 0 && ` · ${skipped.toLocaleString()} line${skipped === 1 ? "" : "s"} skipped`}
+        </>
+      }
+      footer={
+        <>
+          <Button size="sm" onClick={onDone}>
+            {canVerify && n > 0 && !oneByOne ? "Later" : "Done"}
+          </Button>
+          {canVerify && n > 0 && !oneByOne && (
+            <>
+              <Button size="sm" onClick={onOneByOne}>
+                One by one
+              </Button>
+              <Button size="sm" variant="primary" onClick={onLetter}>
+                <FileCheck2 /> Verify {these} with one letter
+              </Button>
+            </>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {n > 0 && (
+          <p className="text-sm text-fg">
+            {n === 1 ? "It can't" : "None can"} be scanned until {n === 1 ? "its" : "each one's"} ownership is
+            verified.
+          </p>
+        )}
+        <ul
+          aria-label="Added"
+          className="max-h-64 divide-y divide-border overflow-y-auto rounded-[var(--radius-md)] border border-border"
+        >
+          {rows.map((r) => (
+            <li key={r.target_id} className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs">
+              <span className="min-w-0">
+                <span className="block truncate font-mono text-fg">{displayAddress(r.base_url ?? r.input)}</span>
+                {r.label && <span className="block truncate text-fg-subtle">{r.label}</span>}
+              </span>
+              {oneByOne && (
+                <Button asChild size="sm" variant="ghost">
+                  <Link
+                    to={`${targetPath(project.id, r.target_id!)}?tab=settings`}
+                    aria-label={`Verify ${r.label || displayAddress(r.base_url ?? r.input)}`}
+                    onClick={onDone}
+                  >
+                    Verify
+                  </Link>
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </DialogContent>
   );
 }

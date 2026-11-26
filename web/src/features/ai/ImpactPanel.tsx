@@ -36,7 +36,6 @@ export function ImpactPanel({
           <h2 className="text-sm font-medium text-fg">What the proposals came to</h2>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <OversightExport days={days} />
           <Segmented<`${Period}`>
             label="Period"
             value={`${days}`}
@@ -113,7 +112,7 @@ function Figure({ label, value, sub }: { label: string; value: ReactNode; sub: R
 /** The record of human oversight for the period, as a spreadsheet: every
  *  proposal with who asked, what answered and where, and who decided. For
  *  whoever reads the audit log. */
-function OversightExport({ days }: { days: Period }) {
+export function OversightExport({ days }: { days: Period }) {
   const { can } = useAuth();
   const download = useMutation({
     mutationFn: () => api.get<AiOversightRow[]>(`/ai/oversight?days=${days}`),

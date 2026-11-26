@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, Lock, Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
+  Badge,
   Button,
   Dialog,
   DialogClose,
@@ -12,6 +14,7 @@ import {
   ErrorState,
   Field,
   Input,
+  inputClass,
   Panel,
   Table,
   TableSkeleton,
@@ -22,32 +25,71 @@ import {
   Tr,
   UsageMeter,
 } from "@/components/ui";
+import { stamp } from "@/features/admin/when";
 import { useAuth } from "@/features/auth/useAuth";
 import { licenseName } from "@/features/licensing/editions";
 import { ENTITLEMENTS_KEY, useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
-import { dateTime } from "@/lib/format";
+import { cn } from "@/lib/cn";
+import { PROJECT_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
-import type { Organization } from "@/lib/types";
+import type { Organization, Project, UserRow } from "@/lib/types";
 
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+
+/** The client organizations, each with its projects and the people pinned to
+ *  it. A row opens the organization: its name and notes can be changed there. */
 export function OrganizationsPage() {
   const { can } = useAuth();
   const canManage = can("orgs:manage");
+  const [params, setParams] = useSearchParams();
   const query = useQuery({
     queryKey: ["organizations"],
     queryFn: () => api.get<Organization[]>("/organizations"),
+  });
+  const projects = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api.get<Project[]>("/projects"),
+    enabled: can("projects:read"),
+  });
+  const users = useQuery({
+    queryKey: ["users"],
+    queryFn: () => api.get<UserRow[]>("/users"),
+    enabled: can("users:read"),
   });
   const ent = useEntitlements();
   // Only a limit that is set is shown; at it, a new organization is refused.
   const limit = ent.limit("organizations");
   const full = ent.full("organizations");
 
+  const openId = params.get("org");
+  const open = (id: string | null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (id) next.set("org", id);
+        else next.delete("org");
+        return next;
+      },
+      { replace: true },
+    );
+  const orgs = query.data ?? [];
+  const opened = orgs.find((o) => o.id === openId) ?? null;
+  const projectsOf = (id: string) => (projects.data ?? []).filter((p) => p.organization_id === id);
+  const peopleOf = (id: string) => (users.data ?? []).filter((u) => u.organization_id === id);
+
   return (
     <div>
       <PageHeader
         title="Organizations"
-        description="The client organizations you run projects for."
-        info="Client viewers only ever see their own."
+        description={
+          query.data
+            ? [plural(orgs.length, "organization"), projects.data ? plural(projects.data.length, "project") : ""]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined
+        }
+        info="The client organizations you run projects for. Client viewers, and developers pinned to one, see that organization's projects alone; the notes are the team's own and are never shown to the client."
         actions={
           canManage && (
             <>
@@ -67,28 +109,51 @@ export function OrganizationsPage() {
         )}
         <Panel className="overflow-hidden">
           {query.isPending ? (
-            <TableSkeleton rows={3} cols={3} />
+            <TableSkeleton rows={3} cols={4} />
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
-          ) : query.data && query.data.length > 0 ? (
-            <Table className="@max-lg:[&_tr>*:nth-child(2)]:hidden" framed={false}>
+          ) : orgs.length > 0 ? (
+            <Table
+              className="@max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(5)]:hidden"
+              framed={false}
+            >
               <Thead>
                 <Tr>
                   <Th>Organization</Th>
+                  <Th className="w-28">Projects</Th>
+                  <Th className="w-32">Client viewers</Th>
                   <Th>Notes</Th>
                   <Th className="text-right">Added</Th>
                 </Tr>
               </Thead>
               <Tbody>
-                {query.data.map((o) => (
-                  <Tr key={o.id}>
-                    <Td className="font-medium text-fg">{o.name}</Td>
-                    <Td className="text-fg-muted">{o.notes || <span className="text-fg-subtle">—</span>}</Td>
-                    <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
-                      {dateTime(o.created_at)}
-                    </Td>
-                  </Tr>
-                ))}
+                {orgs.map((o) => {
+                  const viewers = peopleOf(o.id).filter((u) => u.role === "ClientViewer").length;
+                  return (
+                    <Tr key={o.id} className="cursor-pointer" onClick={() => open(o.id)}>
+                      <Td>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            open(o.id);
+                          }}
+                          className="font-medium text-fg hover:underline"
+                        >
+                          {o.name}
+                        </button>
+                      </Td>
+                      <Td className="font-mono text-xs text-fg-muted tabular-nums">
+                        {projects.data ? projectsOf(o.id).length : "…"}
+                      </Td>
+                      <Td className="font-mono text-xs text-fg-muted tabular-nums">{users.data ? viewers : "…"}</Td>
+                      <Td className="max-w-80 truncate text-fg-muted">
+                        {o.notes || <span className="text-fg-subtle">—</span>}
+                      </Td>
+                      <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">{stamp(o.created_at)}</Td>
+                    </Tr>
+                  );
+                })}
               </Tbody>
             </Table>
           ) : (
@@ -101,7 +166,154 @@ export function OrganizationsPage() {
           )}
         </Panel>
       </PageBody>
+
+      <Dialog open={!!opened} onOpenChange={(o) => !o && open(null)}>
+        {opened && (
+          <OrganizationPanel
+            key={opened.id}
+            org={opened}
+            projects={projects.data ? projectsOf(opened.id) : undefined}
+            people={users.data ? peopleOf(opened.id) : undefined}
+            canManage={canManage}
+            onSaved={() => open(null)}
+          />
+        )}
+      </Dialog>
     </div>
+  );
+}
+
+/** One organization: what it holds (its projects, the people who see it
+ *  alone) and its name and notes, which an admin can change. */
+function OrganizationPanel({
+  org,
+  projects,
+  people,
+  canManage,
+  onSaved,
+}: {
+  org: Organization;
+  projects: Project[] | undefined;
+  people: UserRow[] | undefined;
+  canManage: boolean;
+  onSaved: () => void;
+}) {
+  const qc = useQueryClient();
+  const [name, setName] = useState(org.name);
+  const [notes, setNotes] = useState(org.notes);
+  const changed: Partial<Organization> = {
+    ...(name.trim() !== org.name ? { name: name.trim() } : {}),
+    ...(notes !== org.notes ? { notes } : {}),
+  };
+  const dirty = Object.keys(changed).length > 0;
+  const save = useMutation({
+    mutationFn: () => api.patch<Organization>(`/organizations/${org.id}`, changed),
+    onSuccess: (o) => {
+      qc.invalidateQueries({ queryKey: ["organizations"] });
+      // Projects and people carry the organization's name.
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      qc.invalidateQueries({ queryKey: ["users"] });
+      toast(`${o.name} saved`, { tone: "success" });
+      onSaved();
+    },
+  });
+  const viewers = (people ?? []).filter((u) => u.role === "ClientViewer");
+  const developers = (people ?? []).filter((u) => u.role === "Developer");
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (dirty && name.trim()) save.mutate();
+  }
+
+  return (
+    <DialogContent
+      className="max-w-[560px]"
+      title={org.name}
+      description={`Added ${stamp(org.created_at)}`}
+      footer={
+        canManage ? (
+          <>
+            <DialogClose asChild>
+              <Button size="sm">Close</Button>
+            </DialogClose>
+            <Button
+              type="submit"
+              form="edit-org"
+              size="sm"
+              variant="primary"
+              disabled={!dirty || !name.trim()}
+              loading={save.isPending}
+            >
+              Save
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
+      <div className="space-y-4">
+        <section aria-label="Projects" className="space-y-1.5">
+          <h3 className="label-mono">{projects ? plural(projects.length, "project") : "Projects"}</h3>
+          {projects && projects.length > 0 ? (
+            <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
+              {projects.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm">
+                  <Link to={`/projects/${p.id}`} className="min-w-0 truncate font-medium text-fg hover:underline">
+                    {p.name}
+                  </Link>
+                  <Badge tone="outline">{PROJECT_STATUS[p.status].label}</Badge>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-fg-subtle">{projects ? "No project yet" : "…"}</p>
+          )}
+        </section>
+
+        <section aria-label="People" className="space-y-1.5">
+          <h3 className="label-mono">
+            {people ? `${plural(viewers.length, "client viewer")} · ${plural(developers.length, "developer")}` : "People"}
+          </h3>
+          {people && people.length > 0 ? (
+            <ul className="flex flex-wrap gap-1.5">
+              {[...viewers, ...developers].map((u) => (
+                <li key={u.id}>
+                  <Badge tone="outline">
+                    {u.name || u.email} · {u.role === "ClientViewer" ? "client viewer" : "developer"}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-fg-subtle">{people ? "Nobody sees this organization alone" : "…"}</p>
+          )}
+        </section>
+
+        {canManage ? (
+          <form id="edit-org" className="space-y-3 border-t border-border pt-3" onSubmit={onSubmit}>
+            <Field id="edit-org-name" label="Name">
+              <Input id="edit-org-name" required value={name} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Field id="edit-org-notes" label="Notes" hint="The team's own; never shown to the client.">
+              <textarea
+                id="edit-org-notes"
+                rows={3}
+                maxLength={5000}
+                className={cn(inputClass, "h-auto min-h-[4.5rem] resize-y py-1.5 leading-5")}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
+            </Field>
+            {save.isError && (
+              <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
+                {(save.error as ApiError).message}
+              </p>
+            )}
+          </form>
+        ) : (
+          org.notes && <p className="text-sm whitespace-pre-wrap text-fg-muted">{org.notes}</p>
+        )}
+      </div>
+    </DialogContent>
   );
 }
 
@@ -139,7 +351,6 @@ function CreateOrgDialog({ disabled }: { disabled?: boolean }) {
       </Button>
       <DialogContent
         title="Add organization"
-        description="Who you're assessing for."
         footer={
           <>
             <DialogClose asChild>

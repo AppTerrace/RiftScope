@@ -703,3 +703,70 @@ export interface RoundStartResult {
   /** Why the round was planned but not started; empty when it started. */
   detail: string;
 }
+
+// ── Area F (UX review 2): AI proposals named by what they are about ────────
+
+/** What a finding holds now, of what a proposal about it would change. */
+export interface ProposalSubjectNow {
+  status?: string;
+  severity?: string;
+  priority?: string | null;
+  cvss4_score?: number;
+  severity_confirmed?: boolean;
+  has_fix_note?: boolean;
+  compliance?: { framework: string; control: string }[];
+}
+
+/** A proposal as the API returns it: with its subject named, the target it
+ *  belongs to, and whether approving would change anything. */
+export interface NamedProposal extends AiProposal {
+  subject_name?: string;
+  subject_target_id?: string | null;
+  subject_target_name?: string;
+  project_name?: string;
+  subject_now?: ProposalSubjectNow;
+  /** What the subject held when the proposal was made (its agent's own facts). */
+  subject_before?: Record<string, unknown>;
+  no_change?: boolean;
+}
+
+// ── Area C: targets ─────────────────────────────────────────────────────────
+
+/** What the Rules of Engagement must cover before a target can be tested at
+ *  all (api/app/gate.py): port scans for a network range, private addresses
+ *  or the cloud metadata address for a target written as one. */
+export type RoeNeed = "port_scans" | "private_addresses" | "metadata_address";
+
+/** A target's newest run of any kind, as the target lists give it. */
+export interface TargetLastRun {
+  kind: "scan" | "round" | "build";
+  id: string;
+  status: ScanStatus;
+  profile: import("./types").ScanProfile | null;
+  round: number | null;
+  /** A build's version, "3.4.1 (341)"; empty for a scan. */
+  version: string;
+  created_at: string;
+  finished_at: string | null;
+  findings_total: number;
+  findings_new: number;
+  findings_reopened: number;
+}
+
+// What GET /targets/:id and the target lists add for whoever reads them
+// (declared here, merged into the interfaces above).
+export interface TargetRow {
+  /** What its RoE must cover, and which of that the project does not record. */
+  roe_needs?: RoeNeed[];
+  roe_gaps?: RoeNeed[];
+  /** Who uploaded its signed letter (under review, or that verified it). */
+  letter_uploaded_by_name?: string | null;
+  /** The reader may approve that letter now (four eyes: neither its uploader
+   *  nor whoever registered the target). */
+  can_approve_letter?: boolean;
+}
+
+export interface TargetSummary {
+  /** The newest scan, round of a pentest or analysed build; null when nothing ran. */
+  last_run?: TargetLastRun | null;
+}

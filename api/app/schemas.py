@@ -87,7 +87,7 @@ class UserCreateIn(BaseModel):
     # Omit for SSO-only accounts.
     password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=1024)
     # Required for a ClientViewer (the organization whose data they may see);
-    # not accepted for any other role.
+    # optional for a Developer (none: every organization); refused otherwise.
     organization_id: uuid.UUID | None = None
 
 
@@ -95,8 +95,9 @@ class UserUpdateIn(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     role: Role | None = None
     is_active: bool | None = None
-    # Moves a client viewer to another organization. Leaving it out keeps the
-    # current one; changing the role away from ClientViewer clears it.
+    # Moves a client viewer or a developer to another organization (null: a
+    # developer sees every organization). Leaving it out keeps the current one;
+    # changing the role to one that is never pinned clears it.
     organization_id: uuid.UUID | None = None
 
 
@@ -463,6 +464,13 @@ class AuditLogOut(BaseModel):
     target_id: _uuid.UUID | None
     details: dict
     hash: str
+    # Names for the ids above, looked up when the log is read (``GET /audit``):
+    # the log itself keeps ids and the actor's email only. "" when unknown or
+    # gone (a deleted target keeps its entries, not its name).
+    actor_name: str = ""
+    entity_name: str = ""
+    target_name: str = ""
+    project_name: str = ""
 
 
 class AuditPageOut(BaseModel):
@@ -492,6 +500,16 @@ class TargetRowOut(TargetOut):
     window_open: bool
     actionable: bool
     gate_reasons: list[str]
+    # What the RoE must cover before this target can be tested at all
+    # (app/gate.py roe_needs: port_scans, private_addresses, metadata_address),
+    # and which of those the project does not record its RoE as covering.
+    roe_needs: list[str] = Field(default_factory=list)
+    roe_gaps: list[str] = Field(default_factory=list)
+    # For whoever reads it: who uploaded the signed letter under review (or
+    # that verified it), and whether the reader may approve it now: a holder
+    # of targets:verify who neither uploaded it nor registered the target.
+    letter_uploaded_by_name: str | None = None
+    can_approve_letter: bool = False
 
 
 # ── Phase 2: scans & findings ────────────────────────────────────────────────
@@ -656,6 +674,10 @@ class ScanRowOut(ScanOut):
     # For a round of a pentest: how many findings its rounds reported between
     # them, each counted once (a finding two rounds report is one finding).
     pentest_findings: int | None = None
+    # Who decided the plan: approved it, or rejected it (none, and "", while it
+    # waits for a decision). The approver alone is also ``approved_by``.
+    decided_by: _uuid.UUID | None = None
+    decided_by_name: str = ""
 
 
 class ScanInputsOut(BaseModel):
@@ -689,6 +711,10 @@ class SystemStateOut(BaseModel):
     scanning_halted: bool
     halted_at: datetime | None
     halt_reason: str
+    # Who pressed the kill switch, by name ("" when nobody or unknown).
+    halted_by_name: str = ""
+    # Whether the person reading may resume: a Lead or Admin, or whoever halted.
+    can_resume: bool = False
 
 
 class ScanExecutorOut(BaseModel):
@@ -1135,6 +1161,10 @@ class FindingRowOut(BaseModel):
     assignee_name: str = ""
     found_by: RunRefOut | None = None
     last_seen_by: RunRefOut | None = None
+    # The latest retest of a claimed fix: when, and whether it still saw the
+    # issue (null: never retested, or no verdict).
+    last_retest_at: datetime | None = None
+    retest_reproduced: bool | None = None
 
 
 class FindingViewsOut(BaseModel):
@@ -1168,7 +1198,16 @@ class SeverityConfirmIn(BaseModel):
 
 class RiskAcceptIn(BaseModel):
     until: date
-    reason: str = Field(default="", max_length=2000)
+    # Why the risk is accepted, on record with the approver: never left blank.
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_said(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Say why the risk is accepted")
+        return v
 
 
 class ManualFindingIn(BaseModel):
@@ -1774,6 +1813,19 @@ class AiProposalOut(BaseModel):
     reviewed_at: datetime | None = None
     decision_note: str
     created_at: datetime
+    # The object it is about, named when read (app/ai/subjects.py): a finding's
+    # title, a target's or a project's name. The target it belongs to links it.
+    subject_name: str = ""
+    subject_target_id: _uuid.UUID | None = None
+    subject_target_name: str = ""
+    project_name: str = ""
+    # What the subject holds now that the proposal is about (a finding's
+    # rating, whether it has a fix note, its compliance mapping), and what it
+    # held when the proposal was made.
+    subject_now: dict = Field(default_factory=dict)
+    subject_before: dict = Field(default_factory=dict)
+    # Approving would change nothing: the finding already has what it proposes.
+    no_change: bool = False
 
 
 class AiPreviewOut(BaseModel):
@@ -1880,3 +1932,168 @@ class TargetSummaryOut(TargetRowOut):
     open_findings: dict[Severity, int]
     last_scan_at: datetime | None
     last_scan_status: ScanStatus | None
+    # The newest run of any kind: a scan, a round of a pentest, or (for a
+    # mobile app) a build analysed. None when nothing has run.
+    last_run: "TargetLastRunOut | None" = None
+
+
+# ── Area F (UX review 2): users, about ───────────────────────────────────────
+
+
+class UserRowOut(UserOut):
+    """A user as the Users page lists them. ``locked_until`` is set while too
+    many failed sign-ins keep the account locked, and null otherwise."""
+
+    locked_until: datetime | None = None
+
+
+class PasswordResetOut(BaseModel):
+    """A new password an admin set for someone. It is returned this once and
+    stored only as a hash; the person's sessions were ended."""
+
+    password: str
+
+
+class AboutEngineOut(BaseModel):
+    key: str
+    name: str
+    available: bool
+
+
+class AboutOut(BaseModel):
+    """This installation, as a person quotes it when asking for help."""
+
+    version: str
+    # What the image was built from (RS_BUILD), "" when not recorded.
+    build: str
+    engines: list[AboutEngineOut]
+
+
+# ── Area A: authorization letters waiting for a second reviewer ─────────────
+
+
+class LetterTargetOut(BaseModel):
+    """A target a letter in review covers."""
+
+    id: _uuid.UUID
+    type: TargetType
+    label: str
+    hostname: str
+    base_url: str
+    # Who added it: they may not approve its letter.
+    registered_by_name: str
+
+
+class LetterReviewOut(BaseModel):
+    """One signed authorization letter waiting for review, with every target of
+    its project it covers. Approving it verifies them all at once."""
+
+    document_id: _uuid.UUID
+    filename: str
+    uploaded_at: datetime
+    uploaded_by_name: str
+    project_id: _uuid.UUID
+    project_name: str
+    organization_name: str
+    window_end: datetime
+    targets: list[LetterTargetOut]
+    # Whether the reader may approve it: not whoever uploaded the letter, nor
+    # whoever added a target it covers (the four-eyes rule of targets.py).
+    can_approve: bool
+    # Why not, in a sentence ("" when they may).
+    cannot_approve_reason: str = ""
+
+
+# ── Area B (UX review 2): the projects list ─────────────────────────────────
+
+
+class ProjectRowOut(ProjectOut):
+    """A row of the projects list (GET /projects): the project, and what the
+    list says of it, counted for every project at once rather than with a
+    request per project."""
+
+    # Findings still needing work (OPEN_FINDING_STATUSES), by severity; every
+    # severity is present, zero when there are none.
+    open_findings: dict[Severity, int]
+    # For whoever may read targets and scans, null for anyone else (a client
+    # viewer): how many targets the project has; how many of its network
+    # targets are not verified yet (a mobile app and a retired target need no
+    # verification); and how many scan plans wait for approval.
+    target_count: int | None = None
+    unverified_targets: int | None = None
+    plans_waiting: int | None = None
+
+
+# ── Area D (Scans): a plan read before it is made, the note that goes with it,
+#    and one scan as its own page shows it ─────────────────────────────────────
+
+
+class ScanPlanIn(ScanStartIn):
+    """A plan asked for, with what the person asking says to whoever approves it."""
+
+    note: str = Field(default="", max_length=2000)
+
+
+class ScanPlanPreviewOut(BaseModel):
+    """The plan a scan of a target would get now, read before it is made:
+    nothing is saved, nothing waits for approval, nobody is told."""
+
+    plan: dict
+    destructive: bool
+
+
+class ScanPageOut(ScanRowOut):
+    """One scan as its page shows it: its target, project and people by name
+    (never an address), so a tester need not read /users."""
+
+    target_label: str = ""
+    target_base_url: str = ""
+    project_name: str = ""
+    organization_name: str = ""
+    approved_by_name: str = ""
+    # Who decided the plan: approved it, or rejected it (as a scan row says it).
+    decided_by: _uuid.UUID | None = None
+    decided_by_name: str = ""
+
+
+# ── Area E: findings ─────────────────────────────────────────────────────────
+
+
+class FindingHistoryEntryOut(BaseModel):
+    """One change to a finding, as its History tab shows it to anyone who may
+    read the finding (GET /findings/{id}/history): what moved and who moved it,
+    by name. Never an address, a token, or the rest of the audit log."""
+
+    id: int
+    created_at: datetime
+    action: str
+    # The person who made the change, by name; "" when RiftScope made it
+    # itself (a retest's result, a rule, an expiry).
+    actor_name: str
+    # What changed: the statuses it moved between, the fields changed, a
+    # score, a reason, an expiry. Only what the History tab says.
+    details: dict[str, object]
+
+
+# ── Area C: targets ──────────────────────────────────────────────────────────
+
+
+class TargetLastRunOut(BaseModel):
+    """A target's newest run, as its lists show it: what it was, how it stands
+    and what it reported."""
+
+    kind: Literal["scan", "round", "build"]
+    id: _uuid.UUID
+    status: ScanStatus
+    profile: ScanProfile | None = None
+    round: int | None = None
+    # A build's version ("3.4.1 (341)"); empty for a scan.
+    version: str = ""
+    created_at: datetime
+    finished_at: datetime | None = None
+    findings_total: int = 0
+    findings_new: int = 0
+    findings_reopened: int = 0
+
+
+TargetSummaryOut.model_rebuild()

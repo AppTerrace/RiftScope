@@ -148,7 +148,7 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
         <Field
           id="ts-excluded"
           label="Excluded paths"
-          hint="One path prefix per line"
+          hint="One path prefix per line, such as /admin/"
           tip="The scanner never requests them; each refusal is in the scan's request log."
           error={pathError}
         >
@@ -159,7 +159,6 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
             disabled={!canManage}
             aria-invalid={!!pathError}
             className={cn(inputClass, "h-auto min-h-16 resize-y py-2 font-mono text-xs leading-5")}
-            placeholder={"/admin/\n/billing/export"}
             value={form.excluded}
             onChange={(e) => set("excluded", e.target.value)}
           />
@@ -199,7 +198,7 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
         <Field
           id="ts-headers"
           label="Extra request headers"
-          hint="One “Name: value” per line. Not for secrets."
+          hint="One “Name: value” per line, such as X-Pentest: your-label. Not for secrets."
           tip="Sent on every request. Credentials go under Login, where they are encrypted, and always win."
           error={parsed.error}
         >
@@ -210,7 +209,6 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
             disabled={!canManage}
             aria-invalid={!!parsed.error}
             className={cn(inputClass, "h-auto min-h-12 resize-y py-2 font-mono text-xs leading-5")}
-            placeholder="X-Pentest: acme-2026"
             value={form.headers}
             onChange={(e) => set("headers", e.target.value)}
           />
@@ -273,34 +271,31 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
               the three boxes line up; narrower, they stack. */}
           <div className="@container">
             <div className="grid gap-3 @sm:grid-cols-3">
-              <Field id="ts-reset-url" label="Reset form path" error={resetError}>
+              <Field id="ts-reset-url" label="Reset form path" hint="Such as /forgot-password" error={resetError}>
                 <Input
                   id="ts-reset-url"
                   disabled={!canManage}
                   aria-invalid={!!resetError}
                   value={form.resetUrl}
                   onChange={(e) => set("resetUrl", e.target.value)}
-                  placeholder="/forgot-password"
                   className="font-mono text-xs"
                 />
               </Field>
-              <Field id="ts-reset-field" label="Account field">
+              <Field id="ts-reset-field" label="Account field" hint="Such as email">
                 <Input
                   id="ts-reset-field"
                   disabled={!canManage}
                   value={form.resetField}
                   onChange={(e) => set("resetField", e.target.value)}
-                  placeholder="email"
                   className="font-mono text-xs"
                 />
               </Field>
-              <Field id="ts-reset-account" label="Account you own">
+              <Field id="ts-reset-account" label="Account you own" hint="A mailbox you read">
                 <Input
                   id="ts-reset-account"
                   disabled={!canManage}
                   value={form.resetAccount}
                   onChange={(e) => set("resetAccount", e.target.value)}
-                  placeholder="pentest@example.com"
                   className="font-mono text-xs"
                 />
               </Field>

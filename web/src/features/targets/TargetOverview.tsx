@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { Info } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Check, Clock, Info, Radar, X } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { PageBody } from "@/components/layout/PageHeader";
 import {
   Badge,
   Button,
+  InfoTip,
   Panel,
   PanelHeader,
   Popover,
@@ -22,15 +23,16 @@ import {
   Tr,
 } from "@/components/ui";
 import { ApkBuildsPanel } from "@/features/apk/ApkBuildsPanel";
+import { versionLabel } from "@/features/apk/version";
 import { useAuth } from "@/features/auth/useAuth";
-import { ScanDetailDialog } from "@/features/scans/ScanDetailDialog";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { formatDuration, relativeTime, windowPhase } from "@/lib/format";
-import { PRIORITY, SCAN_STATUS, SEVERITY_ORDER, VERIFICATION_METHOD, VERIFICATION_STATUS } from "@/lib/labels";
-import { targetState } from "@/lib/targetState";
+import { relativeTime, windowPhase } from "@/lib/format";
+import { PRIORITY, SCAN_STATUS, SEVERITY_ORDER, VERIFICATION_METHOD } from "@/lib/labels";
+import { scanPath } from "@/lib/nav";
 import type { FindingRow, Project, ScanRow } from "@/lib/types";
-import type { MethodologyMatrix, Pentest, TargetRow } from "@/lib/types_ext";
+import type { ApkAnalysis } from "@/lib/types_apk";
+import type { MethodologyMatrix, Pentest, RoeNeed, TargetRow } from "@/lib/types_ext";
 import { SeverityBar } from "./SeverityBar";
 import { severityColor } from "./severity";
 import {
@@ -40,7 +42,6 @@ import {
   foundByNote,
   isOpen,
   latestCompleted,
-  latestScan,
   notRunYet,
   openByLatestRun,
   pentestFacts,
@@ -48,22 +49,18 @@ import {
   recipe,
   runAction,
   runNote,
+  runTitle,
   runWhat,
-  scanNoun,
   severityCounts,
   shortDate,
   shortDateTime,
-  sinceLatestScan,
-  span,
   statusWords,
-  took,
   waitingOn,
   type PentestFacts,
-  type SinceScan,
+  type TargetTab,
 } from "./targetOverview";
 
-/** The tabs of a target's page the Overview links to. */
-export type TargetTab = "overview" | "findings" | "runs" | "coverage" | "settings" | "activity";
+export type { TargetTab } from "./targetOverview";
 
 const LINK = "text-xs font-medium text-accent-text underline-offset-2 hover:text-fg hover:underline";
 
@@ -87,18 +84,20 @@ export interface OverviewData {
   runs: number;
   scansPending: boolean;
   project: Project | null;
+  /** Its project is being asked for (false when the reader may not read it). */
+  projectLoading?: boolean;
 }
 
-/** A target's Overview, results first: how much is open and what changed,
- *  the latest scan and pentest, the most urgent findings and the latest runs;
- *  beside them what to do next, whether it may be tested, and its coverage. */
+/** A target's Overview, results first: how much is open and the newest run of
+ *  any kind, side by side; whether it can be tested now, line by line, with
+ *  what is missing and who can lift it (first, on a phone); the most urgent
+ *  findings and the latest runs. Beside them what to do next and coverage. */
 export function TargetOverview({ target: t, data }: { target: TargetRow; data: OverviewData }) {
   const { can } = useAuth();
   const app = t.type === "mobile_app";
   const range = t.type === "network_range";
   const web = !app && !range;
   const canFindings = can("findings:read");
-  const [opened, setOpened] = useState<ScanRow | null>(null);
 
   const pentests = useQuery({
     queryKey: ["pentests", t.id],
@@ -110,34 +109,44 @@ export function TargetOverview({ target: t, data }: { target: TargetRow; data: O
     queryFn: () => api.get<MethodologyMatrix>(`/targets/${t.id}/methodology`),
     enabled: web && can("targets:read"),
   });
+  // An app's builds: its runs. The Builds panel reads the same.
+  const builds = useQuery({
+    queryKey: ["target", t.id, "apk"],
+    queryFn: () => api.get<ApkAnalysis[]>(`/targets/${t.id}/apk`),
+    enabled: app && can("targets:read"),
+  });
 
   const { findings: rows, scans } = data;
-  const since = app ? null : sinceLatestScan(rows, scans);
   const pentest = currentPentest(pentests.data ?? []);
   const facts = pentest ? pentestFacts(pentest, rows, scans) : null;
+  const canRun = can("scans:run") && t.project_status !== "closed";
 
   return (
     <PageBody className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="min-w-0 space-y-5">
-        {canFindings && <RiskNow rows={rows} pending={data.findingsPending} since={since} app={app} />}
+      <div className="flex min-w-0 flex-col gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 md:grid-cols-2">
+          {canFindings && <RiskNow rows={rows} scans={scans} pending={data.findingsPending} />}
+          {app ? (
+            can("targets:read") && <LatestBuild builds={builds.data ?? []} pending={builds.isPending} />
+          ) : (
+            <LatestRun rows={rows} scans={scans} runs={data.runs} pending={data.scansPending} canRun={canRun} />
+          )}
+        </div>
+        {/* What testing needs: first on a phone, after the results on a wider screen. */}
         {!app && (
-          <LatestResults
-            rows={rows}
-            scans={scans}
-            since={since}
-            facts={facts}
-            pending={data.scansPending}
-            canRun={can("scans:run") && t.project_status !== "closed"}
-            onOpen={setOpened}
+          <CanItBeTested
+            target={t}
+            project={data.project}
+            loading={!!data.projectLoading}
+            className="order-first lg:order-none"
           />
         )}
+        {!app && !data.scansPending && <NoFullScan target={t} scans={scans} canRun={canRun} />}
         {canFindings && <UrgentFindings rows={rows} scans={scans} pending={data.findingsPending} />}
         {app
           ? // Keyed: an upload under way on one app's page is not another's.
             can("targets:read") && <ApkBuildsPanel key={t.id} target={t} />
-          : can("targets:read") && (
-              <RecentRuns scans={scans} runs={data.runs} pending={data.scansPending} onOpen={setOpened} />
-            )}
+          : can("targets:read") && <RecentRuns scans={scans} runs={data.runs} pending={data.scansPending} />}
       </div>
 
       <aside className="min-w-0 space-y-5" aria-label="About this target">
@@ -145,14 +154,12 @@ export function TargetOverview({ target: t, data }: { target: TargetRow; data: O
           <AppPanel ios={t.base_url.startsWith("ios://")} />
         ) : (
           <>
-            <NextSteps target={t} rows={rows} scans={scans} facts={facts} project={data.project} onOpen={setOpened} />
-            <AuthorizationCard target={t} project={data.project} />
+            <NextSteps target={t} rows={rows} scans={scans} facts={facts} />
             {range && <RangePanel />}
             {web && coverage.data?.applies && <CoverageLine matrix={coverage.data} />}
           </>
         )}
       </aside>
-      <ScanDetailDialog scan={opened} open={!!opened} onOpenChange={(o) => !o && setOpened(null)} />
     </PageBody>
   );
 }
@@ -160,6 +167,14 @@ export function TargetOverview({ target: t, data }: { target: TargetRow; data: O
 /* ── Risk now ─────────────────────────────────────────────────────────── */
 
 function Count({ n, children, tab = "findings" }: { n: number; children: ReactNode; tab?: TargetTab }) {
+  // Nothing to open behind a zero.
+  if (n === 0) {
+    return (
+      <li className="text-sm text-fg-muted">
+        <strong className="font-semibold tabular-nums">0</strong> {children}
+      </li>
+    );
+  }
   return (
     <li>
       <Link to={`?tab=${tab}`} className="text-sm text-fg underline-offset-2 hover:underline">
@@ -169,252 +184,58 @@ function Count({ n, children, tab = "findings" }: { n: number; children: ReactNo
   );
 }
 
-function RiskNow({
-  rows,
-  pending,
-  since,
-  app,
-}: {
-  rows: FindingRow[];
-  pending: boolean;
-  since: SinceScan | null;
-  app: boolean;
-}) {
+function RiskNow({ rows, scans, pending }: { rows: FindingRow[]; scans: ScanRow[]; pending: boolean }) {
   const open = rows.filter(isOpen);
   const counts = severityCounts(open);
   const wait = waitingOn(rows);
-  const changed = since ? since.fresh.length + since.reopened.length + (since.gone ?? 0) : 0;
   const nobody = wait.triage.length + wait.retest.length + wait.assigned.length === 0;
   return (
-    <Panel aria-labelledby="risk-now" className="flex flex-wrap gap-x-8 gap-y-5 p-4">
-      <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-2.5">
+    <Panel aria-labelledby="risk-now" className="flex min-w-0 flex-col gap-2.5 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="risk-now" className="text-sm font-medium text-fg">
           Risk now
         </h2>
-        {pending ? (
-          <Skeleton className="h-9 w-40" />
-        ) : (
-          <>
-            <p className="flex items-baseline gap-2">
-              <span className="text-3xl leading-none font-semibold tracking-[-0.02em] text-fg tabular-nums">
-                {open.length.toLocaleString()}
-              </span>
-              <span className="text-sm text-fg-muted">open {open.length === 1 ? "finding" : "findings"}</span>
-            </p>
-            <SeverityBar counts={counts} className="h-2" />
-            {open.length > 0 && (
-              <ul aria-label="Open findings by severity" className="flex flex-wrap gap-x-3.5 gap-y-1 text-sm font-medium">
-                {SEVERITY_ORDER.filter((s) => counts[s] > 0).map((s) => (
-                  <li key={s} style={{ color: severityColor(s) }}>
-                    {counts[s].toLocaleString()} {s}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
+        {!pending && <AddUp rows={rows} scans={scans} />}
       </div>
-
-      {!app && (
-        <div className="flex min-w-0 flex-[1_1_13rem] flex-col gap-2">
-          <h3 className="text-xs font-medium text-fg-muted">
-            {since ? `Since the previous ${scanNoun(since.scan)}` : "Since the previous scan"}
-          </h3>
-          {pending ? (
-            <Skeleton className="h-4 w-32" />
-          ) : !since ? (
-            <p className="text-sm text-fg-subtle">No scan has finished yet.</p>
-          ) : changed === 0 ? (
-            <p className="text-sm text-fg-subtle">Nothing new, reopened or gone.</p>
-          ) : (
-            <ul className="space-y-1.5">
-              {since.fresh.length > 0 && <Count n={since.fresh.length}>new</Count>}
-              {since.reopened.length > 0 && <Count n={since.reopened.length}>reopened</Count>}
-              {(since.gone ?? 0) > 0 && <Count n={since.gone!}>no longer seen: confirm and close</Count>}
+      {pending ? (
+        <Skeleton className="h-9 w-40" />
+      ) : (
+        <>
+          <p className="flex items-baseline gap-2">
+            <span className="text-3xl leading-none font-semibold tracking-[-0.02em] text-fg tabular-nums">
+              {open.length.toLocaleString()}
+            </span>
+            <span className="text-sm text-fg-muted">open {open.length === 1 ? "finding" : "findings"}</span>
+          </p>
+          <SeverityBar counts={counts} className="h-2" />
+          {open.length > 0 && (
+            <ul aria-label="Open findings by severity" className="flex flex-wrap gap-x-3.5 gap-y-1 text-sm font-medium">
+              {SEVERITY_ORDER.filter((s) => counts[s] > 0).map((s) => (
+                <li key={s} style={{ color: severityColor(s) }}>
+                  {counts[s].toLocaleString()} {s}
+                </li>
+              ))}
             </ul>
           )}
-        </div>
-      )}
-
-      <div className="flex min-w-0 flex-[1_1_12rem] flex-col gap-2">
-        <h3 className="text-xs font-medium text-fg-muted">Waiting on someone</h3>
-        {pending ? (
-          <Skeleton className="h-4 w-32" />
-        ) : nobody ? (
-          <p className="text-sm text-fg-subtle">Nothing is waiting.</p>
-        ) : (
-          <ul className="space-y-1.5">
-            {wait.triage.length > 0 && <Count n={wait.triage.length}>to triage</Count>}
-            {wait.retest.length > 0 && (
-              <Count n={wait.retest.length}>{wait.retest.length === 1 ? "fix to retest" : "fixes to retest"}</Count>
-            )}
-            {wait.assigned.length > 0 && (
-              <Count n={wait.assigned.length}>
-                {wait.assignees.length === 1 ? `assigned to ${wait.assignees[0]}` : "assigned"}
-              </Count>
-            )}
-          </ul>
-        )}
-      </div>
-    </Panel>
-  );
-}
-
-/* ── Latest results ───────────────────────────────────────────────────── */
-
-function LatestResults({
-  rows,
-  scans,
-  since,
-  facts,
-  pending,
-  canRun,
-  onOpen,
-}: {
-  rows: FindingRow[];
-  scans: ScanRow[];
-  since: SinceScan | null;
-  facts: PentestFacts | null;
-  pending: boolean;
-  canRun: boolean;
-  onOpen: (s: ScanRow) => void;
-}) {
-  const latest = latestScan(scans);
-  return (
-    <section aria-labelledby="latest-results" className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="latest-results" className="text-sm font-medium text-fg">
-          Latest results
-        </h2>
-        <AddUp rows={rows} scans={scans} />
-      </div>
-      <div className="flex flex-wrap gap-3.5">
-        <Card>
-          {pending ? (
-            <Skeleton className="h-16 w-full" />
-          ) : latest ? (
-            <>
-              <CardHead title={`Latest ${scanNoun(latest)}`} status={latest} />
-              <p className="font-mono text-xs text-fg-muted">
-                {recipe(latest)} · {shortDateTime(latest.started_at ?? latest.created_at)}
-                {took(latest) !== null && ` · ${formatDuration(took(latest)!)}`}
-              </p>
-              <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-fg">
-                <span>
-                  <strong className="font-semibold tabular-nums">{latest.findings_total.toLocaleString()}</strong> reported
-                </span>
-                <span>
-                  <strong className="font-semibold tabular-nums">{latest.findings_new.toLocaleString()}</strong> new
-                </span>
-                {since?.gone != null && (
-                  <span>
-                    <strong className="font-semibold tabular-nums">{since.gone.toLocaleString()}</strong> no longer seen
-                  </span>
+          {!nobody && (
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h3 className="text-xs font-medium text-fg-muted">Waiting on someone</h3>
+              <ul className="flex flex-wrap gap-x-3 gap-y-1">
+                {wait.triage.length > 0 && <Count n={wait.triage.length}>to triage</Count>}
+                {wait.retest.length > 0 && (
+                  <Count n={wait.retest.length}>{wait.retest.length === 1 ? "fix to retest" : "fixes to retest"}</Count>
                 )}
-              </p>
-              {latest.partial_reason && (
-                <p className="text-xs text-fg-muted [overflow-wrap:anywhere]">Incomplete: {latest.partial_reason}</p>
-              )}
-              <button type="button" className={cn(LINK, "self-start")} onClick={() => onOpen(latest)}>
-                Open this run
-              </button>
-            </>
-          ) : (
-            <>
-              <h3 className="text-sm font-medium text-fg">Latest scan</h3>
-              <p className="text-sm text-fg-muted">No scan has finished yet.</p>
-            </>
+                {wait.assigned.length > 0 && (
+                  <Count n={wait.assigned.length}>
+                    {wait.assignees.length === 1 ? `assigned to ${wait.assignees[0]}` : "assigned"}
+                  </Count>
+                )}
+              </ul>
+            </div>
           )}
-        </Card>
-        {facts && <PentestCard facts={facts} scans={scans} canRun={canRun} onOpen={onOpen} />}
-      </div>
-    </section>
-  );
-}
-
-function Card({ children }: { children: ReactNode }) {
-  return (
-    <article className="flex min-w-0 flex-[1_1_17.5rem] flex-col gap-2.5 rounded-[var(--radius-lg)] border border-border bg-surface px-4 py-3.5">
-      {children}
-    </article>
-  );
-}
-
-type Shown = { label: string; tone: "accent" | "neutral" | "danger" | "pending" };
-
-/** A card's title, and how its run stands: a scan's status, or words of its own. */
-function CardHead({ title, status }: { title: string; status: Pick<ScanRow, "status"> | Shown }) {
-  const st = "status" in status ? SCAN_STATUS[status.status] : status;
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <h3 className="text-sm font-medium text-fg">{title}</h3>
-      <StatusDot tone={st.tone} label={st.label} />
-    </div>
-  );
-}
-
-function PentestCard({
-  facts,
-  scans,
-  canRun,
-  onOpen,
-}: {
-  facts: PentestFacts;
-  scans: ScanRow[];
-  canRun: boolean;
-  onOpen: (s: ScanRow) => void;
-}) {
-  const p = facts.pentest;
-  const rounds = p.rounds.length;
-  const waitingScan = facts.waiting ? scans.find((s) => s.id === facts.waiting!.scan_id) : undefined;
-  const waiting = facts.waiting
-    ? (SCAN_STATUS[facts.waiting.status as ScanRow["status"]]?.label.toLowerCase() ?? facts.waiting.status)
-    : null;
-  const status: Shown =
-    p.status === "closed"
-      ? { label: "Closed", tone: "neutral" }
-      : facts.waiting
-        ? { label: `Round ${facts.waiting.round}: ${waiting}`, tone: "pending" }
-        : { label: "In progress", tone: "pending" };
-  return (
-    <Card>
-      <CardHead title="Pentest" status={status} />
-      <p className="font-mono text-xs text-fg-muted">
-        {plural(rounds, "round")}
-        {facts.from && ` · ${span(facts.from, facts.to)}`}
-      </p>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-fg">
-        <span>
-          <strong className="font-semibold tabular-nums">{facts.found.toLocaleString()}</strong> found across rounds
-        </span>
-        {facts.notRetested !== null && facts.laterScan?.finished_at && (
-          <span>
-            <strong className="font-semibold tabular-nums">{facts.notRetested.toLocaleString()}</strong> not re-tested by
-            the {shortDate(facts.laterScan.finished_at)} scan
-          </span>
-        )}
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        {canRun && facts.next !== null && (
-          <Button asChild size="sm">
-            <Link to="?tab=runs">Plan round {facts.next}</Link>
-          </Button>
-        )}
-        {canRun && p.proposal && !facts.waiting && (
-          <Button asChild size="sm">
-            <Link to="?tab=runs">Read the proposed round</Link>
-          </Button>
-        )}
-        {waitingScan?.status === "awaiting_approval" && (
-          <Button size="sm" onClick={() => onOpen(waitingScan)}>
-            Review plan
-          </Button>
-        )}
-        <TabLink tab="runs" className="px-1">
-          Open pentest
-        </TabLink>
-      </div>
-    </Card>
+        </>
+      )}
+    </Panel>
   );
 }
 
@@ -462,6 +283,401 @@ function AddUp({ rows, scans }: { rows: FindingRow[]; scans: ScanRow[] }) {
         <p>Closed findings, false positives and accepted risks are not counted.</p>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/* ── Latest run ───────────────────────────────────────────────────────── */
+
+const UNFINISHED = new Set<ScanRow["status"]>(["awaiting_approval", "approved", "queued", "running"]);
+
+function LatestRunHead() {
+  return (
+    <div className="flex items-center gap-1.5">
+      <h2 id="latest-run" className="text-sm font-medium text-fg">
+        Latest run
+      </h2>
+      <InfoTip label="About Latest run">
+        The newest run that finished, of any kind: a full scan, a round of a pentest or a build of an app. What it
+        reported is counted against the runs before it.
+      </InfoTip>
+    </div>
+  );
+}
+
+/** The newest run that finished, whatever ran — a scan or a round of a
+ *  pentest — with what it changed; and a newer one still under way. */
+function LatestRun({
+  rows,
+  scans,
+  runs,
+  pending,
+  canRun,
+}: {
+  rows: FindingRow[];
+  scans: ScanRow[];
+  runs: number;
+  pending: boolean;
+  canRun: boolean;
+}) {
+  const latest = latestCompleted(scans);
+  const ended = latest ? Date.parse(latest.finished_at ?? latest.created_at) : null;
+  // Newest first, as the API lists them: a plan or a run under way after it.
+  const under = scans.find(
+    (s) => UNFINISHED.has(s.status) && (ended === null || Date.parse(s.created_at) > ended),
+  );
+  // As the findings stand now: those it reported that are still open, and
+  // those it no longer saw (only the newest run's rows say so).
+  const gone = rows.filter((f) => isOpen(f) && f.latest_run === "no_longer_observed").length;
+  return (
+    <Panel aria-labelledby="latest-run" className="flex min-w-0 flex-col gap-2 p-4">
+      <LatestRunHead />
+      {pending ? (
+        <Skeleton className="h-12 w-full" />
+      ) : latest ? (
+        <>
+          <Link to={scanPath(latest.id)} className="text-sm font-medium text-fg underline-offset-2 hover:underline">
+            {runTitle(latest)} · {shortDateTime(latest.finished_at ?? latest.created_at)}
+          </Link>
+          <p className="text-xs text-fg-muted">{recipe(latest)}</p>
+          <ul aria-label="What it changed" className="flex flex-wrap gap-x-3.5 gap-y-1">
+            <li className="text-sm text-fg">
+              <strong className="font-semibold tabular-nums">{latest.findings_total.toLocaleString()}</strong>{" "}
+              {latest.findings_total === 1 ? "finding" : "findings"}
+            </li>
+            <Count n={latest.findings_new}>new</Count>
+            <Count n={latest.findings_reopened}>reopened</Count>
+            {gone > 0 && <Count n={gone}>no longer seen</Count>}
+          </ul>
+          {latest.partial_reason && (
+            <p className="text-xs text-fg-muted [overflow-wrap:anywhere]">Incomplete: {latest.partial_reason}</p>
+          )}
+        </>
+      ) : (
+        <p className="text-sm text-fg-muted">Nothing has finished yet.</p>
+      )}
+      {!pending && under && (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
+          <StatusDot tone={SCAN_STATUS[under.status].tone} label={`${runTitle(under)}: ${SCAN_STATUS[under.status].label}`} />
+          <Link to={scanPath(under.id)} className={LINK}>
+            {runAction(under, canRun)}
+          </Link>
+        </p>
+      )}
+      {!pending && runs > 0 && (
+        <TabLink tab="runs" className="mt-auto self-start">
+          All {plural(runs, "run")}
+        </TabLink>
+      )}
+    </Panel>
+  );
+}
+
+/** An app's newest build, where another target has its newest run. */
+function LatestBuild({ builds, pending }: { builds: ApkAnalysis[]; pending: boolean }) {
+  const latest = builds.reduce<ApkAnalysis | null>(
+    (a, b) => (a === null || Date.parse(b.created_at) > Date.parse(a.created_at) ? b : a),
+    null,
+  );
+  return (
+    <Panel aria-labelledby="latest-run" className="flex min-w-0 flex-col gap-2 p-4">
+      <LatestRunHead />
+      {pending ? (
+        <Skeleton className="h-12 w-full" />
+      ) : latest ? (
+        <>
+          <p className="text-sm font-medium text-fg">
+            Build {versionLabel(latest)} · {shortDateTime(latest.created_at)}
+          </p>
+          <ul aria-label="What it changed" className="flex flex-wrap gap-x-3.5 gap-y-1">
+            <li className="text-sm text-fg">
+              <strong className="font-semibold tabular-nums">{latest.findings_total.toLocaleString()}</strong>{" "}
+              {latest.findings_total === 1 ? "finding" : "findings"}
+            </li>
+            <Count n={latest.findings_new}>new</Count>
+            <Count n={latest.findings_reopened}>reopened</Count>
+          </ul>
+          {builds.length > 1 && <p className="text-xs text-fg-muted">{plural(builds.length, "build")} analysed</p>}
+        </>
+      ) : (
+        <p className="text-sm text-fg-muted">No build analysed yet.</p>
+      )}
+    </Panel>
+  );
+}
+
+/** "No full scan of this target yet": one quiet line, where only pentest
+ *  rounds or narrower scans ran, or nothing did. */
+function NoFullScan({ target: t, scans, canRun }: { target: TargetRow; scans: ScanRow[]; canRun: boolean }) {
+  const full = scans.some((s) => !s.pentest_id && s.profile === "full" && s.status === "completed");
+  if (full) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[var(--radius-lg)] border border-dashed border-border px-4 py-2.5 text-sm text-fg-muted">
+      <Radar aria-hidden className="size-4 shrink-0 text-fg-subtle" />
+      <span className="flex items-center gap-1.5">
+        No full scan of this target yet.
+        <InfoTip label="About a full scan">
+          Pentest rounds test what they plan; a full scan runs every check that applies to the target and reports
+          findings of every severity.
+        </InfoTip>
+      </span>
+      {canRun && t.actionable && (
+        <Button asChild size="sm" className="ml-auto">
+          <Link to={`/scans?new=1&target=${t.id}`}>Plan a full scan</Link>
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/* ── Can it be tested now? ────────────────────────────────────────────── */
+
+type Mark = "ok" | "missing" | "later";
+
+interface Line {
+  key: string;
+  mark: Mark;
+  title: string;
+  detail: string;
+  /** Who lifts it, when it is missing. */
+  who?: string;
+  action?: { label: string; to: string };
+}
+
+/** "Lead or Admin" covers both roles that hold what each fix needs. */
+const LEAD = "a Lead or Admin";
+
+const NEED_WORDS: Record<RoeNeed, string> = {
+  port_scans: "port scans",
+  private_addresses: "private addresses",
+  metadata_address: "the cloud metadata address",
+};
+
+/** What the target needs its RoE to cover, from the API or, for an answer
+ *  without it, from the project: a range is always port scans. */
+function roeNeeds(t: TargetRow, p: Project): { needs: RoeNeed[]; gaps: RoeNeed[] } {
+  const needs = t.roe_needs ?? (t.type === "network_range" ? (["port_scans"] as RoeNeed[]) : []);
+  const covered: Record<RoeNeed, boolean> = {
+    port_scans: p.allow_port_scan,
+    private_addresses: p.allow_private_ips,
+    // Not in the project's answer to the web: the API's gaps say it.
+    metadata_address: !(t.roe_gaps ?? []).includes("metadata_address"),
+  };
+  return { needs, gaps: t.roe_gaps ?? needs.filter((n) => !covered[n]) };
+}
+
+function testLines(t: TargetRow, p: Project, can: (permission: string) => boolean): Line[] {
+  const settings = "?tab=settings";
+  const project = `/projects/${p.id}`;
+  const lines: Line[] = [];
+
+  // Ownership.
+  const vs = t.verification_status;
+  if (vs === "verified") {
+    lines.push({
+      key: "ownership",
+      mark: "ok",
+      title: "Ownership",
+      detail: `verified by ${t.verification_method ? VERIFICATION_METHOD[t.verification_method].toLowerCase() : "a check"}${
+        t.verified_at ? ` · ${shortDate(t.verified_at)}` : ""
+      }`,
+    });
+  } else if (vs === "pending_review") {
+    lines.push({
+      key: "ownership",
+      mark: "missing",
+      title: "Ownership",
+      detail: `letter in review${t.letter_uploaded_by_name ? ` · uploaded by ${t.letter_uploaded_by_name}` : ""}`,
+      who: `a second Lead or Admin approves it`,
+      action: t.can_approve_letter ? { label: "Review the letter", to: settings } : undefined,
+    });
+  } else {
+    lines.push({
+      key: "ownership",
+      mark: "missing",
+      title: "Ownership",
+      detail: vs === "pending" ? "not verified: the last check failed" : vs === "revoked" ? "verification revoked" : "not verified yet",
+      who: `${LEAD} verifies it`,
+      action: can("targets:verify") ? { label: "Verify", to: settings } : undefined,
+    });
+  }
+
+  // The Rules of Engagement, and the project they authorize.
+  if (!p.roe_document) {
+    lines.push({
+      key: "roe",
+      mark: "missing",
+      title: "Rules of Engagement",
+      detail: "not on file",
+      who: `${LEAD} uploads the signed RoE to the project`,
+      action: can("projects:manage") ? { label: "Open the project", to: project } : undefined,
+    });
+  } else {
+    const signed = [
+      p.roe_signed_on ? `signed ${shortDate(`${p.roe_signed_on}T12:00:00`)}` : "",
+      p.roe_signed_by ? `by ${p.roe_signed_by}` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    lines.push({ key: "roe", mark: "ok", title: "Rules of Engagement", detail: signed ? `on file, ${signed}` : "on file" });
+  }
+  if (p.status === "draft") {
+    lines.push({
+      key: "project",
+      mark: "missing",
+      title: "Project",
+      detail: "a draft",
+      who: `${LEAD} activates it`,
+      action: can("projects:manage") ? { label: "Open the project", to: project } : undefined,
+    });
+  }
+
+  // The window.
+  const w = windowPhase(p.window_start, p.window_end);
+  lines.push(
+    w.phase === "open"
+      ? { key: "window", mark: "ok", title: "Window", detail: `open until ${shortDateTime(p.window_end)}` }
+      : w.phase === "upcoming"
+        ? { key: "window", mark: "later", title: "Window", detail: `opens ${shortDateTime(p.window_start)}` }
+        : {
+            key: "window",
+            mark: "missing",
+            title: "Window",
+            detail: `closed ${shortDate(p.window_end)}`,
+            who: `${LEAD} moves it`,
+            action: can("projects:manage") ? { label: "Open the project", to: project } : undefined,
+          },
+  );
+
+  // What the RoE covers for this target.
+  const { needs, gaps } = roeNeeds(t, p);
+  if (gaps.length > 0) {
+    lines.push({
+      key: "covers",
+      mark: "missing",
+      title: "Rules of Engagement covers",
+      detail: gaps.map((g) => `no ${NEED_WORDS[g]}`).join(", "),
+      who: `if the signed RoE does, ${LEAD} records it on the project`,
+      action: can("projects:manage") ? { label: "Project settings", to: `${project}?tab=settings` } : undefined,
+    });
+  } else {
+    const allows = [p.allow_destructive ? "destructive tests" : "non-destructive tests only", ...needs.map((n) => NEED_WORDS[n])];
+    lines.push({ key: "covers", mark: "ok", title: "Project allows", detail: allows.join(", ") });
+  }
+
+  // Marked ready.
+  lines.push(
+    t.status === "ready"
+      ? { key: "ready", mark: "ok", title: "Marked ready", detail: "" }
+      : {
+          key: "ready",
+          mark: "missing",
+          title: "Marked ready",
+          detail: "not yet",
+          who: vs === "verified" ? `${LEAD} marks it ready` : `once it is verified, ${LEAD} marks it ready`,
+          action: vs === "verified" && can("targets:manage") ? { label: "Mark ready", to: settings } : undefined,
+        },
+  );
+  return lines;
+}
+
+const MARK: Record<Mark, { icon: typeof Check; className: string; label: string }> = {
+  ok: { icon: Check, className: "text-accent-text", label: "Done" },
+  missing: { icon: X, className: "text-danger", label: "Missing" },
+  later: { icon: Clock, className: "text-[var(--sev-low)]", label: "Not yet" },
+};
+
+/** Whether the target can be tested now, as one answer and its lines:
+ *  ownership, the Rules of Engagement, the project, the window, what the RoE
+ *  covers for this target, and marked ready — each missing one saying who
+ *  lifts it, and the reader's way to do it when they may. */
+function CanItBeTested({
+  target: t,
+  project: p,
+  loading,
+  className,
+}: {
+  target: TargetRow;
+  project: Project | null;
+  loading: boolean;
+  className?: string;
+}) {
+  const { can } = useAuth();
+  const lines = p ? testLines(t, p, can) : [];
+  const missing = lines.filter((l) => l.mark === "missing");
+  const later = lines.find((l) => l.mark === "later");
+  const closed = t.project_status === "closed" || p?.status === "closed";
+  const answer: { mark: Mark; text: string } = t.actionable
+    ? { mark: "ok", text: "Yes, any scan the RoE allows" }
+    : closed
+      ? { mark: "missing", text: "No: the project is closed" }
+      : t.status === "retired"
+        ? { mark: "missing", text: "No: the target is retired" }
+        : missing.length > 0
+          ? {
+              mark: "missing",
+              text: `Not yet: ${missing.length === 1 ? "1 thing is" : `${missing.length.toLocaleString()} things are`} missing`,
+            }
+          : later
+            ? { mark: "later", text: `Not yet: the window ${later.detail}` }
+            : { mark: "missing", text: "Not yet" };
+  // What the gate says that no line does: shown as it says it.
+  const unexplained = !t.actionable && !closed && missing.length === 0 && !later ? t.gate_reasons : [];
+  const Icon = MARK[answer.mark].icon;
+  return (
+    <Panel aria-labelledby="can-it-be-tested" className={cn("flex min-w-0 flex-col gap-3 p-4", className)}>
+      <div className="flex items-center gap-1.5">
+        <h2 id="can-it-be-tested" className="text-sm font-medium text-fg">
+          Can it be tested now?
+        </h2>
+        <InfoTip label="About Can it be tested now?">
+          <p>
+            Testing needs all of these: ownership proven, the signed Rules of Engagement on file, the project active and
+            inside its window, the RoE covering what this target takes (port scans for a network range, private
+            addresses for a target at one), and the target marked ready.
+          </p>
+          <p>Every request a scan sends is checked against them again.</p>
+        </InfoTip>
+      </div>
+      {!p && loading ? (
+        <Skeleton className="h-24 w-full" />
+      ) : (
+        <>
+          <p className={cn("flex items-center gap-2 text-sm font-medium", MARK[answer.mark].className)}>
+            <Icon aria-hidden className="size-4 shrink-0" />
+            {answer.text}
+          </p>
+          {unexplained.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-6 text-sm text-fg-muted">
+              {unexplained.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          )}
+          {lines.length > 0 && (
+            <ul aria-label="What testing needs" className="space-y-2">
+              {lines.map((l) => {
+                const LineIcon = MARK[l.mark].icon;
+                return (
+                  <li key={l.key} className="flex items-start gap-2.5 text-sm">
+                    <LineIcon aria-label={MARK[l.mark].label} className={cn("mt-0.5 size-4 shrink-0", MARK[l.mark].className)} />
+                    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                      <span className="font-medium text-fg">{l.title}</span>
+                      {l.detail && <span className="text-fg-muted"> {l.detail}</span>}
+                      {l.who && <span className="text-fg-muted"> · {l.who}</span>}
+                    </span>
+                    {l.action && (
+                      <Link to={l.action.to} className={cn(LINK, "shrink-0 pt-0.5")}>
+                        {l.action.label}
+                      </Link>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+    </Panel>
   );
 }
 
@@ -574,17 +790,7 @@ function FindingStatusCell({ f }: { f: FindingRow }) {
 
 /* ── Recent runs ──────────────────────────────────────────────────────── */
 
-function RecentRuns({
-  scans,
-  runs,
-  pending,
-  onOpen,
-}: {
-  scans: ScanRow[];
-  runs: number;
-  pending: boolean;
-  onOpen: (s: ScanRow) => void;
-}) {
+function RecentRuns({ scans, runs, pending }: { scans: ScanRow[]; runs: number; pending: boolean }) {
   const canRun = useAuth().can("scans:run");
   const recent = scans.slice(0, 4);
   return (
@@ -623,8 +829,9 @@ function RecentRuns({
                 <span className="font-mono text-2xs text-fg-subtle tabular-nums">
                   {shortDateTime(s.started_at ?? s.created_at)}
                 </span>
-                <Button size="sm" variant="ghost" onClick={() => onOpen(s)}>
-                  {runAction(s, canRun)}
+                {/* A run is a page of its own. */}
+                <Button asChild size="sm" variant="ghost">
+                  <Link to={scanPath(s.id)}>{runAction(s, canRun)}</Link>
                 </Button>
               </li>
             );
@@ -644,55 +851,22 @@ interface Step {
   action: ReactNode;
 }
 
+/** What the reader can do next about the findings and runs. What testing
+ *  still needs is in "Can it be tested now?"; with nothing to do, no panel. */
 function NextSteps({
   target: t,
   rows,
   scans,
   facts,
-  project,
-  onOpen,
 }: {
   target: TargetRow;
   rows: FindingRow[];
   scans: ScanRow[];
   facts: PentestFacts | null;
-  project: Project | null;
-  onOpen: (s: ScanRow) => void;
 }) {
   const { can, user } = useAuth();
-  const state = targetState(t);
   const steps: Step[] = [];
-  const settings = (label: string) => <TabLink tab="settings">{label}</TabLink>;
 
-  if (state.key === "needs_verification" && can("targets:verify")) {
-    const review = t.verification_status === "pending_review";
-    steps.push({
-      key: "verify",
-      title: review ? "Approve the authorization letter" : "Verify ownership",
-      detail: review ? "A signed letter waits for a second reviewer." : "Nothing can be sent to it until then.",
-      action: settings(review ? "Review in Settings" : "Verify in Settings"),
-    });
-  }
-  if (state.key === "not_marked_ready" && can("targets:manage")) {
-    steps.push({
-      key: "ready",
-      title: "Mark it ready",
-      detail: "Ownership is verified.",
-      action: settings("Mark ready in Settings"),
-    });
-  }
-  if (project?.status === "draft" && can("projects:manage")) {
-    steps.push({
-      key: "activate",
-      title: "Activate the project",
-      detail: project.name,
-      action: (
-        <Link to={`/projects/${project.id}`} className={LINK}>
-          Open the project
-        </Link>
-      ),
-    });
-  }
   // What is assigned to whoever reads the page: the fixes they are to make.
   const mine = user
     ? rows.filter((f) => f.assignee_id === user.id && (f.status === "assigned" || f.status === "in_progress"))
@@ -718,12 +892,12 @@ function NextSteps({
       const first = waiting[0]!;
       steps.push({
         key: "approve",
-        title: waiting.length === 1 ? "Approve the waiting plan" : `Approve ${waiting.length} waiting plans`,
+        title: waiting.length === 1 ? "Review the waiting plan" : `Review ${waiting.length} waiting plans`,
         detail: `${first.pentest_id ? `Pentest round ${first.round} · ` : ""}${recipe(first)} · asked ${relativeTime(first.created_at)}`,
         action: (
-          <button type="button" className={cn(LINK, "self-start")} onClick={() => onOpen(first)}>
+          <Link to={scanPath(first.id)} className={LINK}>
             Review plan
-          </button>
+          </Link>
         ),
       });
     }
@@ -760,94 +934,19 @@ function NextSteps({
     }
   }
 
+  if (steps.length === 0) return null;
   return (
     <Panel>
       <PanelHeader title="Next steps" />
-      {steps.length === 0 ? (
-        <p className="px-3.5 py-3 text-sm text-fg-muted">Nothing waits on you here.</p>
-      ) : (
-        <ul className="divide-y divide-border">
-          {steps.map((s) => (
-            <li key={s.key} className="flex flex-col gap-1 px-3.5 py-3">
-              <span className="text-sm font-medium text-fg">{s.title}</span>
-              {s.detail && <span className="text-sm text-fg-muted [overflow-wrap:anywhere]">{s.detail}</span>}
-              <span>{s.action}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Panel>
-  );
-}
-
-/* ── Authorization ────────────────────────────────────────────────────── */
-
-/** "signed letter" in a sentence; "DNS TXT" stays as it is. */
-const lowerFirst = (w: string) => (/^[A-Z][a-z]/.test(w) ? w[0]!.toLowerCase() + w.slice(1) : w);
-
-function AuthRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 py-2">
-      <dt className="shrink-0 text-fg-muted">{label}</dt>
-      <dd className="min-w-0 text-right text-fg">{children}</dd>
-    </div>
-  );
-}
-
-/** Whether the target may be tested, in four lines: who owns it, the Rules of
- *  Engagement, the window, and what a scan may do. Each is changed where it
- *  lives: ownership in this target's Settings, the rest in the project's. */
-function AuthorizationCard({ target: t, project }: { target: TargetRow; project: Project | null }) {
-  const verified = t.verification_status === "verified";
-  const roe = project
-    ? !project.roe_document
-      ? "Missing"
-      : !project.roe_signed_by || !project.roe_signed_on
-        ? `On file · no ${!project.roe_signed_by ? "signer" : "signing date"}`
-        : "On file"
-    : null;
-  const win = project ? windowPhase(project.window_start, project.window_end) : null;
-  return (
-    <Panel>
-      <PanelHeader title="Authorization" />
-      <dl className="divide-y divide-border px-3.5 pb-1 text-sm">
-        <AuthRow label="Ownership">
-          {verified ? (
-            <>
-              Verified
-              {t.verification_method && ` · ${lowerFirst(VERIFICATION_METHOD[t.verification_method])}`}
-              {t.verified_at && <span className="text-fg-muted"> · {shortDate(t.verified_at)}</span>}
-            </>
-          ) : (
-            <span className="text-[var(--sev-medium)]">{VERIFICATION_STATUS[t.verification_status].label}</span>
-          )}
-        </AuthRow>
-        {project && (
-          <>
-            <AuthRow label="Rules of Engagement">
-              <span className={roe === "On file" ? undefined : "text-[var(--sev-medium)]"}>{roe}</span>
-            </AuthRow>
-            <AuthRow label="Window">
-              {project.status === "closed"
-                ? "Project closed"
-                : win!.phase === "open"
-                  ? `Open until ${shortDate(project.window_end)}`
-                  : win!.phase === "upcoming"
-                    ? `Opens ${shortDate(project.window_start)}`
-                    : `Closed ${shortDate(project.window_end)}`}
-            </AuthRow>
-            <AuthRow label="Allowed">{project.allow_destructive ? "Destructive tests" : "Non-destructive"}</AuthRow>
-          </>
-        )}
-      </dl>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border px-3.5 py-2.5">
-        <TabLink tab="settings">Change in Settings</TabLink>
-        {project && (
-          <Link to={`/projects/${project.id}?tab=settings`} className={LINK}>
-            Project settings
-          </Link>
-        )}
-      </div>
+      <ul className="divide-y divide-border">
+        {steps.map((s) => (
+          <li key={s.key} className="flex flex-col gap-1 px-3.5 py-3">
+            <span className="text-sm font-medium text-fg">{s.title}</span>
+            {s.detail && <span className="text-sm text-fg-muted [overflow-wrap:anywhere]">{s.detail}</span>}
+            <span>{s.action}</span>
+          </li>
+        ))}
+      </ul>
     </Panel>
   );
 }
@@ -873,7 +972,7 @@ function CoverageLine({ matrix }: { matrix: MethodologyMatrix }) {
 
 /* ── What an app or a range is ────────────────────────────────────────── */
 
-/** What a mobile app target is, where a web target shows its authorization. */
+/** What a mobile app target is, where another target says whether it can be tested. */
 function AppPanel({ ios }: { ios: boolean }) {
   return (
     <Panel>
@@ -883,27 +982,36 @@ function AppPanel({ ios }: { ios: boolean }) {
         info={
           <>
             <p>
-              What is found is filed with this target&apos;s findings.{" "}
+              Each build uploaded is analysed here, never installed or run, and what is found is filed with this
+              target&apos;s findings.{" "}
               {ios
                 ? "Where MobSF and the AI review are set up, they follow the built-in checks in the background."
                 : "Where MobSF, the decompilers and the AI review are set up, they follow the built-in checks in the background."}
             </p>
+            {ios && (
+              <p>
+                An iOS app is not decompiled: an executable still encrypted by the App Store cannot be read, so
+                upload the build your team made.
+              </p>
+            )}
             <p>
-              Nothing is sent over the network for it, so there is no ownership check, authorization gate,
-              scan or schedule. Its backends are tested as the project&apos;s web and API targets: the paths
-              the app names can be sent to their Function Catalog from a build&apos;s analysis.
+              Nothing is sent over the network for it, so there is no ownership check, authorization gate, scan or
+              schedule. Its backends are tested as the project&apos;s web and API targets: the paths the app names
+              can be sent to their Function Catalog from a build&apos;s analysis.
             </p>
           </>
         }
       />
-      <div className="px-3.5 py-3 text-xs text-fg-muted">
-        <p>
-          This target is an {ios ? "iOS" : "Android"} app. Each build you upload is analysed here — never
-          installed or run.
-          {ios &&
-            " An iOS app is not decompiled: an executable still encrypted by the App Store cannot be read, so upload the build your team made."}
-        </p>
-      </div>
+      <dl className="divide-y divide-border px-3.5 text-sm">
+        <div className="flex items-baseline justify-between gap-3 py-2">
+          <dt className="text-fg-muted">Platform</dt>
+          <dd className="text-fg">{ios ? "iOS" : "Android"}</dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 py-2">
+          <dt className="text-fg-muted">Tested by</dt>
+          <dd className="text-fg">Static analysis only</dd>
+        </div>
+      </dl>
     </Panel>
   );
 }
@@ -918,24 +1026,24 @@ function RangePanel() {
         info={
           <>
             <p>
-              A scan finds the hosts in it, then asks each host found on a list of TCP ports: a connection
-              is opened, what the service says first is read for a moment, and it is closed. Nothing is
-              sent and no login is tried.
+              A scan finds the hosts in it, then asks each host found on a list of TCP ports: a connection is opened,
+              what the service says first is read for a moment, and it is closed. Nothing is sent and no login is
+              tried.
             </p>
             <p>
-              A range has no application, so there is no login, function catalog, Focus scan, crawl or
-              external engine for it.
+              A range has no application, so there is no login, function catalog, Focus scan, crawl or external
+              engine for it. Scanning it needs the Rules of Engagement to cover port scans, and private addresses
+              when the range is inside a private network.
             </p>
           </>
         }
       />
-      <div className="px-3.5 py-3 text-xs text-fg-muted">
-        <p>
-          Scanning it needs <span className="font-medium text-fg">Allow port scans</span> on the project, and{" "}
-          <span className="font-medium text-fg">Allow private and internal addresses</span> when the range is
-          inside a private network.
-        </p>
-      </div>
+      <dl className="divide-y divide-border px-3.5 text-sm">
+        <div className="flex items-baseline justify-between gap-3 py-2">
+          <dt className="text-fg-muted">Tested by</dt>
+          <dd className="text-fg">Host discovery and port scans</dd>
+        </div>
+      </dl>
     </Panel>
   );
 }

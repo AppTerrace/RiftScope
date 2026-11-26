@@ -276,13 +276,19 @@ def test_triage_preserved_across_rescan(
     assert again["times_seen"] >= 2
 
 
-def test_tester_cannot_triage(client, make_user, login, make_project, db, vuln_server) -> None:
+def test_tester_triages_what_a_scan_found(
+    client, make_user, login, make_project, db, vuln_server
+) -> None:
     target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     _run_full_scan(client, target.id)
     findings = client.get(f"/api/targets/{target.id}/findings").json()
     r = client.patch(f"/api/findings/{findings[0]['id']}", json={"status": "confirmed"})
-    assert r.status_code == 403  # Tester lacks findings:triage
+    assert r.status_code == 200  # testers triage
+    client.post("/api/auth/logout")
+    login(make_user(Role.DEVELOPER))
+    r = client.patch(f"/api/findings/{findings[1]['id']}", json={"status": "confirmed"})
+    assert r.status_code == 403  # a developer only fixes what is assigned to them
 
 
 def test_scan_audit_trail(client, make_user, login, make_project, db, vuln_server) -> None:

@@ -79,7 +79,6 @@ export function LoginPage() {
           <div className="w-full max-w-[360px] py-12">
             <div className="label-mono">Restricted access</div>
             <h1 className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-fg">Sign in to RiftScope</h1>
-            <p className="mt-1.5 text-sm text-fg-muted">For authorized testers working under a signed project.</p>
 
             {error && (
               <div
@@ -172,6 +171,8 @@ export function LoginPage() {
                       Sign in
                       {!submitting && <ArrowRight />}
                     </Button>
+                    {/* No self-service reset: an administrator sets a new password (Admin › Users). */}
+                    <p className="text-xs text-fg-muted">Forgot your password? Ask your administrator.</p>
                   </form>
                 ) : (
                   !config.data?.oidc_enabled && (

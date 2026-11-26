@@ -1,41 +1,33 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import { Badge, Dialog, DialogContent, ErrorState, InfoTip, SeverityBadge, Spinner } from "@/components/ui";
-import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
 import { api } from "@/lib/api";
-import { absoluteTime } from "@/lib/format";
+import { scanPath } from "@/lib/nav";
 import { FINDING_STATUS, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
-import type { ScanRow } from "@/lib/types";
+import type { Scan } from "@/lib/types";
 import type { ScanComparison, ScanFindingBrief } from "@/lib/types_scans";
 import { orderForCompare } from "./queue";
+import { fullDate } from "./scanWords";
 
-function ScanLabel({ scan, heading }: { scan: ScanRow; heading: string }) {
+/** One side of the comparison: the run, a link to its page. */
+function ScanLabel({ scan, heading }: { scan: Scan; heading: string }) {
   return (
     <div className="min-w-0 bg-surface px-3 py-2">
       <div className="label-mono">{heading}</div>
-      <div className="mt-0.5 text-sm text-fg">
-        {SCAN_PROFILE[scan.profile].label} · {SCAN_INTENSITY[scan.intensity].label}
-      </div>
+      <Link to={scanPath(scan.id)} className="mt-0.5 block text-sm text-fg underline-offset-2 hover:underline">
+        {scan.round ? `Pentest round ${scan.round}` : SCAN_PROFILE[scan.profile].label} ·{" "}
+        {SCAN_INTENSITY[scan.intensity].label}
+      </Link>
       <div className="font-mono text-xs text-fg-muted tabular-nums">
-        {absoluteTime(scan.finished_at ?? scan.created_at)} · {scan.findings_total} finding
+        {fullDate(scan.finished_at ?? scan.created_at)} · {scan.findings_total} finding
         {scan.findings_total === 1 ? "" : "s"}
       </div>
     </div>
   );
 }
 
-function Group({
-  title,
-  hint,
-  findings,
-  onOpen,
-}: {
-  title: string;
-  hint: string;
-  findings: ScanFindingBrief[];
-  onOpen: (id: string) => void;
-}) {
+function Group({ title, hint, findings }: { title: string; hint: string; findings: ScanFindingBrief[] }) {
   return (
     <section aria-label={title}>
       <div className="mb-1.5 flex items-baseline justify-between gap-2">
@@ -50,10 +42,10 @@ function Group({
         <ul className="max-h-56 divide-y divide-border overflow-auto rounded-[var(--radius-md)] border border-border">
           {findings.map((f) => (
             <li key={f.id}>
-              <button
-                type="button"
+              {/* A finding opens on its own page, never as a dialog over the comparison. */}
+              <Link
+                to={`/findings/${f.id}`}
                 className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-bg-subtle"
-                onClick={() => onOpen(f.id)}
               >
                 <SeverityBadge severity={f.severity} />
                 <span className="min-w-0 flex-1">
@@ -65,7 +57,7 @@ function Group({
                 <Badge tone="outline" mono>
                   {FINDING_STATUS[f.status].label}
                 </Badge>
-              </button>
+              </Link>
             </li>
           ))}
         </ul>
@@ -82,11 +74,10 @@ export function ScanCompareDialog({
   onOpenChange,
 }: {
   /** Any order; the dialog shows the older one first. */
-  scans: [ScanRow, ScanRow] | null;
+  scans: [Scan, Scan] | null;
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
-  const [findingId, setFindingId] = useState<string | null>(null);
   const pair = scans ? orderForCompare(scans) : null;
   const query = useQuery({
     queryKey: ["scan-compare", pair?.[0].id, pair?.[1].id],
@@ -120,15 +111,13 @@ export function ScanCompareDialog({
                 title="Only in the later scan"
                 hint="Appeared since"
                 findings={query.data.only_b}
-                onOpen={setFindingId}
               />
               <Group
                 title="Only in the earlier scan"
                 hint="Not reported again"
                 findings={query.data.only_a}
-                onOpen={setFindingId}
               />
-              <Group title="In both" hint="Still reported" findings={query.data.both} onOpen={setFindingId} />
+              <Group title="In both" hint="Still reported" findings={query.data.both} />
               <p className="flex items-center gap-1.5 text-xs text-fg-muted">
                 “Only in the earlier scan” is not proof of a fix.
                 <InfoTip label="About comparing scans">
@@ -140,7 +129,6 @@ export function ScanCompareDialog({
             </>
           )}
         </div>
-        <FindingDetailDialog findingId={findingId} open={!!findingId} onOpenChange={(o) => !o && setFindingId(null)} />
       </DialogContent>
     </Dialog>
   );

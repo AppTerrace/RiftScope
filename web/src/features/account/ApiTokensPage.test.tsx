@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui";
@@ -40,7 +41,9 @@ class NoopResizeObserver {
   disconnect() {}
 }
 
-function renderPage(opts: { admin?: boolean; mine?: ApiToken[]; all?: ApiToken[]; license?: Entitlements } = {}) {
+function renderPage(
+  opts: { admin?: boolean; mine?: ApiToken[]; all?: ApiToken[]; license?: Entitlements; url?: string } = {},
+) {
   const calls: { method: string; url: string; body: unknown }[] = [];
   vi.stubGlobal("ResizeObserver", NoopResizeObserver);
   let mine = opts.mine ?? [];
@@ -78,7 +81,9 @@ function renderPage(opts: { admin?: boolean; mine?: ApiToken[]; all?: ApiToken[]
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthContext value={auth}>
         <TooltipProvider>
-          <ApiTokensPage />
+          <MemoryRouter initialEntries={[opts.url ?? "/account/tokens"]}>
+            <ApiTokensPage />
+          </MemoryRouter>
         </TooltipProvider>
       </AuthContext>
     </QueryClientProvider>,
@@ -136,6 +141,16 @@ describe("ApiTokensPage", () => {
     expect(calls.some((c) => c.url === "/api/tokens/all")).toBe(true);
     // Expired and revoked tokens offer no Revoke button; here both are active.
     expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(2);
+  });
+
+  it("shows one person's tokens when opened for them from Admin › Users", async () => {
+    const theirs = token({ id: "t2", name: "Nightly", user_id: "u2", user_email: "tester@example.test", user_name: "Priya" });
+    const another = token({ id: "t3", name: "Deploy", user_id: "u3", user_email: "dev@example.test", user_name: "Tom" });
+    renderPage({ admin: true, all: [theirs, another], url: "/account/tokens?user=u2" });
+    expect(await screen.findByText("Tokens of Priya")).toBeInTheDocument();
+    expect(screen.getByText("Nightly")).toBeInTheDocument();
+    expect(screen.queryByText("Deploy")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Everyone's tokens" })).toHaveAttribute("href", "/account/tokens");
   });
 
   it("does not ask for other users' tokens without users:manage", async () => {

@@ -1,8 +1,23 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, ListChecks, MoreHorizontal, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Braces,
+  Building2,
+  CalendarClock,
+  FolderKanban,
+  Globe,
+  ListChecks,
+  MoreHorizontal,
+  Network,
+  Pencil,
+  Server,
+  ShieldAlert,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { PageBody } from "@/components/layout/PageHeader";
 import {
@@ -16,13 +31,18 @@ import {
   LoadingState,
   Panel,
   PanelHeader,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Skeleton,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
 } from "@/components/ui";
-import { EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel";
+import { AnalyseBuildButton, BuildUploadProvider, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel";
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
 import { FindingsPanel } from "@/features/findings/FindingsPanel";
@@ -31,35 +51,39 @@ import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { CoveragePanel } from "@/features/methodology/CoveragePanel";
 import { PentestPanel } from "@/features/pentests/PentestPanel";
 import { scanPollInterval } from "@/features/scans/queue";
-import { RunScanDialog } from "@/features/scans/RunScanDialog";
+import { NewScanForTarget } from "@/features/scans/NewScan";
 import { ScansPanel } from "@/features/scans/ScansPanel";
 import { SpecCatalogDialog } from "@/features/specs/SpecCatalogDialog";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { displayAddress, windowPhase } from "@/lib/format";
 import { TARGET_TYPE } from "@/lib/labels";
-import type { FindingRow, Flow, Project, ScanRow, SpecDocument } from "@/lib/types";
-import type { TargetRow } from "@/lib/types_ext";
+import { toast } from "@/lib/toast";
+import type { FindingRow, Flow, Project, ScanRow, SpecDocument, TargetType } from "@/lib/types";
+import type { AiProposal, TargetRow } from "@/lib/types_ext";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { DeleteTargetDialog } from "./DeleteTargetDialog";
+import { EditTargetDialog } from "./EditTargetDialog";
 import { EditionLock } from "@/features/licensing/EditionLock";
 import { SchedulesPanel } from "./SchedulesPanel";
 import { TargetAuthPanel } from "./TargetAuthPanel";
-import { TargetOverview, type TargetTab } from "./TargetOverview";
+import { TargetOverview } from "./TargetOverview";
 import { TargetScanSettingsPanel } from "./TargetScanSettingsPanel";
 import { TargetStateChip } from "./TargetStateChip";
 import { TargetVerificationPanel } from "./TargetVerificationPanel";
-import { isOpen, shortDate } from "./targetOverview";
+import { isOpen, shortDate, TAB_LABEL, type TargetTab } from "./targetOverview";
 
 // Approved and not finished: the list is followed until each ends.
 const LIVE = new Set(["approved", "queued", "running"]);
 
-/** One target's workspace, in tabs: what it found and what to do next
- *  (Overview), its findings, its runs (pentest, scans, schedules), what was
- *  tested (Coverage), how it is verified and scanned (Settings), and its audit
- *  trail (Activity). The tab is in the URL (?tab=…), so it can be linked to. */
+/** One target's workspace, in tabs: what it found and whether it can be
+ *  tested now (Overview), its findings, its runs (pentest, scans, schedules),
+ *  what was tested (Coverage), how it is verified and scanned (Settings), and
+ *  its audit trail (Activity). The tab is in the URL (?tab=…), so it can be
+ *  linked to; on a phone the tabs are one picker. The shell's trail leads back
+ *  to Targets; the header links to its project and the client. */
 export function TargetPage() {
-  const { projectId = "", targetId = "" } = useParams();
+  const { targetId = "" } = useParams();
   const [params] = useSearchParams();
   const attack = params.get("scan") === "attack";
   const { can } = useAuth();
@@ -67,6 +91,7 @@ export function TargetPage() {
   const qc = useQueryClient();
   const [state, setState] = useQueryState({ tab: "overview" });
   const [deleting, setDeleting] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   const query = useQuery({
     queryKey: ["target", targetId],
@@ -89,10 +114,11 @@ export function TargetPage() {
     // Follow a run to its end, and a plan to its approval.
     refetchInterval: (q) => scanPollInterval(q.state.data?.items),
   });
+  // Its project: the client, the window and the Rules of Engagement.
   const project = useQuery({
     queryKey: ["project", t?.project_id],
     queryFn: () => api.get<Project>(`/projects/${t!.project_id}`),
-    enabled: !!t && !app && can("projects:read"),
+    enabled: !!t && can("projects:read"),
   });
 
   // When the last live run ends, what it found and tested belongs on the page.
@@ -124,17 +150,13 @@ export function TargetPage() {
         />
         <div className="mt-4 text-center">
           <Button asChild variant="secondary" size="sm">
-            <Link to={projectId ? `/projects/${projectId}` : "/targets"}>Back</Link>
+            <Link to="/targets">Back to Targets</Link>
           </Button>
         </div>
       </PageBody>
     );
   }
 
-  // A link that names the wrong project still lands on the right page.
-  if (t.project_id !== projectId) {
-    return <Navigate to={`/projects/${t.project_id}/targets/${t.id}`} replace />;
-  }
   // A mobile app is a file that was analysed, not an address: it has builds
   // where another target has scans, and no gate, ownership check or login.
   // A network range has hosts, not an application: it passes the gate and is
@@ -159,42 +181,58 @@ export function TargetPage() {
   const address = displayAddress(t.base_url);
   const name = t.label || t.hostname;
   const windowText = !app && project.data ? windowWords(project.data) : null;
+  const client = project.data?.organization_name;
 
-  return (
+  const page = (
     <Tabs value={tab} onValueChange={(v) => setState({ tab: v })}>
       {/* Header */}
       <div className="border-b border-border bg-surface px-4 pt-4 sm:px-6">
-        <Link
-          to={`/projects/${t.project_id}`}
-          className="inline-flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg"
-        >
-          <ArrowLeft className="size-3.5" /> {t.project_name}
-        </Link>
-        <div className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 pb-3">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 pb-3">
           <div className="min-w-0">
-            {/* A label reads as prose; a bare address reads as code. */}
-            <h1
-              className={cn(
-                "truncate text-2xl font-semibold tracking-[-0.02em] text-fg",
-                !t.label && "font-mono text-xl",
-              )}
-            >
-              {name}
-            </h1>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm text-fg-muted">
-              {address !== name && <span className="font-mono text-xs [overflow-wrap:anywhere]">{address}</span>}
-              <TargetStateChip target={t} info />
-              <span>{TARGET_TYPE[t.type]}</span>
-              {windowText && <span aria-hidden>·</span>}
-              {windowText && <span>{windowText}</span>}
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+              {/* A label reads as prose; a bare address reads as code. */}
+              <h1
+                className={cn(
+                  "min-w-0 truncate text-2xl font-semibold tracking-[-0.02em] text-fg",
+                  !t.label && "font-mono text-xl",
+                )}
+              >
+                {name}
+              </h1>
+              <TargetStateChip target={t} />
               {t.scan_settings?.accept_invalid_certificate && (
                 <Badge tone="danger" title="Scan settings: this target's certificate is accepted without verification">
                   <ShieldAlert /> Certificate not verified
                 </Badge>
               )}
             </div>
+            <ul aria-label="About this target" className="mt-2 flex flex-wrap items-center gap-1.5">
+              <HeaderChip icon={FolderKanban} to={`/projects/${t.project_id}`} label={`Project: ${t.project_name}`}>
+                {t.project_name}
+              </HeaderChip>
+              {client && (
+                <HeaderChip
+                  icon={Building2}
+                  to={`/projects?q=${encodeURIComponent(client)}`}
+                  label={`Client: ${client}`}
+                >
+                  {client}
+                </HeaderChip>
+              )}
+              <HeaderChip icon={TYPE_ICON[t.type] ?? Globe}>
+                {TARGET_TYPE[t.type]}
+                {address !== name && (
+                  <>
+                    {" · "}
+                    <span className="font-mono [overflow-wrap:anywhere]">{address}</span>
+                  </>
+                )}
+              </HeaderChip>
+              {windowText && <HeaderChip icon={CalendarClock}>{windowText}</HeaderChip>}
+            </ul>
           </div>
           <div className="flex items-center gap-2">
+            {app && <AnalyseBuildButton target={t} />}
             {canDelete && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -203,6 +241,9 @@ export function TargetPage() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent>
+                  <DropdownMenuItem onSelect={() => setEditing(true)}>
+                    <Pencil /> Edit…
+                  </DropdownMenuItem>
                   <DropdownMenuItem destructive onSelect={() => setDeleting(true)}>
                     <Trash2 /> Delete target…
                   </DropdownMenuItem>
@@ -210,22 +251,32 @@ export function TargetPage() {
               </DropdownMenu>
             )}
             {t.actionable && can("scans:run") && (
-              <RunScanDialog
-                target={t}
-                // From an app's analysis: "attack this backend" (ApkEndpoints).
-                attack={attack}
-                trigger={
-                  <DialogPrimitive.Trigger asChild>
-                    <Button variant="primary">
-                      <Plus /> New scan
-                    </Button>
-                  </DialogPrimitive.Trigger>
-                }
-              />
+              // The New scan flow, this target already chosen. From an app's
+              // analysis: "attack this backend" (ApkEndpoints).
+              <NewScanForTarget target={t} attack={attack} />
             )}
           </div>
         </div>
-        <TabsList aria-label="Target sections">
+        {/* On a phone the tabs are one picker: a row of them would be cut short. */}
+        <div className="pb-3 sm:hidden">
+          <Select value={tab} onValueChange={(v) => setState({ tab: v })}>
+            <SelectTrigger aria-label="Section" className="w-48">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {shown.map((k) => (
+                <SelectItem key={k} value={k}>
+                  {k === "findings" && open !== undefined
+                    ? `${TAB_LABEL[k]} · ${open.toLocaleString()}`
+                    : k === "runs" && runs !== undefined
+                      ? `${TAB_LABEL[k]} · ${runs.toLocaleString()}`
+                      : TAB_LABEL[k]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <TabsList aria-label="Target sections" className="hidden sm:flex">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           {shown.includes("findings") && (
             <TabsTrigger
@@ -259,6 +310,7 @@ export function TargetPage() {
             runs: runs ?? 0,
             scansPending: !app && scans.isPending,
             project: project.data ?? null,
+            projectLoading: project.isLoading,
           }}
         />
       </TabsContent>
@@ -326,7 +378,50 @@ export function TargetPage() {
           onDeleted={() => navigate(`/projects/${t.project_id}`)}
         />
       )}
+      {canDelete && <EditTargetDialog target={t} open={editing} onOpenChange={setEditing} />}
     </Tabs>
+  );
+  // An app's next build is asked for from its header, whatever tab is open.
+  return app ? <BuildUploadProvider target={t}>{page}</BuildUploadProvider> : page;
+}
+
+const TYPE_ICON: Record<TargetType, LucideIcon> = {
+  web_app: Globe,
+  api: Braces,
+  host: Server,
+  mobile_app: Smartphone,
+  network_range: Network,
+};
+
+/** One fact about the target under its name, as a chip; a link where it has a page. */
+function HeaderChip({
+  icon: Icon,
+  to,
+  label,
+  children,
+}: {
+  icon: LucideIcon;
+  to?: string;
+  label?: string;
+  children: ReactNode;
+}) {
+  const look =
+    "inline-flex h-7 max-w-full items-center gap-1.5 rounded-[var(--radius-md)] border border-border bg-surface px-2 text-xs text-fg-muted";
+  const icon = <Icon aria-hidden className="size-3.5 shrink-0 text-fg-subtle" />;
+  return (
+    <li className="max-w-full">
+      {to ? (
+        <Link to={to} aria-label={label} className={cn(look, "text-fg hover:bg-surface-hover")}>
+          {icon}
+          <span className="truncate">{children}</span>
+        </Link>
+      ) : (
+        <span className={look}>
+          {icon}
+          <span className="min-w-0">{children}</span>
+        </span>
+      )}
+    </li>
   );
 }
 
@@ -337,13 +432,14 @@ function TabCount({ n }: { n: number | undefined }) {
   );
 }
 
-/** "window closes Dec 13": the project's authorization window, beside the state. */
+/** "Window closes 13 Dec": the project's authorization window, under the name.
+ *  None for a closed project: its state says so. */
 function windowWords(p: Project): string | null {
   if (p.status === "closed") return null;
   const w = windowPhase(p.window_start, p.window_end);
-  if (w.phase === "open") return `window closes ${shortDate(p.window_end)}`;
-  if (w.phase === "upcoming") return `window opens ${shortDate(p.window_start)}`;
-  return `window closed ${shortDate(p.window_end)}`;
+  if (w.phase === "open") return `Window closes ${shortDate(p.window_end)}`;
+  if (w.phase === "upcoming") return `Window opens ${shortDate(p.window_start)}`;
+  return `Window closed ${shortDate(p.window_end)}`;
 }
 
 /** A panel that stands in for a feature this edition lacks: its name, and one line. */
@@ -357,6 +453,8 @@ function LockedPanel({ eyebrow, title, children }: { eyebrow: string; title: str
 }
 
 function CatalogPanel({ target: t }: { target: TargetRow }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   // A catalog already built stays readable whatever the edition.
   const locked = !!useEntitlements().needs("focus");
@@ -366,6 +464,28 @@ function CatalogPanel({ target: t }: { target: TargetRow }) {
   });
   const approved = (specs.data ?? []).reduce((n, s) => n + s.approved_count, 0);
   const built = (specs.data?.length ?? 0) > 0;
+  // A spec nobody has reviewed yet: its functions all wait for a decision.
+  const unreviewed = (specs.data ?? []).find((s) => s.approved_at === null && s.function_count > 0) ?? null;
+  const canPropose = can("ai:propose") && !!unreviewed;
+  // A review of it already proposed waits for a decision: not proposed twice.
+  const waiting = useQuery({
+    queryKey: ["ai-proposals", "spec", t.project_id],
+    queryFn: () =>
+      api.get<AiProposal[]>(`/ai/proposals?agent=spec&status=pending&project_id=${encodeURIComponent(t.project_id)}`),
+    enabled: canPropose,
+  });
+  const proposed = !!unreviewed && (waiting.data ?? []).some((p) => p.subject_id === unreviewed.id);
+  const propose = useMutation({
+    mutationFn: () => api.post<AiProposal>("/ai/proposals", { agent: "spec", subject_id: unreviewed!.id }),
+    onSuccess: () => {
+      for (const key of [["ai-proposals"], ["ai-stats"]]) qc.invalidateQueries({ queryKey: key });
+      toast("Catalog review proposed", {
+        tone: "success",
+        description: "It waits in Approvals for a decision; the catalog is unchanged until then.",
+      });
+    },
+    onError: (e) => toast("Couldn't propose a review", { tone: "error", description: (e as ApiError).message }),
+  });
   if (locked && specs.isSuccess && !built) {
     return (
       <LockedPanel eyebrow="Focus scans" title="Function catalog">
@@ -375,19 +495,43 @@ function CatalogPanel({ target: t }: { target: TargetRow }) {
   }
   return (
     <Panel>
-      <PanelHeader eyebrow="Focus scans" title="Function catalog" />
+      <PanelHeader
+        eyebrow="Focus scans"
+        title="Function catalog"
+        info={
+          <>
+            <p>The functions a spec of this target describes. A Focus scan tests the approved ones only.</p>
+            {can("ai:propose") && (
+              <p>
+                The Spec agent can propose which functions to approve or exclude, and how sensitive their data is.
+                A person approves the proposal before anything changes.
+              </p>
+            )}
+          </>
+        }
+      />
       <div className="space-y-2 px-3.5 py-3">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-fg-subtle">
             {specs.isPending
               ? "Loading…"
               : built
                 ? `${approved.toLocaleString()} approved · ${specs.data!.length} spec${specs.data!.length !== 1 ? "s" : ""}`
-                : "Ingest a spec to scope a Focus scan."}
+                : "No spec yet"}
           </p>
-          <Button size="sm" variant="secondary" disabled={!built && locked} onClick={() => setOpen(true)}>
-            <ListChecks /> {built ? "Manage catalog" : "Build catalog"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canPropose &&
+              (proposed ? (
+                <span className="text-xs text-fg-muted">Review proposed · waiting for approval</span>
+              ) : (
+                <Button size="sm" loading={propose.isPending} onClick={() => propose.mutate()}>
+                  <Sparkles /> Propose a catalog review
+                </Button>
+              ))}
+            <Button size="sm" variant="secondary" disabled={!built && locked} onClick={() => setOpen(true)}>
+              <ListChecks /> {built ? "Manage catalog" : "Build catalog"}
+            </Button>
+          </div>
         </div>
         {locked && <EditionLock feature="focus" name="Focus scans" plural />}
       </div>

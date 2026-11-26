@@ -176,7 +176,13 @@ def test_delta_detects_changes(client, make_user, login, make_project, db, vuln_
     listed = client.get(f"/api/targets/{target_id}/findings").json()
     fid = next(f["id"] for f in listed if not f["lead"])  # one a report carries
     until = (date.today() + timedelta(days=30)).isoformat()
-    assert client.post(f"/api/findings/{fid}/risk-accept", json={"until": until}).status_code == 200
+    assert (
+        client.post(
+            f"/api/findings/{fid}/risk-accept",
+            json={"until": until, "reason": "Compensating control"},
+        ).status_code
+        == 200
+    )
 
     meta = _gen(client, eng_id, "delta", "json", base=base["id"])
     assert meta.status_code == 201, meta.text
@@ -251,7 +257,13 @@ def test_a_second_rendition_of_a_delta_compares_with_the_same_report_as_the_firs
     listed = client.get(f"/api/targets/{target_id}/findings").json()
     fid = next(f["id"] for f in listed if not f["lead"])  # one a report carries
     until = (date.today() + timedelta(days=30)).isoformat()
-    assert client.post(f"/api/findings/{fid}/risk-accept", json={"until": until}).status_code == 200
+    assert (
+        client.post(
+            f"/api/findings/{fid}/risk-accept",
+            json={"until": until, "reason": "Compensating control"},
+        ).status_code
+        == 200
+    )
 
     first = _gen(client, eng_id, "delta", "json", lang="en").json()
     second = _gen(client, eng_id, "delta", "json", lang="id").json()
@@ -272,7 +284,11 @@ def test_a_second_rendition_of_a_delta_compares_with_the_same_report_as_the_firs
     rows = client.get(f"/api/targets/{target_id}/findings").json()
     other = next(r["id"] for r in rows if r["id"] != fid and r["status"] == "open")
     assert (
-        client.post(f"/api/findings/{other}/risk-accept", json={"until": until}).status_code == 200
+        client.post(
+            f"/api/findings/{other}/risk-accept",
+            json={"until": until, "reason": "Compensating control"},
+        ).status_code
+        == 200
     )
     later = _gen(client, eng_id, "delta", "json").json()
     assert later["base_report_id"] == quiet["id"]

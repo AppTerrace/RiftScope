@@ -42,11 +42,47 @@ export function severityWords(counts: Partial<Record<Severity, number>>, only?: 
 export const total = (counts: Partial<Record<Severity, number>>) =>
   SEVERITIES.reduce((n, s) => n + (counts[s] ?? 0), 0);
 
-/** A day as people say it: "Nov 24", with the year when it is not this one. */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** A day as RiftScope writes it: "24 Nov", with the year when it is not
+ *  this one ("12 Jan 2027"). In the reader's own time zone. */
 export function shortDate(iso: string, now: number): string {
   const d = new Date(iso);
-  const thisYear = d.getFullYear() === new Date(now).getFullYear();
-  return d.toLocaleDateString(undefined, thisYear ? { month: "short", day: "numeric" } : { dateStyle: "medium" });
+  const day = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  return d.getFullYear() === new Date(now).getFullYear() ? day : `${day} ${d.getFullYear()}`;
+}
+
+/** "Thu 28 Nov": a day close enough that its weekday helps. */
+export const weekdayDate = (iso: string, now: number) => `${WEEKDAYS[new Date(iso).getDay()]} ${shortDate(iso, now)}`;
+
+/** The time of day, "04:04", in the reader's own time zone. */
+export function clock(iso: string): string {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** A moment as RiftScope writes it: "17 Nov 2026, 04:04". */
+export function dayTime(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${clock(iso)}`;
+}
+
+/** When something happened, for a list of what happened: the time alone
+ *  today ("09:41"), the day before it otherwise ("25 Nov, 09:41"). */
+export function stamp(iso: string, now: number): string {
+  const d = new Date(iso);
+  return d.toDateString() === new Date(now).toDateString() ? clock(iso) : `${shortDate(iso, now)}, ${clock(iso)}`;
+}
+
+/** A window as a span of days: "17–29 Nov", "28 Nov – 3 Dec", "20 Dec 2026 – 9 Jan 2027". */
+export function daySpan(startIso: string, endIso: string, now: number): string {
+  const a = new Date(startIso);
+  const b = new Date(endIso);
+  if (a.getFullYear() !== b.getFullYear()) return `${shortDate(startIso, 0)} – ${shortDate(endIso, 0)}`;
+  const year = b.getFullYear() === new Date(now).getFullYear() ? "" : ` ${b.getFullYear()}`;
+  if (a.getMonth() === b.getMonth()) return `${a.getDate()}–${b.getDate()} ${MONTHS[b.getMonth()]}${year}`;
+  return `${a.getDate()} ${MONTHS[a.getMonth()]} – ${b.getDate()} ${MONTHS[b.getMonth()]}${year}`;
 }
 
 const inWordsFormat = new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "long" });

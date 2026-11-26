@@ -2,7 +2,8 @@ import { Badge, StatusDot, Tooltip } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { FINDING_STATUS, PRIORITY } from "@/lib/labels";
 import type { FindingStatus, Priority } from "@/lib/types";
-import { findingMarkers, type Marked } from "./lifecycle";
+import { findingMarkers, statusName, type Marked } from "./lifecycle";
+import { useClientView } from "./useFindingActions";
 
 /** The markers as badges. Each names itself; why is in its tooltip, which
  *  the keyboard reaches too. A click on one does not open the row under it. */
@@ -13,7 +14,7 @@ export function FindingMarkers({
   finding: Marked;
   className?: string;
 }) {
-  const markers = findingMarkers(finding);
+  const markers = findingMarkers(finding, { client: useClientView() });
   if (markers.length === 0) return null;
   return (
     <span className={cn("inline-flex flex-wrap items-center gap-1", className)}>
@@ -50,8 +51,9 @@ export function PriorityBadge({ priority, due = false }: { priority: Priority; d
   );
 }
 
-/** A finding's status as a dot and its name. */
+/** A finding's status as a dot and its name: to a client viewer, an open
+ *  finding is "Awaiting review". */
 export function FindingStatusDot({ status, className }: { status: FindingStatus; className?: string }) {
-  const s = FINDING_STATUS[status];
-  return <StatusDot tone={s.tone} label={s.label} className={cn("whitespace-nowrap", className)} />;
+  const label = statusName(status, { client: useClientView() });
+  return <StatusDot tone={FINDING_STATUS[status].tone} label={label} className={cn("whitespace-nowrap", className)} />;
 }

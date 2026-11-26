@@ -18,7 +18,7 @@ from sqlalchemy import String, and_, case, cast, func, not_, or_, select
 from app import audit, entitlements, notify, sarif, triage
 from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
-from app.deps import DbSession, HumanOnly, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require, require_any
 from app.enums import (
     Confidence,
     FindingStatus,
@@ -31,6 +31,7 @@ from app.enums import (
 from app.findings_scope import latest_run, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import (
+    AuditLog,
     Finding,
     FindingExchange,
     FindingScreenshot,
@@ -39,13 +40,14 @@ from app.models import (
     Target,
     User,
 )
-from app.rbac import Permission, Role
+from app.rbac import Permission, Role, has_permission
 from app.scanning import cvss4, exchanges, killswitch
 from app.scanning import retest as retest_mod
 from app.scanning.normalize import canonical_cves
 from app.schemas import (
     AssigneeOut,
     FindingExchangeOut,
+    FindingHistoryEntryOut,
     FindingOut,
     FindingProofOut,
     FindingRemediationOut,
@@ -67,6 +69,50 @@ router = APIRouter(tags=["findings"])
 Reader = Annotated[User, Depends(require(Permission.FINDINGS_READ))]
 Writer = Annotated[User, Depends(require(Permission.FINDINGS_WRITE))]
 Triager = Annotated[User, Depends(require(Permission.FINDINGS_TRIAGE))]
+# Triage, or the narrower rights of the person fixing a finding (checked below).
+Changer = Annotated[User, Depends(require_any(Permission.FINDINGS_TRIAGE, Permission.FINDINGS_FIX))]
+RiskAccepter = Annotated[User, Depends(require(Permission.FINDINGS_ACCEPT_RISK))]
+
+# What the person fixing a finding may do with it, without triage rights: start
+# fixing, claim the fix (or take the claim back), and pick it up again after a
+# retest reopened it. Confirming, rating, assigning, dismissing and accepting a
+# risk stay with triage.
+_FIXER_MOVES = {
+    (FindingStatus.ASSIGNED, FindingStatus.IN_PROGRESS),
+    (FindingStatus.REOPENED, FindingStatus.IN_PROGRESS),
+    (FindingStatus.IN_PROGRESS, FindingStatus.FIX_CLAIMED),
+    (FindingStatus.FIX_CLAIMED, FindingStatus.IN_PROGRESS),
+}
+_FIXER_FIELDS = {"status", "fix_note"}
+
+
+def _check_fixer(actor: User, finding: Finding, fields: dict[str, object]) -> None:
+    """Without triage rights, only the assignee changes a finding, and only by a
+    fixing move or its fix note."""
+    if has_permission(actor.role, Permission.FINDINGS_TRIAGE):
+        return
+    if finding.assignee_id != actor.id:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only the person this finding is assigned to can change it"
+        )
+    extra = set(fields) - _FIXER_FIELDS
+    if extra:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"Changing {', '.join(sorted(extra))} needs triage rights",
+        )
+    new_status = fields.get("status")
+    if (
+        new_status is not None
+        and new_status != finding.status
+        and (finding.status, new_status) not in _FIXER_MOVES
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"Moving a finding from {finding.status.value} to {new_status} needs triage rights",
+        )
+
+
 Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 
 _SEVERITY_RANK = {
@@ -172,9 +218,20 @@ PageLimit = Annotated[int, Query(ge=1, le=1000)]
 PageOffset = Annotated[int, Query(ge=0)]
 FindingSort = Literal["priority", "severity", "title", "target", "cvss", "status", "last_seen"]
 SortDir = Literal["asc", "desc"]
-# The saved views of the queue (web: the tabs above the Findings list).
+# The saved views of the queue (web: the tabs above the Findings list). A
+# client viewer reads its own: open, being fixed, fixed and accepted risk.
 FindingView = Literal[
-    "open", "triage", "retest", "developers", "mine", "not_retested", "closed", "all"
+    "open",
+    "triage",
+    "retest",
+    "developers",
+    "mine",
+    "not_retested",
+    "closed",
+    "all",
+    "being_fixed",
+    "fixed",
+    "accepted_risk",
 ]
 CLOSED_STATUSES = (
     FindingStatus.CLOSED,
@@ -190,6 +247,16 @@ _VIEW_STATUSES: dict[str, tuple[FindingStatus, ...]] = {
     "mine": UNRESOLVED,
     "not_retested": UNRESOLVED,
     "closed": CLOSED_STATUSES,
+    # A client viewer's views: someone is fixing it, or the fix is being
+    # verified; it was fixed; its risk was accepted.
+    "being_fixed": (
+        FindingStatus.ASSIGNED,
+        FindingStatus.IN_PROGRESS,
+        FindingStatus.FIX_CLAIMED,
+        FindingStatus.RETEST,
+    ),
+    "fixed": (FindingStatus.CLOSED, FindingStatus.REMEDIATED),
+    "accepted_risk": (FindingStatus.RISK_ACCEPTED,),
 }
 
 
@@ -241,9 +308,11 @@ def _queue(
     unresolved: bool,
     q: str,
     lead: bool | None = None,
+    rule: uuid.UUID | None = None,
 ):
     """The findings ``user`` can see that pass the filters, joined to their
-    target. ``lead``: only the leads, or only what is established."""
+    target. ``lead``: only the leads, or only what is established. ``rule``:
+    only those a false-positive rule holds."""
     from app.models import Project
 
     eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
@@ -259,6 +328,8 @@ def _queue(
         stmt = stmt.where(Finding.status.in_(UNRESOLVED))
     if lead is not None:
         stmt = stmt.where(_is_lead() if lead else not_(_is_lead()))
+    if rule is not None:
+        stmt = stmt.where(Finding.suppressed_by_rule_id == rule)
     if q.strip():
         pattern = _like(q.strip())
         stmt = stmt.where(
@@ -323,15 +394,17 @@ def list_all_findings(
     limit: PageLimit = 200,
     offset: PageOffset = 0,
     view: FindingView | None = None,
+    rule: uuid.UUID | None = None,
 ) -> list[FindingRowOut]:
     """Findings across the projects the user can see — the triage queue.
 
     ``unresolved`` keeps the statuses that still need work; ``lead`` keeps the
     leads (true) or what is established (false); ``q`` searches the title, CWE,
     CVE, endpoint, parameter, OWASP category and target host. ``view`` keeps one
-    saved view of the queue (FindingView)."""
+    saved view of the queue (FindingView); ``rule`` the findings one
+    false-positive rule holds."""
     stmt = _in_view(
-        _queue(user, severity, status_filter, priority, unresolved, q, lead), view, user
+        _queue(user, severity, status_filter, priority, unresolved, q, lead, rule), view, user
     )
     if view == "not_retested":
         kept = _not_retested(db, list(db.scalars(stmt.order_by(*_order(sort, direction)))))
@@ -354,12 +427,13 @@ def summarize_findings(
     lead: bool | None = None,
     q: Annotated[str, Query(max_length=200)] = "",
     view: FindingView | None = None,
+    rule: uuid.UUID | None = None,
 ) -> FindingSummaryOut:
     """How many findings pass the same filters as the list, by severity and by
     status: the numbers a page shows without loading the findings themselves.
     ``leads`` is how many of them are leads."""
     matching = _in_view(
-        _queue(user, severity, status_filter, priority, unresolved, q, lead), view, user
+        _queue(user, severity, status_filter, priority, unresolved, q, lead, rule), view, user
     ).order_by(None)
     if view == "not_retested":
         kept = _not_retested(db, list(db.scalars(matching)))
@@ -572,6 +646,99 @@ def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOu
     return out
 
 
+# What a finding's history shows of an audit entry's details: what moved and
+# why. Not a tracker's address, a token's prefix, a proposal's or a user's id.
+_HISTORY_DETAILS = frozenset(
+    {
+        "from",
+        "to",
+        "changed",
+        "score",
+        "severity",
+        "verify",
+        "reproduced",
+        "verdict",
+        "status",
+        "until",
+        "reason",
+        "remembered",
+        "rule_title",
+        "expired_on",
+        "provider",
+        "key",
+    }
+)
+_HISTORY_LIMIT = 200
+
+
+def _as_uuid(value: object) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+@router.get("/findings/{finding_id}/history", response_model=list[FindingHistoryEntryOut])
+def finding_history(
+    finding_id: uuid.UUID, user: Reader, db: DbSession
+) -> list[FindingHistoryEntryOut]:
+    """Who moved the finding and what they changed, newest first: for anyone
+    who may read the finding, not only those who read the audit log. People
+    are named, never given by address."""
+    finding = _get_finding(db, user, finding_id)
+    entries = list(
+        db.scalars(
+            select(AuditLog)
+            .where(
+                # Every entry about a finding carries its project: the index
+                # on project_id finds them without reading the whole log.
+                AuditLog.project_id == finding.project_id,
+                AuditLog.entity_type == "finding",
+                AuditLog.entity_id == str(finding.id),
+            )
+            .order_by(AuditLog.id.desc())
+            .limit(_HISTORY_LIMIT)
+        )
+    )
+    people = {e.actor_id for e in entries if e.actor_id} | {
+        uid for e in entries if (uid := _as_uuid((e.details or {}).get("assignee_id")))
+    }
+    names: dict[uuid.UUID, str] = (
+        {
+            uid: name
+            for uid, name in db.execute(select(User.id, User.name).where(User.id.in_(people)))
+        }
+        if people
+        else {}
+    )
+
+    def name_of(uid: uuid.UUID | None) -> str:
+        # A person whose name was never set is still a person, not an address.
+        return (names.get(uid) or "A team member") if uid else ""
+
+    out = []
+    for e in entries:
+        raw = e.details or {}
+        shown: dict[str, object] = {k: v for k, v in raw.items() if k in _HISTORY_DETAILS}
+        if "assignee_id" in raw:
+            # The person it was given to, by name; "" when it was unassigned.
+            shown["assignee"] = name_of(_as_uuid(raw["assignee_id"]))
+        out.append(
+            FindingHistoryEntryOut(
+                id=e.id,
+                created_at=e.created_at,
+                action=e.action,
+                actor_name=name_of(e.actor_id),
+                details=shown,
+            )
+        )
+    return out
+
+
 def _exchanges(db: DbSession, finding_id: uuid.UUID) -> list[FindingExchange]:
     """A finding's kept requests and answers: the scan's first, in the order
     its check gave them, then a retest's."""
@@ -705,11 +872,14 @@ def create_manual_finding(
 
 @router.patch("/findings/{finding_id}", response_model=FindingOut)
 def update_finding(
-    finding_id: uuid.UUID, body: FindingTriageIn, actor: Triager, db: DbSession, request: Request
+    finding_id: uuid.UUID, body: FindingTriageIn, actor: Changer, db: DbSession, request: Request
 ) -> FindingOut:
-    """Lifecycle update: status transition, priority, assignee and notes."""
+    """Lifecycle update: status transition, priority, assignee and notes. The
+    person fixing a finding, without triage rights, may only move it through
+    fixing and write its fix note."""
     finding = _get_finding(db, actor, finding_id, to_change=True)
     fields = body.model_dump(exclude_unset=True)
+    _check_fixer(actor, finding, fields)
     before = finding.status.value
 
     if "assignee_id" in fields:
@@ -748,6 +918,14 @@ def update_finding(
         finding.status = new_status
 
     finding.triaged_by = actor.id
+    details: dict[str, object] = {
+        "from": before,
+        "to": finding.status.value,
+        "changed": sorted(fields),
+    }
+    if "assignee_id" in fields:
+        # Who it was given to, so its history can name them.
+        details["assignee_id"] = str(finding.assignee_id) if finding.assignee_id else None
     audit.record(
         db,
         actor=actor,
@@ -757,7 +935,7 @@ def update_finding(
         project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
-        details={"from": before, "to": finding.status.value, "changed": sorted(fields)},
+        details=details,
     )
     db.commit()
     return finding_out(finding)
@@ -997,7 +1175,7 @@ def _start_retest(
     "/findings/{finding_id}/risk-accept", response_model=FindingOut, dependencies=[HumanOnly]
 )
 def risk_accept(
-    finding_id: uuid.UUID, body: RiskAcceptIn, actor: Triager, db: DbSession, request: Request
+    finding_id: uuid.UUID, body: RiskAcceptIn, actor: RiskAccepter, db: DbSession, request: Request
 ) -> FindingOut:
     """Accept the risk with a required expiry and the approver on record."""
     finding = _get_finding(db, actor, finding_id, to_change=True)

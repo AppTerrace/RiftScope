@@ -330,6 +330,8 @@ def finding_row_out(
         assignee_name=assignee_name,
         found_by=run_ref_out(found_by),
         last_seen_by=run_ref_out(last_seen_by),
+        last_retest_at=finding.last_retest_at,
+        retest_reproduced=finding.retest_reproduced,
     )
 
 
@@ -374,11 +376,42 @@ def report_out(report, up_to_date: bool = True, viewer=None):
     )
 
 
-def system_state_out(state):
+def system_state_out(state, db=None, viewer=None):
+    """The kill switch's state; with ``db`` it names who halted scanning, and with
+    ``viewer`` it says whether that person may resume it."""
+    from app.models import User
+    from app.rbac import Permission, has_permission
     from app.schemas import SystemStateOut
 
+    name = ""
+    if db is not None and state.scanning_halted and state.halted_by is not None:
+        who = db.get(User, state.halted_by)
+        name = (who.name or who.email) if who is not None else ""
+    can_resume = bool(
+        viewer is not None
+        and state.scanning_halted
+        and (
+            has_permission(viewer.role, Permission.SCANS_RESUME)
+            or (has_permission(viewer.role, Permission.SCANS_RUN) and state.halted_by == viewer.id)
+        )
+    )
     return SystemStateOut(
         scanning_halted=state.scanning_halted,
         halted_at=state.halted_at,
         halt_reason=state.halt_reason,
+        halted_by_name=name,
+        can_resume=can_resume,
     )
+
+
+# ── Area F (UX review 2): users ──────────────────────────────────────────────
+
+
+from app.schemas import UserRowOut  # noqa: E402
+
+
+def user_row_out(user: User, now: datetime | None = None) -> UserRowOut:
+    """A user for the Users page: ``locked_until`` only while the lock holds."""
+    now = now or datetime.now(UTC)
+    locked = user.locked_until if user.locked_until and user.locked_until > now else None
+    return UserRowOut(**user_out(user).model_dump(), locked_until=locked)

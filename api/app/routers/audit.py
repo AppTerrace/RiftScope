@@ -1,17 +1,28 @@
 import re
 import uuid
+from collections.abc import Callable, Iterable
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import ColumnElement, func, or_, select
-from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy import ColumnElement, String, and_, cast, func, not_, or_, select
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app import audit as audit_svc
 from app.deps import DbSession, require
-from app.models import AuditLog, User
+from app.models import (
+    AiProposal,
+    ApkAnalysis,
+    AuditLog,
+    Finding,
+    Organization,
+    Project,
+    SpecDocument,
+    Target,
+    User,
+)
 from app.rbac import Permission
-from app.schemas import AuditFacetsOut, AuditPageOut, AuditVerifyOut
+from app.schemas import AuditFacetsOut, AuditLogOut, AuditPageOut, AuditVerifyOut
 from app.serializers import audit_out
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -57,10 +68,17 @@ def list_audit(
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     before_id: int | None = None,
+    no_sign_ins: Annotated[
+        bool, Query(description="Leave out sign-ins, sign-outs, failed sign-ins and lockouts")
+    ] = False,
 ) -> AuditPageOut:
     """Newest first. Page with ``offset`` (numbered pages, with ``total``) or with
-    ``before_id`` (keyset: pass the last id seen; stays fast however deep you go)."""
+    ``before_id`` (keyset: pass the last id seen; stays fast however deep you go).
+    Each entry carries the names of the people and things it is about, as they
+    are now."""
     conds: list[ColumnElement[bool]] = []
+    if no_sign_ins:
+        conds.append(not_(AuditLog.action.like("auth.%")))
     if action is not None:
         conds.append(AuditLog.action.in_(_with_legacy(action)))
     if entity_type is not None:
@@ -83,7 +101,9 @@ def list_audit(
                     *(
                         haystack.ilike(f"%{_like_escape(t)}%", escape="\\")
                         for t in _with_legacy(term)
-                    )
+                    ),
+                    # The page names people and things: their names are found too.
+                    _named_like(f"%{_like_escape(term)}%"),
                 )
             )
 
@@ -92,8 +112,98 @@ def list_audit(
     if before_id is not None:
         page = page.where(AuditLog.id < before_id)
     return AuditPageOut(
-        items=[audit_out(e) for e in db.scalars(page)], total=total, limit=limit, offset=offset
+        items=_named(db, list(db.scalars(page))), total=total, limit=limit, offset=offset
     )
+
+
+def _named_like(pattern: str) -> ColumnElement[bool]:
+    """Entries about someone or something whose name, as it is now, matches:
+    the actor, the target, the project, or the finding, person or
+    organization the entry is about."""
+
+    def like(column: InstrumentedAttribute[str]) -> ColumnElement[bool]:
+        return column.ilike(pattern, escape="\\")
+
+    def entity(kind: str, model: Any, name: InstrumentedAttribute[str]) -> ColumnElement[bool]:
+        ids = select(cast(model.id, String)).where(like(name))
+        return and_(AuditLog.entity_type == kind, AuditLog.entity_id.in_(ids))
+
+    return or_(
+        AuditLog.actor_email.in_(select(User.email).where(like(User.name))),
+        AuditLog.target_id.in_(
+            select(Target.id).where(or_(like(Target.label), like(Target.hostname)))
+        ),
+        AuditLog.project_id.in_(select(Project.id).where(like(Project.name))),
+        entity("finding", Finding, Finding.title),
+        entity("user", User, User.name),
+        entity("organization", Organization, Organization.name),
+    )
+
+
+def _uuid(value: object) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
+# What an entity is called, by its type in the log: the model, and its name.
+_NAMES: dict[str, tuple[Any, Callable[[Any], str]]] = {
+    "finding": (Finding, lambda f: f.title),
+    "target": (Target, lambda t: t.label or t.hostname),
+    "project": (Project, lambda p: p.name),
+    "organization": (Organization, lambda o: o.name),
+    "user": (User, lambda u: u.name or u.email),
+    "ai_proposal": (AiProposal, lambda p: p.title),
+    "spec_document": (SpecDocument, lambda d: d.filename),
+    "apk_analysis": (ApkAnalysis, lambda a: a.app_label or a.package),
+}
+
+
+def _lookup(db: Session, kind: str, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
+    wanted = set(ids)
+    if not wanted:
+        return {}
+    model, name = _NAMES[kind]
+    return {row.id: name(row) for row in db.scalars(select(model).where(model.id.in_(wanted)))}
+
+
+def _named(db: Session, entries: list[AuditLog]) -> list[AuditLogOut]:
+    """The entries of one page, with names for their actor, entity, target and
+    project: one query per kind of thing named, not one per entry."""
+    wanted: dict[str, set[uuid.UUID]] = {kind: set() for kind in _NAMES}
+    for e in entries:
+        kind = _current_name(e.entity_type)
+        entity = _uuid(e.entity_id)
+        if kind in wanted and entity is not None:
+            wanted[kind].add(entity)
+        if e.target_id is not None:
+            wanted["target"].add(e.target_id)
+        if e.project_id is not None:
+            wanted["project"].add(e.project_id)
+    names = {kind: _lookup(db, kind, ids) for kind, ids in wanted.items()}
+    emails = {e.actor_email for e in entries if e.actor_email}
+    people = (
+        {u.email: u.name or u.email for u in db.scalars(select(User).where(User.email.in_(emails)))}
+        if emails
+        else {}
+    )
+
+    out: list[AuditLogOut] = []
+    for e in entries:
+        kind = _current_name(e.entity_type)
+        entity = _uuid(e.entity_id)
+        out.append(
+            audit_out(e).model_copy(
+                update={
+                    "actor_name": people.get(e.actor_email, ""),
+                    "entity_name": names.get(kind, {}).get(entity, "") if entity else "",
+                    "target_name": names["target"].get(e.target_id, "") if e.target_id else "",
+                    "project_name": names["project"].get(e.project_id, "") if e.project_id else "",
+                }
+            )
+        )
+    return out
 
 
 @router.get("/facets", response_model=AuditFacetsOut)

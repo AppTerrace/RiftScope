@@ -16,7 +16,7 @@ from app import audit, suppressions, triage
 from app.deps import DbSession, client_ip, require
 from app.enums import FindingStatus
 from app.models import Finding, Project, SuppressionRule, Target, User
-from app.rbac import Permission
+from app.rbac import Permission, has_permission
 from app.schemas import FindingOut
 from app.scoping import get_target_or_404
 from app.serializers import finding_out
@@ -124,6 +124,17 @@ def _get_rule(db: DbSession, user: User, rule_id: uuid.UUID) -> SuppressionRule:
     return rule
 
 
+def _check_scope_right(user: User, scope: str) -> None:
+    """A rule for a whole project or organization marks findings beyond one
+    target, now and as scans find them: that is a Lead's or an Admin's call."""
+    if scope != "target" and not has_permission(user.role, Permission.PROJECTS_MANAGE):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Only a Lead or an Admin can make a false-positive rule for a whole project "
+            "or organization; choose this target instead",
+        )
+
+
 def _check_expiry(expires_on: date | None) -> None:
     if expires_on is not None and expires_on < datetime.now(UTC).date():
         raise HTTPException(
@@ -150,6 +161,7 @@ def mark_false_positive_and_remember(
     if finding is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
     get_target_or_404(db, actor, finding.target_id)  # scope check
+    _check_scope_right(actor, body.scope)
     _check_expiry(body.expires_on)
     if not triage.can_transition(finding.status, FindingStatus.FALSE_POSITIVE):
         raise HTTPException(
@@ -238,6 +250,7 @@ def update_rule(
     already marked are not changed here; once its expiry date has passed, the
     hourly sweep returns them to open (app/suppressions.py)."""
     rule = _get_rule(db, actor, rule_id)
+    _check_scope_right(actor, rule.scope)
     fields = body.model_dump(exclude_unset=True)
     changed: dict[str, dict] = {}
     if fields.get("enabled") is not None and fields["enabled"] != rule.enabled:
@@ -273,6 +286,7 @@ def delete_rule(rule_id: uuid.UUID, actor: Triager, db: DbSession, request: Requ
     """Delete a rule. Findings it marked stay false positive (with the note
     that names the rule); they are simply no longer linked to it."""
     rule = _get_rule(db, actor, rule_id)
+    _check_scope_right(actor, rule.scope)
     counts = suppressions.suppressed_count(db, [rule.id])
     audit.record(
         db,

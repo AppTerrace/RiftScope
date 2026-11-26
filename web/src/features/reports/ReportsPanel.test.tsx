@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
+import { toastStore } from "@/lib/toast";
 import type { Report } from "@/lib/types";
+import type { AiProposal } from "@/lib/types_ext";
+import { renderApp, stubApi } from "@/test/harness";
 import { ReportsPanel } from "./ReportsPanel";
 
 const REPORT = {
@@ -191,5 +194,81 @@ describe("ReportsPanel", () => {
     expect(history.getByText(/· 12 files$/)).toBeInTheDocument();
     await userEvent.click(history.getByRole("button", { name: /next/i }));
     expect(history.getByText(/· 12 files · continued$/)).toBeInTheDocument();
+  });
+});
+
+describe("ReportsPanel · an AI executive summary", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const proposal = (over: Partial<AiProposal> = {}) =>
+    ({
+      id: "ai1",
+      agent: "reporter",
+      status: "pending",
+      subject_type: "project",
+      subject_id: "p1",
+      project_id: "p1",
+      title: "Executive summary — Q4",
+      summary: "",
+      created_by_name: "Riko Tester",
+      created_at: new Date(Date.now() - 13 * 60_000).toISOString(),
+      ...over,
+    }) as AiProposal;
+
+  function serve(proposals: AiProposal[], enabled = true) {
+    const posted: unknown[] = [];
+    const calls = stubApi((method, path, body) => {
+      if (path === "/projects/p1/reports") return [REPORT];
+      if (path === "/ai") return { enabled };
+      if (path === "/ai/proposals?agent=reporter&project_id=p1&limit=5") return proposals;
+      if (method === "POST" && path === "/ai/proposals") {
+        posted.push(body);
+        return proposal();
+      }
+      return undefined;
+    });
+    return { posted, calls };
+  }
+
+  it("proposes one for the project, for whoever may propose", async () => {
+    const { posted } = serve([proposal({ status: "approved" })]);
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "ai:propose"] });
+    const strip = within(await screen.findByRole("group", { name: "AI executive summary" }));
+    expect(strip.getByRole("button", { name: "About the AI executive summary" })).toBeInTheDocument();
+    await userEvent.click(strip.getByRole("button", { name: "Propose an executive summary" }));
+    await vi.waitFor(() => expect(posted).toEqual([{ agent: "reporter", subject_id: "p1" }]));
+    expect(toastStore.getSnapshot()).toContainEqual(
+      expect.objectContaining({ title: "Executive summary proposed", description: "It waits in Approvals for a Lead or Admin." }),
+    );
+  });
+
+  it("shows where a proposal stands while it waits, and where to decide it", async () => {
+    serve([proposal()]);
+    const approver = renderApp(<ReportsPanel projectId="p1" />, {
+      permissions: ["reports:read", "ai:propose", "ai:approve"],
+    });
+    const strip = within(await screen.findByRole("group", { name: "AI executive summary" }));
+    expect(await strip.findByText(/Executive summary proposed by Riko Tester/)).toHaveTextContent(/waiting for a decision/);
+    expect(strip.getByRole("link", { name: "Review in Approvals" })).toHaveAttribute("href", "/approvals?kind=ai");
+    expect(strip.queryByRole("button", { name: "Propose an executive summary" })).not.toBeInTheDocument();
+    approver.unmount();
+
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "ai:propose"] });
+    const tester = within(await screen.findByRole("group", { name: "AI executive summary" }));
+    expect(await tester.findByText("A Lead or Admin decides")).toBeInTheDocument();
+  });
+
+  it("is not offered without ai:propose, or while the AI agents are off", async () => {
+    const { calls } = serve([]);
+    const reader = renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read"] });
+    await screen.findByRole("link", { name: /Download riftscope-acme/ });
+    expect(screen.queryByRole("group", { name: "AI executive summary" })).not.toBeInTheDocument();
+    expect(calls).not.toContain("GET /ai");
+    reader.unmount();
+
+    serve([], false);
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "ai:propose"] });
+    await screen.findByRole("link", { name: /Download riftscope-acme/ });
+    await vi.waitFor(() => expect(screen.queryByRole("group", { name: "AI executive summary" })).not.toBeInTheDocument());
   });
 });

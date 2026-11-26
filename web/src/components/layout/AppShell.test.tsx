@@ -14,8 +14,14 @@ import { ThemeProvider } from "./ThemeProvider";
 
 const ME = { id: "u1", email: "ana@example.test", name: "Ana", role: "Lead", has_password: true } as Me;
 
-function renderShell(user: Me, page = <p>Overview page</p>, permissions: string[] = []) {
-  stubApi(() => undefined);
+function renderShell(
+  user: Me,
+  page = <p>Overview page</p>,
+  permissions: string[] = [],
+  respond: Parameters<typeof stubApi>[0] = () => undefined,
+  url = "/",
+) {
+  const calls = stubApi(respond);
   const auth: AuthValue = {
     user,
     isLoading: false,
@@ -28,10 +34,11 @@ function renderShell(user: Me, page = <p>Overview page</p>, permissions: string[
       <AuthContext value={auth}>
         <ThemeProvider>
           <TooltipProvider>
-            <MemoryRouter>
+            <MemoryRouter initialEntries={[url]}>
               <Routes>
                 <Route element={<AppShell />}>
                   <Route index element={page} />
+                  <Route path="*" element={page} />
                 </Route>
               </Routes>
             </MemoryRouter>
@@ -40,6 +47,7 @@ function renderShell(user: Me, page = <p>Overview page</p>, permissions: string[
       </AuthContext>
     </QueryClientProvider>,
   );
+  return calls;
 }
 
 describe("AppShell · account menu", () => {
@@ -127,5 +135,52 @@ describe("AppShell · menu and header", () => {
     expect(within(drawer).getByRole("link", { name: /^Projects/ })).toBeInTheDocument();
     await userEvent.click(within(drawer).getByRole("button", { name: "Close menu" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("AppShell · the Findings badge", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("counts a client viewer's confirmed open findings, not those awaiting review", async () => {
+    const calls = renderShell({ ...ME, role: "ClientViewer" } as Me, undefined, ["findings:read"], (_m, path) =>
+      path.startsWith("/findings/summary")
+        ? { total: 70, by_severity: {}, by_status: { open: 55, confirmed: 4, assigned: 1, reopened: 1, closed: 9 } }
+        : undefined,
+    );
+    const findings = screen.getAllByRole("link", { name: /Findings/ })[0]!;
+    expect(await within(findings).findByText("6")).toBeInTheDocument();
+    expect(calls.some((c) => c.startsWith("GET /findings/views"))).toBe(false);
+  });
+
+  it("counts open work for the team", async () => {
+    renderShell(ME, undefined, ["findings:read"], (_m, path) =>
+      path.startsWith("/findings/views") ? { open: 61, mine: 2 } : undefined,
+    );
+    const findings = screen.getAllByRole("link", { name: /Findings/ })[0]!;
+    expect(await within(findings).findByText("61")).toBeInTheDocument();
+  });
+});
+
+describe("AppShell · the trail", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks nothing about a record the role may not read", async () => {
+    const calls = renderShell(
+      { ...ME, role: "ClientViewer" } as Me,
+      <p>Not available</p>,
+      ["findings:read", "projects:read"],
+      () => undefined,
+      "/targets/t1",
+    );
+    expect(await screen.findByText("Not available")).toBeInTheDocument();
+    expect(calls.some((c) => c.startsWith("GET /targets/t1"))).toBe(false);
+  });
+
+  it("names a target for whoever may read it", async () => {
+    const calls = renderShell(ME, <p>Target page</p>, ["targets:read"], (_m, path) =>
+      path === "/targets/t1" ? { id: "t1", label: "Patient portal", hostname: "portal.example" } : undefined,
+    "/targets/t1");
+    expect(await screen.findByText("Patient portal")).toBeInTheDocument();
+    expect(calls).toContain("GET /targets/t1");
   });
 });
