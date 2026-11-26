@@ -69,45 +69,160 @@ SPARE_LOGINS = 2
 
 # Secrets that tutorials, samples and default configurations sign tokens
 # with. A token signed with one of them can be made by anyone who reads the
-# same tutorial.
+# same tutorial. Each is tried as written, in capitals and capitalised
+# (:func:`candidate_secrets`); trying them costs a hash each and sends nothing.
 WELL_KNOWN_SECRETS: tuple[str, ...] = (
+    # The word itself, and its spellings.
     "secret",
     "secretkey",
     "secret_key",
     "secret-key",
+    "secret1",
+    "secret123",
+    "s3cr3t",
+    "s3cret",
+    "supersecret",
+    "super-secret",
+    "super_secret",
+    "topsecret",
+    "top-secret",
+    "mysecret",
+    "my-secret",
+    "my_secret",
+    "mysecretkey",
+    "my-secret-key",
+    "my_secret_key",
+    "thisisasecret",
+    "thisismysecret",
+    "notsosecret",
+    "not-a-secret",
+    "shhh",
+    "shhhh",
+    "shhhhh",
+    "keyboard cat",
+    # What a library's documentation or a framework's template signs with.
     "your-256-bit-secret",
+    "your-384-bit-secret",
+    "your-512-bit-secret",
     "your_jwt_secret",
+    "your-secret",
+    "your_secret",
+    "yoursecret",
+    "your-secret-key",
+    "your_secret_key",
+    "yoursecretkey",
     "jwt_secret",
     "jwtsecret",
     "jwt-secret",
+    "jwt_secret_key",
+    "jwt-secret-key",
+    "jwtsecretkey",
     "jwt",
+    "access-secret",
+    "access_secret",
+    "accesssecret",
+    "access_token_secret",
+    "refresh-secret",
+    "refresh_secret",
+    "token_secret",
+    "tokensecret",
+    "session_secret",
+    "sessionsecret",
+    "authsecret",
+    "auth_secret",
+    "signingkey",
+    "signing-key",
+    "signing_key",
+    "django-insecure",
+    "insecure",
+    # A value put there to be replaced, and never replaced.
     "changeme",
     "change-me",
+    "change_me",
     "changeit",
-    "password",
-    "passw0rd",
-    "key",
-    "private",
-    "privatekey",
-    "supersecret",
-    "super-secret",
-    "topsecret",
-    "mysecret",
-    "my-secret",
-    "s3cr3t",
-    "shhhhh",
-    "token",
+    "replaceme",
+    "replace-me",
+    "replace_me",
+    "placeholder",
+    "fixme",
+    "todo",
     "default",
     "example",
+    "sample",
+    "demo",
+    "temp",
     "test",
     "testing",
     "dev",
     "development",
+    "local",
+    "localhost",
+    "staging",
+    "prod",
+    "production",
+    # A word that says what it is, or nothing at all.
+    "key",
+    "mykey",
+    "my-key",
+    "my_key",
+    "private",
+    "privatekey",
+    "private_key",
+    "password",
+    "passw0rd",
+    "token",
+    "auth",
+    "session",
+    "cookie",
+    "hmac",
+    "hs256",
+    "sign",
+    "random",
+    "none",
+    "null",
+    "undefined",
+    "app",
+    "api",
+    "apikey",
+    "api_key",
+    "application",
     "admin",
+    "root",
+    "guest",
+    "user",
+    "hello",
+    "helloworld",
+    "hello-world",
+    "foo",
+    "bar",
+    "foobar",
+    "abc",
+    "abc123",
+    "a",
+    "x",
+    "1",
+    "1234",
+    "12345",
     "123456",
+    "12345678",
+    "123456789",
+    "0000",
     "qwerty",
     "letmein",
+    # No key at all.
+    "",
 )
+
+
+def candidate_secrets() -> Iterator[str]:
+    """Each well-known secret as written, in capitals and capitalised, once."""
+    seen: set[str] = set()
+    for secret in WELL_KNOWN_SECRETS:
+        for spelled in (secret, secret.upper(), secret.capitalize(), secret.title()):
+            if spelled not in seen:
+                seen.add(spelled)
+                yield spelled
+
 
 _HMAC = {"HS256": hashlib.sha256, "HS384": hashlib.sha384, "HS512": hashlib.sha512}
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]*$")
@@ -204,7 +319,7 @@ def signed_with(value: str, algorithm: str) -> str | None:
         given = base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4))
     except (ValueError, binascii.Error):
         return None
-    for secret in WELL_KNOWN_SECRETS:
+    for secret in candidate_secrets():
         made = hmac.new(secret.encode(), signing_input.encode(), digest).digest()
         if hmac.compare_digest(made, given):
             return secret
@@ -248,11 +363,12 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
             continue
         secret = signed_with(value, algorithm)
         if secret is not None:
+            named = f'the secret "{secret}"' if secret else "an empty secret"
             yield RawFinding(
                 title="Session token is signed with a well-known secret",
                 description=(
                     f"The token the application hands out after sign-in is signed "
-                    f'({algorithm}) with the secret "{secret}" — one of a short list that '
+                    f"({algorithm}) with {named} — one of a list of secrets that "
                     "samples and default configurations use. This was worked out from the "
                     "token alone, without sending anything. Whoever knows the secret signs "
                     "tokens the application accepts, for any user and any role."
@@ -264,7 +380,7 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
                 cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
                 endpoint=where,
                 param="token",
-                evidence=shown + f'\nsignature matches HMAC with the secret "{secret}"',
+                evidence=shown + f"\nsignature matches HMAC with {named}",
             )
         if "exp" not in claims:
             yield RawFinding(

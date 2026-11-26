@@ -292,3 +292,21 @@
     is now listed for the run, not filed, where the address is the
     listener's own host; any other private address is filed as before.
     General: for every target with a page that shows what it was sent.
+- when: 2026-11-26
+  what: >-
+    The list of secrets a session token's signature is tried against was a
+    few dozen words, and VAmPI's key ("random") was not among them. It was
+    widened to about 150 — the words tutorials, library documentation and
+    framework templates sign with, placeholders left in place, an empty key —
+    and each is tried as written, in capitals and capitalised. The list was
+    written from what such samples use, not from the answer keys; "random"
+    is one of its words, and VAmPI's number moves because of it. Nothing more
+    is sent: the secret is worked out from the token.
+- when: 2026-11-26
+  what: >-
+    The files a site should not serve now include /metrics, where what is
+    served is Prometheus's text format (a "# TYPE" line): the routes, versions
+    and load an application counts about itself. One more request per scan.
+    Juice Shop serves it, and its number moves because of it. (Its access
+    logs under /support/logs are still missed: that path is the
+    application's own, and a list fitted to it would find nothing elsewhere.)
