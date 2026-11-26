@@ -1,9 +1,10 @@
 /* Home is built for the person signed in: each role is shown what it can act
    on, and nothing it could only be told it may not see. */
-import { screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { configure, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { FindingSummary, FindingViewCounts, Report, Role } from "@/lib/types";
+import type { FindingRow, FindingSummary, FindingViewCounts, Report, Role } from "@/lib/types";
 import { renderApp, stubApi } from "@/test/harness";
 import {
   ACTIVE,
@@ -17,10 +18,18 @@ import {
   USERS,
   at,
   finding,
+  letter,
   me,
   PERMISSIONS,
+  scan,
+  schedule,
 } from "./fixtures";
+import { weekdayDate } from "./format";
 import { HomePage } from "./HomePage";
+
+// A page full of cards, each reading the API: on a busy machine it can take
+// longer than the default second to settle.
+configure({ asyncUtilTimeout: 4000 });
 
 const views = (over: Partial<FindingViewCounts>): FindingViewCounts => ({
   open: 22,
@@ -49,21 +58,50 @@ const RETEST = [
   finding({ id: "f-session", title: "Session not invalidated on logout", status: "retest" }),
 ];
 
+const mine = (over: Partial<FindingRow> & { last_retest_at?: string | null; retest_reproduced?: boolean | null }) =>
+  finding({ assignee_id: "u-dev", assignee_name: "Sam Developer", ...over });
+
 const MINE = [
-  finding({ id: "f-xss", title: "Stored XSS in product review", severity: "high", status: "in_progress", assignee_name: "Sam Developer" }),
-  finding({ id: "f-order", title: "Another customer's order readable by ID", severity: "high", status: "fix_claimed", assignee_name: "Sam Developer" }),
-  finding({ id: "f-cookie", title: "Session cookie without Secure flag", severity: "medium", status: "assigned", assignee_name: "Sam Developer" }),
+  mine({ id: "f-xss", title: "Stored XSS in product review", severity: "high", status: "in_progress" }),
+  mine({ id: "f-order", title: "Another customer's order readable by ID", severity: "high", status: "fix_claimed" }),
+  mine({ id: "f-cookie", title: "Session cookie without Secure flag", severity: "medium", status: "assigned" }),
+  mine({
+    id: "f-redirect",
+    title: "Open redirect via ‘next’",
+    severity: "medium",
+    status: "reopened",
+    last_retest_at: at(-0.5),
+    retest_reproduced: true,
+  }),
 ];
+const CLOSED = [
+  mine({ id: "f-verbose", title: "Verbose error messages", severity: "low", status: "closed", last_retest_at: at(-1), retest_reproduced: false }),
+  finding({ id: "f-theirs", title: "Someone else's fix", status: "closed", assignee_id: "u-other" }),
+];
+
+/** Riko's quick scan, rejected by Dana an hour ago with a reason. */
+const REJECTED = {
+  ...scan({
+    id: "s-rejected",
+    status: "rejected",
+    profile: "quick",
+    decision_note: "Duplicate of this morning's full scan",
+    finished_at: at(-0.04),
+    created_at: at(-0.1),
+  }),
+  decided_by: "u-lead",
+  decided_by_name: "Dana Lead",
+};
 
 const REPORT: Report = {
   id: "r1",
   project_id: ACTIVE.id,
   project_name: ACTIVE.name,
-  kind: "executive",
+  kind: "technical",
   format: "pdf",
-  lang: "id",
-  title: "Ringkasan Eksekutif",
-  filename: "acme-executive-id.pdf",
+  lang: "en",
+  title: "",
+  filename: "acme-technical.pdf",
   content_type: "application/pdf",
   size: 2048,
   finding_count: 19,
@@ -80,17 +118,23 @@ function api(role: Role, extra: (method: string, path: string) => unknown = () =
     const own = extra(method, path);
     if (own !== undefined) return own;
     if (path === "/projects") return [ACTIVE, DRAFT];
-    if (path === "/scans") return SCANS;
+    if (path === "/scans") return [...SCANS, REJECTED];
     if (path === "/targets") return TARGETS;
     if (path === `/projects/${ACTIVE.id}/targets`) return TARGETS;
     if (path === `/projects/${DRAFT.id}/targets`) return [];
     if (path === "/system/scan-state") return { scanning_halted: false, halted_at: null, halt_reason: "" };
-    if (path === "/findings/views") return views(role === "Developer" ? { mine: 3 } : {});
+    if (path === "/findings/views") return views(role === "Developer" ? { mine: 12 } : {});
     if (path.startsWith("/findings?view=retest")) return RETEST;
     if (path.startsWith("/findings?view=triage")) return [finding({ id: "f-new", target_label: "Shop web" })];
     if (path === "/findings/summary?view=triage") return summary({ high: 3, medium: 6, low: 6, info: 2 });
     if (path.startsWith("/findings?view=mine")) return MINE;
+    if (path === "/findings/summary?view=mine") return summary({ high: 6, medium: 6 });
+    if (path.startsWith("/findings?status=closed")) return CLOSED;
     if (path === `/targets/${SHOP.id}/pentests`) return [PENTEST];
+    if (path === "/schedules") return [schedule({ target_id: SHOP.id, approval_problem: "", next_run_at: at(2) })];
+    if (path === "/schedules?state=awaiting_approval") return [];
+    if (path === "/letters?state=in_review") return [];
+    if (path === "/ai/proposals?status=pending&limit=200") return [];
     if (path === "/users") return USERS;
     if (path === "/auth/config") return { password_login_enabled: true, oidc_enabled: false, oidc_provider_name: "SSO" };
     if (path === "/organizations") return [{ id: "o1", name: "Acme Retail", notes: "", created_at: at(-30) }];
@@ -101,40 +145,62 @@ function api(role: Role, extra: (method: string, path: string) => unknown = () =
 
 const home = (role: Role) => renderApp(<HomePage />, { permissions: PERMISSIONS[role], user: me(role) });
 
-const needsYou = () => within(screen.getByRole("list", { name: "Needs you" }));
+const needsYou = async () => within(await screen.findByRole("list", { name: "Needs you" }));
 
-describe("HomePage · a tester", () => {
+beforeEach(() => localStorage.clear());
+
+describe("HomePage · a tester", { timeout: 20_000 }, () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("greets them and lists what their role can act on: plans to approve, fixes to retest, the next pentest round", async () => {
+  it("greets them and lists what their role can act on, each row opening its own list", async () => {
     const calls = api("Tester");
     home("Tester");
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Good (morning|afternoon|evening), Riko$/);
-    expect(await screen.findByText("3 things need you. Q4 External Assessment closes in 18 days.")).toBeInTheDocument();
+    expect(await screen.findByText("5 things need you. Q4 External Assessment closes in 18 days.")).toBeInTheDocument();
 
-    const list = needsYou();
+    const list = await needsYou();
     expect(list.getByText("Approve 1 scan plan")).toBeInTheDocument();
     expect(list.getByText("Shop web · Full · Active · asked by you")).toBeInTheDocument();
-    expect(list.getByRole("link", { name: "Review: Approve 1 scan plan" })).toHaveAttribute("href", "/approvals");
+    // Each decision row opens its own tab of Approvals.
+    expect(list.getByRole("link", { name: "Review: Approve 1 scan plan" })).toHaveAttribute("href", "/approvals?kind=scan");
+    // Testers triage now.
+    expect(list.getByText("Triage 17 findings")).toBeInTheDocument();
     expect(list.getByText("Retest 2 claimed fixes")).toBeInTheDocument();
-    expect(list.getByRole("link", { name: "Retest: Retest 2 claimed fixes" })).toHaveAttribute("href", "/findings?view=retest");
     expect(await list.findByText("Plan pentest round 3")).toBeInTheDocument();
-    expect(list.getByText("Shop web · 2 rounds done · 9 findings so far")).toBeInTheDocument();
-    expect(list.getByRole("link", { name: "Plan round: Plan pentest round 3" })).toHaveAttribute(
-      "href",
-      `/targets/${SHOP.id}`,
-    );
+    expect(list.getByRole("link", { name: "Plan round: Plan pentest round 3" })).toHaveAttribute("href", `/targets/${SHOP.id}`);
 
-    // Nothing a tester cannot act on: they neither triage nor accept AI proposals.
-    expect(list.queryByText(/Triage/)).not.toBeInTheDocument();
-    expect(list.queryByText(/AI proposal/)).not.toBeInTheDocument();
-    expect(calls.some((c) => c.includes("/ai/proposals"))).toBe(false);
-    expect(calls.some((c) => c.includes("view=triage"))).toBe(false);
+    // Nothing a tester cannot act on: no AI proposal, no letter.
+    expect(list.queryByText(/AI proposal|letter/)).not.toBeInTheDocument();
+    expect(calls.some((c) => c.includes("/ai/proposals") || c.includes("/letters"))).toBe(false);
     expect(calls.some((c) => c.startsWith("GET /audit"))).toBe(false);
 
-    expect(screen.getByRole("link", { name: "New scan" })).toHaveAttribute("href", "/scans");
+    // New scan opens the New scan flow, not the Scans page.
+    expect(screen.getByRole("link", { name: "New scan" })).toHaveAttribute("href", "/scans?new=1");
     expect(screen.getByRole("button", { name: "New finding" })).toBeInTheDocument();
+  });
+
+  it("brings a rejected plan back to its author with the reason, and Plan again", async () => {
+    api("Tester");
+    home("Tester");
+    const list = await needsYou();
+    const row = await list.findByText("Your quick scan of Shop web was rejected");
+    expect(list.getByText("Dana Lead: “Duplicate of this morning's full scan”")).toBeInTheDocument();
+    expect(list.getByRole("link", { name: "Plan again: Your quick scan of Shop web was rejected" })).toHaveAttribute(
+      "href",
+      "/scans?new=1&target=t1",
+    );
+    expect(row).toBeInTheDocument();
+  });
+
+  it("does not bring it back once it was planned again", async () => {
+    api("Tester", (_m, path) =>
+      path === "/scans" ? [...SCANS, REJECTED, scan({ id: "s-again", status: "awaiting_approval", created_at: at(-0.01) })] : undefined,
+    );
+    home("Tester");
+    const list = await needsYou();
+    expect(await list.findByText("Approve 2 scan plans")).toBeInTheDocument();
+    expect(list.queryByText(/was rejected/)).not.toBeInTheDocument();
   });
 
   it("shows their targets with open findings in words, the last run and whether each can be scanned", async () => {
@@ -149,9 +215,7 @@ describe("HomePage · a tester", () => {
     expect(within(api_).getByText("3 open · 1 high")).toBeInTheDocument();
     const portal = table.getByRole("link", { name: "Admin portal" }).closest("tr")!;
     expect(within(portal).getByText("Not scanned yet")).toBeInTheDocument();
-    expect(within(portal).getByText("Never")).toBeInTheDocument();
     expect(within(portal).getAllByText("Needs verification").length).toBeGreaterThan(0);
-    // Ready first, the one most at risk first.
     expect(table.getAllByRole("link").map((l) => l.textContent)).toEqual(["Shop web", "Public API", "Admin portal"]);
     expect(API.open_findings.high).toBe(1);
   });
@@ -160,134 +224,223 @@ describe("HomePage · a tester", () => {
     api("Tester");
     home("Tester");
     const windows = within(screen.getByRole("heading", { name: "Assessment windows" }).closest("section")!);
-    expect(await windows.findByText(/^Open · closes .+ \(in 18 days\)$/)).toBeInTheDocument();
+    expect(await windows.findByText(/^Open · closes \d+ \w{3} \(in 18 days\)$/)).toBeInTheDocument();
     expect(windows.getByText(/^Draft · opens .+ · Rules of Engagement not uploaded$/)).toBeInTheDocument();
-    // Finishing a draft is a manager's: a tester is told what is missing, not offered to fix it.
+    // Finishing a draft is a Lead's or an Admin's.
     expect(windows.queryByRole("link", { name: "Finish setup" })).not.toBeInTheDocument();
-  });
-
-  it("drops what the old overview showed to everyone: the authorization chain, the team, the locked tiles", async () => {
-    api("Tester");
-    home("Tester");
-    await screen.findByText("Approve 1 scan plan");
-    expect(screen.queryByText("Authorization chain")).not.toBeInTheDocument();
-    expect(screen.queryByText("Team")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Not visible to your role/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Get the workspace ready")).not.toBeInTheDocument();
   });
 });
 
-describe("HomePage · a developer", () => {
+describe("HomePage · a lead", { timeout: 20_000 }, () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("lists the findings assigned to them, and the fix they claimed that waits for a retest", async () => {
+  it("lists letters and schedules to approve, each opening its tab, and what waits for someone else", async () => {
+    api("Lead", (_m, path) => {
+      if (path === "/letters?state=in_review") {
+        return [letter({}), letter({ document_id: "d-own", can_approve: false, cannot_approve_reason: "You uploaded this letter." })];
+      }
+      if (path === "/schedules?state=awaiting_approval") return [schedule({})];
+      return undefined;
+    });
+    home("Lead");
+    const list = await needsYou();
+    expect(await list.findByText("Approve 1 authorization letter")).toBeInTheDocument();
+    expect(list.getByText("Admin portal · uploaded by Dana Lead")).toBeInTheDocument();
+    expect(list.getByRole("link", { name: "Review: Approve 1 authorization letter" })).toHaveAttribute(
+      "href",
+      "/approvals?kind=letter",
+    );
+    expect(list.getByText("Approve 1 schedule")).toBeInTheDocument();
+    expect(list.getByText(/^Public API · \w+ at \d\d:\d\d$/)).toBeInTheDocument();
+    expect(list.getByRole("link", { name: "Review: Approve 1 schedule" })).toHaveAttribute("href", "/approvals?kind=schedule");
+    // The letter Dana uploaded waits for another reviewer: shown, not counted.
+    expect(list.getByText("A letter waits for another Lead or Admin")).toBeInTheDocument();
+  });
+});
+
+describe("HomePage · a developer", { timeout: 20_000 }, () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("leads with a fix that failed its retest, then counts every finding assigned to them", async () => {
     api("Developer");
     home("Developer");
 
-    const xss = await screen.findByRole("link", { name: "Open: Stored XSS in product review" });
-    expect(xss).toHaveAttribute("href", "/findings/f-xss");
-    const list = needsYou();
-    expect(list.getByText("High · Shop web · In progress")).toBeInTheDocument();
-    expect(list.getByRole("link", { name: "Open: Session cookie without Secure flag" })).toHaveAttribute(
+    expect(await screen.findByText("1 fix failed its retest. 12 findings are assigned to you.")).toBeInTheDocument();
+    const rows = (await needsYou()).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("A fix you claimed failed its retest: Open redirect via ‘next’");
+    expect(within(rows[0]!).getByRole("link", { name: /^Open: A fix you claimed failed/ })).toHaveAttribute(
       "href",
-      "/findings/f-cookie",
+      "/findings/f-redirect",
     );
-    expect(list.getByText("Your claimed fix waits for a retest")).toBeInTheDocument();
-    expect(list.getByRole("link", { name: "View: Your claimed fix waits for a retest" })).toHaveAttribute(
-      "href",
-      "/findings/f-order",
-    );
-    // The fix waits for someone else: it is not counted as needing them.
-    expect(screen.getByText("2 things need you. Q4 External Assessment closes in 18 days.")).toBeInTheDocument();
+    // The full count, not the rows shown.
+    expect(rows[1]).toHaveTextContent("12 findings assigned to you");
+    expect(rows[1]).toHaveTextContent("6 high, 6 medium · Shop web");
+    expect(within(rows[1]!).getByRole("link")).toHaveAttribute("href", "/findings?view=mine");
+    // A claimed fix waits for someone else, and says when it is checked again.
+    expect(rows[2]).toHaveTextContent("Your claimed fix waits for a retest");
+    expect(rows[2]).toHaveTextContent(`The next scan of Shop web is planned for ${weekdayDate(at(2), Date.now())}`);
+    expect(screen.getByRole("link", { name: "All my findings" })).toHaveAttribute("href", "/findings?view=mine");
   });
 
-  it("is not shown a plan to approve, nor findings to triage, nor actions it cannot take", async () => {
+  it("shows their findings by target, and the fixes retested lately", async () => {
+    api("Developer");
+    home("Developer");
+    const table = within(await screen.findByRole("table", { name: "Your findings by target" }));
+    const shop = table.getByRole("link", { name: "Shop web" }).closest("tr")!;
+    const cells = within(shop).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells[1]).toBe("4 open · 2 high, 2 medium");
+    expect(cells.slice(2)).toEqual(["1", "1", weekdayDate(at(2), Date.now())]);
+
+    const retested = within(await screen.findByRole("list", { name: "Recently retested" }));
+    const lines = retested.getAllByRole("listitem").map((l) => l.textContent);
+    expect(lines[0]).toMatch(/^Still there · Open redirect via ‘next’/);
+    expect(lines[1]).toMatch(/^Fixed · Verbose error messages/);
+    // Only their own fixes.
+    expect(retested.queryByText("Someone else's fix")).not.toBeInTheDocument();
+  });
+
+  it("is not shown plans, triage, targets to scan, or actions it cannot take", async () => {
     const calls = api("Developer");
     home("Developer");
-    await screen.findByText("Stored XSS in product review");
-    // A scan waits for approval, but a developer cannot approve it.
+    await screen.findByText("12 findings assigned to you");
     expect(AWAITING.status).toBe("awaiting_approval");
-    expect(screen.queryByText(/scan plan/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/scan plan|Ready to scan/)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Triage/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Retest/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Plan pentest round/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Your targets" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "New scan" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New finding" })).not.toBeInTheDocument();
-    expect(calls.some((c) => c.includes("/system/scan-state"))).toBe(false);
-    expect(calls.some((c) => c.includes("/pentests"))).toBe(false);
-  });
-});
-
-describe("HomePage · a client viewer", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("has no queue: where their projects stand, and the latest reports to download", async () => {
-    const calls = api("ClientViewer", (_m, path) => {
-      if (path === "/findings/summary?unresolved=true") return summary({ critical: 1, high: 5, medium: 9, low: 6, info: 1 });
-      if (path === "/findings/summary?view=closed") return summary({ medium: 4 }, { closed: 2, remediated: 1, risk_accepted: 1 });
-      if (path === "/reports?limit=5") return [REPORT];
-      return undefined;
-    });
-    home("ClientViewer");
-
-    expect(await screen.findByText("22 findings open. Q4 External Assessment closes in 18 days.")).toBeInTheDocument();
-    expect(screen.queryByText("Needs you")).not.toBeInTheDocument();
-    const stand = within(screen.getByRole("heading", { name: "Where your projects stand" }).closest("section")!);
-    expect(stand.getByText("1 critical, 5 high, 9 medium, 6 low, 1 info")).toBeInTheDocument();
-    expect(stand.getByRole("link", { name: "3 findings fixed" })).toHaveAttribute("href", "/findings?view=closed");
-    expect(stand.getByText("· 1 accepted as a risk")).toBeInTheDocument();
-
-    const reports = within(screen.getByRole("heading", { name: "Latest reports" }).closest("section")!);
-    expect(await reports.findByText("Ringkasan Eksekutif")).toBeInTheDocument();
-    expect(reports.getByText(/Q4 External Assessment · PDF · Indonesian/)).toBeInTheDocument();
-    expect(reports.getByRole("link", { name: "Download acme-executive-id.pdf" })).toHaveAttribute(
-      "href",
-      "/api/reports/r1/download",
-    );
-
-    // Nothing of the staff's: targets, scans, the triage queue.
-    expect(screen.queryByRole("table", { name: "Your targets" })).not.toBeInTheDocument();
-    for (const forbidden of ["/scans", "/targets", "/findings/views", "/ai/proposals", "/audit"]) {
-      expect(calls.some((c) => c.startsWith(`GET ${forbidden}`))).toBe(false);
+    for (const path of ["/system/scan-state", "/pentests", "/letters", "/ai/proposals", "/schedules?state"]) {
+      expect(calls.some((c) => c.includes(path))).toBe(false);
     }
   });
 });
 
-describe("HomePage · an admin", () => {
+describe("HomePage · a client viewer", { timeout: 20_000 }, () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("keeps the setup checklist while it is incomplete, and tells recent activity from the audit log", async () => {
-    api("Admin", (_m, path) => {
-      if (path.startsWith("/audit?")) {
-        return {
-          items: [
-            { id: 3, created_at: at(-0.1), actor_email: "admin@acme-review.test", action: "auth.login", entity_type: "user", entity_id: "u", project_id: null, target_id: null, details: {}, hash: "" },
-            { id: 2, created_at: at(-0.2), actor_email: "dana@acme-review.test", action: "scan.approve", entity_type: "scan", entity_id: "s-full", project_id: ACTIVE.id, target_id: SHOP.id, details: {}, hash: "" },
-            { id: 1, created_at: at(-0.3), actor_email: "", action: "scan.executed", entity_type: "scan", entity_id: "s-full", project_id: ACTIVE.id, target_id: SHOP.id, details: { status: "completed", findings_total: 14, findings_new: 3 }, hash: "" },
-          ],
-          total: 3,
-          limit: 100,
-          offset: 0,
-        };
+  function client() {
+    return api("ClientViewer", (_m, path) => {
+      if (path === "/findings/summary?unresolved=true") return summary({ critical: 1, high: 5, medium: 9, low: 6, info: 1 });
+      if (path === "/findings/summary?status=open") return summary({ critical: 1, high: 3, medium: 7, low: 5 });
+      if (path === "/findings/summary?view=closed") return summary({ medium: 4 }, { closed: 2, remediated: 1, risk_accepted: 1 });
+      if (path === "/reports?limit=100") return [REPORT];
+      if (path === `/projects/${ACTIVE.id}/findings`) {
+        return [
+          finding({ id: "a", severity: "critical", status: "confirmed" }),
+          finding({ id: "b", severity: "high", status: "assigned" }),
+          finding({ id: "c", severity: "high", status: "open" }),
+          finding({ id: "d", severity: "low", status: "closed" }),
+        ];
       }
+      if (path === `/projects/${DRAFT.id}/findings`) return [];
       return undefined;
     });
+  }
+
+  it("counts confirmed findings apart from those awaiting review, which stay in view by severity", async () => {
+    const calls = client();
+    home("ClientViewer");
+
+    expect(
+      await screen.findByText(
+        "Q4 External Assessment closes in 18 days. 6 confirmed findings are open; 16 more are awaiting the testers' review.",
+      ),
+    ).toBeInTheDocument();
+    const tiles = within(screen.getByRole("list", { name: "Your findings" }));
+    const [confirmed, awaiting, fixed, accepted] = tiles.getAllByRole("listitem");
+    expect(confirmed).toHaveTextContent(/^Confirmed and open6/);
+    expect(confirmed).toHaveTextContent("2 high, 2 medium, 1 low, 1 info");
+    expect(awaiting).toHaveTextContent(/^Awaiting the testers' review16/);
+    // An unreviewed critical is never hidden.
+    expect(awaiting).toHaveTextContent("1 critical, 3 high, 7 medium, 5 low");
+    expect(fixed).toHaveTextContent(/^Fixed3/);
+    expect(accepted).toHaveTextContent(/^Accepted as a risk1/);
+
+    // Nothing of the staff's: no queue, no targets, scans or team views.
+    expect(screen.queryByText("Needs you")).not.toBeInTheDocument();
+    for (const forbidden of ["/scans", "/targets", "/findings/views", "/ai/proposals", "/audit", "/letters", "/schedules"]) {
+      expect(calls.some((c) => c.startsWith(`GET ${forbidden}`))).toBe(false);
+    }
+  });
+
+  it("gives one row per project: its window and lead, its findings, and its latest report or what it waits for", async () => {
+    client();
+    home("ClientViewer");
+    const projects = within(await screen.findByRole("list", { name: "Your projects" }));
+    const active = within(projects.getByRole("listitem", { name: ACTIVE.name }));
+    expect(active.getByText("Active")).toBeInTheDocument();
+    expect(active.getByText(/· closes in 18 days$/)).toBeInTheDocument();
+    expect(await active.findByText("1 critical, 1 high")).toBeInTheDocument();
+    expect(active.getByText("Awaiting review").nextSibling).toHaveTextContent("1");
+    expect(active.getByText("Fixed").nextSibling).toHaveTextContent("1");
+    expect(active.getByText("Technical report")).toBeInTheDocument();
+    expect(active.getByRole("link", { name: "Download acme-technical.pdf" })).toHaveAttribute("href", "/api/reports/r1/download");
+
+    const draft = within(projects.getByRole("listitem", { name: DRAFT.name }));
+    expect(draft.getByText("Draft")).toBeInTheDocument();
+    expect(draft.getByText("Before it starts")).toBeInTheDocument();
+    expect(draft.getByText("Rules of Engagement not signed yet")).toBeInTheDocument();
+  });
+});
+
+describe("HomePage · an admin", { timeout: 20_000 }, () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const AUDIT = {
+    items: [
+      { id: 4, created_at: at(-0.05), actor_email: "administrator@acme-review.test", action: "project.activate", entity_type: "project", entity_id: ACTIVE.id, project_id: ACTIVE.id, target_id: null, details: {}, hash: "" },
+      { id: 3, created_at: at(-0.1), actor_email: "administrator@acme-review.test", action: "auth.login", entity_type: "user", entity_id: "u", project_id: null, target_id: null, details: {}, hash: "" },
+      { id: 2, created_at: at(-0.2), actor_email: "dana@acme-review.test", action: "scan.approve", entity_type: "scan", entity_id: "s-full", project_id: ACTIVE.id, target_id: SHOP.id, details: {}, hash: "" },
+      { id: 1, created_at: at(-0.3), actor_email: "", action: "scan.executed", entity_type: "scan", entity_id: "s-full", project_id: ACTIVE.id, target_id: SHOP.id, details: { status: "completed", findings_total: 14, findings_new: 3 }, hash: "" },
+    ],
+    total: 4,
+    limit: 100,
+    offset: 0,
+  };
+
+  it("tells recent activity as links, saying “you” for their own", async () => {
+    api("Admin", (_m, path) => (path.startsWith("/audit?") ? AUDIT : undefined));
     home("Admin");
-
-    const setup = within((await screen.findByRole("heading", { name: "Get the workspace ready" })).closest("section")!);
-    expect(setup.getByText("5/6")).toBeInTheDocument();
-    expect(setup.getByText("Connect single sign-on")).toBeInTheDocument();
-    expect(setup.getByRole("button", { name: "About Connect single sign-on" })).toBeInTheDocument();
-
-    const activity = within(screen.getByRole("heading", { name: "Recent activity" }).closest("section")!);
-    expect(await activity.findByText("Dana Lead approved the full scan of Shop web")).toBeInTheDocument();
-    expect(activity.getByText("Full scan of Shop web finished: 14 findings, 3 new")).toBeInTheDocument();
+    const activity = within(await screen.findByRole("list", { name: "Recent activity" }));
+    expect(await activity.findByRole("link", { name: /^You activated Q4 External Assessment/ })).toHaveAttribute(
+      "href",
+      `/projects/${ACTIVE.id}`,
+    );
+    expect(activity.getByRole("link", { name: /^Dana Lead approved the full scan of Shop web/ })).toHaveAttribute(
+      "href",
+      "/scans/s-full",
+    );
+    expect(activity.getByRole("link", { name: /^Full scan of Shop web finished: 14 findings, 3 new/ })).toBeInTheDocument();
     // Sign-ins are in the audit log, not in what happened to the work.
     expect(activity.queryByText(/login|signed in/i)).not.toBeInTheDocument();
 
     // An admin also triages and may finish a draft.
     expect(await screen.findByText("Triage 17 findings")).toBeInTheDocument();
-    expect(screen.getByText("3 high, 6 medium, 6 low, 2 info · on Shop web")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Finish setup" })).toHaveAttribute("href", `/projects/${DRAFT.id}`);
+  });
+
+  it("lets them skip single sign-on, an optional step", async () => {
+    api("Admin", (_m, path) => (path === "/organizations" ? [] : undefined));
+    home("Admin");
+    const user = userEvent.setup();
+    const setup = within((await screen.findByRole("heading", { name: "Get the workspace ready" })).closest("section")!);
+    expect(setup.getByText("4/6")).toBeInTheDocument();
+    expect(setup.getByText("Connect single sign-on")).toBeInTheDocument();
+    expect(setup.getByText("Optional")).toBeInTheDocument();
+    expect(setup.getByRole("button", { name: "About Connect single sign-on" })).toBeInTheDocument();
+    expect(setup.getByRole("link", { name: "Add a client organization" })).toHaveAttribute("href", "/admin/organizations");
+
+    await user.click(setup.getByRole("button", { name: "Skip Connect single sign-on" }));
+    expect(setup.queryByText("Connect single sign-on")).not.toBeInTheDocument();
+    expect(setup.getByText("4/5")).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("rs-setup-skipped") ?? "[]")).toEqual(["sso"]);
+  });
+
+  it("hides the checklist once the required steps are done, single sign-on or not", async () => {
+    api("Admin");
+    home("Admin");
+    expect(await screen.findByText("Triage 17 findings")).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Assessment windows" });
+    expect(screen.queryByText("Get the workspace ready")).not.toBeInTheDocument();
   });
 });

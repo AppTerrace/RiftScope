@@ -1,12 +1,13 @@
 import { PROPOSAL_KIND } from "@/features/approvals/items";
 import { FINDING_STATUS, REPORT_KIND, SCAN_PROFILE } from "@/lib/labels";
+import { scanPath, targetPath } from "@/lib/nav";
 import type { AuditEntry, FindingStatus, ReportKind, ScanProfile, ScanRow } from "@/lib/types";
 import type { AgentKind } from "@/lib/types_ext";
 import { capitalize, fmt, plural, scanName } from "./format";
 
 /** What an audit entry needs looked up to be told in words. */
 export interface ActivityContext {
-  /** A person's name from their address; the address when unknown. */
+  /** A person's name from their address ("you" for the reader); the address when unknown. */
   person: (email: string) => string;
   /** A target's name, or null when it is not known. */
   target: (id: string | null) => string | null;
@@ -22,10 +23,41 @@ const short = (s: string, max = 90) => (s.length > max ? `${s.slice(0, max - 1).
 
 const status = (v: unknown) => FINDING_STATUS[str(v) as FindingStatus]?.label.toLowerCase() ?? str(v).replace(/_/g, " ");
 
+/** The page an audit entry is about: the scan, the finding, the target, the
+ *  project — what its line links to. */
+export function auditLink(e: Pick<AuditEntry, "entity_type" | "entity_id" | "project_id" | "target_id" | "action">): string | null {
+  switch (e.entity_type) {
+    case "scan":
+      return scanPath(e.entity_id);
+    case "finding":
+      return `/findings/${e.entity_id}`;
+    case "target":
+      return targetPath(e.project_id ?? "", e.entity_id);
+    case "project":
+      return `/projects/${e.entity_id}`;
+    case "report":
+      return "/reports";
+    case "ai_proposal":
+      return "/admin/ai";
+    case "scan_schedule":
+      return e.target_id ? `${targetPath(e.project_id ?? "", e.target_id)}?tab=runs` : null;
+    default:
+      if (e.action.startsWith("killswitch.")) return "/scans";
+      if (e.target_id) return targetPath(e.project_id ?? "", e.target_id);
+      return e.project_id ? `/projects/${e.project_id}` : null;
+  }
+}
+
 /** An audit entry as a sentence ("Dana Lead approved the full scan of Shop
- *  web"), or null for one Home does not show: sign-ins, settings, tokens and
- *  the like are in the audit log, not in what happened to the work. */
+ *  web"; "You approved…" for the reader's own), or null for one Home does not
+ *  show: sign-ins, settings, tokens and the like are in the audit log, not in
+ *  what happened to the work. */
 export function describeAudit(e: AuditEntry, ctx: ActivityContext): string | null {
+  const said = sentence(e, ctx);
+  return said ? capitalize(said) : null;
+}
+
+function sentence(e: AuditEntry, ctx: ActivityContext): string | null {
   const who = e.actor_email ? ctx.person(e.actor_email) : "RiftScope";
   const where = ctx.target(e.target_id);
   const of = where ? ` of ${where}` : "";
@@ -78,7 +110,7 @@ export function describeAudit(e: AuditEntry, ctx: ActivityContext): string | nul
       return d.reproduced ? `A retest${on} found the issue still there` : `A retest${on} found the fix holds`;
     case "ai.approve": {
       const kind = PROPOSAL_KIND[str(d.agent) as AgentKind];
-      return kind ? `${who} accepted ${article(kind)} ${kind.toLowerCase()} proposal` : `${who} accepted an AI proposal`;
+      return kind ? `${who} approved ${article(kind)} ${kind.toLowerCase()} proposal` : `${who} approved an AI proposal`;
     }
     case "ai.reject": {
       const kind = PROPOSAL_KIND[str(d.agent) as AgentKind];
@@ -102,8 +134,14 @@ export function describeAudit(e: AuditEntry, ctx: ActivityContext): string | nul
       return project ? `${who} uploaded the Rules of Engagement of ${project}` : null;
     case "target.create":
       return where ? `${who} added ${where}` : null;
+    case "target.verify.letter_upload":
+      return where ? `${who} uploaded a signed letter for ${where}` : null;
     case "target.verify.letter_approve":
       return where ? `${who} approved the signed letter for ${where}` : null;
+    case "schedule.approve": {
+      const name = str(d.name);
+      return `${who} approved the schedule${name ? ` “${short(name, 60)}”` : ""}${of}`;
+    }
     case "killswitch.engage":
       return `${who} halted all scanning`;
     case "killswitch.resume":
@@ -116,9 +154,10 @@ export function describeAudit(e: AuditEntry, ctx: ActivityContext): string | nul
 const article = (word: string) => (/^[aeiou]/i.test(word) ? "an" : "a");
 
 /** A scan as a line of recent activity, for a reader of the scans who cannot
- *  read the audit log: what it did last, and when. */
-export function describeScan(s: ScanRow, target: string): { text: string; at: string } {
-  const name = `${capitalize(scanName(s))} of ${target}`;
+ *  read the audit log: what it did last, and when. `mine`: the reader asked
+ *  for it ("Your full scan of…"). */
+export function describeScan(s: ScanRow, target: string, mine = false): { text: string; at: string } {
+  const name = `${mine ? `Your ${scanName(s)}` : capitalize(scanName(s))} of ${target}`;
   const at = s.finished_at ?? s.started_at ?? s.created_at;
   switch (s.status) {
     case "awaiting_approval":
@@ -142,7 +181,7 @@ export function describeScan(s: ScanRow, target: string): { text: string; at: st
     case "cancelled":
       return { text: `${name} was stopped`, at };
     case "blocked":
-      return { text: `The gate refused a ${scanName(s)} of ${target}`, at };
+      return { text: `The gate refused ${mine ? "your" : "a"} ${scanName(s)} of ${target}`, at };
     case "rejected":
       return { text: `${name} was rejected`, at };
     default:
