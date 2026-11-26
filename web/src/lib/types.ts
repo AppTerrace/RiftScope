@@ -996,3 +996,35 @@ export interface FindingProof {
   exchanges: FindingExchange[];
   screenshot: { content_type: string; size: number; created_at: string } | null;
 }
+
+// ── Area F (UX review 2): users, audit, about ─────────────────────────────
+
+/** A user as the Users page lists them (`GET /users`). */
+export interface UserRow extends User {
+  /** While failed sign-ins keep the account locked: until when. */
+  locked_until?: string | null;
+}
+
+/** An audit entry with the names of what it is about, as they are now
+ *  (`GET /audit`); "" when unknown or gone. */
+export interface NamedAuditEntry extends AuditEntry {
+  actor_name?: string;
+  entity_name?: string;
+  target_name?: string;
+  project_name?: string;
+}
+
+export interface NamedAuditPage {
+  items: NamedAuditEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** This installation, for everyone signed in (`GET /system/about`). */
+export interface AboutInfo {
+  version: string;
+  /** What the image was built from; "" when not recorded. */
+  build: string;
+  engines: { key: string; name: string; available: boolean }[];
+}
