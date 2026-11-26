@@ -203,6 +203,16 @@ jobs:
           # version). Warnings — no TLS on localhost, mail not set up — pass.
           api=http://localhost:8080/api
           curl -fsS -b jar "$api/system/checks?strict=true" | jq -c '.counts, (.checks[] | {key, state, says})'
+      - name: The web app, in a browser, against the stack
+        run: |
+          # A real browser on the real pages, API and database
+          # (.github/smoke-web): signs in as the seeded administrator, opens
+          # every page of the menu and of Admin, adds an organization, reads
+          # the system check, reloads, signs out. Fails on a page that does
+          # not come up, a script that throws, or a 5xx from the API.
+          npm install --no-save --no-package-lock playwright@1.49.1
+          npx playwright install --with-deps chromium
+          node .github/smoke-web/check_web.cjs http://localhost:8080 admin@riftscope.local ci-admin-password-123
       - name: Tear down
         if: always()
         run: docker compose down -v
