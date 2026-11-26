@@ -63,22 +63,40 @@ describe("ReportsPanel", () => {
     expect(screen.queryByRole("radio", { name: /History/ })).not.toBeInTheDocument();
   });
 
-  it("offers the audit pack to whoever may generate reports and read the audit log", async () => {
+  it("offers the audit pack to whoever may generate reports and read the audit log, in a language named in words", async () => {
+    // What the menu downloads: the address of the link it follows.
+    const downloads: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(`${this.getAttribute("href")} ${this.hasAttribute("download") ? "download" : ""}`.trim());
+    });
     renderPanel(["reports:read", "reports:generate", "audit:read"]);
-    expect(await screen.findByRole("link", { name: "Audit pack" })).toHaveAttribute(
-      "href",
-      "/api/projects/p1/audit-pack.zip?lang=en",
-    );
-    expect(screen.getByRole("link", { name: "Audit pack in Bahasa Indonesia" })).toHaveAttribute(
-      "href",
-      "/api/projects/p1/audit-pack.zip?lang=id",
-    );
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+    await user.click(await screen.findByRole("button", { name: "Audit pack" }));
+    let menu = within(await screen.findByRole("menu"));
+    expect(menu.getByText("Language")).toBeInTheDocument();
+    await user.click(menu.getByRole("menuitem", { name: "Indonesian" }));
+    expect(downloads).toEqual(["/api/projects/p1/audit-pack.zip?lang=id download"]);
+
+    await user.click(screen.getByRole("button", { name: "Audit pack" }));
+    menu = within(await screen.findByRole("menu"));
+    await user.click(menu.getByRole("menuitem", { name: "English" }));
+    expect(downloads.at(-1)).toBe("/api/projects/p1/audit-pack.zip?lang=en download");
+    // No bare language code beside the button any more.
+    expect(screen.queryByRole("link", { name: /^ID$|Bahasa/ })).not.toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
+  it("names a report's language in words", async () => {
+    renderPanel(["reports:read"], [{ ...REPORT, lang: "id" }]);
+    expect(await screen.findByText("Indonesian")).toBeInTheDocument();
+    expect(screen.queryByText("Bahasa Indonesia")).not.toBeInTheDocument();
   });
 
   it("does not offer the audit pack without the permission to read the audit log", async () => {
     renderPanel(["reports:read", "reports:generate"]);
     expect(await screen.findByRole("button", { name: /Generate/ })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Audit pack" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Audit pack" })).not.toBeInTheDocument();
   });
 
   it("lets a read-only role download but not generate", async () => {
