@@ -1,7 +1,11 @@
 /* What a scan plan comes to, in the three answers a reviewer looks for
    before approving it: what it sends, what it changes on the target, and
    what holds it in. Read off the plan the API froze (api/app/scanning/
-   planner.py) — its fields first, and its notes where only they say it. */
+   planner.py) — its fields first, and its notes where only they say it.
+
+   One rule for every place that states them: the plan's own summary
+   (PlanSummary), the card that asks for its approval (features/approvals)
+   and the review before a plan is sent all read them from here. */
 import { TEST_CLASS } from "@/lib/labels";
 import type { ScanPlan, TestClass } from "@/lib/types";
 
@@ -21,7 +25,9 @@ export interface PlanChange {
 }
 
 export interface PlanFacts {
-  /** A network range's plan: host discovery and the ports of each host. */
+  /** It sends TCP connections and nothing else: a network range's plan (host
+   *  discovery, then the ports of each host found), or a port scan alone. Its
+   *  estimate counts connection attempts, which no request budget holds. */
   range: boolean;
   /** The HTTP methods it may send, or the kind of traffic. */
   methods: string;
@@ -43,10 +49,16 @@ export interface PlanFacts {
   changes: PlanChange[];
   /** The built-in checks' request budget (0 / null: none). */
   budget: number | null;
-  /** The whole estimate, engines included. */
+  /** The whole estimate, engines included. A port scan beside web checks is
+   *  left out: its connection attempts are no requests, and are in `limits`. */
   estimate: number | null;
   /** The API says the estimate is above the budget: it stops there. */
   overBudget: boolean;
+  /** What holds it in, a few words each, the binding bound first: "Up to 612
+   *  requests", "5,000 requests" (the budget) and the engines' time limits,
+   *  "1,068 connection attempts". What an approval's card says, and what the
+   *  plan's own Limits say first. */
+  limits: string[];
   /** Nuclei's own limits: the most it can send, in how long, how fast. */
   nuclei: { requests: number; seconds: number; rate: number } | null;
   /** ZAP's time limit, and whether it attacks. */
@@ -90,17 +102,26 @@ export function limitDuration(seconds: number): string {
   return seconds < 120 ? `${Math.ceil(seconds)} s` : `${Math.ceil(seconds / 60).toLocaleString()} min`;
 }
 
+/** The checks that only open TCP connections (api/app/scanning/netscan.py). */
+const NETWORK = new Set(["host_discovery", "network_services"]);
+
 export function planFacts(plan: PlanLike, destructive: boolean): PlanFacts {
   const checks = plan.test_classes ?? [];
   const notes = plan.notes ?? [];
-  const range = checks.includes("host_discovery");
+  const discovery = checks.includes("host_discovery");
+  // Nothing but connection attempts: a range, or a port scan of one host alone.
+  const range = checks.length > 0 && checks.every((c) => NETWORK.has(c));
+  // A port scan beside the web checks.
+  const portScan = !range && checks.includes("network_services");
   const ports = plan.ports?.length ?? 0;
   const functions = plan.scoped_endpoints?.length ?? 0;
   const given = plan.pages?.length ?? 0;
 
-  const scope = range
+  const scope = discovery
     ? `Host discovery, then ${plural(ports, "port")} on each host found`
-    : functions > 0
+    : range
+      ? `A port scan of ${plural(ports, "port")}`
+      : functions > 0
       ? `on ${plural(functions, "approved function")}`
       : plan.crawl
         ? `on up to ${plural(plan.crawl_max_pages ?? 0, "page")}, ${plural(plan.crawl_max_depth ?? 0, "link")} deep`
@@ -111,20 +132,46 @@ export function planFacts(plan: PlanLike, destructive: boolean): PlanFacts {
   const engines: string[] = [];
   if (checks.includes("nuclei")) engines.push("Nuclei templates");
   if (checks.includes("zap")) engines.push(plan.zap_active ? "a ZAP active scan" : "a ZAP passive scan");
-  if (!range && checks.includes("network_services")) engines.push(`a port scan of ${plural(ports, "port")}`);
+  if (portScan) engines.push(`a port scan of ${plural(ports, "port")}`);
 
   const forms = plan.input_tests?.forms ?? [];
   const tests = forms.reduce((n, f) => n + (f.cases?.length ?? 0), 0);
 
   const nucleiRate = plan.nuclei_rate_limit ?? 0;
   const nucleiSeconds = plan.nuclei_timeout_seconds ?? 0;
+  const nuclei =
+    checks.includes("nuclei") && nucleiRate > 0 && nucleiSeconds > 0
+      ? { requests: nucleiRate * nucleiSeconds, seconds: nucleiSeconds, rate: nucleiRate }
+      : null;
+  const zap =
+    checks.includes("zap") && plan.zap_timeout_seconds ? { seconds: plan.zap_timeout_seconds, active: !!plan.zap_active } : null;
+
+  const budget = plan.max_requests ? plan.max_requests : null;
+  const whole = plan.estimated_requests ?? null;
+  // The API's estimate holds a port scan's attempts too; the budget does not count them.
+  const estimate = whole !== null && portScan ? Math.max(0, whole - ports) : whole;
+  // Without an engine the estimate is the built-in checks' own: under the
+  // budget, it is the nearer bound. With one, the budget binds the built-in
+  // checks and each engine stops at its own time limit.
+  const within = !nuclei && !zap && estimate !== null && (budget === null || estimate <= budget);
+  const limits: string[] = [];
+  if (range) {
+    if (whole !== null) limits.push(`Up to ${whole.toLocaleString()} connection attempts`);
+  } else {
+    if (within) limits.push(`Up to ${estimate.toLocaleString()} requests`);
+    else if (budget !== null) limits.push(`${budget.toLocaleString()} requests`);
+    else if (estimate !== null) limits.push(`Up to ${estimate.toLocaleString()} requests`);
+    if (portScan && ports > 0) limits.push(`${ports.toLocaleString()} connection attempts`);
+    if (nuclei) limits.push(`Nuclei ${limitDuration(nuclei.seconds)}`);
+    if (zap) limits.push(`ZAP ${limitDuration(zap.seconds)}`);
+  }
+
+  const methods = range
+    ? "TCP connections only"
+    : `${destructive ? "GET, POST and other methods" : "GET, HEAD and OPTIONS"}${portScan ? ", and TCP connections" : destructive ? "" : " only"}`;
   return {
     range,
-    methods: range
-      ? "TCP connections only"
-      : destructive
-        ? "GET, POST and other methods"
-        : "GET, HEAD and OPTIONS only",
+    methods,
     checks,
     skipped: plan.skipped_checks ?? [],
     scope,
@@ -132,14 +179,13 @@ export function planFacts(plan: PlanLike, destructive: boolean): PlanFacts {
     inputTests: forms.length > 0 ? `${plural(tests, "input test")} on ${plural(forms.length, "form")}` : null,
     destructive,
     changes: destructive ? planChanges(plan) : shoutedClauses(notes).map((title) => ({ title })),
-    budget: plan.max_requests ? plan.max_requests : null,
-    estimate: plan.estimated_requests ?? null,
-    overBudget: notes.some((n) => /exceeds the request budget/i.test(n)),
-    nuclei:
-      checks.includes("nuclei") && nucleiRate > 0 && nucleiSeconds > 0
-        ? { requests: nucleiRate * nucleiSeconds, seconds: nucleiSeconds, rate: nucleiRate }
-        : null,
-    zap: checks.includes("zap") && plan.zap_timeout_seconds ? { seconds: plan.zap_timeout_seconds, active: !!plan.zap_active } : null,
+    budget,
+    estimate,
+    // A port scan the API counted in its estimate does not take the web checks over the budget.
+    overBudget: !within && notes.some((n) => /exceeds the request budget/i.test(n)),
+    limits,
+    nuclei,
+    zap,
     rate: plan.rate_per_second ?? null,
   };
 }
