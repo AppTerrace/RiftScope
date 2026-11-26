@@ -108,14 +108,14 @@ export function ApprovalPolicy() {
           <Skeleton className="w-56" />
         )}
         {can("system:manage") ? (
-          <Link to="/admin/scan-configuration" className={`block ${link}`}>
+          <Link to="/admin/scan-configuration?tab=approval" className={`block ${link}`}>
             Change in Admin › Scan configuration
           </Link>
         ) : (
           can("projects:manage") && (
             <p className="text-xs text-fg-muted">
               An Admin changes it in{" "}
-              <Link to="/admin/scan-configuration" className={link}>
+              <Link to="/admin/scan-configuration?tab=approval" className={link}>
                 Admin › Scan configuration
               </Link>
             </p>

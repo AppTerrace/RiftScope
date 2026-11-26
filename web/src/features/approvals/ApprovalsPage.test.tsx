@@ -373,7 +373,7 @@ describe("ApprovalsPage · a lead", { timeout: 20_000 }, () => {
     expect(await screen.findByText("One approver per plan, who may be the person who asked.")).toBeInTheDocument();
     // A lead reads the policy; an admin changes it.
     expect(screen.getByText(/An Admin changes it in/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Admin › Scan configuration" })).toHaveAttribute("href", "/admin/scan-configuration");
+    expect(screen.getByRole("link", { name: "Admin › Scan configuration" })).toHaveAttribute("href", "/admin/scan-configuration?tab=approval");
 
     const decided = within(await screen.findByRole("list", { name: "Decided recently" }));
     const rows = decided.getAllByRole("listitem");
@@ -418,7 +418,7 @@ describe("ApprovalsPage · permissions", { timeout: 20_000 }, () => {
     inbox("Admin");
     expect(await screen.findByRole("link", { name: "Change in Admin › Scan configuration" })).toHaveAttribute(
       "href",
-      "/admin/scan-configuration",
+      "/admin/scan-configuration?tab=approval",
     );
   });
 

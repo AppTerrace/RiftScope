@@ -1,19 +1,10 @@
-const STAMP = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+import { dayTime } from "@/lib/format";
 
 /** A moment as the app writes it everywhere: "17 Nov 2026, 04:04", in the
  *  reader's own time zone (which is therefore not named). `empty` stands in
  *  for no moment at all. */
 export function stamp(iso: string | null | undefined, empty = "Never"): string {
-  if (!iso) return empty;
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? empty : STAMP.format(at);
+  return dayTime(iso ?? null, { empty });
 }
 
 /** How long something has waited, from `iso` to `now`: "12 min", "3 hr",
