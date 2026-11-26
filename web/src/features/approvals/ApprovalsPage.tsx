@@ -87,7 +87,7 @@ export function ApprovalsPage() {
     if (p.agent === "round_designer") {
       const targetId = pentestTarget.get(p.subject_id);
       return (
-        <RoundProposalCard key={i.key} proposal={p} target={nameOf(targetId)} reviewTo={pageOf(targetId) ?? "/system/ai"} />
+        <RoundProposalCard key={i.key} proposal={p} target={nameOf(targetId)} />
       );
     }
     return <ProposalCard key={i.key} proposal={p} subject={subjectOf(p)} />;

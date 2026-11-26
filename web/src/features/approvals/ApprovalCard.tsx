@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { Button, InfoTip, Skeleton } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { when } from "@/features/home/format";
+import { RoundPlanDialog } from "@/features/pentests/PentestPanel";
 import { approvedToast } from "@/features/scans/queue";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -227,16 +228,15 @@ function useReject(p: AiProposal, done: () => void) {
 export function RoundProposalCard({
   proposal: p,
   target,
-  reviewTo,
 }: {
   proposal: AiProposal;
   target: string | null;
-  /** Where the full plan is read. */
-  reviewTo: string;
 }) {
   const qc = useQueryClient();
   const { can } = useAuth();
   const [rejecting, setRejecting] = useState(false);
+  // The full plan opens here, in the round plan dialog the pentest panel uses.
+  const [reviewing, setReviewing] = useState(false);
   const preview = useQuery({
     queryKey: ["ai-proposal-plan", p.id],
     queryFn: () => api.get<RoundPlanPreview>(`/ai/proposals/${p.id}/plan`),
@@ -276,9 +276,9 @@ export function RoundProposalCard({
       who={askedFor(p)}
       at={p.created_at}
       review={
-        <Link to={reviewTo} className={reviewClass}>
+        <button type="button" className={reviewClass} onClick={() => setReviewing(true)}>
           Review the plan
-        </Link>
+        </button>
       }
       actions={
         <>
@@ -324,6 +324,17 @@ export function RoundProposalCard({
         loading={reject.isPending}
         onReject={(note) => reject.mutate(note)}
       />
+      {reviewing && (
+        <RoundPlanDialog
+          proposalId={p.id}
+          title={[target, p.title.replace(/ — /, " · ")].filter(Boolean).join(" · ")}
+          onClose={() => setReviewing(false)}
+          onDone={() => {
+            setReviewing(false);
+            refresh(qc);
+          }}
+        />
+      )}
     </Card>
   );
 }

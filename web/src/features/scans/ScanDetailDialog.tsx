@@ -546,7 +546,12 @@ export function ScanDetailDialog({
                 <span>{kind}</span>
                 <span aria-hidden>·</span>
                 <span>
-                  asked {scan.requested_by === user?.id ? "by you " : ""}
+                  asked{" "}
+                  {scan.requested_by === user?.id
+                    ? "by you "
+                    : (scan as Partial<ScanRow>).requested_by_name
+                      ? `by ${(scan as Partial<ScanRow>).requested_by_name} `
+                      : ""}
                   {asked.charAt(0).toLowerCase() + asked.slice(1)}
                 </span>
                 {scheduled}

@@ -158,6 +158,14 @@ describe("ApprovalsPage · a lead", () => {
     );
   });
 
+  it("opens a round's full plan in place, the dialog the pentest panel uses", async () => {
+    inbox("Lead");
+    const user = userEvent.setup();
+    const round = await card("Shop web · Round 4 · Directories and sensitive files");
+    await user.click(round.getByRole("button", { name: "Review the plan" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
   it("shows the latest decisions from the audit log, and the approval policy in a line", async () => {
     inbox("Lead");
     const decided = within((await screen.findByRole("heading", { name: "Decided recently" })).closest("section")!);
