@@ -18,7 +18,7 @@ from sqlalchemy import String, and_, case, cast, func, not_, or_, select
 from app import audit, entitlements, notify, sarif, triage
 from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
-from app.deps import DbSession, HumanOnly, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require, require_any
 from app.enums import (
     Confidence,
     FindingStatus,
@@ -39,7 +39,7 @@ from app.models import (
     Target,
     User,
 )
-from app.rbac import Permission, Role
+from app.rbac import Permission, Role, has_permission
 from app.scanning import cvss4, exchanges, killswitch
 from app.scanning import retest as retest_mod
 from app.scanning.normalize import canonical_cves
@@ -67,6 +67,50 @@ router = APIRouter(tags=["findings"])
 Reader = Annotated[User, Depends(require(Permission.FINDINGS_READ))]
 Writer = Annotated[User, Depends(require(Permission.FINDINGS_WRITE))]
 Triager = Annotated[User, Depends(require(Permission.FINDINGS_TRIAGE))]
+# Triage, or the narrower rights of the person fixing a finding (checked below).
+Changer = Annotated[User, Depends(require_any(Permission.FINDINGS_TRIAGE, Permission.FINDINGS_FIX))]
+RiskAccepter = Annotated[User, Depends(require(Permission.FINDINGS_ACCEPT_RISK))]
+
+# What the person fixing a finding may do with it, without triage rights: start
+# fixing, claim the fix (or take the claim back), and pick it up again after a
+# retest reopened it. Confirming, rating, assigning, dismissing and accepting a
+# risk stay with triage.
+_FIXER_MOVES = {
+    (FindingStatus.ASSIGNED, FindingStatus.IN_PROGRESS),
+    (FindingStatus.REOPENED, FindingStatus.IN_PROGRESS),
+    (FindingStatus.IN_PROGRESS, FindingStatus.FIX_CLAIMED),
+    (FindingStatus.FIX_CLAIMED, FindingStatus.IN_PROGRESS),
+}
+_FIXER_FIELDS = {"status", "fix_note"}
+
+
+def _check_fixer(actor: User, finding: Finding, fields: dict[str, object]) -> None:
+    """Without triage rights, only the assignee changes a finding, and only by a
+    fixing move or its fix note."""
+    if has_permission(actor.role, Permission.FINDINGS_TRIAGE):
+        return
+    if finding.assignee_id != actor.id:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only the person this finding is assigned to can change it"
+        )
+    extra = set(fields) - _FIXER_FIELDS
+    if extra:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"Changing {', '.join(sorted(extra))} needs triage rights",
+        )
+    new_status = fields.get("status")
+    if (
+        new_status is not None
+        and new_status != finding.status
+        and (finding.status, new_status) not in _FIXER_MOVES
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"Moving a finding from {finding.status.value} to {new_status} needs triage rights",
+        )
+
+
 Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 
 _SEVERITY_RANK = {
@@ -705,11 +749,14 @@ def create_manual_finding(
 
 @router.patch("/findings/{finding_id}", response_model=FindingOut)
 def update_finding(
-    finding_id: uuid.UUID, body: FindingTriageIn, actor: Triager, db: DbSession, request: Request
+    finding_id: uuid.UUID, body: FindingTriageIn, actor: Changer, db: DbSession, request: Request
 ) -> FindingOut:
-    """Lifecycle update: status transition, priority, assignee and notes."""
+    """Lifecycle update: status transition, priority, assignee and notes. The
+    person fixing a finding, without triage rights, may only move it through
+    fixing and write its fix note."""
     finding = _get_finding(db, actor, finding_id, to_change=True)
     fields = body.model_dump(exclude_unset=True)
+    _check_fixer(actor, finding, fields)
     before = finding.status.value
 
     if "assignee_id" in fields:
@@ -997,7 +1044,7 @@ def _start_retest(
     "/findings/{finding_id}/risk-accept", response_model=FindingOut, dependencies=[HumanOnly]
 )
 def risk_accept(
-    finding_id: uuid.UUID, body: RiskAcceptIn, actor: Triager, db: DbSession, request: Request
+    finding_id: uuid.UUID, body: RiskAcceptIn, actor: RiskAccepter, db: DbSession, request: Request
 ) -> FindingOut:
     """Accept the risk with a required expiry and the approver on record."""
     finding = _get_finding(db, actor, finding_id, to_change=True)

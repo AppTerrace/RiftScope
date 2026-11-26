@@ -374,11 +374,29 @@ def report_out(report, up_to_date: bool = True, viewer=None):
     )
 
 
-def system_state_out(state):
+def system_state_out(state, db=None, viewer=None):
+    """The kill switch's state; with ``db`` it names who halted scanning, and with
+    ``viewer`` it says whether that person may resume it."""
+    from app.models import User
+    from app.rbac import Permission, has_permission
     from app.schemas import SystemStateOut
 
+    name = ""
+    if db is not None and state.scanning_halted and state.halted_by is not None:
+        who = db.get(User, state.halted_by)
+        name = (who.name or who.email) if who is not None else ""
+    can_resume = bool(
+        viewer is not None
+        and state.scanning_halted
+        and (
+            has_permission(viewer.role, Permission.SCANS_RESUME)
+            or (has_permission(viewer.role, Permission.SCANS_RUN) and state.halted_by == viewer.id)
+        )
+    )
     return SystemStateOut(
         scanning_halted=state.scanning_halted,
         halted_at=state.halted_at,
         halt_reason=state.halt_reason,
+        halted_by_name=name,
+        can_resume=can_resume,
     )

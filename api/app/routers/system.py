@@ -25,7 +25,7 @@ from app.deps import CurrentUser, DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
 from app.enums import BASELINE_TEST_CLASSES
 from app.models import ScanSettingsRow, ScanWordlistEntry, SecurityHeaderRule, User
-from app.rbac import Permission
+from app.rbac import Permission, has_permission
 from app.routers import scan_presets
 from app.scanning import dispatch, header_rules, killswitch, monitor, wordlists
 from app.scanning import settings as scan_settings
@@ -65,8 +65,8 @@ Manager = Annotated[User, Depends(require(Permission.SYSTEM_MANAGE))]
 
 
 @router.get("/scan-state", response_model=SystemStateOut)
-def scan_state(_: Reader, db: DbSession) -> SystemStateOut:
-    return system_state_out(killswitch.get_state(db))
+def scan_state(user: Reader, db: DbSession) -> SystemStateOut:
+    return system_state_out(killswitch.get_state(db), db, user)
 
 
 @router.get("/scan-monitor", response_model=ScanMonitorOut)
@@ -116,11 +116,22 @@ def engage_kill_switch(
         details={"reason": body.reason},
     )
     db.commit()
-    return system_state_out(state)
+    return system_state_out(state, db, actor)
 
 
 @router.post("/resume", response_model=SystemStateOut, dependencies=[HumanOnly])
 def resume_scanning(actor: Operator, db: DbSession, request: Request) -> SystemStateOut:
+    """Resume scanning: a Lead or an Admin, or whoever halted it."""
+    current = killswitch.get_state(db)
+    if (
+        current.scanning_halted
+        and not has_permission(actor.role, Permission.SCANS_RESUME)
+        and current.halted_by != actor.id
+    ):
+        raise HTTPException(
+            http_status.HTTP_403_FORBIDDEN,
+            "Only a Lead, an Admin or the person who halted scanning can resume it",
+        )
     state = killswitch.resume(db, actor)
     audit.record(
         db,
@@ -132,7 +143,7 @@ def resume_scanning(actor: Operator, db: DbSession, request: Request) -> SystemS
         details={},
     )
     db.commit()
-    return system_state_out(state)
+    return system_state_out(state, db, actor)
 
 
 def _source_out(source) -> DefinitionSourceOut | None:

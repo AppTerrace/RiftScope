@@ -87,7 +87,7 @@ class UserCreateIn(BaseModel):
     # Omit for SSO-only accounts.
     password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=1024)
     # Required for a ClientViewer (the organization whose data they may see);
-    # not accepted for any other role.
+    # optional for a Developer (none: every organization); refused otherwise.
     organization_id: uuid.UUID | None = None
 
 
@@ -95,8 +95,9 @@ class UserUpdateIn(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     role: Role | None = None
     is_active: bool | None = None
-    # Moves a client viewer to another organization. Leaving it out keeps the
-    # current one; changing the role away from ClientViewer clears it.
+    # Moves a client viewer or a developer to another organization (null: a
+    # developer sees every organization). Leaving it out keeps the current one;
+    # changing the role to one that is never pinned clears it.
     organization_id: uuid.UUID | None = None
 
 
@@ -689,6 +690,10 @@ class SystemStateOut(BaseModel):
     scanning_halted: bool
     halted_at: datetime | None
     halt_reason: str
+    # Who pressed the kill switch, by name ("" when nobody or unknown).
+    halted_by_name: str = ""
+    # Whether the person reading may resume: a Lead or Admin, or whoever halted.
+    can_resume: bool = False
 
 
 class ScanExecutorOut(BaseModel):
@@ -1168,7 +1173,16 @@ class SeverityConfirmIn(BaseModel):
 
 class RiskAcceptIn(BaseModel):
     until: date
-    reason: str = Field(default="", max_length=2000)
+    # Why the risk is accepted, on record with the approver: never left blank.
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_said(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Say why the risk is accepted")
+        return v
 
 
 class ManualFindingIn(BaseModel):

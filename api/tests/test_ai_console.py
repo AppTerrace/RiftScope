@@ -334,7 +334,7 @@ def test_batch_is_refused_where_it_does_not_apply(
     r = _batch(c, "reporter", target.project_id)
     assert r.status_code == 422 and "one subject at a time" in r.json()["detail"]
     assert c.get(f"/api/ai/batch?agent=planner&project_id={target.project_id}").status_code == 422
-    assert _batch(c, "triage", uuid.uuid4()).status_code == 422
+    assert _batch(c, "triage", uuid.uuid4()).status_code == 404  # no such project
     assert _batch(c, "triage", target.project_id, limit=51).status_code == 422
     assert _batch(c, "triage", target.project_id, limit=0).status_code == 422
     assert db.get(Project, target.project_id) is not None and _proposals(db) == 0

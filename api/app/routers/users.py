@@ -19,7 +19,10 @@ UserReader = Annotated[User, Depends(require(Permission.USERS_READ))]
 UserManager = Annotated[User, Depends(require(Permission.USERS_MANAGE))]
 
 _ORG_REQUIRED = "Choose the organization this client viewer belongs to"
-_ORG_NOT_ALLOWED = "Only a client viewer is assigned to an organization"
+_ORG_NOT_ALLOWED = "Only a client viewer or a developer is assigned to an organization"
+# Roles that may be pinned to one organization: a client viewer must be; a
+# developer may be (one who works for a client sees that client alone).
+_PINNABLE = {Role.CLIENT_VIEWER, Role.DEVELOPER}
 
 
 @router.get("/roles", response_model=list[RoleOut])
@@ -39,14 +42,17 @@ def _organization_for(
     """The organization a user of ``role`` is pinned to.
 
     A client viewer sees exactly one organization, so it must name one that
-    exists. Staff roles see every organization and are never pinned: a pin on
-    them would be invisible in the UI and only half-enforced.
+    exists. A developer may be pinned to one (a developer who works for a
+    client), or left unpinned (sees every organization). Admins, leads and
+    testers run assessments for every client and are never pinned.
     """
-    if role != Role.CLIENT_VIEWER:
+    if role not in _PINNABLE:
         if organization_id is not None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _ORG_NOT_ALLOWED)
         return None
     if organization_id is None:
+        if role == Role.DEVELOPER:
+            return None
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _ORG_REQUIRED)
     if db.get(Organization, organization_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
@@ -130,8 +136,9 @@ def update_user(
         new_org = _organization_for(db, new_role, body.organization_id)
     elif new_role != user.role:
         # Becoming a client viewer needs an organization in the same request;
-        # leaving that role drops the pin, since staff see every organization.
-        keep = user.organization_id if new_role == Role.CLIENT_VIEWER else None
+        # moving between client viewer and developer keeps the pin; any other
+        # role drops it, since admins, leads and testers see every organization.
+        keep = user.organization_id if new_role in _PINNABLE else None
         new_org = _organization_for(db, new_role, keep)
     else:
         # Nothing about the pin was asked for; an account that predates the

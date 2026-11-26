@@ -45,6 +45,18 @@ def require(permission: Permission) -> Callable[[User], User]:
     return checker
 
 
+def require_any(*permissions: Permission) -> Callable[[User], User]:
+    """Holding any one of ``permissions`` is enough; the route decides the rest."""
+
+    def checker(user: CurrentUser) -> User:
+        if not any(has_permission(user.role, p) for p in permissions):
+            names = " or ".join(str(p) for p in permissions)
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Missing permission: {names}")
+        return user
+
+    return checker
+
+
 def require_human(request: Request, _: CurrentUser) -> None:
     """A human approves: refuse a request authenticated by an API token.
 

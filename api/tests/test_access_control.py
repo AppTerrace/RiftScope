@@ -213,8 +213,20 @@ def test_role_change_to_client_viewer_needs_an_organization(client, make_user, l
 
     # A viewer cannot be left with no organization…
     assert client.patch(f"/api/users/{dev.id}", json={"organization_id": None}).status_code == 422
-    # …and becoming staff again removes the pin (staff see every organization).
+    # …a developer keeps the pin (one who works for that client)…
     r = client.patch(f"/api/users/{dev.id}", json={"role": "Developer"})
+    assert r.status_code == 200 and r.json()["organization_id"] == str(org.id)
+    # …and may be unpinned, to see every organization.
+    r = client.patch(f"/api/users/{dev.id}", json={"organization_id": None})
+    assert r.status_code == 200 and r.json()["organization_id"] is None
+    # Admins, leads and testers work for every client and are never pinned.
+    r = client.patch(
+        f"/api/users/{dev.id}", json={"role": "Tester", "organization_id": str(org.id)}
+    )
+    assert r.status_code == 422
+    r = client.patch(f"/api/users/{dev.id}", json={"organization_id": str(org.id)})
+    assert r.status_code == 200 and r.json()["organization_id"] == str(org.id)
+    r = client.patch(f"/api/users/{dev.id}", json={"role": "Tester"})
     assert r.status_code == 200 and r.json()["organization_id"] is None
 
 
@@ -333,8 +345,8 @@ def test_download_survives_any_filename(
     [
         (Role.ADMIN, 200),
         (Role.LEAD, 200),
-        (Role.DEVELOPER, 200),  # triages, so assigns
-        (Role.TESTER, 403),
+        (Role.DEVELOPER, 403),  # fixes what is assigned; does not assign
+        (Role.TESTER, 200),  # triages, so assigns
         (Role.CLIENT_VIEWER, 403),
     ],
 )

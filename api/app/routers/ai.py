@@ -41,6 +41,7 @@ from app.schemas import (
     AiStatsOut,
     AiStatusOut,
 )
+from app.scoping import get_project_or_404
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -131,7 +132,9 @@ def preview_proposal(
     """Exactly what a proposal for this subject would hand a model — redacted,
     stored credentials masked, fenced as data. Asks no model, stores nothing."""
     try:
-        return AiPreviewOut(**service.preview(db, agent, subject_id))
+        return AiPreviewOut(**service.preview(db, agent, subject_id, viewer=user))
+    except service.NotVisible as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found") from e
     except AiDisabled as e:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(e)) from e
     except AiConfigError as e:
@@ -145,6 +148,7 @@ def batch_eligible(
     agent: AgentKind, project_id: uuid.UUID, user: Proposer, db: DbSession
 ) -> AiBatchEligibleOut:
     """How many subjects in the project a batch would propose for."""
+    get_project_or_404(db, user, project_id)
     try:
         return AiBatchEligibleOut(eligible=len(service.batch_eligible(db, agent, project_id)))
     except AgentError as e:
@@ -156,6 +160,7 @@ def create_batch(body: AiBatchIn, actor: Proposer, db: DbSession) -> AiBatchOut:
     """Propose for every eligible subject in a project, most urgent first, up
     to ``limit``. Each proposal waits for its own decision: nothing here
     approves anything."""
+    get_project_or_404(db, actor, body.project_id)
     try:
         result = service.propose_batch(db, body.agent, body.project_id, actor, limit=body.limit)
     except AiDisabled as e:
@@ -188,6 +193,7 @@ def list_proposals(
         agent_filter=agent,
         project_id=project_id,
         limit=limit,
+        viewer=user,
     )
     return [_out(p) for p in rows]
 
@@ -196,6 +202,8 @@ def list_proposals(
 def create_proposal(body: AiProposeIn, actor: Proposer, db: DbSession) -> AiProposalOut:
     try:
         proposal = service.propose(db, body.agent, body.subject_id, actor)
+    except service.NotVisible as e:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Subject not found") from e
     except AiDisabled as e:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(e)) from e
     except AiConfigError as e:
@@ -210,7 +218,7 @@ def create_proposal(body: AiProposeIn, actor: Proposer, db: DbSession) -> AiProp
 @router.get("/proposals/{proposal_id}", response_model=AiProposalOut)
 def get_proposal(proposal_id: uuid.UUID, user: Proposer, db: DbSession) -> AiProposalOut:
     proposal = service.get(db, proposal_id)
-    if proposal is None:
+    if proposal is None or not service.visible_to(db, proposal, user):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
     return _out(proposal)
 
@@ -256,6 +264,8 @@ def proposal_plan(proposal_id: uuid.UUID, user: Proposer, db: DbSession) -> dict
     sends nothing. ``digest`` names this plan: handed back with
     ``approve-and-start``, it holds that step to what was read here."""
     proposal, agent = _round_proposal(db, proposal_id)
+    if not service.visible_to(db, proposal, user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
     try:
         service.assert_fresh(db, proposal)
         pentest, made = agent.round_plan(db, proposal)
