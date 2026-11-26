@@ -38,3 +38,16 @@ export function useStoredPageSize(storageKey: string, sizes: readonly number[], 
   };
   return [size, choose] as const;
 }
+
+/** The page numbers a pager offers: all of them when there are few, else
+ *  the first, the last and the ones around the current page, with a gap
+ *  where pages are left out: 1 … 4 5 6 … 12. */
+export function pageNumbers(page: number, pageCount: number): (number | "gap")[] {
+  if (pageCount <= 7) return Array.from({ length: pageCount }, (_, i) => i + 1);
+  const shown = new Set([1, pageCount, page - 1, page, page + 1]);
+  // Near either end, keep five in a row rather than a gap of one page.
+  if (page <= 4) [2, 3, 4, 5].forEach((n) => shown.add(n));
+  if (page >= pageCount - 3) [pageCount - 4, pageCount - 3, pageCount - 2, pageCount - 1].forEach((n) => shown.add(n));
+  const pages = [...shown].filter((n) => n >= 1 && n <= pageCount).sort((a, b) => a - b);
+  return pages.flatMap((n, i) => (i > 0 && n - pages[i - 1]! > 1 ? ["gap" as const, n] : [n]));
+}

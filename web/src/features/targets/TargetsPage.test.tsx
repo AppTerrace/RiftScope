@@ -204,11 +204,13 @@ describe("TargetsPage", () => {
     expect(row("Shop web").querySelector("a")).toHaveAttribute("href", "/targets/t1");
     expect(shop.getByRole("button", { name: /^Ready to scan/ })).toBeInTheDocument();
     expect(shop.getByRole("img", { name: "3 open: 2 high, 1 medium" })).toBeInTheDocument();
-    expect(shop.getByText("Full scan")).toBeInTheDocument();
-    expect(shop.getByText("26 Nov · 25 findings")).toBeInTheDocument();
+    // How its newest run stands, as a chip; what it was, when and what it found, under it.
+    expect(shop.getByText("Completed")).toBeInTheDocument();
+    expect(shop.getByText("Full scan · 26 Nov · 25 findings")).toBeInTheDocument();
     // A pentest's round is a run like any other; an app's is a build.
-    expect(within(row("Patient portal")).getByText("Pentest round 2")).toBeInTheDocument();
-    expect(within(row("Shop app")).getByText("Build 3.4.1 (341) analysed")).toBeInTheDocument();
+    expect(within(row("Patient portal")).getByText(/^Pentest round 2 · 26 Nov/)).toBeInTheDocument();
+    expect(within(row("Shop app")).getByText("Analysed")).toBeInTheDocument();
+    expect(within(row("Shop app")).getByText("Build 3.4.1 (341) analysed · 26 Nov")).toBeInTheDocument();
     expect(within(row("Shop app")).getByRole("button", { name: /^Static analysis only/ })).toBeInTheDocument();
 
     // Nothing run yet: said so; a target to verify is verified from its row.
@@ -219,6 +221,51 @@ describe("TargetsPage", () => {
     const partner = within(row("Partner API"));
     expect(partner.getByRole("button", { name: /^Letter in review/ })).toBeInTheDocument();
     expect(partner.getByText("Waiting for a second Lead or Admin")).toBeInTheDocument();
+  });
+
+  it("shows a run at work in full, under its progress, and counts what runs now above the table", async () => {
+    const running = {
+      id: "live1",
+      target_id: "t1",
+      project_id: "p1",
+      status: "running",
+      pentest_id: null,
+      started_at: "2026-11-26T04:00:00Z",
+      progress: {
+        phase: "nuclei",
+        step: 24,
+        steps: 30,
+        stages: [
+          { key: "security_headers", kind: "check", state: "done", started_at: null, seconds: 1, requests: 1, detail: "" },
+          { key: "nuclei", kind: "engine", state: "running", started_at: null, seconds: null, requests: 0, detail: "" },
+        ],
+      },
+    };
+    const waiting = { ...running, id: "live2", target_id: "t5", status: "awaiting_approval", progress: null, started_at: null };
+    stubApi((_method, path) => {
+      if (path === "/targets") return TARGETS;
+      if (path === "/projects") return PROJECTS;
+      // The runs under way, asked for by their statuses.
+      if (path.startsWith("/scans?") && path.includes("status=running")) return [running, waiting];
+      return undefined;
+    });
+    renderApp(<TargetsPage />, { permissions: LEAD, url: "/targets" });
+    const shop = within(await screen.findByRole("link", { name: "Shop web" }).then((l) => l.closest("tr")!));
+    expect(await shop.findByText(/Running · stage 24 of 30/)).toBeInTheDocument();
+    expect(shop.getByText(/^Nuclei · since/)).toBeInTheDocument();
+    expect(shop.getByRole("link", { name: "Open the scan" })).toHaveAttribute("href", "/scans/live1");
+
+    const now = within(screen.getByRole("group", { name: "Runs on these targets now" }));
+    expect(now.getByRole("button", { name: /1\s*running/ })).toHaveAttribute("aria-pressed", "false");
+    expect(now.getByRole("button", { name: /1\s*awaiting approval/ })).toBeInTheDocument();
+    // A plan waiting for a decision is said as its chip.
+    expect(within(screen.getByRole("link", { name: "Telehealth booking" }).closest("tr")!).getByText("Awaiting approval")).toBeInTheDocument();
+    // A count narrows the table to the targets it holds, and says how to see them all again.
+    await userEvent.click(now.getByRole("button", { name: /1\s*running/ }));
+    expect(screen.getAllByRole("link", { name: /Open the scan|Shop web/ })).toHaveLength(2);
+    expect(screen.queryByRole("link", { name: "Patient portal" })).not.toBeInTheDocument();
+    await userEvent.click(now.getByRole("button", { name: "Show every target" }));
+    expect(screen.getByRole("link", { name: "Patient portal" })).toBeInTheDocument();
   });
 
   it("says how they stand under its title, with its explanation behind the ⓘ", async () => {

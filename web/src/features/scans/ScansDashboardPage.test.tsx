@@ -1,7 +1,8 @@
-/* The Scans page: a pentest's rounds as one line, each target by its name
-   with its project and who asked, filters that count what they show, a
-   Schedules tab, and the New scan flow — what to test, its settings, then
-   the plan to review and send. */
+/* The Scans page: what runs now above the lists, the scans that stand alone
+   and the pentests on tabs of their own (a pentest's rounds as one line),
+   each target by its name with its project and who asked, filters that
+   count what they show, numbered pages, a Schedules tab, and the New scan
+   flow — what to test, its settings, then the plan to review and send. */
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";
@@ -217,33 +218,37 @@ const address = () => screen.getByRole("status", { name: "Address", hidden: true
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the Scans page · its list", () => {
-  it("lists a pentest's rounds as one line, under the target's name, with the round to review", async () => {
+  it("lists pentests on a tab of their own, a pentest's rounds as one line, with the round to review", async () => {
     serve();
     open();
+    expect(await screen.findByRole("tab", { name: /^Pentests\s*1$/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /^Pentests/ }));
     const toggle = await screen.findByRole("button", { name: "Show the 2 rounds of the pentest on Shop web" });
-    // The pentest, and the two scans of the other target: three lines, not four.
-    expect(screen.getAllByRole("row").slice(1)).toHaveLength(3);
+    // One pentest, its two rounds one line; the scans that stand alone are on the other tab.
+    expect(screen.getAllByRole("row").slice(1)).toHaveLength(1);
     const line = toggle.closest("tr")!;
     expect(within(line).getByText("Shop web")).toBeInTheDocument();
     expect(within(line).getByText("Q4 assessment")).toBeInTheDocument();
-    expect(within(line).getAllByText(/Pentest/).length).toBeGreaterThan(0);
-    expect(within(line).getAllByText("Round 2: Awaiting approval").length).toBeGreaterThan(0);
+    expect(within(line).getByText("2 rounds")).toBeInTheDocument();
+    expect(within(line).getAllByText("Round 2 awaiting approval").length).toBeGreaterThan(0);
     // No approving from a row: its plan opens to be read first.
     expect(within(line).queryByRole("button", { name: /Approve|Reject/ })).not.toBeInTheDocument();
     await userEvent.click(within(line).getByRole("button", { name: "Review plan" }));
     expect(await screen.findByRole("dialog", { name: "Review scan plan" })).toBeInTheDocument();
-    expect(address()).toBe("/scans");
+    expect(address()).toBe("/scans?view=pentests");
   });
 
   it("opens each round, and each scan, on its own page", async () => {
     serve();
-    open();
+    open(undefined, "/scans?view=pentests");
     await userEvent.click(await screen.findByRole("button", { name: /Show the 2 rounds/ }));
     const rounds = screen.getAllByRole("link", { name: /^Open the scan: round/ });
     expect(rounds.map((b) => b.textContent)).toEqual(["Round 2", "Round 1"]);
     expect(rounds[1]).toHaveAttribute("href", "/scans/r1");
-    // The line opens it too.
-    await userEvent.click(within(screen.getByRole("link", { name: /^Open the scan: Public API, Full, Completed/ }).closest("tr")!).getByText("1,234"));
+    // A scan's line opens it too.
+    await userEvent.click(screen.getByRole("tab", { name: /^Scans/ }));
+    const scanLine = (await screen.findByRole("link", { name: /^Open the scan: Public API, Full, Completed/ })).closest("tr")!;
+    await userEvent.click(within(scanLine).getByText("1,234"));
     expect(await screen.findByText("The scan's page")).toBeInTheDocument();
     expect(address()).toBe("/scans/alone");
   });
@@ -259,26 +264,34 @@ describe("the Scans page · its list", () => {
     expect(within(line).getByText("1,234")).toBeInTheDocument();
   });
 
-  it("filters by how runs stand and ended, each counting what it shows", async () => {
+  it("filters each list by how its runs stand, each filter counting what it shows", async () => {
     serve();
     open();
-    await screen.findByRole("button", { name: /Show the 2 rounds/ });
+    await screen.findByRole("link", { name: /^Open the scan: Public API/ });
     const radio = (name: RegExp) => screen.getByRole("radio", { name });
-    expect(radio(/^All/)).toHaveTextContent("3");
-    // The queued scan; not the plan that waits for an approver.
-    expect(radio(/^Queued or running/)).toHaveTextContent("1");
-    expect(radio(/^Needs approval/)).toHaveTextContent("1");
+    // The queued scan is in Running now, not in the list: it counts nowhere here.
+    expect(radio(/^All/)).toHaveTextContent("1");
+    expect(radio(/^Needs approval/)).toHaveTextContent("0");
     expect(radio(/^Completed/)).toHaveTextContent("1");
-    expect(radio(/^Failed/)).toHaveTextContent("0");
     expect(radio(/^Partial/)).toHaveTextContent("0");
+    expect(radio(/^Failed/)).toHaveTextContent("0");
+    expect(radio(/^Cancelled/)).toHaveTextContent("0");
+    expect(screen.queryByRole("radio", { name: /^Queued or running/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Scans/ })).toHaveTextContent("1");
 
-    await userEvent.click(radio(/^Needs approval/));
-    // The pentest whose round waits, with all its rounds.
-    expect(screen.getAllByRole("row").slice(1)).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Show the 2 rounds of the pentest on Shop web" })).toBeInTheDocument();
+    // A pentest by its open round, or by how its rounds came out.
+    await userEvent.click(screen.getByRole("tab", { name: /^Pentests/ }));
+    await screen.findByRole("button", { name: /Show the 2 rounds/ });
+    expect(radio(/^All/)).toHaveTextContent("1");
+    expect(radio(/^In progress/)).toHaveTextContent("0");
+    expect(radio(/^Needs approval/)).toHaveTextContent("1");
+    expect(radio(/^Completed/)).toHaveTextContent("0");
+    expect(radio(/^Didn't finish/)).toHaveTextContent("0");
     await userEvent.click(radio(/^Completed/));
-    expect(screen.getByRole("link", { name: /^Open the scan: Public API/ })).toBeInTheDocument();
-    expect(screen.getAllByRole("row").slice(1)).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /Show the 2 rounds/ })).not.toBeInTheDocument();
+    expect(screen.getByText("No pentests match")).toBeInTheDocument();
+    await userEvent.click(radio(/^Needs approval/));
+    expect(screen.getByRole("button", { name: /Show the 2 rounds/ })).toBeInTheDocument();
   });
 
   it("says how scanning stands under its title, with no eyebrow", async () => {
@@ -294,7 +307,7 @@ describe("the Scans page · its list", () => {
   it("gives someone who may only read no Action column, no Needs approval and no New scan", async () => {
     serve();
     open(["targets:read"]);
-    await screen.findByRole("button", { name: /Show the 2 rounds/ });
+    await screen.findByRole("link", { name: /^Open the scan: Public API/ });
     expect(screen.queryByRole("columnheader", { name: "Action" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: /^Needs approval/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Review plan" })).not.toBeInTheDocument();
@@ -304,11 +317,108 @@ describe("the Scans page · its list", () => {
 
   it("finds a pentest by its target's name", async () => {
     serve();
-    open(["targets:read"]);
+    open(["targets:read"], "/scans?view=pentests");
     await screen.findByRole("button", { name: /Show the 2 rounds/ });
-    await userEvent.type(screen.getByRole("searchbox", { name: "Search scans" }), "shop web");
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search pentests" }), "shop web");
     await vi.waitFor(() => expect(screen.getAllByRole("row").slice(1)).toHaveLength(1));
     expect(screen.getByRole("button", { name: /Show the 2 rounds/ })).toBeInTheDocument();
+  });
+});
+
+describe("the Scans page · what runs now", () => {
+  const RUNNING = scan({
+    id: "run1",
+    target_id: "t1",
+    status: "running",
+    started_at: "2026-11-25T11:00:00Z",
+    requested_by_name: "Priya Raman",
+    progress: {
+      phase: "nuclei",
+      requests: 454,
+      total: 17454,
+      percent: 2,
+      step: 2,
+      steps: 3,
+      sent: 308,
+      budget: 6000,
+      stages: [
+        { key: "security_headers", kind: "check", state: "done", started_at: null, seconds: 0.4, requests: 1, detail: "" },
+        { key: "nuclei", kind: "engine", state: "running", started_at: null, seconds: null, requests: 0, detail: "" },
+        { key: "store", kind: "store", state: "pending", started_at: null, seconds: null, requests: 0, detail: "" },
+      ],
+    },
+  });
+  // The runs under way, asked for by their statuses: the one at work, the one in line, the plan that waits.
+  const live = (method: string, path: string) =>
+    method === "GET" && path.startsWith("/scans?") && path.includes("status=")
+      ? [RUNNING, ...SCANS.filter((s) => s.status === "queued" || s.status === "awaiting_approval")]
+      : undefined;
+
+  it("shows each run at work above both lists, and those waiting in line", async () => {
+    serve(live);
+    open();
+    const now = within(await screen.findByRole("region", { name: "Running now" }));
+    const card = within(await now.findByRole("article", { name: "Shop web: running, stage 2 of 3" }));
+    expect(card.getByText("Nuclei")).toBeInTheDocument();
+    expect(card.getByText("Nuclei 2%")).toBeInTheDocument();
+    expect(card.getByText("454 of about 17,454 requests · 308 by built-in checks")).toBeInTheDocument();
+    expect(card.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/scans/run1");
+    expect(card.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    // In line, with its place: Stop takes it out of the line.
+    const line = within(now.getByRole("list", { name: "Waiting in line" }));
+    expect(line.getByText("Queued · #1")).toBeInTheDocument();
+    expect(line.getByRole("link", { name: "Public API" })).toHaveAttribute("href", "/scans/q");
+    expect(line.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    // Under the title, from the same runs.
+    expect(screen.getByText("1 running · 1 queued · 1 waiting for approval")).toBeInTheDocument();
+    // On the Pentests tab too: what runs now is one list.
+    await userEvent.click(screen.getByRole("tab", { name: /^Pentests/ }));
+    expect(await screen.findByRole("article", { name: "Shop web: running, stage 2 of 3" })).toBeInTheDocument();
+  });
+
+  it("says when nothing runs", async () => {
+    serve((method, path) => (method === "GET" && path.startsWith("/scans?") && path.includes("status=") ? [] : undefined));
+    open(["targets:read"]);
+    const now = within(await screen.findByRole("region", { name: "Running now" }));
+    expect(await now.findByText("Nothing is running.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing running")).toBeInTheDocument();
+  });
+});
+
+describe("the Scans page · pages", () => {
+  afterEach(() => localStorage.removeItem("rs.scans.pageSize"));
+
+  it("pages each list with numbered pages, at the size last chosen", async () => {
+    localStorage.setItem("rs.scans.pageSize", "10");
+    const many = Array.from({ length: 13 }, (_, i) =>
+      scan({
+        id: `m${i}`,
+        target_id: "t2",
+        target_hostname: "api.example",
+        findings_total: i,
+        started_at: new Date(Date.UTC(2026, 10, 20, 12 - i)).toISOString(),
+        finished_at: new Date(Date.UTC(2026, 10, 20, 12 - i, 5)).toISOString(),
+        created_at: new Date(Date.UTC(2026, 10, 20, 12 - i)).toISOString(),
+      }),
+    );
+    serve((method, path) => (method === "GET" && path.startsWith("/scans?limit=") ? many : undefined));
+    open();
+    const pager = within(await screen.findByRole("navigation", { name: "Pagination" }));
+    expect(pager.getByText("1–10 of 13 scans")).toBeInTheDocument();
+    expect(pager.getByRole("button", { name: "Page 1" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getAllByRole("row").slice(1)).toHaveLength(10);
+    await userEvent.click(pager.getByRole("button", { name: "Page 2" }));
+    expect(pager.getByText("11–13 of 13 scans")).toBeInTheDocument();
+    expect(screen.getAllByRole("row").slice(1)).toHaveLength(3);
+    expect(pager.getByRole("button", { name: "Next page" })).toBeDisabled();
+  });
+
+  it("shows where a short list stands, on one page", async () => {
+    serve();
+    open();
+    const pager = within(await screen.findByRole("navigation", { name: "Pagination" }));
+    expect(pager.getByText("1–1 of 1 scan")).toBeInTheDocument();
+    expect(pager.queryByRole("button", { name: "Page 1" })).not.toBeInTheDocument();
   });
 });
 
@@ -423,7 +533,7 @@ describe("the Scans page · New scan", () => {
   it("is not offered to someone who cannot run scans, not even from its address", async () => {
     serve();
     open(["targets:read"], "/scans?new=1");
-    await screen.findByRole("button", { name: /Show the 2 rounds/ });
+    await screen.findByRole("link", { name: /^Open the scan: Public API/ });
     expect(screen.queryByRole("button", { name: "New scan" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });

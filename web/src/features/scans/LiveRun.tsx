@@ -111,6 +111,23 @@ function EngineWork({ engine, now }: { engine: ScanProgress; now: number }) {
   );
 }
 
+/** A run as one segment per stage, in order: ink for what is done, the
+ *  accent for the stage at work, a hue where one did not end well. For the
+ *  eye only; where it stands is said in words beside it. */
+export function StageTrack({ stages, className }: { stages: readonly ScanStage[]; className?: string }) {
+  return (
+    <ol aria-hidden className={cn("flex gap-[3px]", className)}>
+      {stages.map((s) => (
+        <li
+          key={s.key}
+          title={`${stageLabel(s.key)} — ${STAGE_STATE[s.state]}`}
+          className={cn("h-2 min-w-0 flex-1 rounded-[2px]", STAGE_SEGMENT[s.state])}
+        />
+      ))}
+    </ol>
+  );
+}
+
 /** How far the whole run has come: one segment per stage, in order, and the
  *  stages counted by how they stand. */
 function WholeRun({ stages }: { stages: readonly ScanStage[] }) {
@@ -142,15 +159,7 @@ function WholeRun({ stages }: { stages: readonly ScanStage[] }) {
       </div>
       {stages.length > 0 ? (
         // Its stages are listed, in words, under Stages: the outline is for the eye.
-        <ol aria-hidden className="mt-1.5 flex gap-[3px]">
-          {stages.map((s) => (
-            <li
-              key={s.key}
-              title={`${stageLabel(s.key)} — ${STAGE_STATE[s.state]}`}
-              className={cn("h-2 min-w-0 flex-1 rounded-[2px]", STAGE_SEGMENT[s.state])}
-            />
-          ))}
-        </ol>
+        <StageTrack stages={stages} className="mt-1.5" />
       ) : (
         <div aria-hidden className="mt-1.5 h-2 overflow-hidden rounded-full bg-surface-active">
           <div className="h-full w-full animate-[rs-shimmer_1.4s_linear_infinite] bg-[linear-gradient(90deg,transparent,var(--accent-line),transparent)] bg-[length:200%_100%]" />

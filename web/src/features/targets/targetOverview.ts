@@ -2,7 +2,7 @@
    its findings (GET /targets/{id}/findings), its scans (GET
    /targets/{id}/scans) and its pentests. Nothing here asks the API. */
 import { formatDuration } from "@/lib/format";
-import { FINDING_STATUS, SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, UNRESOLVED_STATUSES } from "@/lib/labels";
+import { FINDING_STATUS, SCAN_INTENSITY, SCAN_PROFILE, UNRESOLVED_STATUSES } from "@/lib/labels";
 import type { FindingRow, RunRef, ScanRow, Severity } from "@/lib/types";
 import type { Pentest, PentestRound, TargetLastRun } from "@/lib/types_ext";
 
@@ -288,22 +288,10 @@ export function lastRunName(r: TargetLastRun): string {
   return `${SCAN_PROFILE[r.profile ?? "full"].label} scan`;
 }
 
-/** "26 Nov · 21 findings", "26 Nov · plan waiting for approval". */
-export function lastRunNote(r: TargetLastRun): string {
+/** Under a run's status in a list: what it was, when, and what it found:
+ *  "Full scan · 26 Nov · 21 findings", "Pentest round 2 · 26 Nov". */
+export function lastRunWhen(r: TargetLastRun): string {
   const day = shortDate(r.finished_at ?? r.created_at);
-  switch (r.status) {
-    case "completed":
-      return `${day} · ${plural(r.findings_total, "finding")}`;
-    case "awaiting_approval":
-      return `${day} · plan waiting for approval`;
-    case "approved":
-    case "queued":
-      return `${day} · waiting to start`;
-    case "running":
-      return `${day} · running now`;
-    case "awaiting_triage":
-      return `${day} · its findings wait for triage`;
-    default:
-      return `${day} · ${SCAN_STATUS[r.status].label.toLowerCase()}`;
-  }
+  const found = r.status === "completed" && r.kind !== "build" ? ` · ${plural(r.findings_total, "finding")}` : "";
+  return `${lastRunName(r)} · ${day}${found}`;
 }

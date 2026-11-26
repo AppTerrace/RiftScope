@@ -5,6 +5,7 @@ import { displayAddress, isNetworkFinding, relativeTime, utcTime, windowPhase, z
 import { score } from "./fuzzy";
 import { BASELINE_TEST_CLASSES, summarizeAuditDetails, TARGET_TYPE, TEST_CLASS } from "./labels";
 import { adminNavFor, canSee, inAppPath, NAV, navFor, returnPath, stashSsoReturn, takeSsoReturn } from "./nav";
+import { pageNumbers } from "./usePagination";
 import { oneOf } from "./useQueryState";
 
 describe("score (command palette matching)", () => {
@@ -238,5 +239,15 @@ describe("where a network finding is", () => {
 
   it("leaves a range's address as it is written", () => {
     expect(displayAddress("10.0.0.0/24")).toBe("10.0.0.0/24");
+  });
+});
+
+describe("pageNumbers", () => {
+  it("offers every page when there are few, else the ends and the pages around the one on screen", () => {
+    expect(pageNumbers(1, 1)).toEqual([1]);
+    expect(pageNumbers(3, 7)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(pageNumbers(1, 12)).toEqual([1, 2, 3, 4, 5, "gap", 12]);
+    expect(pageNumbers(6, 12)).toEqual([1, "gap", 5, 6, 7, "gap", 12]);
+    expect(pageNumbers(12, 12)).toEqual([1, "gap", 8, 9, 10, 11, 12]);
   });
 });
