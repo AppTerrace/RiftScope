@@ -27,10 +27,10 @@ import { LicenseBanner } from "@/features/licensing/LicenseBanner";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { ADMIN_ENTRY, ADMIN_NAV, GROUPS, NAV, START_ACTIONS, adminNavFor, canSee, navFor, type NavItem } from "@/lib/nav";
-import { ROLE_LABEL, scanLabel } from "@/lib/labels";
+import { ROLE_LABEL, UNRESOLVED_STATUSES, scanLabel } from "@/lib/labels";
 import { recentKindOf, rememberRecent } from "@/lib/recent";
 import type { Theme } from "@/lib/theme";
-import type { Finding, FindingViewCounts, Project, ScanRow } from "@/lib/types";
+import type { Finding, FindingSummary, FindingViewCounts, Project, ScanRow } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { modKey, useHotkeys } from "@/lib/useHotkeys";
@@ -290,16 +290,30 @@ export function AppShell() {
 
   const visible = NAV.filter((n) => canSee(n, can));
   const showAdmin = ADMIN_NAV.slice(1).some((n) => canSee(n, can));
+  const client = user?.role === "ClientViewer";
   const views = useQuery({
     queryKey: ["findings", "views"],
     queryFn: () => api.get<FindingViewCounts>("/findings/views"),
-    enabled: can("findings:read"),
+    enabled: can("findings:read") && !client,
+    staleTime: 60_000,
+  });
+  // A client viewer's counts come by status, as their Findings page reads them.
+  const everyStatus = useQuery({
+    queryKey: ["findings", "summary", "by-status"],
+    queryFn: () => api.get<FindingSummary>("/findings/summary"),
+    enabled: can("findings:read") && client,
     staleTime: 60_000,
   });
   const pending = usePendingApprovals();
   // The Findings badge counts the queue this person opens on: their own
-  // assigned findings for a developer, open work for everyone else.
-  const findingsCount = user?.role === "Developer" ? views.data?.mine : views.data?.open;
+  // assigned findings for a developer; for a client viewer, the confirmed
+  // open findings, not those still awaiting the testers' review; open work
+  // for everyone else.
+  const findingsCount = client
+    ? confirmedOpen(everyStatus.data)
+    : user?.role === "Developer"
+      ? views.data?.mine
+      : views.data?.open;
   const counts = { findings: findingsCount, approvals: pending.count };
 
   const crumbs = useBreadcrumbs(location.pathname);
@@ -552,4 +566,12 @@ export function AppShell() {
       <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
     </div>
   );
+}
+
+/** Findings still needing work that the testers have confirmed: every
+ *  unresolved status but "open", which awaits their review. */
+function confirmedOpen(summary: FindingSummary | undefined): number | undefined {
+  if (!summary) return undefined;
+  const unresolved = UNRESOLVED_STATUSES.reduce((n, s) => n + (summary.by_status[s] ?? 0), 0);
+  return unresolved - (summary.by_status.open ?? 0);
 }

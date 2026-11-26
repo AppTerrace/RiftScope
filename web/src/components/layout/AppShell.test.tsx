@@ -14,8 +14,13 @@ import { ThemeProvider } from "./ThemeProvider";
 
 const ME = { id: "u1", email: "ana@example.test", name: "Ana", role: "Lead", has_password: true } as Me;
 
-function renderShell(user: Me, page = <p>Overview page</p>, permissions: string[] = []) {
-  stubApi(() => undefined);
+function renderShell(
+  user: Me,
+  page = <p>Overview page</p>,
+  permissions: string[] = [],
+  respond: Parameters<typeof stubApi>[0] = () => undefined,
+) {
+  const calls = stubApi(respond);
   const auth: AuthValue = {
     user,
     isLoading: false,
@@ -40,6 +45,7 @@ function renderShell(user: Me, page = <p>Overview page</p>, permissions: string[
       </AuthContext>
     </QueryClientProvider>,
   );
+  return calls;
 }
 
 describe("AppShell · account menu", () => {
@@ -127,5 +133,28 @@ describe("AppShell · menu and header", () => {
     expect(within(drawer).getByRole("link", { name: /^Projects/ })).toBeInTheDocument();
     await userEvent.click(within(drawer).getByRole("button", { name: "Close menu" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("AppShell · the Findings badge", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("counts a client viewer's confirmed open findings, not those awaiting review", async () => {
+    const calls = renderShell({ ...ME, role: "ClientViewer" } as Me, undefined, ["findings:read"], (_m, path) =>
+      path.startsWith("/findings/summary")
+        ? { total: 70, by_severity: {}, by_status: { open: 55, confirmed: 4, assigned: 1, reopened: 1, closed: 9 } }
+        : undefined,
+    );
+    const findings = screen.getAllByRole("link", { name: /Findings/ })[0]!;
+    expect(await within(findings).findByText("6")).toBeInTheDocument();
+    expect(calls.some((c) => c.startsWith("GET /findings/views"))).toBe(false);
+  });
+
+  it("counts open work for the team", async () => {
+    renderShell(ME, undefined, ["findings:read"], (_m, path) =>
+      path.startsWith("/findings/views") ? { open: 61, mine: 2 } : undefined,
+    );
+    const findings = screen.getAllByRole("link", { name: /Findings/ })[0]!;
+    expect(await within(findings).findByText("61")).toBeInTheDocument();
   });
 });
