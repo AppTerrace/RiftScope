@@ -1,0 +1,41 @@
+# Changelog
+
+What changed in each released version, for the people who install and use
+RiftScope. The version is the one *About RiftScope* shows. How the product was
+built before versions were released is in `README.md`, *Build phases*.
+
+## Unreleased
+
+### Added
+- **Admin → System check**: whether the installation can do what a scan asks
+  of it — the database, the process that runs scans, the scan's browser and
+  whether it runs with its sandbox, the engines, the callback listener, mail,
+  updates, the address and the disk. Also `GET /api/system/checks`
+  (`?strict=true` answers 503 while a problem stands).
+- `deploy/seccomp-chromium.json`: the Docker profile that lets the scan's
+  browser keep its sandbox. `RS_SECCOMP_PROFILE` names it for the root
+  `compose.yaml`; the offline compose file uses it.
+- `RS_RENDER_SANDBOX` (`auto`, `required`, `off`).
+- Released images: a tag builds `riftscope-api` and `riftscope-web` with every
+  engine required, and publishes them with a bill of materials.
+
+### Changed
+- The scan's browser now starts on a fresh install: with its sandbox where
+  the host allows it, and without where it does not (`RS_RENDER_SANDBOX=auto`).
+  Before, it did not start until an operator set `RS_RENDER_NO_SANDBOX=true`,
+  and a scan's input tests ended incomplete.
+- A scan's page shows, for each check, a state and its numbers. What the run
+  recorded in its own words (an engine's error, what was left out) opens
+  behind an ⓘ for an administrator only.
+- The Coolify compose file passes the settings for single sign-on, mail,
+  notifications, the browser and the callback address.
+
+### Security
+- dnspython 2.9.2, opentelemetry-api 1.45.2 and pypdf 6.21.4, for the
+  advisories against the versions before them.
+- CI asks the advisory databases about the locked dependencies on every push.
+
+### Upgrading
+- Migration `0056` (a column on `scan_executors`); the api applies it when it
+  starts.
+- `RS_RENDER_NO_SANDBOX=true` keeps meaning what it meant.

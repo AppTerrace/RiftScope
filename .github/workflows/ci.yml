@@ -80,6 +80,30 @@ jobs:
       - name: Build
         run: pnpm build
 
+  audit:
+    name: Dependencies with known vulnerabilities
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: API (the locked packages the image installs)
+        working-directory: api
+        run: |
+          # What `uv sync --no-dev` puts in the image, asked of the Python
+          # advisory database. A finding here is fixed by raising that package
+          # in uv.lock (uv lock --upgrade-package <name>).
+          uv export --no-dev --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Web (what is shipped to the browser)
+        working-directory: web
+        run: pnpm audit --prod
+
   compose:
     name: Docker Compose smoke test
     runs-on: ubuntu-latest

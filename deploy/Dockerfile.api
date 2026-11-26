@@ -45,6 +45,11 @@ RUN npm init -y >/dev/null \
 # reports itself unavailable; the baseline checks still run.
 # The checksum is the one the release publishes for this file
 # (nuclei_${NUCLEI_VERSION}_checksums.txt); change it with the version.
+# RS_REQUIRE_ENGINES=1 makes each of the three downloads below (Nuclei, jadx and
+# apktool, ZAP) a condition of the build: an image that is released must not
+# come out without an engine because a download failed that day. Left at 0, a
+# build without egress still succeeds and says what it left out.
+ARG RS_REQUIRE_ENGINES=0
 ARG NUCLEI_VERSION=3.11.1
 ARG NUCLEI_SHA256=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
 RUN set -eux; \
@@ -55,6 +60,7 @@ RUN set -eux; \
         chmod +x /usr/local/bin/nuclei; \
     else \
         echo "WARNING: Nuclei was not installed (no build-time egress, or the download is not the release it should be). The Nuclei engine will be unavailable until the image is rebuilt with network access; baseline checks are unaffected."; \
+        if [ "$RS_REQUIRE_ENGINES" = "1" ]; then echo "RS_REQUIRE_ENGINES=1: the build stops here."; exit 1; fi; \
     fi; \
     rm -f /tmp/nuclei.zip
 
@@ -89,6 +95,7 @@ RUN set -eux; \
         chmod +x /usr/local/bin/apktool; \
     else \
         echo "WARNING: jadx/apktool were not installed (no build-time egress, or a download that does not match its checksum). The decompile and AI-review stages of an APK analysis will be unavailable until the image is rebuilt with network access."; \
+        if [ "$RS_REQUIRE_ENGINES" = "1" ]; then echo "RS_REQUIRE_ENGINES=1: the build stops here."; exit 1; fi; \
     fi; \
     rm -rf /tmp/jadx.zip /tmp/apktool.jar /var/lib/apt/lists/*
 
@@ -112,10 +119,17 @@ RUN set -eux; \
         chmod +x /usr/local/bin/zap.sh; \
     else \
         echo "WARNING: ZAP was not installed (no build-time egress, no JRE, or a download that does not match its checksum). Scan plans cannot include ZAP until the image is rebuilt with network access; everything else is unaffected."; \
+        if [ "$RS_REQUIRE_ENGINES" = "1" ]; then echo "RS_REQUIRE_ENGINES=1: the build stops here."; exit 1; fi; \
     fi; \
     rm -f /tmp/zap.tar.gz
 
 COPY api/ ./
+
+# What About shows as this installation's build: set by whoever builds the
+# image (a tag and a commit). Declared after the copy, so that naming a build
+# does not undo the layers above.
+ARG RS_BUILD=""
+ENV RS_BUILD=${RS_BUILD}
 
 # The service runs unprivileged: it parses uploaded APKs with jadx and apktool,
 # drives Nuclei and ZAP, and renders reports in Chromium. /data/offline is where

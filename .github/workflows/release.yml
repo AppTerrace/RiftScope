@@ -1,0 +1,56 @@
+name: Release
+
+# A tag v1.2.3 builds the two images an installation runs and publishes them to
+# this repository's container registry (ghcr.io), named by that version:
+#
+#   ghcr.io/<owner>/riftscope-api:1.2.3
+#   ghcr.io/<owner>/riftscope-web:1.2.3
+#
+# The API image is built with RS_REQUIRE_ENGINES=1: it does not come out without
+# Nuclei, ZAP, jadx or apktool because a download failed that day. Each image
+# carries a software bill of materials and a provenance attestation
+# (docker buildx), which `docker buildx imagetools inspect` shows.
+#
+# The tag must be the version the code names (api/app/__init__.py), so that
+# About says what the registry says.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  images:
+    name: Build and publish the images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version the code names
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          named=$(sed -n 's/^APP_VERSION = "\(.*\)"$/\1/p' api/app/__init__.py)
+          if [ "$version" != "$named" ]; then
+            echo "The tag says $version and api/app/__init__.py says $named."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+      - name: Sign in to the registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: A builder that can attach attestations
+        run: docker buildx create --use --driver docker-container
+      - name: API image (every engine required)
+        run: |
+          docker buildx build -f deploy/Dockerfile.api . \
+            --build-arg RS_REQUIRE_ENGINES=1 \
+            --build-arg "RS_BUILD=${VERSION} (${GITHUB_SHA::12})" \
+            --sbom=true --provenance=mode=max \
+            -t "$IMAGE/riftscope-api:$VERSION" --push
+      - name: Web image
+        run: |
+          docker buildx build -f deploy/Dockerfile.web . \
+            --sbom=true --provenance=mode=max \
+            -t "$IMAGE/riftscope-web:$VERSION" --push
