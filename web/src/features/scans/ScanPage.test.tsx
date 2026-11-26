@@ -280,6 +280,141 @@ describe("a scan's page · a rejected plan", () => {
   });
 });
 
+describe("a scan's page · a run under way", () => {
+  const at = (key: string, kind: string, state: string, over: Record<string, unknown> = {}) => ({
+    key,
+    kind,
+    state,
+    started_at: state === "pending" ? null : "2026-11-26T04:05:01Z",
+    seconds: state === "pending" || state === "running" ? null : 0.5,
+    requests: state === "pending" ? 0 : 3,
+    detail: "",
+    ...over,
+  });
+  const RUNNING = {
+    ...DONE,
+    id: "s6",
+    status: "running",
+    finished_at: null,
+    summary: null,
+    timeline: undefined,
+    findings_total: 0,
+    findings_new: 0,
+    findings_reopened: 0,
+    engines: {},
+    requests_made: 0,
+    plan: { ...DONE.plan, test_classes: ["security_headers", "cors_misconfig", "input_reflection", "nuclei", "zap"], crawl: true },
+    progress: {
+      phase: "nuclei",
+      started_at: "2026-11-26T04:09:00Z",
+      requests: 454,
+      total: 17454,
+      percent: 2,
+      templates: 10551,
+      step: 6,
+      steps: 8,
+      sent: 308,
+      budget: 6000,
+      stages: [
+        at("auth.login", "auth", "done"),
+        at("crawl", "crawl", "done"),
+        at("security_headers", "check", "done"),
+        at("cors_misconfig", "check", "partial", { detail: "Incomplete — 2 of 6 request(s) got no answer" }),
+        at("input_reflection", "check", "done"),
+        at("nuclei", "engine", "running"),
+        at("zap", "engine", "pending"),
+        at("store", "store", "pending"),
+      ],
+    },
+  } as unknown as ScanPageData;
+
+  it("leads, across the page, with the stage at work and how far the whole run has come", async () => {
+    serve(RUNNING);
+    open(RUNNING);
+    const run = within(await screen.findByRole("region", { name: "Run progress" }));
+    expect(run.getByText("Now · Stage 6 of 8")).toBeInTheDocument();
+    expect(run.getByText("Nuclei")).toBeInTheDocument();
+    expect(run.getByText("ZAP baseline")).toBeInTheDocument();
+    // The engine's own count, beside its own bar: never mistaken for the whole run's.
+    expect(run.getByText(/^454 of about 17,454 requests · 10,551 templates/)).toBeInTheDocument();
+    expect(run.getByRole("progressbar", { name: "Nuclei progress" })).toHaveAttribute("aria-valuenow", "2");
+    expect(run.getByText("4 done").parentElement).toHaveTextContent("4 done · 1 incomplete · 1 running · 2 waiting");
+    // The run's own requests are the built-in checks', as its finished numbers count them.
+    const so = within(run.getByRole("group", { name: "This run so far" }));
+    expect(so.getByText("308")).toBeInTheDocument();
+    expect(so.getByText("of 6,000 budget")).toBeInTheDocument();
+    expect(so.getByText("Listed when the run ends")).toBeInTheDocument();
+    // Nothing is waiting to be read beside it: no findings column, no rail.
+    expect(screen.queryByRole("region", { name: "Findings from this scan" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "How it ran" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "What it tested" })).not.toBeInTheDocument();
+  });
+
+  it("lists every stage by the part of the run it belongs to, each with its state in a word", async () => {
+    serve(RUNNING);
+    open(RUNNING);
+    const stages = within(await screen.findByRole("region", { name: "Stages" }));
+    expect(stages.getByText("4 of 8 done")).toBeInTheDocument();
+    const items = (name: string) => within(stages.getByRole("list", { name })).getAllByRole("listitem");
+    expect(items("Prepare").map((li) => li.textContent)).toEqual(["Login", "Crawl"]);
+    expect(items("Built-in checks").map((li) => li.textContent)).toEqual([
+      "Security headers",
+      "CORS policy· Incomplete",
+      "Input reflection",
+    ]);
+    expect(items("Engines").map((li) => li.textContent)).toEqual(["Nuclei· Running", "ZAP baseline· Next"]);
+    expect(items("Finish").map((li) => li.textContent)).toEqual(["Store findings"]);
+    // Why a stage did not finish is not on the page.
+    expect(screen.queryByText(/got no answer/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Details of/ })).not.toBeInTheDocument();
+    expect(stages.getByText(/^Severity floor:/)).toHaveTextContent("Severity floor: low · Not in this plan: destructive tests, port scan");
+  });
+
+  it("opens what a stage said of itself for whoever runs the installation", async () => {
+    serve(RUNNING);
+    open(RUNNING, ["targets:read", "scans:run", "system:manage"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Details of CORS policy" }));
+    expect(await screen.findByText("Incomplete — 2 of 6 request(s) got no answer")).toBeInTheDocument();
+  });
+
+  it("stops claiming a share once an engine has sent more than it estimated", async () => {
+    const past = { ...RUNNING, progress: { ...RUNNING.progress!, requests: 17602, percent: 100 } } as ScanPageData;
+    serve(past);
+    open(past);
+    const run = within(await screen.findByRole("region", { name: "Run progress" }));
+    expect(run.getByText(/^17,602 requests · 10,551 templates/)).not.toHaveTextContent("17,454");
+    expect(run.getByRole("progressbar", { name: "Nuclei progress" })).not.toHaveAttribute("aria-valuenow");
+    expect(run.queryByText(/%$/)).not.toBeInTheDocument();
+    expect(run.getByText(/Sent more than the 17,454 requests it estimated/)).toHaveTextContent("Still running.");
+  });
+
+  it("says a run is stopping, and names no stage after it", async () => {
+    const stopping = { ...RUNNING, stop_requested: true } as ScanPageData;
+    serve(stopping);
+    open(stopping);
+    const run = within(await screen.findByRole("region", { name: "Run progress" }));
+    expect(run.getByText("Stopping · Stage 6 of 8")).toBeInTheDocument();
+    expect(run.queryByText("Next")).not.toBeInTheDocument();
+    expect(screen.queryByText(/· Next/)).not.toBeInTheDocument();
+  });
+
+  it("shows a queued scan the stages its plan will go through", async () => {
+    const queued = { ...RUNNING, status: "queued", queue_position: 2, progress: null, started_at: null } as ScanPageData;
+    serve(queued);
+    open(queued);
+    expect(await screen.findByText(/Waiting in the queue — number 2 in line/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Run progress" })).not.toBeInTheDocument();
+    const stages = within(screen.getByRole("region", { name: "Stages" }));
+    // Crawl, three checks, two engines and storing: a login comes with the target, once it runs.
+    expect(stages.getByText("7 planned")).toBeInTheDocument();
+    expect(within(stages.getByRole("list", { name: "Engines" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Nuclei",
+      "ZAP baseline",
+    ]);
+    expect(stages.getAllByText("Waiting")).toHaveLength(4);
+  });
+});
+
 describe("a scan's page · one that cannot be read", () => {
   it("says so and leads back to Scans", async () => {
     stubApi(() => undefined);

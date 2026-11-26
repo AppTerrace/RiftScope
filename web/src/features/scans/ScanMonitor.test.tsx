@@ -9,7 +9,18 @@ import { scanStatusLabel } from "./queue";
 import { ScanDetailDialog } from "./ScanDetailDialog";
 import { ScanMonitorPanel } from "./ScanMonitorPanel";
 import { ScanStages } from "./ScanStages";
-import { formatStageTime, progressBrief, progressTitle, stageSeconds, summarizeStages } from "./stages";
+import {
+  clockTime,
+  countStages,
+  formatStageTime,
+  groupStages,
+  plannedStages,
+  progressBrief,
+  progressTitle,
+  stageLabel,
+  stageSeconds,
+  summarizeStages,
+} from "./stages";
 
 const stage = (key: string, state: ScanStage["state"], over: Partial<ScanStage> = {}): ScanStage => ({
   key,
@@ -50,6 +61,56 @@ describe("the stages of a run", () => {
     expect(sum).toMatchObject({ total: 5, ended: 5, problems: 2, skipped: 1 });
     expect(sum.slowest?.key).toBe("cors_misconfig");
     expect(sum.seconds).toBeCloseTo(17.72);
+  });
+
+  it("groups a run's stages by the part of the run they belong to, in the order it reaches them", () => {
+    const run = [
+      stage("auth.login", "done", { kind: "auth" }),
+      stage("security_headers", "done"),
+      stage("nuclei", "running"),
+      stage("store", "pending"),
+      // A stage the plan did not list is added where it happens: it still reads as a check.
+      stage("cors_misconfig", "pending"),
+    ];
+    expect(groupStages(run).map((g) => [g.group, g.stages.map((s) => s.key)])).toEqual([
+      ["prepare", ["auth.login"]],
+      ["checks", ["security_headers", "cors_misconfig"]],
+      ["engines", ["nuclei"]],
+      ["finish", ["store"]],
+    ]);
+    expect(countStages([...RUN, stage("zap", "skipped"), stage("open_redirect", "running"), stage("http_methods", "pending")])).toEqual({
+      total: 7,
+      done: 2,
+      running: 1,
+      waiting: 1,
+      ended: 5,
+      others: [
+        { state: "partial", n: 1 },
+        { state: "failed", n: 1 },
+        { state: "skipped", n: 1 },
+      ],
+    });
+  });
+
+  it("reads the stages a plan will go through before the run begins", () => {
+    const planned = plannedStages({
+      crawl: true,
+      test_classes: ["nuclei", "security_headers", "zap", "cors_misconfig"],
+      destructive_classes: ["active_sql_injection"],
+    });
+    expect(planned.map((s) => `${s.kind}:${s.key}`)).toEqual([
+      "crawl:crawl",
+      "check:security_headers",
+      "check:cors_misconfig",
+      "engine:nuclei",
+      "engine:zap",
+      "destructive:active_sql_injection",
+      "store:store",
+    ]);
+    expect(planned.every((s) => s.state === "pending")).toBe(true);
+    // A destructive test is named as its approver knew it.
+    expect(stageLabel("active_sql_injection")).toBe("SQL injection");
+    expect([0, 59_400, 255_000, 3_729_000].map(clockTime)).toEqual(["0:00", "0:59", "4:15", "1:02:09"]);
   });
 
   it("says what a running scan is doing, and where it is for a list row", () => {

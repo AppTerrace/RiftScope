@@ -6,32 +6,19 @@ import { cn } from "@/lib/cn";
 import type { ScanStage, ScanStageState } from "@/lib/types_scans";
 import { useNow } from "@/lib/useNow";
 import { RunDetails } from "./RunDetails";
-import { formatStageTime, STAGE_STATE, stageLabel, stageSeconds, summarizeStages } from "./stages";
+import {
+  formatStageTime,
+  STAGE_SEGMENT,
+  STAGE_STATE,
+  STAGE_TONE,
+  stageLabel,
+  stageSeconds,
+  summarizeStages,
+} from "./stages";
 
-// One segment per stage. Ink for what is done, the accent for the stage at
-// work, and a hue only where something did not go as planned.
-const SEGMENT: Record<ScanStageState, string> = {
-  pending: "bg-surface-active",
-  running: "bg-accent-line animate-[rs-pulse_1.6s_ease-in-out_infinite]",
-  done: "bg-fg-muted",
-  partial: "bg-sev-medium",
-  failed: "bg-danger",
-  stopped: "bg-sev-medium",
-  skipped: "border border-border bg-transparent",
-};
-
-const TONE: Record<ScanStageState, string> = {
-  pending: "text-fg-subtle",
-  running: "text-fg",
-  done: "text-fg",
-  partial: "text-sev-medium",
-  failed: "text-danger",
-  stopped: "text-sev-medium",
-  skipped: "text-fg-subtle",
-};
-
-function Marker({ state }: { state: ScanStageState }) {
-  const cls = cn("size-3.5 shrink-0", TONE[state]);
+/** How a stage stands, as a mark beside its name (its state is said in words too). */
+export function StageMarker({ state }: { state: ScanStageState }) {
+  const cls = cn("size-3.5 shrink-0", STAGE_TONE[state]);
   switch (state) {
     case "running":
       return <Spinner className="size-3.5 shrink-0" />;
@@ -159,7 +146,7 @@ export function ScanStages({
           <li
             key={s.key}
             title={`${stageLabel(s.key)} — ${STAGE_STATE[s.state]}`}
-            className={cn("h-1.5 min-w-0 flex-1 first:rounded-l-full last:rounded-r-full", SEGMENT[s.state])}
+            className={cn("h-1.5 min-w-0 flex-1 first:rounded-l-full last:rounded-r-full", STAGE_SEGMENT[s.state])}
           >
             <span className="sr-only">
               {stageLabel(s.key)}: {STAGE_STATE[s.state]}
@@ -194,7 +181,7 @@ export function ScanStages({
                   className={FOLD}
                 >
                   <span className="flex h-4 items-center">
-                    <Marker state={done > 0 ? "done" : "skipped"} />
+                    <StageMarker state={done > 0 ? "done" : "skipped"} />
                   </span>
                   <span>
                     {done > 0 && `${done} stage${done === 1 ? "" : "s"} done`}
@@ -222,7 +209,7 @@ export function ScanStages({
                   className={FOLD}
                 >
                   <span className="flex h-4 items-center">
-                    <Marker state="pending" />
+                    <StageMarker state="pending" />
                   </span>
                   <span>
                     {later.length} more waiting<span className="text-fg-subtle"> · show</span>
@@ -244,7 +231,7 @@ export function ScanStages({
                 className={cn(ROW, opens && "relative hover:bg-bg-subtle", opens && selected === s.key && "bg-bg-subtle")}
               >
                 <span className="flex h-4 items-center">
-                  <Marker state={s.state} />
+                  <StageMarker state={s.state} />
                 </span>
                 <span className="min-w-0">
                   {opens ? (
@@ -261,7 +248,7 @@ export function ScanStages({
                     <span className={name}>{stageLabel(s.key)}</span>
                   )}
                   {s.state !== "done" && s.state !== "pending" && (
-                    <span className={cn("ml-1.5", TONE[s.state])}>· {STAGE_STATE[s.state]}</span>
+                    <span className={cn("ml-1.5", STAGE_TONE[s.state])}>· {STAGE_STATE[s.state]}</span>
                   )}
                   {foldLater && s === next && <span className="ml-1.5 text-fg-subtle">· Next</span>}
                   {/* What the stage said of itself is not on the page: see RunDetails. */}
