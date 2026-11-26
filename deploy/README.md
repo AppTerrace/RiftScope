@@ -552,6 +552,77 @@ Operational notes:
 
 ---
 
+## Backup, restore and upgrade
+
+What an installation holds is in two places: the **database** (everything
+RiftScope records) and the **content volume** (uploaded Nuclei templates,
+content bundles, uploaded apps waiting for analysis). A third thing is not
+data and matters as much: **`RS_SECRET_KEY`**. It encrypts the stored
+credentials of targets, so a backup restored under another key has every
+target's login unreadable. Keep the key with the backups, and not in the same
+place.
+
+### Back up
+
+From the directory the stack is started from:
+
+```bash
+deploy/backup.sh /srv/backups
+```
+
+It writes `/srv/backups/riftscope-<UTC time>/` with `database.dump`
+(`pg_dump`, custom format), `content.tar.gz` and a `MANIFEST` (version,
+database revision, checksums), and checks that the dump can be read back.
+Scans may run meanwhile: the dump is one consistent moment, and a scan running
+at that moment is restored as one that was interrupted. Run it on a schedule
+(cron) and copy the directory off the host.
+
+For the offline or the Coolify stack, say how the stack is addressed:
+
+```bash
+RS_COMPOSE="docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml" \
+  deploy/backup.sh /srv/backups
+```
+
+### Restore
+
+Into a running stack whose `RS_SECRET_KEY` is the one the backup was taken
+under — the same installation, or a new one on another host:
+
+```bash
+deploy/restore.sh /srv/backups/riftscope-20261126T093516Z --yes
+```
+
+It **replaces** what is there: it checks the checksums, stops the api (and the
+worker), empties the database and loads the dump, replaces the content volume,
+and starts them again. The api applies the migrations a newer version adds. A
+backup from a *newer* version than the images that run is refused. Afterwards,
+sign in and open **Admin → System check**.
+
+Try a restore once before you need one: on a second host, or in a second
+compose project (`-p`).
+
+### Upgrade
+
+1. Read `CHANGELOG.md` for the version you are going to: *Upgrading* names the
+   migrations and any setting that changed.
+2. `deploy/backup.sh` — and keep that backup until the new version has been
+   used for a while.
+3. Get the new version: released images (`ghcr.io/<owner>/riftscope-api:<version>`
+   and `riftscope-web:<version>`), or the new source and `docker compose build`.
+   Air-gapped: `docker load` the new tarball (§2).
+4. `docker compose up -d`. The api applies the database migrations when it
+   starts; the worker starts beside it and, if it is first, is started again
+   once the schema is there. Scans that were running are marked *interrupted*
+   and what they had found is kept; scans waiting in the queue start afterwards.
+5. **Admin → System check**, and *About RiftScope* for the version and build.
+
+To go back: start the previous version's images and `deploy/restore.sh` the
+backup of step 2. A database a newer version has migrated is not opened by an
+older one.
+
+---
+
 ## Running scans in a separate worker
 
 Left to its defaults the **api** process runs scans itself, in background
