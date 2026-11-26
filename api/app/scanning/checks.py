@@ -34,7 +34,7 @@ from app.scanning import (
     reflection,
     session_checks,
 )
-from app.scanning.actions import action_word
+from app.scanning.actions import action_word, sends_a_message
 from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveFeed, CveHit
 from app.scanning.header_rules import DEFAULT_HEADER_RULES, HeaderRule
@@ -1224,7 +1224,7 @@ def _action_link(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> 
     would repeat that change: the page is left alone, and the check says so."""
     if getattr(getattr(client, "ctx", None), "allow_destructive", False):
         return False
-    word = action_word(base_url)
+    word = action_word(base_url, getattr(client, "action_words", ()))
     if word is None:
         return False
     ctx.gaps.append(
@@ -1281,7 +1281,11 @@ def _page_params(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> 
 
     note(base_url, [])  # the names the address itself carries
     for form in doc.forms:
-        if form.method == "GET":
+        # (Not a form that would send a mail or a message each time: its
+        # fields are not probed — see app/scanning/actions.py.)
+        if form.method == "GET" and not sends_a_message(
+            (name, kind) for name, kind, _value in form.inputs
+        ):
             note(form.action, list(form.fields))
     for href in doc.links[:2000]:
         note(href, [])

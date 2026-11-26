@@ -195,7 +195,7 @@ def test_the_values_are_made_from_the_pages_own_rules(shop) -> None:
     by_name = {e.name: e for e in _inventory(shop, "/signup")}
     email, age, zip_code, plan = by_name["email"], by_name["age"], by_name["zip"], by_name["plan"]
     too_long = input_tests.case_value("too_long", email)
-    assert len(too_long) == 41 and too_long.endswith("@example.com")
+    assert len(too_long) == 41 and too_long.endswith("@riftscope.invalid")
     assert input_tests.case_value("below_min", age) == "17"
     assert input_tests.case_value("above_max", age) == "121"
     # A value proposed with the plan is used only if it breaks the rule.

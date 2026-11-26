@@ -260,7 +260,7 @@ address.
 
 ```mermaid
 flowchart LR
-    a["Halted?<br/>kill switch, Stop,<br/>withdrawn, window,<br/>executor stopping"] --> b["Logout link<br/>or excluded path?"]
+    a["Halted?<br/>kill switch, Stop,<br/>withdrawn, window,<br/>executor stopping"] --> b["Logout link, a link<br/>named for what it does,<br/>or excluded path?"]
     b --> c["Method allowed?<br/>GET, HEAD, OPTIONS<br/>unless two-key"]
     c --> d["Resolve the host<br/>(an answer is kept 30 s)"]
     d --> e["Egress policy<br/>host, port, window,<br/>resolved address"]
@@ -273,6 +273,11 @@ flowchart LR
 
 A refusal at any box is logged as a refused request with its reason; a halt
 ends the scan at that point.
+
+One refusal comes before the policy is asked: where the environment of the
+process that scans names an outbound proxy for the target, the request is not
+sent (`RS_SCAN_ALLOW_ENV_PROXY`). The connection is held to the address the
+policy vetted, and a proxy would look the name up for itself.
 
 Three limits beside the request budget end the asking the same way — what was
 found is kept, and the run says what it did not get to:

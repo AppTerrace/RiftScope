@@ -67,7 +67,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
 from app.scanning import forms, markup, reflection
-from app.scanning.actions import action_word
+from app.scanning.actions import NOWHERE, action_word
 from app.scanning.answers import Usual as _Usual
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
@@ -396,8 +396,8 @@ def _cookies(resp: ScopedResponse | None) -> str:
 # Controls a browser does not send, or that are not text to write into.
 _NOT_SENT = frozenset({"file", "image", "reset", "button"})
 _FILLERS = {
-    "email": "riftscope@example.com",
-    "url": "http://example.com/",
+    "email": f"riftscope@{NOWHERE}",
+    "url": f"http://{NOWHERE}/",
     "tel": "5550100",
     "date": "2020-01-01",
     "color": "#000000",

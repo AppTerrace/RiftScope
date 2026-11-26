@@ -333,8 +333,10 @@ def authorize_destructive(
 def revoke_destructive(
     project_id: uuid.UUID, actor: Manager, db: DbSession, request: Request
 ) -> ProjectOut:
-    """Withdraw destructive authorization. In-flight scans keep their own grant;
-    new destructive scans are refused once this is revoked."""
+    """Withdraw destructive authorization. New destructive scans are refused
+    from now on, and a destructive scan that is running ends: here at once
+    where this process runs it, within a poll where a worker does. What it had
+    found is kept."""
     eng = get_project_or_404(db, actor, project_id)
     if eng.allow_destructive:
         eng.allow_destructive = False
@@ -351,6 +353,8 @@ def revoke_destructive(
             details={},
         )
         db.commit()
+        # One of the two keys is gone: what was sending under it stops now.
+        dispatch.enforce_gate(db)
     return project_out(eng)
 
 

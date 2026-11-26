@@ -54,6 +54,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 from app.scanning import inputs, markup, seen_api
+from app.scanning.actions import sends_a_message
 from app.scanning.transport import ScopedResponse, url_port
 
 # robots.txt, and at most four sitemap documents: /sitemap.xml, the ones
@@ -79,6 +80,9 @@ _STATIC_EXTENSIONS = frozenset(
         "iso", "apk", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv",
     }
 )  # fmt: skip
+# How the crawl counts a form sent by GET that it left alone because it would
+# send a mail or a message (app/scanning/actions.py).
+MESSAGE_FORM = "form that sends a message"
 # Session-ending links are skipped even on an anonymous scan: nothing is gained
 # by requesting them, and a crawl that logs somebody out is a bad guest.
 _LOGOUT_MARKERS = ("logout", "signout", "sign-out", "log-out", "/logoff")
@@ -274,6 +278,12 @@ class Crawler:
         for form in doc.forms:
             if form.method != "GET":
                 continue  # submitting it would be a state-changing request
+            if sends_a_message((name, kind) for name, kind, _value in form.inputs):
+                # Sent by GET, and it takes an e-mail address or a message:
+                # asked like a link and probed like one, it would send a mail
+                # a request. Its address and its fields are left alone.
+                self._note(MESSAGE_FORM)
+                continue
             self._consider(_join(base, form.action or page.url), page.depth + 1, form.fields)
         if self._render is not None:
             self._add_rendered(page)
@@ -288,8 +298,12 @@ class Crawler:
         for href in shown.links:
             self._consider(href, page.depth + 1)
         for method, action, fields in shown.forms:
-            if method == "GET":
-                self._consider(action, page.depth + 1, list(fields))
+            if method != "GET":
+                continue
+            if sends_a_message((name, "") for name in fields):
+                self._note(MESSAGE_FORM)
+                continue
+            self._consider(action, page.depth + 1, list(fields))
         for method, url, kind in shown.requests:
             self.seen_api.add(method, url, kind)
             if method == "GET" and kind in _REQUESTED_AS_PAGES:

@@ -131,6 +131,13 @@ class Settings(BaseSettings):
     # How often the executor looks for queued scans, per-scan stop requests and
     # the kill switch in the database.
     scan_poll_seconds: float = Field(default=2.0, ge=0.2, le=60.0)
+    # A scan holds each connection to the address its egress policy vetted.
+    # Through an outbound proxy it cannot: the proxy looks the name up again.
+    # So where the environment of the process that scans names a proxy for a
+    # target (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY — and the target not on
+    # NO_PROXY), the scan's requests are refused, and say so. True lets a scan
+    # go through that proxy knowingly, as it silently did before.
+    scan_allow_env_proxy: bool = False
     # How often the executor checks for due scan schedules, and for a due
     # automatic check for definitions (app/offline/agent.py).
     schedule_tick_seconds: float = Field(default=30.0, ge=1.0, le=3600.0)

@@ -67,6 +67,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
 from app.scanning import attacks, exchanges, input_tests, reflection
+from app.scanning.actions import NOWHERE
 from app.scanning.auth import find_bearer_token
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
@@ -1109,12 +1110,12 @@ def _made(f: BodyField) -> Any:
     if f.type == "object":
         return {}
     by_format = {
-        "email": f"rs.{secrets.token_hex(3)}@example.com",
+        "email": f"rs.{secrets.token_hex(3)}@{NOWHERE}",
         "uuid": _FIRST_UUID,
         "date": "2024-01-15",
         "date-time": "2024-01-15T10:00:00Z",
-        "uri": "https://example.com/",
-        "url": "https://example.com/",
+        "uri": f"https://{NOWHERE}/",
+        "url": f"https://{NOWHERE}/",
     }
     text = by_format.get(f.format) or f"RiftScope test {secrets.token_hex(3)}"
     if f.max_length is not None and len(text) > f.max_length:

@@ -126,6 +126,9 @@ export interface TargetScanSettings {
   max_rate_per_second?: number | null;
   /** Non-secret headers sent on every request. */
   extra_headers?: Record<string, string>;
+  /** Words that mark a link of this target as doing something when it is
+   *  asked for, beside the built-in list. */
+  action_words?: string[];
   /** The scanner's requests skip certificate verification for this target. */
   accept_invalid_certificate?: boolean;
   /** The one password-reset test: the reset form's path, the field the

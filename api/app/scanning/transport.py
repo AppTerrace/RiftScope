@@ -57,6 +57,7 @@ from datetime import UTC, datetime
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from app.config import get_settings
 from app.logquiet import quiet_http_libraries
 from app.scanning import exchanges
 from app.scanning.actions import action_word
@@ -433,6 +434,22 @@ def _is_ip_literal(host: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+# Why a scan's request is refused where an outbound proxy would carry it.
+ENV_PROXY = (
+    "an outbound proxy is set in the environment of the process that scans, and a request "
+    "through it cannot be held to the address that was vetted for it — unset the proxy for "
+    "that process or add the target to NO_PROXY, or set RS_SCAN_ALLOW_ENV_PROXY=true to "
+    "scan through it knowingly"
+)
+
+
+def env_proxies() -> list[str]:
+    """The schemes the environment of this process names an outbound proxy
+    for ("http", "https", "all"): empty where it names none."""
+    found = urllib.request.getproxies()
+    return sorted(scheme for scheme in ("http", "https", "all") if found.get(scheme))
 
 
 def _outbound_proxy_applies(url: str) -> bool:
@@ -1314,6 +1331,8 @@ class ScopedHttpClient:
         max_seconds: float = 0,
         unanswered_in_a_row: int = UNANSWERED_IN_A_ROW,
         clock: Callable[[], float] = time.monotonic,
+        action_words: Iterable[str] = (),
+        allow_env_proxy: bool | None = None,
     ) -> None:
         self.ctx = ctx
         self.rate_limiter = rate_limiter
@@ -1352,6 +1371,15 @@ class ScopedHttpClient:
         self.excluded_paths = tuple(excluded_paths)
         self.extra_headers = dict(extra_headers or {})
         self.verify_tls = verify_tls
+        # Whether a request may go through an outbound proxy the environment
+        # names (None: as the installation is configured — it may not, unless
+        # RS_SCAN_ALLOW_ENV_PROXY says so).
+        self.allow_env_proxy = (
+            get_settings().scan_allow_env_proxy if allow_env_proxy is None else allow_env_proxy
+        )
+        # Words this target's settings add to those that mark a link as doing
+        # something when it is asked for (app/scanning/actions.py).
+        self.action_words = frozenset(action_words)
         # None = the built-in handshake, pinned to the vetted address.
         self.tls_sender = tls_sender
         # None = the built-in connection attempt, to the vetted address.
@@ -1384,6 +1412,9 @@ class ScopedHttpClient:
         # answered "logged out" again straight after a fresh login — they answer
         # that way with a session too (a directory behind its own password).
         self.relogins = 0
+        # Requests answered as logged out that were not sent again after the
+        # fresh login, because they carried a body or change state.
+        self.not_sent_again = 0
         self._logged_out_anyway: set[str] = set()
         # Logins that turned out not to have been needed (the path answers
         # "logged out" to a fresh session too). They are not counted against
@@ -1748,9 +1779,10 @@ class ScopedHttpClient:
         body: bytes | None = None,
     ) -> ScopedResponse:
         """The session was dropped mid-scan: establish it again and send the
-        same request once more. When that fails the session is lost, and said
-        to be — the next logged-out answer tries again, MAX_RELOGINS times in
-        all, rather than the scan quietly going on without one."""
+        same request once more — unless it had a body or changes state (see
+        below). When that fails the session is lost, and said to be — the
+        next logged-out answer tries again, MAX_RELOGINS times in all, rather
+        than the scan quietly going on without one."""
         if self.relogins >= MAX_RELOGINS:
             self._session_lost(
                 f"the target answered as logged out again after {self.relogins} fresh logins"
@@ -1768,6 +1800,18 @@ class ScopedHttpClient:
             self._session_lost(f"re-login failed: {e}", seen_at)
             return resp  # couldn't re-establish the session; return as-is
         self._rescrub()
+        if body is not None or method in DESTRUCTIVE_METHODS:
+            # The session is back for whatever is asked next. This request is
+            # not sent again: it carried a body or changes state, and a login
+            # page for an answer does not say the first one did nothing — an
+            # order placed twice is not what a test of it was approved for.
+            # The caller gets the answer it was given: logged out.
+            self.relogins += 1
+            self.not_sent_again += 1
+            if self._lost_at is not None:
+                self._session_gaps.append((self._lost_at, self._lost_why, self.request_count))
+                self._lost_at = None
+            return resp
         resp = self._dispatch(method, url, headers, max_body, body)
         if self._says_logged_out(auth, url, resp):
             # Fresh session, same answer: this path says so to everyone. The
@@ -1899,7 +1943,7 @@ class ScopedHttpClient:
             # A scan asks with GET and takes GET for reading. A link named for
             # what it does (/cart/add, ?delete=1) is not read by asking.
             try:
-                word = action_word(url)
+                word = action_word(url, self.action_words)
             except ValueError:  # not a URL that can be taken apart
                 word = None
             if word is not None:
@@ -2115,6 +2159,13 @@ class ScopedHttpClient:
             raise EgressDenied(
                 url, [f"target scan settings: paths under {excluded} are excluded from scans"]
             )
+        if self.sender is None and not self.allow_env_proxy and _outbound_proxy_applies(url):
+            # (With a stand-in sender nothing is dialled, and no proxy is in
+            # anybody's way.) The address below would be vetted, and the proxy
+            # would then look the name up for itself and connect where it
+            # found it: not a request this client can answer for.
+            self._record(RequestRecord(logged_url, method, False, None, [ENV_PROXY]))
+            raise EgressDenied(url, [ENV_PROXY])
         host = urlsplit(url).hostname or ""
         ips = self._addresses(host)
         decision = evaluate(ctx or self.ctx, host, ips, self.now(), url_port(url))

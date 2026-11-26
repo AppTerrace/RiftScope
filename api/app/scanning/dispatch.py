@@ -351,6 +351,9 @@ def _approval_too_old(scan: Scan, now: datetime, max_wait: timedelta | None) -> 
     )
 
 
+NO_LONGER_DESTRUCTIVE = "Destructive testing is no longer authorized for this project"
+
+
 def _start_refusal(scan: Scan, ent: entitlements.Entitlements | None = None) -> list[str]:
     """Why this approved scan may not start right now ([] = it may). The gate and
     the license are the authority at the moment traffic would begin, not at approval."""
@@ -359,7 +362,7 @@ def _start_refusal(scan: Scan, ent: entitlements.Entitlements | None = None) -> 
     except TargetNotActionable as e:
         return list(e.reasons)
     if scan.destructive and not scan.target.project.allow_destructive:
-        return ["Destructive testing is no longer authorized for this project"]
+        return [NO_LONGER_DESTRUCTIVE]
     if ent is None:
         db = object_session(scan)
         ent = entitlements.current(db) if db is not None else None
@@ -369,21 +372,26 @@ def _start_refusal(scan: Scan, ent: entitlements.Entitlements | None = None) -> 
 
 
 def _gate_refusal(scan: Scan) -> list[str]:
-    """Why a scan that is already running may not go on ([] = it may): the gate
-    alone. The destructive grant is not asked again — a run keeps the grant it
-    started with (see ``revoke_destructive``)."""
+    """Why a scan that is already running may not go on ([] = it may): the
+    gate, and — for a scan that sends state-changing requests — the project's
+    destructive authorization, which is one of the two keys such a scan runs
+    under. A key that is taken back is not one a run keeps: whoever withdraws
+    it means the requests to stop, the ones under way included."""
     try:
         assert_actionable(scan.target)
     except TargetNotActionable as e:
         return list(e.reasons)
+    if scan.destructive and not scan.target.project.allow_destructive:
+        return [NO_LONGER_DESTRUCTIVE]
     return []
 
 
 def enforce_gate(db: Session) -> list[uuid.UUID]:
     """Ask the gate again for every scan this process is running, and end the
     ones it now refuses: ownership revoked, the project closed, its window
-    moved or run out. The gate is the authority for as long as traffic is
-    sent, not only at the moment it starts. Returns the scans it ended."""
+    moved or run out, the destructive authorization of a scan that needs it
+    withdrawn. The gate is the authority for as long as traffic is sent, not
+    only at the moment it starts. Returns the scans it ended."""
     active = list(runner._ACTIVE)
     if not active:
         return []

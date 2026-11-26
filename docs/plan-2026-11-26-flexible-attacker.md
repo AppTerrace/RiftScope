@@ -616,3 +616,4 @@ a few; a line is added only after its tests pass.
 | SAF-4: Nuclei at the plan's rate; engine requests paced, counted against the budget and in the request log | built |
 | REL-5, REL-6, REL-8: a target that stops answering ends the asking; 429 and Retry-After are waited for; a scan has a time limit | built |
 | REL-1, REL-2: each stage's findings are written down as it ends and stored when a run is closed out from outside; a lost worker is noticed after 90 s | built |
+| SAF-12, REL-14, SAF-15, SAF-11, SAF-3: the grant withdrawn stops a running scan; no body sent twice; `.invalid` fillers; more action words, a target's own, and no probing of GET forms that send a message; no scan through an environment proxy | built |

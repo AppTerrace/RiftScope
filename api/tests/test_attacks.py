@@ -480,7 +480,7 @@ def test_a_form_is_sent_the_way_a_browser_sends_it() -> None:
         ("csrf", "abc"),
         # A text field the page leaves empty: something of its kind.
         ("qty", "1"),
-        ("mail", "riftscope@example.com"),
+        ("mail", "riftscope@riftscope.invalid"),
         # The option the page shows as chosen; the first real one, where it shows none.
         ("size", "l"),
         ("colour", "red"),

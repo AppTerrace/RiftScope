@@ -60,6 +60,19 @@ built before versions were released is in `README.md`, *Build phases*.
   "failed", with none. What the stage at work had found so far is still lost.
 - **A worker that has gone is noticed after 90 seconds** of silence instead
   of 180 (`RS_SCAN_EXECUTOR_TIMEOUT_SECONDS`).
+- **Withdrawing a project's destructive authorization ends a destructive
+  scan that is running**, within a poll; what it had found is kept. It used
+  to stop the next such scan and leave the one that was sending.
+- **More links are recognised as doing something when merely asked for**,
+  and are left alone by a scan that may not change anything: the list has
+  some eighty more words (pay, send, lock, like …) and their like in
+  Indonesian, Spanish, Portuguese, French and German. A target's scan
+  settings take words of its own (*Words for links that change something*).
+- **A form sent by GET that takes an e-mail address, a telephone number or a
+  message is neither crawled nor probed**: probed like a link, it would have
+  sent a mail a request.
+- A request with a body is no longer sent a second time after the scan
+  signed in again; the session is back for the next request.
 - The scan's browser now starts on a fresh install: with its sandbox where
   the host allows it, and without where it does not (`RS_RENDER_SANDBOX=auto`).
   Before, it did not start until an operator set `RS_RENDER_NO_SANDBOX=true`,
@@ -97,6 +110,17 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **A scan no longer goes through an outbound proxy it was not told to
+  use.** Where the environment of the process that scans names a proxy for a
+  target (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`), the proxy looks the
+  target's name up for itself, and the scan could not hold its connection to
+  the address it had vetted — which it then silently did not. Such requests
+  are now refused, the scan says why, and *Admin → System check* shows it
+  (*Scan connections*). See *Upgrading*.
+- **Form fields are no longer filled with `example.com` addresses.** A form
+  that mails or fetches what it is handed was made to contact a real host of
+  somebody else's. The fillers are now under `riftscope.invalid`, which
+  never resolves.
 - **A credential sent in an address no longer reaches the scan worker's log
   or a scan's error.** An API key in a query parameter, or a login sent by
   GET, was written in clear to the worker's log on every request, and into a
@@ -111,6 +135,12 @@ built before versions were released is in `README.md`, *Build phases*.
 - Migrations `0056` (a column on `scan_executors`), `0057` (a schedule's
   time zone) and `0059` (a table, `scan_checkpoints`); the api applies them
   when it starts.
+- **An installation whose scan worker (or API, where it runs the scans) has
+  `HTTP_PROXY` or `HTTPS_PROXY` set**: scans of targets that proxy would
+  carry now fail with "an outbound proxy is set in the environment". Add the
+  targets to `NO_PROXY`, unset the proxy for that process, or — to keep
+  scanning through it — set `RS_SCAN_ALLOW_ENV_PROXY=true`. Webhooks,
+  trackers and updates go through the proxy as before.
 - An installation that set `RS_SCAN_SIGNAL_GRACE_SECONDS` to 90 or more and
   left `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` unset does not start until one of
   them is changed: the first has to stay below the second, whose default is
