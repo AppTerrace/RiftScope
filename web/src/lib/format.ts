@@ -131,3 +131,73 @@ export function windowPhase(
   if (now >= e) return { phase: "closed", label: `closed ${relativeTime(end, now)}`, soon: false };
   return { phase: "open", label: `closes ${relativeTime(end, now)}`, soon: e - now < 72 * 3600_000 };
 }
+
+/* ── Area B (UX review 2): one way to write a date ─────────────────────────
+   "17 Nov 2026, 04:04" in the reader's own time zone; the zone is named only
+   when a moment is shown in another one. */
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const partsFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** The calendar day and the time of `at` on the clock of `timeZone` (the
+ *  reader's unless given). */
+function clock(at: Date, timeZone?: string): { y: number; m: number; d: number; time: string } {
+  const key = timeZone ?? "";
+  let fmt = partsFormats.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    partsFormats.set(key, fmt);
+  }
+  const parts = fmt.formatToParts(at);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return { y: Number(get("year")), m: Number(get("month")), d: Number(get("day")), time: `${get("hour")}:${get("minute")}` };
+}
+
+/** A bare calendar date the API sends ("2026-11-17"), read as that day
+ *  wherever the reader is; anything else as a moment. */
+function calendarParts(iso: string): { y: number; m: number; d: number } | null {
+  const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (bare) return { y: Number(bare[1]), m: Number(bare[2]), d: Number(bare[3]) };
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? null : clock(at);
+}
+
+/** A moment as "17 Nov 2026, 04:04", on the reader's clock. Given another
+ *  `timeZone`, on that clock, and named: "17 Nov 2026, 03:04 UTC". */
+export function dayTime(iso: string | null, { timeZone, empty = "—" }: { timeZone?: string; empty?: string } = {}): string {
+  if (!iso) return empty;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return empty;
+  const shown = clock(at, timeZone);
+  // Named only where that clock reads otherwise than the reader's at that moment.
+  const own = timeZone ? clock(at) : shown;
+  const zone = shown.time !== own.time || shown.d !== own.d ? ` ${zoneName(at, timeZone)}` : "";
+  return `${shown.d} ${MONTHS[shown.m - 1]} ${shown.y}, ${shown.time}${zone}`;
+}
+
+/** A day as "17 Nov 2026": a bare calendar date ("2026-11-17") as it is, a
+ *  moment on the reader's clock. */
+export function dayDate(iso: string | null, empty = "—"): string {
+  const p = iso ? calendarParts(iso) : null;
+  return p ? `${p.d} ${MONTHS[p.m - 1]} ${p.y}` : empty;
+}
+
+/** The days from `start` to `end`, the year said once where both share it:
+ *  "12 Jan – 6 Feb 2027", "28 Dec 2026 – 6 Jan 2027", "12 Jan 2027". */
+export function daySpan(start: string, end: string): string {
+  const a = calendarParts(start);
+  const b = calendarParts(end);
+  if (!a || !b) return `${dayDate(start)} – ${dayDate(end)}`;
+  if (a.y === b.y && a.m === b.m && a.d === b.d) return dayDate(end);
+  if (a.y === b.y) return `${a.d} ${MONTHS[a.m - 1]} – ${b.d} ${MONTHS[b.m - 1]} ${b.y}`;
+  return `${dayDate(start)} – ${dayDate(end)}`;
+}

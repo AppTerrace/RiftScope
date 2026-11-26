@@ -996,3 +996,18 @@ export interface FindingProof {
   exchanges: FindingExchange[];
   screenshot: { content_type: string; size: number; created_at: string } | null;
 }
+
+// ── Area B (UX review 2): the projects list ─────────────────────────────────
+
+/** A row of the projects list (GET /projects): the project, and what the list
+ *  says of it. */
+export interface ProjectRow extends Project {
+  /** Findings still needing work, by severity (every severity present). */
+  open_findings: Record<Severity, number>;
+  /** For whoever may read targets and scans; null for anyone else: how many
+   *  targets it has, how many of its network targets are not verified yet,
+   *  and how many scan plans wait for approval. */
+  target_count: number | null;
+  unverified_targets: number | null;
+  plans_waiting: number | null;
+}
