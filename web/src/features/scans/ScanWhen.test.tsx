@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { dateTime, formatDuration, splitDateTime } from "@/lib/format";
+import { fullDate } from "./scanWords";
 import { ScanWhen } from "./ScanWhen";
 import { scanDurationMs } from "./timing";
 
@@ -64,7 +65,9 @@ describe("ScanWhen", () => {
         now={NOW}
       />,
     );
-    expect(screen.getByText(dateTime(at(180)))).toBeInTheDocument();
+    // One date format: "12 Nov 2026, 09:58".
+    expect(screen.getByText(fullDate(at(180)))).toBeInTheDocument();
+    expect(fullDate(at(180))).toMatch(/^\d{1,2} [A-Z][a-z]{2} \d{4}, \d\d:\d\d$/);
     expect(screen.getByText("2 min 14 s")).toBeInTheDocument();
     expect(screen.queryByText(/running/)).not.toBeInTheDocument();
     // The exact start and finish are in the tooltip.

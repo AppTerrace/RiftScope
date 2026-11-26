@@ -125,15 +125,15 @@ export function ScanPage() {
   return (
     <Tabs value={tab} onValueChange={(v) => setState({ tab: v })}>
       <div className="border-b border-border bg-surface px-4 pt-4 sm:px-6">
-        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 pb-3">
-          <div className="min-w-0">
+        <div className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div className="min-w-0 flex-1">
             <h1 className="text-2xl font-semibold tracking-[-0.02em] text-fg">{scanLabel(scan)}</h1>
             <div className="mt-1.5">
               <StatusLine scan={scan} />
             </div>
             <Chips scan={scan} />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {canCompare && (
               <Button size="sm" onClick={() => setComparing(true)}>
                 <GitCompareArrows /> Compare with {shortDay(previous.data!.finished_at ?? previous.data!.created_at)}

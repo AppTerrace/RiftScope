@@ -124,22 +124,7 @@ export function KillSwitch() {
       </Button>
       <DialogContent
         title="Halt all scanning?"
-        description={
-          running === null || waiting === null ? (
-            "Every running scan stops at its next request; queued and approved scans are cancelled."
-          ) : (
-            <ul className="mt-1 list-disc space-y-0.5 pl-5">
-              <li>
-                Stops <span className="font-medium text-fg">{plural(running, "running scan")}</span>; they keep what
-                they found.
-              </li>
-              <li>
-                Cancels <span className="font-medium text-fg">{waiting.toLocaleString()} queued or approved</span>;
-                they must be planned and approved again.
-              </li>
-            </ul>
-          )
-        }
+        description="New scans are refused until scanning resumes."
         footer={
           <>
             <DialogClose asChild>
@@ -158,6 +143,21 @@ export function KillSwitch() {
           </>
         }
       >
+        {running === null || waiting === null ? (
+          <p className="mb-3 text-sm text-fg">
+            Every running scan stops at its next request; queued and approved scans are cancelled.
+          </p>
+        ) : (
+          <ul aria-label="What a halt does" className="mb-3 list-disc space-y-0.5 pl-5 text-sm text-fg">
+            <li>
+              Stops <span className="font-medium">{plural(running, "running scan")}</span>; they keep what they found.
+            </li>
+            <li>
+              Cancels <span className="font-medium">{waiting.toLocaleString()} queued or approved</span>; they must be
+              planned and approved again.
+            </li>
+          </ul>
+        )}
         <Field id="halt-reason" label="Why" hint="Shown to everyone until it resumes">
           <Input
             id="halt-reason"
@@ -167,7 +167,6 @@ export function KillSwitch() {
             onChange={(e) => setReason(e.target.value)}
           />
         </Field>
-        <p className="mt-2 text-xs text-fg-muted">New scans are refused until scanning resumes.</p>
       </DialogContent>
     </Dialog>
   );
