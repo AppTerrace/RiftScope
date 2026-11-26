@@ -120,6 +120,8 @@ KEEPALIVE_SECONDS = 30.0
 # the request log.
 ACTION_LINK_SKIPPED = "state-changing link skipped"
 _ACTION_LINK = "state-changing link"
+# …as a crawl's coverage counts them ("state-changing link (word)").
+ACTION_LINK = _ACTION_LINK
 
 
 class EgressDenied(Exception):

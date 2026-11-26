@@ -285,6 +285,15 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A pentest goes back for the pages a reconnaissance left alone.** A
+  read-only round does not follow a link named for what it does (`/cart/add`,
+  `/jobs/5/execute`), and it was then complete: no later round crawled, so a
+  page behind such a name was never tested. Where the project allows
+  state-changing tests, such a reconnaissance is proposed once more, in the
+  round that carries both keys and follows those links.
+- **An engine keeps a share of the request budget for later stages only
+  where there are any.** In a run with nothing after Nuclei or ZAP, all that
+  is left is the engine's.
 - **A retest asks where the finding was found.** A finding at a request
   header, a cookie or a segment of the path is asked about at that place; a
   finding in the body of a function marked *Only reads* is not retested by
