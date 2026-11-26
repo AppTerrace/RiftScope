@@ -896,6 +896,21 @@ def _note_traffic(scan_id: uuid.UUID, client: ScopedHttpClient) -> None:
     _TRAFFIC[scan_id] = (client.request_count, sum(1 for r in client.records if not r.allowed))
 
 
+# The mask of a run's own client, kept for as long as the run can still fail:
+# what a failure says may name an address, and an address may carry a
+# credential (an API key in the query, a login sent by GET). The scan's error
+# and its timeline get the same mask the request log gives that address.
+_MASKS: dict[uuid.UUID, Callable[[str | None], str]] = {}
+
+
+def _masked(scan_id: uuid.UUID, text: str) -> str:
+    """``text`` with the credentials of scan ``scan_id``'s run masked, where
+    the run got as far as having a client (as it is otherwise: nothing was
+    sent, and nothing of a credential can be in it)."""
+    mask = _MASKS.get(scan_id)
+    return mask(text) if mask is not None else text
+
+
 # How an engine's own report says it did not get through its whole run.
 _ENGINE_CUT_SHORT = ("not run", "stopped", "exited with code", "failed to start")
 
@@ -1293,6 +1308,8 @@ def _run_scan(
     cleanup.callback(client.close)
     # However the run ends, what it had sent is on record for the scan row.
     cleanup.callback(_note_traffic, scan_id, client)
+    # Kept past the run's own end: the failure it ends in is written after.
+    _MASKS[scan_id] = client.masked
     if auth_session is not None:
         request_log.check = stage.LOGIN_KEY
         stages.begin(stage.LOGIN_KEY, stage.AUTH)
@@ -1300,8 +1317,10 @@ def _run_scan(
         try:
             client.prepare()
         except AuthError as e:
-            stages.end(stage.LOGIN_KEY, stage.FAILED, requests=client.request_count, detail=str(e))
-            raise RuntimeError(f"authentication failed: {e}") from e
+            # A login that could not be reached says which address it asked.
+            why = client.masked(str(e))
+            stages.end(stage.LOGIN_KEY, stage.FAILED, requests=client.request_count, detail=why)
+            raise RuntimeError(f"authentication failed: {why}") from e
         except RequestBudgetExhausted as e:
             # Not a refused login: the run may send too little to log in at all.
             why = f"the request budget of {e.limit} was reached before the login was complete"
@@ -3016,7 +3035,7 @@ def execute(
         return scan
     except ScanAborted as e:
         scan.status = ScanStatus.FAILED
-        scan.error = str(e)[:1000]
+        scan.error = _masked(scan_id, str(e))[:1000]
         scan.requests_made = e.requests_made
         scan.requests_blocked = e.requests_blocked
         scan.finished_at = datetime.now(UTC)
@@ -3031,17 +3050,19 @@ def execute(
         # the scan failed. Start a new one; what the failed one held is gone
         # either way.
         db.rollback()
+        why = _masked(scan_id, str(e))
         scan.status = ScanStatus.FAILED
-        scan.error = _storable(str(e)[:1000])
+        scan.error = _storable(why[:1000])
         scan.started_at = scan.started_at or started_at
         scan.finished_at = datetime.now(UTC)
         # What it sent, it sent: a failed scan is not one that made no requests.
         scan.requests_made, scan.requests_blocked = _TRAFFIC.get(scan_id, (0, 0))
-        _close_out(scan, stage.FAILED, _storable(str(e)[:200]))
+        _close_out(scan, stage.FAILED, _storable(why[:200]))
         db.flush()
         _log_end(scan)
         return scan
     finally:
+        _MASKS.pop(scan_id, None)
         _PROGRESS.pop(scan_id, None)
         _STAGES.pop(scan_id, None)
         _ACTIVE.discard(scan_id)

@@ -57,6 +57,7 @@ from datetime import UTC, datetime
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from app.logquiet import quiet_http_libraries
 from app.scanning import exchanges
 from app.scanning.actions import action_word
 from app.scanning.auth import (
@@ -69,6 +70,10 @@ from app.scanning.auth import (
 from app.scanning.exchanges import Exchange
 from app.scanning.policy import EgressContext, evaluate, normalize_host
 from app.scanning.ratelimit import RateLimiter
+
+# Whatever process loads the scan's client — the worker, the API, a tool — its
+# HTTP libraries do not log request lines (app/logquiet.py).
+quiet_http_libraries()
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # State-changing methods: refused by default, permitted only inside a scan whose
@@ -149,10 +154,17 @@ class RequestBudgetExhausted(Exception):
 
 
 class RequestFailed(Exception):
-    def __init__(self, url: str, detail: str) -> None:
+    """A request was sent, or tried, and got no answer.
+
+    ``url`` is the address as it was asked for. What the exception *says* —
+    which ends up in a check's coverage, a scan's error and the process log —
+    names ``shown`` instead where one is given: the same address with the
+    run's credentials masked, as the request log has it."""
+
+    def __init__(self, url: str, detail: str, shown: str | None = None) -> None:
         self.url = url
         self.detail = detail
-        super().__init__(f"Request to {url} failed: {detail}")
+        super().__init__(f"Request to {shown if shown is not None else url} failed: {detail}")
 
 
 @dataclass
@@ -1914,8 +1926,11 @@ class ScopedHttpClient:
         except Exception as e:  # network error, timeout, TLS failure
             self._forget_addresses(url)
             elapsed = int((time.monotonic() - t0) * 1000)
-            self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
-            raise RequestFailed(url, str(e)) from e
+            # What the library says went wrong may name the address it asked:
+            # masked like the address itself, wherever it is written.
+            why = self._scrub(str(e))
+            self._record(RequestRecord(logged_url, method, True, None, [why[:200]], elapsed))
+            raise RequestFailed(url, why, shown=logged_url) from e
         elapsed = int((time.monotonic() - t0) * 1000)
         self._record(RequestRecord(logged_url, method, True, status, elapsed_ms=elapsed))
         return (
@@ -2190,10 +2205,11 @@ class ScopedHttpClient:
         except Exception as e:  # no TCP connection, timeout, or no direct route
             self._forget_addresses(probe_url)
             elapsed = int((time.monotonic() - t0) * 1000)
-            self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
+            why = self._scrub(str(e))
+            self._record(RequestRecord(logged_url, method, True, None, [why[:200]], elapsed))
             if isinstance(e, TlsProbeUnsupported):
                 raise
-            raise RequestFailed(probe_url, str(e)) from e
+            raise RequestFailed(probe_url, why, shown=logged_url) from e
         elapsed = int((time.monotonic() - t0) * 1000)
         if result.established:
             self._record(RequestRecord(logged_url, method, True, 0, [], elapsed, answered=True))

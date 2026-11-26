@@ -12,6 +12,7 @@ from app import api_tokens as token_auth
 from app.admission import AdmissionMiddleware
 from app.body_limit import BodyLimitMiddleware
 from app.config import get_settings
+from app.logquiet import quiet_http_libraries
 from app.offline import online, trust
 from app.routers import (
     about,
@@ -146,6 +147,9 @@ def create_app() -> FastAPI:
         an executor lost). Under a server that configures only its own loggers
         those lines went nowhere; give ours a handler unless the deployment
         has set logging up itself."""
+        # Whatever the deployment's own logging is set to, the HTTP libraries
+        # do not log request lines here (app/logquiet.py).
+        quiet_http_libraries()
         ours = logging.getLogger("riftscope")
         if not ours.handlers and not logging.getLogger().handlers:
             handler = logging.StreamHandler()

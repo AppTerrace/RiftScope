@@ -30,6 +30,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from app.config import get_settings
+from app.logquiet import quiet_http_libraries
 from app.oast import store, tokens
 
 log = logging.getLogger("riftscope.oast")
@@ -183,6 +184,7 @@ def main() -> None:
     from app.db import get_sessionmaker
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    quiet_http_libraries()
     settings = get_settings()
     if not tokens.public_url():
         log.warning(

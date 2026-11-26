@@ -165,6 +165,10 @@ At defaults, without both keys, the review's runs found 0 of Juice Shop's 21.
 
 ## 4. Decisions for you
 
+**Decided on 26 November 2026:** all six as recommended, and the whole plan
+approved for building ("implement all i follow your suggeston"). Section 9
+says how far the building has come.
+
 | # | Decision | Options | Recommended |
 |---|---|---|---|
 | 1 | Which review fixes are approved as Phase 0 | The list in section 5; more; fewer | The list as written. Without SAF-1, SAF-4, REL-1 and AI-3 I would not build Phase 2's two-key tactics or Phase 4. |
@@ -600,3 +604,12 @@ miss. The benchmark decides.
   the benchmark longer. Each phase's size includes that.
 - **A filter that belongs to a third party.** Item 2.3 is off unless the
   Rules of Engagement say otherwise.
+
+## 9. Progress
+
+What is built, by review id or item, newest last. Each line is one commit or
+a few; a line is added only after its tests pass.
+
+| What | State |
+|---|---|
+| SAF-1, SAF-2: credentials out of the process log and a scan's error text | built |
