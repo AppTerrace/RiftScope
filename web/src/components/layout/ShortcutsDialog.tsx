@@ -26,6 +26,13 @@ export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenC
         <Row keys={["?"]} label="Show this help" />
         <Row keys={["["]} label="Collapse or expand the sidebar" />
         <Row keys={["/"]} label="Search the current list" />
+        {can("findings:read") && (
+          <>
+            <div className="label-mono mt-4 mb-1">On a finding</div>
+            <Row keys={["J"]} label="Next finding in the list" />
+            <Row keys={["K"]} label="Previous finding in the list" />
+          </>
+        )}
         <div className="label-mono mt-4 mb-1">Go to</div>
         {[...NAV, ADMIN_ENTRY, ...ADMIN_NAV.slice(1)].filter((n) => canSee(n, can)).map((n) => (
           <Row

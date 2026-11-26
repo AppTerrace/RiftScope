@@ -12,6 +12,7 @@ import { renderApp, stubApi } from "@/test/harness";
 
 import { CommandPalette } from "./CommandPalette";
 import { HaltedLine } from "./HaltedLine";
+import { ShortcutsDialog } from "./ShortcutsDialog";
 import { ThemeProvider } from "./ThemeProvider";
 
 afterEach(() => {
@@ -145,5 +146,18 @@ describe("recently opened", () => {
 
   it("lists the start actions in a fixed order", () => {
     expect(START_ACTIONS.map((a) => a.key)).toEqual(["s", "t", "p", "f", "r"]);
+  });
+});
+
+describe("keyboard shortcuts", () => {
+  it("lists walking the findings for whoever reads them", () => {
+    renderApp(<ShortcutsDialog open onOpenChange={() => {}} />, { permissions: ["findings:read"] });
+    expect(screen.getByText("Next finding in the list")).toBeInTheDocument();
+    expect(screen.getByText("Previous finding in the list")).toBeInTheDocument();
+  });
+
+  it("leaves them out for whoever cannot", () => {
+    renderApp(<ShortcutsDialog open onOpenChange={() => {}} />, { permissions: ["projects:read"] });
+    expect(screen.queryByText("Next finding in the list")).not.toBeInTheDocument();
   });
 });
