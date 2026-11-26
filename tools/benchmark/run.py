@@ -40,16 +40,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 SCORECARD = os.path.join(ROOT, "docs", "benchmark", "scorecard.md")
 BASELINE = os.path.join(HERE, "baseline.json")
 # What is kept of a finding from one run to the next.
-KEPT = (
-    "title",
-    "severity",
-    "confidence",
-    "cwe",
-    "endpoint",
-    "param",
-    "engine",
-    "test_class",
-)
+KEPT = ("title", "severity", "confidence", "cwe", "endpoint", "param", "engine", "test_class")
 
 
 def say(text: str) -> None:
@@ -92,17 +83,12 @@ def _login(doc: dict[str, Any], base: str) -> dict[str, Any]:
     return out
 
 
-def scan(
-    t: apps.Target, admin: riftscope.Api, second: riftscope.Api, pid: str, limit: float
-):
+def scan(t: apps.Target, admin: riftscope.Api, second: riftscope.Api, pid: str, limit: float):
     """Register the target and run its pentest. (findings, what ran)."""
     made = riftscope.target(admin, second, pid, t.kind, t.title, t.url)
     tid = made["id"]
     if t.excluded_paths:
-        admin.put(
-            f"/api/targets/{tid}/scan-settings",
-            json={"excluded_paths": t.excluded_paths},
-        )
+        admin.put(f"/api/targets/{tid}/scan-settings", json={"excluded_paths": t.excluded_paths})
     if t.login:
         admin.put(f"/api/targets/{tid}/auth", json=_login(t.login, t.url))
         tried = admin.post(f"/api/targets/{tid}/auth/test")
@@ -118,9 +104,7 @@ def scan(
         admin.put(f"/api/targets/{tid}/identities/{made_account['id']}", json=login)
         tried = admin.post(f"/api/targets/{tid}/identities/{made_account['id']}/test")
         outcome = "ok" if tried.get("ok") else "FAILED"
-        say(
-            f"{t.name}: test login of '{identity['label']}' — {outcome} {tried.get('detail', '')}"
-        )
+        say(f"{t.name}: test login of '{identity['label']}' — {outcome} {tried.get('detail', '')}")
     if t.spec:
         spec = admin.post(
             f"/api/targets/{tid}/specs",
@@ -130,11 +114,7 @@ def scan(
         count = len(approved.get("functions") or ())
         say(f"{t.name}: {count} functions of its own description approved")
     doc = riftscope.pentest(
-        admin,
-        tid,
-        rounds=t.rounds,
-        limit=limit,
-        say=lambda line: say(f"{t.name}: {line}"),
+        admin, tid, rounds=t.rounds, limit=limit, say=lambda line: say(f"{t.name}: {line}")
     )
     rounds = [
         f"{r['round']} ({', '.join(f['title'] for f in r['families'])}: {r['status']}, "
@@ -146,26 +126,14 @@ def scan(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawTextHelpFormatter
-    )
-    ap.add_argument(
-        "--api", default="http://127.0.0.1:8088", help="the RiftScope to run"
-    )
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("--api", default="http://127.0.0.1:8088", help="the RiftScope to run")
     ap.add_argument("--email", default="admin@riftscope.local")
     ap.add_argument("--password", default=os.environ.get("RS_ADMIN_PASSWORD", ""))
-    ap.add_argument(
-        "--only", action="append", help="a target by name (may be given again)"
-    )
-    ap.add_argument(
-        "--start", action="store_true", help="start the targets' containers here"
-    )
-    ap.add_argument(
-        "--keep", action="store_true", help="leave the containers running afterwards"
-    )
-    ap.add_argument(
-        "--mirror", default="", help="pull Docker Hub's images through this mirror"
-    )
+    ap.add_argument("--only", action="append", help="a target by name (may be given again)")
+    ap.add_argument("--start", action="store_true", help="start the targets' containers here")
+    ap.add_argument("--keep", action="store_true", help="leave the containers running afterwards")
+    ap.add_argument("--mirror", default="", help="pull Docker Hub's images through this mirror")
     ap.add_argument(
         "--address",
         action="append",
@@ -176,9 +144,7 @@ def main() -> int:
     # ZAP's attack alone may take 30 minutes (zap_active_timeout_seconds), and
     # with a request budget of 50,000 it is the clock that ends it, not the
     # budget: a round is given that and the stages around it.
-    ap.add_argument(
-        "--round-limit", type=float, default=5400.0, help="seconds a round may run"
-    )
+    ap.add_argument("--round-limit", type=float, default=5400.0, help="seconds a round may run")
     ap.add_argument(
         "--jobs",
         type=int,
@@ -200,9 +166,7 @@ def main() -> int:
         "the scorecard says what differs, and a score that differs fails the run",
     )
     ap.add_argument("--accept", action="store_true", help="make this run the baseline")
-    ap.add_argument(
-        "--no-scorecard", action="store_true", help="do not rewrite the scorecard"
-    )
+    ap.add_argument("--no-scorecard", action="store_true", help="do not rewrite the scorecard")
     args = ap.parse_args()
 
     truth = keys()
@@ -241,11 +205,7 @@ def main() -> int:
             {
                 e["name"]: scoring.summary(
                     scoring.score(
-                        e["name"],
-                        e["findings"],
-                        truth[e["truth"]][1],
-                        judgements,
-                        twin=e["twin"],
+                        e["name"], e["findings"], truth[e["truth"]][1], judgements, twin=e["twin"]
                     ),
                     truth[e["truth"]][1],
                 )
@@ -278,9 +238,7 @@ def main() -> int:
     for name in missing:
         say(f"WORSE: {name}: could not be run — its weaknesses were not looked for")
     if args.accept and missing:
-        say(
-            "not made the baseline: a run that left a target out measures less than it says"
-        )
+        say("not made the baseline: a run that left a target out measures less than it says")
         return 1
     if args.accept:
         with open(BASELINE, "w", encoding="utf-8") as fh:
@@ -302,9 +260,7 @@ def main() -> int:
 
 def execute(args: argparse.Namespace) -> dict[str, Any]:
     if not args.password:
-        raise SystemExit(
-            "give the administrator's password (--password or RS_ADMIN_PASSWORD)"
-        )
+        raise SystemExit("give the administrator's password (--password or RS_ADMIN_PASSWORD)")
     chosen = apps.load(args.only)
     given = dict(a.split("=", 1) for a in args.address)
     for t in chosen:
@@ -313,28 +269,17 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
     second = riftscope.reviewer(admin, args.password)
     system = admin.get("/api/system/scan-engines")
     engines = ["RiftScope's own checks"] + [
-        name
-        for name, key in (("ZAP", "zap"), ("Nuclei", "nuclei"))
-        if _usable(system, key)
+        name for name, key in (("ZAP", "zap"), ("Nuclei", "nuclei")) if _usable(system, key)
     ]
     version = _commit()
     when = f"{datetime.now(UTC):%Y-%m-%d}"
     made = riftscope.project(admin, f"Benchmark {datetime.now(UTC):%Y-%m-%d %H:%M:%S}")
-    run: dict[str, Any] = {
-        "when": when,
-        "version": version,
-        "engines": engines,
-        "targets": [],
-    }
+    run: dict[str, Any] = {"when": when, "version": version, "engines": engines, "targets": []}
 
     def one(t: apps.Target) -> dict[str, Any]:
         # A user of its own for each target run at the same time: one HTTP
         # client is not shared between threads.
-        mine = (
-            riftscope.Api(args.api, args.email, args.password)
-            if args.jobs > 1
-            else admin
-        )
+        mine = riftscope.Api(args.api, args.email, args.password) if args.jobs > 1 else admin
         try:
             if args.start:
                 say(f"{t.name}: starting {t.image.split('@')[0]}")
@@ -382,23 +327,18 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
     os.makedirs(os.path.join(HERE, "history"), exist_ok=True)
     tag = f"-{args.tag}" if args.tag else ""
     path = os.path.join(HERE, "history", f"{when}{tag}.json")
-    if args.only and os.path.exists(
-        path
-    ):  # a part of the targets: keep the others' results
+    if args.only and os.path.exists(path):  # a part of the targets: keep the others' results
         with open(path, encoding="utf-8") as fh:
             before = json.load(fh)
         names = {e["name"] for e in run["targets"]}
         order = [t.name for t in apps.load()]
-        merged = [e for e in before.get("targets", []) if e["name"] not in names] + run[
-            "targets"
-        ]
+        merged = [e for e in before.get("targets", []) if e["name"] not in names] + run["targets"]
         run["targets"] = sorted(merged, key=lambda e: order.index(e["name"]))
         # What an earlier run of the day left out and this one has run is no
         # longer missing.
         have = {e["name"] for e in run["targets"]}
         run["not_run"] = sorted(
-            {*before.get("not_run", []), *run.get("not_run", [])} - have,
-            key=order.index,
+            {*before.get("not_run", []), *run.get("not_run", [])} - have, key=order.index
         )
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(run, fh, indent=1, sort_keys=True)
@@ -418,11 +358,7 @@ def _commit() -> str:
         text=True,
         check=False,
     )
-    return (
-        f"at commit {done.stdout.strip()}"
-        if done.returncode == 0
-        else "(commit unknown)"
-    )
+    return f"at commit {done.stdout.strip()}" if done.returncode == 0 else "(commit unknown)"
 
 
 def _usable(system: Any, key: str) -> bool:
