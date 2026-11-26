@@ -18,7 +18,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
-import { EditionLock } from "@/features/targets/EditionLock";
+import { EditionLock } from "@/features/licensing/EditionLock";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { TrackerConnection, TrackerProvider, TrackerSyncResult } from "@/lib/types_platform";

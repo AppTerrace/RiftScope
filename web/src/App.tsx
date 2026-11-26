@@ -6,7 +6,6 @@ import { useAuth } from "@/features/auth/useAuth";
 import { useSsoReturn } from "@/features/auth/useSsoReturn";
 import { ProjectDetailPage } from "@/features/projects/ProjectDetailPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
-import { FindingPage } from "@/features/findings/FindingPage";
 import { FindingsPage } from "@/features/findings/FindingsPage";
 import { HomePage } from "@/features/home/HomePage";
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
@@ -34,6 +33,8 @@ const OfflinePage = lazyPage(() => import("@/features/system/OfflinePage").then(
 const ScanConfigurationPage = lazyPage(() =>
   import("@/features/system/ScanConfigurationPage").then((m) => m.ScanConfigurationPage),
 );
+// A finding's own page is opened from a list: fetched the first time one is.
+const FindingPage = lazyPage(() => import("@/features/findings/FindingPage").then((m) => m.FindingPage));
 const ApprovalsPage = lazyPage(() => import("@/features/approvals/ApprovalsPage").then((m) => m.ApprovalsPage));
 const ReportsPage = lazyPage(() => import("@/features/reports/ReportsPage").then((m) => m.ReportsPage));
 const UsersPage = lazyPage(() => import("@/features/users/UsersPage").then((m) => m.UsersPage));

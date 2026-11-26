@@ -50,7 +50,7 @@ import type {
 } from "@/lib/types";
 import type { ScanSettingsPayload } from "@/lib/types_ext";
 import type { ScanPreset } from "@/lib/types_scans";
-import { EditionLock } from "./EditionLock";
+import { EditionLock } from "@/features/licensing/EditionLock";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { DEFAULT_PORTS, portsFrom, portsProblem } from "./ports";
 import { PortsField } from "./PortsField";

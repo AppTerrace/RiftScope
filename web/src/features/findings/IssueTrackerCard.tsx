@@ -10,7 +10,7 @@ import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Finding } from "@/lib/types";
 import type { FindingIssue, TrackerProvider } from "@/lib/types_platform";
-import { EditionLock } from "./EditionLock";
+import { EditionLock } from "@/features/licensing/EditionLock";
 
 const TRACKER: Record<TrackerProvider, string> = { jira: "Jira", github: "GitHub" };
 

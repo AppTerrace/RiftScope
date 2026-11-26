@@ -58,7 +58,7 @@ import { DeleteProjectDialog } from "@/features/projects/DeleteProjectDialog";
 import { TrackerPanel } from "@/features/projects/TrackerPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
-import { EditionLock } from "@/features/targets/EditionLock";
+import { EditionLock } from "@/features/licensing/EditionLock";
 import { OpenFindingsCell } from "@/features/targets/SeverityBar";
 import { PendingLetters, VerifyWithLetterDialog } from "@/features/targets/SharedLetter";
 import { TARGET_CELL } from "@/features/targets/TargetAddress";

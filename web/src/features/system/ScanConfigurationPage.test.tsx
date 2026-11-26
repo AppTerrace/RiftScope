@@ -104,7 +104,7 @@ describe("the Nuclei templates tab", () => {
       }
       return undefined;
     });
-    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=templates" });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=templates" });
     await screen.findByText("No templates yet.");
     // The button owns the file input just before it.
     const input = screen.getByRole("button", { name: "Upload templates" }).previousElementSibling;
@@ -125,7 +125,7 @@ describe("ScanConfigurationPage tabs", () => {
 
   it("opens on Engine and asks the API only for the open tab", async () => {
     const { calls } = serve();
-    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration" });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration" });
     const tabs = within(screen.getByRole("tablist", { name: "Scan configuration sections" })).getAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual([
       "Engine",
@@ -145,7 +145,7 @@ describe("ScanConfigurationPage tabs", () => {
 
   it("switches tab on click and loads that part", async () => {
     const { calls } = serve();
-    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration" });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration" });
     await userEvent.click(screen.getByRole("tab", { name: "APK rules" }));
     expect(screen.getByRole("tab", { name: "APK rules" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("App is debuggable")).toBeInTheDocument();
@@ -157,11 +157,11 @@ describe("ScanConfigurationPage tabs", () => {
 
   it("opens the tab named in the URL, and Engine for a name it does not know", async () => {
     serve();
-    const first = renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=apk" });
+    const first = renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=apk" });
     expect(await screen.findByText("App is debuggable")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "APK rules" })).toHaveAttribute("aria-selected", "true");
     first.unmount();
-    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=nonsense" });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=nonsense" });
     expect(screen.getByRole("tab", { name: "Engine" })).toHaveAttribute("aria-selected", "true");
   });
 });
@@ -170,7 +170,7 @@ describe("APK rules", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const open = (permissions = ADMIN) =>
-    renderApp(<ScanConfigurationPage />, { permissions, url: "/system/scan-configuration?tab=apk" });
+    renderApp(<ScanConfigurationPage />, { permissions, url: "/admin/scan-configuration?tab=apk" });
 
   it("lists the rules check by check with their CWE and OWASP category", async () => {
     serve([rule(), rule({ ...CIPHER, cwe: "CWE-326", origin: "overridden" })]);
@@ -282,12 +282,12 @@ describe("where the rules come from", () => {
 
   it("names the vendor's package, or says the rules are built in", async () => {
     serveHeaders([{ ...CSP, enabled: true, origin: "builtin", default: CSP, drift: [] }]);
-    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=headers" });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=headers" });
     expect(await screen.findByText("vendor · web-rules 2026.11.03.1")).toBeInTheDocument();
     vi.unstubAllGlobals();
 
     serveHeaders([{ ...CSP, enabled: true, origin: "builtin", default: CSP }], null);
-    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=headers" });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=headers" });
     expect(await screen.findByText("built-in")).toBeInTheDocument();
   });
 
@@ -296,7 +296,7 @@ describe("where the rules come from", () => {
     const { puts } = serveHeaders([
       { ...CSP, enabled: true, origin: "overridden", default: { ...CSP, severity: "low" }, drift },
     ]);
-    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=headers" });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=headers" });
     expect(await screen.findByText("Vendor changed since your override")).toBeInTheDocument();
     expect(screen.getByText(/severity: vendor medium → low; yours is high and stays in force/)).toBeInTheDocument();
 
@@ -312,7 +312,7 @@ describe("where the rules come from", () => {
 
   it("keeps an override of a rule the vendor removed, out of use, with only a way to delete it", async () => {
     serveHeaders([{ ...CSP, enabled: false, origin: "retired", default: null, drift: [] }]);
-    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=headers" });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=headers" });
     expect(await screen.findByText("removed by vendor")).toBeInTheDocument();
     expect(screen.getByText(/kept but no scan uses it/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Delete content-security-policy" })).toBeInTheDocument();
@@ -338,7 +338,7 @@ describe("where the rules come from", () => {
       }
       return undefined;
     });
-    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=templates" });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=templates" });
     const notice = await screen.findByRole("status");
     expect(notice).toHaveTextContent("The vendor's templates (2026.11.10.1, 4,210 templates) are installed but not used");
     expect(notice).toHaveTextContent("Remove the upload to use them.");
@@ -353,7 +353,7 @@ describe("where the rules come from", () => {
       }
       return undefined;
     });
-    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration" });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration" });
     const doc = {
       version: 1,
       settings: { rate_active: 2, apk_rules: { debuggable: { cwe: "CWE-215" } } },

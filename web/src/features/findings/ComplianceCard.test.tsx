@@ -58,7 +58,7 @@ describe("ComplianceCard", () => {
     await userEvent.click(screen.getByRole("button", { name: "About Compliance" }));
     expect(
       within(screen.getByRole("dialog", { name: "About Compliance" })).getByRole("link", { name: "AI Console" }),
-    ).toHaveAttribute("href", "/system/ai");
+    ).toHaveAttribute("href", "/admin/ai");
     await userEvent.keyboard("{Escape}");
 
     await userEvent.click(screen.getByRole("button", { name: "Propose a mapping" }));

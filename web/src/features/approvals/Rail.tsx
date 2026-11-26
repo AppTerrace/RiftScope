@@ -121,7 +121,7 @@ export function ApprovalPolicy() {
         )}
         {can("system:manage") && (
           <Link
-            to="/system/scan-configuration"
+            to="/admin/scan-configuration"
             className="block text-xs font-medium text-accent-text hover:text-fg hover:underline"
           >
             Change in Scan configuration

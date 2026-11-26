@@ -28,7 +28,7 @@ import { TARGET_AUTH_KIND } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { TargetAuth, TargetAuthKind, TargetAuthTestResult, TargetIdentity } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
-import { EditionLock } from "./EditionLock";
+import { EditionLock } from "@/features/licensing/EditionLock";
 
 type Kind = TargetAuthKind;
 

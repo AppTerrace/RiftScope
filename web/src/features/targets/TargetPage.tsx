@@ -42,7 +42,7 @@ import type { FindingRow, Flow, Project, ScanRow, SpecDocument } from "@/lib/typ
 import type { TargetRow } from "@/lib/types_ext";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { DeleteTargetDialog } from "./DeleteTargetDialog";
-import { EditionLock } from "./EditionLock";
+import { EditionLock } from "@/features/licensing/EditionLock";
 import { SchedulesPanel } from "./SchedulesPanel";
 import { TargetAuthPanel } from "./TargetAuthPanel";
 import { TargetOverview, type TargetTab } from "./TargetOverview";

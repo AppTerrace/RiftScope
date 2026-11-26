@@ -254,8 +254,9 @@ describe("a target's overview", () => {
     expect(within(items[2]!).getByRole("button", { name: "Why it failed" })).toBeInTheDocument();
     expect(within(items[3]!).getByText("Stopped after 30 s")).toBeInTheDocument();
 
+    // The waiting plan opens as the plan review, summary first.
     await userEvent.click(within(items[0]!).getByRole("button", { name: "Review plan" }));
-    expect(await screen.findByRole("dialog", { name: "Scan detail" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Review scan plan" })).toBeInTheDocument();
   });
 
   it("puts what to do next beside the results, with the authorization and the coverage", async () => {

@@ -68,7 +68,7 @@ export function ApprovalsPage() {
       p.agent === "planner" ? p.subject_id : p.agent === "input_tests" ? scanTarget.get(p.subject_id) : undefined;
     const page = pageOf(targetId);
     if (page) return { name: nameOf(targetId), to: page, review: "Open the target" };
-    return { name: null, to: "/system/ai", review: "Read the proposal" };
+    return { name: null, to: "/admin/ai", review: "Read the proposal" };
   }
 
   function card(i: ApprovalItem) {

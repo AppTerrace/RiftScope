@@ -215,7 +215,7 @@ export function ScanInputs({ scan }: { scan: Scan }) {
           {proposal && (
             <p role="status" className="mb-1.5 border-l-2 border-accent-line px-3 py-1.5 text-xs text-fg">
               Proposed: {proposal.title}.{" "}
-              <Link to="/system/ai" className="underline underline-offset-2">
+              <Link to="/admin/ai" className="underline underline-offset-2">
                 Review it in the AI console
               </Link>
               .

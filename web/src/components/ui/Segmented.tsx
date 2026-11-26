@@ -49,7 +49,7 @@ export function Segmented<T extends string>({
           {/* The space keeps "All 4" two words for a screen reader; a flex row does not draw it. */}
           {o.count !== undefined && " "}
           {o.count !== undefined && (
-            <span className="font-mono text-2xs text-fg-subtle tabular-nums">{o.count}</span>
+            <span className="font-mono text-2xs text-fg-subtle tabular-nums">{o.count.toLocaleString()}</span>
           )}
         </ToggleGroup.Item>
       ))}

@@ -43,7 +43,7 @@ export function ComplianceCard({ finding: f }: { finding: Finding }) {
             </p>
             <p>
               A mapping is proposed here and approved in the{" "}
-              <Link to="/system/ai" className="text-fg underline underline-offset-2">
+              <Link to="/admin/ai" className="text-fg underline underline-offset-2">
                 AI Console
               </Link>
               .

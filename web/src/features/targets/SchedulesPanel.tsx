@@ -52,7 +52,7 @@ import {
   WEEKDAYS,
   type CadenceDraft,
 } from "./schedules";
-import { EditionLock } from "./EditionLock";
+import { EditionLock } from "@/features/licensing/EditionLock";
 
 /** A target's recurring scans. A schedule runs only under a standing approval,
  *  never runs destructive checks, and each run goes through the queue and the

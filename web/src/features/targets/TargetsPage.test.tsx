@@ -123,10 +123,10 @@ describe("TargetsPage", () => {
     const filters = screen.getByRole("radiogroup", { name: "Filter targets" });
     // A mobile app is neither locked nor unverified: it has no gate.
     expect(within(filters).getAllByRole("radio").map((r) => r.textContent)).toEqual([
-      "All5",
-      "Ready to scan2",
-      "Locked2",
-      "Unverified1",
+      "All 5",
+      "Ready to scan 2",
+      "Locked 2",
+      "Unverified 1",
     ]);
     await userEvent.click(within(filters).getByRole("radio", { name: /Ready to scan/ }));
     expect(screen.getAllByRole("link", { name: /Shop web|api\.example|Admin portal|Portal|Shop app/ }).map((a) => a.textContent)).toEqual([
