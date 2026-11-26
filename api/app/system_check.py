@@ -1,0 +1,467 @@
+"""The system check: is this installation able to do what it is asked to?
+
+A scan that cannot start its browser, or an engine that is not in the image,
+used to be found out inside a scan's result. This looks first, and says each
+thing in a line an administrator can act on: the database, the process that
+runs scans, the scan's browser (and whether it runs with its sandbox), the
+engines, the callback listener, mail, updates, the address and the disk.
+
+A check is ``ok``, a ``warning`` (it works, and something about it should be
+known), a ``problem`` (something that was set up does not work) or ``off`` (an
+optional part nobody configured). Nothing here sends anything to a target.
+
+Where scans run in a worker, what the worker found of *its* host is what
+counts: it looks once when it starts (:func:`executor_environment`) and
+reports it with its heartbeat. The API process looks at its own host when
+asked: it runs the scans itself when there is no worker, and "Test login"
+starts a browser there either way.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import tempfile
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+
+log = logging.getLogger("riftscope.system_check")
+
+OK, WARNING, PROBLEM, OFF = "ok", "warning", "problem", "off"
+
+# Free space under which uploads, decompiled apps and reports are at risk.
+LOW_DISK_BYTES = 2 * 1024**3
+
+SANDBOX_FIX = (
+    "Run the container with the Docker profile deploy/seccomp-chromium.json "
+    '(security_opt: "seccomp=./deploy/seccomp-chromium.json"), which allows the '
+    "user namespaces Chromium's sandbox needs."
+)
+
+
+@dataclass
+class Check:
+    key: str
+    label: str
+    state: str
+    # What was found, in a sentence.
+    says: str
+    # What to do about it ("" where nothing is to be done).
+    fix: str = ""
+    # Which process this is about, where it is about one ("" otherwise).
+    where: str = ""
+
+
+def _engines() -> dict[str, bool]:
+    from app.apk import decompile
+    from app.enums import ScanEngine
+    from app.scanning.engines import ENGINES, zap_available
+
+    tools = decompile.tools()
+    return {
+        "nuclei": ENGINES[ScanEngine.NUCLEI].is_available(),
+        "zap": zap_available(),
+        "jadx": tools["jadx"].available,
+        "apktool": tools["apktool"].available,
+    }
+
+
+def executor_environment() -> dict[str, Any]:
+    """What a scan would find of the host this process runs on. Starts and
+    stops Chromium once (a few seconds)."""
+    from app.scanning import render
+
+    return {
+        "browser": render.probe(),
+        "engines": _engines(),
+        "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+
+
+# ── the checks ───────────────────────────────────────────────────────────────
+
+
+def _database(db: Session) -> Check:
+    try:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        import app as package
+
+        root = os.path.dirname(os.path.dirname(package.__file__))
+        config = Config(os.path.join(root, "alembic.ini"))
+        config.set_main_option("script_location", os.path.join(root, "alembic"))
+        head = ScriptDirectory.from_config(config).get_current_head()
+        at = db.scalar(text("SELECT version_num FROM alembic_version"))
+    except Exception as e:
+        log.warning("the database's revision could not be read: %s", e)
+        return Check(
+            "database", "Database", WARNING, "The database answers; its revision could not be read."
+        )
+    if at == head:
+        return Check(
+            "database", "Database", OK, f"Reachable, and at this version's revision ({at})."
+        )
+    return Check(
+        "database",
+        "Database",
+        PROBLEM,
+        f"The database is at revision {at}; this version expects {head}.",
+        "Restart the api container: it applies the migrations when it starts.",
+    )
+
+
+def _executor(db: Session) -> tuple[Check, list[Any]]:
+    from app.scanning import dispatch, monitor
+
+    external = dispatch.is_external()
+    snap = monitor.snapshot(
+        db, external=external, timeout=get_settings().scan_executor_timeout_seconds
+    )
+    alive = [
+        e for e in monitor.executors(db, get_settings().scan_executor_timeout_seconds) if not e.gone
+    ]
+    danger = [a for a in snap["alerts"] if a.get("level") == "danger"]
+    if danger:
+        return (
+            Check(
+                "executor",
+                "Scan executor",
+                PROBLEM,
+                str(danger[0].get("message") or "Nothing is running the scans."),
+                "Start the worker service (python -m app.worker), or set RS_SCAN_WORKER=embedded "
+                "to have the API run scans itself."
+                if external
+                else "Restart the api container.",
+            ),
+            alive,
+        )
+    if external:
+        names = ", ".join(e.owner for e in alive if e.kind == "worker") or "none reporting yet"
+        return (
+            Check(
+                "executor",
+                "Scan executor",
+                OK if any(e.kind == "worker" for e in alive) else WARNING,
+                f"Scans run in a separate worker ({names}); restarting the API does not end them.",
+                ""
+                if any(e.kind == "worker" for e in alive)
+                else "Start the worker service: approved scans wait in the queue until "
+                "one reports.",
+            ),
+            alive,
+        )
+    return (
+        Check(
+            "executor",
+            "Scan executor",
+            WARNING,
+            "Scans run inside the API process: restarting or redeploying the API ends "
+            "the scans that are running.",
+            "Run the worker service and set RS_SCAN_WORKER=external (deploy/README.md, "
+            '"Running scans in a separate worker").',
+        ),
+        alive,
+    )
+
+
+def _browser(found: dict[str, Any] | None, where: str, key: str) -> Check:
+    label = "Scan browser"
+    if not found:
+        return Check(
+            key,
+            label,
+            WARNING,
+            "This worker has not said yet whether its browser starts.",
+            "It looks when it starts: check again in a minute, or restart a worker "
+            "that runs an older version.",
+            where,
+        )
+    version = f"Chromium {found.get('version')}" if found.get("version") else "Chromium"
+    if not found.get("started"):
+        return Check(
+            key,
+            label,
+            PROBLEM,
+            f"The browser does not start: {found.get('why') or 'no reason was given'}. "
+            "Pages are not rendered, forms a script sends are not tested and a "
+            "browser sign-in fails.",
+            SANDBOX_FIX
+            if "sandbox" in str(found.get("why", "")).lower()
+            else "Rebuild the image with network access: Node, Playwright and Chromium "
+            "come with it.",
+            where,
+        )
+    if found.get("sandboxed"):
+        return Check(key, label, OK, f"{version} starts, with its sandbox.", "", where)
+    asked = found.get("mode") == "off"
+    return Check(
+        key,
+        label,
+        WARNING,
+        f"{version} starts, without its sandbox"
+        + (" (RS_RENDER_SANDBOX=off)." if asked else ": this host does not allow it.")
+        + " A target's pages then run in a browser that is not walled off from the "
+        "scanner's container.",
+        SANDBOX_FIX + (" Then set RS_RENDER_SANDBOX=auto." if asked else ""),
+        where,
+    )
+
+
+def _nuclei(db: Session, has_binary: bool) -> Check:
+    from app.scanning import nuclei
+
+    try:
+        found = nuclei.availability(db)
+    except Exception as e:
+        log.warning("Nuclei's templates could not be looked at: %s", e)
+        return Check("nuclei", "Nuclei", WARNING, "Its templates could not be looked at.")
+    if not has_binary:
+        return Check(
+            "nuclei",
+            "Nuclei",
+            WARNING,
+            "Nuclei is not in this image: plans cannot include it.",
+            "Rebuild the image with network access (it is downloaded at build time), "
+            "or use a released image.",
+        )
+    if not found.get("templates"):
+        return Check(
+            "nuclei",
+            "Nuclei",
+            WARNING,
+            "Nuclei is installed and has no templates: plans cannot include it.",
+            "Upload a template archive under Admin → Scan configuration, or install a "
+            "content bundle under Admin → Licensing.",
+        )
+    count = found.get("count")
+    source = {"mounted": "a mounted directory", "uploaded": "an upload"}.get(
+        str(found.get("source")), "the vendor's content"
+    )
+    return Check(
+        "nuclei",
+        "Nuclei",
+        OK,
+        f"Installed, with {count:,} templates from {source}."
+        if isinstance(count, int)
+        else f"Installed, with templates from {source}.",
+    )
+
+
+def _tool(key: str, label: str, present: bool, without: str) -> Check:
+    if present:
+        return Check(key, label, OK, "Installed.")
+    return Check(
+        key,
+        label,
+        WARNING,
+        f"Not in this image: {without}",
+        "Rebuild the image with network access (it is downloaded at build time), "
+        "or use a released image.",
+    )
+
+
+def _mobsf() -> Check:
+    from app.apk import mobsf
+
+    if not mobsf.configured():
+        return Check(
+            "mobsf",
+            "MobSF",
+            OFF,
+            "Not configured: the deep analysis of an uploaded app is skipped.",
+            "Set RS_MOBSF_URL and RS_MOBSF_API_KEY to use it.",
+        )
+    try:
+        settings = get_settings()
+        with mobsf.MobsfClient(settings.mobsf_url, settings.mobsf_api_key) as client:
+            client.ping()
+    except mobsf.MobsfError as e:
+        return Check(
+            "mobsf",
+            "MobSF",
+            PROBLEM,
+            f"{e}.",
+            "Check that the mobsf service is running and that both sides have the same "
+            "RS_MOBSF_API_KEY.",
+        )
+    except Exception as e:
+        return Check("mobsf", "MobSF", PROBLEM, f"MobSF could not be asked ({type(e).__name__}).")
+    return Check("mobsf", "MobSF", OK, "Reachable, and it accepts the key.")
+
+
+def _callback(db: Session) -> Check:
+    from app.oast import store, tokens
+
+    if not tokens.public_url():
+        return Check(
+            "callback",
+            "Callback listener",
+            OFF,
+            "Not configured: out-of-band checks (a target that fetches what it is handed) "
+            "are not planned.",
+            "Set RS_OAST_PUBLIC_URL and start the callback service to use them.",
+        )
+    if store.listening(db):
+        return Check("callback", "Callback listener", OK, "Configured, and the listener reports.")
+    return Check(
+        "callback",
+        "Callback listener",
+        PROBLEM,
+        "An address is configured and no listener has reported lately.",
+        "Start the callback service (docker compose --profile callback up -d).",
+    )
+
+
+def _mail() -> Check:
+    s = get_settings()
+    if not s.smtp_host:
+        return Check(
+            "mail",
+            "Email",
+            OFF,
+            "Not configured: notifications are not sent by email.",
+            "Set RS_SMTP_HOST (and RS_SMTP_PORT, RS_SMTP_USER, RS_SMTP_PASSWORD, RS_SMTP_FROM).",
+        )
+    return Check(
+        "mail",
+        "Email",
+        OK,
+        f"Configured ({s.smtp_host}:{s.smtp_port}). Send a test from Admin → Notifications.",
+    )
+
+
+def _updates() -> Check:
+    from app.offline import online
+
+    s = get_settings()
+    if s.air_gapped:
+        return Check(
+            "updates",
+            "Updates",
+            OFF,
+            "Air-gapped: licenses and content are installed from files.",
+        )
+    if not online.base_url(s):
+        return Check(
+            "updates",
+            "Updates",
+            OFF,
+            "No Update Server is configured: licenses and content are installed from files.",
+            "Set RS_UPDATE_SERVER_URL to check for updates from Admin → Licensing.",
+        )
+    if problem := online.problem(s):
+        return Check("updates", "Updates", PROBLEM, f"{problem}.")
+    return Check(
+        "updates",
+        "Updates",
+        OK,
+        "An Update Server is configured. Check for updates from Admin → Licensing.",
+    )
+
+
+def _address() -> Check:
+    s = get_settings()
+    url = (s.public_url or "").strip()
+    local = any(h in url for h in ("://localhost", "://127.0.0.1", "://[::1]"))
+    if url.lower().startswith("https://"):
+        return Check("address", "Address", OK, f"Served at {url}, over TLS.")
+    if local:
+        return Check(
+            "address",
+            "Address",
+            WARNING,
+            f"Served at {url}: links in notifications and reports point to this machine only.",
+            "Set RS_PUBLIC_URL to the address people use.",
+        )
+    return Check(
+        "address",
+        "Address",
+        WARNING,
+        f"Served at {url}, without TLS: sign-in cookies and target credentials cross the "
+        "network in the clear.",
+        "Put it behind a proxy that terminates TLS and set RS_PUBLIC_URL to the https address.",
+    )
+
+
+def _disk() -> Check:
+    worst: tuple[int, str] | None = None
+    for path in dict.fromkeys((get_settings().offline_data_dir, tempfile.gettempdir())):
+        try:
+            there = path if os.path.exists(path) else os.path.dirname(path) or "."
+            free = shutil.disk_usage(there).free
+        except OSError:
+            continue
+        if worst is None or free < worst[0]:
+            worst = (free, path)
+    if worst is None:
+        return Check("disk", "Disk", WARNING, "Free space could not be read.")
+    free, path = worst
+    gb = free / 1024**3
+    if free < LOW_DISK_BYTES:
+        return Check(
+            "disk",
+            "Disk",
+            WARNING,
+            f"{gb:.1f} GB free at {path}: uploads, decompiled apps and reports may not fit.",
+            "Free space on the host, or move the content volume to a larger disk.",
+        )
+    return Check("disk", "Disk", OK, f"{gb:.0f} GB free.")
+
+
+def run(db: Session) -> dict[str, Any]:
+    """Every check, and how they stand together."""
+    from app.scanning import dispatch
+
+    checks: list[Check] = [_database(db)]
+    executor, alive = _executor(db)
+    checks.append(executor)
+
+    # This process: it runs the scans where there is no worker, and "Test
+    # login" starts a browser here either way.
+    here = executor_environment()
+    external = dispatch.is_external()
+    workers = [e for e in alive if e.kind == "worker"]
+    if external:
+        for e in workers:
+            env = e.environment or {}
+            checks.append(_browser(env.get("browser"), f"worker {e.owner}", f"browser:{e.owner}"))
+        checks.append(_browser(here["browser"], "API (Test login)", "browser:api"))
+    else:
+        checks.append(_browser(here["browser"], "", "browser"))
+    # The engines of the process that scans: a worker's own account where one
+    # has given it, this process's otherwise (they are built from one image).
+    engines = here["engines"]
+    for e in workers if external else []:
+        told = (e.environment or {}).get("engines")
+        if isinstance(told, dict):
+            engines = {**engines, **{k: bool(v) for k, v in told.items()}}
+            break
+    checks.append(_nuclei(db, engines["nuclei"]))
+    checks.append(_tool("zap", "ZAP", engines["zap"], "plans cannot include ZAP."))
+    checks.append(
+        _tool(
+            "decompilers",
+            "jadx and apktool",
+            engines["jadx"] and engines["apktool"],
+            "an uploaded Android app is not decompiled, so its code is not reviewed.",
+        )
+    )
+    checks += [_mobsf(), _callback(db), _mail(), _updates(), _address(), _disk()]
+
+    counts = {
+        state: sum(1 for c in checks if c.state == state) for state in (OK, WARNING, PROBLEM, OFF)
+    }
+    return {
+        "generated_at": datetime.now(UTC),
+        "ok": counts[PROBLEM] == 0,
+        "counts": counts,
+        "checks": [asdict(c) for c in checks],
+    }

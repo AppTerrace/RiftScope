@@ -505,6 +505,10 @@ class ScanExecutor(Base):
     stopped: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # What it found of its host once it had started: whether the scan's
+    # browser starts there, and the engines its image has
+    # (app/system_check.py, ``executor_environment``). NULL until it has looked.
+    environment: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
 
 class ScanLiveProgress(Base):

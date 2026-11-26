@@ -39,7 +39,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -99,6 +99,7 @@ class ExecutorView:
     poll_seconds: float
     running: int
     state: str
+    environment: dict | None = None
 
     @property
     def gone(self) -> bool:
@@ -160,9 +161,22 @@ def executors(db: Session, timeout: float) -> list[ExecutorView]:
             poll_seconds=e.poll_seconds,
             running=e.running,
             state=_state(float(s or 0.0), e.poll_seconds, timeout, e.stopped),
+            environment=e.environment if isinstance(e.environment, dict) else None,
         )
         for e, s in rows
     ]
+
+
+def note_environment(db: Session, owner: str, environment: dict[str, Any]) -> bool:
+    """What ``owner`` found of its host. False where it has no row yet (it
+    has not reported once). The caller commits."""
+    done = db.execute(
+        update(ScanExecutor)
+        .where(ScanExecutor.owner == owner)
+        .values(environment=environment)
+        .returning(ScanExecutor.owner)
+    )
+    return done.first() is not None
 
 
 def held_by_another(db: Session, owner: str, timeout: float) -> ExecutorView | None:

@@ -44,6 +44,7 @@ from app.schemas import (
     ScanConfigImportOut,
     ScanMonitorOut,
     ScanSettingsOut,
+    SystemCheckOut,
     SystemStateOut,
     WordlistBulkIn,
     WordlistBulkOut,
@@ -93,6 +94,30 @@ def scan_monitor(
     if strict and not snap["ok"]:
         response.status_code = http_status.HTTP_503_SERVICE_UNAVAILABLE
     return ScanMonitorOut.model_validate(snap)
+
+
+@router.get("/checks", response_model=SystemCheckOut)
+def system_checks(
+    _: Manager,
+    db: DbSession,
+    response: Response,
+    strict: Annotated[bool, Query()] = False,
+) -> SystemCheckOut:
+    """Whether this installation can do what it is asked to: the database,
+    the process that runs scans, the scan's browser and whether it runs with
+    its sandbox, the engines, the callback listener, mail, updates, the
+    address and the disk — each in a sentence, with what to do about it.
+
+    For an administrator (Admin → System check) and for a monitoring system:
+    with ``?strict=true`` the answer is 503 while a check stands at
+    ``problem``. Asking starts and stops Chromium once in this process, so it
+    takes a few seconds. Nothing is sent to a target."""
+    from app import system_check
+
+    found = system_check.run(db)
+    if strict and not found["ok"]:
+        response.status_code = http_status.HTTP_503_SERVICE_UNAVAILABLE
+    return SystemCheckOut.model_validate(found)
 
 
 @router.post("/kill-switch", response_model=SystemStateOut, status_code=http_status.HTTP_200_OK)
