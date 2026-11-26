@@ -41,6 +41,7 @@ import { dateTime, windowPhase, zonedTime, zoneName } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Criticality, Project, Organization } from "@/lib/types";
+import type { TargetRow } from "@/lib/types_ext";
 import { usePagination, useStoredPageSize } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useSort } from "@/lib/useSort";
@@ -49,10 +50,13 @@ const STATUS_FILTERS = ["all", "active", "draft", "closed"] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
 
 const CRITICALITY_RANK: Criticality[] = ["low", "medium", "high", "critical"];
-type SortKey = "project" | "pic" | "status" | "criticality" | "window" | "created";
-const SORT: Record<SortKey, (e: Project) => string | number | null> = {
+type SortKey = "project" | "pic" | "targets" | "status" | "criticality" | "window" | "created";
+/** A project with how many targets it has (null until they are counted). */
+type Row = Project & { target_count: number | null };
+const SORT: Record<SortKey, (e: Row) => string | number | null> = {
   project: (e) => e.name,
   pic: (e) => e.pic || null,
+  targets: (e) => e.target_count,
   status: (e) => PROJECT_STATUS[e.status].label,
   criticality: (e) => CRITICALITY_RANK.indexOf(e.criticality),
   // Soonest-closing first when ascending.
@@ -75,6 +79,15 @@ export function ProjectsPage() {
     queryKey: ["projects"],
     queryFn: () => api.get<Project[]>("/projects"),
   });
+  // How many targets each project has: the one list the Targets page reads
+  // already, so no request per project. Someone who may not read targets
+  // (a client viewer) has no such column.
+  const canTargets = can("targets:read");
+  const targets = useQuery({
+    queryKey: ["targets"],
+    queryFn: () => api.get<TargetRow[]>("/targets"),
+    enabled: canTargets,
+  });
 
   // Search first, so the status tabs count what each would show.
   const searched = useMemo(() => {
@@ -92,10 +105,13 @@ export function ProjectsPage() {
     return c;
   }, [searched]);
 
-  const filtered = useMemo(
-    () => searched.filter((e) => filter === "all" || e.status === filter),
-    [searched, filter],
-  );
+  const filtered = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of targets.data ?? []) counts.set(t.project_id, (counts.get(t.project_id) ?? 0) + 1);
+    return searched
+      .filter((e) => filter === "all" || e.status === filter)
+      .map((e): Row => ({ ...e, target_count: targets.data ? (counts.get(e.id) ?? 0) : null }));
+  }, [searched, filter, targets.data]);
   const { sort, toggle, sorted } = useSort(filtered, SORT, { key: "created", dir: "desc" });
   const [pageSize, setPageSize] = useStoredPageSize(PAGE_SIZE_KEY, PAGE_SIZES, PAGE_SIZES[0]);
   const paging = usePagination(sorted, pageSize);
@@ -151,15 +167,23 @@ export function ProjectsPage() {
             <>
             <Table
               // Spelled out, not computed: Tailwind only generates classes it can read in the source.
-              // Narrower, in this order: Created, Description, Criticality, Window, PIC.
-              className="@max-5xl:[&_tr>*:nth-child(7)]:hidden @max-4xl:[&_tr>*:nth-child(2)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(6)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+              // Narrower, in this order: Created, Description, Criticality, Window,
+              // Person in charge, Targets.
+              className={
+                canTargets
+                  ? "@max-5xl:[&_tr>*:nth-child(8)]:hidden @max-4xl:[&_tr>*:nth-child(2)]:hidden @max-2xl:[&_tr>*:nth-child(6)]:hidden @max-xl:[&_tr>*:nth-child(7)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden @max-md:[&_tr>*:nth-child(4)]:hidden"
+                  : "@max-5xl:[&_tr>*:nth-child(7)]:hidden @max-4xl:[&_tr>*:nth-child(2)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(6)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+              }
               framed={false}
             >
               <Thead>
                 <Tr>
                   <SortTh sortKey="project" sort={sort} onSort={toggle}>Project</SortTh>
                   <Th>Description</Th>
-                  <SortTh sortKey="pic" sort={sort} onSort={toggle}>PIC</SortTh>
+                  <SortTh sortKey="pic" sort={sort} onSort={toggle}>Person in charge</SortTh>
+                  {canTargets && (
+                    <SortTh sortKey="targets" sort={sort} onSort={toggle}>Targets</SortTh>
+                  )}
                   <SortTh sortKey="status" sort={sort} onSort={toggle}>Status</SortTh>
                   <SortTh sortKey="criticality" sort={sort} onSort={toggle}>Criticality</SortTh>
                   <SortTh sortKey="window" sort={sort} onSort={toggle}>Window</SortTh>
@@ -205,6 +229,11 @@ export function ProjectsPage() {
                           <span className="text-xs text-fg-subtle">—</span>
                         )}
                       </Td>
+                      {canTargets && (
+                        <Td className="font-mono text-xs text-fg-muted tabular-nums">
+                          {e.target_count === null ? "—" : e.target_count.toLocaleString()}
+                        </Td>
+                      )}
                       <Td>
                         <StatusDot
                           tone={st.tone}
@@ -386,12 +415,12 @@ function CreateProjectDialog() {
               onChange={(e) => setForm({ ...form, description: e.target.value })}
             />
           </Field>
-          <Field id="eng-pic" label="PIC" hint="The person in charge of the project.">
+          <Field id="eng-pic" label="Person in charge" hint="Optional">
             <Input
               id="eng-pic"
               maxLength={200}
               aria-describedby="eng-pic-hint"
-              placeholder="Name, title"
+              placeholder="Name, title, how to reach them"
               value={form.pic}
               onChange={(e) => setForm({ ...form, pic: e.target.value })}
             />

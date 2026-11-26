@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { toastStore } from "@/lib/toast";
 import type { Project, Report } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
+import { entitlements } from "@/test/entitlements";
 import { apiError, renderApp, stubApi } from "@/test/harness";
 import { ProjectDetailPage } from "./ProjectDetailPage";
 
@@ -125,7 +126,9 @@ describe("ProjectDetailPage", () => {
       path === "/projects/p1/close" && method === "POST" ? apiError(409, "A scan is still running") : undefined,
     );
     renderPage(["projects:read", "projects:manage", "targets:read"]);
-    await userEvent.click(await screen.findByRole("button", { name: "Close" }));
+    // Closing is under More actions, and asks first.
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Close project…" }));
     await userEvent.click(screen.getByRole("button", { name: "Close project" }));
     await vi.waitFor(() =>
       expect(toastStore.getSnapshot()).toContainEqual(
@@ -190,8 +193,13 @@ describe("ProjectDetailPage · what the RoE authorizes on the network", () => {
     serveGrants(project({ status: "draft", roe_document: null, roe_signed_by: "", roe_signed_on: null }));
     renderPage(["projects:read", "projects:manage"], "settings");
     expect(await screen.findByRole("switch", { name: "Allow port scans" })).toBeEnabled();
-    // The destructive grant still does.
-    expect(screen.getByText("Complete the signed Rules of Engagement first.")).toBeInTheDocument();
+    // The destructive grant still does, and says what it waits for.
+    expect(
+      screen.getByText(
+        "Missing from the Rules of Engagement: the signed document, who signed it and the date it was signed.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Allow destructive scans" })).not.toBeInTheDocument();
   });
 
   it("shows someone who is not a manager what is allowed, and why they cannot change it", async () => {
@@ -296,21 +304,38 @@ describe("ProjectDetailPage · deleting the project", () => {
       return undefined;
     });
 
+  /** Opens the header's More actions and returns the menu. */
+  async function moreActions() {
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    return within(await screen.findByRole("menu"));
+  }
+
   it("is offered to an admin only", async () => {
-    served();
+    // A lead of an open project gets a menu with Close only.
+    const open = serve(project(), () => undefined);
     const lead = renderWithList(["projects:read", "projects:manage"]);
     await screen.findByRole("heading", { name: "Q4 Assessment" });
-    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    const menu = await moreActions();
+    expect(menu.getByRole("menuitem", { name: "Close project…" })).toBeInTheDocument();
+    expect(menu.queryByRole("menuitem", { name: /Delete/ })).not.toBeInTheDocument();
     lead.unmount();
+    expect(open).not.toContain("DELETE /projects/p1");
+
+    // A closed project cannot be closed again: a lead has nothing more to do with it.
+    served();
+    const closed = renderWithList(["projects:read", "projects:manage"]);
+    await screen.findByRole("heading", { name: "Q4 Assessment" });
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+    closed.unmount();
 
     renderWithList(ADMIN);
-    expect(await screen.findByRole("button", { name: "Delete" })).toBeInTheDocument();
+    expect((await moreActions()).getByRole("menuitem", { name: "Delete project…" })).toBeInTheDocument();
   });
 
   it("says what goes with it, arms only once the name is typed, then goes back to the list", async () => {
     const calls = served();
     renderWithList(ADMIN);
-    await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await userEvent.click((await moreActions()).getByRole("menuitem", { name: "Delete project…" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete this project?" });
     expect(await within(dialog).findByText(/2 targets, 3 findings and 1 report/)).toBeInTheDocument();
 
@@ -333,7 +358,7 @@ describe("ProjectDetailPage · deleting the project", () => {
   it("stays put and says why when the server refuses", async () => {
     served(() => apiError(409, "A scan is running or queued in this project; wait for it or stop it"));
     renderWithList(ADMIN);
-    await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await userEvent.click((await moreActions()).getByRole("menuitem", { name: "Delete project…" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete this project?" });
     // Enter submits, like the button.
     await userEvent.type(within(dialog).getByLabelText("Type Q4 Assessment to confirm"), "Q4 Assessment{Enter}");
@@ -395,5 +420,126 @@ describe("ProjectDetailPage · the frameworks a project is held to", () => {
     renderPage(["projects:read"], "settings");
     expect(await screen.findByRole("switch", { name: "PCI DSS v4.0.1" })).toBeDisabled();
     expect(screen.getByText("Only a manager can change which frameworks apply.")).toBeInTheDocument();
+  });
+});
+
+describe("ProjectDetailPage · the Rules of Engagement", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows on the overview what is on file and what is missing, and signs under Settings", async () => {
+    serve(project({ roe_signed_on: null }));
+    renderPage(["projects:read", "projects:manage"]);
+    const card = within((await screen.findByRole("heading", { name: "Rules of Engagement" })).closest("section")!);
+    expect(card.getByRole("link", { name: "roe.pdf" })).toHaveAttribute("href", "/api/documents/d1");
+    expect(card.getByText("A. Signer")).toBeInTheDocument();
+    expect(card.getByText("Missing: the date it was signed.")).toBeInTheDocument();
+    // Status only: the signer's form is not on the overview.
+    expect(screen.queryByLabelText("Signed on")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Replace document/ })).not.toBeInTheDocument();
+
+    await userEvent.click(card.getByRole("button", { name: "Change in Settings" }));
+    expect(screen.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByLabelText("Signed on")).toHaveValue("");
+    expect(screen.getByLabelText("Signed by")).toHaveValue("A. Signer");
+    expect(screen.getByRole("button", { name: /Replace document/ })).toBeInTheDocument();
+  });
+
+  it("says destructive testing waits only for the signing date when that is all that is missing", async () => {
+    serve(project({ roe_signed_on: null }));
+    renderPage(["projects:read", "projects:manage"], "settings");
+    const panel = within((await screen.findByRole("heading", { name: "Destructive testing" })).closest("section")!);
+    expect(panel.getByText("Missing from the Rules of Engagement: the date it was signed.")).toBeInTheDocument();
+    expect(panel.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
+  it("puts a line in place of the switch when the edition has no destructive testing", async () => {
+    serve(project(), (_method, path) => (path === "/system/entitlements" ? entitlements("community") : undefined));
+    renderPage(["projects:read", "projects:manage"], "settings");
+    const panel = within((await screen.findByRole("heading", { name: "Destructive testing" })).closest("section")!);
+    expect(await panel.findByText("Destructive testing needs Standard.")).toBeInTheDocument();
+    expect(panel.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/admin/licensing");
+    expect(panel.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
+  it("lets a granted authorization be revoked whatever the edition", async () => {
+    serve(project({ allow_destructive: true }), (_method, path) =>
+      path === "/system/entitlements" ? entitlements("community") : undefined,
+    );
+    renderPage(["projects:read", "projects:manage"], "settings");
+    expect(await screen.findByRole("switch", { name: "Allow destructive scans" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Allow destructive scans" })).toBeEnabled();
+  });
+});
+
+describe("ProjectDetailPage · its targets", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const active = (over: Partial<TargetSummary>): TargetSummary => ({
+    ...summary("t1", "shop.example"),
+    project_status: "active",
+    window_open: true,
+    actionable: true,
+    gate_reasons: [],
+    ...over,
+  });
+
+  it("names each target first, its address under it, with its state and its open findings in words", async () => {
+    serve(project(), (_method, path) =>
+      path === "/projects/p1/targets"
+        ? [
+            active({ id: "t1", label: "Shop web", open_findings: { critical: 1, high: 4, medium: 7, low: 0, info: 2 } }),
+            active({
+              id: "t2",
+              label: "",
+              base_url: "https://admin.example",
+              hostname: "admin.example",
+              verification_status: "unverified",
+              status: "draft",
+              actionable: false,
+              gate_reasons: ["Ownership is not verified"],
+              open_findings: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+            }),
+          ]
+        : undefined,
+    );
+    renderPage(["projects:read", "targets:read"]);
+    const shop = (await screen.findByRole("link", { name: "Shop web" })).closest("tr")!;
+    expect(within(shop).getByTitle("shop.example")).toBeInTheDocument();
+    expect(within(shop).getByRole("button", { name: /^Ready to scan/ })).toBeInTheDocument();
+    expect(within(shop).getByRole("img", { name: "14 open: 1 critical, 4 high, 7 medium, 2 info" })).toBeInTheDocument();
+    expect(within(shop).getByText("14 open · 1 critical, 4 high")).toBeInTheDocument();
+    // No label: the address is the name.
+    const admin = screen.getByRole("link", { name: "admin.example" }).closest("tr")!;
+    expect(within(admin).getByRole("button", { name: "Needs verification: Ownership is not verified" })).toBeInTheDocument();
+    expect(within(admin).getByText("Not scanned yet")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 ready to scan")).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Target",
+      "Type",
+      "Open findings",
+      "Last run",
+      "State",
+    ]);
+  });
+
+  it("closes the project from More actions once confirmed", async () => {
+    const calls = serve(project(), (method, path) =>
+      method === "POST" && path === "/projects/p1/close" ? project({ status: "closed" }) : undefined,
+    );
+    renderPage(["projects:read", "projects:manage"]);
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Close project…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Close project?" }));
+    expect(calls).not.toContain("POST /projects/p1/close");
+    await userEvent.click(dialog.getByRole("button", { name: "Close project" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /projects/p1/close"));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("names the person in charge among the details", async () => {
+    serve(project({ pic: "Jane Client, CISO" }));
+    renderPage(["projects:read"]);
+    const row = (await screen.findByText("Person in charge")).parentElement!;
+    expect(row).toHaveTextContent("Jane Client, CISO");
   });
 });

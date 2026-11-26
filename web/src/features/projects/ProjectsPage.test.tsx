@@ -51,13 +51,49 @@ describe("ProjectsPage", () => {
 
     const table = await screen.findByRole("table");
     const heads = within(table).getAllByRole("columnheader").map((h) => h.textContent);
-    expect(heads).toEqual(["Project", "Description", "PIC", "Status", "Criticality", "Window", "Created"]);
+    // Someone who may not read targets has no Targets column.
+    expect(heads).toEqual(["Project", "Description", "Person in charge", "Status", "Criticality", "Window", "Created"]);
     const dx = within(table).getByRole("link", { name: "DX" }).closest("tr")!;
     expect(within(dx).getByText("External web and API assessment")).toBeInTheDocument();
     expect(within(dx).getByText("Jane Client")).toBeInTheDocument();
     // No one named yet: a dash, not an empty cell.
     const ebilling = within(table).getByRole("link", { name: "EBILLING" }).closest("tr")!;
     expect(within(ebilling).getAllByText("—")).toHaveLength(2);
+  });
+
+  it("counts each project's targets from the one list of targets", async () => {
+    const calls = stubApi((method, path) => {
+      if (method === "GET" && path === "/projects") return PROJECTS;
+      if (method === "GET" && path === "/targets") {
+        return [{ project_id: "p1" }, { project_id: "p1" }, { project_id: "p1" }, { project_id: "p9" }];
+      }
+      return undefined;
+    });
+    renderApp(<ProjectsPage />, { permissions: ["projects:read", "targets:read"] });
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Project",
+      "Description",
+      "Person in charge",
+      "Targets",
+      "Status",
+      "Criticality",
+      "Window",
+      "Created",
+    ]);
+    const dx = within(table).getByRole("link", { name: "DX" }).closest("tr")!;
+    await vi.waitFor(() => expect(within(dx).getAllByRole("cell")[3]).toHaveTextContent(/^3$/));
+    const ebilling = within(table).getByRole("link", { name: "EBILLING" }).closest("tr")!;
+    expect(within(ebilling).getAllByRole("cell")[3]).toHaveTextContent(/^0$/);
+    // One request for every project, not one each.
+    expect(calls.filter((c) => c.includes("/targets"))).toEqual(["GET /targets"]);
+
+    // Sorted by it, most targets first, then fewest.
+    await userEvent.click(within(table).getByRole("button", { name: /Targets/ }));
+    expect(within(table).getAllByRole("link").map((a) => a.textContent)).toEqual(["DX", "EBILLING"]);
+    await userEvent.click(within(table).getByRole("button", { name: /Targets/ }));
+    expect(within(table).getAllByRole("link").map((a) => a.textContent)).toEqual(["EBILLING", "DX"]);
   });
 
   it("finds a project by its person in charge", async () => {
@@ -91,7 +127,7 @@ describe("ProjectsPage", () => {
     await choose(within(dialog).getByRole("combobox", { name: "Organization" }), "Acme");
     await userEvent.type(within(dialog).getByLabelText("Name"), "Q4");
     await userEvent.type(within(dialog).getByLabelText("Description"), "External web and API assessment ");
-    await userEvent.type(within(dialog).getByLabelText("PIC"), " Jane Client");
+    await userEvent.type(within(dialog).getByLabelText("Person in charge"), " Jane Client");
     await userEvent.click(within(dialog).getByRole("button", { name: "Create project" }));
 
     await vi.waitFor(() =>

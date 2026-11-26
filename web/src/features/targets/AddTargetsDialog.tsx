@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Plus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
 import {
@@ -63,9 +63,29 @@ function entryLines(text: string): string[] {
  *
  *  A mobile app has no address: it is added by uploading its APK, which is
  *  analysed on the spot and becomes a target named after the app's package. */
-export function AddTargetsDialog({ project }: { project: Project }) {
+export function AddTargetsDialog({
+  project,
+  open: openProp,
+  onOpenChange,
+  trigger,
+  showProject = false,
+}: {
+  project: Project;
+  /** Opened from elsewhere (the Targets page's project menu) instead of by its own button. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** The button that opens it; null for none. */
+  trigger?: ReactNode | null;
+  /** Name the project in the dialog: it was chosen outside the project's page. */
+  showProject?: boolean;
+}) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (o: boolean) => {
+    if (openProp === undefined) setOpenState(o);
+    onOpenChange?.(o);
+  };
   const [type, setType] = useState<TargetType>("web_app");
   const [scheme, setScheme] = useState<Scheme>("https");
   const [text, setText] = useState("");
@@ -155,9 +175,13 @@ export function AddTargetsDialog({ project }: { project: Project }) {
   return (
     // An upload in flight is not abandoned by a stray click outside.
     <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : addApp.isPending ? undefined : close())}>
-      <Button variant="primary" size="sm" onClick={() => setOpen(true)}>
-        <Plus /> Add targets
-      </Button>
+      {trigger === undefined ? (
+        <Button variant="primary" size="sm" onClick={() => setOpen(true)}>
+          <Plus /> Add targets
+        </Button>
+      ) : (
+        trigger
+      )}
       <DialogContent
         className="max-w-2xl"
         title="Add targets"
@@ -197,6 +221,12 @@ export function AddTargetsDialog({ project }: { project: Project }) {
         }
       >
         <form id="add-targets" className="space-y-4" onSubmit={onSubmit}>
+          {showProject && (
+            <p className="text-sm text-fg-muted">
+              To <span className="font-medium text-fg">{project.name}</span>
+              {project.organization_name && ` · ${project.organization_name}`}
+            </p>
+          )}
           <div className="flex flex-wrap items-end gap-4">
             <Field id="bt-type" label="Type">
               <div className="w-40">

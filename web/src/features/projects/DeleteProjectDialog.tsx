@@ -8,13 +8,27 @@ import { toast } from "@/lib/toast";
 import type { FindingRow, Project, Report } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 
-/** "Delete" button plus its confirmation, for an admin. Deletion is permanent
- *  and takes everything recorded under the project with it, so the project's
- *  name has to be typed before the button arms. */
-export function DeleteProjectButton({ project, onDeleted }: { project: Project; onDeleted: () => void }) {
+/** The confirmation of "Delete project", for an admin, opened from the
+ *  project's More actions. Deletion is permanent and takes everything recorded
+ *  under the project with it, so the project's name has to be typed before
+ *  the button arms. */
+export function DeleteProjectDialog({
+  project,
+  open,
+  onOpenChange,
+  onDeleted,
+}: {
+  project: Project;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDeleted: () => void;
+}) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
+  const setOpen = (o: boolean) => {
+    onOpenChange(o);
+    if (!o) setTyped("");
+  };
 
   // What goes with it, so the confirmation can say so. The keys are the ones
   // the project page already reads, so what it has loaded is not asked again.
@@ -60,15 +74,11 @@ export function DeleteProjectButton({ project, onDeleted }: { project: Project; 
 
   return (
     <>
-      <Button variant="danger" onClick={() => setOpen(true)}>
-        <Trash2 /> Delete
-      </Button>
       <Dialog
         open={open}
         onOpenChange={(o) => {
           if (remove.isPending) return;
           setOpen(o);
-          if (!o) setTyped("");
         }}
       >
         <DialogContent

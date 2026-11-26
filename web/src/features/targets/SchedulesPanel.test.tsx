@@ -7,6 +7,8 @@ import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
 import { dateTime } from "@/lib/format";
 import type { Me, Scan } from "@/lib/types";
 import type { ScanSchedule } from "@/lib/types_scans";
+import { entitlements } from "@/test/entitlements";
+import { renderApp, stubApi } from "@/test/harness";
 import { SchedulesPanel } from "./SchedulesPanel";
 import { approvalState, cadenceBody, cadenceProblem, lastResultText, nextRunText } from "./schedules";
 
@@ -222,5 +224,35 @@ describe("SchedulesPanel", () => {
       name: "Weekly perimeter",
       options: { port_scan: true, ports: "22,80,8000-8100" },
     });
+  });
+});
+
+describe("SchedulesPanel · without the edition", () => {
+  /** Signed in as someone who may run scans, on an install that runs Community. */
+  function renderLocked(schedules: ScanSchedule[]) {
+    stubApi((method, path) => {
+      if (path === "/system/entitlements") return entitlements("community");
+      if (method === "GET" && path === "/targets/t1/schedules") return schedules;
+      return undefined;
+    });
+    renderApp(<SchedulesPanel targetId="t1" />, { permissions: ["scans:run"], user: { id: "u2" } as Me });
+  }
+
+  it("says in one line what it needs, in place of the form", async () => {
+    renderLocked([]);
+    expect(await screen.findByText("Scheduled scans need Standard.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/admin/licensing");
+    expect(screen.queryByRole("button", { name: /New schedule/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("No schedules")).not.toBeInTheDocument();
+  });
+
+  it("keeps the schedules already made, and says their runs are skipped", async () => {
+    renderLocked([APPROVED]);
+    expect(await screen.findByText("Nightly")).toBeInTheDocument();
+    expect(screen.getByText("Scheduled scans need Standard.")).toBeInTheDocument();
+    expect(screen.getByText("Schedules are kept; their runs are skipped.")).toBeInTheDocument();
+    // Pausing never needs the edition.
+    expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Run now/ })).toBeDisabled();
   });
 });
