@@ -43,7 +43,7 @@ flowchart LR
 | 1 | Reach: one list of places; discovery that finds a single-page application | XL | yes, read-only; more with both keys |
 | 2 | Adaptation: tactics, value sets as definitions, filters, proof | XL | yes; most of it needs both keys |
 | 3 | Chaining: facts, follow-up rules, attack paths | L to XL | yes, inside what the plan already allows |
-| 4 | The AI as director; one approval for an engagement | XL | no new kind of request; a new way to choose them |
+| 4 | The AI as director; one approval for an engagement; a setting for how much AI is used (No AI, Less, Half, Full) | XL | no new kind of request; a new way to choose them |
 | 5 | Screens and report | M to L | no |
 
 Each phase is its own set of commits, ends with a benchmark run, and can be
@@ -168,7 +168,7 @@ At defaults, without both keys, the review's runs found 0 of Juice Shop's 21.
 | # | Decision | Options | Recommended |
 |---|---|---|---|
 | 1 | Which review fixes are approved as Phase 0 | The list in section 5; more; fewer | The list as written. Without SAF-1, SAF-4, REL-1 and AI-3 I would not build Phase 2's two-key tactics or Phase 4. |
-| 2 | How far the AI goes | (a) between rounds only, with finer choices (item 4.1); (b) also choosing during a run (item 4.3) | Build 4.1. Build 4.3 behind a setting that is off by default, for editions with `ai.models`. Turn it on by default only if the benchmark shows it beats the built-in rules (section 6). |
+| 2 | How much the AI does, and so what it costs | The four levels of item 4.6: No AI, Less, Half, Full. Which is the default, and whether Half and Full are built | Build all four. No AI where no model is set, as today. **Less** as the default once a model is set. Half and Full by choice, per project or engagement, for editions with `ai.models`. Full becomes a default nowhere unless the benchmark shows what it buys (section 6). |
 | 3 | What a person approves | Each round, as today; or an engagement's limits once (item 4.2) | An engagement. One approver, as you decided for the UX review. Both keys still needed for anything that writes. No API token can approve. |
 | 4 | A POST that only reads (a search, a GraphQL query) without both keys | Never, as today; or only for functions a person marked "reads only" in the Function Catalog | Marked functions only. Everything else stays behind both keys. |
 | 5 | Proof of impact: reading one harmless fact to show what a flaw gives (item 2.5) | Never, as today; or a switch per project, stated in its Rules of Engagement | A project switch, off by default. |
@@ -388,6 +388,10 @@ weaknesses its answer key leaves to a person.
 
 ### Phase 4. The AI as director
 
+How much of this phase, and of the agents RiftScope already has, is done by a
+model is one setting with four levels: item 4.6. Every role below has a
+built-in form that calls no model.
+
 **Item 4.1. The round designer chooses tactics and places.** Size M.
 
 - Still a proposal a person approves. The model is shown places and facts by
@@ -468,6 +472,69 @@ decision 2.
   `ai/prompts.py`, and the report's method paragraph, which is built from
   what ran (FND-3): which director, how many decisions.
 
+**Item 4.6. The AI level: No AI, Less, Half, Full.** Size M. New columns.
+Needs decision 2.
+
+- *What an Admin gets.* One setting that says how much of the work a model
+  does, with what each level costs shown before it is chosen.
+- *Today.* One mode for every agent (`ai_settings.mode`): the built-in
+  proposers for all of them, or a model for all of them. One model. No cap.
+
+*The roles, by how often a model would be called.* The cost of a role is its
+calls times the size of each.
+
+| Kind of role | Roles | Calls | Cost on the default model |
+|---|---|---|---|
+| **Plans** | Round designer (item 4.1), scan planner, review of an uploaded spec, input-test designer | a few a pentest: one a round, one an upload | about US$0.10 a call; about US$1 a pentest |
+| **Reads findings** | Triage, fix advice, compliance mapping | one for each finding, for each of the three | about US$0.04 to 0.05 a call; about US$8 for 60 findings with all three |
+| **Directs a run** | The director (item 4.3); values a model writes (item 4.4) | 60 to 100 an engagement | about US$5 to 10 an engagement |
+| **Reads an app or a project** | Review of an uploaded mobile app; the report's summary | one an upload, one a report | the app review is the largest single call |
+
+*The levels.* "Built-in" is the form that calls no model.
+
+| Role | No AI | Less | Half | Full |
+|---|---|---|---|---|
+| Round designer, scan planner, spec review, input-test designer | built-in | model | model | model |
+| Triage | built-in | built-in | model, for High, Critical and leads only | model, every finding |
+| Fix advice | built-in playbooks | built-in | model, when a person asks for a finding | model, every finding |
+| Compliance mapping | built-in | built-in | built-in | model, every finding |
+| Director in a run | built-in rules | built-in rules | model only when the rules have nothing left or a filter blocks; 20 decisions at most | model at every decision |
+| Values a model writes | never | never | never | only where decision 6 allows |
+| Mobile app review, report summary | built-in | built-in | model | model |
+| **Cost a pentest, my estimate** | **0** | **about US$1** | **about US$3 to 4** | **about US$15 to 20** |
+
+The figures are my estimates from list prices for `claude-opus-5-5` (US$4 and
+US$20 a million tokens in and out) and the prompt sizes in the code. They are
+not measured; section 6 measures them. With a self-hosted model the cost is
+the installation's own hardware and the levels bound time instead.
+
+- *Where it is set.* Admin → AI settings holds the installation's level,
+  which is the most any project may use. A project may choose a lower one. An
+  engagement states its level and its cost cap, and a person approves them
+  with the rest of it (item 4.2); the approval shows the estimate. Anything
+  above No AI needs `ai.models`, as a model does today.
+- *How.* `ai/service.py` already chooses between a model and the built-in
+  proposer in one place (`propose`). The level becomes part of that choice,
+  by role and, for triage, by the finding's severity. The proposal row
+  already records which answered (`mode`), so the oversight export shows it.
+- *Spending less at any level.*
+  - A cap in tokens and in money, for an engagement and for a month (AI-3).
+    When it is reached the built-in form takes over and the run goes on.
+  - A second, cheaper model for the roles that read findings, chosen by the
+    Admin beside the main one. List prices a million tokens:
+    `claude-sonnet-5-5` US$2 and US$10; `claude-haiku-5-5` US$0.10 and
+    US$0.50. Whether a cheaper model rates findings well enough is for the
+    benchmark to show, not assumed.
+  - The roles that read findings are not urgent after a scan. Sent as a
+    batch they cost half and answer within hours.
+  - Lower effort for those roles; the fixed part of the director's prompt
+    cached.
+  - A screen that shows what each engagement and each month spent, by role.
+    The AI agents page already counts tokens for a period.
+- *How it is tested.* For each level, a stand-in provider that counts calls:
+  a role above the level makes none. A cap reached in the middle of an
+  engagement hands over to the built-in form, and the run completes.
+
 ### Phase 5. Screens and report
 
 **Item 5.1. Attacker profiles on New scan.** Size M. Presets, which the form
@@ -495,10 +562,10 @@ and Critical leads in the body as unconfirmed (FND-2).
   2.3. The instruction-carrying twins of item 4.5.
 - **Default modes are scored too**, and one finding counts for one weakness
   (TST-5).
-- **The director is compared, not assumed.** The same engagement three times
-  with the built-in director and three with the model: found, false,
-  requests, tokens, cost. The model is on by default only if it finds more
-  per request.
+- **The four AI levels are compared, not assumed.** The same engagement three
+  times at each level of item 4.6: found, false, requests, tokens, cost. The
+  scorecard then says what each level buys for its price, and a higher level
+  is recommended only where it finds more.
 - Every new tactic has a stand-in application and a "must not report" twin,
   as the checks have today.
 
@@ -523,8 +590,9 @@ miss. The benchmark decides.
   established false reports.
 - **Rewriting ten request builders.** Each is first shown to send what it sent
   before.
-- **A model's cost, delay and refusals.** The built-in director is always
-  there; caps are hard stops for the model, not for the run.
+- **A model's cost, delay and refusals.** The AI level (item 4.6) decides how
+  much a model is used. The built-in form of every role is always there; caps
+  are hard stops for the model, not for the run.
 - **Text written by a target reaching a model that chooses moves.** The model
   can only choose from the list, inside the engagement: the worst it can do
   is waste budget in scope. Item 4.5 tests it.
