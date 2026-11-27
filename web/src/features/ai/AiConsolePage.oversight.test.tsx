@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AiAgent, NamedProposal } from "@/lib/types_ext";
 import { renderApp, stubApi } from "@/test/harness";
 import { AiConsolePage } from "./AiConsolePage";
-import { proposes, subjectLink } from "./proposals";
+import { consequence, decision, proposes, subjectLink } from "./proposals";
 
 // Many clicks through pickers and dialogs: room for a busy machine.
 vi.setConfig({ testTimeout: 20_000 });
@@ -127,35 +127,37 @@ function serve(proposals: NamedProposal[]) {
 describe("AI agents · what waits", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("says how the layer stands in one line", async () => {
+  it("says how the layer stands in one line, and how long the oldest proposal has waited", async () => {
     serve([SAME, RAISE, FIXED]);
     renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
     const line = await screen.findByLabelText("AI status");
     await waitFor(() => expect(line).toHaveTextContent("Propose-only"));
     expect(line).toHaveTextContent("Built-in proposer, offline");
     expect(line).toHaveTextContent("Secrets masked before any model");
-    expect(line).toHaveTextContent("2 waiting, oldest 40 min");
+    // The count is the tab's; the oldest wait is said once, over the list.
+    expect(await screen.findByRole("tab", { name: /^Waiting\s*2$/ })).toBeInTheDocument();
+    expect(screen.getByText("Oldest first · the oldest has waited 40 min")).toBeInTheDocument();
   });
 
   it("names and links what each proposal is about, who asked, how long it waits and what it would change", async () => {
     serve([SAME, RAISE, SUMMARY, FIXED]);
     renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
 
-    const table = await screen.findByRole("table", { name: "Waiting proposals" });
+    const list = await screen.findByRole("list", { name: "Waiting proposals" });
     expect(screen.getByRole("tab", { name: /^Waiting\s*3$/ })).toBeInTheDocument();
-    const raise = within(table).getByRole("link", { name: "SQL injection in parameter ‘q’" }).closest("tr")!;
+    const raise = screen.getByRole("article", { name: "SQL injection in parameter ‘q’" });
     expect(within(raise).getByRole("link", { name: "SQL injection in parameter ‘q’" })).toHaveAttribute("href", "/findings/f2");
-    expect(raise).toHaveTextContent("finding · Patient portal");
-    expect(raise).toHaveTextContent("Priya Raman");
-    expect(raise).toHaveTextContent("40 min");
-    expect(raise).toHaveTextContent("P3 · 5.3 → P1 · 8.7 · High");
+    expect(raise).toHaveTextContent("finding · Patient portal · Patient Portal Assessment");
+    expect(raise).toHaveTextContent("Asked by Priya Raman 40 min ago");
+    expect(raise).toHaveTextContent("Rating P3 · 5.3 → P1 · 8.7 · High");
+    expect(raise).toHaveTextContent("Approving sets the finding's rating.");
     expect(within(raise).getByText("Triage")).toBeInTheDocument();
     // The oldest waits first.
-    const rows = within(table).getAllByRole("link").map((a) => a.textContent);
-    expect(rows[0]).toBe("SQL injection in parameter ‘q’");
+    const cards = within(list).getAllByRole("article").map((a) => within(a).getByRole("heading").textContent);
+    expect(cards[0]).toBe("SQL injection in parameter ‘q’");
 
-    const summary = within(table).getByRole("link", { name: "Shipment Tracking & Partner API" }).closest("tr")!;
-    expect(summary).toHaveTextContent("Executive summary · 4 paragraphs");
+    const summary = screen.getByRole("article", { name: "Shipment Tracking & Partner API" });
+    expect(summary).toHaveTextContent("Executive summary 4 paragraphs");
     expect(within(summary).getByRole("link", { name: "Shipment Tracking & Partner API" })).toHaveAttribute("href", "/projects/pr1");
   });
 
@@ -163,8 +165,9 @@ describe("AI agents · what waits", () => {
     const { bodies } = serve([SAME]);
     renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
 
-    const row = (await screen.findByRole("link", { name: "Open redirect via parameter ‘next’" })).closest("tr")!;
+    const row = await screen.findByRole("article", { name: "Open redirect via parameter ‘next’" });
     expect(row).toHaveTextContent("No change: P3 · 5.3");
+    expect(row).toHaveTextContent("Approving would change nothing.");
     expect(within(row).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
     await userEvent.click(within(row).getByRole("button", { name: "Dismiss" }));
@@ -174,7 +177,7 @@ describe("AI agents · what waits", () => {
   it("filters by agent and by project, and keeps the choice", async () => {
     serve([SAME, RAISE, SUMMARY]);
     renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
-    await screen.findByRole("table", { name: "Waiting proposals" });
+    await screen.findByRole("list", { name: "Waiting proposals" });
     const user = userEvent.setup({ pointerEventsCheck: 0 });
 
     await user.click(screen.getByRole("combobox", { name: "Filter by agent" }));
@@ -185,9 +188,9 @@ describe("AI agents · what waits", () => {
     await user.click(screen.getByRole("button", { name: "Clear" }));
     await user.click(screen.getByRole("combobox", { name: "Filter by project" }));
     await user.click(await screen.findByRole("option", { name: "Patient Portal Assessment" }));
-    const table = screen.getByRole("table", { name: "Waiting proposals" });
-    expect(within(table).getAllByRole("link")).toHaveLength(1);
-    expect(within(table).getByRole("link", { name: "SQL injection in parameter ‘q’" })).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Waiting proposals" });
+    expect(within(list).getAllByRole("article")).toHaveLength(1);
+    expect(within(list).getByRole("link", { name: "SQL injection in parameter ‘q’" })).toBeInTheDocument();
   });
 });
 
@@ -198,35 +201,80 @@ describe("AI agents · what was decided", () => {
     serve([FIXED, DECLINED]);
     renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"], url: "/admin/ai?tab=decided" });
 
-    const table = await screen.findByRole("table", { name: "Decided proposals" });
-    const fixed = within(table).getByRole("link", { name: "Known-vulnerable version: Apache/2.4.49" }).closest("tr")!;
+    const list = await screen.findByRole("list", { name: "Decided proposals" });
+    const fixed = within(list).getByRole("article", { name: "Known-vulnerable version: Apache/2.4.49" });
     expect(fixed).toHaveTextContent("Approved by Daniel Reyes");
     expect(fixed).toHaveTextContent("Fix note: “Upgrade to 2.4.51 or later.”");
-    const declined = within(table).getByRole("link", { name: "SQL injection in parameter ‘q’" }).closest("tr")!;
+    const declined = within(list).getByRole("article", { name: "SQL injection in parameter ‘q’" });
     expect(declined).toHaveTextContent("Rejected by Daniel Reyes");
+    expect(declined).toHaveTextContent("Compliance mapping: 1 control · PCI DSS");
     expect(declined).toHaveTextContent("“Maps to controls this project does not use”");
-    // Decided ones are closed until opened.
-    expect(within(table).getAllByRole("button", { name: "Show details" })).toHaveLength(2);
+    // Decided ones are closed until opened, and open to what was proposed.
+    expect(within(list).getAllByRole("button", { name: "Show details" })).toHaveLength(2);
+    await userEvent.click(within(declined).getByRole("button", { name: "Show details" }));
+    expect(within(declined).getByRole("list", { name: "PCI DSS v4.0.1" })).toHaveTextContent("6.2.4");
+    expect(within(declined).getByRole("button", { name: "Hide details" })).toHaveAttribute("aria-expanded", "true");
   });
 });
 
 describe("proposes · before → after", () => {
   it("says what a rating, a fix and a mapping would change", () => {
-    expect(proposes(RAISE)).toBe("P3 · 5.3 → P1 · 8.7 · High");
+    expect(proposes(RAISE)).toBe("Rating: P3 · 5.3 → P1 · 8.7 · High");
     expect(proposes(base({ proposed: { false_positive: true }, subject_now: { status: "open" } }))).toBe(
-      "Open → False positive",
+      "Status: Open → False positive",
     );
     expect(proposes(base({ agent: "remediation", proposed: { summary: "Pin it." } }))).toBe("Fix note: none → “Pin it.”");
     expect(
       proposes(base({ agent: "remediation", proposed: { summary: "Pin it." }, subject_now: { has_fix_note: true } })),
-    ).toBe("Fix note: kept, this added under it → “Pin it.”");
+    ).toBe("Added to the fix note: “Pin it.”");
+    // A mapping in a line: how many controls, and the frameworks by their short names.
+    const control = (framework: string, framework_label: string, c: string) => ({ framework, framework_label, control: c });
     expect(
-      proposes(base({ agent: "compliance", proposed: { controls: [{ framework_label: "OWASP ASVS 4.0.3", control: "V5.3" }] } })),
-    ).toBe("Compliance: none → OWASP ASVS 4.0.3 V5.3");
+      proposes(
+        base({
+          agent: "compliance",
+          proposed: {
+            controls: [
+              control("pci_dss", "PCI DSS v4.0.1", "2.2.6"),
+              control("iso_27001", "ISO/IEC 27001:2022 Annex A", "A.8.9"),
+              control("iso_27001", "ISO/IEC 27001:2022 Annex A", "A.8.26"),
+              control("ojk_bank", "OJK — commercial banks (POJK 11/POJK.03/2022, SEOJK 29/SEOJK.03/2022)", "SEOJK 29/2022 IV.3.f"),
+            ],
+          },
+        }),
+      ),
+    ).toBe("Compliance mapping: none → 4 controls · PCI DSS, ISO 27001, OJK");
+    // A framework this does not know is named by its label, without the instruments in brackets.
+    expect(
+      proposes(base({ agent: "compliance", proposed: { controls: [control("", "Acme rules (v2, v3)", "R1")] } })),
+    ).toBe("Compliance mapping: none → 1 control · Acme rules");
+    expect(
+      proposes(base({ agent: "compliance", proposed: { controls: [control("pci_dss", "PCI DSS v4.0.1", "6.2.4")] }, subject_now: { compliance: [{ framework: "pci_dss", control: "6.2.4" }, { framework: "pci_dss", control: "6.3.1" }] } })),
+    ).toBe("Compliance mapping: 2 controls → 1 control · PCI DSS");
     // Decided: the rating it had when proposed, as recorded then.
     expect(
       proposes(base({ status: "applied", proposed: { priority: "p2", cvss4_score: 7.1, severity: "high" }, subject_before: { priority: "p4" } })),
-    ).toBe("P4 → P2 · 7.1 · High");
+    ).toBe("Rating: P4 → P2 · 7.1 · High");
+  });
+
+  it("says what approving does, and when there is nothing to apply", () => {
+    expect(consequence(RAISE).text).toBe("Approving sets the finding's rating.");
+    expect(consequence(base({ agent: "remediation", subject_now: { has_fix_note: true } })).text).toBe(
+      "Approving adds it under the finding's current fix note.",
+    );
+    expect(consequence(base({ agent: "compliance", proposed: { controls: [] } }))).toEqual({
+      text: "Nothing to apply: reject it to close it.",
+      nothing: true,
+    });
+  });
+
+  it("names a dismissal as one", () => {
+    expect(decision(base({ status: "rejected", decision_note: "No change", reviewed_by_name: "Ana" }))).toEqual({
+      who: "Dismissed by Ana",
+      reason: "",
+      dismissed: true,
+    });
+    expect(decision(base({ status: "rejected", decision_note: "", reviewed_by_name: "Ana" })).reason).toBe("No reason given");
   });
 
   it("links a subject that has no page of its own to its target", () => {
