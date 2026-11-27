@@ -1,7 +1,17 @@
 # Plan: a model for each kind of work, and attacks led by the design document (27 November 2026)
 
-**Not approved. Nothing in this plan is built.** Section 4 lists the decisions
-that are yours.
+**Approved on 27 November 2026**, all seven decisions as recommended
+("implement all based on you suggestion, and the model can be changed to
+hosted model"). Section 11 says how far the building has come, and what was
+measured.
+
+*How the second half of that sentence was read:* every seat's model can be
+changed, and may be a hosted model — the reading seat too. That is what was
+built: each seat takes any model name, hosted or self-hosted, on the Admin
+screen. A design document still goes to a hosted model only where the
+project's switch allows it (decision 4, as recommended). If you meant that
+design documents may always go to the hosted model, that is one default to
+change.
 
 It was written from `main` at `36fb06e` (the model-attacker plan merged,
 AppTerrace/RiftScope#87), from a reading of `api/app/ai/`, `api/app/specs/`,
@@ -137,6 +147,12 @@ they start with another folder.
   upgrade: one model for every seat.
 
 ## 4. Decisions for you
+
+**Decided on 27 November 2026:** all seven as recommended. On decision 3 the
+tier of Anthropic's Cyber Verification Program is still not known: the
+planning seat's default stays `claude-opus-5-5`, any hosted model can be
+typed into any seat, and no real hosted model was called by anything built
+under this plan (section 11).
 
 | # | Decision | Options | Recommended |
 |---|---|---|---|
@@ -471,6 +487,13 @@ One Full pentest, the composer on, 60 findings, one 60-page document:
 | Triage, fix advice, compliance for 60 findings | 1.1M / 180k | US$8 | US$0.2 (reading; half that as a batch) |
 | **Total** | | **about US$27** | **about US$8** |
 
+- **Corrected after building.** The table assumes half of a composer prompt
+  is read from the provider's cache. What was built caches the fixed rules
+  only (about a tenth of that prompt): a case's own part is fenced with a
+  delimiter that changes with every call, on purpose, and so cannot be kept.
+  With that, the composer's row is nearer US$8 than US$6 and the total nearer
+  US$10. Still an estimate; item A.5 shows the real figure from the first run
+  with a model.
 - With `claude-mythos-5-2` in the planning seat: about US$1.2 more.
 - Reading the document is cents either way. The reason to give it a cheap
   model is size, not this sum: several documents, of hundreds of pages, read
@@ -546,7 +569,49 @@ typed.
 
 ## 11. Progress
 
+What is built, newest last. A line is added only after its tests pass.
+
 | What | State |
 |---|---|
-| Decisions 1 to 7 | open |
-| Everything else | not built |
+| Decisions 1 to 7 | decided on 27 November 2026, all as recommended |
+| Item A.1: three seats (`app/ai/routing.py`): planning (`ai_model`), run (`ai_run_model`), reading (`ai_reading_model`; `ai_bulk_model` is its older name and still counts). An empty seat is answered by the planning seat's model. The reading seat may have an address of its own, set on the server (`RS_AI_READING_BASE_URL`): a self-hosted model beside a hosted one | built |
+| Item A.2: the role table — every agent, the director, the composer, the design reader and the design brief have a seat and an effort; an administrator may move a role (`PUT /api/ai/settings/models`). The director and the composer go through the same table as the agents. Each stored answer names its seat (`ai_proposals.seat`, `ai_decisions.seat`, `ai_steps.seat`). The planning seat is given longer to answer (`RS_AI_PLANNING_TIMEOUT_S`, 150 s) | built |
+| Item A.2, what differs from the plan's table: the mobile app review is one role on the run seat (there is no separate verdict call to put on the planning seat). Triage of a finding rated High or Critical, or of a lead, moved from the second model to the run seat, which is the planning model where the run seat is empty: an installation that had only a second model set pays the main model for those | built, and said in the changelog |
+| Item A.3: a request a model declines — the provider's own fallback is asked for in the same call (`fallbacks: "default"`, on by default, not for the smallest models, left out and not sent again where the provider refuses the parameter); then the next seat up, once; then the caller's built-in form. Every model that declined is on record with the proposal or its audit entry | built |
+| Item A.3, the rest: a count of refusals by role and model on the Admin screen (they are stored; nothing shows them yet) | not built |
+| Item A.4: a case the run seat's model gave up on is tried once more by the planning seat's, for three steps (`RS_AI_SECOND_TRY`, off) | built, not measured |
+| Item A.5: a price for each model (`app/ai/pricing.py`: list prices built in, an administrator's own on the screen or `RS_AI_PRICES`); the month in money by role and by seat; a cap in money (`RS_AI_MONTHLY_COST_CAP`) beside the cap in tokens; a model with no price is named | built |
+| Item A.5, the rest: the model list and its prices as a signed definition in AppTerrace/UpdateServer (nothing was changed in that repository) | not built |
+| Item B.1: prompts a provider may keep — the rules, an agent's task and the shape of its answer come first and are the same in every call; the one-time delimiter follows them. The hosted provider marks that first part to be cached, for the run and reading seats (not the planning seat's, which ask once a round) | built |
+| Item B.1, what differs: only the fixed rules are cached. A composer's case file is not: its fences change with every call, which is what keeps a target's text from closing one | built as said; section 7 is corrected for it |
+| Item B.2: the hosted provider holds an answer to a JSON schema where the role has one (the director, the design reader); code still parses and checks every answer; a schema the provider refuses is left out and not sent again | built |
+| Item B.2, the rest: a schema for the other agents (their answers are read leniently on purpose, and a strict schema would refuse what code today repairs) | not built |
+| Item B.3: findings read as a batch at half price | not built |
+| Item B.4: tokens read from and written to the provider's cache are stored and priced apart | built |
+| Item C.1: design documents (`app/design/`, tables `design_documents`, `design_sections`, `design_items`): PDF, Word, Markdown and text on a target; split into sections by headings, with the page a section begins on for a PDF; a file with no text is refused with the reason | built |
+| Item C.2: the reader — one call a section, four at a time, by the reading seat's model, with the section fenced as data and masked; nine kinds of item; an item is kept only where its sentence stands in the section, and what was dropped is counted. The built-in reader lists the sentences that hold a rule word and names the role where a sentence plainly does. Reading runs in the background (the API or the worker), a section at a time, and goes on where it stopped | built |
+| Item C.2, decision 4: a document is read by a model outside the installation only where the project says so (`projects.allow_design_to_model`, off; the project's AI panel); a reading seat at a private address reads it either way | built |
+| Item C.3: items matched to the Function Catalog by address, by path, by name; a role matched to an account as a suggestion a person confirms — or said to have no account, which lets a function kept for that role be asked as every account there is | built |
+| Item C.4: the design brief (`app/ai/agents/brief.py`), a planning role and an agent like the others: hypotheses from the approved rules, held to the rules, families, oracles and accounts it was shown; a built-in form by the kind of rule; a brief written from other rules is not approved | built |
+| Item C.5: a newer version of a document reads again only the sections whose text changed; items move with the decisions taken on them; an item whose sentence is gone is marked | built |
+| Item C.6: scanned pages and diagrams | not built (it was planned for later) |
+| Item D.1: the catalog filled in from the rules (`app/design/catalog.py`): who a function is for, at least "confidential" where an ownership rule is about it, a field's limits, the rules in words, and functions the document names as pending ones. Nothing the catalog holds is overwritten | built |
+| Item D.2: the design beside what was seen: documented and never seen, seen and not documented, roles with no account | built |
+| Item D.2, the rest: "documented and never seen" is listed and can be added to the catalog; it is not tried by itself | not built |
+| Item D.3: access checks that know what is expected (`app/scanning/design_checks.py`, GET only, part of the access matrix check): a permission asked as the account that may and as those it leaves out; an ownership read as another account; a rule not held is a finding that quotes the rule and its section | built |
+| Item D.3, the rest: a permission or an ownership on a function that writes (the ledger says "needs both keys"; the two-key classes test such functions from the catalog, without the rule's expectation); an object to read where no function lists an account's objects | not built |
+| Item D.4: an input rule reaches the input-validation class through the catalog (item D.1 writes the limit onto the field) | built, by that route |
+| Item D.4, the rest: a function whose path names an object is not sent by that class, so a rule on one (Kestrel's declared value) is not tested by the engine; "set only by a role" is not sent as a rule of its own | not built |
+| Item D.5: a place a rule names — by its path or by its field — is tried first by every family | built |
+| Item D.6: the rule ledger (`app/design/rules.py`, `scans.rules`, `GET /api/targets/{id}/design/rules`): held, not held, tested in part, not tested and why, or for a person; the report's method paragraph says how many rules there were and which were not held, in English and Indonesian | built |
+| Item D.6, the rest: a table of the rules in the report's layout (the paragraph names the broken ones with their sentence and section); the counts on the Pentest panel (they are on the target's Design tab) | not built |
+| Item D.7: the round designer is shown the approved brief and how the rules stand | built |
+| Item D.8: a composer's case file holds what the design says of its places, and such cases open first | built; no model has worked from one yet |
+| Item E.1: Kestrel Parcels has a design document (`tools/benchmark/standin/design.md`) that names no weakness, and `run.py --design` uploads it, approves what was read, says which account stands for which role and stores how the rules stood | built |
+| Item E.2, with no model — **run** (`tools/benchmark/history/2026-11-27-standin-design-no-ai.json`; rounds with both keys, RiftScope's own checks and its browser, no ZAP and no Nuclei). **9 of 15 in reach found, 8 established; it was 8 of 15 without the document. No false report on the application or on its hardened twin.** The one more is the desk's report served to a customer: rule 16, "Only desk staff open the daily report at GET /staff/report", asked as a customer because the desk was said to have no account in the run. It is a finding at medium confidence, so it counts as found and not as established. On the twin the same rule held | run |
+| What that run says: of fourteen rules, one was tested. Eleven were not, each with its reason — a function that writes, no function known, no object of an account found — and two are for a person. The built-in reader gave no path to the ownership rule and no field to the input rules; a model's reading may, and that is not shown. Six of the seven misses were said to be within a design's reach (section 6): **one of them is reached**, with no model | measured once |
+| Items E.2 and E.3 with a model: **not run.** No model is configured in the environment this was built in, and the tier of the provider's programme is not known. Nothing here shows that a cheaper model reads a document well enough, that the run seat's model finds as much as the planning seat's, or what a pentest costs with seats. The seats are a tested mechanism and an untested saving | not run |
+| Part F: Admin → AI settings has the seats, the presets, the role table, the prices and the month in money; a web target has a **Design** tab (documents, what was read, the account of a role, how the rules stand, the catalog, the brief); the project's switch. Both were looked at in a browser against a running RiftScope | built |
+| Part F, the rest: `docs/scan-flow.md` (no section on design documents yet); the counts on the Scan and Pentest screens | not built |
+| Tests: 66 new tests for this plan in the API (routing, pricing, the hosted provider, the reader, the rules, the brief, the benchmark's document, the second try) and 4 in the web app. The whole web suite: 928 passed; it type-checks, lints. The whole API suite: see the last line | — |
+| CI: GitHub Actions still does not start on the account, so none of this was checked there | not run |
