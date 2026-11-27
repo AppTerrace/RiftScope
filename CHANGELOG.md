@@ -20,6 +20,10 @@ built before versions were released is in `README.md`, *Build phases*.
 - **A form field that asks for a web address** (a profile picture's link, a
   webhook) is given the callback listener's address by the input tests,
   where the listener runs: a server that goes and gets it is reported.
+- **A reflected script ZAP reports is checked again**, as its pauses are:
+  the request is sent once more by the scan's own client, with a marker in
+  place of the script. Where the characters that end a context do not come
+  back as they were sent, the finding is not filed and the run names it.
 - **A redirect behind a link.** A link that sends the visitor on is now
   asked whether its parameter decides where — also when only addresses that
   hold an allowed one are let through.

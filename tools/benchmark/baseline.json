@@ -34,6 +34,7 @@
    "dvwa-default-password",
    "dvwa-file-inclusion",
    "dvwa-file-upload",
+   "dvwa-open-redirect",
    "dvwa-sql-injection",
    "dvwa-sql-injection-blind",
    "dvwa-weak-csp",
@@ -62,7 +63,7 @@
    "dvwa-brute-force"
   ],
   "unjudged": 0,
-  "unlisted": 70
+  "unlisted": 78
  },
  "dvwa-hardened": {
   "established": [
@@ -79,7 +80,7 @@
    "dvwa-open-redirect"
   ],
   "unjudged": 0,
-  "unlisted": 61
+  "unlisted": 62
  },
  "gitea": {
   "established": [],
@@ -95,42 +96,48 @@
  "juice-shop": {
   "established": [
    "js-basket-of-another-user",
+   "js-csrf-profile",
+   "js-dom-xss-search",
    "js-ftp-listing",
    "js-nosql-injection-reviews",
+   "js-open-redirect",
+   "js-product-changed-by-anyone",
    "js-sql-injection-search",
-   "js-token-signature-not-checked"
+   "js-token-signature-not-checked",
+   "js-users-served-to-customers"
   ],
-  "false": 1,
+  "false": 2,
   "false_established": 0,
   "found": [
    "js-basket-of-another-user",
-   "js-error-handling",
-   "js-exposed-metrics",
-   "js-ftp-listing",
-   "js-nosql-injection-reviews",
-   "js-sql-injection-login",
-   "js-sql-injection-search",
-   "js-token-signature-not-checked"
-  ],
-  "in_reach": 21,
-  "in_reach_found": 8,
-  "missed": [
-   "js-access-log",
    "js-credentials-in-script",
    "js-csrf-profile",
    "js-dom-xss-search",
-   "js-negative-quantity",
+   "js-error-handling",
+   "js-exposed-metrics",
+   "js-feedback-as-another-user",
+   "js-ftp-listing",
+   "js-nosql-injection-reviews",
    "js-open-redirect",
    "js-product-changed-by-anyone",
+   "js-sql-injection-login",
+   "js-sql-injection-search",
+   "js-ssrf-profile-image",
+   "js-token-signature-not-checked",
+   "js-users-served-to-customers"
+  ],
+  "in_reach": 21,
+  "in_reach_found": 15,
+  "missed": [
+   "js-access-log",
+   "js-negative-quantity",
    "js-register-as-admin",
    "js-registration-not-validated",
-   "js-ssrf-profile-image",
    "js-upload-not-restricted",
-   "js-users-served-to-customers",
    "js-vulnerable-library"
   ],
   "unjudged": 0,
-  "unlisted": 71
+  "unlisted": 112
  },
  "vampi": {
   "established": [
@@ -157,7 +164,7 @@
   "in_reach_found": 8,
   "missed": [],
   "unjudged": 0,
-  "unlisted": 20
+  "unlisted": 19
  },
  "vampi-hardened": {
   "established": [

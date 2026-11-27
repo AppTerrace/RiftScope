@@ -380,9 +380,17 @@
     where it sent 2,600: the per-address checks run on up to sixty API
     answers beside thirty pages, and each files its own finding of what is
     the same for all of them (a wildcard CORS header, no Cache-Control) —
-    "found beside the list" grows by those. ZAP reports two things on the
-    newly read profile page that are not there (a reflected script, a debug
-    message): both are leads, both judged false by hand. Still missed, and
+    "found beside the list" grows by those. ZAP reported two things on
+    pages not read before that are not there, both leads, both judged false
+    by hand: a reflected script in the address of the profile picture — its
+    reflected scripts are now asked again by the scan's own client with a
+    marker, as its pauses are, and this one is no longer filed, nor one on
+    DVWA that ZAP had put down to the wrong field — and a debug message in
+    the list of the shop's hints, which stays: Juice Shop has two false
+    reports where it had one, neither established. The first form of the
+    test for a write taken with no session filed a lead on DVWA, whose
+    demonstration API answers a write and keeps nothing; it now reports
+    only what the object, read again, shows. Still missed, and
     why: the access logs (an address nothing names), the registration's two
     weaknesses and the basket's negative quantity (their requests are sent
     by a form of the single-page application whose fields have no names,
