@@ -28,6 +28,10 @@ from app.models import CatalogFunction, DesignItem, Target, TargetIdentity
 # The account a visitor without a session is, and the target's own.
 NOBODY = "nobody"
 PRIMARY = "primary"
+# What a person says of a role no account was given for: every account of
+# the run is then known not to be of that role, which is worth knowing — a
+# function kept for that role must refuse them all.
+NO_ACCOUNT = "none"
 
 _WORD = re.compile(r"[a-z0-9]+")
 _ROLE_NOISE = frozenset(
@@ -145,7 +149,10 @@ def match_functions(
 def accounts_of(db: Session, target_id: uuid.UUID) -> list[dict[str, Any]]:
     """The accounts a role may be matched to: nobody, the target's own
     where it has a login, and each of its identities."""
-    out: list[dict[str, Any]] = [{"label": NOBODY, "title": "Nobody (no session)", "rank": -1}]
+    out: list[dict[str, Any]] = [
+        {"label": NO_ACCOUNT, "title": "No account of this role was given", "rank": -2},
+        {"label": NOBODY, "title": "Nobody (no session)", "rank": -1},
+    ]
     target = db.get(Target, target_id)
     if target is not None and target.auth_kind is not None and target.auth_kind.value != "none":
         name = str((target.auth_config or {}).get("username") or "")
@@ -171,7 +178,7 @@ def suggest_account(role: str, accounts: list[dict[str, Any]]) -> str:
     if set(key.split()) & _VISITOR:
         return NOBODY
     for account in accounts:
-        if account["label"] in (NOBODY, PRIMARY):
+        if account["label"] in (NOBODY, PRIMARY, NO_ACCOUNT):
             continue
         for candidate in (account["label"], account.get("name") or ""):
             other = role_key(str(candidate))

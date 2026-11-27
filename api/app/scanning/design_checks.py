@@ -46,6 +46,8 @@ MAX_FUNCTIONS_A_RULE = 3
 MAX_ASKERS = 4
 
 BROKEN, HELD, PARTLY, NOT_TESTED = "broken", "held", "partly", "not_tested"
+# What a person says of a role no account was given for (design/linking.py).
+NO_ACCOUNT = "none"
 
 _ACCESS = DestructiveClass.API_ACCESS_CONTROL
 _PERMISSION, _OWNERSHIP = "permission", "ownership"
@@ -143,6 +145,8 @@ def _permission(
     else:
         # "only" (and "allow", which says who may and is tested as "only"
         # where a person approved it as a rule): everybody else is asked.
+        if str(rule.get("account") or "") == NO_ACCOUNT:
+            return _only_for_a_role_not_here(client, base_url, rule, fn, signed)
         if account is None or account.session is None and not account.own:
             return (
                 NOT_TESTED,
@@ -204,6 +208,63 @@ def _permission(
     if not asked:
         return NOT_TESTED, "no request as another account was answered", None
     return HELD, f"refused to {asked} other asker(s)", None
+
+
+def _only_for_a_role_not_here(
+    client: ScopedHttpClient,
+    base_url: str,
+    rule: Mapping[str, Any],
+    fn: ApiFunction,
+    signed: Sequence[Account],
+) -> tuple[str, str, RawFinding | None]:
+    """A function the design keeps for a role no account was given for: a
+    person said so, and so every account of this run is one that may not.
+    It has to refuse each of them and a visitor without a session. With
+    nobody who may to compare with, an answer that hands something over is
+    what breaks the rule — which a person confirms."""
+    url = fn.url(base_url)
+    asked = 0
+    for asker in [NOBODY, *sorted(signed, key=lambda a: a.rank)][:MAX_ASKERS]:
+        got = api_objects._ask(client, "GET", url, asker)
+        if got is None:
+            continue
+        asked += 1
+        if _refused(got) or not api_attacks._holds_something(got):
+            continue
+        nobody = asker.session is None and not asker.own
+        fields = api_attacks._fields(api_attacks._json(got) or {})
+        finding = RawFinding(
+            title="A function the design keeps for one role is served to another",
+            description=(
+                f"{fn.path} answers '{asker.label}'. The application's design keeps it for "
+                f"{rule.get('role') or 'another role'} — {rule.get('statement')} No account of "
+                "that role was given to this test, so the answer could not be compared with "
+                "what that role is shown: that it is the same a person confirms."
+            ),
+            severity=Severity.HIGH,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-306" if nobody else "CWE-285",
+            owasp_category="A01:2021",
+            cvss_vector=(
+                "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+                if nobody
+                else "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+            ),
+            endpoint=fn.path,
+            param="",
+            evidence=(
+                f"{_quoted(rule)}\n"
+                f"GET {fn.path} as '{asker.label}' -> HTTP {got.status}, an answer that holds "
+                "something"
+                + (f"\nFields of the answer: {api_attacks._names(fields)}" if fields else "")
+            ),
+            test_class=TestClass.ACCESS_MATRIX.value,
+            proof=exchanges.proof(got, f"asked as '{asker.label}'"),
+        )
+        return BROKEN, f"served to '{asker.label}'", finding
+    if not asked:
+        return NOT_TESTED, "no request was answered", None
+    return HELD, f"refused to {asked} asker(s), none of them of its role", None
 
 
 def _ownership(

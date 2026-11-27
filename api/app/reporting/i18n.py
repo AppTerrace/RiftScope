@@ -454,6 +454,33 @@ _STRINGS: dict[str, dict[str, str]] = {
         "oleh kode mesin sendiri — tidak ada pernyataan model yang menjadi temuan. Semuanya "
         "disimpan.",
     },
+    "method.design": {
+        "en": " The application's design document states {n} rules that a person reviewed "
+        "and approved for this test — who may do what, whose an object is, what a field may "
+        "hold. The scans tested {tested} of them: {held} were held and {broken} were not.",
+        "id": " Dokumen desain aplikasi menyatakan {n} aturan yang telah ditinjau dan "
+        "disetujui seseorang untuk pengujian ini — siapa boleh melakukan apa, milik siapa "
+        "sebuah objek, apa yang boleh diisi pada sebuah isian. Pemindaian menguji {tested} di "
+        "antaranya: {held} dipatuhi dan {broken} tidak.",
+    },
+    "method.design_not_held": {
+        "en": " Not held: {rules}.",
+        "id": " Tidak dipatuhi: {rules}.",
+    },
+    "method.design_rule": {
+        "en": "rule {number} — \u201c{says}\u201d{where}",
+        "id": "aturan {number} — \u201c{says}\u201d{where}",
+    },
+    "method.design_rest": {
+        "en": " {n} were not tested — no account was given for the role a rule names, the "
+        "function it is about is not known, or testing it would change the target and the "
+        "scans did not carry that authorization — and {person} are for a person to test by "
+        "hand. Nothing is said of those here.",
+        "id": " {n} tidak diuji — tidak ada akun yang diberikan untuk peran yang disebut "
+        "aturan, fungsi yang dimaksud tidak dikenal, atau pengujiannya akan mengubah target "
+        "sedangkan pemindaian tidak membawa otorisasi itu — dan {person} perlu diuji manual "
+        "oleh seseorang. Laporan ini tidak menyatakan apa pun tentang aturan-aturan itu.",
+    },
     "method.places": {
         "en": " The scans knew {known} places of the target a value can be put in — a "
         "parameter, a field, a cookie, a header, a part of a path — and a test got through at "
@@ -1075,6 +1102,34 @@ def method_text(dataset: dict, lang: str) -> str:
         text += t(
             lang, "method.composer", steps=coverage["model_steps"], n=coverage["model_requests"]
         )
+    if coverage.get("design_rules"):
+        # What the application's own design states, and how it stood
+        # (app/design/rules.py): written from the rule ledger, not by hand.
+        text += t(
+            lang,
+            "method.design",
+            n=coverage["design_rules"],
+            tested=coverage.get("design_tested", 0),
+            held=coverage.get("design_held", 0),
+            broken=coverage.get("design_broken", 0),
+        )
+        not_held = coverage.get("design_not_held") or []
+        if not_held:
+            listed = "; ".join(
+                t(
+                    lang,
+                    "method.design_rule",
+                    number=rule.get("number"),
+                    says=str(rule.get("says", ""))[:200],
+                    where=f" ({rule['section']})" if rule.get("section") else "",
+                )
+                for rule in not_held
+            )
+            text += t(lang, "method.design_not_held", rules=listed)
+        rest = coverage.get("design_not_tested", 0)
+        person = coverage.get("design_for_person", 0)
+        if rest or person:
+            text += t(lang, "method.design_rest", n=rest, person=person)
     if coverage.get("places_known"):
         # What was not looked at is said from the scans' own ledgers
         # (app/scanning/ledger.py), not written by hand.

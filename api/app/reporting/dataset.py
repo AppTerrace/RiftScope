@@ -536,6 +536,7 @@ def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
             "places_known": 0,
             "places_tested": 0,
             "places_not_tested": 0,
+            **_design_rules(db, []),
         }
     ids = [t.id for t in targets]
     rounds = db.scalar(
@@ -566,6 +567,50 @@ def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
         "model_steps": int(wrote[0] or 0),
         "model_requests": int(wrote[1] or 0),
         **_places_tested(db, ids),
+        **_design_rules(db, ids),
+    }
+
+
+# Rules that were not held, as a report names them.
+_MAX_BROKEN_RULES = 12
+
+
+def _design_rules(db: Session, target_ids: list) -> dict:
+    """How the rules of the targets' design documents stand, where a person
+    approved any (app/design/rules.py): how many there are, how many a scan
+    tested, how many were not held — and those, each with its sentence and
+    the section it came from. What the report's method says of the design is
+    written from this."""
+    from app.design import rules as design_rules
+
+    total = tested = broken = held = for_person = 0
+    not_held: list[dict] = []
+    for target_id in target_ids:
+        read = design_rules.ledger(db, target_id)
+        total += read["total"]
+        tested += read["tested"]
+        broken += read["counts"][design_rules.BROKEN]
+        held += read["counts"][design_rules.HELD]
+        for_person += read["counts"][design_rules.FOR_PERSON]
+        for rule in read["rules"]:
+            if rule["verdict"] == design_rules.BROKEN and len(not_held) < _MAX_BROKEN_RULES:
+                not_held.append(
+                    {
+                        "number": rule["number"],
+                        "says": rule["quote"] or rule["statement"],
+                        "section": rule["section"],
+                        "page": rule["page"],
+                        "where": rule["where"],
+                    }
+                )
+    return {
+        "design_rules": total,
+        "design_tested": tested,
+        "design_broken": broken,
+        "design_held": held,
+        "design_for_person": for_person,
+        "design_not_tested": max(0, total - tested - for_person),
+        "design_not_held": not_held,
     }
 
 

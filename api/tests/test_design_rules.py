@@ -467,3 +467,20 @@ def test_a_place_a_rule_names_is_tried_first() -> None:
     # With no rule, the order is as it was.
     assert [p["name"] for p in ranking.ordered("x", places)] == ["q", "id", "declaredValue"]
     assert ranking.Hints.of(None).named_by_design(places[1]) is False
+
+
+def test_a_function_kept_for_a_role_nobody_here_has_must_refuse_everybody(api) -> None:
+    """A person said no account of the role was given: every account of the
+    run is then one that may not."""
+    client, accounts = _run(api, "alice", "bob")
+    verdicts: dict = {}
+    rules = [
+        _rule(1, "permission", "only", "/notes", account="none"),
+        # Asked of an address that refuses whoever asks.
+        _rule(2, "permission", "only", "/nothing-here", account="none"),
+    ]
+    found = list(design_checks.check(client, api.url, rules, accounts, verdicts=verdicts))
+    assert len(found) == 1 and found[0].confidence == Confidence.MEDIUM
+    assert "No account of that role was given" in found[0].description
+    assert "as 'primary'" in found[0].evidence
+    assert (verdicts["rule-1"]["verdict"], verdicts["rule-2"]["verdict"]) == ("broken", "held")
