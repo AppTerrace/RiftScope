@@ -5,6 +5,7 @@ found again on another page, and a form sent as another site would send it.
 Against the same shop (tests/input_shop.py), each weak page beside one that
 is sound."""
 
+from types import SimpleNamespace
 from urllib.parse import parse_qsl
 
 from app import findings_scope
@@ -520,3 +521,61 @@ def test_each_of_these_findings_is_rated_as_its_vector_scores(shop) -> None:  # 
         if band(float(CVSS3(f.cvss_vector).scores()[0])) != f.severity.value
     ]
     assert wrong == []
+
+
+def test_a_disabled_field_shown_again_as_it_was_is_not_a_lead() -> None:
+    """A profile page shows an account's role in a disabled field. Sent with
+    another value the form is answered as always — and its page shows the
+    role as it was: the application kept its own. That was filed as a lead
+    ("taken, and not seen again") for a person to confirm; the page had
+    already said."""
+    import http.server
+    import threading
+    from urllib.parse import parse_qs
+
+    sent: list[dict] = []
+    nick = [""]
+
+    class Profile(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):  # silence
+            pass
+
+        def _page(self) -> None:
+            body = (
+                "<html><form method='post' action='/me'>"
+                "<input name='role' value='customer' disabled>"
+                f"<input name='nick' value='{nick[0]}'><button>Save</button></form></html>"
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = _page
+
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            form = {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
+            sent.append(form)
+            nick[0] = form.get("nick", nick[0])  # the role is the application's own
+            self.send_response(302)
+            self.send_header("Location", "/me")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Profile)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        site = SimpleNamespace(url=base)
+        plan = _plan(_inventory(site, "/me"), {"disabled_sent"})
+        ran = _all(_client(), base + "/", plan)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert any(form.get("role") == "customer-rs" for form in sent)
+    role = ran.outcome[("role", "disabled_sent")]
+    assert role["outcome"] == input_tests.HANDLED
+    assert "the form's page shows the field as it was: the value was not taken" in role["why"]
+    assert not [f for f in ran.found if f.cwe == "CWE-472"]

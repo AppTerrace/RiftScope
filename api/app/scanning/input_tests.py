@@ -2995,6 +2995,22 @@ def _seen_again(
     if held is not None and held.value.strip() == value:
         o.why += "; the form's page now has the value in that field: it was kept"
         return True
+    before = live.controls.get(name)
+    if (
+        o.case.get("test") == "disabled_sent"
+        and held is not None
+        and before is not None
+        and before.value.strip()
+        and held.value == before.value
+    ):
+        # A disabled field shows what the application holds — an account's
+        # address, its role — and a browser sends nothing for it. Shown again
+        # as it was, what was sent in its place was not taken: nothing for a
+        # person to confirm. (A hidden field is another matter: a price a
+        # page shows again unchanged may still have been charged as sent.)
+        o.outcome = HANDLED
+        o.why += "; the form's page shows the field as it was: the value was not taken"
+        return False
     if len(value) >= 6 and any(value in body for body in sent.bodies):
         o.why += "; the answer shows the value, the form's page does not"
     else:
