@@ -503,6 +503,10 @@ _STRINGS: dict[str, dict[str, str]] = {
         "id": "field GraphQL, ditanyakan dengan POST",
     },
     "fam.graphql_mutations": {"en": "GraphQL mutations", "id": "mutasi GraphQL"},
+    "fam.model_requests": {
+        "en": "requests a model writes",
+        "id": "permintaan yang ditulis sebuah model",
+    },
     "mth.summary": {
         "en": "{tested} tested · {partly} partly · {finding} with findings · {open} not tested",
         "id": "{tested} diuji · {partly} sebagian · {finding} dengan temuan · {open} belum diuji",

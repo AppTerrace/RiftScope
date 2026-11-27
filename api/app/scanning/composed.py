@@ -23,7 +23,9 @@ kept where it is refused:
   - an address inside a value is a placeholder the engine fills —
     ``{callback}``, ``{elsewhere}`` — or the target's own. A real host name is
     refused: a model cannot aim the target at a third party, or send what it
-    read anywhere;
+    read anywhere. That holds for an e-mail address too (an application
+    sends mail to it): one a model writes ends in ``.invalid``, ``.test`` or
+    ``.example``, names nobody owns;
   - each oracle has a rule for its value (:data:`VALUE_RULES`). For the
     weaknesses the attack classes have stock values for — a pause in a
     database, a pause or an echo in a shell — the model's value is held to
@@ -233,16 +235,39 @@ VALUE_RULES: dict[str, Callable[[str, str, str, Any], str]] = {
 }
 
 
-def names_another_host(written: str, own_host: str) -> str:
-    """The first host a value names that is neither the target's own nor a
-    placeholder's ("" = none)."""
+# Names nobody owns (RFC 2606, RFC 6761): an address at one of them reaches
+# no third party, whatever an application does with it.
+_RESERVED = (".invalid", ".test", ".example")
+_EMAIL = re.compile(r"[^\s@/]+@([^\s@/:?#]+)")
+_IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.])")
+_DOMAIN = re.compile(r"(?<![\w.-])((?:[a-z0-9-]+\.)+[a-z]{2,24})(?![\w-])", re.I)
+
+
+def _is_own(name: str, own_host: str) -> bool:
+    name = name.strip(".").lower()
+    return name == own_host.lower() or name.endswith(_RESERVED) or name == ""
+
+
+def names_another_host(written: str, own_host: str, *, an_address: bool = False) -> str:
+    """The first host a value names that is neither the target's own, nor a
+    placeholder's, nor a name nobody owns ("" = none).
+
+    Read wherever a value could be taken for an address: after a scheme or
+    two slashes; as the domain of an e-mail address (an application sends
+    mail to it); as an IPv4 address. And, where the value *is* an address
+    (``an_address``: what a server is asked to fetch or to send a visitor
+    to), any name written with dots."""
     probe = written
     for token in (oracles.ELSEWHERE, oracles.CALLBACK):
-        probe = probe.replace(token, "")
-    for host in _ADDRESS.findall(probe):
-        name = host.rsplit("@", 1)[-1].split(":", 1)[0].strip("[]").lower()
-        if name and name != own_host.lower():
-            return name
+        probe = probe.replace(token, " ")
+    named = [h.rsplit("@", 1)[-1].split(":", 1)[0].strip("[]") for h in _ADDRESS.findall(probe)]
+    named += _EMAIL.findall(probe)
+    named += _IPV4.findall(probe)
+    if an_address:
+        named += _DOMAIN.findall(probe)
+    for name in named:
+        if name and not _is_own(name, own_host):
+            return name.lower()
     return ""
 
 
@@ -427,6 +452,11 @@ class Session:
             return None
         if len(path) > MAX_PATH or "://" in path.split("?", 1)[0] or any(c in path for c in "\r\n"):
             return None
+        # A path is taken as it is written: one that climbs (``/a/../b``,
+        # also encoded) names another address than it seems to, and the
+        # paths a scan leaves alone are told by how they begin.
+        if re.search(r"(?:^|/)\.\.?(?:/|$)|%2e|%2f|%5c", path.split("?", 1)[0], re.I):
+            return None
         return self._origin + path
 
     def _made(self, make: dict[str, Any]) -> tuple[Place | None, str]:
@@ -438,7 +468,10 @@ class Session:
             return None, f"a place is one of: {', '.join(KINDS)}"
         url = self._url(str(make["path"]))
         if url is None:
-            return None, "a path under the target: it starts with one / and names no host"
+            return (
+                None,
+                "a path under the target: it starts with one /, names no host and does not climb",
+            )
         if kind == places.HEADER and name.lower() not in HEADERS:
             return None, f"a header a request may carry a value in: {', '.join(sorted(HEADERS))}"
         if kind in (places.QUERY, places.COOKIE, places.HEADER, places.PATH) and method != "GET":
@@ -577,11 +610,14 @@ class Session:
                 return f"a value is {MAX_VALUE} characters at most"
             if any((ord(c) < 32 and c not in "\n\t") or ord(c) == 127 for c in text):
                 return "a value holds no control character"
-            other = names_another_host(text, self._host)
+            other = names_another_host(
+                text, self._host, an_address=oracle.key in ("sent_to", "called_back")
+            )
             if other:
                 return (
                     f"a value names another host ({other[:60]}): write {{callback}} or "
-                    "{elsewhere}, which the engine fills"
+                    "{elsewhere}, which the engine fills, and an e-mail address at a name "
+                    "that ends in .invalid"
                 )
         missing = [n for n in oracle.needs if n not in move.value]
         if missing:
@@ -685,9 +721,12 @@ class Session:
     def _look(self, case: Case, step: Step, move: Move) -> Step:
         url = self._url(move.look)
         if url is None or not re.fullmatch(r"[\w./~%:@!$&'()*+,;=?#-]+", move.look):
-            step.refused = "a path under the target: it starts with one / and names no host"
+            step.refused = (
+                "a path under the target: it starts with one /, names no host and does not climb"
+            )
             return step
-        if names_another_host(move.look.split("?", 1)[-1] if "?" in move.look else "", self._host):
+        asked_with = move.look.split("?", 1)[-1] if "?" in move.look else ""
+        if names_another_host(asked_with, self._host, an_address=True):
             step.refused = "a look names no other host"
             return step
         skip = self.client.would_skip(url)
