@@ -16,6 +16,8 @@ its text would only report "not valid JSON".
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
 
 from app.ai.providers.base import (
@@ -47,12 +49,51 @@ MAX_NON_STREAMING_TOKENS = 16000
 # The efforts the Messages API takes (``output_config.effort``).
 EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 
+# Where a model declines a request, the provider may answer it with the model
+# it recommends instead, inside the same call (the ``fallbacks`` parameter).
+# It is a beta of the Messages API, asked for by this header.
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# The smallest models have no such fallback: the parameter is not sent.
+_NO_PROVIDER_FALLBACK = ("claude-haiku",)
+
+# What this key was told it may not send, kept for the life of the process so
+# a refused parameter costs one failed request and not one a call: the models
+# the fallback was refused for, and the schemas (by model and hash) the
+# provider would not hold an answer to.
+_FALLBACK_REFUSED: set[str] = set()
+_SCHEMA_REFUSED: set[tuple[str, str]] = set()
+
+
+def _schema_key(model: str, schema: dict) -> tuple[str, str]:
+    text = json.dumps(schema, sort_keys=True, separators=(",", ":"))
+    return model, hashlib.sha256(text.encode()).hexdigest()
+
+
+def system_blocks(system: str, fixed: int) -> Any:
+    """The system text as the request carries it. ``fixed`` characters at its
+    start are the same for every call of this kind: they go first, in a block
+    of their own that the provider may keep, and what changes with the call
+    (the one-time delimiter) follows it. 0: one text, nothing kept."""
+    if fixed <= 0 or not system:
+        return system
+    head, tail = system[:fixed], system[fixed:]
+    blocks: list[dict[str, Any]] = [
+        {"type": "text", "text": head, "cache_control": {"type": "ephemeral"}}
+    ]
+    if tail.strip():
+        blocks.append({"type": "text", "text": tail})
+    return blocks
+
 
 class AnthropicProvider(Provider):
     takes_effort = True
+    takes = ("schema", "fixed")
 
-    def __init__(self, api_key: str | None, model: str | None = None) -> None:
+    def __init__(
+        self, api_key: str | None, model: str | None = None, *, fallback: bool = False
+    ) -> None:
         self._api_key = api_key
+        self._fallback = fallback
         self.info = ProviderInfo(mode=AiMode.ANTHROPIC, model=model or DEFAULT_MODEL, offline=False)
 
     def check(self, timeout_s: int) -> str:
@@ -90,8 +131,20 @@ class AnthropicProvider(Provider):
         return f"the key is valid and {name} is there"
 
     def generate(
-        self, system: str, user: str, *, max_tokens: int, timeout_s: int, effort: str = ""
+        self,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int,
+        timeout_s: int,
+        effort: str = "",
+        schema: dict | None = None,
+        fixed: int = 0,
     ) -> Generation:
+        """``schema``: the JSON schema the provider holds the answer to
+        (``output_config.format``); code still parses and checks it.
+        ``fixed``: how many characters at the start of ``system`` are the
+        same for every call of this kind, and so may be cached."""
         try:
             import anthropic
         except ImportError as e:  # optional dependency
@@ -101,25 +154,32 @@ class AnthropicProvider(Provider):
             ) from e
 
         budget = min(max_tokens + THINKING_HEADROOM, max(MAX_NON_STREAMING_TOKENS, max_tokens))
+        model = self.info.model
+        # How deep to think, and so how much to spend, where the caller
+        # says: unset, the model's own default stands.
+        shape: dict[str, Any] = {"effort": effort} if effort in EFFORTS else {}
+        held = bool(schema) and _schema_key(model, schema or {}) not in _SCHEMA_REFUSED
+        if held:
+            shape["format"] = {"type": "json_schema", "schema": schema}
+        rescue = (
+            self._fallback
+            and model not in _FALLBACK_REFUSED
+            and not model.startswith(_NO_PROVIDER_FALLBACK)
+        )
+        request: dict[str, Any] = {
+            "model": model,
+            "max_tokens": budget,
+            "system": system_blocks(system, fixed),
+            "thinking": {"type": "adaptive"},
+            "messages": [{"role": "user", "content": user}],
+        }
         try:
             client = anthropic.Anthropic(
                 api_key=self._api_key,
                 timeout=max(1.0, timeout_s / (MAX_RETRIES + 1)),
                 max_retries=MAX_RETRIES,
             )
-            # How deep to think, and so how much to spend, where the caller
-            # says: unset, the model's own default stands.
-            depth: dict[str, Any] = (
-                {"output_config": {"effort": effort}} if effort in EFFORTS else {}
-            )
-            msg = client.messages.create(
-                model=self.info.model,
-                max_tokens=budget,
-                system=system,
-                thinking={"type": "adaptive"},
-                messages=[{"role": "user", "content": user}],
-                **depth,
-            )
+            msg = self._send(anthropic, client, request, shape, rescue=rescue, schema=schema)
         except anthropic.APITimeoutError as e:
             raise ModelTimeout(f"the hosted model did not answer within {timeout_s}s") from e
         except anthropic.AnthropicError as e:
@@ -153,10 +213,65 @@ class AnthropicProvider(Provider):
             "input_tokens": as_int(getattr(usage_raw, "input_tokens", 0)),
             "output_tokens": as_int(getattr(usage_raw, "output_tokens", 0)),
         }
+        # What was read from the provider's cache and written to it, where
+        # there was any: priced apart (app/ai/pricing.py).
+        for name in ("cache_read_input_tokens", "cache_creation_input_tokens"):
+            count = as_int(getattr(usage_raw, name, 0))
+            if count:
+                usage[name] = count
+        # The model that answered: another than the one asked where the
+        # provider's fallback took a declined request over.
+        served = model
+        if any(getattr(b, "type", None) == "fallback" for b in getattr(msg, "content", None) or []):
+            named = getattr(msg, "model", None)
+            served = named if isinstance(named, str) and named else model
+            usage["fallbacks"] = 1
         return Generation(
             data=parse_json_object(text),
             raw_text=text,
-            model=self.info.model,
+            model=served,
             mode=AiMode.ANTHROPIC,
             usage=usage,
         )
+
+    def _send(
+        self,
+        anthropic: Any,
+        client: Any,
+        request: dict[str, Any],
+        shape: dict[str, Any],
+        *,
+        rescue: bool,
+        schema: dict | None,
+    ) -> Any:
+        """Send the request with what it may carry beside the prompt: the
+        provider's fallback and the answer's schema. Where the provider
+        refuses the request as malformed, it is sent once more with neither
+        — a key without the beta, a schema with a keyword the provider does
+        not hold answers to — and what was refused is not sent again."""
+        model = request["model"]
+
+        def send(with_rescue: bool, with_shape: dict[str, Any]) -> Any:
+            extra: dict[str, Any] = {"output_config": with_shape} if with_shape else {}
+            if with_rescue:
+                return client.beta.messages.create(
+                    **request, **extra, betas=[FALLBACK_BETA], fallbacks="default"
+                )
+            return client.messages.create(**request, **extra)
+
+        if not rescue and "format" not in shape:
+            return send(False, shape)
+        bad_request = getattr(anthropic, "BadRequestError", None)
+        try:
+            return send(rescue, shape)
+        except Exception as e:
+            if bad_request is None or not isinstance(e, bad_request):
+                raise
+        plain = {k: v for k, v in shape.items() if k != "format"}
+        msg = send(False, plain)
+        # It went through without them: remember which was asked for.
+        if rescue:
+            _FALLBACK_REFUSED.add(model)
+        if "format" in shape and schema:
+            _SCHEMA_REFUSED.add(_schema_key(model, schema))
+        return msg

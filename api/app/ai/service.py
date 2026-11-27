@@ -174,9 +174,13 @@ def _ask_model(
         prompt = agent.build_prompt(batch)
         # The prompt is the only form in which a model sees anything, the
         # structured context included: scrub the finished text as well.
-        system, in_system = scrub_text(prompt.system, scrubber)
+        # (The part of the system text that never changes is scrubbed by
+        # itself, so that it is still the same text in the next call.)
+        head, in_head = scrub_text(prompt.system[: prompt.fixed], scrubber)
+        tail, in_tail = scrub_text(prompt.system[prompt.fixed :], scrubber)
+        system = head + tail
         user, in_user = scrub_text(prompt.user, scrubber)
-        masked += in_system + in_user
+        masked += in_head + in_tail + in_user
         try:
             asked = routing.ask(
                 settings,
@@ -189,6 +193,7 @@ def _ask_model(
                 max_tokens=agent.output_budget(batch),
                 timeout_s=max(1, int(remaining)),
                 schema=agent.output_schema(),
+                fixed=len(head) if prompt.fixed else 0,
             )
             gen = asked.gen
             parts.append(_validated(agent, gen.data))

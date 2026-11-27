@@ -351,8 +351,13 @@ def ask(
         if at.effort and provider.takes_effort:
             extras["effort"] = at.effort
         for name, value in more.items():
-            if value and name in getattr(provider, "takes", ()):
-                extras[name] = value
+            if not value or name not in getattr(provider, "takes", ()):
+                continue
+            if name == "fixed" and at.seat == Seat.PLANNING:
+                # A call that comes once a round finds nothing kept from the
+                # last one, and writing to a cache costs more than not.
+                continue
+            extras[name] = value
         try:
             gen = provider.generate(
                 system,

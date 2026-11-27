@@ -61,6 +61,7 @@ BUILT_IN: dict[str, Price] = {
     "claude-mythos-5-2": Price(8.0, 40.0, 0.20, 10.0),
     "claude-opus-5-5": Price(4.0, 20.0, 0.20, 5.0),
     "claude-opus-5": Price(5.0, 25.0, 0.50, 6.25),
+    "claude-opus-4-8": Price(5.0, 25.0, 0.50, 6.25),
     "claude-sonnet-5-5": Price(2.0, 10.0, 0.10, 2.5),
     "claude-sonnet-5": Price(2.0, 10.0, 0.20, 2.5),
     "claude-haiku-5-5": Price(0.10, 0.50, 0.01, 0.125),
