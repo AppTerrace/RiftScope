@@ -344,13 +344,20 @@ def test_the_engines_own_confirmation_stands_in_a_leads_stead() -> None:
 
     def confirm(dc, place):
         confirmed.append((dc, place.key))
-        return SimpleNamespace(title="SQL injection in parameter 'id'", test_class="", cwe="CWE-89")
+        return SimpleNamespace(
+            title="SQL injection in parameter 'id'",
+            test_class="",
+            cwe="CWE-89",
+            param="id (query parameter)",
+        )
 
     session = _session(confirm=confirm)
     step = _take(session, {**_get("/item", "id"), "value": "5'", "oracle": "database_error"})
     assert step.end == composed.FINDING and step.finding.title == "SQL injection in parameter 'id'"
     assert confirmed == [(DestructiveClass.ACTIVE_SQL_INJECTION, ("GET", "/item", "query", "id"))]
     assert "the engine's own test of this place confirmed it" in step.said
+    # Filed under the parameter's own name, as the engine's checks file it.
+    assert step.finding.param == "id"
     # Where the engine's own test shows nothing, the lead stays a lead.
     session = _session(confirm=lambda dc, place: None)
     step = _take(session, {**_get("/item", "id"), "value": "5'", "oracle": "database_error"})

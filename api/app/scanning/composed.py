@@ -831,6 +831,10 @@ class Session:
                 # place: what it shows stands in the lead's stead.
                 proven = self.confirm(claim.confirms, place)
                 if proven is not None:
+                    if place.kind == places.QUERY:
+                        # As the engine's own tests file a query parameter:
+                        # by its name, so that this is the finding they filed.
+                        proven.param = place.name
                     finding, step.end = proven, FINDING
                     step.said += "; the engine's own test of this place confirmed it"
             finding.test_class = finding.test_class or FAMILY
