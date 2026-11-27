@@ -1,5 +1,6 @@
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -1043,6 +1045,7 @@ class AiDecision(Base):
     why: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     model: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    seat: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
     usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     # What the model was shown (shapes and facts, masked: no value of the
     # target's) and what it answered, with the hash of the whole prompt.
@@ -1089,6 +1092,7 @@ class AiStep(Base):
     fell_back: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     model: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    seat: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
     usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
@@ -1375,6 +1379,9 @@ class AiProposal(TimestampMixin, Base):
     # — why: the level leaves this role out, or a cap was reached.
     level: Mapped[str] = mapped_column(String(8), nullable=False, default="", server_default="")
     note: Mapped[str] = mapped_column(String(400), nullable=False, default="", server_default="")
+    # Which seat's model answered (app/ai/routing.py): planning, run or
+    # reading. "" where the built-in form did, or before there were seats.
+    seat: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
     apply_ref: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -1428,6 +1435,15 @@ class AiSettingsRow(Base):
     level: Mapped[str | None] = mapped_column(String(8), nullable=True)
     bulk_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     monthly_token_cap: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # A model for each kind of work (app/ai/routing.py): ``model`` is the
+    # planning seat's, ``bulk_model`` the reading seat's (its older name),
+    # and this the run seat's. ``roles`` holds the roles an administrator
+    # moved; ``prices`` the prices they set, US dollars a million tokens;
+    # ``monthly_cost_cap`` the most a calendar month may cost (0 = no cap).
+    run_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    roles: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    prices: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    monthly_cost_cap: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False

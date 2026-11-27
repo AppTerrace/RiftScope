@@ -39,6 +39,7 @@ from app.schemas import (
     AiBatchOut,
     AiDecisionOut,
     AiLevelIn,
+    AiModelsIn,
     AiOversightRowOut,
     AiPreviewOut,
     AiPromoteIn,
@@ -92,6 +93,7 @@ def _out(p: AiProposal) -> AiProposalOut:
         rationale=p.rationale,
         mode=p.mode,
         model=p.model,
+        seat=p.seat,
         level=p.level or "",
         note=p.note or "",
         redaction=p.redaction,
@@ -169,6 +171,36 @@ def write_level(
             level=body.level,
             bulk_model=body.bulk_model,
             monthly_token_cap=body.monthly_token_cap,
+            ip=client_ip(request),
+        )
+    except ai_settings.Refused as e:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+    db.commit()
+    return _settings_out(db)
+
+
+@router.put("/settings/models", response_model=AiSettingsOut)
+def write_models(
+    body: AiModelsIn, request: Request, actor: SettingsManager, db: DbSession
+) -> AiSettingsOut:
+    """Put a model in the run seat and in the reading seat, move a role to
+    another seat, set a model's price, and cap what a month may cost. The
+    planning seat's model is the one chosen with the mode. It applies at the
+    next call. For whoever manages the system."""
+    try:
+        ai_settings.save_models(
+            db,
+            actor,
+            run_model=body.run_model,
+            reading_model=body.reading_model,
+            roles={k: v.model_dump(exclude_none=True) for k, v in body.roles.items()}
+            if body.roles is not None
+            else None,
+            prices={k: v.model_dump(exclude_none=True) for k, v in body.prices.items()}
+            if body.prices is not None
+            else None,
+            monthly_cost_cap=body.monthly_cost_cap,
             ip=client_ip(request),
         )
     except ai_settings.Refused as e:

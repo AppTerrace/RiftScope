@@ -193,7 +193,7 @@ def test_whatever_else_an_answer_holds_is_dropped(asked) -> None:
     # What is acted on is the order: the keys of a decision say nothing of the rest.
     assert set(decision.document()) == {
         "family", "tier", "by", "order", "chosen", "candidates", "why", "fell_back", "mode",
-        "model", "usage", "prompt", "prompt_sha256", "answer",
+        "model", "seat", "usage", "prompt", "prompt_sha256", "answer",
     }  # fmt: skip
 
 

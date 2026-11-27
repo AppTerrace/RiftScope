@@ -32,7 +32,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app import audit, crypto
-from app.ai import levels
+from app.ai import levels, pricing, routing
 from app.ai.providers import (
     MODEL_MODES,
     AiConfigError,
@@ -105,6 +105,18 @@ def effective(db: Session, base: Settings | None = None) -> Settings:
         update["ai_bulk_model"] = row.bulk_model
     if row.monthly_token_cap is not None:
         update["ai_monthly_token_cap"] = int(row.monthly_token_cap)
+    # The seats, the roles an administrator moved, their prices and the cap
+    # in money: each saved by itself too.
+    if row.bulk_model:
+        update["ai_reading_model"] = row.bulk_model
+    if row.run_model:
+        update["ai_run_model"] = row.run_model
+    if isinstance(row.roles, dict):
+        update["ai_roles"] = row.roles
+    if isinstance(row.prices, dict):
+        update["ai_prices"] = row.prices
+    if row.monthly_cost_cap is not None:
+        update["ai_monthly_cost_cap"] = float(row.monthly_cost_cap)
     if update.get("ai_mode", base.ai_mode) == AiMode.ANTHROPIC.value:
         key, _ = _saved_key(row)
         if key:
@@ -174,8 +186,13 @@ def describe(db: Session, *, models_licensed: bool) -> dict[str, Any]:
         # How much of the work a model does, and what it has spent this month.
         "level": levels.parse(eff.ai_level).value,
         "level_source": "saved" if row and row.level else "environment",
-        "bulk_model": eff.ai_bulk_model or "",
+        "bulk_model": eff.ai_reading_model or eff.ai_bulk_model or "",
         "monthly_token_cap": int(eff.ai_monthly_token_cap or 0),
+        # A model for each kind of work: the seats, the role table, what
+        # each model costs, and the month's cap in money.
+        **routing.describe(eff),
+        "prices": pricing.table(eff, routing.models_in_use(eff)),
+        "monthly_cost_cap": float(eff.ai_monthly_cost_cap or 0),
         "month": service.month_spend(db, eff),
         "status": service.status(eff, models_licensed=models_licensed),
         "updated_at": row.updated_at if row else None,
@@ -319,6 +336,91 @@ def save_level(
     audit.record(
         db,
         action="ai_settings.level",
+        entity_type="system",
+        entity_id="ai-settings",
+        actor=actor,
+        ip=ip,
+        details={k: {"from": before[k], "to": after[k]} for k in after if before[k] != after[k]},
+    )
+
+
+MAX_COST_CAP = 10_000_000.0
+
+
+def _seat_name(value: str | None, what: str) -> str | None:
+    """A seat's model as it is stored: None where the planning seat's answers."""
+    name = (value or "").strip()
+    if name and not _MODEL_NAME.match(name):
+        raise Refused(f"The {what} model's name is letters, digits and . _ : @ - / + (120 at most)")
+    return name or None
+
+
+def save_models(
+    db: Session,
+    actor: User,
+    *,
+    run_model: str | None = None,
+    reading_model: str | None = None,
+    roles: dict[str, Any] | None = None,
+    prices: dict[str, Any] | None = None,
+    monthly_cost_cap: float | None = None,
+    clear_cost_cap: bool = False,
+    ip: str = "",
+) -> None:
+    """Store a model for the run seat and for the reading seat, the roles an
+    administrator moved, their prices and the month's cap in money. An
+    argument left None keeps what is saved; a seat given "" is answered by
+    the planning seat's model again; ``roles`` and ``prices`` given whole
+    replace what was saved ({} = the table's and the built-in ones);
+    ``monthly_cost_cap`` 0 is no cap, and ``clear_cost_cap`` gives it back to
+    the environment. Flushes; the caller commits."""
+    row = _row(db)
+    if row is None:
+        row = AiSettingsRow(id=1)
+        db.add(row)
+    before = {
+        "run_model": row.run_model,
+        "reading_model": row.bulk_model,
+        "roles": row.roles,
+        "prices": row.prices,
+        "monthly_cost_cap": float(row.monthly_cost_cap)
+        if row.monthly_cost_cap is not None
+        else None,
+    }
+    if run_model is not None:
+        row.run_model = _seat_name(run_model, "run")
+    if reading_model is not None:
+        row.bulk_model = _seat_name(reading_model, "reading")
+    if roles is not None:
+        try:
+            row.roles = routing.clean_roles(roles) or None
+        except routing.BadRoles as e:
+            raise Refused(str(e)) from e
+    if prices is not None:
+        try:
+            row.prices = pricing.clean(prices) or None
+        except pricing.BadPrice as e:
+            raise Refused(str(e)) from e
+    if clear_cost_cap:
+        row.monthly_cost_cap = None
+    elif monthly_cost_cap is not None:
+        if not 0 <= monthly_cost_cap <= MAX_COST_CAP:
+            raise Refused("A month's cap in money is 0 (no cap) or a positive amount")
+        row.monthly_cost_cap = round(float(monthly_cost_cap), 2)  # type: ignore[assignment]
+    row.updated_by = actor.id
+    db.flush()
+    after = {
+        "run_model": row.run_model,
+        "reading_model": row.bulk_model,
+        "roles": row.roles,
+        "prices": row.prices,
+        "monthly_cost_cap": float(row.monthly_cost_cap)
+        if row.monthly_cost_cap is not None
+        else None,
+    }
+    audit.record(
+        db,
+        action="ai_settings.models",
         entity_type="system",
         entity_id="ai-settings",
         actor=actor,

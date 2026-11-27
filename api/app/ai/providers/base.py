@@ -80,6 +80,11 @@ class Provider(ABC):
     # Whether ``generate`` is handed an ``effort``: only a backend that says
     # so is, and one written before there was such a hint keeps working.
     takes_effort: bool = False
+    # What else ``generate`` may be handed, by name (app/ai/routing.py hands
+    # over only what is listed): "schema", the JSON schema the answer is held
+    # to; "fixed", how many characters at the start of the system text are
+    # the same for every call of this kind, and so may be cached.
+    takes: tuple[str, ...] = ()
 
     @abstractmethod
     def generate(

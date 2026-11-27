@@ -776,6 +776,7 @@ class AiStepOut(BaseModel):
     fell_back: str = ""
     mode: str = ""
     model: str = ""
+    seat: str = ""
     usage: dict[str, int] = Field(default_factory=dict)
     prompt: str = ""
     prompt_sha256: str = ""
@@ -801,6 +802,7 @@ class AiDecisionOut(BaseModel):
     why: str = ""
     mode: str = ""
     model: str = ""
+    seat: str = ""
     usage: dict[str, int] = Field(default_factory=dict)
     prompt: str = ""
     prompt_sha256: str = ""
@@ -2007,7 +2009,63 @@ class AiMonthOut(BaseModel):
     tokens: int = 0
     by_role: dict[str, int] = Field(default_factory=dict)
     cap: int = 0
+    # The same in money (US dollars), at each model's price: in all, by role
+    # and by seat; the month's cap in money (0 = none); and the models that
+    # were asked and have no price, whose tokens count as nothing here.
+    cost: float = 0
+    cost_by_role: dict[str, float] = Field(default_factory=dict)
+    cost_by_seat: dict[str, float] = Field(default_factory=dict)
+    cost_cap: float = 0
+    unpriced: list[str] = Field(default_factory=list)
     reached: bool = False
+
+
+class AiSeatOut(BaseModel):
+    """One of the three seats (app/ai/routing.py) and the model in it."""
+
+    seat: Literal["planning", "run", "reading"]
+    title: str
+    does: str
+    # What was put in it ("" = the planning seat's model answers it).
+    own: str = ""
+    model: str = ""
+    # The reading seat has an address of its own on this server.
+    own_address: bool = False
+
+
+class AiRoleOut(BaseModel):
+    """One role of the table: where it sits, and where the table puts it."""
+
+    role: str
+    title: str
+    often: str
+    seat: Literal["planning", "run", "reading"]
+    effort: str = ""
+    default_seat: Literal["planning", "run", "reading"]
+    default_effort: str = ""
+    moved: bool = False
+    model: str = ""
+
+
+class AiPresetOut(BaseModel):
+    key: str
+    title: str
+    does: str
+    planning: str = ""
+    run: str = ""
+    reading: str = ""
+
+
+class AiPriceOut(BaseModel):
+    """A model's price, US dollars a million tokens, and where it comes from."""
+
+    model: str
+    input: float = 0
+    output: float = 0
+    cache_read: float = 0
+    cache_write: float = 0
+    source: Literal["saved", "built-in", "none"] = "none"
+    in_use: bool = False
 
 
 class AiSettingsOut(BaseModel):
@@ -2037,6 +2095,13 @@ class AiSettingsOut(BaseModel):
     level_source: Literal["saved", "environment"] = "environment"
     bulk_model: str = ""
     monthly_token_cap: int = 0
+    # A model for each kind of work: the three seats, the role table, the
+    # presets on offer, each model's price, and the month's cap in money.
+    seats: list[AiSeatOut] = Field(default_factory=list)
+    roles: list[AiRoleOut] = Field(default_factory=list)
+    presets: list[AiPresetOut] = Field(default_factory=list)
+    prices: list[AiPriceOut] = Field(default_factory=list)
+    monthly_cost_cap: float = 0
     month: AiMonthOut
     status: AiStatusOut
     updated_at: datetime | None = None
@@ -2052,6 +2117,34 @@ class AiLevelIn(BaseModel):
     bulk_model: str | None = Field(default=None, max_length=120)
     # 0 = no cap; null gives it back to the environment.
     monthly_token_cap: int | None = Field(default=None, ge=0)
+
+
+class AiRoleIn(BaseModel):
+    seat: Literal["planning", "run", "reading"] | None = None
+    effort: Literal["", "low", "medium", "high", "xhigh", "max"] | None = None
+
+
+class AiPriceIn(BaseModel):
+    input: float = Field(ge=0, le=10_000)
+    output: float = Field(ge=0, le=10_000)
+    cache_read: float | None = Field(default=None, ge=0, le=10_000)
+    cache_write: float | None = Field(default=None, ge=0, le=10_000)
+
+
+class AiModelsIn(BaseModel):
+    """A model for each kind of work. A member left out (null) keeps what is
+    saved. The planning seat's model is the one chosen with the mode."""
+
+    # "" = the planning seat's model answers this seat.
+    run_model: str | None = Field(default=None, max_length=120)
+    reading_model: str | None = Field(default=None, max_length=120)
+    # The roles that sit elsewhere than the table puts them, whole: {} gives
+    # every role back to the table.
+    roles: dict[str, AiRoleIn] | None = None
+    # Prices of one's own, whole: {} keeps the built-in ones only.
+    prices: dict[str, AiPriceIn] | None = None
+    # US dollars a calendar month; 0 = no cap.
+    monthly_cost_cap: float | None = Field(default=None, ge=0, le=10_000_000)
 
 
 class AiSettingsIn(BaseModel):
@@ -2119,6 +2212,8 @@ class AiProposalOut(BaseModel):
     rationale: str
     mode: str
     model: str
+    # Which seat's model answered (planning, run, reading); "" where none did.
+    seat: str = ""
     # The AI level in force when it was made ("" before levels existed), and
     # why the built-in form answered where a model is configured ("" where a
     # model did, or none is).

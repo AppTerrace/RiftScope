@@ -10,7 +10,7 @@ from __future__ import annotations
 import statistics
 import time
 import uuid
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, entitlements, triage
 from app import config as app_config
-from app.ai import levels
+from app.ai import levels, pricing, routing
 from app.ai import settings as ai_settings
 from app.ai.agents import Agent, AgentError, AgentInput, get_agent
 from app.ai.agents.remediation import RemediationAgent
@@ -31,7 +31,6 @@ from app.ai.providers import (
     AiMode,
     InvalidModelOutput,
     ModelRefused,
-    Provider,
     ProviderError,
     current_mode,
     model_provider,
@@ -39,7 +38,7 @@ from app.ai.providers import (
 from app.ai.redaction import credential_scrubber, scrub_input, scrub_text
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import Settings, get_settings
-from app.enums import ResolutionStack
+from app.enums import ResolutionStack, Severity
 from app.models import AiDecision, AiProposal, AiStep, Finding, Project, ResolutionGuide, User
 from app.reporting.textsafe import scrub as storable
 from app.scanning.auth import Scrubber
@@ -143,14 +142,14 @@ def _validated(agent: Agent, data: dict) -> dict:
 def _ask_model(
     agent: Agent,
     inp: AgentInput,
-    provider: Provider,
+    role: str,
     scrubber: Scrubber,
     settings: Settings,
     deadline: float | None = None,
-    effort: str = "",
-) -> tuple[dict, str, dict, int]:
-    """Ask the model for each of the agent's batches and merge the validated
-    answers. Returns (payload, model name, usage, credentials masked in prompts).
+) -> tuple[dict, str, dict, int, str]:
+    """Ask the model of ``role``'s seat (app/ai/routing.py) for each of the
+    agent's batches and merge the validated answers. Returns (payload, model
+    name, usage, credentials masked in prompts, the seat that answered).
 
     The whole exchange is bounded by ``ai_total_timeout_s`` and each call by
     ``ai_timeout_s``. If the model fails or time runs out after some batches
@@ -163,7 +162,8 @@ def _ask_model(
     batches = agent.batches(inp)
     parts: list[dict] = []
     usage: Counter[str] = Counter()
-    model_name = provider.info.model
+    first = routing.route(settings, role)
+    model_name, seat = first.model, first.seat.value
     masked = 0
     stopped = ""
     for batch in batches:
@@ -178,26 +178,32 @@ def _ask_model(
         user, in_user = scrub_text(prompt.user, scrubber)
         masked += in_system + in_user
         try:
-            gen = provider.generate(
+            asked = routing.ask(
+                settings,
+                role,
+                # Looked up when it is called: the provider a test put in
+                # this module's place is the one that is asked.
+                lambda at: model_provider(at),
                 system,
                 user,
                 max_tokens=agent.output_budget(batch),
-                timeout_s=max(1, int(min(settings.ai_timeout_s, remaining))),
-                **({"effort": effort} if effort and provider.takes_effort else {}),
+                timeout_s=max(1, int(remaining)),
+                schema=agent.output_schema(),
             )
+            gen = asked.gen
             parts.append(_validated(agent, gen.data))
         except ProviderError as e:
             if not parts:
                 raise
             stopped = str(e)
             break
-        usage.update({k: v for k, v in gen.usage.items() if isinstance(v, int)})
+        usage.update(asked.usage())
         usage["requests"] += 1
-        model_name = gen.model or model_name
+        model_name, seat = gen.model or asked.route.model, asked.route.seat.value
     if not parts:
         raise ProviderError(f"{stopped or 'the model was not asked'}; nothing was proposed")
     merged = agent.merge(parts, inp, total=len(batches), stopped=stopped)
-    return merged, model_name, dict(usage), masked
+    return merged, model_name, dict(usage), masked, seat
 
 
 class TooManyProposals(AgentError):
@@ -223,55 +229,97 @@ def _month_start(now: datetime | None = None) -> datetime:
 
 
 def month_spend(db: Session, settings: Settings) -> dict:
-    """What models were asked this calendar month (UTC), from the stored
-    proposals: how many proposals a model answered, the tokens they took in
-    and gave out, and how that stands against the month's cap (0: none)."""
+    """What models were asked this calendar month (UTC), from what is stored:
+    how many proposals a model answered, the tokens they took in and gave
+    out, what that cost at each model's price (app/ai/pricing.py), by role
+    and by seat — and how it stands against the month's caps, in tokens and
+    in money (0: none)."""
     since = _month_start()
+    tokens = 0
+    cost = 0.0
+    by_role: Counter[str] = Counter()
+    cost_by_role: defaultdict[str, float] = defaultdict(float)
+    cost_by_seat: defaultdict[str, float] = defaultdict(float)
+    unpriced: set[str] = set()
+
+    def add(role: str, seat: str, model: str, usage: object) -> None:
+        nonlocal tokens, cost
+        spent = pricing.tokens(usage)
+        tokens += spent
+        by_role[role] += spent
+        if spent and model and not pricing.price_of(settings, model).known:
+            unpriced.add(model)
+        money = pricing.cost(settings, model, usage)
+        cost += money
+        cost_by_role[role] += money
+        cost_by_seat[seat or routing.Seat.PLANNING.value] += money
+
     rows = db.execute(
-        select(AiProposal.agent, AiProposal.usage).where(
+        select(AiProposal.agent, AiProposal.usage, AiProposal.model, AiProposal.seat).where(
             AiProposal.created_at >= since,
             AiProposal.mode.in_([m.value for m in MODEL_MODES]),
         )
     ).all()
-    tokens = 0
-    by_role: Counter[str] = Counter()
-    for agent, usage in rows:
-        spent = _count((usage or {}).get("input_tokens")) + _count(
-            (usage or {}).get("output_tokens")
-        )
-        tokens += spent
-        by_role[levels.ROLE.get(AgentKind(agent), "plans")] += spent
+    for agent, usage, model, seat in rows:
+        add(levels.ROLE.get(AgentKind(agent), "plans"), seat, model, usage)
     # …and what a run's director asked a model (app/ai/director.py).
-    directed = 0
-    for (usage,) in db.execute(
-        select(AiDecision.usage).where(AiDecision.created_at >= since, AiDecision.by == "model")
-    ):
-        directed += _count((usage or {}).get("input_tokens")) + _count(
-            (usage or {}).get("output_tokens")
+    for usage, model, seat in db.execute(
+        select(AiDecision.usage, AiDecision.model, AiDecision.seat).where(
+            AiDecision.created_at >= since, AiDecision.by == "model"
         )
-    if directed:
-        tokens += directed
-        by_role["directs"] = directed
+    ):
+        add("directs", seat or routing.Seat.RUN.value, model, usage)
     # …and what a run's composer asked one (app/ai/composer.py).
-    wrote = 0
-    for (usage,) in db.execute(
-        select(AiStep.usage).where(AiStep.created_at >= since, AiStep.model != "")
-    ):
-        wrote += _count((usage or {}).get("input_tokens")) + _count(
-            (usage or {}).get("output_tokens")
+    for usage, model, seat in db.execute(
+        select(AiStep.usage, AiStep.model, AiStep.seat).where(
+            AiStep.created_at >= since, AiStep.model != ""
         )
-    if wrote:
-        tokens += wrote
-        by_role["writes"] = wrote
+    ):
+        add("writes", seat or routing.Seat.RUN.value, model, usage)
+    # …and what read a design document (app/design).
+    for extra in _MONTH_EXTRAS:
+        for role, seat, model, usage in extra(db, since):
+            add(role, seat, model, usage)
     cap = int(getattr(settings, "ai_monthly_token_cap", 0) or 0)
+    cost_cap = float(getattr(settings, "ai_monthly_cost_cap", 0) or 0)
+    reached = (bool(cap) and tokens >= cap) or (bool(cost_cap) and cost >= cost_cap)
     return {
         "since": since,
         "proposals": len(rows),
         "tokens": tokens,
-        "by_role": dict(by_role),
+        "by_role": {k: v for k, v in by_role.items() if v},
         "cap": cap,
-        "reached": bool(cap) and tokens >= cap,
+        "cost": round(cost, 4),
+        "cost_by_role": {k: round(v, 4) for k, v in cost_by_role.items() if v},
+        "cost_by_seat": {k: round(v, 4) for k, v in cost_by_seat.items() if v},
+        "cost_cap": cost_cap,
+        # Models that were asked and have no price: their tokens cost nothing
+        # here, and the screen says so.
+        "unpriced": sorted(unpriced),
+        "reached": reached,
     }
+
+
+# Other stores of model usage this month: each yields (role, seat, model,
+# usage). Filled by the modules that own them, so this one imports none.
+_MONTH_EXTRAS: list[Callable[[Session, datetime], list[tuple[str, str, str, dict]]]] = []
+
+
+def cap_says(month: dict) -> str:
+    """Why the month's cap stops a model from answering, in words a proposal
+    carries ("" = it does not)."""
+    if not month.get("reached"):
+        return ""
+    cap, cost_cap = month.get("cap") or 0, month.get("cost_cap") or 0
+    if cost_cap and month.get("cost", 0) >= cost_cap:
+        return (
+            f"the month's cap of US${cost_cap:,.2f} is used up "
+            f"(US${month['cost']:,.2f} spent): the built-in form answers until the month ends"
+        )
+    return (
+        f"the month's token cap of {cap:,} is used up "
+        f"({month['tokens']:,} spent): the built-in form answers until the month ends"
+    )
 
 
 def _asked_this_hour(db: Session, user_id: uuid.UUID) -> int:
@@ -326,11 +374,7 @@ def model_answers(
         return level, answer
     month = month_spend(db, settings)
     if month["reached"]:
-        return level, levels.Answer(
-            False,
-            f"the month's token cap of {month['cap']:,} is used up "
-            f"({month['tokens']:,} spent): the built-in form answers until the month ends",
-        )
+        return level, levels.Answer(False, cap_says(month))
     per_hour = int(getattr(settings, "ai_proposals_per_user_per_hour", 0) or 0)
     if per_hour and actor is not None and _asked_this_hour(db, actor.id) >= per_hour:
         raise TooManyProposals(
@@ -340,18 +384,17 @@ def model_answers(
     return level, answer
 
 
-def _role_settings(settings: Settings, agent_kind: AgentKind) -> tuple[Settings, str]:
-    """The settings a model call of this agent is made with, and its effort
-    ("" = the model's own default): the roles that read findings ask the
-    most, so they use the second model where one is set, and ask it — where
-    the model takes the hint — to think no longer than a rating or a mapping
-    needs."""
-    if agent_kind not in levels.READS_FINDINGS:
-        return settings, ""
-    bulk = getattr(settings, "ai_bulk_model", None)
-    if bulk and isinstance(settings, Settings):
-        settings = settings.model_copy(update={"ai_model": bulk})
-    return settings, "low"
+def role_for(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID) -> str:
+    """The role a proposal of this agent about this subject is
+    (app/ai/routing.py): the agent's own kind, but for the triage of what
+    matters most — a finding rated High or Critical, or a lead."""
+    if agent_kind != AgentKind.TRIAGE:
+        return routing.role_of(agent_kind)
+    facts = _finding_facts(db, agent_kind, subject_id)
+    urgent = facts is not None and (
+        facts.lead or facts.severity in (Severity.HIGH, Severity.CRITICAL)
+    )
+    return routing.role_of(agent_kind, urgent=urgent)
 
 
 def propose(
@@ -411,17 +454,17 @@ def propose(
         level = in_force.value
         if not answer.model:
             mode, note = AiMode.HEURISTIC, answer.why
+    seat = ""
     if mode in MODEL_MODES:
-        role_settings, effort = _role_settings(settings, agent_kind)
-        provider = model_provider(role_settings)
+        role = role_for(db, agent_kind, subject_id)
         try:
-            merged, model_name, usage, masked_in_prompt = _ask_model(
-                agent, inp, provider, scrubber, role_settings, deadline, effort
+            merged, model_name, usage, masked_in_prompt, seat = _ask_model(
+                agent, inp, role, scrubber, settings, deadline
             )
         except ProviderError as e:
             # The prompt was sent, or tried: that a model was asked about this
             # subject is on record whether or not it answered.
-            _audit_failed_call(db, actor, agent_kind, subject_id, inp, mode, provider, e)
+            _audit_failed_call(db, actor, agent_kind, subject_id, inp, mode, role, settings, e)
             raise
         masked += masked_in_prompt
     else:  # HEURISTIC
@@ -450,6 +493,7 @@ def propose(
         usage=usage,
         level=level,
         note=note[:400],
+        seat=seat,
         subject_state=subject_state,
         created_by=actor.id,
     )
@@ -483,12 +527,14 @@ def _audit_failed_call(
     subject_id: uuid.UUID,
     inp: AgentInput,
     mode: AiMode,
-    provider: Provider,
+    role: str,
+    settings: Settings,
     error: Exception,
 ) -> None:
     """A model call that ended in an error left no trace, although what the
     agent gathered had been sent. Recorded in a transaction of its own: the
     caller is about to undo whatever else it had begun."""
+    at = routing.route(settings, role)
     try:
         db.rollback()
         audit.record(
@@ -501,9 +547,13 @@ def _audit_failed_call(
             details={
                 "agent": agent_kind.value,
                 "mode": mode.value,
-                "model": provider.info.model,
+                "role": role,
+                "seat": at.seat.value,
+                "model": at.model,
                 "error": type(error).__name__,
                 "says": storable(str(error))[:300],
+                # Every model that declined, where the last of them did too.
+                "refusals": getattr(error, "refusals", None) or [],
                 "redaction": inp.redaction,
             },
         )

@@ -50,7 +50,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.ai import levels
+from app.ai import levels, pricing, routing
 from app.ai.providers import MODEL_MODES, AiConfigError, ProviderError, current_mode, model_provider
 from app.ai.providers.base import AiMode
 from app.scanning import composed, oracles
@@ -126,6 +126,7 @@ class Record:
     fell_back: str = ""  # why no model answered this step, where none did
     mode: str = ""
     model: str = ""
+    seat: str = ""  # which seat's model was asked (app/ai/routing.py)
     usage: dict[str, int] = field(default_factory=dict)
     prompt: str = ""
     prompt_sha256: str = ""
@@ -147,6 +148,7 @@ class Record:
             "fell_back": self.fell_back,
             "mode": self.mode,
             "model": self.model,
+            "seat": self.seat,
             "usage": self.usage,
             "prompt": self.prompt,
             "prompt_sha256": self.prompt_sha256,
@@ -330,19 +332,23 @@ class Composer:
         session: composed.Session,
         case: composed.Case,
         taken: list[composed.Step],
+        role: str = routing.COMPOSER,
     ) -> dict[str, Any] | None:
         system, user = self.prompt(session, case, taken)
         record.prompt = user
         record.prompt_sha256 = hashlib.sha256((system + "\n" + user).encode()).hexdigest()
+        at = routing.route(self._settings, role)
+        record.model, record.seat = at.model, at.seat.value
         try:
-            provider = model_provider(self._settings)
-            record.model = provider.info.model
-            gen = provider.generate(
+            asked = routing.ask(
+                self._settings,
+                role,
+                lambda to: model_provider(to),  # this module's, as a test may replace it
                 system,
                 user,
                 max_tokens=MAX_OUTPUT_TOKENS,
-                timeout_s=int(getattr(self._settings, "ai_timeout_s", 60) or 60),
             )
+            gen = asked.gen
         except ProviderError as e:
             record.fell_back = f"the model did not answer ({type(e).__name__})"
             return None
@@ -350,9 +356,10 @@ class Composer:
             log.exception("the composer's model call failed")
             record.fell_back = f"the model could not be asked ({type(e).__name__})"
             return None
-        record.model = gen.model or record.model
-        record.usage = {k: v for k, v in (gen.usage or {}).items() if isinstance(v, int)}
-        self.tokens += record.usage.get("input_tokens", 0) + record.usage.get("output_tokens", 0)
+        record.model = gen.model or asked.route.model
+        record.seat = asked.route.seat.value
+        record.usage = asked.usage()
+        self.tokens += pricing.tokens(record.usage)
         if not isinstance(gen.data, dict):
             record.fell_back = "the model's answer was not a JSON object"
             return None
