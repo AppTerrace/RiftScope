@@ -314,6 +314,13 @@ def test_what_a_pentest_knows_is_counts_of_what_its_rounds_kept(
         assert knows["places"]["found"] == len(stored.get("places") or [])
         assert knows["places"]["found"] > 0 and knows["places"]["scan_id"] == scan["id"]
         assert sum(knows["places"]["by_kind"].values()) == knows["places"]["found"]
+        # Of those places: how many a round got a test through at, and why
+        # not at the others (app/scanning/ledger.py).
+        covered = knows["coverage"]
+        assert covered["places"] == knows["places"]["found"]
+        assert covered["tested"] + covered["not_tested"] == covered["places"]
+        assert covered["tested"] > 0
+        assert sum(covered["why_not"].values()) == covered["not_tested"]
         facts = db.scalars(select(TargetFact).where(TargetFact.target_id == target.id)).all()
         assert knows["facts"]["total"] == len(facts)
         assert knows["next_steps"]["total"] == len(row.next_steps or [])

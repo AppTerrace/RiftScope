@@ -105,6 +105,7 @@ from app.scanning import (
     header_rules,
     input_tests,
     killswitch,
+    ledger,
     netscan,
     nuclei,
     place_probes,
@@ -430,6 +431,9 @@ class ScanOutcome:
     # (app/scanning/places.py): their shape, no values. None for a run that
     # knew none.
     places: dict | None = None
+    # What became of each of those places, by family of tests
+    # (app/scanning/ledger.py). None for a run that knew none.
+    ledger: dict | None = None
     # What the run learned about the target (app/scanning/facts.py), masked;
     # and what its facts made due that it did not take
     # (app/scanning/followups.py). None for a run that had none.
@@ -1678,6 +1682,9 @@ def _run_scan(
     )
     # Per check: the addresses it was run on, beyond its own requests.
     pages_given: dict[str, list[str]] = {}
+    # What became of each place the run knew, by family of tests
+    # (scanning/ledger.py).
+    covered = ledger.Ledger()
 
     # An opted-in crawl (never on a Focus scan — the planner leaves it out).
     # Every fetch is the shared page fetch through the scan's client, so the
@@ -1892,9 +1899,12 @@ def _run_scan(
             # …and the places the check did not reach by asking about query
             # parameters: the path, a few request headers, the cookies the
             # application set (scanning/place_probes.py).
-            asked_of = place_probes.chosen(
+            asked_of, left_out = place_probes.considered(
                 places_of_run(), client, family=tc.value, hints=rank_hints
             )
+            for place, why in left_out:
+                covered.say(tc.value, place, ledger.NOT_SENT, why)
+            covered.expect(tc.value, asked_of)
             learn()
             asked_of = [
                 asked_of[i]
@@ -1907,8 +1917,19 @@ def _run_scan(
                 )
             ]
             for place in asked_of:
+                sent_before, reported = client.request_count, False
                 for rf in place_probes.run(tc, client, place, check_ctx, of_run=tactic_run):
                     keep(rf, uuid.UUID(place.function_id) if place.function_id else None)
+                    reported = True
+                covered.say(
+                    tc.value,
+                    place,
+                    ledger.FINDING
+                    if reported
+                    else ledger.CLEAN
+                    if client.request_count > sent_before
+                    else ledger.CUT_SHORT,
+                )
             if asked_of:
                 given.extend(dict.fromkeys(pl.url for pl in asked_of))
         if tc == TestClass.INPUT_REFLECTION and renderer is not None:
@@ -2581,8 +2602,20 @@ def _run_scan(
                         # …and the places no form and no link shows: the
                         # path, a cookie, a request header, a field of a body
                         # a page's script sends (scanning/places.py).
-                        for place in attack_places(dc):
+                        at_places = attack_places(dc)
+                        covered.expect(dc.value, at_places)
+                        for place in at_places:
+                            sent_before = client.request_count
                             found_there = attacks.check_place(dc, client, place)
+                            covered.say(
+                                dc.value,
+                                place,
+                                ledger.FINDING
+                                if found_there is not None
+                                else ledger.CLEAN
+                                if client.request_count > sent_before
+                                else ledger.CUT_SHORT,
+                            )
                             if found_there is not None:
                                 found_there.test_class = dc.value
                                 led = led_there.get((dc.value, place.key))
@@ -2972,6 +3005,7 @@ def _run_scan(
             else None
         ),
         places=_storable(places_of_run().document(masked=client.masked)),
+        ledger=_storable(_ledger_of(covered, places_of_run(), found, pages_given, client.masked)),
         facts=_storable(notes.document(masked=client.masked)) if len(notes) else None,
         next_steps=_storable(not_taken) if not_taken else None,
         decisions=_storable(
@@ -2980,6 +3014,50 @@ def _run_scan(
         or None,
         flow=learned_flow,
     )
+
+
+# The checks that ask about a page's query parameters page by page
+# (scanning/checks.py), and the two-key classes that attack a page's forms and
+# links (scanning/attacks.py): what the ledger says of those places is that
+# they were asked with their page.
+_ASKS_QUERY_BY_PAGE = frozenset(
+    {
+        TestClass.INPUT_REFLECTION.value,
+        TestClass.OPEN_REDIRECT.value,
+        TestClass.INJECTION_PROBES.value,
+        TestClass.OUT_OF_BAND.value,
+    }
+)
+
+
+def _ledger_of(
+    covered: ledger.Ledger,
+    known: places.Places,
+    reported: list,
+    pages_given: dict[str, list[str]],
+    masked: Any,
+) -> dict | None:
+    """The run's coverage ledger as it is stored: what the run said place by
+    place, the query parameters of each page a page-by-page check was run
+    on, and the run's findings read back onto their places."""
+    for family, urls in pages_given.items():
+        if family not in _ASKS_QUERY_BY_PAGE:
+            continue
+        given = {u.split("?", 1)[0] for u in urls}
+        for place in known.of_kind(places.QUERY):
+            if place.method == "GET" and place.url.split("?", 1)[0] in given:
+                covered.say(family, place, ledger.WITH_PAGE)
+    covered.overlay(reported)
+    from app.scanning import families  # it reads the planner, which reads this module's kin
+
+    def label(family: str) -> str:
+        """The family as a person approving a round reads it."""
+        for known_family in families.FAMILIES.values():
+            if known_family.kind != families.RECON and family in known_family.coverage_keys:
+                return known_family.title
+        return family.replace("_", " ").capitalize()
+
+    return covered.document(known, masked=masked, labels=label)
 
 
 def _flow_stage(
@@ -3775,6 +3853,8 @@ def _execute(
         scan.seen_api = outcome.seen_api
     if outcome.places is not None:
         scan.places = outcome.places
+    if outcome.ledger is not None:
+        scan.ledger = outcome.ledger
     if outcome.next_steps is not None:
         scan.next_steps = outcome.next_steps
     for position, decided in enumerate(outcome.decisions or []):

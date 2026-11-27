@@ -820,6 +820,24 @@ class ScanPlacesOut(BaseModel):
     left_out: int = 0
 
 
+class ScanLedgerOut(BaseModel):
+    """What became of every place a scan knew (app/scanning/ledger.py): how
+    many were asked at, by family of tests how each place ended, and the
+    places no test got through at, each with why. Shapes only — no value."""
+
+    places: int = 0
+    tested: int = 0
+    not_tested: int = 0
+    # family -> {"label", "places", "finding", "clean", "with_page",
+    # "cut_short", "not_sent"}
+    families: dict[str, dict] = Field(default_factory=dict)
+    # reason -> how many places were not tested for it
+    why_not: dict[str, int] = Field(default_factory=dict)
+    gaps: list[dict] = Field(default_factory=list)
+    # Gaps past the number one scan lists; the counts hold them.
+    gaps_left_out: int = 0
+
+
 class ScanRequestOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

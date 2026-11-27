@@ -465,6 +465,14 @@ class Scan(TimestampMixin, Base):
     # n}`` — where each is and what kind of value was seen there, never a
     # value. NULL for a run that knew none. Loaded only when asked for.
     places: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # What became of each of those places, by family of tests
+    # (app/scanning/ledger.py): ``{"places", "tested", "not_tested",
+    # "families": {family: {"label", "places", "finding", "clean",
+    # "with_page", "cut_short", "not_sent"}}, "why_not": {reason: n},
+    # "gaps": [{"method", "path", "kind", "name", "verdict", "family",
+    # "why"}, …], "gaps_left_out": n}``. NULL for a run that knew no place,
+    # and for a scan made before the ledger. Loaded only when asked for.
+    ledger: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
     # The engagement this round was started inside (app/engagements.py);
     # NULL for a scan a person approved by itself.
     engagement_id: Mapped[uuid.UUID | None] = mapped_column(

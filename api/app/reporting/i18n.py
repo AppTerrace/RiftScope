@@ -441,6 +441,25 @@ _STRINGS: dict[str, dict[str, str]] = {
         "batasnya satu kali — jumlah putaran, jumlah permintaan, pengujian yang mana — dan "
         "putaran di dalam batas itu dimulai atas nama orang tersebut.",
     },
+    "method.places": {
+        "en": " The scans knew {known} places of the target a value can be put in — a "
+        "parameter, a field, a cookie, a header, a part of a path — and a test got through at "
+        "{tested} of them.",
+        "id": " Pemindaian mengenal {known} tempat pada target yang dapat diisi sebuah nilai — "
+        "parameter, isian, cookie, header, bagian dari path — dan sebuah pengujian berhasil "
+        "dijalankan di {tested} di antaranya.",
+    },
+    "method.places_not": {
+        "en": " {n} were not tested: beyond the number of places one check is tried at, under "
+        "a path the scan leaves alone, in need of an authorization the scans did not carry, or "
+        "not reached before a run ended. Nothing is said of them here; each is listed with its "
+        "reason in the coverage ledger of its scan.",
+        "id": " {n} tidak diuji: melebihi jumlah tempat yang dicoba satu pemeriksaan, berada di "
+        "bawah path yang tidak disentuh pemindaian, memerlukan otorisasi yang tidak dibawa "
+        "pemindaian, atau belum tercapai ketika pemindaian berakhir. Laporan ini tidak "
+        "menyatakan apa pun tentang tempat-tempat itu; masing-masing tercantum beserta "
+        "alasannya dalam buku cakupan pemindaiannya.",
+    },
     "method.director": {
         "en": " In {n} places a model chose the order in which a scan ran tests its plan "
         "already allowed; it was shown no data of the target, could add no test and sent "
@@ -1035,6 +1054,14 @@ def method_text(dataset: dict, lang: str) -> str:
         text += t(lang, "method.engagement", n=coverage["engagement_rounds"])
     if coverage.get("director_decisions"):
         text += t(lang, "method.director", n=coverage["director_decisions"])
+    if coverage.get("places_known"):
+        # What was not looked at is said from the scans' own ledgers
+        # (app/scanning/ledger.py), not written by hand.
+        text += t(
+            lang, "method.places", known=coverage["places_known"], tested=coverage["places_tested"]
+        )
+        if coverage.get("places_not_tested"):
+            text += t(lang, "method.places_not", n=coverage["places_not_tested"])
     return text
 
 

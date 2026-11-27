@@ -1,13 +1,21 @@
 # Plan: a model that writes requests, inside the guard (27 November 2026)
 
-This is a plan for approval. Nothing in it is built and no code was changed.
+**Approved on 27 November 2026**, all seven decisions as recommended
+("implement all based on your suggestion"; on decision 2: "Product for
+customer"). Section 10 says how far the building has come.
 
 It was written from the flexible-attacker branch `claude/kind-rubin-3r9q93`
-at `7006fc2` (not merged into `main`), its plan
-`docs/plan-2026-11-26-flexible-attacker.md`, the benchmark stored on it on
-27 November, and a reading of
+at `7006fc2`, its plan `docs/plan-2026-11-26-flexible-attacker.md`, the
+benchmark stored on it on the morning of 27 November, and a reading of
 [Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter) at
 `c5ff117`.
+
+**What changed under it the same day.** While this plan was being written,
+that branch went on: each of Juice Shop's thirteen misses was traced, seven
+were closed, and the branch was merged into `main` (AppTerrace/RiftScope#86).
+So Part A was done before this plan was approved, by other work. Sections 1,
+5 (Part A) and 6 are rewritten below for the benchmark as it stands now;
+what they said before is in this file's history.
 
 Sizes count changed lines, tests included: **S** under 500, **M** 500 to
 1,500, **L** 1,500 to 3,500, **XL** more. Paths are under `api/app/` unless
@@ -16,18 +24,19 @@ they start with another folder.
 ## 1. In one page
 
 **Where RiftScope stands.** The engine layers of the flexible-attacker plan
-are built: places, tactics, facts, follow-ups, a director, an engagement.
-The benchmark of 27 November, with both keys and no model:
+are built and in `main`: places, tactics, facts, follow-ups, a director, an
+engagement. The benchmark of 27 November (`main` at `b50abf1`), with both
+keys and no model:
 
 | Application | In reach | Found | Established | The earlier plan asked for |
 |---|---|---|---|---|
-| Juice Shop | 21 | 8 | 5 | 16 |
-| DVWA | 13 | 12 | 9 | all found established |
+| Juice Shop | 21 | 15 | 10 | 16 |
+| DVWA | 13 | 12 | 10 | all found established |
 | DVGA | 10 | 7 | 5 | all found established |
 | VAmPI | 8 | 8 | 6 | — |
 
-The targets were not met, and why each of Juice Shop's 13 misses is missed
-has not been traced. No model has ever been called in a run. Where one is
+Six of Juice Shop's weaknesses are still missed, and the trace says why
+(section 6). No model has ever been called in a run. Where one is
 configured, it may only put the engine's moves in an order, by number.
 
 **What you asked for.** A model that decides the method, the path, the
@@ -38,7 +47,7 @@ through the scope guard, the budget, the rate limit and the request log.
 
 | Part | What | Needs a model |
 |---|---|---|
-| A | Find out why the benchmark misses what it misses, and merge the branch | no |
+| A | Find out why the benchmark misses what it misses, and merge the branch (done before approval, by other work) | no |
 | B | Three things taken from Claude-BugHunter that work with no model | no |
 | C | The **composer**: a model writes a request, code sends it and code decides what it showed | yes |
 | D | A measurement that says what the composer buys, on an application no model has read about | yes |
@@ -104,6 +113,12 @@ and the engine decides whether it is sent".
 
 ## 4. Decisions for you
 
+**Decided on 27 November 2026:** all seven as recommended. On decision 2
+the answer was "Product for customer"; the tier was not named, and the
+enrolment cannot be checked from a session. No real hosted model is called
+by anything built under this plan until Part D, and Part D asks for the tier
+first. Decision 6 was overtaken: the branch was merged the same day.
+
 | # | Decision | Options | Recommended |
 |---|---|---|---|
 | 1 | May a model write requests? | Never, as today; or where an engagement opts in | Opt-in per engagement, off by default, approved by a person, licensed with `ai.models`. |
@@ -118,26 +133,18 @@ and the engine decides whether it is sent".
 
 ### Part A. Know the misses, and merge
 
-**Item A.1. Trace the benchmark's misses.** Size S (reading and a table;
-fixes are counted separately).
+Done before this plan was approved, on the flexible-attacker branch.
 
-- For each of Juice Shop's 13 misses, DVGA's 3 and DVWA's 1: was the place
-  found, was a test sent there, what answered, and which stage dropped it.
-  The stored run and its request log hold this.
-- Each miss is then one of: a place never reached; a test that does not
-  exist; a test that ran and did not recognise the answer; cut by a bound.
-- Why first: the earlier plan set its targets from the review's reading of
-  each miss, and the targets were not met. Building the composer before
-  knowing why would be building on the same guess.
-- My reading of the answer key, untraced: about eight of the 13 need a
-  judgement an oracle can check (section 6), and about five are engine work
-  with no model (a library's version, a password in a script, a form without
-  a token, registration and upload rules a page states).
-
-**Item A.2. Engine fixes the trace names.** Size unknown until A.1; each is
-approved by you before it is built, as scanner changes are.
-
-**Item A.3. Merge the flexible-attacker branch.** Decision 6.
+- **Item A.1, the trace.** Each of Juice Shop's thirteen misses was traced
+  on a run of the pinned image
+  (`docs/plan-2026-11-26-flexible-attacker.md`, section 9). DVGA's three
+  and DVWA's one were not traced.
+- **Item A.2, the fixes the trace named.** Seven of the thirteen were
+  closed by engine work with no model: the crawl's page cap, an address that
+  redirects, forty views of an application drawn in the browser, a write
+  taken with no session, a form field handed the callback listener's
+  address, a password a script names.
+- **Item A.3, the merge.** AppTerrace/RiftScope#86.
 
 ### Part B. From BugHunter, with no model
 
@@ -329,27 +336,29 @@ Size M. States and counts on screen; how it works behind ⓘ tips.
 
 ## 6. What it could reach
 
-Juice Shop's 13 misses against the oracles. This is my reading of the answer
-key, not a result; item A.1 replaces it.
+Juice Shop's six remaining misses, with the reason the trace recorded for
+each, against the composer. Whether it finds them is for Part D to show;
+Juice Shop itself cannot show it, since a model has read about it.
 
-| Miss | Oracle | Tier |
+| Miss | Why the engine misses it | The composer |
 |---|---|---|
-| The search writes its query into the page as markup | `runs_in_browser` | both keys |
-| `/redirect` and its allow-list | `sent_to` | both keys |
-| The administration page's data served to a customer | `served_to_another` | look |
-| A product changed without being an administrator | `change_taken` | both keys |
-| "role" in the registration's body | `change_taken` | both keys |
-| A negative quantity in a basket | `change_taken` | both keys |
-| The profile image fetched from any address | `called_back` | both keys |
-| The access logs are served | a look, then the existing listing check | look |
-| A vulnerable library; a password in a script; a form without a token; registration and upload rules | none: engine work (item A.2) | — |
+| "role" in the registration's body | The form's fields have no names: the input tests cannot fill and capture them | Grade 2: a POST to the registration it saw the browser make, with one more property; `change_taken` |
+| Registration takes what its own page refuses | The same | Grade 2, `change_taken`; needs the page's rule, which the input inventory holds |
+| A negative quantity in a basket | The same | Grade 2, `change_taken` |
+| The complaint upload | The same, with a file | Not in this plan: a model writes no file |
+| The access logs are served | An address nothing names | A look, then the existing listing check |
+| A vulnerable library | Its version is in a file the server refuses without a trick of encoding | A look with the path spelled otherwise; uncertain |
+
+Three of the six are requests the engine cannot compose and a model can.
+That is the case for the composer on this application. It is one
+application, and one a model knows.
 
 ## 7. Order and size
 
 | Step | Items | Size | Sends something new |
 |---|---|---|---|
-| 1 | A.1, A.3 | S | no |
-| 2 | B.1, B.2, B.3; A.2 as approved | M to L | no |
+| 1 | A.1, A.3 (done before approval) | — | no |
+| 2 | B.1, B.2, B.3 | M to L | no |
 | 3 | C.2 (the oracles moved, with no change in what any check reports) | L | no |
 | 4 | C.1 grade 1, C.3, C.4, C.6 | XL | yes, with both keys and the switch |
 | 5 | C.1 grade 2, C.5 | L | yes, the same |
@@ -393,9 +402,14 @@ step.
 
 ## 10. Progress
 
-Nothing is built. Lines are added here as items are built and their tests
-pass.
+What is built, newest last. A line is added only after its tests pass.
 
 | What | State |
 |---|---|
-| Decisions 1 to 7 | open |
+| Decisions 1 to 7 | decided on 27 November 2026, all as recommended |
+| Part A: the trace, its fixes and the merge | done before approval, by the flexible-attacker branch (AppTerrace/RiftScope#86) |
+| Item B.3: a finding for a CVE the feed marks as known to be exploited says so (`findings.known_exploited`, a marker on its row and page) and its proposed priority is one band higher; it follows the feed in use at each store, and a priority a person chose stays | built |
+| Item B.2: the engine's own order of places (`app/scanning/ranking.py`) — first those whose name or kind of value suggests the family, last those the marker left exactly as the page is; a name counts only where the application chose it (not a request header, not a path's segment); the redirect and reflection names are the run's own probe lists, so an administrator's and a definition package's entries count | built |
+| Item B.2, the rest: the other five groups of names (fetch, file, template, lookup, command) as a signed definition and on the administrator's screen (they are built in); inert places for query parameters and form fields (a marker's answer is kept by the place tactics only, so the rule holds for cookies, headers, path segments and the fields of a body) | not built |
+| Item B.1: the coverage ledger (`app/scanning/ledger.py`, `scans.ledger`) — a verdict for each place and family: finding, clean, asked with its page, cut short, not sent and why; said exactly by the read-only place tactics and the two-key classes at places; query parameters under a check that works page by page are "asked with its page"; `GET /scans/{id}/ledger`; the rounds of a pentest read together on the Pentest panel ("31 places (26 tested)", the others by reason); the report's method paragraph says how many places were known, tested and not, from the ledgers, in English and Indonesian | built |
+| Item B.1, the rest: a verdict place by place for the checks that work page by page and for the two-key classes at a page's forms and links (they say "asked with its page" or nothing); the gaps listed place by place in the report (it gives the counts and points to the scan's ledger); a screen for one scan's ledger (the route is there) | not built |
