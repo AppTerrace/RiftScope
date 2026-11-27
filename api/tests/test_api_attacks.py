@@ -4,6 +4,7 @@ with the weakness, what it concludes of the same function without it, what it
 leaves alone, and what it is bounded by."""
 
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -201,7 +202,7 @@ def test_functions_that_write_and_functions_named_for_what_they_do_are_left_alon
                 "/api/auth/refresh",
             )
         assert api.written == 0 and api.cancelled == 0
-        assert not [r for r in api.requests if r[0] != "GET"]
+        assert not [r for r in api.requests if r[0] not in ("GET", "OPTIONS")]
         said = destructive.notes(client, DestructiveClass.ACTIVE_SQL_INJECTION)
         # PUT and DELETE /api/users/{id}, POST /api/orders, POST /api/auth/refresh.
         assert "4 function(s) that write were not attacked" in said
@@ -351,18 +352,65 @@ def test_a_backend_that_checks_its_tokens_is_sent_two_forgeries_and_reports_none
 
 
 def test_the_access_class_is_bounded_and_only_reads() -> None:
+    """…but for an object whose address says it takes a write: that one is
+    sent back as it was read (the test below). Nothing else is written, and
+    no address is written to on a guess."""
     with serving() as api:
         client = _signed_in(api)
         _run(ACCESS, client, api)
         reads = [p for _m, p in api.requests]
-        assert all(m == "GET" for m, _p in api.requests)
+        written = [p for m, p in api.requests if m == "POST"]  # the stand-in's name for a write
+        assert {urlsplit(p).path for p in written} <= {"/api/catalog/1", "/api/safe-catalog/1"}
+        assert {m for m, _p in api.requests} <= {"GET", "OPTIONS", "POST"}
         gets = sum(1 for f in functions_of(scoped()) if f.method == "GET")
-        assert (
-            len(reads)
-            <= gets * api_attacks.ACCESS_REQUESTS_PER_FUNCTION + api_attacks.FORGED_TOKENS
+        assert len(reads) <= (
+            gets * api_attacks.ACCESS_REQUESTS_PER_FUNCTION
+            + api_attacks.FORGED_TOKENS
+            + api_attacks.MAX_ANONYMOUS_WRITES * api_attacks.ANONYMOUS_WRITE_REQUESTS
         )
         assert len(reads) <= api_attacks.RUN_BOUND[ACCESS]
         assert api.cancelled == 0 and api.written == 0
+
+
+def test_an_object_anyone_may_write_to_is_found_and_left_as_it_was() -> None:
+    """A resource's write methods are made by the framework along with its
+    read, and nobody guarded them: PUT with no session is answered as done.
+    The scan asks only where the address itself says it takes a write, sends
+    the object back as it was read, proves the write with a marker in one
+    text, and puts back what the object held."""
+    with serving() as api:
+        before = dict(api.catalog[1])
+        found = _run(ACCESS, _signed_in(api), api, "/api/catalog/{id}", "/api/safe-catalog/{id}")
+        assert [(f.title, f.endpoint, f.cwe) for f in found] == [
+            (
+                "API function takes a write from someone who is not signed in",
+                "/api/catalog/{id}",
+                "CWE-306",
+            )
+        ]
+        f = found[0]
+        assert (f.severity, f.confidence) == (Severity.HIGH, Confidence.HIGH)
+        assert "a marker added to 'title'" in f.evidence
+        assert "sent back what it held, and holds it again" in f.evidence
+        # Field names, never what was in them.
+        assert "Kettle" not in f.evidence and "Boils water" not in f.evidence
+        # Three writes, none of them signed in: as read, with the marker, as read.
+        open_writes = [w for w in api.catalog_writes if w[0] == "catalog"]
+        assert [signed for _a, signed, _d in open_writes] == [False, False, False]
+        first, marked, back = (doc for _a, _s, doc in open_writes)
+        assert first == back == {"title": "Kettle", "description": "Boils water", "price": 30}
+        assert marked["title"].startswith("Kettle rs-") and marked["price"] == 30
+        # What the server sets is not sent, and the object is as it was.
+        assert "id" not in first and "createdAt" not in first
+        assert api.catalog[1] == before
+        # The twin refused the first write: nothing more was sent to it.
+        assert [w for w in api.catalog_writes if w[0] == "safe-catalog"] == []
+
+
+def test_an_address_that_does_not_say_it_takes_a_write_is_not_written_to() -> None:
+    with serving() as api:
+        _run(ACCESS, _signed_in(api), api, "/api/products/{id}", "/api/users/{id}")
+        assert {m for m, _p in api.requests} == {"GET", "OPTIONS"}
 
 
 def test_without_the_authorization_no_function_is_sent_a_state_changing_request() -> None:
@@ -563,7 +611,7 @@ def test_functions_whose_writing_is_not_the_scans_to_do_are_left_alone() -> None
                 "/api/users/{id}",  # …and a DELETE
             )
         assert api.written == 0 and api.bodies == {}
-        assert not [r for r in api.requests if r[0] != "GET"]
+        assert not [r for r in api.requests if r[0] not in ("GET", "OPTIONS")]
         assert "function(s) that write were not attacked" in destructive.notes(client, VALIDATION)
         # Without a session a made-up password is nobody's: the function is sent.
         anonymous = _client()

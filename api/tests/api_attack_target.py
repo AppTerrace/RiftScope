@@ -84,6 +84,21 @@ class Api:
     bodies: dict[str, list[dict]] = field(default_factory=dict)
     settings: dict = field(default_factory=lambda: {"display": "Ada", "age": 33})
     tokens_seen: list[str] = field(default_factory=list)
+    # Objects anyone may read, at two addresses that both say they take a
+    # PUT: /api/catalog/{id} takes it from anyone, /api/safe-catalog/{id}
+    # from a signed-in caller only. What was written to each, in order.
+    catalog: dict[int, dict] = field(
+        default_factory=lambda: {
+            1: {
+                "id": 1,
+                "title": "Kettle",
+                "description": "Boils water",
+                "price": 30,
+                "createdAt": "2026-01-01T00:00:00Z",
+            }
+        }
+    )
+    catalog_writes: list[tuple[str, bool, dict]] = field(default_factory=list)
     port: int = 0
 
     @property
@@ -209,6 +224,8 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                         self._answer(401, {"error": "sign in first"})
                     else:
                         self._object(PRODUCTS, number)
+                case ["api", "catalog" | "safe-catalog", number]:
+                    self._object(api.catalog, number)
                 case ["api", "profile"]:
                     # Never looks at the session at all.
                     self._answer(200, USERS[1])
@@ -252,6 +269,17 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
             else:
                 self._answer(200, found)
 
+        def do_OPTIONS(self) -> None:
+            api.requests.append(("OPTIONS", self.path))
+            parts = [p for p in urlsplit(self.path).path.split("/") if p]
+            if len(parts) == 3 and parts[:2] in (["api", "catalog"], ["api", "safe-catalog"]):
+                self.send_response(204)
+                self.send_header("Allow", "GET, PUT, OPTIONS")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._answer(405, {"error": "method not allowed"})
+
         def do_POST(self) -> None:
             path = urlsplit(self.path).path
             api.requests.append(("POST", self.path))
@@ -260,6 +288,23 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                 doc = json.loads(raw or b"{}")
             except ValueError:
                 self._answer(415, {"error": "JSON only"})
+                return
+            parts = [p for p in path.split("/") if p]
+            if (
+                self.command == "PUT"
+                and len(parts) == 3
+                and parts[:2] in (["api", "catalog"], ["api", "safe-catalog"])
+            ):
+                held = api.catalog.get(int(parts[2])) if parts[2].isdigit() else None
+                signed_in = self._caller() is not None
+                if held is None or not isinstance(doc, dict):
+                    self._answer(404, {"error": "no such object"})
+                elif parts[1] == "safe-catalog" and not signed_in:
+                    self._answer(401, {"error": "sign in first"})
+                else:
+                    api.catalog_writes.append((parts[1], signed_in, dict(doc)))
+                    held.update({k: v for k, v in doc.items() if k != "id"})
+                    self._answer(200, held)
                 return
             if path == "/api/auth/login":
                 user, password = str(doc.get("username", "")), str(doc.get("password", ""))
@@ -428,6 +473,8 @@ def scoped(*paths: str) -> list[dict]:
         "/api/users/{id}": {"methods": ["GET", "PUT", "DELETE"]},
         "/api/safe-users/{id}": {"methods": ["GET"]},
         "/api/products/{id}": {"methods": ["GET"]},
+        "/api/catalog/{id}": {"methods": ["GET"]},
+        "/api/safe-catalog/{id}": {"methods": ["GET"]},
         "/api/profile": {"methods": ["GET"]},
         "/api/me": {"methods": ["GET"]},
         "/api/config": {"methods": ["GET"]},
