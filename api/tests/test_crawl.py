@@ -337,7 +337,7 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     per_url += MAX_INJECTION_PARAMS * INJECTION_REQUESTS_PER_PARAM
     # The crawl's fetches, the per-page checks on every page it may find, and
     # up to ten discovered parameter names on each for both parameter probes
-    # — and as many addresses again that turn out to be no page (an API's
+    # — and twice as many addresses that turn out to be no page (an API's
     # answers, redirects): they are asked, and checked where they answer.
     found = 12 + others_cap(12)
     extra = (found + SEED_REQUESTS) + per_url * found + 2 * MAX_PARAMS_PER_PAGE * found
@@ -362,7 +362,7 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     # and a crawl reads a few of its pages' script files for the addresses
     # they name (where no check reads them anyway).
     assert estimate_requests(passive, wl, urls=1, crawl_pages=5) == (
-        each + (10 + SEED_REQUESTS) + each * 10 + CORS_LOOKALIKE_REQUESTS + MAX_SCRIPTS_MINED
+        each + (15 + SEED_REQUESTS) + each * 15 + CORS_LOOKALIKE_REQUESTS + MAX_SCRIPTS_MINED
     )
 
 

@@ -988,7 +988,7 @@ approved scan, a schedule) is checked again when it starts.
   sitemap.xml, never excluded paths or logout links, stopping at a page cap and
   depth cap set in Scan configuration (30 pages, 2 links deep by default). An
   address that turns out to be no page — an API's answer, a redirect elsewhere,
-  an error — is counted beside the page cap, as many again, and what looks
+  an error — is counted beside the page cap, twice as many, and what looks
   like a page is asked first. The per-page checks run on every address that
   answered, and parameter names seen on a page join that page's reflection
   and redirect probes; an address that sent the visitor elsewhere is asked

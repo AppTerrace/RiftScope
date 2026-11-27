@@ -21,8 +21,9 @@ It is deliberately small and polite:
     and pages that take parameters are fetched before those that do not.
   - **What is no page does not use up the page cap.** An address that answers
     with an API's document, sends the visitor elsewhere, fails, or serves the
-    application's first page again under another path is counted apart
-    (:func:`others_cap`): an application drawn in the browser names sixty
+    application's first page again under another path is counted apart,
+    twice as many as pages (:func:`others_cap`): an application drawn in the
+    browser names sixty
     addresses of its API in its script, and a cap of thirty *pages* spent on
     them left its pages unread. Addresses that look like pages are asked
     before those that look like an API's.
@@ -90,7 +91,7 @@ def others_cap(max_pages: int) -> int:
     """How many addresses a crawl of ``max_pages`` pages may ask beside them
     that turn out to be no page: an API's answer, a redirect elsewhere, an
     error, the first page again under another path."""
-    return max(1, max_pages)
+    return 2 * max(1, max_pages)
 
 
 # Links remembered beyond the page cap, so a link-heavy page cannot grow the

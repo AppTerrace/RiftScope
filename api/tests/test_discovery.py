@@ -158,9 +158,9 @@ def test_an_apis_answers_do_not_use_up_the_page_cap() -> None:
     asked = _requested(client)
     assert "/profile" in asked and crawler.pages["/profile"].answered_ok
     # Two pages (the first, the profile) of the five; the API's answers are
-    # counted apart, as many again as there may be pages.
-    assert crawler.fetched == 2 and crawler.others == 5 and crawler.truncated
-    assert sum(a.startswith("/api/Thing") for a in asked) == 5
+    # counted apart, twice as many as there may be pages.
+    assert crawler.fetched == 2 and crawler.others == 10 and crawler.truncated
+    assert sum(a.startswith("/api/Thing") for a in asked) == 10
     # The view the script also names as a path is the browser's to open: asked
     # like a link it would be the first page again.
     assert "/basket" not in asked

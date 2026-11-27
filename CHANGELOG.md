@@ -213,11 +213,11 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ### Changed
 - **The crawl's page cap counts pages.** An API's answers, redirects and
-  errors are counted beside it, as many again (30 and 30 by default), and
+  errors are counted beside it, twice as many (30 and 60 by default), and
   what looks like a page is asked first: an application that names sixty
   addresses of its API in its script no longer uses the cap up before its
-  pages are read. A plan's estimate is larger for it, about twice for the
-  per-page checks.
+  pages are read. A plan's estimate is larger for it, about three times
+  for the per-page checks; what a scan sends grows by what answers.
 - **A scan's request budget is 50,000 by default**, not 5,000. Nuclei and
   ZAP now count against it, and ZAP's attack on a large application used up
   5,000 by itself. A budget an Admin set is kept. A new engagement suggests
