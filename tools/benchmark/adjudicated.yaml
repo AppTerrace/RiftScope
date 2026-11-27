@@ -517,6 +517,10 @@
   verdict: "true"
   note: POST /session counts nothing; the hardened twin changes what a wrong sign-in is told, not how often one may be sent.
 - target: "standin*"
+  title: "Login does not limit repeated failed attempts"
+  verdict: "true"
+  note: The same absence, reported for POST /session as a function of the catalog once the design document names it (run.py --design). shop.py's sign-in counts nothing, in either twin.
+- target: "standin*"
   title: "Form submits without an anti-CSRF token"
   verdict: "true"
   note: The sign-in form of /signin has a name and a password field and no token.

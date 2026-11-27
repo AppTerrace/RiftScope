@@ -263,7 +263,9 @@ function ItemsPanel({
   onChange: () => void;
 }) {
   const [kind, setKind] = useState("");
-  const [status, setStatus] = useState<DesignItemStatus | "">("pending");
+  // What waits for a decision first; everything, where nothing waits.
+  const waiting = Object.values(o.counts).some((by) => (by.pending ?? 0) > 0);
+  const [status, setStatus] = useState<DesignItemStatus | "">(waiting ? "pending" : "");
   const query = new URLSearchParams({ ...(kind ? { kind } : {}), ...(status ? { item_status: status } : {}) });
   const items = useQuery({
     queryKey: ["design-items", t.id, kind, status],

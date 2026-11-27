@@ -225,7 +225,9 @@ def split(text: str, fmt: str, pages: int = 0) -> Split:
     for name, at, body_lines in raw:
         body = "\n".join(body_lines).strip()
         if carry is not None:
-            body = f"{carry[2]}\n\n{name}\n{body}".strip() if name else f"{carry[2]}\n\n{body}"
+            # (A heading stands on a line of its own with a gap after it: it
+            # is no part of the sentence that follows.)
+            body = f"{carry[2]}\n\n{name}\n\n{body}".strip() if name else f"{carry[2]}\n\n{body}"
             # Two short sections read as one keep both their titles.
             joined = " / ".join(part for part in (carry[0], name) if part)
             name, at = joined[:MAX_TITLE], carry[1]
@@ -240,7 +242,7 @@ def split(text: str, fmt: str, pages: int = 0) -> Split:
     if carry is not None and carry[2].strip():
         if out and len(out[-1][2]) + len(carry[2]) <= MAX_SECTION:
             last = out[-1]
-            tail = f"{carry[0]}\n{carry[2]}" if carry[0] else carry[2]
+            tail = f"{carry[0]}\n\n{carry[2]}" if carry[0] else carry[2]
             title = " / ".join(part for part in (last[0], carry[0]) if part)[:MAX_TITLE]
             out[-1] = (title, last[1], f"{last[2]}\n\n{tail}")
         else:
