@@ -184,6 +184,8 @@ class ProjectOut(BaseModel):
     # is proven), and puts filters in front of the application in scope.
     allow_proof: bool = False
     filters_in_scope: bool = False
+    # The RoE lets a model write requests, where a round asks for it.
+    allow_model_requests: bool = False
     keep_screenshots: bool = False
     # How much of the AI layer's work a model does for this project: its own
     # choice (null: the installation's), which is never more than the
@@ -233,6 +235,8 @@ class ProjectUpdateIn(BaseModel):
     # The RoE allows proof of impact; the RoE puts filters in scope.
     allow_proof: bool | None = None
     filters_in_scope: bool | None = None
+    # The RoE lets a model write requests (app/ai/composer.py).
+    allow_model_requests: bool | None = None
     # Keep a picture of the page for a finding the scan's browser witnessed.
     # A picture cannot be masked the way text is: off unless switched on.
     keep_screenshots: bool | None = None
@@ -747,6 +751,36 @@ class AttackValuesOut(BaseModel):
     # How many values of a tactic one place is sent at most, whatever the set holds.
     per_place: dict[str, int] = Field(default_factory=dict)
     digest: str
+
+
+class AiStepOut(BaseModel):
+    """One step of a run's composer (app/ai/composer.py): what a model was
+    shown, what it wrote, and what the engine did with it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    scan_id: _uuid.UUID
+    position: int
+    case_no: int
+    step_no: int
+    about: str = ""
+    end: str = ""
+    oracle: str = ""
+    refused: str = ""
+    said: str = ""
+    requests: int = 0
+    finding: str = ""
+    note: str = ""
+    asked: dict = Field(default_factory=dict)
+    fell_back: str = ""
+    mode: str = ""
+    model: str = ""
+    usage: dict[str, int] = Field(default_factory=dict)
+    prompt: str = ""
+    prompt_sha256: str = ""
+    answer: str = ""
+    created_at: datetime
 
 
 class AiDecisionOut(BaseModel):

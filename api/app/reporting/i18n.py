@@ -441,6 +441,19 @@ _STRINGS: dict[str, dict[str, str]] = {
         "batasnya satu kali — jumlah putaran, jumlah permintaan, pengujian yang mana — dan "
         "putaran di dalam batas itu dimulai atas nama orang tersebut.",
     },
+    "method.composer": {
+        "en": " In rounds the project's Rules of Engagement allowed it for, a model wrote "
+        "requests: {steps} of them were sent, as {n} requests in all. Each was checked against "
+        "the engine's rules before it was sent, went through the scan like any other request, "
+        "and what its answer showed was decided by the engine's own code — nothing a model "
+        "said is a finding. Every one is kept.",
+        "id": " Pada putaran yang diizinkan oleh Rules of Engagement proyek, sebuah model "
+        "menulis permintaan: {steps} di antaranya dikirim, seluruhnya {n} permintaan. "
+        "Masing-masing diperiksa terhadap aturan mesin sebelum dikirim, dikirim melalui "
+        "pemindaian seperti permintaan lain, dan apa yang ditunjukkan jawabannya diputuskan "
+        "oleh kode mesin sendiri — tidak ada pernyataan model yang menjadi temuan. Semuanya "
+        "disimpan.",
+    },
     "method.places": {
         "en": " The scans knew {known} places of the target a value can be put in — a "
         "parameter, a field, a cookie, a header, a part of a path — and a test got through at "
@@ -1054,6 +1067,10 @@ def method_text(dataset: dict, lang: str) -> str:
         text += t(lang, "method.engagement", n=coverage["engagement_rounds"])
     if coverage.get("director_decisions"):
         text += t(lang, "method.director", n=coverage["director_decisions"])
+    if coverage.get("model_steps"):
+        text += t(
+            lang, "method.composer", steps=coverage["model_steps"], n=coverage["model_requests"]
+        )
     if coverage.get("places_known"):
         # What was not looked at is said from the scans' own ledgers
         # (app/scanning/ledger.py), not written by hand.

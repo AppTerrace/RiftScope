@@ -79,6 +79,9 @@ export const ATTACK_LABEL: Record<string, string> = {
   api_access_control: "API access control",
   api_input_validation: "API input validation",
   business_flow: "Business flow",
+  // Not a class of the engine's: requests a model writes (api/app/ai/composer.py),
+  // which a run records beside the classes.
+  model_requests: "Requests a model writes",
 };
 
 export const attackLabel = (key: string) => ATTACK_LABEL[key] ?? sentenceStart(key.replace(/_/g, " "));

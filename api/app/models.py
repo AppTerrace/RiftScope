@@ -177,6 +177,15 @@ class Project(TimestampMixin, Base):
     filters_in_scope: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # The RoE lets a model write requests for this project's targets
+    # (app/ai/composer.py): where a round asks for it, a model names a place,
+    # a value and what would prove something; the engine screens it, sends
+    # it and says what the answer showed. An excerpt of the answers to its
+    # own requests is shown to the model, which is target content at the
+    # model's provider. Default deny; it needs the Full AI level beside it.
+    allow_model_requests: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     # How much of the AI layer's work a model does for this project
     # (app/ai/levels.py): NULL follows the installation's level, and a value
     # above it is read as it. A project may spend less on models than the
@@ -1037,6 +1046,50 @@ class AiDecision(Base):
     usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     # What the model was shown (shapes and facts, masked: no value of the
     # target's) and what it answered, with the hash of the whole prompt.
+    prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AiStep(Base):
+    """One step of a run's composer (app/ai/composer.py): what a model was
+    shown, what it wrote, and what the engine did with it — sent or refused
+    and why, which oracle read the answer and what it said. Kept so that
+    every request a model wrote can be read again."""
+
+    __tablename__ = "ai_steps"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    case_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    step_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # The case in the engine's words: "POST /api/basket" (masked).
+    about: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    # How it ended (app/scanning/composed.py): finding, lead, not_shown,
+    # refused, unavailable, no_answer, looked, note, done — "" where no model
+    # answered (``fell_back`` says why).
+    end: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    oracle: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    refused: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    said: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    requests: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    finding: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The move as the model wrote it, masked.
+    asked: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    fell_back: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     answer: Mapped[str] = mapped_column(Text, nullable=False, default="")

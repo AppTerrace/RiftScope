@@ -887,6 +887,9 @@ export interface PentestKnows {
   /** Of those places, over every round: how many a test got through at,
    *  and why not at the others (reason → how many). */
   coverage?: { places: number; tested: number; not_tested: number; why_not: Record<string, number> };
+  /** Where a round let a model write requests: its steps, the requests that
+   *  went out, those refused, and those an oracle held for. */
+  written?: { steps: number; requests: number; refused: number; held: number; notes: number };
   facts: { total: number; by_kind: Record<string, number> };
   next_steps: { total: number; steps: { then: string; needs: string; family: string }[]; scan_id: string | null };
   decisions: {

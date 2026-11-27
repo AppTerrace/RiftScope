@@ -165,6 +165,12 @@ def main() -> int:
         help="a stored run of the same engine to hold this one against (may be given again):\n"
         "the scorecard says what differs, and a score that differs fails the run",
     )
+    ap.add_argument(
+        "--model-requests",
+        action="store_true",
+        help="let a model write requests for the run's project (it does where the "
+        "installation's AI level is Full and a model is configured)",
+    )
     ap.add_argument("--accept", action="store_true", help="make this run the baseline")
     ap.add_argument("--no-scorecard", action="store_true", help="do not rewrite the scorecard")
     args = ap.parse_args()
@@ -258,6 +264,17 @@ def main() -> int:
     return 1 if worse or missing or unequal else 0
 
 
+def _model_tokens(admin: riftscope.Api) -> dict[str, int]:
+    """What models were asked this month so far, by role: the difference
+    over a run is what the run cost."""
+    try:
+        month = admin.get("/api/ai/settings").get("month") or {}
+    except Exception:  # an edition without the AI settings: nothing was asked
+        return {}
+    by_role = {str(k): int(v) for k, v in (month.get("by_role") or {}).items()}
+    return {"tokens": int(month.get("tokens") or 0), **by_role}
+
+
 def execute(args: argparse.Namespace) -> dict[str, Any]:
     if not args.password:
         raise SystemExit("give the administrator's password (--password or RS_ADMIN_PASSWORD)")
@@ -274,7 +291,14 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
     version = _commit()
     when = f"{datetime.now(UTC):%Y-%m-%d}"
     made = riftscope.project(admin, f"Benchmark {datetime.now(UTC):%Y-%m-%d %H:%M:%S}")
+    if args.model_requests:
+        # The project's Rules of Engagement let a model write requests
+        # (app/ai/composer.py). It then writes them only where the
+        # installation's AI level is Full and a model is configured: the
+        # family is in a round where it can run, and not otherwise.
+        admin.patch(f"/api/projects/{made['id']}", json={"allow_model_requests": True})
     run: dict[str, Any] = {"when": when, "version": version, "engines": engines, "targets": []}
+    spent_before = _model_tokens(admin)
 
     def one(t: apps.Target) -> dict[str, Any]:
         # A user of its own for each target run at the same time: one HTTP
@@ -282,7 +306,7 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         mine = riftscope.Api(args.api, args.email, args.password) if args.jobs > 1 else admin
         try:
             if args.start:
-                say(f"{t.name}: starting {t.image.split('@')[0]}")
+                say(f"{t.name}: starting {t.image.split('@')[0] or 'its own image, built here'}")
                 apps.up(t, args.mirror)
             apps.wait_ready(t)
             apps.prepare(t)
@@ -293,7 +317,7 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         return {
             "name": t.name,
             "title": t.title,
-            "image": t.image,
+            "image": t.image or f"built from tools/benchmark/{t.build}",
             "truth": t.truth,
             "twin": t.twin,
             "rounds": rounds,
@@ -324,6 +348,14 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         results = [kept(t) for t in chosen]
     run["targets"] = [r for r in results if r is not None]
     run["not_run"] = failed
+    spent_after = _model_tokens(admin)
+    # What the run's models were asked, by role, in tokens: zeros at No AI.
+    run["model_tokens"] = {
+        role: spent_after.get(role, 0) - spent_before.get(role, 0)
+        for role in sorted({*spent_before, *spent_after})
+        if spent_after.get(role, 0) != spent_before.get(role, 0)
+    }
+    run["model_requests"] = bool(args.model_requests)
     os.makedirs(os.path.join(HERE, "history"), exist_ok=True)
     tag = f"-{args.tag}" if args.tag else ""
     path = os.path.join(HERE, "history", f"{when}{tag}.json")

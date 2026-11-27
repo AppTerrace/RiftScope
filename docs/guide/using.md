@@ -10,7 +10,9 @@ Four things hold whatever you do:
 1. **Authorized targets only.** Nothing is sent to a target until its
    ownership is verified and a signed Rules of Engagement is on file.
 2. **A person approves.** Every scan is a plan somebody approves before
-   anything is sent. The AI proposes; it never sends traffic.
+   anything is sent. The AI proposes; it never sends traffic itself. (Where
+   a project allows it, a model may write requests the engine checks, sends
+   and judges: see *A model that writes requests* below.)
 3. **Non-destructive unless separately authorized.** Tests that change data or
    guess passwords need an explicit, second authorization.
 4. **Scope is enforced below the scan.** A proxy the scanner cannot go around
@@ -148,6 +150,36 @@ or on chosen weekdays, at a time in the time zone you pick. It is approved
 once, like a plan, and then runs unattended while that approval stands;
 changing what or when it runs asks for approval again. A schedule never runs
 tests that change the target.
+
+## A model that writes requests
+
+Off unless you switch it on, and only in a round of a pentest that asks for
+it.
+
+**What it is.** In such a round a model is shown the places the earlier
+rounds found, one address at a time, and writes requests for them: a place, a
+value and what would prove something. RiftScope checks each against its
+rules and sends it through the scan like any other request. Code decides
+what the answer showed. Nothing the model says is a finding.
+
+**What it needs.**
+
+1. A model configured by an administrator, and the **Full** AI level.
+2. The project's switch **A model may write requests** (project → Settings →
+   How much AI). Switch it on only where the Rules of Engagement allow it:
+   parts of the target's answers are shown to the model, masked.
+3. The family **Requests a model writes** in a round, and a person who
+   approves that round's plan.
+
+**What it may do.** Without the destructive authorization it may only look
+(a GET) and ask a place as another account. With it, it writes values and
+requests by POST, PUT and PATCH, each of which does what the request does.
+It never sends DELETE and never names another host.
+
+**What you see.** The Pentest panel counts its steps: sent, refused, and
+shown. A finding it led to says so in its description. What it suspected
+and nothing could check is listed under next steps, for you to test by hand.
+An administrator can read every step.
 
 ## What RiftScope leaves to you
 

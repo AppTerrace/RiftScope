@@ -91,6 +91,8 @@ export interface Project {
   allow_proof?: boolean;
   /** The RoE puts the filters in front of the application in scope. */
   filters_in_scope?: boolean;
+  /** The RoE lets a model write requests, where a round asks for it. */
+  allow_model_requests?: boolean;
   /** A finding the scan's browser witnessed keeps a picture of the page. */
   keep_screenshots: boolean;
   /** The project's own AI level; null follows the installation's. */

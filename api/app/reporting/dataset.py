@@ -31,6 +31,7 @@ from app.enums import (
 from app.findings_scope import in_latest_scan, latest_scans
 from app.models import (
     AiDecision,
+    AiStep,
     ApkAnalysis,
     Finding,
     FindingExchange,
@@ -530,6 +531,8 @@ def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
         return {
             "engagement_rounds": 0,
             "director_decisions": 0,
+            "model_steps": 0,
+            "model_requests": 0,
             "places_known": 0,
             "places_tested": 0,
             "places_not_tested": 0,
@@ -550,9 +553,18 @@ def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
         .join(Scan, Scan.id == AiDecision.scan_id)
         .where(Scan.target_id.in_(ids), AiDecision.by == "model")
     )
+    wrote = db.execute(
+        select(func.count(), func.coalesce(func.sum(AiStep.requests), 0))
+        .select_from(AiStep)
+        .join(Scan, Scan.id == AiStep.scan_id)
+        .where(Scan.target_id.in_(ids), AiStep.requests > 0)
+    ).one()
     return {
         "engagement_rounds": int(rounds or 0),
         "director_decisions": int(decisions or 0),
+        # Requests a model wrote that the engine sent (app/ai/composer.py).
+        "model_steps": int(wrote[0] or 0),
+        "model_requests": int(wrote[1] or 0),
         **_places_tested(db, ids),
     }
 

@@ -27,8 +27,12 @@ These hold in every phase of the build:
 
 1. **Authorized targets only** — ownership is verified and a signed RoE is on
    file before any target can be acted on.
-2. **AI proposes, human approves, engine acts** — the AI never sends traffic to
-   a target.
+2. **AI proposes, human approves, engine acts** — the AI never sends traffic
+   itself. Where a project's Rules of Engagement allow it and a person
+   approves a round that asks for it, a model may *write* a request; the
+   engine decides whether it is sent, sends it, and decides what the answer
+   showed. A model never names a host, never approves, and nothing it says
+   is a finding.
 3. **Non-destructive by default** — data-modifying and brute-force tests require
    an explicit, separately-authorized opt-in.
 4. **Scope enforced below the AI** — an egress proxy constrains the engine; it

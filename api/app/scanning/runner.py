@@ -51,7 +51,9 @@ from sqlalchemy.orm import Session
 
 from app import audit, suppressions, target_identities, triage
 from app import flows as target_flows
+from app.ai import composer as ai_composer
 from app.ai import director as ai_director
+from app.ai import redaction as ai_redaction
 from app.db import get_sessionmaker
 from app.enums import (
     ACCOUNT_TEST_CLASSES,
@@ -70,6 +72,7 @@ from app.enums import (
 )
 from app.models import (
     AiDecision,
+    AiStep,
     Finding,
     FindingExchange,
     FindingScreenshot,
@@ -91,6 +94,7 @@ from app.scanning import (
     attacks,
     checkpoints,
     checks,
+    composed,
     cve_feed,
     cvss4,
     destructive,
@@ -442,6 +446,10 @@ class ScanOutcome:
     # The decisions of the run's director where a model was asked, or was to
     # be (app/ai/director.py). None for a run that asked none.
     decisions: list | None = None
+    # The steps of the run's composer (app/ai/composer.py): what a model was
+    # shown, what it wrote and what the engine did with it. None for a run in
+    # which no model wrote requests.
+    steps: list | None = None
     # What walking a recorded flow learned (app/scanning/flows.py): the
     # flow's id, its chain and what its last page said. None for a run that
     # walked none.
@@ -1474,6 +1482,18 @@ def _run_scan(
     # month's cap). Nothing below asks the database again until the run ends.
     run_values = attack_values.load(db)
     director = ai_director.for_run(db, project.id)
+    # …and, where the plan holds requests a model writes, who writes them
+    # (ai/composer.py). Read now: the run holds no database connection later.
+    writer = (
+        ai_composer.for_run(
+            db,
+            project,
+            max_tokens=int(scan.plan.get("model_tokens") or 0) or ai_composer.MAX_RUN_TOKENS,
+        )
+        if scan.plan.get("model_requests")
+        else None
+    )
+    written: composed.Session | None = None
     if detach:
         db.commit()
 
@@ -1932,8 +1952,9 @@ def _run_scan(
                 )
             if asked_of:
                 given.extend(dict.fromkeys(pl.url for pl in asked_of))
-        if tc == TestClass.INPUT_REFLECTION and renderer is not None:
-            # The browser was kept for this check; nothing after it needs one.
+        if tc == TestClass.INPUT_REFLECTION and renderer is not None and writer is None:
+            # The browser was kept for this check; nothing after it needs one
+            # — but a model's request whose oracle is the browser itself.
             renderer.close()
         if tc == TestClass.OUT_OF_BAND:
             # The last probe is given its time to be answered, once per run.
@@ -1984,6 +2005,8 @@ def _run_scan(
     # Which of the run's allowed moves comes first: the engine's own order,
     # or — where the AI level says so — a model's (ai/director.py).
     director.masks_with(client.masked)
+    if writer is not None:
+        writer.masks_with(client.masked)
     tactic_run = tactics.Run(
         client,
         check_ctx,
@@ -2017,7 +2040,10 @@ def _run_scan(
             addresses += [(pg.url, tuple(pg.params)) for pg in crawler.redirecting]
         for page in scan.plan.get("pages") or [] if crawler is None else ():
             if isinstance(page, dict) and isinstance(page.get("url"), str):
-                addresses.append((page["url"], ()))
+                named = page.get("params")
+                addresses.append(
+                    (page["url"], tuple(str(n) for n in named) if isinstance(named, list) else ())
+                )
         # A cookie the session holds is the session's, whatever it is named.
         session_cookies = list(auth_session.cookies()) if auth_session is not None else []
         with_headers = 0
@@ -2713,6 +2739,138 @@ def _run_scan(
                         "asked": destructive.asked(client, dc),
                     }
                     checkpoint(dc.value)
+
+        # Requests a model writes (ai/composer.py, scanning/composed.py), where
+        # the plan holds them: after everything the engine does by itself, so
+        # that a model works on what the engine left, with what it learned.
+        if writer is not None:
+            wrote = composed.FAMILY
+            silent = target_silent()
+            why_not = (
+                writer.why_not
+                or (spent_why if budget_spent else "")
+                or (NOT_ANSWERING if silent else "")
+            )
+            if why_not:
+                stages.skip(wrote, f"not run — {why_not}")
+                attack_report[wrote] = {
+                    "available": not writer.why_not,
+                    "requests": 0,
+                    "detail": f"not run — {why_not}",
+                }
+            else:
+                request_log.check = wrote
+                check_began = getattr(client, "exchange_seq", 0)
+                stages.begin(wrote, stage.DESTRUCTIVE if allow_destructive else stage.CHECK)
+                _show(
+                    scan_id,
+                    {"phase": "destructive" if allow_destructive else "check", "check": wrote},
+                )
+                before = client.request_count
+                wrote_state, wrote_detail = stage.DONE, ""
+
+                def confirm_at(dc: DestructiveClass, place: places.Place) -> RawFinding | None:
+                    """The engine's own test of a place a lead points at."""
+                    proven = attacks.check_place(dc, client, place)
+                    if proven is not None:
+                        proven.test_class = dc.value
+                    return proven
+
+                def facts_at(place: places.Place) -> list[str]:
+                    method, path, kind, name = place.key
+                    at = f"{method} {path} ({kind} {name})"
+                    return [f"{f.kind}: {f.value}" for f in notes if f.place == at]
+
+                def suggested_first(found: list[places.Place]) -> list[places.Place]:
+                    """A place whose name or value suggests any family first."""
+                    return sorted(
+                        found,
+                        key=lambda p: (
+                            0
+                            if any(
+                                rank_hints.suggests(f, p.name, places.value_shape(p.sample), p.kind)
+                                for f in ranking.OF_FAMILY
+                            )
+                            else 1
+                        ),
+                    )
+
+                def on_step(case: composed.Case, step: composed.Step) -> None:
+                    if step.finding is not None:
+                        keep(step.finding)
+                    if step.place_key is not None:
+                        covered.say(
+                            wrote,
+                            step.place_key,
+                            ledger.FINDING
+                            if step.finding is not None
+                            else ledger.CLEAN
+                            if step.requests
+                            else ledger.CUT_SHORT,
+                            step.refused,
+                        )
+
+                browser = renderer if renderer is not None and renderer.alive else None
+                written = composed.Session(
+                    client,
+                    target.base_url,
+                    limits=composed.Limits(
+                        both_keys=allow_destructive,
+                        max_requests=int(scan.plan.get("model_request_max") or 0),
+                        max_cases=int(scan.plan.get("model_cases") or 0),
+                    ),
+                    accounts=list(check_ctx.accounts),
+                    oob=check_ctx.oob,
+                    browse=(lambda url, token: browser.confirm(url, token))
+                    if browser is not None
+                    else None,
+                    confirm=confirm_at if allow_destructive else None,
+                    redact=lambda text: ai_redaction.redact(text, redact_pii=True).text,
+                )
+                try:
+                    learn()
+                    opened = composed.cases(
+                        list(places_of_run()),
+                        limit=written.limits.max_cases,
+                        ordered=suggested_first,
+                        facts_at=facts_at,
+                        both_keys=allow_destructive,
+                    )
+                    for case in opened:
+                        covered.expect(wrote, case.places)
+                    writer.work(written, opened, on_step=on_step)
+                except RequestBudgetExhausted as e:
+                    wrote_state, wrote_detail = stage.STOPPED, limit_met(e)
+                except ScanHalted:
+                    wrote_state, wrote_detail = stage.STOPPED, "stopped before it finished"
+                    raise
+                except Exception as e:  # as for a built-in check: the rest is kept
+                    log.exception("model-written requests failed in scan %s", scan.id)
+                    wrote_state = stage.FAILED
+                    wrote_detail = f"Did not finish ({type(e).__name__}: {str(e)[:200]})"
+                    partial.append("the requests a model writes failed")
+                finally:
+                    if browser is not None:
+                        browser.close()
+                    tally = writer.summary(written)
+                    stages.end(
+                        wrote,
+                        wrote_state,
+                        requests=client.request_count - before,
+                        detail=wrote_detail,
+                    )
+                    attack_report[wrote] = {
+                        "available": True,
+                        "requests": client.request_count - before,
+                        "detail": wrote_detail,
+                        # Why the model asked no more, where it stopped early:
+                        # said beside the findings, and not a run cut short.
+                        "said": f"the model asked no more: {writer.stopped}"
+                        if writer.stopped
+                        else "",
+                        "model": tally,
+                    }
+                    checkpoint(wrote)
     except ScanHalted:
         halted = True
         # The kill switch outranks the rest: if it is set, the scan was killed.
@@ -2972,6 +3130,23 @@ def _run_scan(
     ):
         followed.add(("seen_calls_as_other_accounts", ""))
     not_taken = followups.next_steps(notes, run_holds, followed)
+    if written is not None:
+        # What a model suspected and no oracle could show: a person's to test.
+        not_taken = [
+            *not_taken,
+            *(
+                {
+                    "rule": "a_models_note",
+                    "then": note,
+                    "place": "",
+                    "because": "a model that wrote requests in this round noted it",
+                    "tier": "",
+                    "family": composed.FAMILY,
+                    "needs": "a person: nothing the engine can check shows it",
+                }
+                for note in written.notes[: followups.MAX_NEXT_STEPS]
+            ),
+        ][: followups.MAX_NEXT_STEPS + 20]
 
     requests_blocked = sum(1 for r in client.records if not r.allowed)
     return ScanOutcome(
@@ -3013,6 +3188,7 @@ def _run_scan(
         )
         or None,
         flow=learned_flow,
+        steps=_storable([r.document() for r in writer.records]) if writer is not None else None,
     )
 
 
@@ -3857,6 +4033,33 @@ def _execute(
         scan.ledger = outcome.ledger
     if outcome.next_steps is not None:
         scan.next_steps = outcome.next_steps
+    for position, taken in enumerate(outcome.steps or []):
+        # Every request a model wrote, and what became of it: on record.
+        db.add(
+            AiStep(
+                scan_id=scan.id,
+                project_id=scan.project_id,
+                position=position,
+                case_no=int(taken.get("case") or 0),
+                step_no=int(taken.get("step") or 0),
+                about=str(taken.get("about", ""))[:300],
+                end=str(taken.get("end", ""))[:16],
+                oracle=str(taken.get("oracle", ""))[:40],
+                refused=str(taken.get("refused", ""))[:400],
+                said=str(taken.get("said", ""))[:400],
+                requests=int(taken.get("requests") or 0),
+                finding=str(taken.get("finding", ""))[:300],
+                note=str(taken.get("note", "")),
+                asked=dict(taken.get("asked") or {}),
+                fell_back=str(taken.get("fell_back", ""))[:300],
+                mode=str(taken.get("mode", ""))[:32],
+                model=str(taken.get("model", ""))[:80],
+                usage=dict(taken.get("usage") or {}),
+                prompt=str(taken.get("prompt", "")),
+                prompt_sha256=str(taken.get("prompt_sha256", ""))[:64],
+                answer=str(taken.get("answer", "")),
+            )
+        )
     for position, decided in enumerate(outcome.decisions or []):
         # What the director decided, and what a model was shown: on record.
         db.add(

@@ -32,10 +32,13 @@ class Target:
     name: str
     title: str
     kind: str  # the RiftScope target type: web_app or api
-    image: str
     port: int
     publish: int
     truth: str  # the answer key it is scored against
+    # An image pinned by digest — or, for the benchmark's own application, a
+    # folder here to build one from (its Dockerfile pins its base by digest).
+    image: str = ""
+    build: str = ""
     twin: bool = False
     env: dict[str, str] = field(default_factory=dict)
     # Containers it needs beside it: {name, image, env}.
@@ -70,7 +73,13 @@ def load(names: list[str] | None = None) -> list[Target]:
         with open(os.path.join(folder, filename), encoding="utf-8") as fh:
             doc = yaml.safe_load(fh)
         t = Target(**doc)
-        if not re.search(r"@sha256:[0-9a-f]{64}$", t.image):
+        if t.build:
+            if t.image or not _base_is_pinned(os.path.join(HERE, t.build, "Dockerfile")):
+                raise Unusable(
+                    f"{t.name}: a target built here names a folder whose Dockerfile pins its "
+                    "base by digest, and no image beside it"
+                )
+        elif not re.search(r"@sha256:[0-9a-f]{64}$", t.image):
             raise Unusable(f"{t.name}: pin its image by digest (name@sha256:…)")
         if names is None or t.name in names:
             out.append(t)
@@ -78,6 +87,28 @@ def load(names: list[str] | None = None) -> list[Target]:
     if missing:
         raise Unusable(f"no such target: {', '.join(sorted(missing))}")
     return out
+
+
+_PINNED_BASE = re.compile(r"^ARG BASE=(\S+@sha256:[0-9a-f]{64})$", re.M)
+
+
+def _base_is_pinned(dockerfile: str) -> bool:
+    try:
+        with open(dockerfile, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    return bool(_PINNED_BASE.search(text)) and "FROM ${BASE}" in text
+
+
+def _built(t: Target, mirror: str) -> str:
+    """Build the target's own image from its folder; its name."""
+    folder = os.path.join(HERE, t.build)
+    with open(os.path.join(folder, "Dockerfile"), encoding="utf-8") as fh:
+        base = _PINNED_BASE.search(fh.read()).group(1)  # type: ignore[union-attr]
+    tag = f"{PREFIX}{t.build}:built"
+    _docker("build", "-q", "-t", tag, "--build-arg", f"BASE={_image(base, mirror)}", folder)
+    return tag
 
 
 def _docker(*args: str, check: bool = True) -> str:
@@ -120,7 +151,7 @@ def up(t: Target, mirror: str = "") -> None:
     args += ["-p", f"127.0.0.1:{t.publish}:{t.port}"]
     for key, value in t.env.items():
         args += ["-e", f"{key}={value}"]
-    _docker(*args, _image(t.image, mirror))
+    _docker(*args, _built(t, mirror) if t.build else _image(t.image, mirror))
 
 
 def down(t: Target) -> None:
