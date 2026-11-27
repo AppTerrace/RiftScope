@@ -81,6 +81,9 @@ DIRECTOR = "director"
 COMPOSER = "composer"
 TRIAGE_URGENT = "triage_urgent"
 DESIGN_READER = "design_reader"
+# A case the run seat's model gave up on, tried once more higher (off unless
+# RS_AI_SECOND_TRY is set: app/ai/composer.py).
+COMPOSER_AGAIN = "composer_again"
 DESIGN_BRIEF = AgentKind.DESIGN_BRIEF.value
 
 ROLES: tuple[Role, ...] = (
@@ -89,6 +92,13 @@ ROLES: tuple[Role, ...] = (
     Role(AgentKind.PLANNER.value, "Scan planner", Seat.PLANNING, "high", "once a scan"),
     Role(
         AgentKind.INPUT_TESTS.value, "Input-test designer", Seat.PLANNING, "medium", "once a round"
+    ),
+    Role(
+        COMPOSER_AGAIN,
+        "Requests a model writes: a second try",
+        Seat.PLANNING,
+        "medium",
+        "a case the first try gave up on, where the second try is on",
     ),
     Role(DIRECTOR, "Director", Seat.RUN, "low", "4 to 12 a run"),
     Role(COMPOSER, "Requests a model writes", Seat.RUN, "medium", "up to 6 steps a case"),

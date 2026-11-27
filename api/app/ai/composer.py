@@ -61,6 +61,8 @@ MAX_PROMPT = 40000
 MAX_OUTPUT_TOKENS = 900
 # What one run may spend on it, in tokens in and out (a plan may state less).
 MAX_RUN_TOKENS = 600_000
+# Steps the seat above takes of a case the first try gave up on.
+SECOND_TRY_STEPS = 3
 
 PREAMBLE = """\
 You are a component of RiftScope, a tool for AUTHORIZED penetration testing. The owner \
@@ -173,6 +175,8 @@ class Composer:
         self.tokens = 0
         self.max_tokens = max_tokens
         self.stopped = ""  # why it asks no more in this run ("" = it does)
+        # Steps a second try has left of its case (0: this is no second try).
+        self._extra_left = 0
         why = ""
         mode = AiMode.DISABLED
         if settings is not None:
@@ -224,7 +228,9 @@ class Composer:
         on_step: Callable[[composed.Case, composed.Step], None] | None,
     ) -> None:
         taken: list[composed.Step] = []
-        for number in range(1, composed.MAX_STEPS + 1):
+        role, limit, since, number = routing.COMPOSER, composed.MAX_STEPS, 0, 0
+        while number < limit:
+            number += 1
             if session.left <= 0:
                 self.stopped = "the run has sent as many model-written requests as its plan allows"
                 return
@@ -233,7 +239,8 @@ class Composer:
                 return
             record = Record(case.number, number, case.about, mode=self._mode.value)
             self.records.append(record)
-            answer = self._ask(record, session, case, taken)
+            self._extra_left = limit - len(taken) if role == routing.COMPOSER_AGAIN else 0
+            answer = self._ask(record, session, case, taken, role)
             if answer is None:
                 self.stopped = record.fell_back
                 return
@@ -247,9 +254,25 @@ class Composer:
                 on_step(case, step)
             if step.end in (composed.DONE, composed.NOTE, composed.FINDING):
                 return
-            last = [s.end for s in taken[-composed.SAME_ENDS :]]
+            last = [s.end for s in taken[since:][-composed.SAME_ENDS :]]
             if len(last) == composed.SAME_ENDS and len(set(last)) == 1:
-                return  # three in a row that ended alike: the next case
+                # Three in a row that ended alike: the next case — or, where
+                # an installation switched it on, the same case once more by
+                # the seat above, which is handed what was tried.
+                if role == routing.COMPOSER and self._tries_again():
+                    role, since = routing.COMPOSER_AGAIN, len(taken)
+                    limit = number + SECOND_TRY_STEPS
+                    continue
+                return
+
+    def _tries_again(self) -> bool:
+        """Whether a case the first try gave up on is tried once more: the
+        installation says so, and the seat above holds another model."""
+        if not getattr(self._settings, "ai_second_try", False):
+            return False
+        first = routing.route(self._settings, routing.COMPOSER)
+        second = routing.route(self._settings, routing.COMPOSER_AGAIN)
+        return (second.model, second.address) != (first.model, first.address)
 
     # ── one call ─────────────────────────────────────────────────────────────
 
@@ -297,7 +320,7 @@ class Composer:
                 f"The case: {mask(case.about)[:300]}",
                 keys,
                 f"Model-written requests left in this run: {session.left}. Steps left in this "
-                f"case: {composed.MAX_STEPS - len(taken)}.",
+                f"case: {max(composed.MAX_STEPS - len(taken), self._extra_left)}.",
                 "The oracles:\n" + json.dumps(oracles.menu(), separators=(",", ":")),
                 "The places of this case:\n" + json.dumps(listed, separators=(",", ":")),
                 f"<<<DATA:{nonce} label=places>>>\n{named or '(none)'}\n<<<END:{nonce}>>>",
