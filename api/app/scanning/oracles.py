@@ -771,7 +771,9 @@ def finding(oracle: Oracle, claim: Claim, a: Asked, shown: Shown) -> RawFinding:
         owasp_category=claim.owasp,
         cvss_vector=claim.cvss,
         endpoint=a.place.path,
-        param=place_probes.param_of(a.place),
+        # Filed as the engine's own tests file a finding at this place: one
+        # weakness found twice, by a check and by a model's request, is one.
+        param=a.place.name if a.place.kind == "query" else place_probes.param_of(a.place),
         evidence=f"{a.place.where()} — {shown.said}",
         proof=list(shown.proof),
     )

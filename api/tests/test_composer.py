@@ -461,3 +461,82 @@ def test_without_both_keys_a_models_value_is_refused_in_a_scan(
         not db.query(Finding).filter(Finding.target_id == target.id, Finding.cwe == "CWE-601").all()
     )
     assert scan.engines["model_requests"]["model"]["requests"] == 0
+
+
+class _ShopWithScript(_Shop):
+    """The same site, with a script that names an address of its API."""
+
+    def do_GET(self):
+        split = urlsplit(self.path)
+        if split.path == "/app.js":
+            body = b"async function items() { return (await fetch('/api/items')).json(); }"
+            ctype = "application/javascript"
+        elif split.path == "/api/items":
+            body, ctype = b'{"items": []}', "application/json"
+        elif split.path in ("/", "/shop"):
+            body = (
+                b"<html><a href='/shop'>shop</a> <a href='/go?to=/shop'>go</a>"
+                b"<script src='/app.js'></script></html>"
+            )
+            ctype = "text/html"
+        else:
+            return super().do_GET()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_a_model_is_told_what_the_engine_found_and_one_weakness_stays_one_finding(
+    db, make_project, monkeypatch
+) -> None:
+    from app.enums import ScanIntensity, ScanProfile, ScanStatus, TestClass
+    from app.models import AiStep, Finding
+    from app.scanning import runner
+    from app.scanning import settings as scan_settings
+    from app.scanning.planner import build_plan
+
+    from .test_scan_engine import _approved_scan
+    from .test_scans import _ready_scannable_target
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ShopWithScript)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        provider = FakeProvider(_writes_a_redirect)
+        monkeypatch.setattr(composer, "model_provider", lambda _settings: provider)
+        _model_settings(monkeypatch)
+        target = _ready_scannable_target(db, make_project, server.server_address[1])
+        target.project.allow_model_requests = True
+        target.project.allow_destructive = True
+        db.commit()
+        plan = build_plan(
+            ScanProfile.FULL,
+            ScanIntensity.ACTIVE,
+            target,
+            settings=scan_settings.ScanSettings(rate_active=50, crawl_max_pages=10),
+            only_checks=[TestClass.OPEN_REDIRECT, TestClass.CLIENT_SCRIPTS],
+            crawl=True,
+            destructive=True,
+            attack_classes=False,
+            model_requests=True,
+        )
+        scan = _approved_scan(db, target, plan)
+        scan.destructive = True
+        db.commit()
+        runner.execute(db, scan, detach=False)
+    finally:
+        server.shutdown()
+    assert scan.status == ScanStatus.COMPLETED, scan.error
+
+    # The engine's own check found the redirect; the model, told so, asked
+    # all the same (this stand-in reads nothing) — and it is one finding.
+    redirects = (
+        db.query(Finding).filter(Finding.target_id == target.id, Finding.cwe == "CWE-601").all()
+    )
+    assert len(redirects) == 1, [(f.title, f.param) for f in redirects]
+    steps = db.query(AiStep).filter(AiStep.scan_id == scan.id).order_by(AiStep.position).all()
+    told = next(s.prompt for s in steps if s.about == "GET /go")
+    assert "already reported here by the engine, not to be repeated: Open redirect" in told
+    # The address the script names is a case of its own, with no place.
+    named = [s for s in steps if s.about == "the addresses the application's own scripts name"]
+    assert named and "/api/items" in named[0].prompt

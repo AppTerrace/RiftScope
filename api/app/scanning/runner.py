@@ -2778,10 +2778,23 @@ def _run_scan(
                         proven.test_class = dc.value
                     return proven
 
+                # What the engine's own tests already reported, by address and
+                # name: a model is told, so that its steps go elsewhere.
+                reported: dict[tuple[str, str], list[str]] = {}
+                for known_rf, _fid in raw_pairs:
+                    spot = (
+                        path_template(urlsplit(known_rf.endpoint).path or "/"),
+                        known_rf.param.split(" (", 1)[0],
+                    )
+                    reported.setdefault(spot, []).append(known_rf.title)
+
                 def facts_at(place: places.Place) -> list[str]:
                     method, path, kind, name = place.key
                     at = f"{method} {path} ({kind} {name})"
-                    return [f"{f.kind}: {f.value}" for f in notes if f.place == at]
+                    return [f"{f.kind}: {f.value}" for f in notes if f.place == at] + [
+                        f"already reported here by the engine, not to be repeated: {title[:120]}"
+                        for title in reported.get((path, name), [])[:3]
+                    ]
 
                 def suggested_first(found: list[places.Place]) -> list[places.Place]:
                     """A place whose name or value suggests any family first."""
@@ -2838,6 +2851,32 @@ def _run_scan(
                         facts_at=facts_at,
                         both_keys=allow_destructive,
                     )
+                    # One more case, with no place of its own: the addresses
+                    # the application's scripts name. No test of the engine
+                    # writes a request for those; a model may (a look, or a
+                    # request of its own), under the same rules.
+                    # (Those this run's crawl read out of script files — also
+                    # one that answers no GET, as an address that only takes a
+                    # POST does not — and those an earlier round noted.)
+                    mined = crawler.mined.endpoints if crawler is not None else []
+                    named_by_scripts = list(
+                        dict.fromkeys(
+                            [
+                                *(urlsplit(a).path or "/" for a in mined),
+                                *(f.value for f in notes.of(facts.ENDPOINT)),
+                            ]
+                        )
+                    )[:30]
+                    if named_by_scripts and written.limits.max_cases > 0:
+                        opened = opened[: written.limits.max_cases - 1]
+                        opened.append(
+                            composed.Case(
+                                len(opened),
+                                "the addresses the application's own scripts name",
+                                [],
+                                [f"a script names: {value}" for value in named_by_scripts],
+                            )
+                        )
                     for case in opened:
                         covered.expect(wrote, case.places)
                     writer.work(written, opened, on_step=on_step)
