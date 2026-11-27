@@ -1,5 +1,6 @@
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -184,6 +186,14 @@ class Project(TimestampMixin, Base):
     # own requests is shown to the model, which is target content at the
     # model's provider. Default deny; it needs the Full AI level beside it.
     allow_model_requests: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # A design document of this project's targets (app/design) may be read
+    # by a model outside the installation: a hosted one, or a self-hosted
+    # one at a public address. It is the customer's document, so it leaves
+    # only where they agreed to that. Default deny; a model inside the
+    # network may read it either way, and so may the built-in reader.
+    allow_design_to_model: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
     # How much of the AI layer's work a model does for this project
@@ -482,6 +492,12 @@ class Scan(TimestampMixin, Base):
     # "why"}, …], "gaps_left_out": n}``. NULL for a run that knew no place,
     # and for a scan made before the ledger. Loaded only when asked for.
     ledger: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # What this run's checks said of the rules of the target's design
+    # (app/scanning/design_checks.py), by the rule's id: ``{id: {"verdict":
+    # broken|held|partly|not_tested, "number", "why", "where"}}``. NULL for
+    # a run that asked none. The rule ledger is read from these
+    # (app/design/rules.py).
+    rules: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     # The engagement this round was started inside (app/engagements.py);
     # NULL for a scan a person approved by itself.
     engagement_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -963,6 +979,136 @@ class SpecDocument(TimestampMixin, Base):
     )
 
 
+class DesignDocument(TimestampMixin, Base):
+    """A design document of a target's application (an FSD, a design
+    specification): what the application is meant to do, in its owner's
+    words. It is split into sections by code and read section by section
+    (app/design); what is read becomes :class:`DesignItem` rows a person
+    reviews. The bytes are kept for provenance. It is untrusted data, like a
+    page of the target: nothing in it widens a scope or turns a switch."""
+
+    __tablename__ = "design_documents"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    # markdown, docx, pdf or text.
+    source_format: Mapped[str] = mapped_column(String(16), nullable=False, default="text")
+    size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    pages: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # The document this one is a newer version of, where it is one.
+    replaces_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("design_documents.id", ondelete="SET NULL"), nullable=True
+    )
+    # none (nothing to read), queued, reading, read, failed.
+    read_state: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    # Who reads it: "model" or "built-in", and — where a model is configured
+    # and the built-in reader answers all the same — why.
+    reader: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    reader_note: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    # What of the document is not in its sections, where not all of it is.
+    note: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    read_owner: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+    sections: Mapped[list["DesignSection"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        order_by="DesignSection.position",
+    )
+
+
+class DesignSection(Base):
+    """One section of a design document, as code split it by its headings:
+    the unit a reader is handed, and what a re-read of a newer version
+    compares (by the hash of its text)."""
+
+    __tablename__ = "design_sections"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("design_documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    title: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    page: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    text: Mapped[str] = deferred(mapped_column(Text, nullable=False, default=""))
+    chars: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    # pending, read, failed, or carried (the same text as in the version
+    # before: its items were carried over, and nothing was read again).
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    # Who read it ("model" / "built-in"), with which model and seat, what it
+    # took, how many items it gave, and how many were dropped because their
+    # sentence is not in the section.
+    by: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    seat: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    kept: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    dropped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    fell_back: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    document: Mapped[DesignDocument] = relationship(back_populates="sections")
+
+
+class DesignItem(TimestampMixin, Base):
+    """One thing a design document says: a function, a role, who may do
+    what, whose an object is, what a field may hold, a flow, a limit, an
+    integration, a technology (app/design/items.py). Each carries the
+    sentence it came from, word for word, with its section and page. A
+    person approves it before any scan is steered by it; one a person typed
+    counts the same."""
+
+    __tablename__ = "design_items"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("design_documents.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    section_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("design_sections.id", ondelete="SET NULL"), nullable=True
+    )
+    # The rule's number for this target: how a person, a brief and a report
+    # name it ("rule 12").
+    number: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    statement: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    quote: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    section_title: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    page: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # What the item says, in parts a check can use: role, method, path,
+    # function, field, rule, value (app/design/items.py).
+    attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # What it was matched to: catalog functions, an account of the target.
+    links: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # pending, approved or excluded.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", index=True)
+    # model, built-in or person.
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="model")
+    # Its sentence is no longer in the newest version of its document.
+    stale: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class CatalogFunction(TimestampMixin, Base):
     """One function extracted from a spec: endpoint, params, role, data sensitivity,
     business rules and the source section it came from. A human approves it before
@@ -1043,6 +1189,7 @@ class AiDecision(Base):
     why: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     model: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    seat: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
     usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     # What the model was shown (shapes and facts, masked: no value of the
     # target's) and what it answered, with the hash of the whole prompt.
@@ -1089,6 +1236,7 @@ class AiStep(Base):
     fell_back: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     model: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    seat: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
     usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
@@ -1375,6 +1523,9 @@ class AiProposal(TimestampMixin, Base):
     # — why: the level leaves this role out, or a cap was reached.
     level: Mapped[str] = mapped_column(String(8), nullable=False, default="", server_default="")
     note: Mapped[str] = mapped_column(String(400), nullable=False, default="", server_default="")
+    # Which seat's model answered (app/ai/routing.py): planning, run or
+    # reading. "" where the built-in form did, or before there were seats.
+    seat: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
     apply_ref: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -1428,6 +1579,15 @@ class AiSettingsRow(Base):
     level: Mapped[str | None] = mapped_column(String(8), nullable=True)
     bulk_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     monthly_token_cap: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # A model for each kind of work (app/ai/routing.py): ``model`` is the
+    # planning seat's, ``bulk_model`` the reading seat's (its older name),
+    # and this the run seat's. ``roles`` holds the roles an administrator
+    # moved; ``prices`` the prices they set, US dollars a million tokens;
+    # ``monthly_cost_cap`` the most a calendar month may cost (0 = no cap).
+    run_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    roles: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    prices: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    monthly_cost_cap: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False

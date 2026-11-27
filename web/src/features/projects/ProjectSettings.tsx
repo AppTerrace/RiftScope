@@ -593,6 +593,7 @@ function AiLevelPanel({ project: e }: { project: Project }) {
           </p>
         )}
         <ModelRequestsSwitch project={e} full={inForce?.value === "full"} />
+        <DesignToModelSwitch project={e} />
       </PanelBody>
     </Panel>
   );
@@ -646,6 +647,52 @@ function ModelRequestsSwitch({ project: e, full }: { project: Project; full: boo
         checked={!!e.allow_model_requests}
         onCheckedChange={(on) => toggle.mutate(on)}
         disabled={toggle.isPending || (!full && !e.allow_model_requests)}
+        aria-label={label}
+      />
+    </div>
+  );
+}
+
+/** Whether a design document of this project's targets may be read by a
+ *  model outside the installation: it is the customer's document. */
+function DesignToModelSwitch({ project: e }: { project: Project }) {
+  const qc = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => api.patch<Project>(`/projects/${e.id}`, { allow_design_to_model: on }),
+    onSuccess: (_data, on) => {
+      invalidateProject(qc, e.id);
+      toast(
+        on ? "Design documents may now be read by a model outside this installation" : "Design documents stay inside this installation",
+        { tone: on ? "success" : "default" },
+      );
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+  const label = "Design documents may go to a model";
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
+      <span className="min-w-0">
+        <span className="flex items-center gap-1.5 text-sm text-fg">
+          {label}
+          <InfoTip label={`About ${label}`}>
+            <p>
+              A design document (FSD) uploaded for a target is read section by section into rules. With this on, a
+              hosted model — or a self-hosted one at a public address — may do that reading.
+            </p>
+            <p>
+              With it off, the built-in reader lists the sentences that hold a rule for a person to review, and a
+              model inside your network may still read it. Only the rules a person approved are shown to the models
+              that plan; the document itself goes nowhere else.
+            </p>
+            <p>Switch it on only where the customer agreed to it.</p>
+          </InfoTip>
+        </span>
+        <span className="block text-xs text-fg-subtle">The document&apos;s text leaves this installation.</span>
+      </span>
+      <Switch
+        checked={!!e.allow_design_to_model}
+        onCheckedChange={(on) => toggle.mutate(on)}
+        disabled={toggle.isPending}
         aria-label={label}
       />
     </div>

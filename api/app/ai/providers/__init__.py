@@ -127,5 +127,9 @@ def model_provider(settings) -> Provider:
     if mode == AiMode.SELF_HOSTED:
         return SelfHostedProvider(settings.ai_base_url, settings.ai_model, settings.ai_api_key)
     if mode == AiMode.ANTHROPIC:
-        return AnthropicProvider(settings.ai_api_key, settings.ai_model)
+        return AnthropicProvider(
+            settings.ai_api_key,
+            settings.ai_model,
+            fallback=bool(getattr(settings, "ai_provider_fallback", False)),
+        )
     raise AiConfigError(f"mode {mode} has no model provider")

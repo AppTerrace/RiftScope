@@ -55,6 +55,7 @@ from app.ai import composer as ai_composer
 from app.ai import director as ai_director
 from app.ai import redaction as ai_redaction
 from app.db import get_sessionmaker
+from app.design import rules as design_rules
 from app.enums import (
     ACCOUNT_TEST_CLASSES,
     BASELINE_TEST_CLASSES,
@@ -443,6 +444,10 @@ class ScanOutcome:
     # (app/scanning/followups.py). None for a run that had none.
     facts: list | None = None
     next_steps: list | None = None
+    # What the run's checks said of the rules of the target's design
+    # (app/scanning/design_checks.py), by the rule's id. None for a run
+    # that was handed no rule, or asked none.
+    rules: dict | None = None
     # The decisions of the run's director where a model was asked, or was to
     # be (app/ai/director.py). None for a run that asked none.
     decisions: list | None = None
@@ -1482,6 +1487,9 @@ def _run_scan(
     # month's cap). Nothing below asks the database again until the run ends.
     run_values = attack_values.load(db)
     director = ai_director.for_run(db, project.id)
+    # …and the rules the target's design states, as a person approved them
+    # (design/rules.py): the access checks ask them of the target exactly.
+    check_ctx.design_rules.extend(design_rules.for_run(db, target.id))
     # …and, where the plan holds requests a model writes, who writes them
     # (ai/composer.py). Read now: the run holds no database connection later.
     writer = (
@@ -2017,7 +2025,7 @@ def _run_scan(
     )
     # Which place a family is tried at first, by what it is called and what
     # was seen there (scanning/ranking.py), with the run's own probe lists.
-    rank_hints = ranking.Hints.of(check_ctx.wordlists)
+    rank_hints = ranking.Hints.of(check_ctx.wordlists, check_ctx.design_rules)
     # Every place of the target a value can be put in, as this run knows
     # them (scanning/places.py): filled once, from what the run has by then.
     run_places = places.Places()
@@ -2791,10 +2799,18 @@ def _run_scan(
                 def facts_at(place: places.Place) -> list[str]:
                     method, path, kind, name = place.key
                     at = f"{method} {path} ({kind} {name})"
-                    return [f"{f.kind}: {f.value}" for f in notes if f.place == at] + [
-                        f"already reported here by the engine, not to be repeated: {title[:120]}"
-                        for title in reported.get((path, name), [])[:3]
-                    ]
+                    return (
+                        [f"{f.kind}: {f.value}" for f in notes if f.place == at]
+                        + [
+                            "already reported here by the engine, not to be repeated: "
+                            f"{title[:120]}"
+                            for title in reported.get((path, name), [])[:3]
+                        ]
+                        # …and what the application's design says of this
+                        # place, where a rule a person approved is about it:
+                        # a case is opened there first (design/rules.py).
+                        + design_rules.said_at(check_ctx.design_rules, path, name)
+                    )
 
                 def suggested_first(found: list[places.Place]) -> list[places.Place]:
                     """A place whose name or value suggests any family first."""
@@ -3224,6 +3240,7 @@ def _run_scan(
         ledger=_storable(_ledger_of(covered, places_of_run(), found, pages_given, client.masked)),
         facts=_storable(notes.document(masked=client.masked)) if len(notes) else None,
         next_steps=_storable(not_taken) if not_taken else None,
+        rules=_storable(dict(check_ctx.rule_verdicts)) if check_ctx.rule_verdicts else None,
         decisions=_storable(
             [d.document() for d in director.decisions if d.by == "model" or d.fell_back]
         )
@@ -4072,6 +4089,8 @@ def _execute(
         scan.places = outcome.places
     if outcome.ledger is not None:
         scan.ledger = outcome.ledger
+    if outcome.rules is not None:
+        scan.rules = outcome.rules
     if outcome.next_steps is not None:
         scan.next_steps = outcome.next_steps
     for position, taken in enumerate(outcome.steps or []):
@@ -4095,6 +4114,7 @@ def _execute(
                 fell_back=str(taken.get("fell_back", ""))[:300],
                 mode=str(taken.get("mode", ""))[:32],
                 model=str(taken.get("model", ""))[:80],
+                seat=str(taken.get("seat", ""))[:16],
                 usage=dict(taken.get("usage") or {}),
                 prompt=str(taken.get("prompt", "")),
                 prompt_sha256=str(taken.get("prompt_sha256", ""))[:64],
@@ -4117,6 +4137,7 @@ def _execute(
                 why=str(decided.get("why", ""))[:300],
                 mode=str(decided.get("mode", ""))[:32],
                 model=str(decided.get("model", ""))[:80],
+                seat=str(decided.get("seat", ""))[:16],
                 usage=dict(decided.get("usage") or {}),
                 prompt=str(decided.get("prompt", "")),
                 prompt_sha256=str(decided.get("prompt_sha256", ""))[:64],

@@ -540,3 +540,53 @@ def test_a_model_is_told_what_the_engine_found_and_one_weakness_stays_one_findin
     # The address the script names is a case of its own, with no place.
     named = [s for s in steps if s.about == "the addresses the application's own scripts name"]
     assert named and "/api/items" in named[0].prompt
+
+
+# ── a second try, by the seat above ──────────────────────────────────────────
+
+
+def test_a_case_the_run_seat_gave_up_on_is_tried_once_more_higher_where_switched_on(
+    monkeypatch,
+) -> None:
+    """Off unless the installation says so. On, the planning seat's model is
+    handed the case with what was tried, for three steps more."""
+    asked_of: list[str] = []
+    provider = FakeProvider({"look": "/nowhere-at-all"})
+
+    def build(settings):
+        asked_of.append(settings.ai_model)
+        return provider
+
+    monkeypatch.setattr(composer, "model_provider", build)
+    seats = {"ai_model": "big", "ai_run_model": "mid"}
+
+    off = composer.Composer(
+        _settings(**seats), level=levels.AiLevel.FULL, licensed=True, project_allows=True
+    )
+    off.work(_session(), _cases("/item?id=5"))
+    assert asked_of == ["mid"] * composed.SAME_ENDS
+
+    asked_of.clear()
+    on = composer.Composer(
+        _settings(**seats, ai_second_try=True),
+        level=levels.AiLevel.FULL,
+        licensed=True,
+        project_allows=True,
+    )
+    on.work(_session(), _cases("/item?id=5"))
+    assert asked_of == ["mid"] * composed.SAME_ENDS + ["big"] * composer.SECOND_TRY_STEPS
+    assert [r.seat for r in on.records] == ["run"] * 3 + ["planning"] * 3
+    # The second try is told how many steps it has, and sees what was tried.
+    last = provider.calls[-1].user
+    assert "Steps left in this case: 1." in last and "label=steps" in last
+
+    # One model for both seats: there is nobody else to ask.
+    asked_of.clear()
+    same = composer.Composer(
+        _settings(ai_model="big", ai_second_try=True),
+        level=levels.AiLevel.FULL,
+        licensed=True,
+        project_allows=True,
+    )
+    same.work(_session(), _cases("/item?id=5"))
+    assert asked_of == ["big"] * composed.SAME_ENDS

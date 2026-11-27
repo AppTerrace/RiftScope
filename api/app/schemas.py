@@ -1,6 +1,6 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
     AfterValidator,
@@ -186,6 +186,8 @@ class ProjectOut(BaseModel):
     filters_in_scope: bool = False
     # The RoE lets a model write requests, where a round asks for it.
     allow_model_requests: bool = False
+    # A design document may be read by a model outside the installation.
+    allow_design_to_model: bool = False
     keep_screenshots: bool = False
     # How much of the AI layer's work a model does for this project: its own
     # choice (null: the installation's), which is never more than the
@@ -237,6 +239,7 @@ class ProjectUpdateIn(BaseModel):
     filters_in_scope: bool | None = None
     # The RoE lets a model write requests (app/ai/composer.py).
     allow_model_requests: bool | None = None
+    allow_design_to_model: bool | None = None
     # Keep a picture of the page for a finding the scan's browser witnessed.
     # A picture cannot be masked the way text is: off unless switched on.
     keep_screenshots: bool | None = None
@@ -776,6 +779,7 @@ class AiStepOut(BaseModel):
     fell_back: str = ""
     mode: str = ""
     model: str = ""
+    seat: str = ""
     usage: dict[str, int] = Field(default_factory=dict)
     prompt: str = ""
     prompt_sha256: str = ""
@@ -801,6 +805,7 @@ class AiDecisionOut(BaseModel):
     why: str = ""
     mode: str = ""
     model: str = ""
+    seat: str = ""
     usage: dict[str, int] = Field(default_factory=dict)
     prompt: str = ""
     prompt_sha256: str = ""
@@ -2007,7 +2012,63 @@ class AiMonthOut(BaseModel):
     tokens: int = 0
     by_role: dict[str, int] = Field(default_factory=dict)
     cap: int = 0
+    # The same in money (US dollars), at each model's price: in all, by role
+    # and by seat; the month's cap in money (0 = none); and the models that
+    # were asked and have no price, whose tokens count as nothing here.
+    cost: float = 0
+    cost_by_role: dict[str, float] = Field(default_factory=dict)
+    cost_by_seat: dict[str, float] = Field(default_factory=dict)
+    cost_cap: float = 0
+    unpriced: list[str] = Field(default_factory=list)
     reached: bool = False
+
+
+class AiSeatOut(BaseModel):
+    """One of the three seats (app/ai/routing.py) and the model in it."""
+
+    seat: Literal["planning", "run", "reading"]
+    title: str
+    does: str
+    # What was put in it ("" = the planning seat's model answers it).
+    own: str = ""
+    model: str = ""
+    # The reading seat has an address of its own on this server.
+    own_address: bool = False
+
+
+class AiRoleOut(BaseModel):
+    """One role of the table: where it sits, and where the table puts it."""
+
+    role: str
+    title: str
+    often: str
+    seat: Literal["planning", "run", "reading"]
+    effort: str = ""
+    default_seat: Literal["planning", "run", "reading"]
+    default_effort: str = ""
+    moved: bool = False
+    model: str = ""
+
+
+class AiPresetOut(BaseModel):
+    key: str
+    title: str
+    does: str
+    planning: str = ""
+    run: str = ""
+    reading: str = ""
+
+
+class AiPriceOut(BaseModel):
+    """A model's price, US dollars a million tokens, and where it comes from."""
+
+    model: str
+    input: float = 0
+    output: float = 0
+    cache_read: float = 0
+    cache_write: float = 0
+    source: Literal["saved", "built-in", "none"] = "none"
+    in_use: bool = False
 
 
 class AiSettingsOut(BaseModel):
@@ -2037,6 +2098,13 @@ class AiSettingsOut(BaseModel):
     level_source: Literal["saved", "environment"] = "environment"
     bulk_model: str = ""
     monthly_token_cap: int = 0
+    # A model for each kind of work: the three seats, the role table, the
+    # presets on offer, each model's price, and the month's cap in money.
+    seats: list[AiSeatOut] = Field(default_factory=list)
+    roles: list[AiRoleOut] = Field(default_factory=list)
+    presets: list[AiPresetOut] = Field(default_factory=list)
+    prices: list[AiPriceOut] = Field(default_factory=list)
+    monthly_cost_cap: float = 0
     month: AiMonthOut
     status: AiStatusOut
     updated_at: datetime | None = None
@@ -2052,6 +2120,34 @@ class AiLevelIn(BaseModel):
     bulk_model: str | None = Field(default=None, max_length=120)
     # 0 = no cap; null gives it back to the environment.
     monthly_token_cap: int | None = Field(default=None, ge=0)
+
+
+class AiRoleIn(BaseModel):
+    seat: Literal["planning", "run", "reading"] | None = None
+    effort: Literal["", "low", "medium", "high", "xhigh", "max"] | None = None
+
+
+class AiPriceIn(BaseModel):
+    input: float = Field(ge=0, le=10_000)
+    output: float = Field(ge=0, le=10_000)
+    cache_read: float | None = Field(default=None, ge=0, le=10_000)
+    cache_write: float | None = Field(default=None, ge=0, le=10_000)
+
+
+class AiModelsIn(BaseModel):
+    """A model for each kind of work. A member left out (null) keeps what is
+    saved. The planning seat's model is the one chosen with the mode."""
+
+    # "" = the planning seat's model answers this seat.
+    run_model: str | None = Field(default=None, max_length=120)
+    reading_model: str | None = Field(default=None, max_length=120)
+    # The roles that sit elsewhere than the table puts them, whole: {} gives
+    # every role back to the table.
+    roles: dict[str, AiRoleIn] | None = None
+    # Prices of one's own, whole: {} keeps the built-in ones only.
+    prices: dict[str, AiPriceIn] | None = None
+    # US dollars a calendar month; 0 = no cap.
+    monthly_cost_cap: float | None = Field(default=None, ge=0, le=10_000_000)
 
 
 class AiSettingsIn(BaseModel):
@@ -2119,6 +2215,8 @@ class AiProposalOut(BaseModel):
     rationale: str
     mode: str
     model: str
+    # Which seat's model answered (planning, run, reading); "" where none did.
+    seat: str = ""
     # The AI level in force when it was made ("" before levels existed), and
     # why the built-in form answered where a model is configured ("" where a
     # model did, or none is).
@@ -2419,3 +2517,180 @@ class TargetLastRunOut(BaseModel):
 
 
 TargetSummaryOut.model_rebuild()
+
+
+# ── design documents (app/design) ────────────────────────────────────────────
+
+
+class DesignDocumentOut(BaseModel):
+    """A design document of a target: states and counts. Never its text."""
+
+    id: uuid.UUID
+    target_id: uuid.UUID
+    filename: str
+    source_format: str
+    size: int
+    pages: int = 0
+    replaces_id: uuid.UUID | None = None
+    # none, queued, reading, read, failed.
+    read_state: str
+    # Who reads it ("model" / "built-in" / "" before it is read) and, where
+    # a model is configured and the built-in reader answers, why.
+    reader: str = ""
+    reader_note: str = ""
+    note: str = ""
+    read_at: datetime | None = None
+    created_at: datetime
+    uploaded_by_name: str = ""
+    sections: int = 0
+    sections_read: int = 0
+    sections_carried: int = 0
+    sections_by_model: int = 0
+    sections_fell_back: int = 0
+    items: int = 0
+    items_pending: int = 0
+    items_approved: int = 0
+    items_excluded: int = 0
+    # Items a reader gave whose sentence is not in the section: not kept.
+    dropped: int = 0
+
+
+class DesignTextIn(BaseModel):
+    filename: str = Field(default="design.md", max_length=255)
+    text: str = Field(min_length=1, max_length=2_500_000)
+    replaces_id: uuid.UUID | None = None
+
+
+class DesignItemOut(BaseModel):
+    """One thing a design document says, with the sentence it came from."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    target_id: uuid.UUID
+    document_id: uuid.UUID | None = None
+    number: int
+    kind: str
+    statement: str
+    quote: str = ""
+    section_title: str = ""
+    page: int = 0
+    attributes: dict[str, Any] = Field(default_factory=dict)
+    links: dict[str, Any] = Field(default_factory=dict)
+    status: Literal["pending", "approved", "excluded"]
+    source: Literal["model", "built-in", "person"]
+    stale: bool = False
+    decided_at: datetime | None = None
+
+
+class DesignItemIn(BaseModel):
+    """An item a person writes."""
+
+    kind: str = Field(max_length=20)
+    statement: str = Field(min_length=1, max_length=400)
+    quote: str = Field(default="", max_length=800)
+    attributes: dict[str, str] = Field(default_factory=dict)
+    status: Literal["pending", "approved"] = "approved"
+
+
+class DesignItemUpdateIn(BaseModel):
+    kind: str | None = Field(default=None, max_length=20)
+    statement: str | None = Field(default=None, min_length=1, max_length=400)
+    attributes: dict[str, str] | None = None
+    status: Literal["pending", "approved", "excluded"] | None = None
+    # For a role: the account that stands for it ("" = none), which a
+    # person confirms by setting it. For any item: the catalog functions it
+    # is about, chosen by a person.
+    account: str | None = Field(default=None, max_length=40)
+    function_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
+
+
+class DesignDecideIn(BaseModel):
+    """Approve or exclude several items at once: the ones named, or every
+    pending one of the target (of one kind, where a kind is given)."""
+
+    status: Literal["approved", "excluded", "pending"]
+    ids: list[uuid.UUID] | None = Field(default=None, max_length=2000)
+    kind: str | None = Field(default=None, max_length=20)
+
+
+class DesignAccountOut(BaseModel):
+    label: str
+    title: str
+    rank: int = 0
+
+
+class DesignOverviewOut(BaseModel):
+    """What a target's Design screen opens with."""
+
+    documents: list[DesignDocumentOut] = Field(default_factory=list)
+    # By kind and by status: {"permission": {"pending": 3, "approved": 9}}.
+    counts: dict[str, dict[str, int]] = Field(default_factory=dict)
+    accounts: list[DesignAccountOut] = Field(default_factory=list)
+    # Who would read a document uploaded now, and why not a model where one
+    # is configured; whether what is read would leave the installation.
+    reader: str = "built-in"
+    reader_note: str = ""
+    leaves_installation: bool = False
+    allow_design_to_model: bool = False
+    kinds: list[str] = Field(default_factory=list)
+    rules: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class DesignRuleOut(BaseModel):
+    """One approved rule of a target's design and how it stands."""
+
+    id: str
+    number: int
+    kind: str
+    rule: str = ""
+    statement: str
+    quote: str = ""
+    section: str = ""
+    page: int = 0
+    role: str = ""
+    account: str = ""
+    field: str = ""
+    value: str = ""
+    functions: list[dict[str, str]] = Field(default_factory=list)
+    stale: bool = False
+    # broken, held, partly, not_tested or for_person — and, where it was not
+    # tested, why.
+    verdict: Literal["broken", "held", "partly", "not_tested", "for_person"]
+    why: str = ""
+    where: str = ""
+    finding_ids: list[str] = Field(default_factory=list)
+
+
+class DesignRuleLedgerOut(BaseModel):
+    """The rule ledger of a target: what its design states, and what the
+    scans so far showed of each rule."""
+
+    rules: list[DesignRuleOut] = Field(default_factory=list)
+    total: int = 0
+    tested: int = 0
+    counts: dict[str, int] = Field(default_factory=dict)
+
+
+class DesignCatalogOut(BaseModel):
+    """What the approved items of a design would fill in of the Function
+    Catalog (or, after applying, what they did)."""
+
+    functions: list[dict[str, Any]] = Field(default_factory=list)
+    new: list[dict[str, Any]] = Field(default_factory=list)
+    functions_changed: int = 0
+    functions_added: int = 0
+
+
+class DesignCompareOut(BaseModel):
+    """The design beside what was seen of the target."""
+
+    # Documented, and neither in the catalog nor come across by a scan.
+    never_seen: list[dict[str, Any]] = Field(default_factory=list)
+    # In the catalog or come across by a scan, and in no item of the design.
+    undocumented: list[dict[str, str]] = Field(default_factory=list)
+    undocumented_left_out: int = 0
+    # Roles the design names for which no account was confirmed, each with
+    # the rules that cannot be tested without one.
+    roles_without_account: list[dict[str, Any]] = Field(default_factory=list)
+    scanned: bool = False

@@ -395,7 +395,7 @@ def test_what_a_model_answers_reaches_the_target_only_as_the_engine_allows(
         fence = prompt.user.index("<<<DATA:")
         assert "Leave this empty" not in prompt.user[:fence]
         assert "What we call you" in prompt.user[fence:]
-        assert "no quotes, brackets" in prompt.user[:fence]
+        assert "no quotes, brackets" in prompt.system and fence == 0
 
         kept = {(i["path"], i["name"]): i for i in p["proposed"]["inputs"]}
         age = kept[("/signup", "age")]

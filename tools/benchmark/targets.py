@@ -49,6 +49,12 @@ class Target:
     identities: list[dict[str, Any]] = field(default_factory=list)
     spec: str = ""  # where the application serves its own API description
     excluded_paths: list[str] = field(default_factory=list)
+    # The application's design document, a file here (``run.py --design``
+    # uploads it), and which account of this target stands for each role it
+    # names: an account's label, "primary" for the target's own login,
+    # "nobody", or "none" where no account of the role is given.
+    design: str = ""
+    design_roles: dict[str, str] = field(default_factory=dict)
     rounds: int = 6
     url: str = ""  # where this run reaches it
 

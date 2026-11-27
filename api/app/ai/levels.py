@@ -1,7 +1,8 @@
 """How much of the AI layer's work a model does: No AI, Less, Half or Full.
 
-Which model answers is the *mode* (app/ai/providers): the built-in proposer,
-a self-hosted model, the hosted one. With a model configured, every agent
+Which backend answers is the *mode* (app/ai/providers): the built-in proposer,
+a self-hosted model, the hosted one. Which model of it answers a given role
+is the role table's (app/ai/routing.py). With a model configured, every agent
 used to ask it — one switch for all of them. But the agents do not cost the
 same. What a role costs is how often it asks:
 
@@ -70,7 +71,13 @@ LABEL = {
 
 # The roles, by how often they ask.
 PLANS = frozenset(
-    {AgentKind.SPEC, AgentKind.PLANNER, AgentKind.INPUT_TESTS, AgentKind.ROUND_DESIGNER}
+    {
+        AgentKind.SPEC,
+        AgentKind.PLANNER,
+        AgentKind.INPUT_TESTS,
+        AgentKind.ROUND_DESIGNER,
+        AgentKind.DESIGN_BRIEF,
+    }
 )
 READS_FINDINGS = frozenset({AgentKind.TRIAGE, AgentKind.REMEDIATION, AgentKind.COMPLIANCE})
 READS_A_WHOLE_THING = frozenset({AgentKind.REPORTER, AgentKind.APK_REVIEW})

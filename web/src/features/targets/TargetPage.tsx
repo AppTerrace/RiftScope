@@ -45,6 +45,7 @@ import {
 import { AnalyseBuildButton, BuildUploadProvider, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel";
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
+import { DesignPanel } from "@/features/design/DesignPanel";
 import { FindingsPanel } from "@/features/findings/FindingsPanel";
 import { FlowsPanel } from "@/features/flows/FlowsPanel";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
@@ -170,6 +171,7 @@ export function TargetPage() {
     ...(can("findings:read") ? (["findings"] as const) : []),
     ...(!app && can("targets:read") ? (["runs"] as const) : []),
     ...(web && can("targets:read") ? (["coverage"] as const) : []),
+    ...(web && can("targets:read") ? (["design"] as const) : []),
     ...(!app && can("targets:read") ? (["settings"] as const) : []),
     ...(can("audit:read") ? (["activity"] as const) : []),
   ];
@@ -294,6 +296,7 @@ export function TargetPage() {
             </TabsTrigger>
           )}
           {shown.includes("coverage") && <TabsTrigger value="coverage">Coverage</TabsTrigger>}
+          {shown.includes("design") && <TabsTrigger value="design">Design</TabsTrigger>}
           {shown.includes("settings") && <TabsTrigger value="settings">Settings</TabsTrigger>}
           {shown.includes("activity") && <TabsTrigger value="activity">Activity</TabsTrigger>}
         </TabsList>
@@ -340,6 +343,16 @@ export function TargetPage() {
         <TabsContent value="coverage">
           <PageBody>
             <CoveragePanel target={t} />
+          </PageBody>
+        </TabsContent>
+      )}
+
+      {/* What the application is meant to do: its design documents, the
+          rules read from them, and how those stood. */}
+      {shown.includes("design") && (
+        <TabsContent value="design">
+          <PageBody className="max-w-4xl">
+            <DesignPanel target={t} />
           </PageBody>
         </TabsContent>
       )}

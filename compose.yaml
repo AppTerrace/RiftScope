@@ -95,6 +95,13 @@ services:
       # tokens a month may spend (0: no cap). See .env.example.
       RS_AI_LEVEL: ${RS_AI_LEVEL:-less}
       RS_AI_BULK_MODEL: ${RS_AI_BULK_MODEL:-}
+      RS_AI_RUN_MODEL: ${RS_AI_RUN_MODEL:-}
+      RS_AI_READING_MODEL: ${RS_AI_READING_MODEL:-}
+      RS_AI_READING_BASE_URL: ${RS_AI_READING_BASE_URL:-}
+      RS_AI_READING_API_KEY: ${RS_AI_READING_API_KEY:-}
+      RS_AI_MONTHLY_COST_CAP: ${RS_AI_MONTHLY_COST_CAP:-0}
+      RS_AI_PROVIDER_FALLBACK: ${RS_AI_PROVIDER_FALLBACK:-true}
+      RS_AI_SECOND_TRY: ${RS_AI_SECOND_TRY:-false}
       RS_AI_MONTHLY_TOKEN_CAP: ${RS_AI_MONTHLY_TOKEN_CAP:-0}
       # Minutes of work an accepted proposal stands in for, by agent, as JSON
       # (the AI Console's "time saved"): {"triage": 6, "reporter": 60}.
@@ -179,6 +186,13 @@ services:
       # tokens a month may spend (0: no cap). See .env.example.
       RS_AI_LEVEL: ${RS_AI_LEVEL:-less}
       RS_AI_BULK_MODEL: ${RS_AI_BULK_MODEL:-}
+      RS_AI_RUN_MODEL: ${RS_AI_RUN_MODEL:-}
+      RS_AI_READING_MODEL: ${RS_AI_READING_MODEL:-}
+      RS_AI_READING_BASE_URL: ${RS_AI_READING_BASE_URL:-}
+      RS_AI_READING_API_KEY: ${RS_AI_READING_API_KEY:-}
+      RS_AI_MONTHLY_COST_CAP: ${RS_AI_MONTHLY_COST_CAP:-0}
+      RS_AI_PROVIDER_FALLBACK: ${RS_AI_PROVIDER_FALLBACK:-true}
+      RS_AI_SECOND_TRY: ${RS_AI_SECOND_TRY:-false}
       RS_AI_MONTHLY_TOKEN_CAP: ${RS_AI_MONTHLY_TOKEN_CAP:-0}
       # The callback listener's address as targets reach it (the `callback`
       # service below). Unset: no out-of-band check is planned.

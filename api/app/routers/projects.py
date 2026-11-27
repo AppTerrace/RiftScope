@@ -192,6 +192,7 @@ def update_project(
         "allow_proof",
         "filters_in_scope",
         "allow_model_requests",
+        "allow_design_to_model",
         "keep_screenshots",
     ):
         if field in data:

@@ -12,7 +12,7 @@ before anything runs. No AI: the plan is a pure function of the inputs.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -38,6 +38,7 @@ from app.scanning import (
     api_properties,
     api_registration,
     attacks,
+    design_checks,
     dom_xss,
     flows,
     focus,
@@ -738,8 +739,13 @@ def build_plan(
     graphql_mutations: Any = None,
     graphql_pages: list[dict] | None = None,
     model_requests: bool = False,
+    design_rules: Sequence[Mapping[str, Any]] = (),
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
+
+    ``design_rules``: the rules of the target's design a person approved, as
+    a run is handed them (app/design/rules.py). The access matrix asks the
+    ones about who may reach what; the plan says so and counts them.
 
     ``oob_available`` says a callback address is configured (app/oast):
     without one the out-of-band check has nothing to hand the target and is
@@ -899,6 +905,8 @@ def build_plan(
         est += api_objects.request_bound(1 + len(further), functions)
         # …and read once each for what they show beside what their writes offer.
         est += api_properties.note_bound(1 + len(further), functions)
+        # …and the rules of the target's design about who may reach what.
+        est += design_checks.request_bound(design_rules, 1 + len(further))
     # Of what an earlier run noted of those objects, what this plan sends
     # changed: only with the class that writes as an account, and a further
     # account to write as.
@@ -1055,6 +1063,16 @@ def build_plan(
                 "(twice), as same-rank and lower accounts, and as nobody (up to "
                 f"{api_objects.MAX_READ_FUNCTIONS} functions; at most "
                 f"{api_objects.request_bound(len(listed), functions):,} request(s)). GET only"
+            )
+        asked_rules = [r for r in design_rules if r.get("kind") in ("permission", "ownership")]
+        if asked_rules:
+            notes.append(
+                f"Access matrix: {len(asked_rules)} rule(s) of the target's design about who "
+                "may reach what are asked of it — as the account a rule names, as the "
+                "accounts it leaves out and as nobody (up to "
+                f"{design_checks.MAX_RULES} rules; at most "
+                f"{design_checks.request_bound(design_rules, len(listed)):,} request(s)). "
+                "GET only"
             )
         noting = api_properties.note_bound(len(listed), functions)
         if noting:

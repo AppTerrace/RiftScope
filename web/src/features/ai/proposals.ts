@@ -194,6 +194,14 @@ function changeOf(p: NamedProposal): Change {
         families.length ? families.slice(0, 4).join(", ") + (families.length > 4 ? ` and ${families.length - 4} more` : "") : p.title,
       );
     }
+    case "design_brief": {
+      const hypotheses = list(v.hypotheses);
+      const first = hypotheses.filter((h) => (h as { priority?: unknown })?.priority === 1).length;
+      return plain(
+        "Design brief",
+        [count(hypotheses.length, "hypothesis", "hypotheses"), first ? `${first} to try first` : ""].filter(Boolean).join(" · "),
+      );
+    }
     default:
       return plain("Proposes", p.title);
   }
@@ -253,6 +261,11 @@ export function consequence(p: NamedProposal): { text: string; tip?: string; not
       return {
         text: "Approving plans this round as a scan, which waits for a person's approval before anything is sent.",
         tip: "The designer chooses from a fixed list; every address, parameter and value is the engine's own.",
+      };
+    case "design_brief":
+      return {
+        text: "Approving makes this the target's brief. Nothing is started or sent.",
+        tip: "The round designer is shown an approved brief, and a model that writes requests starts where it points. It names rules, tests and accounts from lists it was given; it writes no address and no value.",
       };
     default:
       return { text: "Approving applies it as proposed." };

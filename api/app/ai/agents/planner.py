@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app import audit, entitlements, notify, target_identities
 from app.ai.agents.base import Agent, AgentError, AgentInput
 from app.ai.types import AgentKind
+from app.design import rules as design_rules
 from app.enums import (
     CatalogFunctionStatus,
     ScanIntensity,
@@ -178,6 +179,7 @@ class PlannerAgent(Agent):
             target,
             scoped,
             wordlists=wordlists.load(db),
+            design_rules=design_rules.for_run(db, target.id),
             settings=scan_settings.load(db),
             oob_available=bool(oast_tokens.public_url()),
             accounts=target_identities.all_for(db, target.id),

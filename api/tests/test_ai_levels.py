@@ -13,7 +13,13 @@ from app.ai.levels import AiLevel, FindingFacts, decide
 from app.ai.types import AgentKind
 from app.enums import Severity
 
-PLANS = (AgentKind.SPEC, AgentKind.PLANNER, AgentKind.INPUT_TESTS, AgentKind.ROUND_DESIGNER)
+PLANS = (
+    AgentKind.SPEC,
+    AgentKind.PLANNER,
+    AgentKind.INPUT_TESTS,
+    AgentKind.ROUND_DESIGNER,
+    AgentKind.DESIGN_BRIEF,
+)
 HIGH = FindingFacts(Severity.HIGH, lead=False)
 LOW = FindingFacts(Severity.LOW, lead=False)
 LOW_LEAD = FindingFacts(Severity.LOW, lead=True)

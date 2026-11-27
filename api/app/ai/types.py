@@ -22,6 +22,9 @@ class AgentKind(StrEnum):
     # The next round of a pentest: which families of tests, on which pages
     # and forms (app/ai/agents/rounds.py).
     ROUND_DESIGNER = "round_designer"
+    # From the approved rules of a target's design: what to go after, and
+    # how (app/ai/agents/brief.py).
+    DESIGN_BRIEF = "design_brief"
 
 
 class ProposalStatus(StrEnum):

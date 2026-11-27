@@ -800,8 +800,10 @@ class ExecutorLoop:
         try:
             started = dispatch(self.sm, self.owner)
         finally:
-            # Whatever became of the scans' pass, the APK jobs get theirs.
+            # Whatever became of the scans' pass, the APK jobs get theirs,
+            # and the design documents waiting to be read.
             self.poll_apk_jobs()
+            self.poll_design_jobs()
         return started
 
     def beat(self, *, stopped: bool = False) -> bool:
@@ -858,6 +860,18 @@ class ExecutorLoop:
             return pipeline.dispatch(self.sm, self.owner)
         except Exception:
             log.exception("could not dispatch APK deep-analysis jobs")
+            return []
+
+    def poll_design_jobs(self) -> list[uuid.UUID]:
+        """Start reading a design document that is waiting for this executor
+        (app/design/reader.py). It sends nothing to a target, so the kill
+        switch does not hold it back."""
+        from app.design import reader
+
+        try:
+            return reader.dispatch(self.sm, self.owner)
+        except Exception:
+            log.exception("could not dispatch design document readings")
             return []
 
     def tick_schedules(self) -> list[Any]:

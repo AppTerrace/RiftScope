@@ -77,6 +77,9 @@ def _clean() -> Iterator[None]:
     from app.apk import pipeline
 
     pipeline.wait_idle(30)
+    from app.design import reader as design_reader
+
+    design_reader.wait_idle(30)
     from app.offline import agent
 
     agent.wait_idle(30)

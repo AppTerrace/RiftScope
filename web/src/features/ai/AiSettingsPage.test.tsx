@@ -79,6 +79,10 @@ function serve(first: AiSettings, answer: (body: Record<string, unknown>) => unk
       puts.push(body as Record<string, unknown>);
       return answer(body as Record<string, unknown>);
     }
+    if (method === "PUT" && path === "/ai/settings/models") {
+      puts.push(body as Record<string, unknown>);
+      return answer(body as Record<string, unknown>);
+    }
     if (method === "POST" && path === "/ai/settings/test") {
       return { ok: true, message: "The key is valid and Claude Sonnet 5.5 is there." };
     }
@@ -205,7 +209,7 @@ describe("AiSettingsPage", () => {
     expect(screen.getByRole("radio", { name: /Claude, hosted.*this installation is air-gapped/ })).toBeDisabled();
   });
 
-  it("chooses how much of the work a model does, a second model and a month's cap", async () => {
+  it("chooses how much of the work a model does and a month's cap", async () => {
     const user = userEvent.setup();
     const saved = { ...HOSTED, level: "half" as const, level_source: "saved" as const, bulk_model: "claude-haiku-5-5", monthly_token_cap: 2000000 };
     const { puts } = serve(HOSTED, (body) => (body.level === null ? HOSTED : saved));
@@ -219,13 +223,12 @@ describe("AiSettingsPage", () => {
     expect(within(panel).queryByRole("button", { name: "Use the server's level" })).not.toBeInTheDocument();
 
     await user.click(within(panel).getByRole("radio", { name: /^Half/ }));
-    await user.type(within(panel).getByLabelText("Model for reading findings"), "claude-haiku-5-5");
     await user.type(within(panel).getByLabelText("Most tokens a month"), "2000000");
     await user.click(within(panel).getByRole("button", { name: "Save level" }));
 
     const after = await screen.findByRole("region", { name: "How much AI" });
     await within(after).findByRole("button", { name: "Use the server's level" });
-    expect(puts).toEqual([{ level: "half", bulk_model: "claude-haiku-5-5", monthly_token_cap: 2000000 }]);
+    expect(puts).toEqual([{ level: "half", monthly_token_cap: 2000000 }]);
     expect(within(after).getByRole("radio", { name: /^Half/ })).toBeChecked();
     expect(within(after).getByLabelText("Most tokens a month")).toHaveValue("2000000");
 
@@ -271,5 +274,68 @@ describe("AiSettingsPage", () => {
     expect(within(panel).getByText("A whole number, or empty for no cap")).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Save level" })).toBeDisabled();
     expect(puts).toEqual([]);
+  });
+  it("puts a model in each seat, moves a role and caps the month in money", async () => {
+    const user = userEvent.setup();
+    const seated = settings({
+      ...HOSTED,
+      model: "claude-opus-5-5",
+      seats: [
+        { seat: "planning", title: "Planning", does: "", own: "claude-opus-5-5", model: "claude-opus-5-5", own_address: false },
+        { seat: "run", title: "Run", does: "", own: "", model: "claude-opus-5-5", own_address: false },
+        { seat: "reading", title: "Reading", does: "", own: "", model: "claude-opus-5-5", own_address: false },
+      ],
+      roles: [
+        { role: "composer", title: "Requests a model writes", often: "up to 6 steps a case", seat: "run", effort: "medium", default_seat: "run", default_effort: "medium", moved: false, model: "claude-opus-5-5" },
+        { role: "triage", title: "Triage of the rest", often: "once a finding", seat: "reading", effort: "low", default_seat: "reading", default_effort: "low", moved: false, model: "claude-opus-5-5" },
+      ],
+      presets: [
+        { key: "one", title: "One model", does: "", planning: "", run: "", reading: "" },
+        { key: "balanced", title: "Balanced", does: "", planning: "claude-opus-5-5", run: "claude-sonnet-5-5", reading: "claude-haiku-5-5" },
+      ],
+      prices: [
+        { model: "claude-opus-5-5", input: 4, output: 20, cache_read: 0.2, cache_write: 5, source: "built-in", in_use: true },
+        { model: "claude-haiku-5-5", input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125, source: "built-in", in_use: false },
+      ],
+      monthly_cost_cap: 0,
+      month: {
+        since: "2026-11-01T00:00:00Z", proposals: 4, tokens: 90000, by_role: {}, cap: 0, reached: false,
+        cost: 1.25, cost_by_seat: { planning: 1.2, reading: 0.05 }, cost_cap: 0, unpriced: ["local-model"],
+      },
+    });
+    const { puts } = serve(seated, () => seated);
+    renderApp(<AiSettingsPage />, { permissions: ["system:manage"] });
+
+    const panel = await screen.findByRole("region", { name: "A model for each kind of work" });
+    // The planning seat is the model chosen with the mode: shown, not typed here.
+    expect(within(panel).getByLabelText("Planning")).toHaveValue("claude-opus-5-5");
+    expect(within(panel).getByLabelText("Planning")).toHaveAttribute("readonly");
+    // What the month cost, by seat, and a model that has no price is named.
+    const month = within(panel).getByLabelText("This month in money");
+    expect(within(month).getByText("US$1.25")).toBeInTheDocument();
+    expect(within(month).getByText(/reading US\$0\.05/)).toBeInTheDocument();
+    expect(within(month).getByText(/No price: local-model/)).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("button", { name: "Balanced" }));
+    expect(within(panel).getByLabelText("Run")).toHaveValue("claude-sonnet-5-5");
+    expect(within(panel).getByLabelText("Reading")).toHaveValue("claude-haiku-5-5");
+    await user.selectOptions(within(panel).getByLabelText("Seat of Requests a model writes"), "planning");
+    await user.clear(within(panel).getByLabelText("Input price of claude-haiku-5-5"));
+    await user.type(within(panel).getByLabelText("Input price of claude-haiku-5-5"), "0.2");
+    await user.type(within(panel).getByLabelText("Most money a month (US$)"), "25");
+    await user.click(within(panel).getByRole("button", { name: "Save models" }));
+
+    await vi.waitFor(() =>
+      expect(puts).toEqual([
+        {
+          run_model: "claude-sonnet-5-5",
+          reading_model: "claude-haiku-5-5",
+          // Only what sits elsewhere than the table puts it, and only a price that was changed.
+          roles: { composer: { seat: "planning", effort: "medium" } },
+          prices: { "claude-haiku-5-5": { input: 0.2, output: 0.5 } },
+          monthly_cost_cap: 25,
+        },
+      ]),
+    );
   });
 });

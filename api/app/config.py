@@ -245,6 +245,37 @@ class Settings(BaseSettings):
     # all. With a hosted model, a hosted model id; with a self-hosted one, a
     # name that endpoint serves.
     ai_bulk_model: str | None = None
+    # A model for each kind of work (app/ai/routing.py). ``ai_model`` is the
+    # planning seat's and answers an empty seat; the run seat's works inside
+    # a scan (the director, the composer); the reading seat's reads documents
+    # and findings in bulk (``ai_bulk_model`` is its older name and still
+    # counts where this one is unset).
+    ai_run_model: str | None = None
+    ai_reading_model: str | None = None
+    # An address of its own for the reading seat: a self-hosted,
+    # OpenAI-compatible model inside the network, for documents that must
+    # not leave it, beside whatever answers the other seats. Like
+    # ai_base_url it is the operator's, in the environment only.
+    ai_reading_base_url: str | None = None
+    ai_reading_api_key: str | None = None
+    # An administrator's changes to the role table: {role: {"seat": …,
+    # "effort": …}}. Empty: every role sits where the table puts it.
+    ai_roles: dict[str, dict[str, str]] = Field(default_factory=dict)
+    # One call of the planning seat, its retries included: a model asked to
+    # think takes longer than one that rates a finding.
+    ai_planning_timeout_s: int = 150
+    # Prices, US dollars a million tokens, for models the built-in list does
+    # not hold or prices that differ: {model: {"input": …, "output": …}}.
+    ai_prices: dict[str, dict[str, float]] = Field(default_factory=dict)
+    # The most money (US dollars) models may cost in a calendar month (UTC);
+    # 0 = no cap. Counted from each model's price (app/ai/pricing.py).
+    ai_monthly_cost_cap: float = Field(default=0.0, ge=0)
+    # Where a hosted model declines a request, let the provider answer it
+    # with the model it recommends instead (the Messages API's fallbacks).
+    ai_provider_fallback: bool = True
+    # A case the run seat's model gave up on is tried once more by the
+    # planning seat's. Off until it has been measured.
+    ai_second_try: bool = False
     # The most tokens (in and out together) the installation may spend on
     # models in a calendar month (UTC); 0 = no cap. When it is reached the
     # built-in form of each agent answers until the month ends.
@@ -294,7 +325,15 @@ class Settings(BaseSettings):
     request_queue_seconds: float = Field(default=10.0, ge=0.05, le=120.0)
 
     @field_validator(
-        "cookie_secure", "smtp_implicit_tls", "ai_api_key", "ai_base_url", mode="before"
+        "cookie_secure",
+        "smtp_implicit_tls",
+        "ai_api_key",
+        "ai_base_url",
+        "ai_run_model",
+        "ai_reading_model",
+        "ai_reading_base_url",
+        "ai_reading_api_key",
+        mode="before",
     )
     @classmethod
     def _blank_is_unset(cls, v: object) -> object:

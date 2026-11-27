@@ -21,6 +21,7 @@ from app.routers import (
     apk,
     audit,
     auth,
+    design,
     documents,
     findings,
     flows,
@@ -192,6 +193,10 @@ def create_app() -> FastAPI:
 
                     pipeline.recover(db, dispatch.EMBEDDED_OWNER)
                     pipeline.sweep_files(db)
+                    # …and for the design documents it was reading.
+                    from app.design import reader as design_reader
+
+                    design_reader.recover(db, dispatch.EMBEDDED_OWNER)
                 seed_resolutions(db)
                 db.commit()
         except Exception as e:  # DB may not be ready in some contexts
@@ -249,6 +254,7 @@ def create_app() -> FastAPI:
         schedules.router,
         scan_presets.router,
         specs.router,
+        design.router,
         apk.router,
         uploads.router,
         findings.router,

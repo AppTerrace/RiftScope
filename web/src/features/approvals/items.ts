@@ -46,6 +46,7 @@ export const APPLY_PERMISSION: Record<AgentKind, string> = {
   compliance: "findings:triage",
   input_tests: "scans:run",
   round_designer: "scans:run",
+  design_brief: "scans:run",
 };
 
 type Can = (permission: string) => boolean;
@@ -191,6 +192,7 @@ export const PROPOSAL_KIND: Record<AgentKind, string> = {
   apk_review: "App code review",
   input_tests: "Input tests",
   round_designer: "Pentest round",
+  design_brief: "Design brief",
 };
 
 /** The agent that made it, as people call it. */
@@ -204,6 +206,7 @@ export const AGENT_NAME: Record<AgentKind, string> = {
   apk_review: "Code review agent",
   input_tests: "Input-test agent",
   round_designer: "Round designer",
+  design_brief: "Design brief",
 };
 
 /** Where an approved proposal goes: what approving it does (api/app/ai/agents, `apply`). */
@@ -245,6 +248,7 @@ const PROPOSAL_KINDS: Record<AgentKind, string> = {
   apk_review: "app code reviews",
   input_tests: "input tests",
   round_designer: "pentest rounds",
+  design_brief: "design briefs",
 };
 
 /** "2 ratings, 1 fix guidance". */

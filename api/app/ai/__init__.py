@@ -19,6 +19,15 @@ it to its rules, sends it through the scan's own client, and code says what the
 answer showed (app/scanning/composed.py, app/scanning/oracles.py). Each step is
 stored (``ai_steps``).
 
+Which model answers a role is the role table's to say (app/ai/routing.py): three
+seats — planning, run, reading — each with a model, and an empty seat answered by
+the planning seat's. What a call cost is counted in money (app/ai/pricing.py).
+
+One more reader, not an agent: the design reader (app/design/reader.py) reads a
+design document a person uploaded, section by section, into items a person
+reviews. It names no host and starts nothing; an item is kept only where its
+sentence stands in the document.
+
 Providers are swappable so an air-gapped install can run a self-hosted model, use
 the built-in offline proposer, or disable AI entirely.
 """

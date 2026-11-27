@@ -181,6 +181,43 @@ shown. A finding it led to says so in its description. What it suspected
 and nothing could check is listed under next steps, for you to test by hand.
 An administrator can read every step.
 
+## The application's design document
+
+A scan sees what an application does. Its design document (an FSD) says what
+it is meant to do: who may reach what, whose an object is, what a field may
+hold. Give RiftScope that document and it aims at it.
+
+**1. Upload it.** A target's **Design** tab takes a PDF, a Word document,
+Markdown or text. It is split into sections and read in the background.
+
+**2. Review what was read.** Each item is one thing the document says, with
+the sentence it came from behind its ⓘ. Approve what is right, exclude what
+is not, edit, or write a rule of your own. Nothing steers a scan before you
+approve it. For each role the document names, say which account of the
+target stands for it — or that no account of that role was given, which is
+worth saying: a function kept for that role must then refuse every account
+you have.
+
+**3. Let it lead.** *Fill in the catalog* writes onto the Function Catalog
+who a function is for and what its fields may hold, and adds functions the
+document names as pending ones. *Propose a design brief* asks for what a
+tester would try first for each rule; it waits in Approvals. The next scans
+ask the rules about access directly, and try the places a rule names first.
+
+**4. Read the rules.** The Design tab says how each rule stands: held, not
+held, tested in part, not tested (and why: no account for its role, no
+function known, a test that needs both keys), or left for you. A rule that
+is not held is a finding that quotes the rule. The report's method says how
+many rules there were and how they stood.
+
+**Who reads the document.** With no model, the built-in reader lists the
+sentences that hold a rule — must, only, at most — for you to turn into
+rules. With a model, the reading seat's model reads it, and code drops any
+item whose sentence is not in the document. A design document is your
+customer's: it goes to a model outside your installation only where the
+project's switch **Design documents may go to a model** is on. Switch it on
+only where the customer agreed.
+
 ## What RiftScope leaves to you
 
 Business logic, a flow of several steps that depends on what the application

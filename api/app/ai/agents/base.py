@@ -125,6 +125,13 @@ class Agent(ABC):
         were not answered, when ``parts`` is fewer."""
         return parts[0]
 
+    def output_schema(self) -> dict | None:
+        """The JSON schema a provider may hold the answer to, where it can
+        (None: the answer is parsed and checked by code alone, as it always
+        is afterwards). Only for an agent whose model answers strictly: the
+        ones read leniently say None."""
+        return None
+
     # ── shared ───────────────────────────────────────────────────────────────
     def validate(self, raw: dict) -> dict:
         return self.output_model.model_validate(raw).model_dump(mode="json")

@@ -258,8 +258,14 @@ def test_the_roles_that_read_findings_ask_the_second_model(
     )
     monkeypatch.setattr(service, "get_settings", lambda: real)
     c = login(make_user(Role.LEAD))
-    assert _propose(c, "triage", _finding(db, make_target(ready=True)).id).status_code == 201
+    target = make_target(ready=True)
+    low = _finding(db, target, severity=Severity.LOW, confidence=Confidence.HIGH)
+    assert _propose(c, "triage", low.id).status_code == 201
     assert asked_with == ["small-model"]
+    # What matters most is rated by the run seat's model, which is the
+    # planning seat's where the run seat is empty (app/ai/routing.py).
+    assert _propose(c, "triage", _finding(db, target).id).status_code == 201
+    assert asked_with == ["small-model", "big-model"]
 
 
 # ── the level on the AI settings screen ──────────────────────────────────────

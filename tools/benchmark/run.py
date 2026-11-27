@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -83,8 +84,64 @@ def _login(doc: dict[str, Any], base: str) -> dict[str, Any]:
     return out
 
 
-def scan(t: apps.Target, admin: riftscope.Api, second: riftscope.Api, pid: str, limit: float):
-    """Register the target and run its pentest. (findings, what ran)."""
+def take_design(t: apps.Target, admin: riftscope.Api, tid: str) -> None:
+    """Upload the target's design document, wait for it to be read, and do
+    what a tester does with what was read: approve it, say which account
+    stands for which role, let it fill in the catalog, and approve a brief.
+    (A person reads each item; the benchmark approves all of them, so that
+    what it measures is what the reading gives with nothing taken out.)"""
+    with open(os.path.join(apps.HERE, t.design), "rb") as fh:
+        made = admin.post(
+            f"/api/targets/{tid}/design",
+            201,
+            files={"file": (os.path.basename(t.design), fh.read(), "text/markdown")},
+        )
+    for _ in range(240):
+        made = admin.get(f"/api/design/{made['id']}")
+        if made["read_state"] in ("read", "failed", "none"):
+            break
+        time.sleep(1)
+    say(
+        f"{t.name}: design read by the {made['reader'] or 'built-in'} reader — "
+        f"{made['sections_read']} of {made['sections']} sections, {made['items']} items, "
+        f"{made['dropped']} dropped"
+        + (f" ({made['reader_note']})" if made.get("reader_note") else "")
+    )
+    admin.post(f"/api/targets/{tid}/design/items/decide", json={"status": "approved"})
+    wanted = {" ".join(role.lower().split()): account for role, account in t.design_roles.items()}
+    for item in admin.get(f"/api/targets/{tid}/design/items", params={"kind": "role"}):
+        said = " ".join(str(item["attributes"].get("role", "")).lower().split())
+        account = next((a for role, a in wanted.items() if role.rstrip("s") in said), "")
+        if account:
+            admin.patch(f"/api/design/items/{item['id']}", json={"account": account})
+    filled = admin.post(f"/api/targets/{tid}/design/catalog")
+    for spec in admin.get(f"/api/targets/{tid}/specs"):
+        if spec["filename"] == "From the design documents":
+            admin.post(f"/api/specs/{spec['id']}/approve", json={})
+    say(
+        f"{t.name}: the design filled in {filled['functions_changed']} functions of the "
+        f"catalog and added {filled['functions_added']}"
+    )
+    try:
+        brief = admin.post(
+            "/api/ai/proposals", 201, json={"agent": "design_brief", "subject_id": tid}
+        )
+        admin.post(f"/api/ai/proposals/{brief['id']}/approve", json={})
+        say(f"{t.name}: {brief['title']} ({brief['mode']})")
+    except Exception as e:  # no rule to plan from: the run goes on without a brief
+        say(f"{t.name}: no design brief — {str(e)[:160]}")
+
+
+def scan(
+    t: apps.Target,
+    admin: riftscope.Api,
+    second: riftscope.Api,
+    pid: str,
+    limit: float,
+    design: bool = False,
+):
+    """Register the target and run its pentest. (findings, what ran, how the
+    rules of its design stood — None where it was given none)."""
     made = riftscope.target(admin, second, pid, t.kind, t.title, t.url)
     tid = made["id"]
     if t.excluded_paths:
@@ -113,6 +170,8 @@ def scan(t: apps.Target, admin: riftscope.Api, second: riftscope.Api, pid: str, 
         approved = admin.post(f"/api/specs/{spec['id']}/approve", json={})
         count = len(approved.get("functions") or ())
         say(f"{t.name}: {count} functions of its own description approved")
+    if design and t.design:
+        take_design(t, admin, tid)
     doc = riftscope.pentest(
         admin, tid, rounds=t.rounds, limit=limit, say=lambda line: say(f"{t.name}: {line}")
     )
@@ -122,7 +181,27 @@ def scan(t: apps.Target, admin: riftscope.Api, second: riftscope.Api, pid: str, 
         for r in doc.get("rounds") or ()
     ]
     found = [{k: f.get(k) for k in KEPT} for f in riftscope.findings(admin, tid)]
-    return found, rounds
+    rules = None
+    if design and t.design:
+        read = admin.get(f"/api/targets/{tid}/design/rules")
+        rules = {
+            "total": read["total"],
+            "tested": read["tested"],
+            **read["counts"],
+            "broken_rules": [
+                {"number": r["number"], "says": r["statement"], "where": r["where"]}
+                for r in read["rules"]
+                if r["verdict"] == "broken"
+            ],
+            "not_tested_why": sorted(
+                {r["why"] for r in read["rules"] if r["verdict"] == "not_tested" and r["why"]}
+            ),
+        }
+        say(
+            f"{t.name}: {rules['total']} rules of the design — {rules['tested']} tested, "
+            f"{rules['broken']} broken, {rules['held']} held"
+        )
+    return found, rounds, rules
 
 
 def main() -> int:
@@ -170,6 +249,12 @@ def main() -> int:
         action="store_true",
         help="let a model write requests for the run's project (it does where the "
         "installation's AI level is Full and a model is configured)",
+    )
+    ap.add_argument(
+        "--design",
+        action="store_true",
+        help="give each target that has one its design document before its pentest: it is\n"
+        "read, approved whole, and its rules are asked of the target",
     )
     ap.add_argument("--accept", action="store_true", help="make this run the baseline")
     ap.add_argument("--no-scorecard", action="store_true", help="do not rewrite the scorecard")
@@ -310,7 +395,9 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
                 apps.up(t, args.mirror)
             apps.wait_ready(t)
             apps.prepare(t)
-            found, rounds = scan(t, mine, second, made["id"], args.round_limit)
+            found, rounds, rules = scan(
+                t, mine, second, made["id"], args.round_limit, design=args.design
+            )
         finally:
             if args.start and not args.keep:
                 apps.down(t)
@@ -322,6 +409,9 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             "twin": t.twin,
             "rounds": rounds,
             "findings": found,
+            # How the rules of its design document stood, where the run was
+            # given one (--design).
+            **({"design": rules} if rules is not None else {}),
             # The engine this application was run with: a run of a part of
             # the targets is merged into the day's, and the others keep theirs.
             "version": version,
@@ -356,6 +446,7 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         if spent_after.get(role, 0) != spent_before.get(role, 0)
     }
     run["model_requests"] = bool(args.model_requests)
+    run["design"] = bool(args.design)
     os.makedirs(os.path.join(HERE, "history"), exist_ok=True)
     tag = f"-{args.tag}" if args.tag else ""
     path = os.path.join(HERE, "history", f"{when}{tag}.json")

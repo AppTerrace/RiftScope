@@ -715,6 +715,57 @@ sequenceDiagram
 | A DELETE | is sent as another account only for an object the run made itself, by an approved POST as its owner |
 | The plan | names the accounts and lists the functions; add or change an account and it is planned again |
 
+### What the design says, asked exactly
+
+`api/app/design/`, `api/app/scanning/design_checks.py`
+
+The two checks above guess whose a page or an object is. A design document
+does not guess: it says "only desk staff open the daily report". Where a
+person uploaded the target's design document and approved what was read
+from it, the access matrix check also asks those rules — GET only, with no
+key.
+
+```mermaid
+flowchart LR
+    D[Design document] --> S[Sections<br/>split by headings, by code]
+    S --> R{Who reads}
+    R -->|a model may: the project allows it,<br/>or the model is inside the network| M[Reading seat's model<br/>one call a section]
+    R -->|otherwise| B[Built-in reader<br/>sentences with a rule word]
+    M --> K[Kept only where its sentence<br/>stands in the section]
+    B --> K
+    K --> P[A person approves,<br/>and names the account of each role]
+    P --> RL[Rules]
+    RL --> A[Asked of the target<br/>design_checks.py]
+    RL --> C[Function Catalog filled in]
+    RL --> O[Places a rule names tried first]
+    RL --> BR[Design brief → round designer,<br/>the case file of a model that writes]
+    A --> L[Rule ledger<br/>held · not held · not tested, and why]
+```
+
+```mermaid
+sequenceDiagram
+    participant C as The scan's one client
+    participant T as Target
+    Note over C,T: a permission — "only R may F"
+    C->>T: GET F as R's account (it has to be served, or nothing is compared)
+    C->>T: GET F as nobody, then as each account of R's rank or below
+    Note over C,T: R has no account in this run, and a person said so
+    C->>T: GET F as nobody, then as each account: an answer that hands something over breaks the rule
+    Note over C,T: an ownership — "an R sees only their own F"
+    C->>T: an object of R's account is found, read as its owner twice, then as the others
+```
+
+| What | Holds |
+|---|---|
+| A design document | is untrusted data, like a page of the target: fenced in every prompt, and nothing it says widens a scope, names a host or turns a switch. A path it writes is a path under the target |
+| What a reader writes | is kept only where the sentence it quotes stands in the section it was handed; what is dropped is counted |
+| Leaving the installation | a document is read by a hosted model, or a self-hosted one at a public address, only where the project says so (off by default) |
+| A rule | is an item a person approved; one a person typed counts the same. A role's account is one a person confirmed — a suggestion is not relied on |
+| A rule not held | is a finding of the access matrix check that quotes the rule and its section. Where the account that may was there to compare with, at high confidence for a JSON answer; where no account of the role was given, at medium, for a person to confirm |
+| What is not asked here | a function that writes (the ledger says it needs both keys); a rule of another kind — an input rule reaches the input-validation class through the catalog, a flow or a limit over time is left for a person |
+| The rule ledger | `scans.rules` holds what each run said of each rule; a target's ledger reads the runs together, and what knows more stands: not held over held over tested in part over not tested |
+| The plan | says how many rules will be asked and counts their requests (sixty rules a run at most). The rules are read again when the run begins |
+
 ### A property the write does not offer: noted by one scan, sent by a later one
 
 `api/app/scanning/api_properties.py`

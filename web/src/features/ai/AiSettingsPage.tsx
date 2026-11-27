@@ -29,6 +29,8 @@ import type {
   AiLevel,
   AiLevelChange,
   AiMode,
+  AiModelsChange,
+  AiSeatKey,
   AiSettings,
   AiSettingsChange,
   AiSettingsTest,
@@ -95,6 +97,12 @@ export function AiSettingsPage() {
               key={`level-${s.updated_at}-${s.level}-${s.bulk_model}-${s.monthly_token_cap}`}
               settings={s}
             />
+            {s.seats && s.seats.length > 0 && (
+              <ModelsPanel
+                key={`models-${s.updated_at}-${s.model}-${s.bulk_model}-${s.monthly_cost_cap ?? 0}`}
+                settings={s}
+              />
+            )}
           </>
         )}
       </PageBody>
@@ -514,7 +522,6 @@ function ThisMonth({ settings: s }: { settings: AiSettings }) {
 function LevelPanel({ settings: s }: { settings: AiSettings }) {
   const qc = useQueryClient();
   const [level, setLevel] = useState<AiLevel>(s.level);
-  const [bulk, setBulk] = useState(s.bulk_model);
   const [cap, setCap] = useState(s.monthly_token_cap > 0 ? String(s.monthly_token_cap) : "");
 
   const change = (body: AiLevelChange) => api.putJson<AiSettings>("/ai/settings/level", body);
@@ -526,7 +533,7 @@ function LevelPanel({ settings: s }: { settings: AiSettings }) {
   const capNumber = cap.trim() === "" ? 0 : Number(cap);
   const badCap = !Number.isInteger(capNumber) || capNumber < 0;
   const save = useMutation({
-    mutationFn: () => change({ level, bulk_model: bulk.trim(), monthly_token_cap: capNumber }),
+    mutationFn: () => change({ level, monthly_token_cap: capNumber }),
     onSuccess: (d) => applied(d, `AI level: ${aiLevelLabel(d.level)}`),
   });
   const reset = useMutation({
@@ -545,7 +552,8 @@ function LevelPanel({ settings: s }: { settings: AiSettings }) {
         title="How much AI"
         info={
           <>
-            What an agent costs is how often it asks. Planning asks a few times a pentest. Triage, fix advice and
+            Whether a model answers an agent at all; which model answers is set below. What an agent costs is how
+            often it asks. Planning asks a few times a pentest. Triage, fix advice and
             compliance mapping ask once for every finding, each of the three: sixty findings are 180 calls. Every
             agent also has a built-in form that asks no model. Where the level leaves an agent out, that form
             answers, and the proposal says so. A project can choose a lower level than this one, never a higher.
@@ -588,29 +596,6 @@ function LevelPanel({ settings: s }: { settings: AiSettings }) {
           </fieldset>
 
           <Field
-            id="ai-bulk-model"
-            label="Model for reading findings"
-            tip="Triage, fix advice and compliance mapping ask once for every finding. A smaller model named here answers those, and the model above answers the rest. Empty: the one model answers all."
-          >
-            <Input
-              id="ai-bulk-model"
-              list={s.mode === "anthropic" ? "ai-bulk-models" : undefined}
-              value={bulk}
-              onChange={(e) => setBulk(e.target.value)}
-              maxLength={120}
-              spellCheck={false}
-              autoComplete="off"
-              placeholder="The same model"
-              className="font-mono"
-            />
-          </Field>
-          <datalist id="ai-bulk-models">
-            {s.hosted_models.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-
-          <Field
             id="ai-token-cap"
             label="Most tokens a month"
             tip="Tokens in and out of every proposal a model answers, in a calendar month (UTC). Once reached, the built-in proposer answers until the month ends. Empty: no cap."
@@ -644,6 +629,324 @@ function LevelPanel({ settings: s }: { settings: AiSettings }) {
                 Use the server&apos;s level
               </Button>
             )}
+          </div>
+        </form>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+
+const SEAT_TIP: Record<AiSeatKey, string> = {
+  planning:
+    "Plans a round and defines the attack: the round designer, the scan planner, the design brief. A few calls a pentest, each steering a whole round. It is the model chosen above, and it answers any seat left empty.",
+  run: "Works inside a scan: the director, the requests a model writes, a report's summary, the triage of High and Critical findings. Many small calls, each checked by code. Empty: the planning model.",
+  reading:
+    "Reads in bulk: a design document section by section, a specification's functions, fix advice and compliance mapping for every finding. Its answers are checked against what was read. Empty: the planning model.",
+};
+const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
+const money = (n: number) => `US$${n.toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const selectClass =
+  "h-7 rounded-[var(--radius-md)] border border-border bg-bg px-1.5 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-line)]";
+
+/** A model for each kind of work: the three seats, the roles that sit in
+ *  them, what each model costs, and the month's cap in money. */
+function ModelsPanel({ settings: s }: { settings: AiSettings }) {
+  const qc = useQueryClient();
+  const seat = (key: AiSeatKey) => s.seats?.find((x) => x.seat === key);
+  const [run, setRun] = useState(seat("run")?.own ?? "");
+  const [reading, setReading] = useState(seat("reading")?.own ?? "");
+  const [cap, setCap] = useState((s.monthly_cost_cap ?? 0) > 0 ? String(s.monthly_cost_cap) : "");
+  const [roles, setRoles] = useState(() =>
+    Object.fromEntries((s.roles ?? []).map((r) => [r.role, { seat: r.seat, effort: r.effort }])),
+  );
+  const [prices, setPrices] = useState(() =>
+    Object.fromEntries((s.prices ?? []).map((p) => [p.model, { input: String(p.input), output: String(p.output) }])),
+  );
+  const capNumber = cap.trim() === "" ? 0 : Number(cap);
+  const badCap = !Number.isFinite(capNumber) || capNumber < 0;
+  const hosted = s.mode === "anthropic";
+
+  const save = useMutation({
+    mutationFn: () => {
+      const moved: NonNullable<AiModelsChange["roles"]> = {};
+      for (const r of s.roles ?? []) {
+        const now = roles[r.role];
+        if (now && (now.seat !== r.default_seat || now.effort !== r.default_effort)) moved[r.role] = now;
+      }
+      // A price is sent where it was saved before, or differs from the one shown.
+      const priced: NonNullable<AiModelsChange["prices"]> = {};
+      for (const p of s.prices ?? []) {
+        const now = prices[p.model];
+        if (!now) continue;
+        const input = Number(now.input);
+        const output = Number(now.output);
+        if (!Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0) continue;
+        if (p.source === "saved" || input !== p.input || output !== p.output) priced[p.model] = { input, output };
+      }
+      return api.putJson<AiSettings>("/ai/settings/models", {
+        run_model: run.trim(),
+        reading_model: reading.trim(),
+        roles: moved,
+        prices: priced,
+        monthly_cost_cap: capNumber,
+      } satisfies AiModelsChange);
+    },
+    onSuccess: (d) => {
+      qc.setQueryData(AI_SETTINGS_KEY, d);
+      void qc.invalidateQueries({ queryKey: ["ai-status"] });
+      toast("Models saved", { tone: "success" });
+    },
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!badCap) save.mutate();
+  };
+  const m = s.month;
+  const bySeat = Object.entries(m.cost_by_seat ?? {}).filter(([, v]) => v > 0);
+
+  return (
+    <Panel aria-label="A model for each kind of work">
+      <PanelHeader
+        title="A model for each kind of work"
+        info={
+          <>
+            <p>
+              Three seats. Planning takes the highest model: it asks a few times a pentest, and each answer steers a
+              whole round. Run works inside a scan, with many small calls. Reading reads documents and findings in
+              bulk, where a smaller model is enough because code checks what it read.
+            </p>
+            <p>
+              An empty seat is answered by the planning model, so one model still works. Where a model declines a
+              request, the next seat up is asked once; after that the built-in form answers.
+            </p>
+          </>
+        }
+      />
+      <PanelBody>
+        <form onSubmit={submit} className="space-y-5">
+          {hosted && (s.presets?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="label-mono">Presets</span>
+              {s.presets!.map((p) => (
+                <Button
+                  key={p.key}
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  title={p.does}
+                  onClick={() => {
+                    setRun(p.run);
+                    setReading(p.reading);
+                  }}
+                >
+                  {p.title}
+                </Button>
+              ))}
+              <InfoTip label="About the presets">
+                A preset fills the run and reading seats. The planning model is the one chosen with the mode above:
+                change it there. Nothing is saved until Save models.
+              </InfoTip>
+            </div>
+          )}
+
+          <Field id="ai-seat-planning" label="Planning" tip={SEAT_TIP.planning}>
+            <Input id="ai-seat-planning" value={seat("planning")?.model ?? s.model} readOnly className="font-mono" />
+          </Field>
+          <Field id="ai-seat-run" label="Run" tip={SEAT_TIP.run}>
+            <Input
+              id="ai-seat-run"
+              list={hosted ? "ai-seat-models" : undefined}
+              value={run}
+              onChange={(e) => setRun(e.target.value)}
+              maxLength={120}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="The planning model"
+              className="font-mono"
+            />
+          </Field>
+          <Field
+            id="ai-seat-reading"
+            label="Reading"
+            tip={
+              SEAT_TIP.reading +
+              (seat("reading")?.own_address
+                ? " On this server the reading seat has an address of its own: a model inside the network."
+                : "")
+            }
+          >
+            <Input
+              id="ai-seat-reading"
+              list={hosted && !seat("reading")?.own_address ? "ai-seat-models" : undefined}
+              value={reading}
+              onChange={(e) => setReading(e.target.value)}
+              maxLength={120}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="The planning model"
+              className="font-mono"
+            />
+          </Field>
+          <datalist id="ai-seat-models">
+            {s.hosted_models.map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
+
+          <Field
+            id="ai-cost-cap"
+            label="Most money a month (US$)"
+            tip="What models cost in a calendar month (UTC), from each model's price below. Once reached, the built-in form of each agent answers until the month ends. Empty: no cap. The cap in tokens above still holds beside it."
+            error={badCap ? "An amount, or empty for no cap" : null}
+          >
+            <Input
+              id="ai-cost-cap"
+              inputMode="decimal"
+              value={cap}
+              onChange={(e) => setCap(e.target.value)}
+              maxLength={12}
+              autoComplete="off"
+              placeholder="No cap"
+              className="font-mono"
+            />
+          </Field>
+
+          <div aria-label="This month in money" className="space-y-1.5 rounded-[var(--radius-md)] border border-border px-3 py-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+              <span className="label-mono">This month</span>
+              <span className={cn("font-mono text-xs tabular-nums", m.reached ? "text-danger" : "text-fg")}>
+                {money(m.cost ?? 0)}
+                <span className="text-fg-subtle"> / {(m.cost_cap ?? 0) > 0 ? money(m.cost_cap!) : "no cap"}</span>
+              </span>
+            </div>
+            <UsageBar used={m.cost ?? 0} max={m.cost_cap ?? 0} />
+            {(bySeat.length > 0 || (m.unpriced?.length ?? 0) > 0) && (
+              <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-fg-muted">
+                {bySeat.map(([key, v]) => (
+                  <span key={key}>
+                    {key} {money(v)}
+                  </span>
+                ))}
+                {(m.unpriced?.length ?? 0) > 0 && (
+                  <span className="text-warning">No price: {m.unpriced!.join(", ")}</span>
+                )}
+              </p>
+            )}
+          </div>
+
+          <details className="rounded-[var(--radius-md)] border border-border">
+            <summary className="cursor-pointer px-3 py-2 text-sm text-fg">
+              Roles · {(s.roles ?? []).filter((r) => roles[r.role]?.seat !== r.default_seat).length} moved
+            </summary>
+            <table className="w-full border-t border-border text-xs">
+              <thead className="text-left text-fg-subtle">
+                <tr>
+                  <th className="px-3 py-1.5 font-medium">Role</th>
+                  <th className="px-2 py-1.5 font-medium">Asks</th>
+                  <th className="px-2 py-1.5 font-medium">Seat</th>
+                  <th className="px-2 py-1.5 font-medium">Effort</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(s.roles ?? []).map((r) => (
+                  <tr key={r.role} className="border-t border-border">
+                    <td className="px-3 py-1.5 text-fg">{r.title}</td>
+                    <td className="px-2 py-1.5 text-fg-muted">{r.often}</td>
+                    <td className="px-2 py-1.5">
+                      <select
+                        aria-label={`Seat of ${r.title}`}
+                        className={selectClass}
+                        value={roles[r.role]?.seat ?? r.seat}
+                        onChange={(e) =>
+                          setRoles((all) => ({
+                            ...all,
+                            [r.role]: { effort: all[r.role]?.effort ?? r.effort, seat: e.target.value as AiSeatKey },
+                          }))
+                        }
+                      >
+                        <option value="planning">Planning</option>
+                        <option value="run">Run</option>
+                        <option value="reading">Reading</option>
+                      </select>
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <select
+                        aria-label={`Effort of ${r.title}`}
+                        className={selectClass}
+                        value={roles[r.role]?.effort ?? r.effort}
+                        onChange={(e) =>
+                          setRoles((all) => ({
+                            ...all,
+                            [r.role]: { seat: all[r.role]?.seat ?? r.seat, effort: e.target.value },
+                          }))
+                        }
+                      >
+                        {EFFORTS.map((x) => (
+                          <option key={x} value={x}>
+                            {x || "model's own"}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
+
+          <details className="rounded-[var(--radius-md)] border border-border">
+            <summary className="cursor-pointer px-3 py-2 text-sm text-fg">Prices · US$ a million tokens</summary>
+            <table className="w-full border-t border-border text-xs">
+              <thead className="text-left text-fg-subtle">
+                <tr>
+                  <th className="px-3 py-1.5 font-medium">Model</th>
+                  <th className="px-2 py-1.5 font-medium">In</th>
+                  <th className="px-2 py-1.5 font-medium">Out</th>
+                  <th className="px-2 py-1.5 font-medium">From</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(s.prices ?? []).map((p) => (
+                  <tr key={p.model} className="border-t border-border">
+                    <td className="px-3 py-1.5 font-mono text-fg">
+                      {p.model}
+                      {p.in_use && <span className="ml-1.5 text-fg-subtle">in use</span>}
+                    </td>
+                    {(["input", "output"] as const).map((side) => (
+                      <td key={side} className="px-2 py-1.5">
+                        <input
+                          aria-label={`${side === "input" ? "Input" : "Output"} price of ${p.model}`}
+                          inputMode="decimal"
+                          className={cn(selectClass, "w-20 font-mono")}
+                          value={prices[p.model]?.[side] ?? ""}
+                          onChange={(e) =>
+                            setPrices((all) => {
+                              const was = all[p.model] ?? { input: String(p.input), output: String(p.output) };
+                              return { ...all, [p.model]: { ...was, [side]: e.target.value } };
+                            })
+                          }
+                        />
+                      </td>
+                    ))}
+                    <td className="px-2 py-1.5 text-fg-muted">
+                      {p.source === "saved" ? "set here" : p.source === "built-in" ? "list price" : "no price"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
+
+          {save.isError && (
+            <p role="alert" className="text-sm text-danger">
+              {(save.error as ApiError).message}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+            <Button type="submit" variant="primary" loading={save.isPending} disabled={badCap}>
+              Save models
+            </Button>
           </div>
         </form>
       </PanelBody>
