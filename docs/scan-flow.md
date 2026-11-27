@@ -228,7 +228,10 @@ an analysed mobile app names — gives each class the functions as well
 and attacked like a form's field, a function that signs in is sent the
 default passwords, and a fifth class, *API access control*, asks each
 function that is read with the scan's session, without it, for the object
-numbers after the first, and once with the scan's token forged. That class is
+numbers after the first, and once with the scan's token forged; an object
+whose address says it takes a write is sent back as it was read, with no
+session, and where that is taken a marker in one text proves it and is
+removed. That class is
 planned only for a scan that has functions. A function that writes is sent
 only where its specification states the fields of its body and its path
 names no object: a sixth class, *API input validation*, sends it a valid body
@@ -260,12 +263,12 @@ address.
 
 ```mermaid
 flowchart LR
-    a["Halted?<br/>kill switch, Stop,<br/>withdrawn, window,<br/>executor stopping"] --> b["Logout link<br/>or excluded path?"]
+    a["Halted?<br/>kill switch, Stop,<br/>withdrawn, window,<br/>executor stopping"] --> b["Logout link, a link<br/>named for what it does,<br/>or excluded path?"]
     b --> c["Method allowed?<br/>GET, HEAD, OPTIONS<br/>unless two-key"]
     c --> d["Resolve the host<br/>(an answer is kept 30 s)"]
     d --> e["Egress policy<br/>host, port, window,<br/>resolved address"]
-    e --> f["Request budget<br/>left?"]
-    f --> g["Wait for the rate limit<br/>(gives way to a halt)"]
+    e --> f["Request budget and<br/>time limit left?<br/>Target answering?"]
+    f --> g["Wait for the rate limit<br/>and any wait the target<br/>asked for (gives way to a halt)"]
     g --> h["Halted while<br/>waiting?"]
     h --> i["Send to the vetted address<br/>on the scan's open connection,<br/>wall-clock deadline, body capped"]
     i --> j["Record<br/>request log, progress"]
@@ -273,6 +276,35 @@ flowchart LR
 
 A refusal at any box is logged as a refused request with its reason; a halt
 ends the scan at that point.
+
+One refusal comes before the policy is asked: where the environment of the
+process that scans names an outbound proxy for the target, the request is not
+sent (`RS_SCAN_ALLOW_ENV_PROXY`). The connection is held to the address the
+policy vetted, and a proxy would look the name up for itself.
+
+Three limits beside the request budget end the asking the same way — what was
+found is kept, and the run says what it did not get to:
+
+- **The scan's time limit** (Scan configuration, four hours unless changed).
+  Past it nothing more is sent. An engine gets what is left of it when it
+  starts, and is not started for less than half a minute.
+- **A target that stops answering.** Ten requests in a row to one origin left
+  unanswered end the check that was asking. The next check asks once whether
+  the target answers again, and is not run when it does not; after three
+  checks in a row that find it silent, the rest are not run and not asked.
+- **A target that asks for a slower pace.** On 429, or 503 that names a
+  `Retry-After`, the next request to that host waits what was named (30
+  seconds at most a time, ten minutes in all a run), and a request without a
+  body is sent once more. Three such answers in a row halve the run's rate,
+  down to an eighth of the plan's; it is given back as they stop, and is never
+  above the plan's. A target that answers every request so is refusing, not
+  pacing: after three waits in a row that changed nothing, no more are kept
+  until it answers once.
+
+The request budget and the rate bind an external engine too: the scope proxy
+lets through what is left of the budget when the engine starts, paces what it
+lets through at the rate the engine was told, and keeps what was asked for
+the request log.
 
 A TCP connection attempt of a port scan passes the same chain, with two
 differences: the port must be on the plan's list (or one the scan may reach
@@ -372,7 +404,7 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 
 - **Heartbeat.** Every executor writes a row to `scan_executors` on each poll.
 - **Reaper.** An executor silent for `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS`
-  (default 180) is taken for lost, on the second look. Its running scans become
+  (default 90) is taken for lost, on the second look. Its running scans become
   `failed` with *Interrupted: the scan executor … stopped responding*, an audit
   entry and a notification; the slot and the target are free again. Every
   executor does this for the others, and so does the API's housekeeping thread.
@@ -391,13 +423,15 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 | Kill switch | `killed` | kept |
 | Stop (one scan) | `cancelled` | kept |
 | Authorization withdrawn, or the window closed | `cancelled` | kept |
-| Request budget reached | `completed`, partial | kept |
+| Request budget or the scan's time limit reached | `completed`, partial | kept |
+| The target stopped answering part-way | `completed`, partial | kept |
 | A check, the crawl or an engine failed | `completed`, partial | kept |
 | An engine reached its time limit | `completed`, partial | kept |
 | Executor shut down (SIGTERM) | `failed`, *Interrupted* | kept |
 | Executor could not read the kill switch | `failed`, *Interrupted* | kept |
 | Target answered nothing, or login failed | `failed` | none to keep |
-| Executor died (killed, crashed, host lost) | `failed`, *Interrupted* | lost; the request log and the stages up to the last report remain |
+| Executor died (killed, crashed, host lost) | `failed`, *Interrupted* | kept, up to the last stage that ended: each stage writes down what it found as it ends (`scan_checkpoints`), and whoever closes the scan out stores it. What the stage at work had found so far is lost |
+| The run's own store failed | `failed` | kept, from the same checkpoints |
 
 A partial or interrupted scan never makes earlier findings count as "no longer
 observed": coverage marks which checks did not run to their end.
@@ -409,7 +443,10 @@ observed": coverage marks which checks did not run to their end.
 
 A pentest of a target is scans run one after another, each designed from what
 the ones before it found. Every round is a scan of sections 1 to 6: nothing
-below adds a way to send anything, and nothing below approves anything.
+below adds a way to send anything, and nothing below approves anything —
+with one exception, stated once and in full under *An engagement* at the end
+of this section: a person may approve a pentest's limits ahead of time, and
+the rounds inside them are then approved in that person's name.
 
 ```mermaid
 flowchart TD
@@ -502,6 +539,56 @@ check, class or engine of it that a round planned recorded that it ran to the
 end; *cut short* otherwise, with what the run said. The built-in proposer
 puts a family into a round while it is not done and has been tried fewer than
 twice, and proposes nothing when none is left.
+
+### An engagement: the limits of a pentest, approved once
+
+`api/app/engagements.py`, `api/app/dispatch.py` (`tick_engagements`)
+
+Without an engagement, every round waits for a person twice (the proposal,
+the plan). An engagement is one decision made ahead of time, for one pentest:
+
+| What a person approves | What it bounds |
+|---|---|
+| The most rounds, and the most requests in all | counted over the rounds it started, by what each scan sent (`scans.requests_made`) |
+| Whether a round may carry both keys | the project's destructive authorization is still its own, and still needed |
+| Which families a round may hold | none named: whichever the round designer proposes |
+| The most a model does for the round designer | never above the project's or the installation's AI level |
+| When it stops by itself | a Critical finding proven; the day it ends |
+
+Approving it is a person's (`POST /pentests/{id}/engagement/approve`: never
+an API token, permission `ai:approve`). From then on the system designs the
+next round and approves the proposal and its plan *as that person*, through
+the same two functions a click calls — so the gate, the license, the
+destructive grant, the approval policy, the queue and the kill switch are
+asked again for every round. What an engagement cannot do:
+
+| It never | Instead |
+|---|---|
+| holds a family, or both keys, it was not given | it pauses, with the reason, and a person decides |
+| stands in for a second approver the policy asks for | it pauses |
+| follows the target's name to other addresses | the addresses are kept at approval; where the name resolves to others, it pauses before anything is sent |
+| outlives a change to its limits | changing them clears the approval |
+
+### The director: the order of a run's moves
+
+`api/app/ai/director.py`
+
+Inside one run, the places a class is sent to are bounded, and which of them
+come first decides what the budget is spent on. That order is the
+director's, and nothing else is:
+
+| | |
+|---|---|
+| Who orders | the engine's own order, always. A model instead, where the AI level is Half (the classes that need both keys) or Full (the read-only tactics too), a model is configured and licensed, and the month's cap is not used up |
+| What a model is shown | the candidate moves by number: method, kind of page, kind of place, its name, what kind of value was seen there; the run's facts; what is left of the budget. No value, no body, no header, no answer of the target |
+| What a model can answer | some of those numbers, in an order, and one line of why. Anything else in the answer is dropped; the moves it did not name follow in the engine's order |
+| What it cannot do | add a move, take one away, name an address, write a value, change what a move sends. Each move goes through the scan's client (section 3) like any other request |
+| When it does not answer | the engine's order stands, and the decision says so |
+| What is kept | every decision: the prompt, the answer, the model, the tokens (`ai_decisions`; `GET /ai/decisions?scan_id=`), counted in the month's spend |
+
+So "the AI never acts on its own" now reads: a model never sends anything,
+never chooses what is sent, and never approves. At Half and Full it may put
+a run's already-allowed moves in an order, and each such choice is stored.
 
 ## 8. Asking as another account
 
@@ -837,7 +924,8 @@ flowchart TD
 | Two orders | `/orders/17` and `/orders/18` are one function, `/orders/{id}`: the calls are read by the parser a person's own recording is read by |
 | Sending them to the catalog | asks nothing of the target and tests nothing. A function the catalog holds already — from a description, a recording, an earlier scan — is not added again |
 | Testing | only a function a person approved, by a scan a person approved: the scan proposes, a person approves, the engine sends |
-| A view in the fragment | is opened where the page links to it (`#/orders`) or names it by its router's attribute (`routerLink="/orders"`, on a page whose anchors show that its views are kept in the fragment): ten routes a page at most. What the view asks the API for is seen like any other call |
+| A view in the fragment | is opened where the page links to it (`#/orders`) or names it by its router's attribute (`routerLink="/orders"`, on a page whose anchors show that its views are kept in the fragment), or its script's router lists it: forty views a page at most. A view may ask for fifteen requests beyond what the document has left of its sixty, out of 450 for all views of a run. What the view asks the API for is seen like any other call, and kept with the view: the names of the parameters it sent |
+| A view's own parameter | (`#/search?q=`) is read by the page's script alone and never reaches the server. Up to six views a run are opened with a script in one parameter each — first one the view sent to a function named as the view is, then the ones fewest views send — and the browser says whether it ran. That load lets the application read its API, since it draws the view from it; a write is refused as always |
 | Signed in or not | the crawl's browser starts each page with what a browser sign-in left in the page's storage (section 10). A target signed in to by a replayed request has a signed-in client and a browser that is a visitor: the views of an account are opened as such only with a browser sign-in |
 | What it does not see | what a script calls only after a click or a form being filled in, and the views nothing on the page names (a menu that is built when it is opened); the fields of a body; the operations of a GraphQL API, which all go to one address |
 
@@ -999,6 +1087,8 @@ flowchart TD
     person -- false positive --> record[Kept as a decision:<br/>part of the record, not a finding]
     est --> report[The report's body, its figures,<br/>its risk rating, its compliance tables,<br/>the tracker, SARIF with a level]
     lead --> apart[Listed apart: a section of the technical report,<br/>a sentence in the executive one,<br/>SARIF kind *review*, counted in nothing]
+    apart --> high{Rated High<br/>or Critical}
+    high -- yes --> described[Described there as a finding is,<br/>marked *Unconfirmed*: still counted in nothing]
 ```
 
 | What | Holds |
@@ -1007,6 +1097,9 @@ flowchart TD
 | What makes it a finding | a person's decision on it: confirming it, accepting its risk, assigning it — or a later run whose check is sure of it: a finding seen again by a check that shows what an earlier one suspected takes that check's title and confidence (`runner.py`, `_refresh`). Seen again by a check that is less sure, it keeps what it had |
 | A report | counts what is established. Its totals, severities, risk rating, weakness ranking, compliance tables and the OJK annex do not move for a lead |
 | Where leads are shown | a section of their own in the PDF and Word technical reports (reference `LEAD-001`…), how many in the executive report and the closure letter, `leads` in the JSON export, `leads.json` in the audit pack. The tracker exports hold none |
+| A lead rated High or Critical | is described in the technical report as a finding is — its evidence, the request and answer kept, the fix — under the leads, marked *Unconfirmed*; the executive report says how many there are. It moves no total, rating or compliance table: a reader meets the worst thing a scan saw without it being counted as proven |
+| Attack paths | a finding a follow-up reached (`scanning/followups.py`) says in its evidence what an earlier test of the same scan had learned. The technical report lists those findings in a section of their own, each with what led to it; a report with none has no such section |
+| Steps to see it again | under a finding's kept request and answer, the technical report gives the same requests as numbered commands (`exchanges.steps`), masked as the proof is: a session that was masked stays masked |
 | SARIF | a lead is a result of kind `review` with level `none`, in a report and from the CI endpoints: a job that fails a build on `error` does not fail on a lead |
 | A lead the newest scan no longer reports | is in no list of a report. It stays in the application until someone closes it |
 | A delta | against a report made before leads were set apart says which of that report's open findings are leads now, and counts them with what left the open set |

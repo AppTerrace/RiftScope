@@ -47,6 +47,7 @@ from app import workdirs
 from app.apk import pipeline
 from app.config import get_settings
 from app.db import get_sessionmaker
+from app.logquiet import quiet_http_libraries
 from app.scanning import dispatch, killswitch, monitor, runner
 
 log = logging.getLogger("riftscope.worker")
@@ -102,6 +103,9 @@ def startup(owner: str) -> int:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # …which would have the HTTP library log every request's address, a
+    # credential in it included (app/logquiet.py).
+    quiet_http_libraries()
     # The same key the API refuses to start on: it decrypts the stored target
     # credentials this process uses.
     if problem := get_settings().secret_key_problem:

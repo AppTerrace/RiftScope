@@ -272,9 +272,13 @@ approved scan, a schedule) is checked again when it starts.
   out in tabs (Engine, Presets, Nuclei templates, Header rules, Probe lists,
   APK rules, History); the open tab is in the URL (`?tab=…`). It covers:
   - **Engine settings** (`scanning/settings.py`): requests per second for each
-    intensity, the request timeout, a **request budget** (a hard cap on what the
-    built-in checks send in one scan), the **User-Agent** (so a target's owner
-    can recognise or allow-list assessment traffic), Nuclei's rate and its
+    intensity, the request timeout, a **request budget** (a hard cap on what
+    one scan sends: the built-in checks, and Nuclei and ZAP through the scope
+    proxy), a **scan time limit** (four hours unless changed; at the limit
+    the scan keeps what it found and is partial), the **User-Agent** (so a
+    target's owner can recognise or
+    allow-list assessment traffic), the most Nuclei may send a second (it
+    keeps to a scan's own rate when that is lower) and its
     **time limit** (rate × limit is the most requests a Nuclei run can send; a
     run stopped at the limit keeps what it found, is reported as partial, and
     says how long a full run would need), built-in
@@ -341,9 +345,44 @@ approved scan, a schedule) is checked again when it starts.
   way out of its own: every request a page makes is intercepted, asked of the
   scan's client (same origin, GET/HEAD/OPTIONS, excluded paths, the rate, the
   request budget), and only then made through the scope proxy and logged. A
-  redirect is asked about hop by hop. Nothing is clicked; scripts from other
-  hosts are not fetched. The target's scripts run in a browser inside the
-  scanner — see `deploy/README.md`, "Rendering crawl", for its sandbox.
+  redirect is asked about hop by hop. Scripts from other hosts are not
+  fetched. On each page the browser opens up to eight things the page keeps
+  folded shut (a menu, a tab, a section: what carries `aria-haspopup`,
+  `aria-expanded="false"`, `role="tab"`, a `<summary>`, a toggle) for the
+  links and forms inside — never a link, never anything in a form, never a
+  button named for what pressing it does — and the views kept in the fragment
+  (`#/search`), those the page links and those its scripts name. The
+  target's scripts run in a browser inside the scanner — see
+  `deploy/README.md`, "Rendering crawl", for its sandbox.
+- **Reach** *(done; `docs/plan-2026-11-26-flexible-attacker.md`, Phase 1)*:
+  - **One list of places** (`api/app/scanning/places.py`): every spot a value
+    can be put in — a query parameter, a form field, a JSON field, a path
+    segment, a request header, a cookie — is a `Place`, however it was found,
+    and `Place.send` puts a value there through the scan's client. A run's
+    list is stored by its shape, no values (`scans.places`,
+    `GET /scans/{id}/places`).
+  - **The read-only probes beyond the query** (`place_probes.py`): the
+    reflection marker, the database-error reading, the template
+    multiplication and the traversal paths also go to path segments that hold
+    an id or a file name, to `Referer`, `X-Forwarded-For` and `User-Agent`,
+    and to cookies that are not the session; GET only, 40 places a run. With
+    both keys the SQL and command classes attack 16 of them, and the fields
+    of a body a page's script was seen to send.
+  - **Only reads**: a person can mark a function sent by POST as one that
+    only reads (Function Catalog; `PATCH /functions/{id}` `reads_only`, a
+    person and not a token, audited). The scan's client then admits a POST
+    to that function's address, and to no other, without the destructive
+    authorization, and the read-only probes ask about the text fields of its
+    body.
+  - **Discovery** (`script_routes.py`, `crawl.py`): a crawl reads its pages'
+    script files for the addresses of the application's own API and the views
+    of its router, and asks for each address once by GET; pages kept at one
+    path are told apart by the parameter that routes them; crawled pages
+    with parameters go to Nuclei; the GET calls the browser saw are asked
+    about by the object-access check in the same run. An address that
+    answers as an API is kept with those calls, and a list is followed to
+    one of its objects (`/api/orders` to `/api/orders/17`); a path the
+    script names that is one of its router's views is the browser's to open.
 - **AI input testing** *(done)*: does the server keep the rules its pages
   state? Three steps, each a person's decision:
   1. **The input inventory.** A crawl records every control its pages ask a
@@ -519,7 +558,9 @@ approved scan, a schedule) is checked again when it starts.
   (`api/app/oast`, `python -m app.oast`); a request arriving there shows
   server-side request forgery that the response itself never would. Planned
   only while `RS_OAST_PUBLIC_URL` is set and the listener is running; HTTP
-  only, no DNS (`deploy/README.md`, "Callback listener").
+  only, no DNS (`deploy/README.md`, "Callback listener"). The input tests
+  hand the same listener's address to a form field that asks for a web
+  address (a picture's link, a webhook), in the form's valid submission.
 - **GraphQL fields** *(done)*: where a GraphQL endpoint gives its schema, the
   fields of its query type that take a string are each asked once as intended
   and once with a quote in the value; a database's syntax error or a stack
@@ -744,7 +785,7 @@ approved scan, a schedule) is checked again when it starts.
     Moment, Handlebars, Underscore, Knockout) plus the imported CVE feed;
     credentials in the page source or the target's own scripts (the APK
     analysis's catalogue, masked); and source maps the target hands out. At
-    most 12 script files (up to 1 MB each) and 3 source maps are fetched per
+    most 12 script files (up to 4 MB each) and 3 source maps are fetched per
     run, whatever the number of pages.
   - **Forwarded host** (`host_header`, Active and up): one GET with
     `X-Forwarded-Host` and its relatives naming a host of ours, to an address
@@ -947,9 +988,13 @@ approved scan, a schedule) is checked again when it starts.
 - **Crawl** *(done)*: a scan can opt in to a bounded, same-origin crawl — GET
   only, through the scan's client, following links, GET forms, robots.txt and
   sitemap.xml, never excluded paths or logout links, stopping at a page cap and
-  depth cap set in Scan configuration (30 pages, 2 links deep by default). The
-  per-page checks run on every page found, and parameter names seen on a page
-  join that page's reflection and redirect probes. Focus scans do not crawl.
+  depth cap set in Scan configuration (30 pages, 2 links deep by default). An
+  address that turns out to be no page — an API's answer, a redirect elsewhere,
+  an error — is counted beside the page cap, twice as many, and what looks
+  like a page is asked first. The per-page checks run on every address that
+  answered, and parameter names seen on a page join that page's reflection
+  and redirect probes; an address that sent the visitor elsewhere is asked
+  whether one of its own parameters decides where. Focus scans do not crawl.
 - **Scope is host and port** *(done)*: the target's port plus 80 and 443. The
   egress policy, the built-in client and the forward proxy all refuse another
   port. Nuclei runs with `-pt http`, because its other protocol types open
@@ -1037,7 +1082,12 @@ approved scan, a schedule) is checked again when it starts.
     numbers after the first: different objects handed to the scan's one
     account are *objects of other accounts served by number* — high
     confidence when the objects themselves name different owners, low and
-    for a human to confirm when they do not. And the first function that
+    for a human to confirm when they do not. An object whose address says it
+    takes PUT or PATCH (its answer to OPTIONS) is sent back as it was read by
+    someone who is not signed in — up to four a run; where that is answered
+    as done, a marker in one text shows the write was applied and is taken
+    out again: *takes a write from someone who is not signed in*. No address
+    is written to on a guess. And the first function that
     refuses a caller with no token is sent the scan's own token twice more,
     its signature replaced by random bytes and its header declared unsigned
     (`"alg": "none"`): accepted, either is a *forged session token*.
@@ -1134,6 +1184,63 @@ approved scan, a schedule) is checked again when it starts.
     with the key (the provider's model list): it says whether the key is
     valid and the model is there, generates nothing, and sends nothing about
     a project or a target. The provider's own error text is not passed on.
+- **AI level** *(done)*: how much of the agents' work a model does —
+  **No AI, Less, Half or Full** (`api/app/ai/levels.py`; Admin → AI settings,
+  *How much AI*; `PUT /api/ai/settings/level`; `RS_AI_LEVEL`). Which model
+  answers is the mode; the level says which agents ask it. What an agent
+  costs is how often it asks, so the agents fall into three roles:
+
+  | Role | Agents | Asks |
+  | --- | --- | --- |
+  | Plans | round designer, scan planner, specification review, input-test designer | a few times a pentest |
+  | Reads findings | triage, fix advice, compliance mapping | once for every finding, each |
+  | Reads a whole thing | app review, report summary | once an upload or a report |
+
+  | Level | A model answers for |
+  | --- | --- |
+  | No AI | nothing |
+  | Less (the default) | the planning agents |
+  | Half | and triage of findings rated High or Critical and of leads, fix advice for one finding when a person asks (not a batch), the app review, the report summary; the order of a scan's state-changing tests (the director, below) |
+  | Full | every agent, for every finding; the order of all of a scan's tests |
+
+  - Where the level leaves an agent out, its built-in form answers; the
+    proposal stores the level in force and why (`level`, `note`), and the
+    prompt preview says which of the two would answer before anyone asks.
+  - **A project may choose less** (project → Settings → *How much AI*;
+    `PUT /api/projects/{id}/ai-level`), never more: the installation's level
+    is the ceiling, and a level saved above a lowered ceiling reads as the
+    ceiling.
+  - **A second model for the agents that read findings**
+    (`RS_AI_BULK_MODEL`): they ask the most and need the least. With hosted
+    Claude they are also asked at low effort.
+  - **A month's cap** (`RS_AI_MONTHLY_TOKEN_CAP`, tokens in and out, UTC
+    month): once reached the built-in forms answer until the month ends. The
+    settings page shows the month's proposals and tokens, by role.
+  - **One account an hour** (`RS_AI_PROPOSALS_PER_USER_PER_HOUR`, 120): the
+    next model-backed proposal is refused with 429.
+  - With the built-in proposer as the mode, every level is No AI.
+- **Engagement and director** *(done; `docs/plan-2026-11-26-flexible-attacker.md`,
+  Phases 4 and 5; `docs/scan-flow.md` section 7)*:
+  - **An engagement** (`api/app/engagements.py`; the target's Pentest panel)
+    is the limits of one pentest — rounds, requests, whether a round may
+    change state, its last day — approved once by a Lead or an Admin, never
+    by an API token. Inside them the next round is designed and started by
+    the system, each still an ordinary scan through the gate, the license
+    and the kill switch. Anything outside the limits pauses it with the
+    reason. With no model the built-in round designer runs it.
+  - **The director** (`api/app/ai/director.py`) decides the order of a run's
+    allowed tests and nothing else. The engine's own order always; a model
+    at Half and Full, shown the candidate moves by number and the run's
+    facts — no value, no answer of the target — and answering with numbers.
+    It cannot add a test, name an address, write a value or send anything.
+    Every decision is kept (`ai_decisions`, `GET /api/ai/decisions?scan_id=`)
+    and its tokens count toward the month's cap.
+  - **Attack as** on New scan — Outsider, Signed-in user, Two users, API with
+    its description — fills the form and says what the target still lacks.
+  - **The technical report** lists attack paths (a finding a follow-up
+    reached, with what led there), gives the steps to see a finding again
+    as commands, and describes a lead rated High or Critical as
+    *Unconfirmed* — counted in nothing.
 - **AI Console** *(done)*: where the propose-only agents are asked, and where
   a person decides (`api/app/ai/service.py`, `web/src/features/ai/`). Beyond
   the review queue it holds:

@@ -320,6 +320,38 @@ def curl(row: Any) -> str:
     return " ".join(parts)
 
 
+def steps(rows: list[Any]) -> list[dict[str, Any]]:
+    """Steps to see a finding again, from the requests that were kept as its
+    proof: first what its answer was compared with, then what showed it —
+    each a sentence and a command that sends the same request. A retest's
+    own request is not a step of the finding. Masked as the rows are: a
+    session that was masked stays masked, and whoever follows the steps
+    puts their own in its place."""
+    ordered = sorted(
+        (r for r in rows if r.role in (COMPARED, OBSERVED, PROOF)),
+        key=lambda r: (r.role == PROOF, r.position),
+    )
+    out: list[dict[str, Any]] = []
+    for row in ordered:
+        who = f" as {row.who}" if row.who else ""
+        what = {
+            COMPARED: "Send the request it is compared with",
+            OBSERVED: "Send the request the check last made here",
+            PROOF: "Send the request that shows it",
+        }[row.role]
+        said = f"{what}{who}" + (f" ({row.note})" if row.note else "")
+        out.append(
+            {
+                "n": len(out) + 1,
+                "says": f"{said}. It was answered HTTP {row.status}.",
+                "role": row.role,
+                "curl": curl(row),
+                "status": row.status,
+            }
+        )
+    return out
+
+
 def har(rows: list[Any], creator_version: str = "") -> dict[str, Any]:
     """Stored exchanges as an HTTP Archive (HAR 1.2), for a proxy or a
     browser's developer tools to open."""

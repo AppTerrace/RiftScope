@@ -44,6 +44,9 @@ from app.scanning import (
     graphql_check,
     input_tests,
     netscan,
+    place_probes,
+    places,
+    proof,
     session_checks,
     target_settings,
     xss_confirm,
@@ -61,6 +64,7 @@ from app.scanning.checks import (
     GRAPHQL_PATHS,
     MAX_PAGE_ATTEMPTS,
     MAX_PAGE_PARAMS,
+    MAX_PARAM_FINDINGS,
     MAX_REDIRECT_BYPASS_PARAMS,
     MAX_REDIRECT_HOPS,
     MAX_ROBOTS_DIRS,
@@ -250,6 +254,9 @@ def estimate_requests(
         # Each listed name and each the page itself shows, and one request
         # with a made-up name when a probe is answered with an error.
         per_url += len(wordlists.reflection_params) + MAX_PAGE_PARAMS + 1
+        # …and, for a parameter a database complained about, the quote once
+        # and twice more: what tells the query's own error from any error.
+        per_url += 2 * MAX_PARAM_FINDINGS
     if TestClass.OPEN_REDIRECT in present:
         per_url += len(wordlists.redirect_params) + MAX_PAGE_PARAMS
         # A parameter that steers a redirect is asked again, in two more forms.
@@ -291,8 +298,9 @@ def estimate_requests(
     if TestClass.WELL_KNOWN_FILES in present:
         host += WELL_KNOWN_REQUESTS  # security.txt in its two places, robots.txt
     if TestClass.API_EXPOSURE in present:
-        # each documentation path, one catch-all probe, each GraphQL endpoint
-        host += len(wordlists.api_docs) + 1 + len(GRAPHQL_PATHS)
+        # each documentation path, one catch-all probe, each GraphQL endpoint,
+        # and a description longer than a page once more, to its end
+        host += len(wordlists.api_docs) + 1 + len(GRAPHQL_PATHS) + 1
     if TestClass.DIRECTORY_LISTING in present:
         # Its own list, robots.txt, and the folders that file keeps robots out of.
         host += len(wordlists.dirs) + 1 + MAX_ROBOTS_DIRS
@@ -302,18 +310,38 @@ def estimate_requests(
         host += len(wordlists.sensitive_files) + min(
             len(wordlists.sensitive_files), MAX_SENSITIVE_CATCH_ALLS
         )
+    # The places beyond the query (the path, a few request headers, cookies)
+    # that the reflection check and the injection probes also ask about.
+    # What a crawl asks beside its pages: the answers of an API, redirects,
+    # errors (crawling.others_cap). The checks run on what answered.
+    crawl_others = crawling.others_cap(crawl_pages) if crawl_pages > 0 else 0
+    host += place_probes.request_bound(present, max(urls, 1) + crawl_pages + crawl_others)
     total = per_url * max(urls, 1) + host
     if crawl_pages > 0:
-        total += crawl_pages + crawling.SEED_REQUESTS  # the crawl's own fetches
+        # The crawl's own fetches.
+        total += crawl_pages + crawl_others + crawling.SEED_REQUESTS
+        if TestClass.CLIENT_SCRIPTS not in present:
+            # The pages' script files, read for the addresses they name (the
+            # client-scripts check reads the same files, once for both).
+            total += crawling.MAX_SCRIPTS_MINED
         if render:
             total += crawl_pages * rendering.MAX_REQUESTS_PER_PAGE  # what each page asks for
+            # …and what the views kept in the fragment ask for beyond that.
+            total += rendering.MAX_ROUTE_REQUESTS
             if TestClass.INPUT_REFLECTION in present:
                 # The browser is asked whether a reflection it finds runs, and
                 # whether a page's own script writes a parameter as markup.
                 total += xss_confirm.request_bound() + dom_xss.request_bound()
-        total += per_url * crawl_pages  # the per-page checks on what it found
+        # The per-page checks on what it found, and its discovered parameters.
+        total += per_url * (crawl_pages + crawl_others)
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
-        total += probes * crawling.MAX_PARAMS_PER_PAGE * crawl_pages  # discovered parameters
+        total += probes * crawling.MAX_PARAMS_PER_PAGE * (crawl_pages + crawl_others)
+        if TestClass.OPEN_REDIRECT in present:
+            # An address that redirects, asked about its own parameters: the
+            # address once, each parameter, and a steering one in two more forms.
+            total += crawling.MAX_REDIRECTING_ASKED * (
+                MAX_PAGE_ATTEMPTS + crawling.MAX_PARAMS_PER_PAGE + 2 * MAX_REDIRECT_BYPASS_PARAMS
+            )
     if login > 0:
         # The login before the first probe; then each login again and the
         # request that is repeated after it — for a session that was lost, and
@@ -347,6 +375,8 @@ class ScanPlan:
     # Engine settings frozen at plan time, so the run matches what was approved.
     timeout_seconds: float = scan_settings.DEFAULTS.request_timeout_seconds
     max_requests: int = scan_settings.DEFAULTS.max_requests_per_scan
+    # How long the run may go on, in seconds (0 = no limit).
+    max_duration_seconds: int = scan_settings.DEFAULTS.max_scan_minutes * 60
     user_agent: str = scan_settings.DEFAULTS.user_agent
     nuclei_rate_limit: int = scan_settings.DEFAULTS.nuclei_rate_limit
     nuclei_timeout_seconds: int = scan_settings.DEFAULTS.nuclei_timeout_seconds
@@ -413,6 +443,7 @@ class ScanPlan:
             "notes": self.notes,
             "timeout_seconds": self.timeout_seconds,
             "max_requests": self.max_requests,
+            "max_duration_seconds": self.max_duration_seconds,
             "user_agent": self.user_agent,
             "nuclei_rate_limit": self.nuclei_rate_limit,
             "nuclei_timeout_seconds": self.nuclei_timeout_seconds,
@@ -465,8 +496,8 @@ def _zap_active_notes(cfg: ScanSettings, rate: float) -> list[str]:
         "Logins, file uploads, logouts and anything named delete, cancel or pay are not "
         "handed over. A POST form is sent many times, doing what it does each time: what it "
         f"creates stays. At most {zap_rate} request(s)/second for at most "
-        f"{format_duration(cfg.zap_active_timeout_seconds)}; not counted against this "
-        "plan's request budget",
+        f"{format_duration(cfg.zap_active_timeout_seconds)}; counted against this "
+        "plan's request budget, and stopped where that is reached",
         f"ZAP: only {len(rules)} vetted rules run — ids "
         + ", ".join(str(r.id) for r in rules)
         + ". All other rules are off, including any a newer ZAP adds. "
@@ -485,6 +516,11 @@ def _zap_active_notes(cfg: ScanSettings, rate: float) -> list[str]:
         "twice as ZAP sent them and twice with a plain value; only a pause seen both times "
         "is filed, and the run names the others. Information-only results are listed with "
         "the run, not filed",
+        "ZAP: a reflected script it reports is checked again. Up to "
+        f"{zap.MAX_REFLECTION_CLAIMS} are asked once more by the scan's own client, with a "
+        "marker in place of ZAP's script: only where the characters that end a context come "
+        "back as they were sent — in the answer, or on the page it leads to — is the finding "
+        "filed. A form sent by POST is sent once more for it",
         "ZAP: excluded paths and the attack list bind ZAP through its own configuration, "
         "not the proxy — inside HTTPS the proxy sees the host, not the path. Host, port, "
         "window and kill switch are held by the proxy as for everything else",
@@ -501,8 +537,8 @@ def _zap_notes(
     zap_rate = max(1, math.floor(rate))
     limits = (
         f"At most {zap_rate} request(s)/second for at most "
-        f"{format_duration(cfg.zap_timeout_seconds)}, through the scope proxy; not counted "
-        "against this plan's request budget"
+        f"{format_duration(cfg.zap_timeout_seconds)}, through the scope proxy; counted "
+        "against this plan's request budget, and stopped where that is reached"
     )
     if scoped:
         notes = [
@@ -836,7 +872,9 @@ def build_plan(
     tsettings = target_settings.load(target)
     asked_rate = rate
     rate = tsettings.cap_rate(rate)
-    nuclei_rate = tsettings.cap_engine_rate(cfg.nuclei_rate_limit)
+    # Nuclei keeps to the plan's own rate, under its setting as a ceiling.
+    nuclei_ceiling = tsettings.cap_engine_rate(cfg.nuclei_rate_limit)
+    nuclei_rate = scan_settings.nuclei_rate(rate, nuclei_ceiling)
     # Pages to go back to: for the classes, where no crawl finds them anew.
     given_pages = (
         _own_pages(target, pages, cfg.crawl_max_pages)
@@ -897,6 +935,39 @@ def build_plan(
         )
     if profile == ScanProfile.FOCUS and scoped:
         notes.append(f"Focus: scoped to {len(scoped)} approved spec function(s)")
+    if place_probes.CHECKS & set(checks):
+        notes.append(
+            "Beyond query parameters: the reflection check and the injection probes also "
+            f"ask about up to {place_probes.MAX_PLACES_PER_RUN} other places a run — path "
+            "segments that hold an id or a file name, the request headers "
+            + ", ".join(places.PROBED_HEADERS)
+            + ", and cookies the application set that are not the session. GET only; no line "
+            "break is sent in a header. A database's complaint about a quote is asked about "
+            "twice more (the quote once, and twice) to tell the query's own error from any"
+        )
+    if {TestClass.OPEN_REDIRECT, TestClass.INJECTION_PROBES} & set(checks):
+        notes.append(
+            f"At up to {place_probes.MAX_QUERY_PLACES_PER_RUN} query parameters that hold a "
+            "value: "
+            + " and ".join(
+                said
+                for check, said in (
+                    (
+                        TestClass.OPEN_REDIRECT,
+                        "one that holds an address of another site is given an address of ours "
+                        "that carries the allowed one inside it (a redirect behind an "
+                        "allow-list)",
+                    ),
+                    (
+                        TestClass.INJECTION_PROBES,
+                        "each is sent once as an object holding a comparison, to see whether "
+                        "it is taken as a query operator (document databases)",
+                    ),
+                )
+                if check in checks
+            )
+            + ". GET only"
+        )
     if TestClass.INJECTION_PROBES in checks:
         notes.append(
             f"Injection probes: up to {active_probes.MAX_INJECTION_PARAMS} parameters a page "
@@ -1030,6 +1101,14 @@ def build_plan(
                 else ""
             )
         )
+        if oob_available:
+            notes.append(
+                "Input tests: a field that asks for a web address (by its type, its name or "
+                f"the example its page shows; up to {input_tests.MAX_CALLBACK_FIELDS} a run) is "
+                "given an address of the callback listener in the form's valid submission, "
+                "where the listener is running — if the server goes and gets it, that is "
+                "reported. No request is added for it"
+            )
         if posted:
             notes.append(
                 f"Input tests: {posted} of the forms are sent by POST — each submission does "
@@ -1138,8 +1217,10 @@ def build_plan(
     if run_crawl:
         notes.append(
             f"Crawl included: up to {cfg.crawl_max_pages} same-origin page(s), "
-            f"{cfg.crawl_max_depth} link(s) deep, GET only — per-page checks run on each "
-            "page found, within the estimate"
+            f"{cfg.crawl_max_depth} link(s) deep, GET only — and up to "
+            f"{crawling.others_cap(cfg.crawl_max_pages)} further address(es) that turn out "
+            "to be no page (an API's answers, redirects); per-page checks run on each "
+            "address that answered, within the estimate"
         )
     elif crawl:
         notes.append("Crawl not included: a Focus scan stays on its approved functions")
@@ -1148,8 +1229,11 @@ def build_plan(
             "Crawl: pages are also rendered in a browser (Chromium) to find links and "
             "requests made by scripts. Every request a page makes goes through this scan's "
             "rules (same origin, GET only, excluded paths, rate, budget), up to "
-            f"{rendering.MAX_REQUESTS_PER_PAGE} a page. Nothing is clicked. The target's "
-            "scripts run in a browser inside the scanner"
+            f"{rendering.MAX_REQUESTS_PER_PAGE} a page — and, where an application keeps "
+            f"its views after a # in the address, up to {rendering.MAX_HASH_ROUTES} of them "
+            f"are opened, with up to {rendering.MAX_ROUTE_REQUESTS} further requests for all "
+            "of them. Nothing is clicked. The target's scripts run in a browser inside the "
+            "scanner"
         )
         if TestClass.INPUT_REFLECTION in checks:
             notes.append(
@@ -1162,8 +1246,9 @@ def build_plan(
                 "DOM-based XSS is looked for there too: up to "
                 f"{dom_xss.MAX_PAGES} pages are loaded with a script in a parameter the crawl "
                 f"saw ({dom_xss.MAX_PARAMS} parameters a page, {dom_xss.VARIATIONS} "
-                "variations), to see whether the page's own script writes it into the "
-                "document. GET only, in the scanner's browser"
+                f"variations), and up to {dom_xss.MAX_VIEWS} views kept after a # with a "
+                "parameter each was seen to pass on, to see whether the page's own script "
+                "writes it into the document. GET only, in the scanner's browser"
             )
     elif render and run_crawl:
         notes.append("Crawl: pages are not rendered — no browser is installed on this host")
@@ -1222,12 +1307,25 @@ def build_plan(
             # each page once between them; beyond that a class is bounded for
             # the whole run, however many pages there are.
             attacked = (
-                1 + len(scoped) + (cfg.crawl_max_pages if run_crawl else 0) + len(given_pages)
+                1
+                + len(scoped)
+                + (
+                    cfg.crawl_max_pages + crawling.others_cap(cfg.crawl_max_pages)
+                    if run_crawl
+                    else 0
+                )
+                + len(given_pages)
             )
             signed_in = getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE)
             attack = attacks.page_reads(attacked, signed_in) + sum(
                 destructive_checks.request_bound(d, scoped=bool(scoped)) for d in runnable
             )
+            proves = (
+                bool(getattr(getattr(target, "project", None), "allow_proof", False))
+                and DestructiveClass.ACTIVE_SQL_INJECTION in runnable
+            )
+            if proves:
+                attack += proof.MAX_PROOFS_PER_RUN * proof.REQUESTS
             notes.append(
                 f"Destructive: {len(runnable)} authorized attack class(es) — "
                 + ", ".join(d.value.replace("_", " ") for d in runnable)
@@ -1240,6 +1338,15 @@ def build_plan(
                 for d in runnable
                 if (said := destructive_checks.effects(d))
             ]
+            if proves:
+                notes.append(
+                    "Proof of impact is on for this project: where SQL injection is proven, "
+                    "the database's own name for its version is read through the same "
+                    f"condition, one character at a time — its first {proof.MAX_CHARS} "
+                    f"characters, for at most {proof.MAX_PROOFS_PER_RUN} finding(s) a run, up "
+                    f"to {proof.REQUESTS} request(s) each. That one value is all that is read "
+                    "out of a database: no table is named and no row is read"
+                )
             if done_to_it:
                 notes.append(
                     "Destructive: the attacks prove a weakness is there (a condition, a pause, "
@@ -1382,8 +1489,8 @@ def build_plan(
     if run_nuclei:
         # Rate x time limit is the most Nuclei can send. A reviewer who sees it
         # here can tell before approving whether a full template run fits —
-        # and that it is far more than the request budget, which binds the
-        # built-in checks only.
+        # and that the request budget binds it as it binds the built-in
+        # checks: the scope proxy lets through what is left of it, no more.
         limit = cfg.nuclei_timeout_seconds
         budget = (
             f"this plan's request budget of {cfg.max_requests_per_scan:,}"
@@ -1394,8 +1501,8 @@ def build_plan(
             "Nuclei: template-driven CVE checks, for at most "
             f"{format_duration(limit)} at {nuclei_rate} requests/second (about "
             f"{nuclei_rate * limit:,} requests); a template set that needs more ends as a "
-            f"partial result. Not counted against {budget}; the estimate includes all it "
-            "may send"
+            f"partial result. Counted against {budget}: where that is reached Nuclei is "
+            "stopped there. The estimate includes all it may send"
         )
         if destructive:
             notes.append(
@@ -1422,10 +1529,23 @@ def build_plan(
                 "Nuclei also runs against the approved function paths this scan is scoped "
                 "to, not only the base address"
             )
-        if nuclei_rate < cfg.nuclei_rate_limit:
+        if cfg.max_scan_minutes and cfg.nuclei_timeout_seconds > cfg.max_scan_minutes * 60:
+            notes.append(
+                f"Nuclei's own time limit ({format_duration(cfg.nuclei_timeout_seconds)}) is "
+                f"longer than a scan's ({format_duration(cfg.max_scan_minutes * 60)}): the "
+                "scan's applies, and Nuclei gets what is left of it when it starts"
+            )
+        if nuclei_ceiling < cfg.nuclei_rate_limit and nuclei_rate == nuclei_ceiling:
             notes.append(
                 f"Nuclei rate capped at {nuclei_rate} requests/second by this target's "
                 "scan settings"
+            )
+        if rate < 1 and not (
+            tsettings.max_rate_per_second is not None and tsettings.max_rate_per_second < 1
+        ):
+            notes.append(
+                "Nuclei cannot go below 1 request/second: it runs at 1, above this plan's "
+                f"rate of {rate:g} — leave Nuclei out if that is too fast for this target"
             )
         if tsettings.excluded_paths:
             # Said plainly, so nobody approves this plan believing more: the
@@ -1443,6 +1563,8 @@ def build_plan(
         notes.extend(_zap_active_notes(cfg, rate))
         # …and the pauses ZAP reports, asked again by the scan's own client.
         est += _ZAP_NOMINAL_REQUESTS + zap.MAX_TIMING_CLAIMS * zap.TIMING_REQUESTS
+        # …and the scripts it says were written back.
+        est += zap.MAX_REFLECTION_CLAIMS * zap.REFLECTION_REQUESTS
     elif run_zap:
         notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
         est += _ZAP_NOMINAL_REQUESTS
@@ -1460,6 +1582,7 @@ def build_plan(
         notes=notes,
         timeout_seconds=cfg.request_timeout_seconds,
         max_requests=cfg.max_requests_per_scan,
+        max_duration_seconds=cfg.max_scan_minutes * 60,
         user_agent=cfg.user_agent,
         nuclei_rate_limit=nuclei_rate,
         nuclei_timeout_seconds=cfg.nuclei_timeout_seconds,
@@ -1638,6 +1761,7 @@ def _range_plan(
         notes=notes,
         timeout_seconds=cfg.request_timeout_seconds,
         max_requests=cfg.max_requests_per_scan,
+        max_duration_seconds=cfg.max_scan_minutes * 60,
         user_agent=cfg.user_agent,
         second_approver_required=needs_second,
         ports=list(port_list),

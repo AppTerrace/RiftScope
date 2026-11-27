@@ -653,6 +653,20 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/projects/{project_id}/tracker"),
         ("PUT", "/uploads/{upload_id}"),
         ("DELETE", "/uploads/{upload_id}"),
+        # Which model is configured and how much of the work it does are
+        # settings; whether a model answers is asked when it would
+        # (ai.service: the license's ai.models, then the level, then the cap).
+        ("PUT", "/ai/settings"),
+        ("PUT", "/ai/settings/level"),
+        ("POST", "/ai/settings/test"),
+        ("PUT", "/projects/{project_id}/ai-level"),
+        # The values a tactic sends are scan configuration, like wordlists.
+        ("POST", "/system/attack-values"),
+        ("PATCH", "/system/attack-values/{value_id}"),
+        ("DELETE", "/system/attack-values/{value_id}"),
+        # An engagement's limits, and ending one. Approving one is below.
+        ("PUT", "/pentests/{pentest_id}/engagement"),
+        ("POST", "/pentests/{pentest_id}/engagement/cancel"),
     }
 )
 
@@ -665,6 +679,9 @@ HANDLER_GATED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/ai/proposals/{proposal_id}/approve-and-start"),  # the same, and the scan's
         ("POST", "/targets/{target_id}/pentests"),  # the first round's features
         ("POST", "/pentests/{pentest_id}/rounds"),  # that round's features
+        # Each round it starts is planned and approved by the functions above,
+        # which ask for that round's features when it is its turn.
+        ("POST", "/pentests/{pentest_id}/engagement/approve"),
         ("POST", "/targets/{target_id}/scans"),
         ("POST", "/targets/{target_id}/scans/preview"),  # what the plan asks for, as above
         ("POST", "/scans/{scan_id}/approve"),

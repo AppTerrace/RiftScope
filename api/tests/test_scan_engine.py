@@ -336,6 +336,9 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     # the names the page itself shows, for both parameter probes, and the
     # reflection check's one request with a made-up parameter
     per_url += 2 * checks.MAX_PAGE_PARAMS + 1
+    # and, for a parameter a database complained about, the quote once and
+    # twice more
+    per_url += 2 * checks.MAX_PARAM_FINDINGS
     # the injection probes: a bounded number of the page's known parameters,
     # each with the template value, the line break and two traversal paths
     from app.scanning.active_probes import INJECTION_REQUESTS_PER_PARAM, MAX_INJECTION_PARAMS
@@ -361,9 +364,19 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     from app.scanning import graphql_check
 
     host += graphql_check.request_bound(len(checks.GRAPHQL_PATHS))
-    assert base.estimated_requests == per_url + host
+    # a description of the API longer than a page is asked for once more
+    host += 1
+    # and the places beyond the query that the reflection check and the
+    # injection probes also ask about: a bounded number a run, which grows
+    # with the addresses the run visits (scanning/place_probes.py)
+    from app.scanning import place_probes
+
+    asked = set(base.test_classes)
+    assert base.estimated_requests == per_url + host + place_probes.request_bound(asked, 1)
     # Three more URLs for the per-page checks; the host-wide probes are not repeated.
-    assert focus.estimated_requests == per_url * 4 + host
+    assert focus.estimated_requests == (
+        per_url * 4 + host + place_probes.request_bound(set(focus.test_classes), 4)
+    )
     assert estimate_requests([TestClass.BANNER_DISCLOSURE], wl, urls=1) == checks.MAX_PAGE_ATTEMPTS
 
 
@@ -404,13 +417,22 @@ def test_plan_follows_settings_and_overrides(make_target) -> None:
 def test_plan_says_how_much_nuclei_can_send_in_its_time_limit(make_target) -> None:
     t = make_target(ready=True)
     cfg = scan_settings.ScanSettings(nuclei_rate_limit=10, nuclei_timeout_seconds=1800)
+    # A plan faster than Nuclei's setting: the setting is the ceiling.
     plan = build_plan(
         ScanProfile.FULL, ScanIntensity.PASSIVE, t, settings=cfg, use_nuclei=True,
-        nuclei_available=True,
+        nuclei_available=True, rate_per_second=20,
     )  # fmt: skip
     assert plan.as_dict()["nuclei_timeout_seconds"] == 1800
     assert any(
         "at most 30 min at 10 requests/second (about 18,000 requests)" in n for n in plan.notes
+    )
+    # At the intensity's own rate (Passive: 2 a second) Nuclei keeps to the plan's.
+    gentle = build_plan(
+        ScanProfile.FULL, ScanIntensity.PASSIVE, t, settings=cfg, use_nuclei=True,
+        nuclei_available=True,
+    )  # fmt: skip
+    assert any(
+        "at most 30 min at 2 requests/second (about 3,600 requests)" in n for n in gentle.notes
     )
     # A plan made before the setting existed runs with the built-in limit.
     from app.scanning.runner import _plan_settings

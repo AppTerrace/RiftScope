@@ -24,7 +24,8 @@ What is sent is decided here, not in the page:
     The scan admits it where it is a document of queries, and refuses a
     mutation there as the browser refuses every other write.)
   - Every request so admitted is written to the scan's request log and counts
-    against its budget; a page may make :data:`MAX_REQUESTS_PER_PAGE` at most,
+    against its budget; a page may make :data:`MAX_REQUESTS_PER_PAGE` at most
+    and the views kept in its fragment :data:`MAX_ROUTE_REQUESTS` more a run,
     which is what the plan's estimate allows for.
   - Chromium itself has no way out. The one proxy it is given accepts a
     connection and closes it (:class:`_DeadEnd`): what a browser asks for on
@@ -55,6 +56,7 @@ import json
 import logging
 import os
 import queue
+import re
 import shutil
 import signal
 import socket
@@ -83,12 +85,25 @@ from app.scanning.transport import (
 
 log = logging.getLogger("riftscope.render")
 
+# A view kept in the fragment, as the browser is handed one to open.
+_HASH_ROUTE = re.compile(r"#[!/][A-Za-z0-9_\-./]{0,120}")
+
 _SCRIPT = os.path.join(os.path.dirname(__file__), "render_page.cjs")
 
 # The most one rendered page may send (the plan's estimate counts this), and
 # how many of its fragment routes (#/users) are opened.
 MAX_REQUESTS_PER_PAGE = 60
-MAX_HASH_ROUTES = 10
+MAX_HASH_ROUTES = 40
+# A view kept in the fragment is a page of its own to the application: each
+# asks its API for what it shows. Sixty requests for the document were spent
+# after nine views of forty, and the rest — the registration, the search —
+# were never opened. A view may ask for this much beyond what the document
+# has left, out of this much for all the views of one run.
+MAX_REQUESTS_PER_ROUTE = 15
+MAX_ROUTE_REQUESTS = 450
+# How many things a page keeps folded shut (a menu, a tab, a section) the
+# browser opens on it, to see what they hold.
+MAX_OPENS = 8
 # Times, in seconds: for the document to load, for its requests to die down,
 # for a route's, and — the outer bound — for one page start to finish.
 PAGE_TIMEOUT = 20.0
@@ -98,13 +113,28 @@ ROUTE_SETTLE = 1.5
 # the whole walk may take.
 MAX_FLOW_REQUESTS = 200
 WALK_DEADLINE = 300.0
-PAGE_DEADLINE = PAGE_TIMEOUT + SETTLE + MAX_HASH_ROUTES * (ROUTE_SETTLE + 0.5) + 15.0
+# A view whose reads are still out when its settling time is up — each
+# request waits its turn at the scan's rate — is given this much longer.
+ROUTE_BUSY = 3.0
+PAGE_DEADLINE = (
+    PAGE_TIMEOUT
+    + SETTLE
+    + (MAX_HASH_ROUTES + MAX_OPENS) * (ROUTE_SETTLE + 0.5)
+    + MAX_HASH_ROUTES * ROUTE_BUSY
+    + 15.0
+)
 START_TIMEOUT = 40.0
 # A load that only asks whether a script ran (:meth:`Renderer.confirm`): the
 # document and its own scripts, this many requests at most, and this long for
 # an event handler to fire after the load.
 MAX_CONFIRM_REQUESTS = 5
 CONFIRM_WAIT = 0.4
+# …and a load that asks it of a view kept in the fragment: the application
+# draws the view from what its API answers, so its reads go out too.
+MAX_VIEW_CONFIRM_REQUESTS = 25
+# …and is given this long for those reads to come back: each waits its turn
+# at the scan's rate, and a view asked about before it is drawn shows nothing.
+VIEW_SETTLE = 12.0
 # How long a submitted form's script is given to make its request
 # (:meth:`Renderer.capture`).
 CAPTURE_WAIT = 2.0
@@ -203,10 +233,19 @@ class Rendered:
     # (method, url) of each request that would have changed something: the
     # page's script tried it, and it was not sent.
     writes: list[tuple[str, str]] = field(default_factory=list)
+    # (method, url, content type, body) of those of them that would have sent
+    # a JSON document or a form: what a script sends, as it sends it. For the
+    # run's memory only (app/scanning/places.py): nothing of a body is stored.
+    write_bodies: list[tuple[str, str, str, str]] = field(default_factory=list)
     # Each control the rendered page shows (render_page.cjs, ``collect``),
     # as the browser read it: what app/scanning/inputs.py makes the input
     # inventory of. Untrusted: the page wrote every word of it.
     controls: list[dict[str, Any]] = field(default_factory=list)
+    # The views kept in the fragment that were opened, each with the names
+    # of the parameters its reads of the application's API carried, and
+    # which of those went to a function named as the view is:
+    # ("#/search", ("fields", "q"), ("q",)).
+    views: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = field(default_factory=list)
     error: str = ""
 
 
@@ -221,6 +260,8 @@ class RenderStats:
     off_origin_scripts: int = 0
     over_cap: int = 0
     routes: int = 0
+    # Menus, tabs and folded sections the browser opened on the pages.
+    opened: int = 0
     # What Chromium tried to fetch by itself, past the interception: none of
     # it was sent.
     unasked: int = 0
@@ -465,6 +506,9 @@ class Renderer:
         self._dead_end: _DeadEnd | None = None
         # The sign-in whose storage the browser was last handed.
         self._storage_sent = 0
+        # What the views of this run may still ask for beyond their
+        # documents' allowance (MAX_ROUTE_REQUESTS).
+        self._for_views = MAX_ROUTE_REQUESTS
 
     # ── the process ──────────────────────────────────────────────────────────
 
@@ -539,14 +583,19 @@ class Renderer:
                 "requestTimeoutMs": int(max(1.0, self.request_timeout) * 1000),
                 "settleMs": int(SETTLE * 1000),
                 "routeSettleMs": int(ROUTE_SETTLE * 1000),
+                "routeBusyMs": int(ROUTE_BUSY * 1000),
                 "maxRequestsPerPage": MAX_REQUESTS_PER_PAGE,
                 "maxConfirmRequests": MAX_CONFIRM_REQUESTS,
+                "maxViewConfirmRequests": MAX_VIEW_CONFIRM_REQUESTS,
+                "viewSettleMs": int(VIEW_SETTLE * 1000),
+                "maxRequestsPerRoute": MAX_REQUESTS_PER_ROUTE,
                 "captureWaitMs": int(CAPTURE_WAIT * 1000),
                 "probeWaitMs": int(PROBE_WAIT * 1000),
                 "probeBudgetMs": int(PROBE_BUDGET * 1000),
                 "maxProbeCases": MAX_PROBE_CASES,
                 "confirmWaitMs": int(CONFIRM_WAIT * 1000),
                 "maxHashRoutes": MAX_HASH_ROUTES,
+                "maxOpens": MAX_OPENS,
                 "screenshots": bool(self.screenshots),
                 "maxScreenshotBytes": exchanges.MAX_SCREENSHOT,
                 # What a picture must not show: the run's secrets, blanked in
@@ -762,20 +811,41 @@ class Renderer:
     def alive(self) -> bool:
         return not self._dead and self._proc is not None
 
-    def render(self, url: str) -> Rendered | None:
+    def render(self, url: str, routes: tuple[str, ...] = ()) -> Rendered | None:
         """Open ``url`` in the browser and say what the rendered page shows.
         None once the browser has failed (:attr:`stats` says why). Raises what
-        the scan's client raises when the run is halted or its budget spent."""
-        result = self._ask_browser({"cmd": "render", "url": url})
+        the scan's client raises when the run is halted or its budget spent.
+
+        ``routes``: views of the page kept in the fragment (``#/search``)
+        that its scripts name and no link on it shows
+        (app/scanning/script_routes.py); they are opened after those the
+        page links, within the same bound."""
+        asked: dict[str, Any] = {
+            "cmd": "render",
+            "url": url,
+            "routeAllowance": max(0, self._for_views),
+        }
+        if routes:
+            asked["routes"] = [r for r in routes if _HASH_ROUTE.fullmatch(r)][:MAX_HASH_ROUTES]
+        result = self._ask_browser(asked)
+        if isinstance(result, dict):
+            used = result.get("route_requests")
+            if isinstance(used, int) and not isinstance(used, bool) and used > 0:
+                self._for_views -= min(used, self._for_views)
         return self._rendered(url, result) if result is not None else None
 
-    def confirm(self, url: str, token: int) -> bool | None:
+    def confirm(self, url: str, token: int, *, view: bool = False) -> bool | None:
         """Load ``url`` and say whether the script the scan placed in it ran
         (it sets ``window.__rsx`` to ``token``, and does nothing else). None
         when the browser could not load it. Only the document and its own
         scripts are fetched, each asked of the scan's client like any other
-        request of a page."""
-        result = self._ask_browser({"cmd": "confirm", "url": url, "token": token})
+        request of a page — and, for a ``view`` kept in the fragment, what
+        its scripts read from the application's own API to draw it
+        (MAX_VIEW_CONFIRM_REQUESTS; a write is refused as always)."""
+        asked = {"cmd": "confirm", "url": url, "token": token}
+        if view:
+            asked["view"] = True
+        result = self._ask_browser(asked)
         self.last_shot = None
         if not isinstance(result, dict) or result.get("error"):
             return None
@@ -1028,6 +1098,21 @@ class Renderer:
                 fields = [str(f) for f in form.get("fields") or [] if isinstance(f, str)][:50]
                 out.forms.append((str(form.get("method") or "GET").upper(), form["action"], fields))
         out.controls = [c for c in result.get("controls") or [] if isinstance(c, dict)][:300]
+        for view in (result.get("views") or [])[:60]:
+            if not isinstance(view, dict) or not isinstance(view.get("route"), str):
+                continue
+            if not _HASH_ROUTE.fullmatch(view["route"]):
+                continue
+
+            def named(key: str, view: dict = view) -> tuple[str, ...]:
+                return tuple(
+                    n
+                    for n in view.get(key) or []
+                    if isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_\-.]{0,40}", n)
+                )[:6]
+
+            names = named("queries")
+            out.views.append((view["route"], names, tuple(n for n in named("own") if n in names)))
         for request in result.get("requests") or []:
             if isinstance(request, dict) and isinstance(request.get("url"), str):
                 out.requests.append(
@@ -1039,10 +1124,15 @@ class Renderer:
                 )
         for request in result.get("writes") or []:
             if isinstance(request, dict) and isinstance(request.get("url"), str):
-                out.writes.append((str(request.get("method") or "POST").upper(), request["url"]))
+                method = str(request.get("method") or "POST").upper()
+                out.writes.append((method, request["url"]))
+                body, ctype = request.get("body"), request.get("ctype")
+                if isinstance(body, str) and isinstance(ctype, str) and len(body) <= 20000:
+                    out.write_bodies.append((method, request["url"], ctype, body))
         self.stats.pages += 1
         self.stats.failed += bool(out.error)
         self.stats.routes += int(result.get("routes") or 0)
+        self.stats.opened += int(result.get("opened") or 0)
         self.stats.writes += int(result.get("writes_total") or 0)
         self.stats.off_origin += int(result.get("off_origin") or 0)
         self.stats.off_origin_scripts += int(result.get("off_origin_scripts") or 0)

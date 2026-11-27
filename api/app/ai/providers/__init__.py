@@ -8,7 +8,11 @@ proposes deterministically / the layer is off).
 
 from __future__ import annotations
 
+import ipaddress
 import os
+import socket
+import time
+from urllib.parse import urlsplit
 
 from app.ai.providers.anthropic import AnthropicProvider
 from app.ai.providers.base import (
@@ -73,7 +77,48 @@ def current_mode(settings) -> AiMode:
         raise AiConfigError("the hosted (anthropic) model requires RS_AI_API_KEY to be set")
     if mode == AiMode.SELF_HOSTED and not settings.ai_base_url:
         raise AiConfigError("self-hosted AI requires RS_AI_BASE_URL to be set")
+    if mode == AiMode.SELF_HOSTED and settings.air_gapped:
+        outside = public_address_of(settings.ai_base_url)
+        if outside:
+            raise AiConfigError(
+                "this installation is air-gapped, and the self-hosted model's address "
+                f"(RS_AI_BASE_URL) is outside the network: {outside} — use a model on a "
+                "private address, or the built-in proposer"
+            )
     return mode
+
+
+# host -> (when the answer goes stale, what was found): the mode is asked for
+# with every proposal and every status, and a name is not looked up each time.
+_ADDRESS_TTL = 60.0
+_ADDRESSES: dict[str, tuple[float, str]] = {}
+
+
+def public_address_of(base_url: str, resolve=socket.getaddrinfo) -> str:
+    """Why the host of ``base_url`` is not inside the network ("" = it is):
+    one of the addresses it resolves to is a public one. A name that does not
+    resolve is not called public — the call to it then fails as it would
+    anyway, and says so."""
+    from app.scanning.policy import ip_category
+
+    host = (urlsplit(base_url).hostname or "").strip("[]")
+    if not host:
+        return ""
+    cached = _ADDRESSES.get(host)
+    if cached is not None and cached[0] > time.monotonic():
+        return cached[1]
+    try:
+        ipaddress.ip_address(host)
+        found = [host]
+    except ValueError:
+        try:
+            found = sorted({str(info[4][0]) for info in resolve(host, None)})
+        except OSError:
+            found = []
+    public = [ip for ip in found if ip_category(ip) is None]
+    why = f"{host} resolves to the public address {public[0]}" if public else ""
+    _ADDRESSES[host] = (time.monotonic() + _ADDRESS_TTL, why)
+    return why
 
 
 def model_provider(settings) -> Provider:

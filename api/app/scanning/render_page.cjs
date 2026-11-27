@@ -446,7 +446,23 @@ async function serve(route) {
     return serveQuery(route, page);
   }
   if (!SAFE.has(method)) {
-    if (page.writes.length < 50) page.writes.push({ method, url });
+    if (page.writes.length < 50) {
+      // Refused, like every request that is not a GET. What it would have
+      // sent is handed to the scan with it, where it is a JSON document or
+      // a form: its fields are places a value can be put in. The scan keeps
+      // it in memory for this run and stores none of it.
+      const kept = { method, url };
+      const sent = request.postData();
+      const kind = String(request.headers()["content-type"] || "").split(";")[0].trim().toLowerCase();
+      if (
+        typeof sent === "string" && sent.length > 1 && sent.length <= 20000 &&
+        (kind === "application/json" || kind === "application/x-www-form-urlencoded")
+      ) {
+        kept.body = sent;
+        kept.ctype = kind;
+      }
+      page.writes.push(kept);
+    }
     page.writesTotal += 1;
     if (page.capturing && page.captured === null) {
       // The request a submitted form's script made: kept as it stands, and
@@ -1294,8 +1310,14 @@ async function capture(context, url, wanted) {
 }
 
 // Load one address and say whether the script the scan put in it ran.
-async function confirm(context, url, token) {
-  tally = freshTally(config.maxConfirmRequests, new Set(["document", "script"]));
+// ``view``: the address is a view of an application drawn in the browser
+// (#/search?q=…). Such a view is drawn from what the application's own API
+// answers, so its scripts' reads are let through as well — more of them,
+// and given time to come back.
+async function confirm(context, url, token, view = false) {
+  tally = view
+    ? freshTally(config.maxViewConfirmRequests || config.maxConfirmRequests, null)
+    : freshTally(config.maxConfirmRequests, new Set(["document", "script"]));
   const page = tally;
   const result = { url, ran: false, status: null, error: "" };
   const tab = await openTab(context);
@@ -1303,6 +1325,19 @@ async function confirm(context, url, token) {
   try {
     const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
     result.status = response ? response.status() : null;
+    // A view is drawn once its reads have come back, and each of them waits
+    // its turn at the scan's rate: until the network is quiet, or the script
+    // is seen to have run, whichever is first — within a bound.
+    if (view) {
+      const quiet = settle(tab, config.viewSettleMs || config.routeSettleMs);
+      const seen = tab
+        .waitForFunction((wanted) => window.__rsx === wanted, token, {
+          timeout: config.viewSettleMs || config.routeSettleMs,
+          polling: 200,
+        })
+        .catch(() => {});
+      await Promise.race([quiet, seen]);
+    }
     // An event handler (onerror, onfocus) fires a moment after the load.
     await tab.waitForTimeout(config.confirmWaitMs);
     result.ran = await tab.evaluate((wanted) => window.__rsx === wanted, token);
@@ -1371,14 +1406,76 @@ async function shown(context, url, wanted) {
   };
 }
 
-async function render(context, url) {
+// In the page: what a visitor sees only after opening it — a menu, a tab, a
+// section folded shut — each marked for the browser to click, in the order
+// of the document. Not a link (a link is read, not clicked), nothing in a
+// form, nothing that submits, nothing named for what pressing it does: the
+// browser refuses every request that would change something, but a button
+// called "Delete" is not pressed to find that out.
+function OPENERS(most) {
+  const ACTS = /\b(delete|remove|log\s?out|sign\s?out|pay|buy|order|send|submit|save|cancel|reset|clear|purchase|checkout|confirm|accept|reject|approve|unsubscribe|deactivate|close account)\b/i;
+  const selector = [
+    "[aria-haspopup]:not([aria-haspopup='false'])", "[aria-expanded='false']",
+    "[role='tab'][aria-selected='false']", "summary",
+    "[data-toggle='collapse']", "[data-toggle='dropdown']", "[data-toggle='tab']",
+    "[data-bs-toggle='collapse']", "[data-bs-toggle='dropdown']", "[data-bs-toggle='tab']",
+    "button.navbar-toggler", "button[aria-label*='menu' i]", "button[aria-label*='navigation' i]",
+    "[role='menuitem'][aria-haspopup]",
+  ].join(",");
+  let marked = 0;
+  for (const element of document.querySelectorAll(selector)) {
+    if (marked >= most) break;
+    if (element.closest("form")) continue;
+    const tag = element.tagName.toLowerCase();
+    if (tag === "input" || tag === "select" || tag === "textarea") continue;
+    if (tag === "button" && (element.getAttribute("type") || "").toLowerCase() === "submit") continue;
+    if (tag === "a") {
+      const href = (element.getAttribute("href") || "").trim();
+      if (href && !href.startsWith("#") && !/^javascript:/i.test(href)) continue;
+    }
+    if (element.disabled || element.getAttribute("aria-disabled") === "true") continue;
+    const box = element.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1) continue;
+    const said = `${element.textContent || ""} ${element.getAttribute("aria-label") || ""} ${element.getAttribute("title") || ""}`;
+    if (ACTS.test(said.slice(0, 200))) continue;
+    element.setAttribute("data-rs-open", String(marked));
+    marked += 1;
+  }
+  return marked;
+}
+
+async function render(context, url, wanted = {}) {
   tally = freshTally(config.maxRequestsPerPage, null);
   const page = tally;
   const result = {
-    url, final_url: url, status: null, links: [], forms: [], controls: [], routes: 0, error: "",
+    url, final_url: url, status: null, links: [], forms: [], controls: [], routes: 0, opened: 0,
+    views: [], route_requests: 0, error: "",
   };
   const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  // What the page's scripts ask for, noted when they ask — an answer may be
+  // long in coming, each request waiting its turn at the scan's rate — and
+  // which of those reads are still out. (A socket's polling is always out.)
+  const SOCKET = /\/(socket\.io|engine\.io|sockjs|signalr)(\/|$)/i;
+  const started = [];
+  const out_now = new Set();
+  tab.on("request", (made) => {
+    const type = made.resourceType();
+    if (type !== "xhr" && type !== "fetch") return;
+    let path = "";
+    try { path = new URL(made.url()).pathname; } catch (_) { return; }
+    if (SOCKET.test(path)) return;
+    if (started.length < 600) started.push({ method: made.method(), url: made.url() });
+    out_now.add(made);
+  });
+  const back = (made) => out_now.delete(made);
+  tab.on("requestfinished", back);
+  tab.on("requestfailed", back);
+  const drawn = async () => {
+    await settle(tab, config.routeSettleMs);
+    const until = Date.now() + (config.routeBusyMs || 0);
+    while (out_now.size > 0 && Date.now() < until) await tab.waitForTimeout(200);
+  };
   try {
     const links = new Set();
     const forms = new Map();
@@ -1399,22 +1496,84 @@ async function render(context, url) {
     await settle(tab, config.settleMs);
     result.final_url = tab.url();
     merge(await tab.evaluate(collect));
-    // Routes kept in the fragment (#/users): the document stays, the view
-    // changes, and what each view asks the server for is what a crawl that
-    // only reads addresses never sees.
     const here = tab.url().split("#")[0];
-    const routes = [...links]
-      .filter((link) => link.split("#")[0] === here && /#[!/]/.test(link))
-      .map((link) => link.slice(link.indexOf("#")));
-    for (const route of [...new Set(routes)].slice(0, config.maxHashRoutes)) {
+    // What the page keeps folded shut — a menu, a tab, a section: opened, a
+    // few of them, for the links and the forms inside. A click that takes
+    // the browser to another document ends the opening; what the page then
+    // asks for by POST is refused like every write.
+    const openers = await tab.evaluate(OPENERS, config.maxOpens || 0).catch(() => 0);
+    for (let index = 0; index < openers; index += 1) {
       if (page.asked >= page.cap) break;
-      await tab.evaluate((hash) => { location.hash = hash; }, route).catch(() => {});
+      const pressed = await tab
+        .click(`[data-rs-open="${index}"]`, { timeout: 1500, noWaitAfter: true })
+        .then(() => true)
+        .catch(() => false);
+      if (!pressed) continue;
       await tab.waitForTimeout(150);
       await settle(tab, config.routeSettleMs);
+      if (tab.url().split("#")[0] !== here) break; // it was a way out, not a way in
+      merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [], controls: [] })));
+      result.opened += 1;
+    }
+    // Routes kept in the fragment (#/users): the document stays, the view
+    // changes, and what each view asks the server for is what a crawl that
+    // only reads addresses never sees. Those the page links first, then
+    // those its scripts name and nothing on it shows.
+    const named = (Array.isArray(wanted.routes) ? wanted.routes : [])
+      .filter((route) => typeof route === "string" && /^#[!/][A-Za-z0-9_\-./]{0,120}$/.test(route))
+      .slice(0, 40);
+    const routes = [...links]
+      .filter((link) => link.split("#")[0] === here && /#[!/]/.test(link))
+      .map((link) => link.slice(link.indexOf("#")))
+      .concat(named);
+    // A view is a page of its own to the application: each may ask for a
+    // few things beyond what the document was allowed, out of what the run
+    // has left for views (wanted.routeAllowance). The document's own
+    // allowance, where some is left, is used first.
+    let forViews = Math.max(0, Number(wanted.routeAllowance) || 0);
+    for (const route of [...new Set(routes)].slice(0, config.maxHashRoutes)) {
+      if (page.asked >= page.cap) {
+        if (forViews <= 0) break;
+        const more = Math.min(config.maxRequestsPerRoute || 0, forViews);
+        page.cap = page.asked + more;
+        forViews -= more;
+        result.route_requests += more;
+      }
+      const before = started.length;
+      await tab.evaluate((hash) => { location.hash = hash; }, route).catch(() => {});
+      await tab.waitForTimeout(150);
+      await drawn();
       if (tab.url().split("#")[0] !== here) break; // the view navigated away
       merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [], controls: [] })));
       result.routes += 1;
+      // What this view asked the application's own API for, by the names
+      // of the parameters it sent: a view hands its own parameters on
+      // (#/search?q=… asks /rest/products/search?q=…).
+      // …and which of them went to a function named as the view is: a view
+      // called "search" that asks ".../search?q=" hands on its own q.
+      const names = new Set();
+      const own = new Set();
+      const word = (route.replace(/^#[!/]+/, "").split(/[/?]/).filter(Boolean).pop() || "").toLowerCase();
+      for (const made of started.slice(before)) {
+        if (!SAFE.has(String(made.method || "GET"))) continue;
+        try {
+          const asked = new URL(made.url);
+          if (asked.origin !== ORIGIN) continue;
+          const named = word.length >= 3 && asked.pathname.toLowerCase().split("/").includes(word);
+          for (const name of asked.searchParams.keys()) {
+            if (!/^[A-Za-z_][A-Za-z0-9_\-.]{0,40}$/.test(name) || names.size >= 6) continue;
+            names.add(name);
+            if (named) own.add(name);
+          }
+        } catch (_) { /* not an address */ }
+      }
+      if (result.views.length < 60) {
+        result.views.push({ route, queries: [...names], own: [...own] });
+      }
     }
+    // What was set aside for views and not asked for is the run's again.
+    result.route_requests -= Math.max(0, page.cap - page.asked);
+    if (result.route_requests < 0) result.route_requests = 0;
     result.links = [...links];
     result.forms = [...forms.values()];
     result.controls = [...controls.values()];
@@ -1506,10 +1665,10 @@ async function render(context, url) {
       waiting.delete(message.answer);
       if (resolve) resolve(message);
     } else if (message.cmd === "render") {
-      busy = busy.then(async () => out({ result: await render(context, message.url) }));
+      busy = busy.then(async () => out({ result: await render(context, message.url, message) }));
     } else if (message.cmd === "confirm") {
       busy = busy.then(async () =>
-        out({ result: await confirm(context, message.url, message.token) }),
+        out({ result: await confirm(context, message.url, message.token, message.view === true) }),
       );
     } else if (message.cmd === "capture") {
       busy = busy.then(async () => out({ result: await capture(context, message.url, message) }));

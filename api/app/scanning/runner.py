@@ -44,13 +44,14 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
 
 from sqlalchemy import ColumnElement, and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit, suppressions, target_identities, triage
 from app import flows as target_flows
+from app.ai import director as ai_director
 from app.db import get_sessionmaker
 from app.enums import (
     ACCOUNT_TEST_CLASSES,
@@ -68,11 +69,13 @@ from app.enums import (
     TestClass,
 )
 from app.models import (
+    AiDecision,
     Finding,
     FindingExchange,
     FindingScreenshot,
     Project,
     Scan,
+    ScanCheckpoint,
     ScanLiveProgress,
     ScanRequest,
     Target,
@@ -84,7 +87,9 @@ from app.scanning import (
     api_objects,
     api_properties,
     api_registration,
+    attack_values,
     attacks,
+    checkpoints,
     checks,
     cve_feed,
     cvss4,
@@ -92,17 +97,22 @@ from app.scanning import (
     dom_xss,
     engines,
     exchanges,
+    facts,
     flows,
     focus,
+    followups,
     graphql_mutations,
     header_rules,
     input_tests,
     killswitch,
     netscan,
     nuclei,
+    place_probes,
+    places,
     render,
     seen_api,
     signin_tests,
+    tactics,
     target_settings,
     wordlists,
     xss_confirm,
@@ -113,7 +123,9 @@ from app.scanning import settings as scan_settings
 from app.scanning import stages as stage
 from app.scanning.access_matrix import Account
 from app.scanning.auth import AuthError, AuthSession
-from app.scanning.crawl import Crawler
+from app.scanning.checkpoints import Writer as CheckpointWriter
+from app.scanning.crawl import MAX_REDIRECTING_ASKED, Crawler, path_template
+from app.scanning.egress_proxy import BUDGET_SPENT
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize, storable
 from app.scanning.policy import EgressContext, normalize_host, scope_ports
@@ -129,6 +141,8 @@ from app.scanning.transport import (
     RequestRecord,
     ScanHalted,
     ScopedHttpClient,
+    TargetNotAnswering,
+    TimeLimitReached,
     _merge_headers,
 )
 from app.urls import endpoint_identity
@@ -411,6 +425,18 @@ class ScanOutcome:
     # application's own API, without their values (app/scanning/seen_api.py);
     # None for a run whose browser saw none.
     seen_api: dict | None = None
+    # Every place of the target a value can be put in, as this run knew them
+    # (app/scanning/places.py): their shape, no values. None for a run that
+    # knew none.
+    places: dict | None = None
+    # What the run learned about the target (app/scanning/facts.py), masked;
+    # and what its facts made due that it did not take
+    # (app/scanning/followups.py). None for a run that had none.
+    facts: list | None = None
+    next_steps: list | None = None
+    # The decisions of the run's director where a model was asked, or was to
+    # be (app/ai/director.py). None for a run that asked none.
+    decisions: list | None = None
     # What walking a recorded flow learned (app/scanning/flows.py): the
     # flow's id, its chain and what its last page said. None for a run that
     # walked none.
@@ -478,6 +504,26 @@ def _weight(n: NormalizedFinding) -> tuple[int, int]:
     return _SEVERITY_RANK[n.severity], _CONFIDENCE_RANK.get(n.confidence, 0)
 
 
+def _folded(normalized: list[NormalizedFinding]) -> list[NormalizedFinding]:
+    """What a run found, each weakness once.
+
+    One finding per fingerprint: where two checks report the same weakness in
+    the same place — the reflection check saw a database error, the
+    destructive class made the database answer — the one that showed more is
+    kept: the higher severity, then the higher confidence. Then one finding
+    per place: a page the run reached under two spellings (``/docs`` and
+    ``/docs/``, two session ids in the path) is one page."""
+    by_fp: dict[str, NormalizedFinding] = {}
+    for n in normalized:
+        had = by_fp.get(n.fingerprint)
+        if had is None or _weight(n) > _weight(had):
+            by_fp[n.fingerprint] = n
+    by_place: dict[tuple, NormalizedFinding] = {}
+    for n in by_fp.values():
+        by_place.setdefault(_same_finding_key(n), n)
+    return list(by_place.values())
+
+
 def _destructive_classes(scan: Scan) -> list[DestructiveClass]:
     out: list[DestructiveClass] = []
     for v in scan.plan.get("destructive_classes", []):
@@ -486,6 +532,23 @@ def _destructive_classes(scan: Scan) -> list[DestructiveClass]:
         except ValueError:
             continue
     return out
+
+
+def engine_share(
+    left: int | None, estimated: int, sent: int, *, more_follows: bool = True
+) -> int | None:
+    """What an engine may send of the run's request budget (None: the run
+    has none). The engines run before the classes that need both keys and
+    the input tests, and an engine sends as much as it is let: handed all
+    that is left, it leaves them nothing. So it takes what the plan does not
+    expect the stages after it to need — and never less than half of what is
+    left, the plan's estimate being an upper bound. In a run where nothing
+    follows the engines (``more_follows`` false) all that is left is the
+    engine's: there is no one to keep it for."""
+    if left is None or not more_follows:
+        return left
+    owed = max(0, estimated - sent)
+    return max(left - owed, left // 2)
 
 
 def _run_engines(
@@ -510,6 +573,11 @@ def _run_engines(
     auth: object | None = None,
     results: dict | None = None,
     zap_active: zap.Active | None = None,
+    budget_left: Callable[[], int | None] | None = None,
+    spent: Callable[[int], None] | None = None,
+    record: Callable[[str, list], None] | None = None,
+    not_run: Callable[[], str] | None = None,
+    seconds_left: Callable[[], float | None] | None = None,
 ) -> tuple[list, dict]:
     """``timeout`` and ``rate_limit`` are Nuclei's; ZAP has its own time limit,
     and keeps to the plan's own request rate. ``request_timeout`` and
@@ -518,6 +586,16 @@ def _run_engines(
     credentials an engine was given. ``results``, when given, receives each
     engine's own result by name — what the coverage entry leaves out, such as
     the ids of every template that ran.
+
+    The run's request budget binds an engine as it binds the built-in checks:
+    ``budget_left`` says what is left of it when an engine starts (None: the
+    run has none), the scope proxy lets that many requests through and no
+    more, and ``spent`` is told what the engine sent. ``record`` is handed
+    what each engine asked the proxy for, for the run's request log.
+    ``not_run`` says why an engine should not be started at all ("" = start
+    it): a limit of the run already met, a target that no longer answers.
+    ``seconds_left`` is what is left of the run's own time limit (None: it
+    has none): an engine's time limit is never longer.
 
     An engine that raises (its adapter, or the scope proxy it runs behind) is
     reported as failed and the run goes on: what the built-in checks found is
@@ -566,21 +644,46 @@ def _run_engines(
             live["active_at"] = datetime.now(UTC).isoformat()
 
         refused: list[str] = []
-        unreachable = proxied = 0
+        unreachable = proxied = over_budget = let_through = 0
+        asked_for: list = []
         crashed = False
+        engine_rate = zap_rate if tc == TestClass.ZAP else rate_limit
+        left = budget_left() if budget_left is not None else None
+        taught = inspect.signature(ProxyThread.__init__).parameters
+        options = dict(proxy_options)
+        if left is not None and "max_requests" in taught:
+            options["max_requests"] = left
+        if engine_rate and "rate" in taught:
+            # The rate the engine is told, held by the proxy as well.
+            options["rate"] = float(engine_rate)
+        why_not = not_run() if not_run is not None else ""
+        if not why_not and left == 0:
+            # Nothing is left to send: starting the engine would only have the
+            # proxy refuse all of it.
+            why_not = "the request budget was reached"
+        engine_limit = zap_timeout if tc == TestClass.ZAP else timeout
+        time_left = seconds_left() if seconds_left is not None else None
+        if time_left is not None:
+            # The run's own time limit binds an engine as well: it gets what
+            # is left of it, and is not started for less than a moment's work.
+            if time_left < MIN_ENGINE_SECONDS and not why_not:
+                why_not = "the scan's time limit was reached"
+            engine_limit = int(min(engine_limit, time_left)) if engine_limit else int(time_left)
         try:
-            if engine.is_available():
-                with ProxyThread(ctx, halt_check=halt_check, **proxy_options) as proxy:
+            if why_not and engine.is_available():
+                result = EngineResult(engine.engine, True, [], f"not run — {why_not}")
+            elif engine.is_available():
+                with ProxyThread(ctx, halt_check=halt_check, **options) as proxy:
                     result = engine.run(
                         base_url,
                         proxy.proxy_url,
                         **({"active": zap_active} if tc == TestClass.ZAP and zap_active else {}),
                         templates_dir=nuclei_templates_dir,
-                        timeout=zap_timeout if tc == TestClass.ZAP else timeout,
+                        timeout=engine_limit,
                         halt_check=halt_check,
                         on_progress=heard,
                         auth_headers=auth_headers,
-                        rate_limit=zap_rate if tc == TestClass.ZAP else rate_limit,
+                        rate_limit=engine_rate,
                         urls=handed,
                         excluded_paths=excluded_paths,
                         user_agent=user_agent,
@@ -591,11 +694,17 @@ def _run_engines(
                         request_timeout=request_timeout,
                         severity_floor=severity_floor,
                     )
-                    refused = list(proxy.denials)
+                    over_budget = int(getattr(proxy, "over_budget", 0) or 0)
+                    # Out of scope is one thing, out of budget another: the
+                    # second is said by itself below.
+                    refused = [d for d in proxy.denials if not d.endswith(BUDGET_SPENT)]
                     # Connections the proxy allowed and then could not open,
                     # where it counts them.
                     unreachable = int(getattr(proxy, "unreachable", 0) or 0)
                     proxied = proxy.allowed + proxy.denied
+                    let_through = proxy.allowed
+                    drain = getattr(proxy, "drain", None)
+                    asked_for = drain() if callable(drain) else []
             else:
                 result = EngineResult(
                     engine.engine, False, [], f"{tc.value} is not installed on this host"
@@ -613,6 +722,14 @@ def _run_engines(
             )
         if results is not None:
             results[tc.value] = result
+        # What the engine sent counts against the run's budget: its own count
+        # where it keeps one (inside an HTTPS tunnel the proxy sees none of
+        # its requests), else what the proxy let through.
+        if spent is not None and (used := max(let_through, result.requests or 0)):
+            spent(used)
+        if record is not None and asked_for:
+            with contextlib.suppress(Exception):  # the log must never break the scan
+                record(tc.value, asked_for)
         entry: dict = {
             "available": result.available,
             "findings": len(result.findings),
@@ -635,6 +752,8 @@ def _run_engines(
             entry["refused_example"] = refused[0]
         if unreachable:
             entry["unreachable"] = unreachable
+        if over_budget:
+            entry["over_budget"] = over_budget
         if result.held_back:
             # Templates left out on purpose. Kept apart from ``detail`` as well:
             # the engine ran all it was allowed to, so this is no sign of a run
@@ -659,7 +778,15 @@ def _run_engines(
         if result.available and not crashed:
             # A run that ended by itself and still did not see everything: its
             # requests failed or were refused, or it could not report it all.
-            why = "; ".join(part for part in (result.incomplete, coverage_gap(entry)) if part)
+            spent_up = (
+                f"the scan's request budget was used up: {over_budget} of its requests were "
+                "not sent"
+                if over_budget
+                else ""
+            )
+            why = "; ".join(
+                part for part in (result.incomplete, spent_up, coverage_gap(entry)) if part
+            )
             if why:
                 entry["incomplete"] = why
                 notes.append(why)
@@ -790,7 +917,9 @@ def _turned_away(
     # …and, of those, the ones sent as the scan itself: a request sent on
     # purpose as nobody, or as another account, being refused is its answer.
     own = [r for r in answered if not r.who]
-    limited = [r for r in answered if r.status == _RATE_LIMITED]
+    # (One the target asked to wait for, and that was then asked again, is
+    # judged by the answer to that second asking.)
+    limited = [r for r in answered if r.status == _RATE_LIMITED and not r.asked_again]
     down = [r for r in answered if r.status in _UNAVAILABLE]
     parts: list[str] = []
     if limited:
@@ -896,6 +1025,21 @@ def _note_traffic(scan_id: uuid.UUID, client: ScopedHttpClient) -> None:
     _TRAFFIC[scan_id] = (client.request_count, sum(1 for r in client.records if not r.allowed))
 
 
+# The mask of a run's own client, kept for as long as the run can still fail:
+# what a failure says may name an address, and an address may carry a
+# credential (an API key in the query, a login sent by GET). The scan's error
+# and its timeline get the same mask the request log gives that address.
+_MASKS: dict[uuid.UUID, Callable[[str | None], str]] = {}
+
+
+def _masked(scan_id: uuid.UUID, text: str) -> str:
+    """``text`` with the credentials of scan ``scan_id``'s run masked, where
+    the run got as far as having a client (as it is otherwise: nothing was
+    sent, and nothing of a credential can be in it)."""
+    mask = _MASKS.get(scan_id)
+    return mask(text) if mask is not None else text
+
+
 # How an engine's own report says it did not get through its whole run.
 _ENGINE_CUT_SHORT = ("not run", "stopped", "exited with code", "failed to start")
 
@@ -999,6 +1143,12 @@ def zap_rate_for(rate: float) -> int:
 
 # Each address multiplies what a template engine sends; this many at most.
 MAX_ENGINE_URLS = 50
+# An engine is not started for less of the run's time than this.
+MIN_ENGINE_SECONDS = 30
+# How a stage that was not run says the target had stopped answering, and how
+# many stages in a row may find it so before the run stops asking.
+NOT_ANSWERING = "the target was not answering"
+SILENT_STAGES_END_THE_RUN = 3
 _NOT_IN_A_PATH = re.compile(r"[\x00-\x20\x7f\x85\u2028\u2029]")
 
 
@@ -1034,6 +1184,42 @@ def engine_urls(base_url: str, scoped: list, excluded_paths: tuple[str, ...] = (
             continue
         out.append(url)
     return out
+
+
+# Pages of the crawl handed to an external engine beside the base URL.
+MAX_CRAWLED_ENGINE_URLS = 20
+
+
+def with_crawled(urls: list[str], crawler: Crawler | None, skip: Callable[[str], Any]) -> list[str]:
+    """``urls`` (see :func:`engine_urls`) with the pages the crawl was served
+    that take parameters, each as it is asked with them: an engine's
+    templates that try a parameter had the base URL to try, which has none.
+    A page the scan itself leaves alone (an excluded path, an address named
+    for what it does) is not handed over. Within the same bound; what did
+    not fit is the result's ``cut``."""
+    if crawler is None:
+        return urls
+    added = 0
+    for page in crawler.checkable():
+        if not page.params:
+            continue
+        try:
+            have = {name for name, _ in parse_qsl(urlsplit(page.url).query, keep_blank_values=True)}
+        except ValueError:
+            continue
+        more = [name for name in page.params if name not in have]
+        url = page.url
+        if more:
+            url += ("&" if "?" in url else "?") + "&".join(f"{quote(n, safe='')}=1" for n in more)
+        if url in urls or _NOT_IN_A_PATH.search(url) or skip(url) is not None:
+            continue
+        if len(urls) >= MAX_ENGINE_URLS or added >= MAX_CRAWLED_ENGINE_URLS:
+            if hasattr(urls, "cut"):
+                urls.cut += 1
+            continue
+        urls.append(url)
+        added += 1
+    return urls
 
 
 def _plan_settings(plan: dict) -> tuple[float, float, int, str, int, int]:
@@ -1078,12 +1264,20 @@ def run_scan(
     write_request: Callable[[ScanRequest], None] | None = None,
     *,
     detach: bool = False,
+    write_checkpoint: Callable[[ScanCheckpoint], None] | None = None,
 ) -> ScanOutcome:
     """Execute a scan that has already passed the gate and been approved.
     See :func:`_run_scan`; this sees to it that what the run held open (its
     connections to the target) is closed however it ends."""
     with contextlib.ExitStack() as cleanup:
-        return _run_scan(db, scan, write_request, detach=detach, cleanup=cleanup)
+        return _run_scan(
+            db,
+            scan,
+            write_request,
+            detach=detach,
+            cleanup=cleanup,
+            write_checkpoint=write_checkpoint,
+        )
 
 
 def _run_scan(
@@ -1093,6 +1287,7 @@ def _run_scan(
     *,
     detach: bool,
     cleanup: contextlib.ExitStack,
+    write_checkpoint: Callable[[ScanCheckpoint], None] | None = None,
 ) -> ScanOutcome:
     """Execute a scan that has already passed the gate and been approved.
 
@@ -1119,7 +1314,9 @@ def _run_scan(
     # lowered since.
     tsettings = target_settings.load(target)
     rate = tsettings.cap_rate(rate)
-    nuclei_rate = tsettings.cap_engine_rate(nuclei_rate)
+    # The plan's own rate binds Nuclei too — said again here for a plan made
+    # before the planner said it.
+    nuclei_rate = scan_settings.nuclei_rate(rate, tsettings.cap_engine_rate(nuclei_rate))
     request_log = RequestLog(scan.id, write_request or db.add)
     scan_id = scan.id
 
@@ -1267,12 +1464,33 @@ def _run_scan(
             nuclei_templates_dir = nuclei.resolve_templates_dir(db)
         except Exception:  # the engine then reports that it has no templates
             log.exception("could not resolve the Nuclei templates for scan %s", scan_id)
+    # Read while the run still holds its connection: the values the tactics
+    # send, and who orders the run's moves (the AI level, the license, the
+    # month's cap). Nothing below asks the database again until the run ends.
+    run_values = attack_values.load(db)
+    director = ai_director.for_run(db, project.id)
     if detach:
         db.commit()
 
     def on_request(rec: RequestRecord) -> None:
         request_log(rec)
         _touch(scan_id, sent=request_log.seq)
+
+    def log_engine_requests(engine: str, asked: list) -> None:
+        """What an engine asked the scope proxy for, into the run's request
+        log under the engine's name: a request over plain HTTP as it was
+        asked, a tunnel over HTTPS as ``CONNECT host:port`` — the requests
+        inside one are the engine's own to count. Masked as the client's own
+        requests are."""
+        stage_was = request_log.check
+        request_log.check = engine
+        try:
+            for a in asked:
+                on_request(
+                    RequestRecord(client.masked(a.url), a.method, a.allowed, None, list(a.reasons))
+                )
+        finally:
+            request_log.check = stage_was
 
     client = ScopedHttpClient(
         ctx,
@@ -1285,6 +1503,9 @@ def _run_scan(
         timeout=timeout,
         user_agent=user_agent,
         max_requests=max_requests,
+        # How long the run may go on sending: the plan's (0: a plan made
+        # before plans had one).
+        max_seconds=float(scan.plan.get("max_duration_seconds") or 0),
         # One connection carries the run's requests one after another, rather
         # than each opening (and, over HTTPS, negotiating) its own.
         keep_connections=True,
@@ -1293,6 +1514,8 @@ def _run_scan(
     cleanup.callback(client.close)
     # However the run ends, what it had sent is on record for the scan row.
     cleanup.callback(_note_traffic, scan_id, client)
+    # Kept past the run's own end: the failure it ends in is written after.
+    _MASKS[scan_id] = client.masked
     if auth_session is not None:
         request_log.check = stage.LOGIN_KEY
         stages.begin(stage.LOGIN_KEY, stage.AUTH)
@@ -1300,11 +1523,13 @@ def _run_scan(
         try:
             client.prepare()
         except AuthError as e:
-            stages.end(stage.LOGIN_KEY, stage.FAILED, requests=client.request_count, detail=str(e))
-            raise RuntimeError(f"authentication failed: {e}") from e
+            # A login that could not be reached says which address it asked.
+            why = client.masked(str(e))
+            stages.end(stage.LOGIN_KEY, stage.FAILED, requests=client.request_count, detail=why)
+            raise RuntimeError(f"authentication failed: {why}") from e
         except RequestBudgetExhausted as e:
             # Not a refused login: the run may send too little to log in at all.
-            why = f"the request budget of {e.limit} was reached before the login was complete"
+            why = f"{e.reached} before the login was complete"
             stages.end(stage.LOGIN_KEY, stage.FAILED, requests=client.request_count, detail=why)
             raise RuntimeError(why) from e
         # (A halt during the login is not caught here: it ends the run as a
@@ -1333,10 +1558,7 @@ def _run_scan(
                 accounts_note.append(f"account '{label}' could not sign in: {str(e)[:160]}")
                 continue
             except RequestBudgetExhausted as e:
-                accounts_note.append(
-                    f"account '{label}' was not signed in: the request budget of {e.limit} "
-                    "was reached"
-                )
+                accounts_note.append(f"account '{label}' was not signed in: {e.reached}")
                 break
             check_ctx.accounts.append(Account(label, rank, their, name=name))
 
@@ -1361,6 +1583,63 @@ def _run_scan(
                 rf.endpoint,
             )
         raw_pairs.append((rf, func_id))
+
+    floor = Severity(scan.severity_floor)
+
+    def stored_form(rf: RawFinding, func_id: uuid.UUID | None) -> NormalizedFinding:
+        """A finding as the store takes it: normalized, masked, its proof cut
+        to size."""
+        # Every account's secrets, not the scan's own session's alone: a check
+        # that asks as another account has that account's session in its
+        # answers.
+        scrub = getattr(client, "masked", None)
+        if scrub is None and auth_session is not None:
+            scrub = auth_session.scrubber()
+        n = normalize(rf, str(target.id))
+        if func_id is not None:
+            n.extra["catalog_function_id"] = func_id
+        if scrub is not None:
+            # Belt-and-braces: a credential must never land in saved evidence,
+            # even if a probe echoed the authenticated request back to us.
+            n.evidence = scrub(n.evidence)
+        # The proof is masked here, where the run's mask is: with the mask of
+        # the moment each request was sent, and with the mask as it is now.
+        n.proof = [
+            exchanges.stored(p, scrub or exchanges.no_mask, position)
+            for position, p in enumerate(rf.proof[: exchanges.MAX_PER_FINDING])
+        ]
+        if project.keep_screenshots:
+            n.screenshot = rf.screenshot
+        return n
+
+    # What each stage found is written down as the stage ends, apart from the
+    # run's own transaction (app/scanning/checkpoints.py): a run that never
+    # gets to store its findings is closed out with what is there.
+    save_checkpoint = (
+        CheckpointWriter(scan_id, write_checkpoint, authenticated=auth_session is not None)
+        if write_checkpoint is not None
+        else None
+    )
+    checkpointed = 0
+
+    def checkpoint(stage_key: str) -> None:
+        """Write down what was found since the last checkpoint, as
+        ``stage_key``'s. Never the reason a run breaks."""
+        nonlocal checkpointed
+        fresh, checkpointed = raw_pairs[checkpointed:], len(raw_pairs)
+        if save_checkpoint is None or not fresh:
+            return
+        try:
+            save_checkpoint(
+                stage_key,
+                [
+                    stored_form(rf, func_id)
+                    for rf, func_id in fresh
+                    if _meets_floor(rf.severity, floor)
+                ],
+            )
+        except Exception:
+            log.exception("could not checkpoint stage %s of scan %s", stage_key, scan_id)
 
     # Requests each baseline check sent, for the per-check coverage report.
     check_requests: dict[str, int] = {}
@@ -1427,13 +1706,19 @@ def _run_scan(
             )
             cleanup.callback(renderer.close)
 
-        def rendered(url: str) -> render.Rendered | None:
+        def script_text(url: str) -> str | None:
+            """One of the target's script files, read once per run for the
+            crawl and for the client-scripts check alike."""
+            script = checks._script(client, url, check_ctx)
+            return script.text if script is not None else None
+
+        def rendered(url: str, routes: tuple[str, ...] = ()) -> render.Rendered | None:
             """One page as the browser shows it. A browser that breaks is the
             end of rendering, not of the crawl."""
             if renderer is None:
                 return None
             try:
-                return renderer.render(url)
+                return renderer.render(url, routes=routes)
             except (ScanHalted, RequestBudgetExhausted):
                 raise
             except Exception as e:
@@ -1450,6 +1735,7 @@ def _run_scan(
             skip=client.would_skip,
             on_page=crawl_progress,
             render=rendered if renderer is not None else None,
+            scripts=script_text,
         )
     # Per-page contexts: the scan's own, plus the parameter names the crawl saw
     # on that page added to its reflection and redirect probes.
@@ -1531,6 +1817,25 @@ def _run_scan(
         except Exception:
             log.exception("asking the browser about a page's script failed in scan %s", scan_id)
 
+    def dom_xss_of_views() -> None:
+        """…and about the views an application drawn in the browser keeps in
+        the fragment: each with the parameters it was seen to hand on to the
+        application's own API."""
+        if renderer is None or crawler is None:
+            return
+        for page_url, route, name in dom_xss.views_to_ask(crawler.views):
+            if not renderer.alive:
+                return
+            if client.would_skip(page_url) is not None:
+                continue
+            try:
+                for rf in dom_xss.check_view(renderer, page_url, route, name):
+                    keep(rf)
+            except (ScanHalted, RequestBudgetExhausted):
+                raise
+            except Exception:
+                log.exception("asking the browser about a view failed in scan %s", scan_id)
+
     def run_baseline(tc: TestClass) -> None:
         given = pages_given.setdefault(tc.value, [])
         base_ctx = context_for(urlsplit(target.base_url).path or "/")
@@ -1557,7 +1862,7 @@ def _run_scan(
         for page in crawler.checkable() if crawler is not None else ():
             given.append(page.url)
             reflected: set[str] = set()
-            for rf in checks.iter_check(tc, client, page.url, context_for(page.path)):
+            for rf in checks.iter_check(tc, client, page.url, context_for(page.key or page.path)):
                 keep(rf)
                 confirm_xss(rf, page.url)
                 if rf.cwe == "CWE-79":
@@ -1566,6 +1871,43 @@ def _run_scan(
                 # …and what the server does not write back, the page's own
                 # script may: asked of the browser, where there is one.
                 dom_xss_of(page.url, tuple(page.params), reflected)
+        if tc == TestClass.INPUT_REFLECTION:
+            dom_xss_of_views()
+        if tc == TestClass.OPEN_REDIRECT and crawler is not None:
+            # An address that sent the visitor elsewhere is no page, so the
+            # loop above never came to it — and it is the first to ask
+            # whether a parameter decides where. Its own parameters, not
+            # the list's: it is known to take them.
+            for page in crawler.redirecting[:MAX_REDIRECTING_ASKED]:
+                given.append(page.url)
+                own = replace(
+                    check_ctx,
+                    found_params=tuple(page.params),
+                    wordlists=replace(check_ctx.wordlists, redirect_params=tuple(page.params)),
+                )
+                for rf in checks.iter_check(tc, client, page.url, own):
+                    keep(rf)
+        if tc in place_probes.CHECKS:
+            # …and the places the check did not reach by asking about query
+            # parameters: the path, a few request headers, the cookies the
+            # application set (scanning/place_probes.py).
+            asked_of = place_probes.chosen(places_of_run(), client, family=tc.value)
+            learn()
+            asked_of = [
+                asked_of[i]
+                for i in director.order(
+                    tc.value,
+                    ai_director.READ_ONLY,
+                    [p.shape() for p in asked_of],
+                    notes.document(),
+                    client.budget_left,
+                )
+            ]
+            for place in asked_of:
+                for rf in place_probes.run(tc, client, place, check_ctx, of_run=tactic_run):
+                    keep(rf, uuid.UUID(place.function_id) if place.function_id else None)
+            if asked_of:
+                given.extend(dict.fromkeys(pl.url for pl in asked_of))
         if tc == TestClass.INPUT_REFLECTION and renderer is not None:
             # The browser was kept for this check; nothing after it needs one.
             renderer.close()
@@ -1603,6 +1945,149 @@ def _run_scan(
     check_ctx.functions.extend(
         api_functions or api_attacks.functions_of(scan.plan.get("account_functions") or [])
     )
+    # The functions a person marked as only reading, though they are sent by
+    # POST: the one POST a scan without both keys sends (decided one function
+    # at a time, in the Function Catalog).
+    client.reads_only = tuple(api_attacks.reads_only_addresses(api_functions, target.base_url))
+
+    # What the tactics of this run are handed, and what they learn
+    # (scanning/tactics.py): the keys the run holds, and its facts.
+    attack_state = attacks.state_of(client)
+    attack_state.values = run_values
+    # What the project's Rules of Engagement allow beside both keys.
+    attack_state.proof_allowed = allow_destructive and bool(project.allow_proof)
+    attack_state.filters_in_scope = allow_destructive and bool(project.filters_in_scope)
+    # Which of the run's allowed moves comes first: the engine's own order,
+    # or — where the AI level says so — a model's (ai/director.py).
+    director.masks_with(client.masked)
+    tactic_run = tactics.Run(
+        client,
+        check_ctx,
+        both_keys=allow_destructive,
+        proof_allowed=attack_state.proof_allowed,
+        filters_in_scope=attack_state.filters_in_scope,
+        values=run_values,
+    )
+    # Every place of the target a value can be put in, as this run knows
+    # them (scanning/places.py): filled once, from what the run has by then.
+    run_places = places.Places()
+    places_filled = False
+
+    def places_of_run() -> places.Places:
+        """The run's places: the parameters and the path of each address the
+        crawl read and of the base URL, the cookies their answers set that
+        are not the session, the request headers of a few of them, and the
+        parameters of each approved function that is read."""
+        nonlocal places_filled
+        if places_filled:
+            return run_places
+        places_filled = True
+        addresses: list[tuple[str, tuple[str, ...]]] = [(target.base_url, ())]
+        if crawler is not None:
+            addresses += [(pg.url, tuple(pg.params)) for pg in crawler.checkable()]
+            # An address that sent the visitor elsewhere is no page, and its
+            # parameters are the first to ask whether one decides where.
+            addresses += [(pg.url, tuple(pg.params)) for pg in crawler.redirecting]
+        for page in scan.plan.get("pages") or [] if crawler is None else ():
+            if isinstance(page, dict) and isinstance(page.get("url"), str):
+                addresses.append((page["url"], ()))
+        # A cookie the session holds is the session's, whatever it is named.
+        session_cookies = list(auth_session.cookies()) if auth_session is not None else []
+        with_headers = 0
+        kinds_of_page: set[str] = set()
+        for url, names in addresses:
+            run_places.extend(places.of_address(url, names=names))
+            run_places.extend(places.of_path(url))
+            answer = check_ctx.pages.get(url)
+            if answer is not None:
+                run_places.extend(
+                    places.of_cookies(
+                        url, answer.headers.get("set-cookie", ""), session_names=session_cookies
+                    )
+                )
+            kind = path_template(urlsplit(url).path or "/")
+            if with_headers < place_probes.MAX_HEADER_ADDRESSES and kind not in kinds_of_page:
+                kinds_of_page.add(kind)
+                with_headers += 1
+                run_places.extend(places.of_headers(url, user_agent=user_agent))
+        for function in api_functions:
+            run_places.extend(places.of_function(function, target.base_url, api_attacks.sample))
+            run_places.extend(api_attacks.read_only_places(function, target.base_url))
+        # What a page's script tried to send: its fields. Never asked about
+        # by a check that reads; attacked, with both keys, by the classes
+        # that attack a place of any kind.
+        for method, url, ctype, body, page_url in crawler.seen_bodies if crawler else ():
+            run_places.extend(places.of_body(method, url, ctype, body, page=page_url))
+        return run_places
+
+    # The run's notes (scanning/facts.py), and the follow-ups it took
+    # (scanning/followups.py): (rule, place) pairs.
+    notes = facts.Notes()
+    followed: set[tuple[str, str]] = set()
+    # Per (class, place): the facts that pointed the class at it.
+    led_there: dict[tuple[str, tuple[str, str, str, str]], str] = {}
+
+    def learn() -> None:
+        """Take in what the tactics and the classes have learned so far."""
+        notes.take(tactic_run.facts)
+        for kind, value, where in attack_state.learned:
+            notes.add(kind, value, where, "attack class")
+
+    def where_a_fact_points(kind: str, wanted: str) -> set[str]:
+        """The places the run's facts of ``kind`` were seen at, as a place
+        is named in a fact."""
+        return {f.place for f in notes.of(kind) if f.place and wanted in f.value}
+
+    def attack_places(dc: DestructiveClass | None = None) -> list[places.Place]:
+        """The places beyond forms and links that the two-key classes
+        attack: first those a fact of this run points at — a follow-up: the
+        place where a database complained is where the SQL class begins —
+        then a field of a body a script sends, the path, the cookies, the
+        headers."""
+        order = {
+            places.JSON: 0, places.FORM: 0, places.PATH: 1, places.COOKIE: 2, places.HEADER: 3,
+        }  # fmt: skip
+        learn()
+        pointed: set[str] = set()
+        rule = ""
+        if dc == DestructiveClass.ACTIVE_SQL_INJECTION:
+            pointed, rule = where_a_fact_points(facts.DATABASE, ""), "sql_at_the_error"
+        elif dc == DestructiveClass.COMMAND_INJECTION:
+            pointed = {
+                f.place for f in notes.of(facts.EVALUATES) if f.place and "operator" not in f.value
+            }
+            rule = "command_where_a_value_is_run"
+
+        def named(p: places.Place) -> str:
+            method, path, kind, name = p.key
+            return f"{method} {path} ({kind} {name})"
+
+        found = [
+            p
+            for p in places_of_run()
+            if p.kind in order and (p.kind != places.FORM or p.source == places.BROWSER)
+        ]
+        first = [p for p in found if named(p) in pointed]
+        followed.update((rule, named(p)) for p in first)
+        for p in first:
+            led_there[(dc.value if dc else "", p.key)] = "; ".join(
+                f"{f.kind}: {f.value}" for f in notes if f.place == named(p)
+            )
+        rest = sorted((p for p in found if named(p) not in pointed), key=lambda p: order[p.kind])
+        if dc is not None:
+            # What a follow-up points at stays first; of the rest, which
+            # comes first is the director's to say.
+            rest = [
+                rest[i]
+                for i in director.order(
+                    dc.value,
+                    ai_director.BOTH_KEYS,
+                    [p.shape() for p in rest],
+                    notes.document(),
+                    client.budget_left,
+                )
+            ]
+        return [*first, *rest]
 
     def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
         """Every answer the check went by: the requests it sent, and the pages
@@ -1618,8 +2103,61 @@ def _run_scan(
                 sent.append(RequestRecord(url, "GET", True, page.status))
         return sent
 
+    # A limit of the run that ends everything after it — the request budget,
+    # the time limit, a target that stays silent — and how the stages that
+    # were not run for it say so.
+    budget_spent = False
+    spent_why = ""
+    silent_stages = 0
+
+    def limit_met(e: RequestBudgetExhausted) -> str:
+        """Note a limit the run met while it was asking, and say how the
+        stage that met it ended. A final one ends every later stage too; a
+        target that stopped answering ends this one, and the next asks."""
+        nonlocal budget_spent, spent_why
+        if e.final:
+            budget_spent = True
+            spent_why = (
+                e.reached
+                if isinstance(e, TimeLimitReached | TargetNotAnswering)
+                else "the request budget was reached"
+            )
+        if e.reached not in partial:
+            partial.append(e.reached)
+        return f"stopped — {e.reached}"
+
+    def target_silent() -> bool:
+        """Whether the target stopped answering and, asked once more, still
+        does not: the stage about to start is then not run. Three stages in a
+        row that find it so, and the rest of the run stops asking."""
+        nonlocal budget_spent, spent_why, silent_stages
+        if budget_spent:
+            return False
+        try:
+            answers = client.answering(target.base_url)
+        except RequestBudgetExhausted as e:
+            limit_met(e)
+            return False
+        if answers:
+            silent_stages = 0
+            return False
+        silent_stages += 1
+        if NOT_ANSWERING not in partial:
+            partial.append(NOT_ANSWERING)
+        if silent_stages >= SILENT_STAGES_END_THE_RUN:
+            budget_spent, spent_why = True, NOT_ANSWERING
+        return True
+
+    def engine_not_run() -> str:
+        """Why an engine is not started ("" = it is)."""
+        if budget_spent:
+            return spent_why
+        left = client.seconds_left
+        if left is not None and left < MIN_ENGINE_SECONDS:
+            return limit_met(TimeLimitReached(client.max_seconds)).removeprefix("stopped — ")
+        return NOT_ANSWERING if target_silent() else ""
+
     try:
-        budget_spent = False
         if crawler is not None:
             request_log.check = stage.CRAWL_KEY
             stages.begin(stage.CRAWL_KEY, stage.CRAWL)
@@ -1635,10 +2173,8 @@ def _run_scan(
                         crawler._render = None
                 crawler.run()
             except RequestBudgetExhausted as e:
-                budget_spent = True
                 crawl_state = stage.STOPPED
-                crawl_detail = f"stopped — the request budget of {e.limit} was reached"
-                partial.append(f"the request budget of {e.limit} was reached")
+                crawl_detail = limit_met(e)
             except ScanHalted:
                 crawl_state = stage.STOPPED
                 crawl_detail = "stopped before it finished"
@@ -1665,8 +2201,31 @@ def _run_scan(
                             f"; {len(crawler.seen_api.calls)} call(s) of the pages' scripts to "
                             "the application's own API kept by their shape (no values)"
                         )
+                        # …and those of them that only read are asked about
+                        # in this run, by the checks that ask as an account
+                        # and send nothing but GET (the object-access check):
+                        # what a page's own script asked for while the scan
+                        # watched, the scan may ask for again.
+                        known = {(f.method, f.path) for f in check_ctx.functions}
+                        check_ctx.functions.extend(
+                            f
+                            for f in api_attacks.functions_of(
+                                seen_api.read_functions(crawler.seen_api, target.base_url)
+                            )
+                            if (f.method, f.path) not in known
+                        )
                     if renderer.stats.error:
                         partial.append("the crawl's pages were not all rendered in a browser")
+                if crawler.mined_queued:
+                    crawl_detail = "; ".join(
+                        p
+                        for p in (
+                            crawl_detail,
+                            f"{crawler.mined_queued} address(es) the pages' scripts name were "
+                            "asked for like links",
+                        )
+                        if p
+                    )
                 stages.end(
                     stage.CRAWL_KEY, crawl_state, requests=crawl_requests, detail=crawl_detail
                 )
@@ -1674,9 +2233,10 @@ def _run_scan(
                 # signed out by the session checks.
                 check_ctx.logout_links.extend(crawler.logout_links)
         for tc in baseline_classes:
-            if budget_spent:
+            silent = target_silent()
+            if budget_spent or silent:
                 check_requests[tc.value] = 0
-                check_detail[tc.value] = "not run — the request budget was reached"
+                check_detail[tc.value] = f"not run — {spent_why if budget_spent else NOT_ANSWERING}"
                 stages.skip(tc.value, check_detail[tc.value])
                 continue
             if tc in NETWORK_TEST_CLASSES and not port_scan_allowed:
@@ -1769,9 +2329,7 @@ def _run_scan(
                     if away:
                         turned_away.append(tc.value)
             except RequestBudgetExhausted as e:
-                budget_spent = True
-                check_detail[tc.value] = f"stopped — the request budget of {e.limit} was reached"
-                partial.append(f"the request budget of {e.limit} was reached")
+                check_detail[tc.value] = limit_met(e)
             except ScanHalted:
                 check_detail[tc.value] = "stopped before it finished"
                 raise
@@ -1797,6 +2355,7 @@ def _run_scan(
                     detail=check_detail.get(tc.value, "")
                     or ("" if tc in checks.HOST_LEVEL_CHECKS else _templated_note(templated)),
                 )
+                checkpoint(tc.value)
 
         if unseen:
             partial.append(
@@ -1852,6 +2411,18 @@ def _run_scan(
                 tuple(zap.Seed(m, u, b) for m, u, b in requests_to_attack),
                 stored_xss=bool(scan.plan.get("zap_active_stored_xss")),
             )
+
+        # What runs after the engines: the classes that need both keys.
+        more_follows = allow_destructive and bool(_destructive_classes(scan))
+
+        def engine_budget() -> int | None:
+            return engine_share(
+                client.budget_left,
+                int(scan.plan.get("estimated_requests") or 0),
+                client.sent,
+                more_follows=more_follows,
+            )
+
         engine_raw, engines_report = _run_engines(
             engine_classes,
             target.base_url,
@@ -1870,8 +2441,13 @@ def _run_scan(
             halt_check=halted_now,
             timeout=nuclei_timeout,
             # A scan scoped to approved functions gives their addresses to the
-            # external engines as well as to the built-in checks.
-            urls=engine_urls(target.base_url, scoped, tsettings.excluded_paths),
+            # external engines as well as to the built-in checks — and the
+            # pages its crawl found that take parameters.
+            urls=with_crawled(
+                engine_urls(target.base_url, scoped, tsettings.excluded_paths),
+                crawler,
+                client.would_skip,
+            ),
             zap_timeout=int(
                 scan.plan.get("zap_timeout_seconds", scan_settings.DEFAULTS.zap_timeout_seconds)
             ),
@@ -1886,6 +2462,15 @@ def _run_scan(
             severity_floor=Severity(scan.severity_floor),
             auth=auth_session,
             results=engine_results,
+            # The run's request budget, its request log: an engine's traffic
+            # is the run's traffic.
+            budget_left=engine_budget,
+            spent=client.count_external,
+            record=log_engine_requests,
+            # …and so are its limits: the time that is left, a target that
+            # no longer answers.
+            not_run=engine_not_run,
+            seconds_left=lambda: client.seconds_left,
         )
         if zap_attack is not None and TestClass.ZAP.value in engines_report:
             # A pause ZAP reported is asked again by the scan's own client:
@@ -1897,6 +2482,8 @@ def _run_scan(
                 entry["findings"] = max(0, int(entry.get("findings", 0)) - len(not_filed))
         for rf in engine_raw:
             raw_pairs.append((rf, None))
+        if engine_classes:
+            checkpoint("+".join(tc.value for tc in engine_classes))
         if zap_attack is not None and TestClass.ZAP.value in engines_report:
             _after_zap_attack(
                 engines_report[TestClass.ZAP.value],
@@ -1929,12 +2516,14 @@ def _run_scan(
                         "detail": destructive.NOT_IMPLEMENTED,
                     }
                     continue
-                if budget_spent:
-                    stages.skip(dc.value, "not run — the request budget was reached")
+                silent = target_silent()
+                if budget_spent or silent:
+                    not_run = f"not run — {spent_why if budget_spent else NOT_ANSWERING}"
+                    stages.skip(dc.value, not_run)
                     attack_report[dc.value] = {
                         "available": True,
                         "requests": 0,
-                        "detail": "not run — the request budget was reached",
+                        "detail": not_run,
                     }
                     continue
                 request_log.check = dc.value
@@ -1971,6 +2560,32 @@ def _run_scan(
                                 rf,
                                 uuid.UUID(function.function_id) if function.function_id else None,
                             )
+                    for passed in attacks.filter_findings(client):
+                        # A filter that can be passed: a finding of its own.
+                        passed.test_class = dc.value
+                        keep(passed)
+                    if dc in attacks.PLACE_CLASSES and destructive._built_in(dc):
+                        # …and the places no form and no link shows: the
+                        # path, a cookie, a request header, a field of a body
+                        # a page's script sends (scanning/places.py).
+                        for place in attack_places(dc):
+                            found_there = attacks.check_place(dc, client, place)
+                            if found_there is not None:
+                                found_there.test_class = dc.value
+                                led = led_there.get((dc.value, place.key))
+                                if led:
+                                    # What led to it, kept with it: the first
+                                    # line of an attack path.
+                                    found_there.evidence = followups.reached(
+                                        found_there.evidence, led
+                                    )
+                                keep(
+                                    found_there,
+                                    uuid.UUID(place.function_id) if place.function_id else None,
+                                )
+                        for passed in attacks.filter_findings(client):
+                            passed.test_class = dc.value
+                            keep(passed)
                     if dc == DestructiveClass.API_ACCESS_CONTROL and api_functions:
                         # …and the functions that write to an object, sent as
                         # another account (scanning/api_objects.py).
@@ -2013,10 +2628,8 @@ def _run_scan(
                         ):
                             keep(rf)
                 except RequestBudgetExhausted as e:
-                    budget_spent = True
                     dc_state = stage.STOPPED
-                    dc_detail = f"stopped — the request budget of {e.limit} was reached"
-                    partial.append(f"the request budget of {e.limit} was reached")
+                    dc_detail = limit_met(e)
                 except ScanHalted:
                     dc_state, dc_detail = stage.STOPPED, "stopped before it finished"
                     raise
@@ -2053,6 +2666,7 @@ def _run_scan(
                         # what this run asked about again (app/findings_scope.py).
                         "asked": destructive.asked(client, dc),
                     }
+                    checkpoint(dc.value)
     except ScanHalted:
         halted = True
         # The kill switch outranks the rest: if it is set, the scan was killed.
@@ -2090,50 +2704,14 @@ def _run_scan(
     # fold duplicates, and store it.
     stages.begin(stage.STORE_KEY, stage.STORE)
     _show(scan_id, {"phase": "store", "found": len(raw_pairs)})
-    floor = Severity(scan.severity_floor)
     normalized: list[NormalizedFinding] = []
     below_floor: dict[str, int] = {}
-    # Every account's secrets, not the scan's own session's alone: a check
-    # that asks as another account has that account's session in its answers.
-    scrub = getattr(client, "masked", None)
-    if scrub is None and auth_session is not None:
-        scrub = auth_session.scrubber()
     for rf, func_id in raw_pairs:
         if not _meets_floor(rf.severity, floor):
             below_floor[rf.test_class] = below_floor.get(rf.test_class, 0) + 1
             continue
-        n = normalize(rf, str(target.id))
-        if func_id is not None:
-            n.extra["catalog_function_id"] = func_id
-        if scrub is not None:
-            # Belt-and-braces: a credential must never land in saved evidence,
-            # even if a probe echoed the authenticated request back to us.
-            n.evidence = scrub(n.evidence)
-        # The proof is masked here, where the run's mask is: with the mask of
-        # the moment each request was sent, and with the mask as it is now.
-        n.proof = [
-            exchanges.stored(p, scrub or exchanges.no_mask, position)
-            for position, p in enumerate(rf.proof[: exchanges.MAX_PER_FINDING])
-        ]
-        if project.keep_screenshots:
-            n.screenshot = rf.screenshot
-        normalized.append(n)
-
-    # One finding per fingerprint. Where two checks report the same weakness
-    # in the same place — the reflection check saw a database error, the
-    # destructive class made the database answer — the one that showed more
-    # is kept: the higher severity, then the higher confidence.
-    by_fp: dict[str, NormalizedFinding] = {}
-    for n in normalized:
-        had = by_fp.get(n.fingerprint)
-        if had is None or _weight(n) > _weight(had):
-            by_fp[n.fingerprint] = n
-    # One finding per place: a page the run reached under two spellings
-    # (``/docs`` and ``/docs/``, two session ids in the path) is one page.
-    by_place: dict[tuple, NormalizedFinding] = {}
-    for n in by_fp.values():
-        by_place.setdefault(_same_finding_key(n), n)
-    found = list(by_place.values())
+        normalized.append(stored_form(rf, func_id))
+    found = _folded(normalized)
 
     # Whether the run carried a session, and how that session stood at the end
     # (none, verified, unverified or lost — as far as the client says).
@@ -2241,7 +2819,12 @@ def _run_scan(
             # Left out on purpose, and said so: not a check cut short.
             coverage[tc.value]["skipped_paths"] = templated
             coverage[tc.value]["held_back"] = _templated_note(templated)
-    addresses = [urlsplit(u).path or "/" for u in engine_urls(target.base_url, scoped)]
+    addresses = list(
+        dict.fromkeys(
+            urlsplit(u).path or "/"
+            for u in with_crawled(engine_urls(target.base_url, scoped), crawler, client.would_skip)
+        )
+    )
     for name, entry in engines_report.items():
         coverage[name] = {**entry, "findings": kept.get(name, 0)}
         coverage[name]["below_floor"] = below_floor.get(name, 0)
@@ -2283,7 +2866,9 @@ def _run_scan(
             "pages": [p.path for p in crawler.checkable()],
             # The parameter names it read off each page, which joined that
             # page's reflection and redirect probes.
-            "params": {p.path: list(p.params) for p in crawler.pages.values() if p.params},
+            "params": {
+                (p.key or p.path): list(p.params) for p in crawler.pages.values() if p.params
+            },
             "discovered": len(crawler.pages),
             # How many inputs the pages ask a visitor to fill in, and how each
             # is sent (app/scanning/inputs.py). The inventory itself is stored
@@ -2291,6 +2876,9 @@ def _run_scan(
             "inputs": crawler.inputs.counts(),
             "inputs_truncated": crawler.inputs.truncated,
             "fetched": crawler.fetched,
+            # Addresses asked that were no page: an API's answer, a redirect
+            # elsewhere, an error, the first page again under another path.
+            "others": crawler.others,
             # The page cap was reached with links still unvisited.
             "truncated": crawler.truncated,
             "skipped": dict(crawler.skipped),
@@ -2299,6 +2887,45 @@ def _run_scan(
             **({"rendered": renderer.stats.pages} if renderer is not None else {}),
             **({"seen_api": len(crawler.seen_api.calls)} if crawler.seen_api.calls else {}),
         }
+
+    # What the run learned, and what that makes due that it did not take.
+    learn()
+    base_answer = check_ctx.pages.get(target.base_url)
+    if base_answer is not None:
+        for header in ("server", "x-powered-by"):
+            said = (base_answer.headers.get(header) or "").strip()
+            if said:
+                notes.add(facts.TECHNOLOGY, f"{header}: {said}"[:200], "", "response header")
+    for rf in found:
+        if rf.param.startswith("secret:"):
+            # Its kind and where it stands: never the value.
+            notes.add(facts.CREDENTIAL, rf.param[len("secret:") :], rf.endpoint, "client scripts")
+    if crawler is not None:
+        for address in crawler.mined.endpoints:
+            page = crawler.pages.get(address.split("?", 1)[0])
+            if page is not None and page.answered_ok:
+                notes.add(facts.ENDPOINT, page.path, "", "a script file")
+    forms_with: dict[str, set[str]] = {"password": set(), "file": set()}
+    for entry in crawler.inputs.entries if crawler is not None else ():
+        if entry.kind in forms_with and (entry.form_action or entry.page):
+            forms_with[entry.kind].add(urlsplit(entry.form_action or entry.page).path or "/")
+    run_holds = followups.Held(
+        both_keys=allow_destructive,
+        families=frozenset(
+            [tc.value for tc in baseline_classes]
+            + [str(d) for d in scan.plan.get("destructive_classes") or [] if allow_destructive]
+        ),
+        login_forms=tuple(sorted(forms_with["password"]))[:10],
+        upload_forms=tuple(sorted(forms_with["file"]))[:10],
+        seen_calls=len(crawler.seen_api.calls) if crawler is not None else 0,
+        accounts=len(check_ctx.accounts),
+        filters_in_scope=attack_state.filters_in_scope,
+    )
+    if run_holds.seen_calls and not followups.why_not(
+        followups.Step(followups.BY_KEY["seen_calls_as_other_accounts"]), run_holds
+    ):
+        followed.add(("seen_calls_as_other_accounts", ""))
+    not_taken = followups.next_steps(notes, run_holds, followed)
 
     requests_blocked = sum(1 for r in client.records if not r.allowed)
     return ScanOutcome(
@@ -2331,6 +2958,13 @@ def _run_scan(
             if crawler is not None
             else None
         ),
+        places=_storable(places_of_run().document(masked=client.masked)),
+        facts=_storable(notes.document(masked=client.masked)) if len(notes) else None,
+        next_steps=_storable(not_taken) if not_taken else None,
+        decisions=_storable(
+            [d.document() for d in director.decisions if d.by == "model" or d.fell_back]
+        )
+        or None,
         flow=learned_flow,
     )
 
@@ -2969,7 +3603,32 @@ def execute(
 
     Requests are logged through ``write_request``; by default they join ``db``'s
     transaction, so they appear when the scan commits. ``detach``: see
-    :func:`run_scan`."""
+    :func:`run_scan`.
+
+    A detached run — one a dispatcher started, which may be out for an hour —
+    also writes down what each of its stages found as the stage ends, in a
+    session of its own (app/scanning/checkpoints.py). They are cleared with
+    the write that stores the run's findings, and are what the run is closed
+    out with where it never got to that write."""
+    with contextlib.ExitStack() as held:
+        write_checkpoint = None
+        if detach:
+            try:
+                write_checkpoint, close_checkpoints = checkpoints.live_writer(get_sessionmaker())
+                held.callback(close_checkpoints)
+            except Exception:  # a safety net that cannot be hung is not why a scan fails
+                log.exception("scan %s runs without checkpoints", scan.id)
+        return _execute(db, scan, write_request, detach=detach, write_checkpoint=write_checkpoint)
+
+
+def _execute(
+    db: Session,
+    scan: Scan,
+    write_request: Callable[[ScanRequest], None] | None,
+    *,
+    detach: bool,
+    write_checkpoint: Callable[[ScanCheckpoint], None] | None,
+) -> Scan:
     scan.status = ScanStatus.RUNNING
     scan.started_at = scan.started_at or datetime.now(UTC)
     db.flush()
@@ -2986,7 +3645,9 @@ def execute(
         len(scan.test_classes or []),
     )
     try:
-        outcome = run_scan(db, scan, write_request, detach=detach)
+        outcome = run_scan(
+            db, scan, write_request, detach=detach, write_checkpoint=write_checkpoint
+        )
     except ScanHalted as e:  # halted before any probe could be collected (e.g. at login)
         scan.requests_made = e.requests_made
         scan.requests_blocked = e.requests_blocked
@@ -3016,7 +3677,7 @@ def execute(
         return scan
     except ScanAborted as e:
         scan.status = ScanStatus.FAILED
-        scan.error = str(e)[:1000]
+        scan.error = _masked(scan_id, str(e))[:1000]
         scan.requests_made = e.requests_made
         scan.requests_blocked = e.requests_blocked
         scan.finished_at = datetime.now(UTC)
@@ -3031,17 +3692,21 @@ def execute(
         # the scan failed. Start a new one; what the failed one held is gone
         # either way.
         db.rollback()
+        why = _masked(scan_id, str(e))
         scan.status = ScanStatus.FAILED
-        scan.error = _storable(str(e)[:1000])
+        scan.error = _storable(why[:1000])
         scan.started_at = scan.started_at or started_at
         scan.finished_at = datetime.now(UTC)
         # What it sent, it sent: a failed scan is not one that made no requests.
         scan.requests_made, scan.requests_blocked = _TRAFFIC.get(scan_id, (0, 0))
-        _close_out(scan, stage.FAILED, _storable(str(e)[:200]))
+        _close_out(scan, stage.FAILED, _storable(why[:200]))
+        # …and what its stages had found before it broke is not lost with it.
+        salvage(db, scan)
         db.flush()
         _log_end(scan)
         return scan
     finally:
+        _MASKS.pop(scan_id, None)
         _PROGRESS.pop(scan_id, None)
         _STAGES.pop(scan_id, None)
         _ACTIVE.discard(scan_id)
@@ -3068,6 +3733,40 @@ def execute(
         scan.found_spec = outcome.found_spec
     if outcome.seen_api is not None:
         scan.seen_api = outcome.seen_api
+    if outcome.places is not None:
+        scan.places = outcome.places
+    if outcome.next_steps is not None:
+        scan.next_steps = outcome.next_steps
+    for position, decided in enumerate(outcome.decisions or []):
+        # What the director decided, and what a model was shown: on record.
+        db.add(
+            AiDecision(
+                scan_id=scan.id,
+                project_id=scan.project_id,
+                position=position,
+                family=str(decided.get("family", ""))[:64],
+                tier=str(decided.get("tier", ""))[:16],
+                by=str(decided.get("by", ""))[:16],
+                fell_back=str(decided.get("fell_back", ""))[:300],
+                candidates=int(decided.get("candidates") or 0),
+                chosen=list(decided.get("chosen") or []),
+                why=str(decided.get("why", ""))[:300],
+                mode=str(decided.get("mode", ""))[:32],
+                model=str(decided.get("model", ""))[:80],
+                usage=dict(decided.get("usage") or {}),
+                prompt=str(decided.get("prompt", "")),
+                prompt_sha256=str(decided.get("prompt_sha256", ""))[:64],
+                answer=str(decided.get("answer", "")),
+            )
+        )
+    if outcome.facts:
+        # What the run learned is the target's from now on. Never the reason
+        # a scan's own results are lost.
+        try:
+            with db.begin_nested():
+                facts.store(db, scan.target_id, scan.id, outcome.facts)
+        except Exception:
+            log.exception("could not store the facts of scan %s", scan.id)
     if outcome.flow is not None:
         # What a walk learned replaces the flow's chain, and what was said
         # and approved of the earlier one goes with it.
@@ -3075,6 +3774,8 @@ def execute(
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
     scan.timeline = outcome.timeline
+    # The findings are stored: what the stages wrote down on the way goes.
+    checkpoints.clear(db, scan.id)
     if outcome.withdrawn:
         # The gate closed under it; what it found while authorized is kept.
         scan.status = ScanStatus.CANCELLED
@@ -3121,6 +3822,54 @@ def execute(
     return scan
 
 
+KEPT_NOTE = "what its stages had found before that is kept"
+
+
+def salvage(db: Session, scan: Scan) -> int:
+    """Store what a scan's checkpoints hold, for a run that will not store its
+    own findings: its executor is gone, its process was killed, or its own
+    store failed. Returns how many findings were kept (0: it had none).
+
+    The findings go through the same fold and the same store as a run's own.
+    The scan is whoever closes it out's to mark — failed, and why; this adds
+    what was kept to that account, and takes the checkpoints away. In a
+    savepoint: a close-out must never be lost for what it could not salvage.
+    Does not commit."""
+    try:
+        with db.begin_nested():
+            kept = checkpoints.load(db, scan.id)
+            if not kept.findings:
+                checkpoints.clear(db, scan.id)
+                return 0
+            stored = _persist(db, scan, _folded(kept.findings), authenticated=kept.authenticated)
+            checkpoints.clear(db, scan.id)
+    except Exception:
+        log.exception("could not store what scan %s had found before it ended", scan.id)
+        return 0
+    scan.finding_ids = stored.finding_ids
+    scan.findings_total = len(stored.finding_ids)
+    scan.findings_new = stored.new
+    scan.findings_reopened = stored.reopened
+    said = (
+        f"{KEPT_NOTE}: {len(stored.finding_ids)} finding(s) of {len(kept.stages)} stage(s) — "
+        "the stage it was in when it ended is not among them"
+    )
+    scan.partial_reason = "; ".join(part for part in (scan.partial_reason or "", said) if part)
+    if scan.error and KEPT_NOTE not in scan.error:
+        ends = ". Plan the scan again."
+        scan.error = (
+            scan.error[: -len(ends)] + f"; {KEPT_NOTE}" + ends
+            if scan.error.endswith(ends)
+            else f"{scan.error}; {KEPT_NOTE}"
+        )
+    log.warning(
+        "scan %s: kept %d finding(s) its stages had written down before it ended",
+        scan.id,
+        len(stored.finding_ids),
+    )
+    return len(stored.finding_ids)
+
+
 def recover_interrupted(db: Session, owner: str | None = None) -> int:
     """Fail scans left 'running' by a process that has since died.
 
@@ -3148,6 +3897,7 @@ def recover_interrupted(db: Session, owner: str | None = None) -> int:
         scan.status = ScanStatus.FAILED
         scan.error = "Interrupted: the service restarted during this run. Plan the scan again."
         scan.finished_at = now
+        salvage(db, scan)
     db.flush()
     return len(stuck)
 

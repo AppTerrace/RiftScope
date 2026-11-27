@@ -19,6 +19,14 @@ It is deliberately small and polite:
     estimate an upper bound. Of pages that differ only by a number or an
     identifier in the path, a few are fetched (:data:`MAX_PAGES_PER_TEMPLATE`),
     and pages that take parameters are fetched before those that do not.
+  - **What is no page does not use up the page cap.** An address that answers
+    with an API's document, sends the visitor elsewhere, fails, or serves the
+    application's first page again under another path is counted apart,
+    twice as many as pages (:func:`others_cap`): an application drawn in the
+    browser names sixty
+    addresses of its API in its script, and a cap of thirty *pages* spent on
+    them left its pages unread. Addresses that look like pages are asked
+    before those that look like an API's.
   - **Leaves alone what it is told to.** The target's excluded paths, logout
     links and — without the destructive authorization — links named for what
     they do (``/cart/add``, ``?delete=1``) are never queued (``skip``), and
@@ -45,6 +53,7 @@ scripts — ask a visitor to fill in. Nothing is typed into them here.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import re
 from collections import deque
@@ -53,7 +62,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
-from app.scanning import inputs, markup, seen_api
+from app.scanning import inputs, markup, script_routes, seen_api
+from app.scanning.actions import sends_a_message
 from app.scanning.transport import ScopedResponse, url_port
 
 # robots.txt, and at most four sitemap documents: /sitemap.xml, the ones
@@ -65,6 +75,25 @@ SEED_REQUESTS = 5
 MAX_PAGES_PER_TEMPLATE = 3
 # Parameter names kept per page; each one adds a reflection and a redirect probe.
 MAX_PARAMS_PER_PAGE = 10
+# Lists of an API one run follows to an object of theirs: a list is asked
+# for (``/api/orders``), and the first object it shows is asked for at the
+# list's address and its id (``/api/orders/17``) — what a page's script does
+# when a visitor opens one, and the function the checks that ask as another
+# account need to know of.
+MAX_LIST_ITEMS = 20
+# The first segment of a path that is an API's, not a page's: asked after
+# what looks like a page.
+_API_PATH = re.compile(r"^/(?:api|apis|rest|v\d+|graphql|gql|rpc|ajax|json)(?:/|$)", re.I)
+_ITEM_ID = re.compile(r'"id"\s*:\s*(?:(\d{1,18})|"([A-Za-z0-9_\-]{1,64})")')
+
+
+def others_cap(max_pages: int) -> int:
+    """How many addresses a crawl of ``max_pages`` pages may ask beside them
+    that turn out to be no page: an API's answer, a redirect elsewhere, an
+    error, the first page again under another path."""
+    return 2 * max(1, max_pages)
+
+
 # Links remembered beyond the page cap, so a link-heavy page cannot grow the
 # queue without bound.
 _QUEUE_FACTOR = 20
@@ -79,6 +108,9 @@ _STATIC_EXTENSIONS = frozenset(
         "iso", "apk", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv",
     }
 )  # fmt: skip
+# How the crawl counts a form sent by GET that it left alone because it would
+# send a mail or a message (app/scanning/actions.py).
+MESSAGE_FORM = "form that sends a message"
 # Session-ending links are skipped even on an anonymous scan: nothing is gained
 # by requesting them, and a crawl that logs somebody out is a bad guest.
 _LOGOUT_MARKERS = ("logout", "signout", "sign-out", "log-out", "/logoff")
@@ -96,27 +128,76 @@ _ROBOTS_LINE_RE = re.compile(r"^\s*(sitemap|allow)\s*:\s*(\S+)", re.IGNORECASE)
 Fetch = Callable[[str], ScopedResponse | None]
 # What a browser showed of a page (app/scanning/render.py: ``Rendered``), or
 # None when it showed nothing. Typed loosely: the crawl reads three lists.
-Render = Callable[[str], Any]
+# Called with the page's address — and, where the page's scripts named views
+# kept in the fragment, with those too (``routes=``).
+Render = Callable[..., Any]
+# The text of one of the target's script files, or None (not served, not a
+# script, past the run's allowance of files).
+ReadScript = Callable[[str], str | None]
+# Script files of the target read for the routes and addresses they name, per
+# run: a site's pages share their bundles.
+MAX_SCRIPTS_MINED = 8
+# Bodies of writes a page's script tried to send that one run keeps.
+MAX_SEEN_BODIES = 40
+# Views kept in the fragment that one run keeps, with what each asked for.
+MAX_VIEWS_KEPT = 80
+# Addresses that sent the visitor elsewhere whose own parameters the
+# open-redirect check asks about.
+MAX_REDIRECTING_ASKED = 5
 # The requests of a rendered page that are queued as pages: a document (a
 # frame), and what its scripts asked for.
 _REQUESTED_AS_PAGES = frozenset({"document", "xhr", "fetch", "eventsource"})
 
 
+# A site may keep all its pages at one path and say which one is meant in a
+# parameter (``index.php?page=about``, ``/?route=product/list``): kept by
+# its path alone, such a site was one page to the crawl. A parameter of one
+# of these names whose value is a name — not a number: ``page=2`` is the
+# second page of a list — says which page it is.
+_ROUTING_PARAMS = frozenset(
+    {
+        "page", "p", "route", "r", "view", "module", "mod", "controller", "c", "action",
+        "act", "do", "task", "option", "section", "tab", "content", "pg", "show",
+    }
+)  # fmt: skip
+_ROUTE_VALUE = re.compile(r"^[A-Za-z][A-Za-z0-9_\-./]{0,60}$")
+# Pages of one path told apart by such a parameter.
+MAX_ROUTED_PAGES_PER_PATH = 20
+
+
+def page_key(path: str, query: list[tuple[str, str]]) -> str:
+    """What a page is known by: its path — and, where a parameter of its
+    address says which page of that path it is, that parameter with it."""
+    for name, value in query:
+        if name.lower() in _ROUTING_PARAMS and _ROUTE_VALUE.match(value):
+            return f"{path}?{name}={value}"
+    return path
+
+
 @dataclass
 class DiscoveredPage:
-    """One page of the target, known by its path."""
+    """One page of the target, known by its path (and by the parameter that
+    says which page it is, where the site keeps its pages at one path)."""
 
     url: str  # as first linked, query included (what the checks request)
     path: str
     depth: int  # link steps from the base URL
+    # What the crawl knows it by (:func:`page_key`): its path, as a rule.
+    key: str = ""
     params: list[str] = field(default_factory=list)  # query / GET-form field names seen
     fetched: bool = False
     status: int | None = None  # the page's answer; None when it gave none
+    # The application's first page, served again under this path (a
+    # single-page application answers every path it does not know with its
+    # shell): not another page.
+    shell: bool = False
 
     @property
     def answered_ok(self) -> bool:
         """Fetched and served (2xx): a page worth running the per-page checks on."""
-        return self.fetched and self.status is not None and 200 <= self.status < 300
+        return (
+            self.fetched and self.status is not None and 200 <= self.status < 300 and not self.shell
+        )
 
 
 class Crawler:
@@ -137,6 +218,8 @@ class Crawler:
         skip: Callable[[str], str | None] | None = None,
         on_page: Callable[[int], None] | None = None,
         render: Render | None = None,
+        scripts: ReadScript | None = None,
+        max_others: int | None = None,
     ) -> None:
         parts = urlsplit(base_url)
         self.base_url = base_url
@@ -144,14 +227,47 @@ class Crawler:
         self._root = f"{parts.scheme}://{parts.netloc}"
         self._fetch = fetch
         self.max_pages = max(1, max_pages)
+        # 0: whatever is asked counts against the page cap (a caller whose
+        # bound is the page cap alone).
+        self.max_others = others_cap(self.max_pages) if max_others is None else max(0, max_others)
         self.max_depth = max(0, max_depth)
         self._skip = skip
         self._on_page = on_page
         self._render = render
+        self._scripts = scripts
+        try:
+            base_query = parse_qsl(parts.query, keep_blank_values=True)
+        except ValueError:
+            base_query = []
+        self._base_key = page_key(parts.path or "/", base_query)
+        # Pages of one path told apart by a routing parameter, per path.
+        self._routed: dict[str, int] = {}
+        # What the pages' scripts named (app/scanning/script_routes.py): the
+        # addresses of the application's own API and the views of its router.
+        # Candidates: each address is asked for like a link, once.
+        self.mined = script_routes.Mined()
+        self.mined_queued = 0  # how many of them were new pages to the crawl
+        self._scripts_read: set[str] = set()
+        self._routes_given: set[str] = set()
         # Pages by path, in the order they were discovered (the base URL first).
         self.pages: dict[str, DiscoveredPage] = {}
         self._queue: deque[DiscoveredPage] = deque()
         self.fetched = 0  # pages requested (not counting the seed files)
+        # Addresses asked that were no page (:func:`others_cap`).
+        self.others = 0
+        # The first page's text, by its digest: served again under another
+        # path it is the application's shell.
+        self._first_page: str = ""
+        # Addresses with a query that sent the visitor to another address:
+        # no page for the per-page checks, and the first place to ask
+        # whether a parameter decides where a visitor is sent.
+        self.redirecting: list[DiscoveredPage] = []
+        # The views kept in the fragment the browser opened: (the document's
+        # address, the view, the names of the parameters its reads of the
+        # application's API carried, those of them sent to a function named
+        # as the view is).
+        self.views: list[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = []
+        self._items_followed = 0
         self.seed_requests = 0
         # Links not followed, by reason — for the scan's coverage note.
         self.skipped: dict[str, int] = {}
@@ -169,6 +285,10 @@ class Crawler:
         # The calls the pages' scripts made to the application's own API, as
         # the browser saw them (app/scanning/seen_api.py): their shape only.
         self.seen_api = seen_api.Seen(self._same_origin)
+        # What the scripts tried to send with a write the browser refused:
+        # (method, url, content type, body, the page). In memory, for this
+        # run's places; never stored.
+        self.seen_bodies: list[tuple[str, str, str, str, str]] = []
 
     # ── results ──────────────────────────────────────────────────────────────
 
@@ -179,10 +299,14 @@ class Crawler:
     def checkable(self) -> list[DiscoveredPage]:
         """Pages to run the per-page checks on: fetched and served, other than
         the base URL itself (which every scan already checks)."""
-        return [p for p in self.pages.values() if p.answered_ok and p.path != self.base_path]
+        return [
+            p for p in self.pages.values() if p.answered_ok and (p.key or p.path) != self._base_key
+        ]
 
-    def params_for(self, path: str) -> tuple[str, ...]:
-        page = self.pages.get(path)
+    def params_for(self, key: str) -> tuple[str, ...]:
+        """The parameter names seen on the page of this key (its path, as a
+        rule: :func:`page_key`)."""
+        page = self.pages.get(key)
         return tuple(page.params) if page is not None else ()
 
     # ── the walk ─────────────────────────────────────────────────────────────
@@ -193,7 +317,7 @@ class Crawler:
         # sees first are queued ahead of a sitemap's (possibly very long) list.
         seeded = self.max_depth < 1
         while self._queue:
-            if self.fetched >= self.max_pages:
+            if self.fetched >= self.max_pages or 0 < self.max_others <= self.others:
                 self.truncated = True
                 break
             self._visit(self._next())
@@ -204,13 +328,56 @@ class Crawler:
 
     def _next(self) -> DiscoveredPage:
         """The page to fetch next: the first in the queue that takes input (a
-        query, a form's fields), else the first. Under a page cap, a page
-        with parameters gives the checks more to look at than one without."""
+        query, a form's fields), else the first that does not look like an
+        address of an API, else the first. Under a page cap, a page with
+        parameters gives the checks more to look at than one without, and a
+        page more than one more answer of an API."""
         for i, page in enumerate(self._queue):
             if page.params:
                 del self._queue[i]
                 return page
+        for i, page in enumerate(self._queue):
+            if not _API_PATH.match(page.path):
+                del self._queue[i]
+                return page
         return self._queue.popleft()
+
+    def _no_page(self) -> None:
+        """What was just fetched was no page: counted beside the page cap."""
+        if self.max_others <= 0:
+            return
+        self.fetched -= 1
+        self.others += 1
+
+    def _follow_list(self, page: DiscoveredPage, text: str) -> None:
+        """Queue the first object a list of an API shows, at the list's
+        address and its id — one a list, :data:`MAX_LIST_ITEMS` a run."""
+        if self._items_followed >= MAX_LIST_ITEMS or "?" in page.url:
+            return
+        leaf = page.path.rstrip("/").rsplit("/", 1)[-1]
+        if not leaf or _NUMBER_RE.match(leaf) or _UUID_RE.match(leaf):
+            return  # an object already, not a list
+        head = text.lstrip()[:4000]
+        # A list at the top, or the one list an envelope holds
+        # ({"status": "success", "data": [{…}, …]}).
+        if not re.match(
+            r'\[\s*\{|\{(?:\s*"[^"]{1,40}"\s*:\s*(?:"[^"]{0,80}"|[\w.+\-]+)\s*,)*'
+            r'\s*"[^"]{1,40}"\s*:\s*\[\s*\{',
+            head,
+        ):
+            return
+        found = _ITEM_ID.search(head)
+        if found is None:
+            return
+        ident = found.group(1) or found.group(2)
+        before = len(self.pages)
+        self._consider(f"{self._root}{page.path.rstrip('/')}/{ident}", page.depth)
+        if len(self.pages) > before:
+            self._items_followed += 1
+            # Asked for next among the addresses of the API: an object is
+            # worth more to the checks than one more list, and what is left
+            # of the allowance may not reach the end of the queue.
+            self._queue.appendleft(self._queue.pop())
 
     def _fetch_page(self, page: DiscoveredPage) -> ScopedResponse | None:
         self.fetched += 1
@@ -248,19 +415,48 @@ class Crawler:
             # "/?lang=en" was crawled no further than its first answer. It is
             # followed, once, and is this page's address from then on.
             again = self._same_page_elsewhere(page, location) if location else None
-            if again is None or self.fetched >= self.max_pages:
+            self._no_page()  # a redirect is no page: the page, if any, is what follows
+            if again is None:
+                if page.params and len(self.redirecting) < self.max_pages:
+                    self.redirecting.append(page)
+                return
+            if self.fetched >= self.max_pages or 0 < self.max_others <= self.others:
                 return
             page.url = again
             resp = self._fetch_page(page)
             if resp is not None and 300 <= resp.status < 400:
                 location = resp.headers.get("location", "")
                 self._consider(_join(page.url, location) if location else None, page.depth)
+                self._no_page()
                 return
         if resp is None:
             return
         if resp.status != 200 or not markup.looks_like_html(
             resp.headers.get("content-type", ""), resp.text
         ):
+            self._no_page()
+            if resp.status == 200 and "json" in resp.headers.get("content-type", "").lower():
+                # An address that answers as an API does is a call to it,
+                # whoever named it — a link, the page's script — and is kept
+                # with the calls the browser saw (app/scanning/seen_api.py).
+                self.seen_api.add("GET", page.url)
+                self._follow_list(page, resp.text or "")
+            return
+        digest = hashlib.sha256((resp.text or "").encode("utf-8", "replace")).hexdigest()
+        if not self._first_page:
+            self._first_page = digest
+        elif (
+            digest == self._first_page
+            and (page.key or page.path) != self._base_key
+            # Only where the application is known to keep its views in the
+            # fragment: there a path it does not know is answered with its
+            # shell. Elsewhere two addresses with one answer are two pages
+            # that may read their address differently.
+            and self.mined.hash_routing
+            and "?" not in page.url
+        ):
+            page.shell = True
+            self._no_page()
             return
         doc = markup.parse(resp.text)
         base = (_join(page.url, doc.base_href) if doc.base_href else None) or page.url
@@ -274,22 +470,78 @@ class Crawler:
         for form in doc.forms:
             if form.method != "GET":
                 continue  # submitting it would be a state-changing request
+            if sends_a_message((name, kind) for name, kind, _value in form.inputs):
+                # Sent by GET, and it takes an e-mail address or a message:
+                # asked like a link and probed like one, it would send a mail
+                # a request. Its address and its fields are left alone.
+                self._note(MESSAGE_FORM)
+                continue
             self._consider(_join(base, form.action or page.url), page.depth + 1, form.fields)
+        routes = self._mine(page, doc, base) if self._scripts is not None else ()
         if self._render is not None:
-            self._add_rendered(page)
+            self._add_rendered(page, routes)
 
-    def _add_rendered(self, page: DiscoveredPage) -> None:
+    def _mine(self, page: DiscoveredPage, doc: markup.Document, base: str) -> tuple[str, ...]:
+        """Read the page's own script files for the addresses and the views
+        they name, and queue the addresses as links. Returns the views kept
+        in the fragment (``#/search``) that no page was yet rendered with:
+        what the browser is to open on this one."""
+        assert self._scripts is not None  # noqa: S101
+        here = script_routes.Mined()
+        for resource in doc.resources:
+            if resource.tag != "script":
+                continue
+            src = _join(base, resource.url)
+            if src is None or not self._same_origin(src):
+                continue
+            src = src.split("#", 1)[0]
+            if src not in self._scripts_read:
+                if len(self._scripts_read) >= MAX_SCRIPTS_MINED:
+                    continue
+                self._scripts_read.add(src)
+                found = script_routes.read(self._scripts(src) or "")
+                self.mined.add(found)
+                here.add(found)
+        before = len(self.pages)
+        # Where the views are kept in the fragment, a path the script names
+        # that is one of its router's views (``/basket`` beside
+        # ``path: "basket"``) is that view: the browser opens it, and asked
+        # for like a link it is the application's first page again.
+        views = {r.strip("/") for r in self.mined.routes} if self.mined.hash_routing else set()
+        for address in here.endpoints:
+            if address.split("?", 1)[0].strip("/") in views:
+                continue
+            self._consider(self._root + address, page.depth + 1)
+        if not self.mined.hash_routing:
+            # Views kept in the path: asked for like links.
+            for route in here.routes:
+                self._consider(f"{self._root}/{route}", page.depth + 1)
+        self.mined_queued += len(self.pages) - before
+        if not self.mined.hash_routing:
+            return ()
+        fresh = [f"#/{r}" for r in self.mined.routes if f"#/{r}" not in self._routes_given]
+        self._routes_given.update(fresh)
+        return tuple(fresh)
+
+    def _add_rendered(self, page: DiscoveredPage, routes: tuple[str, ...] = ()) -> None:
         """Queue what the page shows in a browser, beyond what its HTML names."""
         assert self._render is not None  # noqa: S101
-        shown = self._render(page.url)
+        shown = self._render(page.url, routes=routes) if routes else self._render(page.url)
         if shown is None:
             return
         self.inputs.add_rendered(page.url, getattr(shown, "controls", None) or [])
+        for route, names, own in getattr(shown, "views", None) or []:
+            if len(self.views) < MAX_VIEWS_KEPT:
+                self.views.append((page.url, route, tuple(names), tuple(own)))
         for href in shown.links:
             self._consider(href, page.depth + 1)
         for method, action, fields in shown.forms:
-            if method == "GET":
-                self._consider(action, page.depth + 1, list(fields))
+            if method != "GET":
+                continue
+            if sends_a_message((name, "") for name in fields):
+                self._note(MESSAGE_FORM)
+                continue
+            self._consider(action, page.depth + 1, list(fields))
         for method, url, kind in shown.requests:
             self.seen_api.add(method, url, kind)
             if method == "GET" and kind in _REQUESTED_AS_PAGES:
@@ -297,6 +549,11 @@ class Crawler:
         # What a script tried to send and the browser did not let through.
         for method, url in getattr(shown, "writes", None) or []:
             self.seen_api.add(method, url)
+        # …and, where that was a JSON document or a form, what it held: the
+        # fields are places of this run (app/scanning/places.py).
+        for method, url, ctype, body in getattr(shown, "write_bodies", None) or []:
+            if self._same_origin(url) and len(self.seen_bodies) < MAX_SEEN_BODIES:
+                self.seen_bodies.append((method, url, ctype, body, page.url))
 
     def _seed(self) -> None:
         """robots.txt (Sitemap and Allow lines) and sitemap.xml, as depth-1 links."""
@@ -372,7 +629,14 @@ class Crawler:
         # page is fetched once for both.)
         clean = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
         names = [n for n, _ in query] + list(extra_params or [])
-        page = self.pages.get(path)
+        key = page_key(path, query)
+        if (
+            key != path
+            and key not in self.pages
+            and self._routed.get(path, 0) >= MAX_ROUTED_PAGES_PER_PATH
+        ):
+            key = path  # past the bound: one more link to the page of that path
+        page = self.pages.get(key)
         if page is None:
             leaf = path.rsplit("/", 1)[-1]
             if "." in leaf and leaf.rsplit(".", 1)[-1].lower() in _STATIC_EXTENSIONS:
@@ -402,8 +666,10 @@ class Crawler:
                     self._note("more of the same kind of page")
                     return
                 self._per_template[template] = self._per_template.get(template, 0) + 1
-            page = DiscoveredPage(url=clean, path=path, depth=depth)
-            self.pages[path] = page
+            page = DiscoveredPage(url=clean, path=path, depth=depth, key=key)
+            self.pages[key] = page
+            if key != path:
+                self._routed[path] = self._routed.get(path, 0) + 1
             self._queue.append(page)
         for name in names:
             if (

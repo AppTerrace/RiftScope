@@ -4,6 +4,7 @@ the test-login probe, and that secrets never leak into logs or findings."""
 import http.server
 import json
 import threading
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
@@ -11,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from app.enums import ProjectStatus, TargetStatus, VerificationMethod, VerificationStatus
-from app.models import AuditLog, Target, User
+from app.models import AuditLog, Scan, Target, User
 from app.rbac import Role
 
 # ── A small server that actually enforces a session ──────────────────────────
@@ -945,3 +946,128 @@ def test_header_auth_scan_completes(
     # No finding evidence may contain the token.
     findings = client.get(f"/api/targets/{target.id}/findings").json()
     assert all("TOKENVALUE" not in str(f) for f in findings)
+
+
+def _scan_to_its_end(client, target_id, seconds: float = 25) -> dict:
+    import time
+
+    r = client.post(
+        f"/api/targets/{target_id}/scans", json={"profile": "full", "intensity": "active"}
+    )
+    assert r.status_code == 201, r.text
+    scan = r.json()
+    client.post(f"/api/scans/{scan['id']}/approve", json={})
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        s = client.get(f"/api/scans/{scan['id']}").json()
+        if s["status"] in ("completed", "failed", "killed", "blocked"):
+            return s
+        time.sleep(0.2)
+    raise AssertionError(f"the scan did not end: {s}")
+
+
+def test_api_key_in_query_stays_out_of_the_process_log(
+    client, db, make_user, login, make_project, auth_server, caplog
+) -> None:
+    """The HTTP library logs every request's address at INFO. A process that
+    logs at INFO — the scan worker does — must not write the key with it: its
+    loggers are held to WARNING (app/logquiet.py)."""
+    import logging
+
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    target = _ready_target(db, make_project, auth_server)
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={"kind": "api_key", "name": "api_key", "location": "query", "secret": "APIKEYVALUE"},
+    )
+    # The test database's migrations switch off every logger that existed when
+    # they ran (alembic's fileConfig), the library's among them. Here they are
+    # as they are in the worker: switched on, and held by their level alone.
+    libraries = [logging.getLogger(n) for n in ("httpx", "httpcore")]
+    were = [lg.disabled for lg in libraries]
+    for lg in libraries:
+        lg.disabled = False
+    try:
+        with caplog.at_level(logging.INFO):
+            s = _scan_to_its_end(client, target.id)
+    finally:
+        for lg, was in zip(libraries, were, strict=True):
+            lg.disabled = was
+    assert s["status"] == "completed", s
+    assert s["requests_made"] > 0
+    assert "APIKEYVALUE" not in caplog.text
+    # Not by luck of what was logged: the library's request lines are not there.
+    assert not [r for r in caplog.records if r.name.split(".")[0] in ("httpx", "httpcore")]
+
+
+def test_http_library_loggers_are_held_to_warning() -> None:
+    import logging
+
+    from app import logquiet
+
+    for name in logquiet.HTTP_LIBRARY_LOGGERS:
+        assert logging.getLogger(name).getEffectiveLevel() >= logging.WARNING, name
+    # A logger somebody set stricter is left as it is; a looser one is raised.
+    probe = logging.getLogger("httpx")
+    was = probe.level
+    try:
+        probe.setLevel(logging.ERROR)
+        logquiet.quiet_http_libraries()
+        assert probe.level == logging.ERROR
+        probe.setLevel(logging.DEBUG)
+        logquiet.quiet_http_libraries()
+        assert probe.level == logging.WARNING
+    finally:
+        probe.setLevel(was)
+
+
+def test_a_login_check_that_cannot_be_reached_does_not_write_the_key_into_the_scan(
+    client, db, make_user, login, make_project
+) -> None:
+    """A target that is down when the scan starts: the login check fails, and
+    what the scan says of it — its error, its timeline — names the address
+    that was asked. The key that address carried is masked there as it is in
+    the request log."""
+    import socket
+
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    # A port nothing listens on.
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed_port = probe.getsockname()[1]
+    target = _ready_target(db, make_project, closed_port)
+    r = client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "api_key",
+            "name": "api_key",
+            "location": "query",
+            "secret": "APIKEYVALUE",
+            "logged_in_url": f"http://localhost:{closed_port}/whoami",
+        },
+    )
+    assert r.status_code == 200, r.text
+    s = _scan_to_its_end(client, target.id)
+    assert s["status"] == "failed", s
+    assert "authentication failed" in s["error"]
+    assert "/whoami" in s["error"]  # it still says what it asked
+    assert "APIKEYVALUE" not in json.dumps(s)
+    row = db.get(Scan, uuid.UUID(s["id"]))
+    db.refresh(row)
+    assert "APIKEYVALUE" not in json.dumps(
+        [row.error, row.timeline, row.partial_reason], default=str
+    )
+
+
+def test_a_failed_request_names_the_masked_address() -> None:
+    from app.scanning.transport import RequestFailed
+
+    plain = RequestFailed("http://h/x?api_key=K", "Connection refused")
+    assert "api_key=K" in str(plain)
+    masked = RequestFailed(
+        "http://h/x?api_key=K", "Connection refused", shown="http://h/x?api_key=[REDACTED]"
+    )
+    assert "K" not in str(masked).replace("REDACTED", "") and "[REDACTED]" in str(masked)
+    assert masked.url == "http://h/x?api_key=K"  # what the engine itself goes on

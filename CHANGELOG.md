@@ -7,6 +7,184 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **An application drawn in the browser is read past its first views.** The
+  scan's browser opens up to forty of its views (it stopped after about
+  nine), and a view's own parameter (`#/search?q=`) is tested for a script
+  that runs — DOM-based cross-site scripting the server never sees.
+- **A write taken from someone who is not signed in.** With state-changing
+  tests allowed, an object an API serves is sent back as it was read, with
+  no session, where its address says it takes PUT or PATCH. Where that is
+  taken, a marker in one text proves it and is taken out again.
+- **A password in a script.** A name that ends in "password" given a value
+  in a script the site serves is reported, masked, for a person to check.
+- **A form field that asks for a web address** (a profile picture's link, a
+  webhook) is given the callback listener's address by the input tests,
+  where the listener runs: a server that goes and gets it is reported.
+- **A reflected script ZAP reports is checked again**, as its pauses are:
+  the request is sent once more by the scan's own client, with a marker in
+  place of the script. Where the characters that end a context do not come
+  back as they were sent, the finding is not filed and the run names it.
+- **A redirect behind a link.** A link that sends the visitor on is now
+  asked whether its parameter decides where — also when only addresses that
+  hold an allowed one are let through.
+- **New scan asks who attacks.** *Attack as* — Outsider, Signed-in user, Two
+  users, API with its description — fills the form as a preset does and
+  shows what will run in counts and what the target still lacks for it: its
+  sign-in, a second account, approved functions. None of them switches on
+  state-changing tests; that stays your own choice.
+- **The engagement is on the target's Pentest panel**: its state, rounds and
+  requests used of the limits, whether state-changing tests are allowed,
+  its last day, and why it paused. Limits are set in a dialog and approved
+  there by a Lead or an Admin. One line under it counts the places, facts
+  and next steps the rounds have come to (`GET /api/pentests/{id}/knows`)
+  and opens to the kinds, the steps with what each would need, and how
+  often a round asked for an order of its tests and who answered.
+- **The technical report says more than a list** (PDF, HTML and Word, English
+  and Indonesian). *Attack paths*: the findings one test led to from what
+  an earlier one had learned, each with what led there. *To see it again*:
+  under a finding's kept request and answer, the same requests as numbered
+  commands, masked as the proof is. And a lead rated High or Critical is
+  now described as a finding is, marked *Unconfirmed*, in place of one line
+  of a table — still counted in no figure, risk rating or compliance table;
+  the executive report says how many there are.
+- **At the Half and Full AI levels, a model may choose where a scan begins**
+  (`GET /api/ai/decisions?scan_id=`). A scan tests a bounded number of
+  places, in the order it found them. Now the places a fact of the run
+  points at come first, and — at Half for the classes that need both keys,
+  at Full for the read-only tests too — a model may be asked for the order.
+  It is shown the candidate moves by number, with the kind of place and its
+  name, and the run's facts: no value, no body, no answer of the target. It
+  answers with numbers. It cannot add a test, take one away, name an
+  address or write a value, and it sends nothing; where it does not answer,
+  the scan's own order stands. Each decision is kept with what the model was
+  shown and what it answered, and its tokens count toward the month's cap.
+  At No AI and Less nothing changes. A report's method paragraph says so
+  where it happened. Upgrading adds one table (`ai_decisions`).
+- **An engagement: the limits of a pentest, approved once**
+  (`GET`/`PUT /api/pentests/{id}/engagement`, `POST …/approve`,
+  `POST …/cancel`). A pentest's rounds were each approved by a person. An
+  engagement states how far one pentest may go — the most rounds, the most
+  requests in all, whether a round may carry both keys, which families, how
+  much AI, whether a proven Critical finding stops it, its last day — and a
+  person who may approve rounds approves that once, in person (an API token
+  cannot). Inside it the next round is designed and started by the system,
+  each still an ordinary scan: the gate, the license, the destructive grant
+  and the approval policy are asked again for every one. A round that needs
+  anything outside the limits pauses the engagement and says why; so does a
+  target whose name resolves to other addresses than when it was approved.
+  Stating the limits anew clears the approval. With no model set, the
+  built-in round designer runs it. Upgrading adds one table (`engagements`)
+  and a column to `scans`.
+- **What a scan learns about a target is kept** (`GET /api/targets/{id}/facts`):
+  a technology a response named, the database an error named, a filter in
+  front, where a value is written back or run, an address a script named
+  that answered, where a credential stands (its kind and its place, never
+  its value). Each with the scan that first saw it and the one that saw it
+  last. Upgrading adds one table (`target_facts`) and a column to `scans`.
+- **One result starts the next test.** A table of rules in code says what a
+  fact makes due: a database's complaint at a place starts the SQL-injection
+  class *at that place*; a value that was run starts the command class
+  there; the calls the browser saw are asked as the other accounts. Where
+  the scan holds the keys and its plan has the class, the step is taken in
+  the same scan, against the same request budget, and the finding says what
+  led to it. Otherwise it is listed with what it would need
+  (`GET /api/scans/{id}/next-steps`): both keys, a class the plan left out,
+  a second account. A follow-up never adds a class to a plan.
+- **Steps to see a finding again** (`GET /api/findings/{id}/steps`): what
+  its answer was compared with, then the request that showed it, each a
+  sentence and a command that sends the same request — made from the proof
+  that was kept, masked as it is.
+- **A database's complaint about a quote confirms itself.** Where a quote in
+  a value makes a page show a database's syntax error, the value is asked
+  about twice more: with the quote once, and twice. An error that comes with
+  one and not with two is the query's own, and the finding is established
+  (*SQL injection: a quote in … breaks the query*) instead of a lead that
+  waits for a person. A plan's estimate counts the two requests.
+- **Two more read-only tests at query parameters**: a redirect behind an
+  allow-list that looks for the allowed address anywhere in the value, and a
+  parameter that is taken as a query operator when sent as an object
+  (document databases).
+- **Scan configuration → Attack values**: what the SQL-injection and
+  command-injection classes write after a value — a condition and its
+  opposite, a pause in one database's syntax, an echo, a wait — is a list an
+  administrator can add to, and a definition package can carry (kind
+  `AttackValueSet`). Each value is held to what its class promises before it
+  is saved, whoever wrote it: one pause, one echo, a condition joined with
+  AND, and nothing else. A value with a second statement, another command, a
+  redirection or a table's name is refused with the reason. Oracle's pause
+  is built in beside MySQL's, PostgreSQL's and SQL Server's, and the
+  database an error names is tried first. A plan that sends these classes is
+  stale once the values it was approved with have changed. Upgrading adds
+  one table (`scan_attack_values`).
+- **Proof of impact** (project → Settings → *Depth of testing*; off unless
+  switched on): where a scan with both keys proves SQL injection, it reads
+  one harmless fact through the same condition — the database's own name
+  for its version, its first 32 characters, for at most two findings a scan
+  — and the finding carries it. No table is named and no row is read. The
+  plan says so and counts the requests.
+- **Filters in scope** (the same panel; off unless switched on): where
+  something in front of the application refuses a value, a scan with both
+  keys writes the same value up to six other ways (keywords in mixed case,
+  tabs or line breaks for spaces, encoded once more). The finding says which
+  spelling was served, and that a filter can be passed is a finding of its
+  own. The scan's User-Agent, rate and request log do not change. Switched
+  off, a refused place is noted as not tested.
+- A finding from the reflection check and the injection probes now carries
+  **the request that showed it and the one it was compared with**, where it
+  was found at a path segment, a header, a cookie or by one of the tests
+  above.
+- **A scan asks about more than query parameters.** The reflection check and
+  the injection probes also ask about path segments that hold an id or a
+  file name (`/orders/17`, `/download/report.pdf`), the request headers
+  `Referer`, `X-Forwarded-For` and `User-Agent`, and cookies the application
+  set that are not the session — up to 40 such places a scan, GET only. A
+  finding there names the place ("the request header Referer"). With both
+  keys, the SQL-injection and command-injection classes attack up to 16 of
+  those places too, and the fields of a JSON body or a form that a page's
+  script was seen to send. A scan with these checks sends more requests; the
+  plan's estimate counts them and its notes say so.
+- **A scan finds an application that is drawn in the browser.** A crawl reads
+  its pages' script files for the addresses of the application's own API and
+  the views of its router, and asks for each address once, by GET, like a
+  link (never one named for what asking for it does). With a browser, views
+  kept in the fragment (`#/search`) are opened, and so are up to eight things
+  a page keeps folded shut — a menu, a tab, a section — never a button named
+  for what pressing it does, never anything in a form.
+- **Only reads**: in a target's Function Catalog a person can mark a function
+  sent by POST as one that only reads (a search, a filter). The read-only
+  checks may then send it a body without the project's destructive
+  authorization. It is that person's word, one function at a time; an API
+  token cannot give it; the audit log records it. Nothing is marked until
+  somebody marks it.
+- A scan keeps **every place it could put a value in**, as one list
+  (`GET /api/scans/{id}/places`): query parameters, form fields, JSON fields,
+  path segments, request headers and cookies, with where each was learned and
+  what kind of value was seen there. No value is kept. Upgrading adds a
+  column to `scans` and three to `catalog_functions`.
+- **AI level: No AI, Less, Half or Full** (Admin → AI settings, *How much
+  AI*; `RS_AI_LEVEL`). With a model configured, every agent used to ask it.
+  The level says which do, by what they cost — how often they ask:
+  - **No AI**: no agent asks a model.
+  - **Less**: a model plans — the round designer, the scan planner, the
+    review of an uploaded specification, the input-test designer. A few calls
+    a pentest.
+  - **Half**: and it rates findings that are High or Critical or not yet
+    confirmed, writes fix advice for one finding when a person asks, reviews
+    an uploaded app and writes a report's summary.
+  - **Full**: every agent, for every finding.
+
+  Where the level leaves an agent out, its built-in form answers and the
+  proposal says why. A project can choose a lower level than the
+  installation's (project → Settings → *How much AI*), never a higher one.
+  Beside it: a **second model for the agents that read findings** (triage,
+  fix advice, compliance mapping — `RS_AI_BULK_MODEL`), which with hosted
+  Claude is also asked to think no longer than a rating needs; and **the most
+  tokens a month may spend** (`RS_AI_MONTHLY_TOKEN_CAP`), after which the
+  built-in forms answer until the month ends. The page shows what the month
+  has spent. Upgrading adds columns to three tables.
+- **One account asks a model for at most 120 proposals an hour**
+  (`RS_AI_PROPOSALS_PER_USER_PER_HOUR`; 0 for no limit). The next is refused
+  with 429 and a batch stops there.
 - **Admin → AI settings**: an administrator chooses which model answers the
   AI agents — the built-in proposer, hosted Claude with a model and an API
   key, a self-hosted model, or off — and it applies at the next proposal with
@@ -31,8 +209,83 @@ built before versions were released is in `README.md`, *Build phases*.
   upgrade* in the deployment guide.
 - Released images: a tag builds `riftscope-api` and `riftscope-web` with every
   engine required, and publishes them with a bill of materials.
+- **A scan has a time limit** (Scan configuration → *Scan time limit*, four
+  hours unless changed; 0 for none). At the limit the scan sends nothing
+  more, keeps what it found and is a partial result that says so, as with
+  the request budget. Nuclei and ZAP get what is left of it when they start.
+  A plan made before the upgrade has no limit.
 
 ### Changed
+- **The crawl's page cap counts pages.** An API's answers, redirects and
+  errors are counted beside it, twice as many (30 and 60 by default), and
+  what looks like a page is asked first: an application that names sixty
+  addresses of its API in its script no longer uses the cap up before its
+  pages are read. A plan's estimate is larger for it, about three times
+  for the per-page checks; what a scan sends grows by what answers.
+- **A scan's request budget is 50,000 by default**, not 5,000. Nuclei and
+  ZAP now count against it, and ZAP's attack on a large application used up
+  5,000 by itself. A budget an Admin set is kept. A new engagement suggests
+  200,000 requests in all (it was 20,000); what a person approves is still
+  what holds.
+- **Script files are read to 4 MB**, not 1 MB: a credential or a library's
+  version past the first megabyte of a bundle was never seen.
+- **A description of its API a target serves is kept whole**: one longer
+  than 64 kB was cut short, was then not a document, and was never offered
+  to the Function Catalog. It is asked for once more, to its end.
+- **A site that keeps its pages at one path is more than one page to the
+  crawl**: `index.php?page=about` and `index.php?page=contact` are told apart
+  by the parameter that says which page it is (a name, not a number: `page=2`
+  is still the second page of a list), up to 20 a path.
+- **Nuclei is handed the crawled pages that take parameters** (20 at most),
+  each as it is asked with them, beside the base URL and the approved
+  functions.
+- **The object-access check also asks about the calls the scan's browser
+  saw**: the GET calls a page's own script made are asked for again as the
+  other accounts in the same run. Sending them to the Function Catalog is
+  still a person's step, and nothing that writes is sent.
+- **An installation with a model configured runs at the AI level Less after
+  the upgrade.** A model goes on planning rounds, scans and input tests;
+  triage, fix advice, compliance mapping, the app review and the report
+  summary are answered by their built-in forms until the level is raised
+  (Admin → AI settings, or `RS_AI_LEVEL=full` for what it did before). An
+  installation on the built-in proposer sees no change.
+- **A target that stops answering no longer costs the rest of a scan's
+  requests.** After ten requests in a row to it went unanswered, the check
+  that was asking ends and says so. Each later check asks once whether the
+  target answers again; after three that find it does not, the rest are not
+  run. A target that was down from the start fails the scan after about a
+  dozen requests, where every check used to try all of its own.
+- **A target that answers "too many requests" is waited for.** On 429, or
+  503 with a `Retry-After`, the scan waits what the target named (30 seconds
+  at most a time, ten minutes in all a scan) and asks a request without a
+  body once more. Three such answers in a row and it halves its own rate,
+  down to an eighth of the plan's; it takes that back as the target stops
+  saying so, and never goes above the plan's rate. A request that was asked
+  again is judged by its second answer. A target that answers every request
+  so is not waited on: after three waits that changed nothing the scan goes
+  on, at the slower rate.
+- **A scan whose worker dies keeps what it had found.** Each stage of a scan
+  now writes down what it found as it ends. A scan closed out because its
+  worker was killed, crashed or lost its host — or because its own last write
+  failed — is closed out with those findings, and says so: it used to read
+  "failed", with none. What the stage at work had found so far is still lost.
+- **A worker that has gone is noticed after 90 seconds** of silence instead
+  of 180 (`RS_SCAN_EXECUTOR_TIMEOUT_SECONDS`).
+- **Withdrawing a project's destructive authorization ends a destructive
+  scan that is running**, within a poll; what it had found is kept. It used
+  to stop the next such scan and leave the one that was sending.
+- **More links are recognised as doing something when merely asked for**,
+  and are left alone by a scan that may not change anything: the list has
+  some sixty more words (lock, like, publish, restart …), among them words
+  for deleting, cancelling and blocking in Indonesian, Spanish, Portuguese,
+  French and German. Words that as often name a page with a form on it (pay,
+  send, transfer) are left out, as checkout always was. A target's scan
+  settings take words of its own (*Words for links that change something*).
+- **A form sent by GET that takes an e-mail address, a telephone number or a
+  message is neither crawled nor probed**: probed like a link, it would have
+  sent a mail a request.
+- A request with a body is no longer sent a second time after the scan
+  signed in again; the session is back for the next request.
 - The scan's browser now starts on a fresh install: with its sandbox where
   the host allows it, and without where it does not (`RS_RENDER_SANDBOX=auto`).
   Before, it did not start until an operator set `RS_RENDER_NO_SANDBOX=true`,
@@ -42,8 +295,55 @@ built before versions were released is in `README.md`, *Build phases*.
   behind an ⓘ for an administrator only.
 - The Coolify compose file passes the settings for single sign-on, mail,
   notifications, the browser and the callback address.
+- **Nuclei keeps to a scan's own rate.** It was told the rate of its own
+  setting (20 requests a second by default) whatever the plan said, so a scan
+  approved at 4 a second had an engine sending 20. Its setting is now a
+  ceiling (*Nuclei rate, at most*): a scan's rate applies when it is lower.
+  A scan with Nuclei takes longer for it.
+- **The request budget counts what Nuclei and ZAP send.** It bound the
+  built-in checks only. The scope proxy now lets through what is left of it
+  and refuses the rest, the scan says how many requests were not sent, and an
+  engine is not started when nothing is left. A scan that relied on an engine
+  sending past the budget ends as a partial result: raise *Request budget* in
+  Scan configuration for it.
+- **A scan's request log holds what the engines asked for**, under the
+  engine's name: each request over plain HTTP, and each tunnel over HTTPS as
+  `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A disabled field its page shows again unchanged is no longer a lead.** A
+  profile's role or address, sent with another value and shown as it was:
+  the application kept its own, and there is nothing for a person to confirm.
+- **A page named `exec` is tested again.** `exec` had been added to the
+  words that mark a link as doing something when merely asked for, and the
+  page a command is typed into was then neither read nor attacked: the tests
+  for command injection were never sent where they belong. The word is off
+  the built-in list (`execute` stays); a target's own scan settings can name
+  it where an application does run something at such an address.
+- **A pentest goes back for the pages a reconnaissance left alone.** A
+  read-only round does not follow a link named for what it does (`/cart/add`,
+  `/jobs/5/execute`), and it was then complete: no later round crawled, so a
+  page behind such a name was never tested. Where the project allows
+  state-changing tests, such a reconnaissance is proposed once more, in the
+  round that carries both keys and follows those links.
+- **An engine keeps a share of the request budget for later stages only
+  where there are any.** In a run with nothing after Nuclei or ZAP, all that
+  is left is the engine's.
+- **A retest asks where the finding was found.** A finding at a request
+  header, a cookie or a segment of the path is asked about at that place; a
+  finding in the body of a function marked *Only reads* is not retested by
+  guessing (a scan scoped to the function asks again).
+- **A person pinned to one organization could approve, reject or file a
+  proposal of another**, knowing its id: reading a proposal checked whose it
+  was, deciding one did not. It is now not found, as when read.
+- **An air-gapped installation could ask a model outside its network**:
+  `RS_AI_MODE=self_hosted` with `RS_AIR_GAPPED=true` took any address. An
+  address that is, or resolves to, a public one is now refused, and the AI
+  Console says so. A self-hosted model is also never reached through a proxy
+  the environment names (`HTTPS_PROXY`).
+- **A model call that failed left no record**, although the prompt had been
+  sent. The audit log now holds it (`ai.propose_failed`): who asked, for
+  what, which model, and the kind of failure — not the prompt.
 - **A hosted or self-hosted AI model could not be switched on from `.env`.**
   `compose.yaml` did not hand `RS_AI_MODE`, `RS_AI_MODEL`, `RS_AI_API_KEY` or
   `RS_AI_BASE_URL` to the API or the worker (the Coolify file handed over the
@@ -56,11 +356,44 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **A scan no longer goes through an outbound proxy it was not told to
+  use.** Where the environment of the process that scans names a proxy for a
+  target (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`), the proxy looks the
+  target's name up for itself, and the scan could not hold its connection to
+  the address it had vetted — which it then silently did not. Such requests
+  are now refused, the scan says why, and *Admin → System check* shows it
+  (*Scan connections*). See *Upgrading*.
+- **Form fields are no longer filled with `example.com` addresses.** A form
+  that mails or fetches what it is handed was made to contact a real host of
+  somebody else's. The fillers are now under `riftscope.invalid`, which
+  never resolves.
+- **A credential sent in an address no longer reaches the scan worker's log
+  or a scan's error.** An API key in a query parameter, or a login sent by
+  GET, was written in clear to the worker's log on every request, and into a
+  scan's error and timeline when its login check could not be reached. Both
+  are masked now, as the request log always was. A worker log written by an
+  earlier version may hold such a key: rotate it, or remove the log.
 - dnspython 2.9.2, opentelemetry-api 1.45.2 and pypdf 6.21.4, for the
   advisories against the versions before them.
 - CI asks the advisory databases about the locked dependencies on every push.
 
 ### Upgrading
-- Migrations `0056` (a column on `scan_executors`) and `0057` (a schedule's
-  time zone); the api applies them when it starts.
+- **Scans may send ten times as much as before** where *Request budget*
+  (System → Scan configuration) was never changed: the default is now 50,000
+  requests a scan. Set a figure there to keep a lower one. Plans made before
+  the upgrade keep the budget they were approved with; the scan's time limit
+  (240 minutes by default) is unchanged and ends a slow scan first.
+- Migrations `0056` (a column on `scan_executors`), `0057` (a schedule's
+  time zone) and `0059` (a table, `scan_checkpoints`); the api applies them
+  when it starts.
+- **An installation whose scan worker (or API, where it runs the scans) has
+  `HTTP_PROXY` or `HTTPS_PROXY` set**: scans of targets that proxy would
+  carry now fail with "an outbound proxy is set in the environment". Add the
+  targets to `NO_PROXY`, unset the proxy for that process, or — to keep
+  scanning through it — set `RS_SCAN_ALLOW_ENV_PROXY=true`. Webhooks,
+  trackers and updates go through the proxy as before.
+- An installation that set `RS_SCAN_SIGNAL_GRACE_SECONDS` to 90 or more and
+  left `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` unset does not start until one of
+  them is changed: the first has to stay below the second, whose default is
+  now 90. The message says so.
 - `RS_RENDER_NO_SANDBOX=true` keeps meaning what it meant.

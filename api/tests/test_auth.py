@@ -135,7 +135,11 @@ def test_mutations_require_csrf_header(make_user) -> None:
 
 def test_tampered_session_rejected(client: TestClient, make_user, login) -> None:
     login(make_user())
-    client.cookies.set("rs_session", client.cookies.get("rs_session") + "x")
+    # Replace the cookie, not add one beside it: a second cookie of the same
+    # name would be sent after the server's own, and the valid one read.
+    token = client.cookies.get("rs_session")
+    client.cookies.clear()
+    client.cookies.set("rs_session", token + "x")
     assert client.get("/api/auth/me").status_code == 401
 
 

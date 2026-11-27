@@ -101,7 +101,7 @@ from urllib.parse import quote, quote_plus, urlencode, urljoin, urlsplit, urluns
 from app.enums import Confidence, Severity
 from app.scanning import forms, markup, pattern_safety, reflection, script_forms
 from app.scanning import inputs as inventory
-from app.scanning.actions import action_word
+from app.scanning.actions import NOWHERE, action_word
 from app.scanning.crawl import path_template
 from app.scanning.inputs import SUBMIT_HTTP, SUBMIT_SCRIPT, InputEntry
 from app.scanning.normalize import RawFinding
@@ -871,6 +871,74 @@ def _token() -> str:
     return secrets.token_hex(3)
 
 
+# ── A field that asks for an address ─────────────────────────────────────────
+
+# Fields one run hands its callback address to, and of one form.
+MAX_CALLBACK_FIELDS = 6
+MAX_CALLBACK_FIELDS_PER_FORM = 2
+_ADDRESS_NAME = re.compile(r"(?:url|uri|link|href|webhook|callback|feed|rss)$", re.I)
+_ADDRESS_SHOWN = re.compile(r"https?://", re.I)
+
+
+@dataclass
+class Callback:
+    """The run's callback listener, as the input tests are handed it
+    (app/oast/session.py): ``give`` makes an address for one field of one
+    form; ``ips`` collects where the target answered from, so that a call
+    that comes back can be told to be the target's own."""
+
+    give: Callable[[str, str], str]
+    ips: set[str] = field(default_factory=set)
+    handed: int = 0
+
+
+def asks_for_an_address(control: Any) -> bool:
+    """Whether a field asks its visitor for a web address: by its type, by
+    its name (``imageUrl``, ``website_link``, ``webhook``), or by the example
+    its page shows in it."""
+    if getattr(control, "kind", "") == "url":
+        return True
+    name = re.sub(r"[^a-z]", "", str(getattr(control, "name", "")).lower())
+    if name and _ADDRESS_NAME.search(name):
+        return True
+    return bool(_ADDRESS_SHOWN.search(str(getattr(control, "placeholder", "") or "")))
+
+
+def _hand_address(
+    live: Any, fields: list[tuple[str, str]], callback: Callback | None
+) -> list[tuple[str, str]]:
+    """``fields`` — a form's valid submission — with the run's callback
+    address in each field that asks for an address and that the page left
+    empty: a valid value like any other the engine makes, and one whose
+    being fetched the listener hears. A field the page filled in itself
+    stays as it is."""
+    if callback is None or callback.handed >= MAX_CALLBACK_FIELDS:
+        return fields
+    filled_by_page = {
+        item.control.name for item in live.items if any(v for v in item.values) and item.on
+    }
+    endpoint = urlsplit(live.action).path or "/"
+    out: list[tuple[str, str]] = []
+    given = 0
+    for name, value in fields:
+        control = live.controls.get(name)
+        if (
+            control is not None
+            and name not in filled_by_page
+            and given < MAX_CALLBACK_FIELDS_PER_FORM
+            and callback.handed < MAX_CALLBACK_FIELDS
+            and getattr(control, "kind", "") not in ("hidden", "password", "file")
+            and asks_for_an_address(control)
+        ):
+            address = callback.give(endpoint, name)
+            if address and satisfies(control, address):
+                value = address
+                given += 1
+                callback.handed += 1
+        out.append((name, value))
+    return out
+
+
 def valid_value(entry: Field, proposed: str | None = None) -> str:
     """A value the page would take for ``entry``: one made for the field's
     type and rules. ``proposed`` — a plan's sample — is used in its place
@@ -887,9 +955,9 @@ def valid_value(entry: Field, proposed: str | None = None) -> str:
         # The first real choice: a list often opens on an empty "Choose…".
         return next((o for o in entry.options if o), "")
     if kind == "email":
-        value = f"rs.{_token()}@example.com"
+        value = f"rs.{_token()}@{NOWHERE}"
     elif kind == "url":
-        value = "https://example.com/"
+        value = f"https://{NOWHERE}/"
     elif kind == "tel":
         value = "5550100"
     elif kind in _NUMERIC:
@@ -1096,10 +1164,10 @@ _BY_PURPOSE = {
 def _longer(entry: InputEntry, length: int) -> str:
     """A value of the field's own kind, ``length`` characters long."""
     if entry.kind == "email":
-        domain = "@example.com"
+        domain = f"@{NOWHERE}"
         return "r" * max(1, length - len(domain)) + domain
     if entry.kind == "url":
-        start = "https://example.com/"
+        start = f"https://{NOWHERE}/"
         return start + "a" * max(0, length - len(start))
     if entry.kind == "tel":
         return "5" * length
@@ -2137,10 +2205,14 @@ def check_input_validation(
     gaps: list[str] | None = None,
     put_back: list[str] | None = None,
     browser: Any = None,
+    callback: Callback | None = None,
 ) -> Iterator[RawFinding]:
     """Run an approved input-test plan. ``browser`` is the scan's browser
     (app/scanning/render.py), for the forms of the plan a page's script
-    sends; without one those are not tested, and say so. ``results`` receives each test's
+    sends; without one those are not tested, and say so. ``callback`` is the
+    run's callback listener, where one is listening: a field that asks for
+    an address is given one of its, in the form's valid submission, and
+    whoever called this reports what the listener heard. ``results`` receives each test's
     outcome (the scan's coverage shows them); ``asked``, per field ("path
     name"), the tests that were sent and judged — what a later scan's "no
     longer observed" rests on; ``gaps``, what could not be looked at, or put
@@ -2172,6 +2244,7 @@ def check_input_validation(
                     put_back,
                     planted,
                     browser,
+                    callback,
                 )
             except (ScanHalted, RequestBudgetExhausted):
                 raise
@@ -2489,6 +2562,7 @@ def _test_form(
     put_back: list[str],
     planted: list[_Planted] | None = None,
     browser: Any = None,
+    callback: Callback | None = None,
 ) -> Iterator[RawFinding]:
     planted = planted if planted is not None else []
     forgery = FORGERY in _form_tests(form)
@@ -2564,7 +2638,13 @@ def _test_form(
     if word is not None:
         skip_all(f'a field names what sending the form does ("{word}"): it is left alone')
         return
+    if script is None:
+        # A field that asks for an address is given the run's own: valid,
+        # and the listener hears whether the server went there.
+        valid_fields = _hand_address(live, valid_fields, callback)
     answer = _submit(client, live, valid_fields)
+    if callback is not None and answer is not None:
+        callback.ips.update(getattr(answer.first, "resolved_ips", None) or ())
     fell_back = False
     if answer is None and script is not None and script.why == SENT_BY_BROWSER:
         # Taken for a form its page's script sends — it names no address,
@@ -2915,6 +2995,22 @@ def _seen_again(
     if held is not None and held.value.strip() == value:
         o.why += "; the form's page now has the value in that field: it was kept"
         return True
+    before = live.controls.get(name)
+    if (
+        o.case.get("test") == "disabled_sent"
+        and held is not None
+        and before is not None
+        and before.value.strip()
+        and held.value == before.value
+    ):
+        # A disabled field shows what the application holds — an account's
+        # address, its role — and a browser sends nothing for it. Shown again
+        # as it was, what was sent in its place was not taken: nothing for a
+        # person to confirm. (A hidden field is another matter: a price a
+        # page shows again unchanged may still have been charged as sent.)
+        o.outcome = HANDLED
+        o.why += "; the form's page shows the field as it was: the value was not taken"
+        return False
     if len(value) >= 6 and any(value in body for body in sent.bodies):
         o.why += "; the answer shows the value, the form's page does not"
     else:

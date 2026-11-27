@@ -9,6 +9,12 @@ os.environ.setdefault("RS_SECRET_KEY", "test-secret-key-not-for-production-use-0
 # Tests sign licenses and bundles with the development vendor key, which is
 # trusted only when asked for (app/offline/trust.py).
 os.environ.setdefault("RS_TRUST_DEV_VENDOR_KEY", "true")
+# Where a test configures a model, every agent asks it, as every agent did
+# before the AI level existed: the tests of the agents are about what a model's
+# answer is made into. The level itself — and that a fresh installation runs
+# at Less — is tested by setting it (tests/test_ai_levels.py and
+# tests/test_ai_level_service.py).
+os.environ.setdefault("RS_AI_LEVEL", "full")
 
 import pytest
 from alembic.config import Config

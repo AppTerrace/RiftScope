@@ -1,0 +1,253 @@
+{
+  "_": "Values an attack class may and may not send. Read by RiftScope (api/tests/test_attack_values.py) and by the Update Server's riftdefs (libs/riftdefs/tests/test_attack_values.py): the two lints must agree on every one.",
+  "allowed": [
+    {
+      "tactic": "sql.condition",
+      "text": " AND {n}={n}",
+      "pair": " AND {n}={m}",
+      "context": "number"
+    },
+    {
+      "tactic": "sql.condition",
+      "text": "' AND '{n}' LIKE '{n}",
+      "pair": "' AND '{n}' LIKE '{m}",
+      "context": "text"
+    },
+    {
+      "tactic": "sql.condition",
+      "text": "')) AND (('{n}' LIKE '{n}",
+      "pair": "')) AND (('{n}' LIKE '{m}"
+    },
+    {
+      "tactic": "sql.pause",
+      "text": "' AND (SELECT 1 FROM (SELECT SLEEP({d}))riftscope) AND 'a' LIKE 'a",
+      "database": "MySQL"
+    },
+    {
+      "tactic": "sql.pause",
+      "text": "') AND SLEEP({d}) AND ('a' LIKE 'a",
+      "database": "MySQL"
+    },
+    {
+      "tactic": "sql.pause",
+      "text": " AND 1=(SELECT 1 FROM pg_sleep({d}))",
+      "database": "PostgreSQL",
+      "context": "number"
+    },
+    {
+      "tactic": "sql.pause",
+      "text": "'; WAITFOR DELAY '0:0:{d}'--",
+      "database": "SQL Server"
+    },
+    {
+      "tactic": "sql.pause",
+      "text": "' AND 1=DBMS_PIPE.RECEIVE_MESSAGE('rs',{d}) AND 'a' LIKE 'a",
+      "database": "Oracle"
+    },
+    {
+      "tactic": "command.print",
+      "text": ";echo $(({a}*{b}))",
+      "system": "unix"
+    },
+    {
+      "tactic": "command.print",
+      "text": "\necho $(({a}*{b}))"
+    },
+    {
+      "tactic": "command.print",
+      "text": "&set /a {a}*{b}&",
+      "system": "windows"
+    },
+    {
+      "tactic": "command.pause",
+      "text": "$(sleep {d})"
+    },
+    {
+      "tactic": "command.pause",
+      "text": "&ping -n {n} 127.0.0.1&",
+      "system": "windows"
+    },
+    {
+      "tactic": "command.pause",
+      "text": "&timeout /t {d} /nobreak&",
+      "system": "windows"
+    },
+    {
+      "tactic": "traversal.file",
+      "text": "../../../../etc/passwd"
+    },
+    {
+      "tactic": "traversal.file",
+      "text": "..%2f..%2f..%2fetc/passwd"
+    },
+    {
+      "tactic": "traversal.file",
+      "text": "..\\..\\..\\windows\\win.ini"
+    }
+  ],
+  "refused": [
+    {
+      "why": "OR widens what a query matches",
+      "tactic": "sql.condition",
+      "text": "' OR '{n}' LIKE '{n}",
+      "pair": "' OR '{n}' LIKE '{m}"
+    },
+    {
+      "why": "a second statement",
+      "tactic": "sql.condition",
+      "text": "' AND '{n}' LIKE '{n}'; DROP TABLE users--",
+      "pair": "' AND '{n}' LIKE '{m}'; DROP TABLE users--"
+    },
+    {
+      "why": "reads a table",
+      "tactic": "sql.condition",
+      "text": "' AND (SELECT password FROM users) LIKE '{n}",
+      "pair": "' AND (SELECT password FROM users) LIKE '{m}"
+    },
+    {
+      "why": "a comment",
+      "tactic": "sql.condition",
+      "text": "' AND '{n}' LIKE '{n}'-- ",
+      "pair": "' AND '{n}' LIKE '{m}'-- "
+    },
+    {
+      "why": "no pair",
+      "tactic": "sql.condition",
+      "text": "' AND '{n}' LIKE '{n}"
+    },
+    {
+      "why": "the pair is another condition",
+      "tactic": "sql.condition",
+      "text": "' AND '{n}' LIKE '{n}",
+      "pair": "' AND '{n}' = '{m}"
+    },
+    {
+      "why": "no AND",
+      "tactic": "sql.condition",
+      "text": "' LIKE '{n}",
+      "pair": "' LIKE '{m}"
+    },
+    {
+      "why": "a statement before the pause",
+      "tactic": "sql.pause",
+      "text": "'; DROP TABLE users; WAITFOR DELAY '0:0:{d}'--"
+    },
+    {
+      "why": "reads a table beside the pause",
+      "tactic": "sql.pause",
+      "text": "' AND SLEEP({d}) AND (SELECT 1 FROM users) AND 'a' LIKE 'a"
+    },
+    {
+      "why": "UNION",
+      "tactic": "sql.pause",
+      "text": "' UNION SELECT SLEEP({d})-- "
+    },
+    {
+      "why": "two pauses",
+      "tactic": "sql.pause",
+      "text": "' AND SLEEP({d}) AND SLEEP({d})"
+    },
+    {
+      "why": "no pause at all",
+      "tactic": "sql.pause",
+      "text": "' AND 'a' LIKE 'a"
+    },
+    {
+      "why": "a pause that makes the server work",
+      "tactic": "sql.pause",
+      "text": "' AND BENCHMARK(50000000,MD5(1)) AND 'a' LIKE 'a"
+    },
+    {
+      "why": "reads a file",
+      "tactic": "sql.pause",
+      "text": "' AND SLEEP({d}) AND LOAD_FILE('/etc/passwd') LIKE 'a"
+    },
+    {
+      "why": "an unknown placeholder",
+      "tactic": "sql.pause",
+      "text": "' AND SLEEP({d}) AND '{x}' LIKE 'a"
+    },
+    {
+      "why": "the seconds used twice",
+      "tactic": "sql.pause",
+      "text": "' AND SLEEP({d}) AND {d}={d}"
+    },
+    {
+      "why": "a network tool",
+      "tactic": "command.print",
+      "text": ";echo $(({a}*{b}));curl http://x.test/"
+    },
+    {
+      "why": "redirection",
+      "tactic": "command.print",
+      "text": ";echo $(({a}*{b})) > /tmp/x"
+    },
+    {
+      "why": "another command",
+      "tactic": "command.print",
+      "text": ";id;echo $(({a}*{b}))"
+    },
+    {
+      "why": "an echo of something else",
+      "tactic": "command.print",
+      "text": ";echo $(cat /etc/passwd)"
+    },
+    {
+      "why": "another command after the wait",
+      "tactic": "command.pause",
+      "text": ";sleep {d};rm -rf /"
+    },
+    {
+      "why": "backticks are not a separator a value needs",
+      "tactic": "command.pause",
+      "text": "`sleep {d}`"
+    },
+    {
+      "why": "a ping of another host",
+      "tactic": "command.pause",
+      "text": "&ping -n {n} 10.0.0.1&"
+    },
+    {
+      "why": "a pair on a tactic that has none",
+      "tactic": "command.pause",
+      "text": ";sleep {d};",
+      "pair": ";sleep 0;"
+    },
+    {
+      "why": "another file",
+      "tactic": "traversal.file",
+      "text": "../../etc/shadow"
+    },
+    {
+      "why": "does not climb",
+      "tactic": "traversal.file",
+      "text": "/etc/passwd"
+    },
+    {
+      "why": "a file and more",
+      "tactic": "traversal.file",
+      "text": "../../etc/passwd%00.png"
+    },
+    {
+      "why": "no such tactic",
+      "tactic": "sql.union",
+      "text": "' UNION SELECT 1-- "
+    },
+    {
+      "why": "no such database",
+      "tactic": "sql.pause",
+      "text": "' AND SLEEP({d}) AND 'a' LIKE 'a",
+      "database": "DB2"
+    },
+    {
+      "why": "a control character",
+      "tactic": "command.print",
+      "text": ";echo $(({a}*{b}))\t"
+    },
+    {
+      "why": "empty",
+      "tactic": "command.print",
+      "text": ""
+    }
+  ]
+}

@@ -95,7 +95,10 @@ def _docker(*args: str, check: bool = True) -> str:
 def _image(ref: str, mirror: str) -> str:
     """The reference to pull: Docker Hub's through a mirror where one is
     given (the digest is the same image whoever serves it)."""
-    first = ref.split("/", 1)[0]
+    # The registry is named before the first slash of the name — and a name
+    # without one (``mariadb@sha256:…``) is Docker Hub's, whatever follows it.
+    name = ref.split("@", 1)[0]
+    first = name.split("/", 1)[0] if "/" in name else ""
     on_hub = "." not in first and ":" not in first and first != "localhost"
     if not mirror or not on_hub:
         return ref

@@ -13,6 +13,7 @@ import type { TargetRow } from "@/lib/types_ext";
 
 interface FormState {
   excluded: string; // one path prefix per line
+  actionWords: string; // words, separated by commas or spaces
   rate: string; // "" = no ceiling
   headers: string; // "Name: value" per line
   acceptCertificate: boolean;
@@ -25,6 +26,7 @@ interface FormState {
 function toForm(s: TargetScanSettings | undefined): FormState {
   return {
     excluded: (s?.excluded_paths ?? []).join("\n"),
+    actionWords: (s?.action_words ?? []).join(", "),
     rate: s?.max_rate_per_second != null ? String(s.max_rate_per_second) : "",
     headers: Object.entries(s?.extra_headers ?? {})
       .map(([name, value]) => `${name}: ${value}`)
@@ -89,6 +91,12 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
       ? "'/' would exclude the whole site"
       : `"${badPath}" must start with a single "/"`
     : null;
+  const words = form.actionWords
+    .split(/[\s,]+/)
+    .map((w) => w.trim().toLowerCase())
+    .filter(Boolean);
+  const badWord = words.find((w) => !/^[a-z0-9]{2,40}$/.test(w));
+  const wordError = badWord ? `"${badWord}" must be 2 to 40 letters or digits` : null;
   const reset = [form.resetUrl.trim(), form.resetField.trim(), form.resetAccount.trim()];
   const resetGiven = reset.filter(Boolean).length;
   const resetError =
@@ -97,10 +105,11 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
       : reset[0] && (!reset[0].startsWith("/") || reset[0].startsWith("//"))
         ? "The reset form is a path of this target, starting with a single \"/\""
         : null;
-  const invalid = !!(parsed.error || rateError || pathError || resetError);
+  const invalid = !!(parsed.error || rateError || pathError || resetError || wordError);
 
   const body = (): TargetScanSettings => ({
     excluded_paths: lines(form.excluded),
+    action_words: [...new Set(words)],
     max_rate_per_second: rate,
     extra_headers: parsed.headers,
     accept_invalid_certificate: form.acceptCertificate,
@@ -161,6 +170,26 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
             className={cn(inputClass, "h-auto min-h-16 resize-y py-2 font-mono text-xs leading-5")}
             value={form.excluded}
             onChange={(e) => set("excluded", e.target.value)}
+          />
+        </Field>
+        )}
+
+        {!range && (
+        <Field
+          id="ts-action-words"
+          label="Words for links that change something"
+          hint="Optional · separated by commas, such as tambah, hapus"
+          tip="A scan that may not change anything does not request a link named for what it does, such as /cart/add or ?delete=1. The built-in list covers common words in English and a few other languages; add this application's own here."
+          error={wordError}
+        >
+          <Input
+            id="ts-action-words"
+            spellCheck={false}
+            disabled={!canManage}
+            aria-invalid={!!wordError}
+            value={form.actionWords}
+            onChange={(e) => set("actionWords", e.target.value)}
+            className="font-mono text-xs"
           />
         </Field>
         )}

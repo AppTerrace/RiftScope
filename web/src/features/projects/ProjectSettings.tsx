@@ -14,8 +14,10 @@ import {
   Panel,
   PanelBody,
   PanelHeader,
+  Segmented,
   Switch,
 } from "@/components/ui";
+import { AI_LEVELS, aiLevelLabel, aiLevelsUpTo, modelAnswers } from "@/features/ai/levels";
 import { useAuth } from "@/features/auth/useAuth";
 import { EditionLock } from "@/features/licensing/EditionLock";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
@@ -23,6 +25,7 @@ import { api, ApiError } from "@/lib/api";
 import { dayDate, dayTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { ComplianceFramework, Project } from "@/lib/types";
+import type { AiLevel, AiStatus } from "@/lib/types_ext";
 import { invalidateProject } from "./queries";
 import { inWords, NETWORK_GRANT, NETWORK_GRANTS, roeMissingWords, roeParts, type NetworkGrant } from "./readiness";
 import { RoeForm } from "./RoeForm";
@@ -65,10 +68,12 @@ export function ProjectSettingsTab({
         <RoePanel project={e} />
         <DestructiveAuthPanel project={e} />
         <NetworkAuthPanel project={e} record={record} onRecordDone={onRecordDone} />
+        <AttackDepthPanel project={e} />
         <EvidencePanel project={e} />
       </div>
       <div className="space-y-5">
         <CompliancePanel project={e} />
+        <AiLevelPanel project={e} />
         <TrackerPanel projectId={e.id} />
       </div>
     </PageBody>
@@ -447,6 +452,146 @@ function EvidencePanel({ project: e }: { project: Project }) {
             aria-label={label}
           />
         </div>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+const DEPTH: {
+  field: "allow_proof" | "filters_in_scope";
+  label: string;
+  aside: string;
+  tip: string;
+  on: string;
+  off: string;
+}[] = [
+  {
+    field: "allow_proof",
+    label: "Proof of impact",
+    aside: "Reads the database's version where SQL injection is proven.",
+    tip: "Where a scan with both keys proves SQL injection, it reads one harmless fact through the same condition to show what the weakness lets through: the database's own name for its version, its first 32 characters, for at most two findings a scan. No table is named and no row is read. Switch it on only where the Rules of Engagement allow reading from the database.",
+    on: "Proof of impact is read from the next destructive scan",
+    off: "Proof of impact is no longer read",
+  },
+  {
+    field: "filters_in_scope",
+    label: "Filters in scope",
+    aside: "Tries other spellings of a value a filter refused.",
+    tip: "Where something in front of the application (a web application firewall) refuses a value, a scan with both keys writes the same value up to six other ways: keywords in mixed case, tabs or line breaks for spaces, encoded once more. The scan's User-Agent, rate and request log do not change. That a filter can be passed is reported as a finding of its own. Off, a refused place is noted as not tested. Switch it on only where the Rules of Engagement put the filter in scope.",
+    on: "Filters are in scope from the next destructive scan",
+    off: "Filters are out of scope again",
+  },
+];
+
+/** Two things a project's Rules of Engagement may allow beside what a scan
+ *  with both keys already does. Each is off until a person switches it on. */
+function AttackDepthPanel({ project: e }: { project: Project }) {
+  const qc = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: ({ field, on }: { field: (typeof DEPTH)[number]["field"]; on: boolean }) =>
+      api.patch<Project>(`/projects/${e.id}`, { [field]: on }),
+    onSuccess: (_data, { field, on }) => {
+      invalidateProject(qc, e.id);
+      const said = DEPTH.find((d) => d.field === field)!;
+      toast(on ? said.on : said.off, { tone: on ? "success" : "default" });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+  return (
+    <Panel aria-label="Depth of testing">
+      <PanelHeader
+        eyebrow="Rules of Engagement"
+        title="Depth of testing"
+        info="What a destructive scan may do beyond proving a weakness is there. Both need the project's destructive authorization and a scan that asks for it; neither does anything by itself."
+      />
+      <PanelBody className="space-y-2">
+        {DEPTH.map((d) => (
+          <div
+            key={d.field}
+            className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2"
+          >
+            <span className="min-w-0">
+              <span className="flex items-center gap-1.5 text-sm text-fg">
+                {d.label}
+                <InfoTip label={`About ${d.label}`}>{d.tip}</InfoTip>
+              </span>
+              <span className="block text-xs text-fg-subtle">{d.aside}</span>
+            </span>
+            <Switch
+              checked={!!e[d.field]}
+              onCheckedChange={(on) => toggle.mutate({ field: d.field, on })}
+              disabled={toggle.isPending}
+              aria-label={d.label}
+            />
+          </div>
+        ))}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+const FOLLOW = "follow";
+
+/** How much of the AI agents' work a model does for this project: the
+ *  installation's level, or a lower one of its own. Shown only where a model
+ *  answers and the installation lets it do something: without one there is
+ *  nothing to choose. */
+function AiLevelPanel({ project: e }: { project: Project }) {
+  const qc = useQueryClient();
+  const { can } = useAuth();
+  const status = useQuery({
+    queryKey: ["ai-status"],
+    queryFn: () => api.get<AiStatus>("/ai"),
+    enabled: can("ai:propose"),
+  });
+  const set = useMutation({
+    mutationFn: (level: AiLevel | null) => api.putJson<Project>(`/projects/${e.id}/ai-level`, { level }),
+    onSuccess: (_data, level) => {
+      invalidateProject(qc, e.id);
+      toast(level ? `AI level for this project: ${aiLevelLabel(level)}` : "This project follows the installation's AI level", {
+        tone: "success",
+      });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+
+  const st = status.data;
+  const most = st?.level;
+  if (!st || !most || most === "none" || !modelAnswers(st.mode)) return null;
+  const own = e.ai_level ?? null;
+  // A level saved while the installation allowed more reads as the installation's.
+  const allowed = aiLevelsUpTo(most);
+  const value = own && allowed.some((l) => l.value === own) ? own : FOLLOW;
+  const inForce = AI_LEVELS.find((l) => l.value === (value === FOLLOW ? most : value));
+
+  return (
+    <Panel aria-label="How much AI">
+      <PanelHeader
+        eyebrow="AI"
+        title="How much AI"
+        info={
+          <>
+            How much of the AI agents&apos; work a model does for this project. The installation&apos;s level (
+            {aiLevelLabel(most)}) is the most a project can have. A lower one here costs less: the agents it leaves
+            out answer in their built-in form, which asks no model.
+          </>
+        }
+      />
+      <PanelBody className="space-y-2">
+        <Segmented
+          label="AI level for this project"
+          value={value}
+          onChange={(v) => set.mutate(v === FOLLOW ? null : (v as AiLevel))}
+          options={[
+            { value: FOLLOW, label: `Installation's (${aiLevelLabel(most)})` },
+            ...allowed.map((l) => ({ value: l.value as string, label: l.label })),
+          ]}
+        />
+        {inForce && (
+          <p className="text-xs text-fg-subtle">
+            {inForce.label}: {inForce.aside}
+          </p>
+        )}
       </PanelBody>
     </Panel>
   );

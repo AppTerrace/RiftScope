@@ -67,6 +67,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
 from app.scanning import attacks, exchanges, input_tests, reflection
+from app.scanning.actions import NOWHERE
 from app.scanning.auth import find_bearer_token
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
@@ -100,6 +101,12 @@ NEIGHBOURS = 2
 ACCESS_REQUESTS_PER_FUNCTION = 2 + NEIGHBOURS
 # The scan's token with its signature replaced, and with none.
 FORGED_TOKENS = 2
+# Objects one run sends back as they were read, as someone who is not
+# signed in, where the address says it takes a write: the question (OPTIONS),
+# the object as it is, the object with a marker in one text, the object read,
+# what it held put back, and the object read once more.
+MAX_ANONYMOUS_WRITES = 4
+ANONYMOUS_WRITE_REQUESTS = 6
 # Functions that write to an object which one run sends as another account
 # (app/scanning/api_objects.py), and what one of them takes at most: the
 # object read before and after for each asker, the write as each, what is
@@ -146,6 +153,7 @@ RUN_BOUND: dict[DestructiveClass, int] = {
     DestructiveClass.API_ACCESS_CONTROL: (
         MAX_ACCESS_FUNCTIONS * ACCESS_REQUESTS_PER_FUNCTION
         + FORGED_TOKENS
+        + MAX_ANONYMOUS_WRITES * ANONYMOUS_WRITE_REQUESTS
         + MAX_OBJECT_WRITES * (OBJECT_WRITE_REQUESTS + OBJECT_REMOVE_REQUESTS)
         + MAX_PROPERTY_FUNCTIONS * PROPERTY_REQUESTS
         + REGISTRATION_REQUESTS
@@ -160,6 +168,11 @@ EFFECTS: dict[DestructiveClass, str] = {
         "— with the scan's session, without it, and for the object numbers after the first "
         "— and the scan's own token is sent with a forged signature; an answer that holds "
         "another account's object is compared and not kept, a finding names its fields only. "
+        f"Up to {MAX_ANONYMOUS_WRITES} objects whose address says it takes a write (PUT, "
+        "PATCH) are sent back as they were read by someone who is not signed in — which "
+        "changes nothing; where that is taken, a marker is added to one text of the object "
+        "to show it and the object is sent back what it held: FOR A MOMENT ONE TEXT OF AN "
+        "OBJECT CARRIES A MARKER, and the run says so if it could not be taken back. "
         "Where the target has a further account: each function that writes to an object "
         f"(PUT, PATCH; up to {MAX_OBJECT_WRITES}) is sent, for an object of one account, by "
         "another account with that other account's own values — a function that checks "
@@ -280,6 +293,9 @@ class ApiFunction:
     # Whether the same path is also among the functions as one that is read:
     # what a write changed there can then be read first, and put back.
     readable: bool = False
+    # A person said this function, sent by POST, only reads: the read-only
+    # probes may send it a body without the destructive authorization.
+    reads_only: bool = False
 
     @property
     def placeholders(self) -> tuple[str, ...]:
@@ -348,9 +364,67 @@ def functions_of(scoped: Sequence[Any]) -> list[ApiFunction]:
                     str(ep.get("function_id") or ""),
                     tuple(fields) if method in _SENDABLE_WRITES else (),
                     readable=_READS in methods,
+                    reads_only=method == "POST" and "POST" in (ep.get("reads_only") or ()),
                 )
             )
     return out
+
+
+def reads_only_addresses(functions: Sequence[ApiFunction], base_url: str) -> list[str]:
+    """The addresses of the functions a person marked as only reading, each
+    as a pattern of its path (a placeholder stands for one segment): what the
+    scan's client admits a POST to without the destructive authorization
+    (``ScopedHttpClient.reads_only``)."""
+    prefix = urlsplit(base_url.rstrip("/")).path.rstrip("/")
+    out: list[str] = []
+    for fn in functions:
+        if fn.reads_only and fn.method == "POST":
+            path = "/".join(
+                "[^/]+" if _PLACEHOLDER.fullmatch(segment) else re.escape(segment)
+                for segment in ("/" + fn.path.lstrip("/")).split("/")
+            )
+            out.append(re.escape(prefix) + path)
+    return list(dict.fromkeys(out))
+
+
+def read_only_places(fn: ApiFunction, base_url: str) -> list[Any]:
+    """The text fields of the body of a function a person marked as only
+    reading, as places (app/scanning/places.py): each sent in a body the
+    specification's rules take, with the others as that body has them. Free
+    text only — no choice, no format, no secret — a few a function. Empty
+    for every function nobody marked."""
+    from app.scanning import places
+
+    if not (fn.reads_only and fn.method == "POST" and fn.body):
+        return []
+    values = {f.name: _made(f) for f in fn.body if f.required or f.example or f.type == "string"}
+    wanted = [
+        f.name
+        for f in fn.body
+        if f.type == "string" and not f.secret and not f.enum and not f.format
+    ][:MAX_BODY_POINTS]
+    url = fn.url(base_url)
+    if fn.body[0].place == IN_FORM:
+        fields = tuple((name, str(value)) for name, value in values.items())
+        return [
+            places.Place(
+                "POST",
+                url,
+                places.FORM,
+                name,
+                str(values[name]),
+                fields,
+                source=places.FUNCTION,
+                function_id=fn.function_id,
+            )  # fmt: skip
+            for name in wanted
+        ]
+    _headers, body = _encoded(fn, values)
+    found = places.of_json(
+        "POST", url, json.loads(body), source=places.FUNCTION,
+        changes_state=False, function_id=fn.function_id, most=40,
+    )  # fmt: skip
+    return [p for p in found if p.name in wanted]
 
 
 _UUID_NAME = re.compile(r"uuid|guid", re.I)
@@ -806,6 +880,7 @@ def check_access_control(
 
     if not signed_in:
         # A scan with no session is the anonymous asker itself.
+        yield from _written_by_nobody(client, fn, url, mine)
         if says_guarded or personal:
             finding = _open_function(fn, mine, None, fields, personal, says_guarded)
             finding.proof = exchanges.proof(mine, "asked with no session")
@@ -815,6 +890,7 @@ def check_access_control(
     anonymous = attacks._send(client, _READS, url, anonymous=True)
     if anonymous is None:
         return
+    yield from _written_by_nobody(client, fn, url, mine)
     if _same_answer(mine, anonymous):
         if says_guarded or personal or _PERSONAL_PATH.search(fn.path):
             finding = _open_function(fn, mine, anonymous, fields, personal, says_guarded)
@@ -831,6 +907,151 @@ def check_access_control(
             yield forged
 
     yield from _neighbours(client, base_url, fn, mine, fields)
+
+
+# A field of an object that is the object's own to say, or that the server
+# sets: not sent back.
+_SET_BY_SERVER = re.compile(
+    r"^(?:id|uuid|_id)$|(?:creat|updat|modif|delet)ed(?:[-_]?(?:at|on|by))?$|time|date|version|etag",
+    re.I,
+)
+# A text of an object a marker can be added to and read back.
+_PLAIN_TEXT = re.compile(r"descr|note|comment|title|name|text|label|remark|memo|bio|about", re.I)
+_TAKES_A_WRITE = re.compile(r"\b(PUT|PATCH)\b", re.I)
+
+
+def _the_object(doc: Any, ident: str) -> dict[str, Any] | None:
+    """The object an answer holds for the id in its address: the answer
+    itself, or the one object an envelope holds ({"status": …, "data": {…}})."""
+    if not isinstance(doc, dict):
+        return None
+    for candidate in (doc, *(v for v in doc.values() if isinstance(v, dict))):
+        named = candidate.get("id", candidate.get("uuid"))
+        if isinstance(named, (str, int)) and not isinstance(named, bool) and str(named) == ident:
+            return candidate
+    return None
+
+
+def _written_by_nobody(
+    client: ScopedHttpClient, fn: ApiFunction, url: str, mine: ScopedResponse
+) -> Iterator[RawFinding]:
+    """Whether an object that is read can be written by someone who is not
+    signed in. Asked only where the address itself says it takes a write
+    (its answer to OPTIONS names PUT or PATCH): the object is sent back as
+    it was read, which changes nothing. Where that is taken, one text of it
+    is sent with a marker, read back, and sent back what it held — the proof
+    that the write was applied and not only answered. Answered and not
+    applied, nothing is reported; an object with no text to mark is a lead."""
+    if not fn.path.rstrip("/").endswith("}") or "?" in url:
+        return  # not an object named by the last part of its address
+    if not getattr(getattr(client, "ctx", None), "allow_destructive", False):
+        return  # a write is not this run's to send: nothing is asked either
+    ident = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
+    held = _the_object(_json(mine), ident)
+    if not held:
+        return
+    state = attacks.state_of(client)
+    if not state.claim(_ACCESS, (fn.path,), MAX_ANONYMOUS_WRITES, "written by nobody"):
+        return
+    asked = attacks._send(client, "OPTIONS", url, anonymous=True)
+    if asked is None:
+        return
+    said = " ".join(
+        asked.headers.get(name, "") for name in ("allow", "access-control-allow-methods")
+    )
+    takes = _TAKES_A_WRITE.search(said)
+    if takes is None:
+        return  # nothing says this address is written to: it is not guessed at
+    method = "PUT" if re.search(r"\bPUT\b", said, re.I) else "PATCH"
+    as_read = {
+        k: v
+        for k, v in held.items()
+        if not _SET_BY_SERVER.search(str(k)) and not isinstance(v, (dict, list)) and v is not None
+    }
+    if not as_read or any(SECRET_FIELD.search(str(k)) for k in as_read):
+        return
+    where = f"{method} {fn.path}"
+
+    def send(body: Mapping[str, Any]) -> ScopedResponse | None:
+        return attacks._send(
+            client, method, url, dict(_JSON_BODY), json.dumps(body).encode(), anonymous=True
+        )
+
+    first = send(as_read)
+    if first is None or not 200 <= first.status < 300:
+        return  # refused, as it should be
+    seen = [f"{where} with no session, the object as it was read -> HTTP {first.status}"]
+    proof = exchanges.proof(first, "the object sent back as it was read, with no session")
+    confidence = Confidence.MEDIUM
+    text = next(
+        (k for k, v in as_read.items() if isinstance(v, str) and _PLAIN_TEXT.search(str(k))), None
+    )
+    if text is not None:
+        marker = f" rs-{secrets.token_hex(4)}"
+        marked = send({**as_read, text: f"{as_read[text]}{marker}"})
+        now = _the_object(_json(attacks._send(client, _READS, url)), ident) or {}
+        if marked is not None and marker.strip() in str(now.get(text, "")):
+            confidence = Confidence.HIGH
+            seen.append(
+                f"the same with a marker added to '{text}' -> HTTP {marked.status}; read "
+                "again, the object held the marker"
+            )
+            proof += exchanges.proof(marked, f"a marker added to '{text}', with no session")
+            back = send(as_read)
+            after = _the_object(_json(attacks._send(client, _READS, url)), ident) or {}
+            if (
+                back is not None
+                and back.status < 400
+                and marker.strip() not in str(after.get(text, ""))
+            ):
+                seen.append("it was sent back what it held, and holds it again")
+                state.note(_ACCESS, f"{where} was sent back what the object first held")
+            else:
+                seen.append("IT COULD NOT BE SENT BACK WHAT IT HELD: the marker stays")
+                state.note(
+                    _ACCESS,
+                    f"{where}: the marker written into '{text}' could not be taken back",
+                )
+        else:
+            # Answered as done, and the object read again does not hold what
+            # was sent: the write was not applied (an address that answers
+            # every method alike, a demonstration that keeps nothing). What
+            # was seen speaks against a finding, and none is filed.
+            state.note(
+                _ACCESS,
+                f"{where} with no session was answered as done, and the object read again "
+                "did not hold what was sent: not shown to be applied, and not reported",
+            )
+            return
+    yield RawFinding(
+        title="API function takes a write from someone who is not signed in",
+        description=(
+            f"{fn.path} names an object, and {method} to it is answered as done for a "
+            "request that carries no session at all. Whoever knows the address can change "
+            "the object: a price, a text, a link shown to every visitor."
+            + (
+                ""
+                if confidence == Confidence.HIGH
+                else " Nothing was changed to show it: the object was sent back as it was "
+                "read, and the answer said it was taken. A human must confirm that a "
+                "different value is applied."
+            )
+        ),
+        severity=Severity.HIGH,
+        confidence=confidence,
+        cwe="CWE-306",
+        owasp_category="A01:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N",
+        endpoint=fn.path,
+        param="",
+        evidence="\n".join(seen) + f"\nfields sent: {_names(as_read)}",
+        remediation=(
+            "Require a session for every method of the address, not for reading alone, and "
+            "check that the account may change this object. A framework that makes a "
+            "resource's write methods by itself has to be told which of them are open."
+        ),
+        proof=proof,
+    )
 
 
 def _open_function(
@@ -1109,12 +1330,12 @@ def _made(f: BodyField) -> Any:
     if f.type == "object":
         return {}
     by_format = {
-        "email": f"rs.{secrets.token_hex(3)}@example.com",
+        "email": f"rs.{secrets.token_hex(3)}@{NOWHERE}",
         "uuid": _FIRST_UUID,
         "date": "2024-01-15",
         "date-time": "2024-01-15T10:00:00Z",
-        "uri": "https://example.com/",
-        "url": "https://example.com/",
+        "uri": f"https://{NOWHERE}/",
+        "url": f"https://{NOWHERE}/",
     }
     text = by_format.get(f.format) or f"RiftScope test {secrets.token_hex(3)}"
     if f.max_length is not None and len(text) > f.max_length:

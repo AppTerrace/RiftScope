@@ -307,10 +307,31 @@ export interface AiStatus {
   /** Whether the license includes model-backed proposals. Without them a
    *  configured model is not used: the built-in proposer answers instead. */
   models_licensed: boolean;
+  /** How much of the agents' work a model does, where one is configured. */
+  level?: AiLevel;
   error: string | null;
 }
 
 export type AiMode = "heuristic" | "anthropic" | "self_hosted" | "disabled";
+
+/** How much of the AI agents' work a model does. What an agent costs is how
+ *  often it asks: planning asks a few times a pentest, the agents that read
+ *  findings ask once for each. */
+export type AiLevel = "none" | "less" | "half" | "full";
+
+/** What models were asked this calendar month (UTC). */
+export interface AiMonth {
+  since: string;
+  /** Proposals a model answered. */
+  proposals: number;
+  /** Tokens taken in and given out. */
+  tokens: number;
+  /** The same tokens by the kind of role that asked: plans, reads_findings, reads_whole. */
+  by_role: Record<string, number>;
+  /** 0: no cap. */
+  cap: number;
+  reached: boolean;
+}
 
 /** Admin › AI settings (`GET /ai/settings`). The API key is write-only: this
  *  says whether one is saved and shows its last characters, never the key. */
@@ -333,9 +354,26 @@ export interface AiSettings {
   /** Each mode, and why it cannot be chosen here ("" when it can). */
   modes: { value: AiMode; unavailable: string }[];
   hosted_models: string[];
+  level: AiLevel;
+  level_source: "saved" | "environment";
+  /** A second model for the agents that read findings; "" = the one model. */
+  bulk_model: string;
+  /** The most tokens a month may spend on models; 0 = no cap. */
+  monthly_token_cap: number;
+  month: AiMonth;
   status: AiStatus;
   updated_at: string | null;
   updated_by_name: string | null;
+}
+
+/** `PUT /ai/settings/level`. */
+export interface AiLevelChange {
+  /** null: the server's own level (RS_AI_LEVEL) again. */
+  level: AiLevel | null;
+  /** "" = the one model answers all. Left out: as it is. */
+  bulk_model?: string;
+  /** 0 = no cap; null: the server's own again. */
+  monthly_token_cap: number | null;
 }
 
 export interface AiSettingsChange {
@@ -409,6 +447,8 @@ export interface AiPreview {
   /** Model calls the proposal would take; `system` and `user` are the first. */
   calls: number;
   redaction: Record<string, number>;
+  /** Why the built-in proposer would answer although a model is configured. */
+  note?: string;
 }
 
 export interface AiBatchResult {
@@ -456,6 +496,10 @@ export interface AiProposal {
   rationale: string;
   mode: string;
   model: string;
+  /** The AI level in force when it was made ("" where no model was configured). */
+  level?: string;
+  /** Why the built-in proposer answered although a model is configured ("" where it did not). */
+  note?: string;
   redaction: Record<string, number>;
   usage: Record<string, number>;
   apply_ref: string;
@@ -542,6 +586,8 @@ export interface ScanSettings {
   request_timeout_seconds: number;
   /** 0 = no cap. */
   max_requests_per_scan: number;
+  /** Minutes one scan may run; 0 = no limit. */
+  max_scan_minutes: number;
   user_agent: string;
   nuclei_rate_limit: number;
   /** Seconds a Nuclei run may take before it is stopped and its findings kept. */
@@ -811,4 +857,38 @@ export interface TargetRow {
 export interface TargetSummary {
   /** The newest scan, round of a pentest or analysed build; null when nothing ran. */
   last_run?: TargetLastRun | null;
+}
+
+/** The limits of a pentest, approved once (app/engagements.py): inside them
+ *  the next round is designed and started without a person's click. */
+export interface Engagement {
+  id: string;
+  pentest_id: string;
+  status: "draft" | "approved" | "paused" | "done" | "cancelled";
+  /** Why it paused or ended, in a sentence. */
+  paused_reason: string;
+  max_rounds: number;
+  max_requests: number;
+  both_keys: boolean;
+  families: string[];
+  ai_level: string | null;
+  stop_on_critical: boolean;
+  expires_at: string | null;
+  used: { rounds: number; requests: number };
+  resolved_ips: string[];
+  created_by_name?: string | null;
+  approved_by_name?: string | null;
+  approved_at: string | null;
+}
+
+/** What a pentest's rounds have come to, in counts. */
+export interface PentestKnows {
+  places: { found: number; by_kind: Record<string, number>; left_out: number; scan_id: string | null };
+  facts: { total: number; by_kind: Record<string, number> };
+  next_steps: { total: number; steps: { then: string; needs: string; family: string }[]; scan_id: string | null };
+  decisions: {
+    total: number;
+    by_model: number;
+    last: { family: string; by: string; why: string; fell_back: string } | null;
+  };
 }

@@ -195,7 +195,7 @@ def test_the_values_are_made_from_the_pages_own_rules(shop) -> None:
     by_name = {e.name: e for e in _inventory(shop, "/signup")}
     email, age, zip_code, plan = by_name["email"], by_name["age"], by_name["zip"], by_name["plan"]
     too_long = input_tests.case_value("too_long", email)
-    assert len(too_long) == 41 and too_long.endswith("@example.com")
+    assert len(too_long) == 41 and too_long.endswith("@riftscope.invalid")
     assert input_tests.case_value("below_min", age) == "17"
     assert input_tests.case_value("above_max", age) == "121"
     # A value proposed with the plan is used only if it breaks the rule.
@@ -1082,3 +1082,141 @@ def test_without_post_forms_a_plan_keeps_them_aside_and_says_why(shop, make_targ
     assert any("sent by POST" in n for n in again["notes"])
     twice = input_tests.for_destructive(input_tests.for_destructive(kept, False), False)
     assert len(twice["left_out"]) == len(kept["left_out"]) and len(twice["held"]) == 1
+
+
+# ── A field that asks for an address ─────────────────────────────────────────
+
+
+def _address_forms():
+    """Two forms that each ask for an address: /avatar goes and gets what it
+    is given, /homepage keeps it as text. What was asked for is noted."""
+    import http.server
+    import threading
+    from contextlib import contextmanager
+    from urllib.parse import parse_qs
+
+    state = SimpleNamespace(fetched=[], posted=[], port=0)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):  # silence
+            pass
+
+        def _page(self, body: str, status: int = 200) -> None:
+            data = body.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path == "/account":
+                self._page(
+                    "<html><form method='post' action='/avatar'>"
+                    "<input type='text' name='imageUrl' placeholder='e.g. https://img.example/a.png'>"
+                    "<button>Link image</button></form>"
+                    "<form method='post' action='/homepage'>"
+                    "<input type='text' name='website_link'><button>Save</button></form></html>"
+                )
+            else:
+                self._page("<html>no</html>", 404)
+
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            sent = {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
+            state.posted.append((self.path, sent))
+            if self.path == "/avatar":
+                state.fetched.append(sent.get("imageUrl", ""))  # goes and gets it
+            self._page("<html>saved</html>")
+
+    @contextmanager
+    def serving_them():
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        state.port = server.server_address[1]
+        state.url = f"http://127.0.0.1:{state.port}"
+        try:
+            yield state
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    return serving_them()
+
+
+def test_a_field_that_asks_for_an_address_is_handed_the_runs_own() -> None:
+    """A form's field for a link was filled with a made-up text: whether the
+    server goes and gets what a visitor types there was never asked. Where a
+    callback listener hears, the field is given one of its addresses in the
+    form's valid submission — one request, and the listener says the rest."""
+    from app.oast import tokens
+    from app.oast.session import OobSession
+    from app.oast.store import Hit
+    from app.scanning import checks
+
+    with _address_forms() as site:
+
+        def read(waiting: list[str]) -> dict[str, list[Hit]]:
+            heard: dict[str, list[Hit]] = {}
+            for url in site.fetched:
+                token = tokens.token_in(urlsplit(url).path)
+                if token in waiting:
+                    hit = Hit(token, datetime.now(UTC), "127.0.0.1", "GET", urlsplit(url).path, "")
+                    heard.setdefault(token, []).append(hit)
+            return heard
+
+        oob = OobSession("http://callback.test", read, lambda: True, grace=0.0)
+        entries = _inventory(site, "/account")
+        plan = _plan(entries, only={"special_characters"})
+        client = _client()
+        ctx = checks.CheckContext(input_tests=plan, oob=oob)
+        found = list(checks.check_input_validation(client, site.url + "/", ctx))
+
+        fetched = [f for f in found if f.cwe == "CWE-918"]
+        assert [(f.endpoint, f.param) for f in fetched] == [("/avatar", "imageUrl")]
+        f = fetched[0]
+        assert (
+            f.title
+            == "Server fetches the address in parameter 'imageUrl' (server-side request forgery)"
+        )
+        # It came from the address the form's own answers came from.
+        assert f.confidence == Confidence.HIGH and f.test_class == "input_validation"
+        assert "the form's field imageUrl=http://callback.test/" in f.evidence
+        # Each form's valid submission carried an address of the listener's,
+        # and no other request did: the tests that follow send their own value.
+        first = {path: sent for path, sent in reversed(site.posted)}
+        assert first["/avatar"]["imageUrl"].startswith("http://callback.test/")
+        assert first["/homepage"]["website_link"].startswith("http://callback.test/")
+        handed = [s for _p, s in site.posted if any("callback.test" in v for v in s.values())]
+        assert len(handed) == 2
+        # The twin kept the address as text: the listener heard nothing of it.
+        assert not any("website_link" in f.param for f in fetched)
+
+
+def test_without_a_listener_a_field_for_an_address_is_filled_as_before() -> None:
+    from app.scanning import checks
+
+    with _address_forms() as site:
+        plan = _plan(_inventory(site, "/account"), only={"special_characters"})
+        ctx = checks.CheckContext(input_tests=plan)
+        found = list(checks.check_input_validation(_client(), site.url + "/", ctx))
+        assert not [f for f in found if f.cwe == "CWE-918"]
+        assert not any("callback" in v for _p, s in site.posted for v in s.values())
+
+
+@pytest.mark.parametrize(
+    ("html", "asks"),
+    [
+        ("<input type='url' name='x'>", True),
+        ("<input name='imageUrl'>", True),
+        ("<input name='website_link'>", True),
+        ("<input name='webhook'>", True),
+        ("<input name='pic' placeholder='https://example.org/me.png'>", True),
+        ("<input name='curl_options'>", False),
+        ("<input name='hurley'>", False),
+        ("<input name='comment'>", False),
+        ("<input type='email' name='mail'>", False),
+    ],
+)
+def test_which_fields_ask_for_an_address(html: str, asks: bool) -> None:
+    assert input_tests.asks_for_an_address(_control(html)) is asks

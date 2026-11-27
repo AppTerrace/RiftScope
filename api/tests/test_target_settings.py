@@ -71,7 +71,12 @@ def _scan(client, target_id, **body):
 
 def test_defaults_mean_nothing_special() -> None:
     s = TargetScanSettings()
-    assert s.client_options() == {"excluded_paths": (), "extra_headers": {}, "verify_tls": True}
+    assert s.client_options() == {
+        "excluded_paths": (),
+        "extra_headers": {},
+        "verify_tls": True,
+        "action_words": (),
+    }
     assert s.cap_rate(8) == 8 and s.cap_engine_rate(20) == 20
     assert target_settings.changed_values(s) == {}
 

@@ -158,8 +158,12 @@ def test_pdf_and_docx_render_with_charts_and_fixes(
         assert "RiftScope" in page
     technical = html_r.render_html(data, "technical", "en")
     assert "Risk matrix" in technical and "Remediation roadmap" not in technical
-    assert technical.count('<article class="tic">') == len(data["findings"])
-    assert technical.count('<div class="rem">') == len(data["findings"])
+    # Each finding, and each lead rated High or Critical — described as a
+    # finding is, marked unconfirmed, and counted in none of the figures.
+    described = len(data["findings"]) + data["stats"]["leads_high"]
+    assert technical.count('<article class="tic">') == described
+    assert technical.count('<div class="rem">') == described
+    assert technical.count("Unconfirmed</span>") == data["stats"]["leads_high"]
     assert "Ringkasan Eksekutif" in html_r.render_html(data, "executive", "id")
     r = _gen(client, target.project_id, "technical", "docx")
     assert r.status_code == 201, r.text

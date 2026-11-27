@@ -16,6 +16,8 @@ its text would only report "not valid JSON".
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.ai.providers.base import (
     AiMode,
     Generation,
@@ -42,7 +44,13 @@ THINKING_HEADROOM = 6000
 MAX_NON_STREAMING_TOKENS = 16000
 
 
+# The efforts the Messages API takes (``output_config.effort``).
+EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+
+
 class AnthropicProvider(Provider):
+    takes_effort = True
+
     def __init__(self, api_key: str | None, model: str | None = None) -> None:
         self._api_key = api_key
         self.info = ProviderInfo(mode=AiMode.ANTHROPIC, model=model or DEFAULT_MODEL, offline=False)
@@ -81,7 +89,9 @@ class AnthropicProvider(Provider):
         name = getattr(found, "display_name", None) or self.info.model
         return f"the key is valid and {name} is there"
 
-    def generate(self, system: str, user: str, *, max_tokens: int, timeout_s: int) -> Generation:
+    def generate(
+        self, system: str, user: str, *, max_tokens: int, timeout_s: int, effort: str = ""
+    ) -> Generation:
         try:
             import anthropic
         except ImportError as e:  # optional dependency
@@ -97,12 +107,18 @@ class AnthropicProvider(Provider):
                 timeout=max(1.0, timeout_s / (MAX_RETRIES + 1)),
                 max_retries=MAX_RETRIES,
             )
+            # How deep to think, and so how much to spend, where the caller
+            # says: unset, the model's own default stands.
+            depth: dict[str, Any] = (
+                {"output_config": {"effort": effort}} if effort in EFFORTS else {}
+            )
             msg = client.messages.create(
                 model=self.info.model,
                 max_tokens=budget,
                 system=system,
                 thinking={"type": "adaptive"},
                 messages=[{"role": "user", "content": user}],
+                **depth,
             )
         except anthropic.APITimeoutError as e:
             raise ModelTimeout(f"the hosted model did not answer within {timeout_s}s") from e

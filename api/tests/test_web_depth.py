@@ -169,6 +169,39 @@ def test_a_quote_that_reaches_the_query_is_reported_as_possible_sql_injection() 
     assert 7.0 <= cvss_base_score(f.cvss_vector) < 9.0
 
 
+def test_an_error_that_follows_the_number_of_quotes_is_established() -> None:
+    """A lead confirms itself: one quote ends the string in the query's text,
+    two are one character of it. An error that comes with one and not with
+    two is the query's own, and no longer waits for a person to confirm."""
+
+    def handler(m, u, h):
+        if _q(u, "id").count("'") % 2:
+            return _html(f"<html>{MYSQL}</html>", status=500)
+        return _html("<html>product</html>")
+
+    found, client = _run(TestClass.INPUT_REFLECTION, handler)
+    f = _only(found)
+    assert f.title == "SQL injection: a quote in parameter 'id' breaks the query"
+    assert f.confidence is Confidence.HIGH and (f.param, f.cwe) == ("id", "CWE-89")
+    assert "with two -> HTTP 200, no error" in f.evidence
+    assert "nothing was read from the database" in f.description
+    # The request that showed it, and the one it was compared with.
+    assert [p.role for p in f.proof] == ["proof", "compared"]
+    asked = [_q(r.url, "id") for r in client.records if "id=" in r.url]
+    assert asked[-2:] == ["'", "''"]
+
+
+def test_an_error_that_comes_with_any_quote_stays_a_lead() -> None:
+    def handler(m, u, h):
+        if "'" in _q(u, "id"):
+            return _html(f"<html>{MYSQL}</html>")
+        return _html("<html>product</html>")
+
+    f = _only(_run(TestClass.INPUT_REFLECTION, handler)[0])
+    assert f.confidence is Confidence.MEDIUM and "possible SQL injection" in f.title
+    assert [p.role for p in f.proof] == ["proof", "compared"]
+
+
 def test_a_database_error_behind_a_500_is_one_finding_not_two() -> None:
     def handler(m, u, h):
         if "'" in _q(u, "id"):
@@ -523,6 +556,54 @@ def test_a_credential_in_a_script_or_in_the_page_is_reported_masked() -> None:
     titles = {f.endpoint: f.title for f in found}
     assert titles["/"].endswith("the page source")
     assert titles["/static/app.js"].endswith("a script the site serves")
+
+
+def test_a_password_a_script_gives_a_name_to_is_reported_masked() -> None:
+    """An application drawn in the browser kept a test account in its bundle
+    (``testingPassword=`…```): no pattern of a vendor's key matches that, and
+    nothing was said. The name ends in "password" and the value reads like
+    one."""
+    site = _files(
+        {
+            "/": _html('<html><script src="/main.js"></script></html>'),
+            "/main.js": _js(
+                "class L{testingUsername=`testing@shop.example`;"
+                "testingPassword=`IamUsedForTesting`;login(){}}"
+            ),
+        }
+    )
+    f = _only(_run(TestClass.CLIENT_SCRIPTS, site)[0])
+    assert (f.endpoint, f.param, f.cwe) == ("/main.js", "secret:script_password", "CWE-798")
+    # A shape, not a proof: a lead for a person, and the value is not kept.
+    assert (f.severity, f.confidence) == (Severity.MEDIUM, Confidence.LOW)
+    assert "IamUsedForTesting" not in f.evidence and "testingPassword = IamUse…" in f.evidence
+    assert f.title == "Password exposed in a script the site serves"
+    _agrees(f)
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        # A label, in any language; the name of a control; a translation key.
+        'const t={password:"Password",password2:"Kennwort",pwd:"Contraseña"};',
+        'form={password:"mat-input-3",newPassword:"newPasswordControl"};',
+        'i18n={PASSWORD:"LABEL_PASSWORD_REQUIRED",password:"auth.password.label"};',
+        # A word the script also uses as a name is that name.
+        'var dbPassword="currentValue";state.currentValue=1;',
+        # A placeholder, a pattern, a value that is built.
+        'cfg={password:"********",pwd:"xxxxxxxxxx",adminPassword:"{{password}}"};',
+        'x.password="changeMe123";y.password="YourPassword1";',
+        # Digits alone are a number someone typed in a sample, not a secret.
+        'demo.password="12345678";',
+        # A sentence is a message.
+        'e.password="Password must be 8 characters";',
+    ],
+)
+def test_what_only_stands_where_a_password_would_is_not_one(script: str) -> None:
+    site = _files(
+        {"/": _html('<html><script src="/app.js"></script></html>'), "/app.js": _js(script)}
+    )
+    assert _run(TestClass.CLIENT_SCRIPTS, site)[0] == []
 
 
 def test_a_catch_all_page_is_not_a_script() -> None:

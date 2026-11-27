@@ -73,6 +73,18 @@ def _engines() -> dict[str, bool]:
     }
 
 
+def proxy_facts() -> dict[str, Any]:
+    """An outbound proxy named in this process's environment, and whether a
+    scan may go through it: a scan cannot hold its connections to the address
+    it vetted through one."""
+    from app.scanning import transport
+
+    return {
+        "schemes": transport.env_proxies(),
+        "allowed": bool(get_settings().scan_allow_env_proxy),
+    }
+
+
 def executor_environment() -> dict[str, Any]:
     """What a scan would find of the host this process runs on. Starts and
     stops Chromium once (a few seconds)."""
@@ -81,6 +93,7 @@ def executor_environment() -> dict[str, Any]:
     return {
         "browser": render.probe(),
         "engines": _engines(),
+        "proxy": proxy_facts(),
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
@@ -169,6 +182,43 @@ def _executor(db: Session) -> tuple[Check, list[Any]]:
             '"Running scans in a separate worker").',
         ),
         alive,
+    )
+
+
+def _proxy(found: dict[str, Any] | None, where: str, key: str) -> Check:
+    """Whether the process that scans has an outbound proxy in its
+    environment, and what a scan does about it."""
+    label = "Scan connections"
+    schemes = [str(s) for s in (found or {}).get("schemes") or []]
+    if not schemes:
+        return Check(
+            key,
+            label,
+            OK,
+            "No outbound proxy is set for this process: a scan connects to the address it vetted.",
+            where=where,
+        )
+    named = ", ".join(f"{s.upper()}_PROXY" for s in schemes)
+    if (found or {}).get("allowed"):
+        return Check(
+            key,
+            label,
+            WARNING,
+            f"An outbound proxy is set ({named}) and scans may go through it "
+            "(RS_SCAN_ALLOW_ENV_PROXY=true): the proxy looks a target's name up for itself, "
+            "so a scan's connection is not held to the address that was vetted.",
+            "Unset the proxy for the process that scans, or add the targets to NO_PROXY.",
+            where=where,
+        )
+    return Check(
+        key,
+        label,
+        PROBLEM,
+        f"An outbound proxy is set ({named}). A scan of a target the proxy would carry is "
+        "refused: through it the scan could not hold its connections to the address it vetted.",
+        "Unset the proxy for the process that scans, or add the targets to NO_PROXY. To scan "
+        "through the proxy knowingly, set RS_SCAN_ALLOW_ENV_PROXY=true.",
+        where=where,
     )
 
 
@@ -433,9 +483,13 @@ def run(db: Session) -> dict[str, Any]:
         for e in workers:
             env = e.environment or {}
             checks.append(_browser(env.get("browser"), f"worker {e.owner}", f"browser:{e.owner}"))
+            if isinstance(env.get("proxy"), dict):
+                checks.append(_proxy(env["proxy"], f"worker {e.owner}", f"proxy:{e.owner}"))
         checks.append(_browser(here["browser"], "API (Test login)", "browser:api"))
+        checks.append(_proxy(proxy_facts(), "API (retests, Test login)", "proxy:api"))
     else:
         checks.append(_browser(here["browser"], "", "browser"))
+        checks.append(_proxy(proxy_facts(), "", "proxy"))
     # The engines of the process that scans: a worker's own account where one
     # has given it, this process's otherwise (they are built from one image).
     engines = here["engines"]

@@ -388,6 +388,34 @@ def update_function(
             status.HTTP_403_FORBIDDEN,
             "This action needs a signed-in person: API tokens cannot approve or grant",
         )
+    marking = "reads_only" in fields and bool(fields["reads_only"]) != bool(fn.reads_only)
+    if marking:
+        if api_tokens.request_token(request) is not None:
+            # Saying a POST only reads lets a scan send it without the
+            # project's destructive authorization: a grant, and a person's.
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "This action needs a signed-in person: API tokens cannot approve or grant",
+            )
+        if fields["reads_only"] and fn.method != "POST":
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Only a function sent by POST can be marked as one that only reads: a GET "
+                "is read as it is, and a PUT, a PATCH or a DELETE changes what it names",
+            )
+        fn.reads_only_by = actor.id if fields["reads_only"] else None
+        fn.reads_only_at = datetime.now(UTC) if fields["reads_only"] else None
+        audit.record(
+            db,
+            actor=actor,
+            action="function.reads_only",
+            entity_type="function",
+            entity_id=fn.id,
+            project_id=fn.project_id,
+            target_id=fn.target_id,
+            ip=client_ip(request),
+            details={"method": fn.method, "path": fn.path, "to": bool(fields["reads_only"])},
+        )
     before = fn.status
     for key, value in fields.items():
         setattr(fn, key, clean_text(value) if isinstance(value, str) else value)

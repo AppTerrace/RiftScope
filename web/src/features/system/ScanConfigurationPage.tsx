@@ -47,6 +47,7 @@ import { toast } from "@/lib/toast";
 import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { APPROVAL_POLICY, APPROVAL_POLICY_ORDER } from "./approvalPolicy";
+import { AttackValuesPanel } from "./AttackValuesPanel";
 import { ScanPresetsPanel } from "./ScanPresetsPanel";
 import { SourceBadge } from "./SourceBadge";
 import type {
@@ -86,7 +87,17 @@ const PLACEHOLDER: Record<string, string> = {
   error_signature: "Unhandled exception at",
 };
 
-const TABS = ["engine", "approval", "presets", "templates", "headers", "probes", "apk", "history"] as const;
+const TABS = [
+  "engine",
+  "approval",
+  "presets",
+  "templates",
+  "headers",
+  "probes",
+  "values",
+  "apk",
+  "history",
+] as const;
 type Tab = (typeof TABS)[number];
 
 const TAB_LABEL: Record<Tab, string> = {
@@ -96,6 +107,7 @@ const TAB_LABEL: Record<Tab, string> = {
   templates: "Nuclei templates",
   headers: "Header rules",
   probes: "Probe lists",
+  values: "Attack values",
   apk: "APK rules",
   history: "History",
 };
@@ -150,6 +162,9 @@ export function ScanConfigurationPage() {
         </TabsContent>
         <TabsContent value="probes">
           <ProbeLists canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="values">
+          <AttackValuesPanel canManage={canManage} />
         </TabsContent>
         <TabsContent value="apk" className="space-y-4">
           <ApkEnginesPanel />
@@ -369,6 +384,7 @@ type NumericKey =
   | "rate_thorough"
   | "request_timeout_seconds"
   | "max_requests_per_scan"
+  | "max_scan_minutes"
   | "nuclei_rate_limit"
   | "nuclei_timeout_seconds"
   | "zap_timeout_seconds"
@@ -399,8 +415,9 @@ const NUMERIC: {
   { key: "rate_active", label: "Active rate", unit: "Requests per second", min: 0.1, max: 50, step: 0.5 },
   { key: "rate_thorough", label: "Thorough rate", unit: "Requests per second", min: 0.1, max: 50, step: 0.5 },
   { key: "request_timeout_seconds", label: "Request timeout", unit: "Seconds", tip: "Seconds before a request is abandoned.", min: 1, max: 60, step: 1 },
-  { key: "max_requests_per_scan", label: "Request budget", unit: "Requests · 0 = no cap", tip: "Most requests the built-in checks send in one scan; 0 = no cap.", min: 0, max: 1000000, step: 100 },
-  { key: "nuclei_rate_limit", label: "Nuclei rate", unit: "Requests per second", tip: "Requests per second for the Nuclei engine.", min: 1, max: 500, step: 1 },
+  { key: "max_requests_per_scan", label: "Request budget", unit: "Requests · 0 = no cap", tip: "Most requests one scan sends: the built-in checks, and Nuclei and ZAP through the scope proxy. 0 = no cap.", min: 0, max: 1000000, step: 100 },
+  { key: "max_scan_minutes", label: "Scan time limit", unit: "Minutes · 0 = no limit", tip: "How long one scan may run. At the limit it sends nothing more, keeps what it found and is a partial result. An engine gets what is left of it.", min: 0, max: 10080, step: 10 },
+  { key: "nuclei_rate_limit", label: "Nuclei rate, at most", unit: "Requests per second", tip: "The most requests per second Nuclei may send. A scan whose own rate is lower holds Nuclei to that rate.", min: 1, max: 500, step: 1 },
   { key: "nuclei_timeout_seconds", label: "Nuclei time limit", unit: "Seconds", tip: "Seconds before a Nuclei run is stopped and its findings kept; rate × limit caps its requests.", min: 60, max: 86400, step: 60 },
   { key: "zap_timeout_seconds", label: "ZAP time limit", unit: "Seconds", tip: "Seconds one ZAP passive scan may take: its spider gets part of it, and at the limit ZAP is stopped.", min: 180, max: 86400, step: 60 },
   { key: "zap_active_timeout_seconds", label: "ZAP active time limit", unit: "Seconds", tip: "Seconds one ZAP active scan may take: the requests it starts from, the attack and the report.", min: 300, max: 86400, step: 60 },
@@ -449,6 +466,7 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
       rate_thorough: Number(value("rate_thorough")),
       request_timeout_seconds: Number(value("request_timeout_seconds")),
       max_requests_per_scan: Math.round(Number(value("max_requests_per_scan"))),
+      max_scan_minutes: Math.round(Number(value("max_scan_minutes"))),
       nuclei_rate_limit: Math.round(Number(value("nuclei_rate_limit"))),
       nuclei_timeout_seconds: Math.round(Number(value("nuclei_timeout_seconds"))),
       zap_timeout_seconds: Math.round(Number(value("zap_timeout_seconds"))),

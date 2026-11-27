@@ -47,7 +47,14 @@ The AI layer defaults to the built-in offline proposer; set `RS_AI_MODE` to
 a model. An administrator can also choose the mode, the model and the hosted
 model's API key under **Admin → AI settings**; what is saved there is used in
 place of these variables, with no restart (`RS_AI_ENABLED=false`,
-`RS_AIR_GAPPED=true` and `RS_AI_BASE_URL` stay the server's). The AI Console's *time saved* figure multiplies accepted proposals by
+`RS_AIR_GAPPED=true` and `RS_AI_BASE_URL` stay the server's). With a model set,
+`RS_AI_LEVEL` (`none`, `less`, `half`, `full`; `less` unless changed) says how
+much of the agents' work it does, and so what it costs: at `less` a model
+plans and the built-in forms rate and map findings. `RS_AI_BULK_MODEL` names a
+smaller model for the agents that read findings, and `RS_AI_MONTHLY_TOKEN_CAP`
+the most tokens a month may spend. All three are also on **Admin → AI
+settings**. An air-gapped installation refuses a self-hosted address that is
+outside its network. The AI Console's *time saved* figure multiplies accepted proposals by
 minutes per agent; set your own with `RS_AI_MINUTES_SAVED` (JSON, by agent kind:
 `{"triage": 6, "remediation": 15}`). Install licenses and content bundles afterwards from **System →
 Licensing & Offline**, exactly as in the air-gapped flow below.
@@ -668,10 +675,11 @@ The two processes share only the database:
 |---------|---------|---------|
 | `RS_SCAN_WORKER` | `embedded` | `embedded`: the api runs scans. `external`: only a worker does. |
 | `RS_SCAN_WORKER_ID` | `worker` | The name a worker claims scans under. Give each worker its own if you run more than one, so a restarting worker only closes out its own scans. |
+| `RS_SCAN_ALLOW_ENV_PROXY` | `false` | Whether a scan may go through an outbound proxy named in the environment of the process that scans (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`). Through one, a scan cannot hold its connection to the address it vetted — the proxy looks the name up again — so by default such a request is refused and the scan says so. Prefer `NO_PROXY` for the targets. |
 | `RS_SCAN_POLL_SECONDS` | `2` | How often the executor looks for queued scans, stop requests and the kill switch. This is the worst-case delay before a Stop or the kill switch reaches a scan run by the worker. |
 | `RS_SCHEDULE_TICK_SECONDS` | `30` | How often due schedules are checked. |
 | `RS_SCAN_SIGNAL_GRACE_SECONDS` | `60` | When the executor has not managed to read the kill switch and stop requests for this long (the database is unreachable, its loop is stuck), it ends the scans it is running itself; what they found is kept. `0` switches this off. |
-| `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` | `180` | An executor that has not reported for this long is taken for lost: the scans it had claimed are closed out as *failed — interrupted* and their slots and targets are free again. |
+| `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` | `90` | An executor that has not reported for this long is taken for lost: the scans it had claimed are closed out as *failed — interrupted*, with what their finished stages had found, and their slots and targets are free again. Must stay above `RS_SCAN_SIGNAL_GRACE_SECONDS`. |
 | `RS_SCAN_SHUTDOWN_GRACE_SECONDS` | `20` | On `SIGTERM` the executor asks its running scans to end and waits this long for them to store what they found. Give the container at least this much to stop (`stop_grace_period`). |
 | `RS_SCAN_APPROVAL_MAX_AGE_HOURS` | `24` | An approved scan that has waited in the queue longer than this is not started: it is *blocked* as approved too long ago, and is planned again. `0` switches this off. |
 | `RS_SCHEDULE_MISFIRE_GRACE_HOURS` | `6` | A scheduled run found later than this (the executor was down) is recorded as missed and not started; the schedule moves to its next time. A schedule with a shorter interval uses its interval. `0` switches this off. |

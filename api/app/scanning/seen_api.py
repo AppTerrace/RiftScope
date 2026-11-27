@@ -31,6 +31,7 @@ parser a person's own recording is read by (app/specs/parsers.py, parse_har):
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -108,6 +109,54 @@ def document(seen: Seen, *, masked: Callable[[str], str]) -> dict[str, Any] | No
         },
         "left_out": seen.left_out,
     }
+
+
+# A segment of a path that names an object: a number, a UUID, a long id.
+_OBJECT = re.compile(
+    r"^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$", re.I
+)
+# How many of the calls a run saw are asked about in that same run.
+MAX_READ_IN_THE_RUN = 40
+
+
+def read_functions(seen: Seen, base_url: str) -> list[dict[str, Any]]:
+    """The calls the browser saw that only read (GET), as functions — in the
+    shape a plan's scoped endpoints have (``api_attacks.functions_of``):
+    ``/orders/17`` and ``/orders/18`` are one function, ``/orders/{id}``,
+    and a function's parameters are the names its query carried.
+
+    For the checks of the same run that ask as an account alone and send
+    nothing but GET (the object-access check): a call a page's own script
+    made while the scan watched is one the scan may make again. Nothing here
+    is a function of the catalog, and none becomes one: that takes a person
+    (``POST /scans/{id}/seen-api/import``). A call that writes is not in it."""
+    prefix = urlsplit(base_url).path.rstrip("/")
+    out: dict[str, dict[str, Any]] = {}
+    for method, url in seen.calls:
+        if method != "GET":
+            continue
+        parts = urlsplit(url)
+        path = parts.path or "/"
+        if prefix:
+            if not (path == prefix or path.startswith(prefix + "/")):
+                continue  # not under the target's own address
+            path = path[len(prefix) :] or "/"
+        segments, objects = [], 0
+        for segment in path.split("/"):
+            if _OBJECT.match(segment):
+                objects += 1
+                segment = "{id}" if objects == 1 else f"{{id{objects}}}"
+            segments.append(segment)
+        template = "/".join(segments)
+        names = [pair.split("=", 1)[0] for pair in parts.query.split("&") if pair]
+        entry = out.setdefault(template, {"path": template, "method": "GET", "params": []})
+        have = {p["name"] for p in entry["params"]}
+        entry["params"] += [
+            {"name": n, "in": "query"} for n in dict.fromkeys(names) if n and n not in have
+        ]
+        if len(out) >= MAX_READ_IN_THE_RUN:
+            break
+    return list(out.values())
 
 
 def count(doc: Any) -> int:

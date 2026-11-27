@@ -57,6 +57,8 @@ from datetime import UTC, datetime
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from app.config import get_settings
+from app.logquiet import quiet_http_libraries
 from app.scanning import exchanges
 from app.scanning.actions import action_word
 from app.scanning.auth import (
@@ -70,6 +72,10 @@ from app.scanning.exchanges import Exchange
 from app.scanning.policy import EgressContext, evaluate, normalize_host
 from app.scanning.ratelimit import RateLimiter
 
+# Whatever process loads the scan's client — the worker, the API, a tool — its
+# HTTP libraries do not log request lines (app/logquiet.py).
+quiet_http_libraries()
+
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # State-changing methods: refused by default, permitted only inside a scan whose
 # EgressContext carries allow_destructive (the two-key destructive authorization).
@@ -77,7 +83,7 @@ DESTRUCTIVE_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
 MAX_BODY_BYTES = 64 * 1024
 # The most a check may ask for when it reads a whole file (a script bundle):
 # enough for what a site ships to browsers, small enough to hold in memory.
-MAX_LARGE_BODY_BYTES = 2 * 1024 * 1024
+MAX_LARGE_BODY_BYTES = 4 * 1024 * 1024
 DEFAULT_USER_AGENT = "RiftScope/0.1 (+authorized assessment)"
 DEFAULT_TIMEOUT = 8.0
 # The request timeout bounds one wait on the socket, not the request: a server
@@ -114,6 +120,8 @@ KEEPALIVE_SECONDS = 30.0
 # the request log.
 ACTION_LINK_SKIPPED = "state-changing link skipped"
 _ACTION_LINK = "state-changing link"
+# …as a crawl's coverage counts them ("state-changing link (word)").
+ACTION_LINK = _ACTION_LINK
 
 
 class EgressDenied(Exception):
@@ -141,18 +149,125 @@ class RequestBudgetExhausted(Exception):
     """Raised when a scan has sent its configured maximum number of requests.
 
     A safety cap, not an error: the runner stops probing, keeps what it found
-    and reports the run as partial."""
+    and reports the run as partial.
+
+    It is also what the run's other limits are a kind of (below): whatever
+    already lets this through, or ends its asking on it, does the same for
+    them. ``reached`` says which limit, in words for a person; ``final`` is
+    whether the rest of the run is over with it (a budget, a time limit) or
+    only what was being asked (a target that stopped answering may answer the
+    next stage)."""
+
+    final = True
 
     def __init__(self, limit: int) -> None:
         self.limit = limit
         super().__init__(f"Request budget of {limit} reached")
 
+    @property
+    def reached(self) -> str:
+        return f"the request budget of {self.limit} was reached"
+
+
+def _span(seconds: float) -> str:
+    """A length of time in a person's units: 45 s, 90 min, 4 h."""
+    seconds = int(round(seconds))
+    if seconds >= 7200 and seconds % 3600 == 0:
+        return f"{seconds // 3600} h"
+    if seconds >= 120:
+        return f"{seconds // 60} min"
+    return f"{seconds} s"
+
+
+class TimeLimitReached(RequestBudgetExhausted):
+    """The scan has run for as long as its plan lets a scan run. Like a spent
+    request budget: nothing more is sent, what was found is kept, and the run
+    is partial."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self.limit = 0
+        Exception.__init__(self, f"Time limit of {_span(seconds)} reached")
+
+    @property
+    def reached(self) -> str:
+        return f"the scan's time limit of {_span(self.seconds)} was reached"
+
+
+class TargetNotAnswering(RequestBudgetExhausted):
+    """The target has left this many requests in a row unanswered — refused
+    connections, timeouts. Asking on would take a timeout a request and look
+    at nothing: what was being asked ends here. The next stage asks once
+    whether the target answers again (:meth:`ScopedHttpClient.answering`)."""
+
+    final = False
+
+    def __init__(self, unanswered: int) -> None:
+        self.unanswered = unanswered
+        self.limit = 0
+        Exception.__init__(self, f"The target left {unanswered} requests in a row unanswered")
+
+    @property
+    def reached(self) -> str:
+        return f"the target left {self.unanswered} requests in a row unanswered"
+
+
+# How many requests to one origin may go unanswered in a row before the
+# asking stops (0 switches that off).
+UNANSWERED_IN_A_ROW = 10
+# A target that answers "too many requests": the wait it names is kept, up to
+# this many seconds a time; where it names none, this many.
+MAX_RETRY_AFTER = 30.0
+DEFAULT_RETRY_AFTER = 2.0
+# …and the run as a whole waits no longer than this on such answers: past it
+# a target that keeps saying "later" is taken at its word no more, and the
+# checks say they were turned away.
+MAX_WAITED_ON_TARGET = 600.0
+# A wait that did not help is not kept for ever: after this many waits in a
+# row with no answer in between that was not another "later", the target is
+# refusing, not pacing — the run stops waiting (and asking again) until it is
+# answered once, and keeps to the slower rate below.
+WAITS_IN_A_ROW = 3
+# After this many such answers in a row the run halves its rate, down to an
+# eighth of the plan's; this many answers in a row that are not, and it takes
+# one halving back.
+SLOW_AFTER = 3
+SLOWEST = 8.0
+EASE_AFTER = 20
+
+
+def retry_after(headers: dict[str, str], now: datetime | None = None) -> float | None:
+    """The wait a ``Retry-After`` header names, in seconds (None: it names
+    none, or nothing that can be read). Both forms: a number of seconds, and
+    a date."""
+    raw = str(headers.get("retry-after") or "").strip()
+    if not raw:
+        return None
+    if raw.isdigit():
+        return float(raw)
+    try:
+        from email.utils import parsedate_to_datetime
+
+        when = parsedate_to_datetime(raw)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, (when - (now or datetime.now(UTC))).total_seconds())
+
 
 class RequestFailed(Exception):
-    def __init__(self, url: str, detail: str) -> None:
+    """A request was sent, or tried, and got no answer.
+
+    ``url`` is the address as it was asked for. What the exception *says* —
+    which ends up in a check's coverage, a scan's error and the process log —
+    names ``shown`` instead where one is given: the same address with the
+    run's credentials masked, as the request log has it."""
+
+    def __init__(self, url: str, detail: str, shown: str | None = None) -> None:
         self.url = url
         self.detail = detail
-        super().__init__(f"Request to {url} failed: {detail}")
+        super().__init__(f"Request to {shown if shown is not None else url} failed: {detail}")
 
 
 @dataclass
@@ -185,6 +300,10 @@ class RequestRecord:
     # the session off on purpose, else the label of another account of the
     # target. An answer to one of these says nothing of the scan's session.
     who: str = ""
+    # The target answered "too many requests", the wait it asked for was
+    # kept, and the same request was sent once more (the next record). This
+    # one is then not a request that looked at nothing.
+    asked_again: bool = False
 
     @property
     def got_answer(self) -> bool:
@@ -317,6 +436,22 @@ def _is_ip_literal(host: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+# Why a scan's request is refused where an outbound proxy would carry it.
+ENV_PROXY = (
+    "an outbound proxy is set in the environment of the process that scans, and a request "
+    "through it cannot be held to the address that was vetted for it — unset the proxy for "
+    "that process or add the target to NO_PROXY, or set RS_SCAN_ALLOW_ENV_PROXY=true to "
+    "scan through it knowingly"
+)
+
+
+def env_proxies() -> list[str]:
+    """The schemes the environment of this process names an outbound proxy
+    for ("http", "https", "all"): empty where it names none."""
+    found = urllib.request.getproxies()
+    return sorted(scheme for scheme in ("http", "https", "all") if found.get(scheme))
 
 
 def _outbound_proxy_applies(url: str) -> bool:
@@ -1077,6 +1212,12 @@ def pinned_tls_handshake(
 _SLASHES_RE = re.compile(r"/{2,}")
 
 
+def _origin(url: str) -> str:
+    """Scheme, host and port of ``url``: what answers, or does not."""
+    parts = urlsplit(url)
+    return f"{parts.scheme.lower()}://{(parts.hostname or '').lower()}:{url_port(url)}"
+
+
 def url_port(url: str) -> int:
     """The TCP port a URL connects to (its explicit port, or the scheme's)."""
     parts = urlsplit(url)
@@ -1189,6 +1330,11 @@ class ScopedHttpClient:
         tls_sender: TlsSender | None = None,
         keep_connections: bool = False,
         tcp_sender: TcpSender | None = None,
+        max_seconds: float = 0,
+        unanswered_in_a_row: int = UNANSWERED_IN_A_ROW,
+        clock: Callable[[], float] = time.monotonic,
+        action_words: Iterable[str] = (),
+        allow_env_proxy: bool | None = None,
     ) -> None:
         self.ctx = ctx
         self.rate_limiter = rate_limiter
@@ -1201,12 +1347,45 @@ class ScopedHttpClient:
         # Hard cap on requests actually sent (0 = unlimited).
         self.max_requests = max_requests
         self.sent = 0
+        # How long the run may go on sending, from the moment this client was
+        # made (0 = as long as it takes).
+        self.max_seconds = max_seconds
+        self._clock = clock
+        self._began = clock()
+        # Requests to an origin left unanswered in a row, and how many of
+        # those end the asking (0 = never). ``_probing``: the one request
+        # that asks whether a target that stopped answering does again.
+        self.unanswered_in_a_row = unanswered_in_a_row
+        self._unanswered: dict[str, int] = {}
+        self._probing = False
+        # Answers that said "too many requests" (429, or 503 naming a wait),
+        # how long the run waited on them in all, and how often it slowed
+        # itself down for them.
+        self.throttled = 0
+        self.waited_on_target = 0.0
+        self.slowed = 0
+        self._throttled_run = 0
+        self._calm_run = 0
+        self._waits_in_a_row = 0
         # The target's own scan settings: path prefixes never requested, headers
         # sent on every request (a probe's own headers, then the credentials,
         # win), and whether its certificate is verified.
         self.excluded_paths = tuple(excluded_paths)
         self.extra_headers = dict(extra_headers or {})
         self.verify_tls = verify_tls
+        # Whether a request may go through an outbound proxy the environment
+        # names (None: as the installation is configured — it may not, unless
+        # RS_SCAN_ALLOW_ENV_PROXY says so).
+        self.allow_env_proxy = (
+            get_settings().scan_allow_env_proxy if allow_env_proxy is None else allow_env_proxy
+        )
+        # Words this target's settings add to those that mark a link as doing
+        # something when it is asked for (app/scanning/actions.py).
+        self.action_words = frozenset(action_words)
+        # The addresses a POST may be sent to without the destructive
+        # authorization: the functions a person marked as only reading
+        # (patterns of whole paths; set by the run from its plan). Empty: none.
+        self.reads_only: tuple[str, ...] = ()
         # None = the built-in handshake, pinned to the vetted address.
         self.tls_sender = tls_sender
         # None = the built-in connection attempt, to the vetted address.
@@ -1239,6 +1418,9 @@ class ScopedHttpClient:
         # answered "logged out" again straight after a fresh login — they answer
         # that way with a session too (a directory behind its own password).
         self.relogins = 0
+        # Requests answered as logged out that were not sent again after the
+        # fresh login, because they carried a body or change state.
+        self.not_sent_again = 0
         self._logged_out_anyway: set[str] = set()
         # Logins that turned out not to have been needed (the path answers
         # "logged out" to a fresh session too). They are not counted against
@@ -1259,6 +1441,97 @@ class ScopedHttpClient:
         # client when it is done (a scan), the connections open to the target.
         self._resolved: dict[str, tuple[float, list[str]]] = {}
         self._connections = KeptConnections() if keep_connections else None
+
+    def not_answering(self, url: str) -> bool:
+        """Whether the origin of ``url`` has left so many requests in a row
+        unanswered that nothing more is asked of it for now."""
+        limit = self.unanswered_in_a_row
+        return bool(limit) and self._unanswered.get(_origin(url), 0) >= limit
+
+    def answering(self, url: str) -> bool:
+        """Whether the target at ``url`` can be asked: at once where it has
+        been answering, else by asking it once more — a GET, which counts,
+        waits its turn and is logged like any request. An answer of any kind
+        opens it again; silence leaves it closed.
+
+        A halt, a spent budget or a time limit met on the way is not this
+        method's to judge: it is raised as anywhere."""
+        if not self.not_answering(url):
+            return True
+        self._probing = True
+        try:
+            self._egress_send("GET", url, self.extra_headers or None, None)
+        except (RequestFailed, EgressDenied):
+            return False
+        finally:
+            self._probing = False
+        return True
+
+    def _paced_by(
+        self, url: str, status: int, headers: dict[str, str], *, again: bool = False
+    ) -> bool:
+        """What an answer says about the run's pace. Returns whether the
+        target asked for a wait that was kept — the request can then be sent
+        once more. ``again``: this is the answer to a request that was sent
+        once more already; it is counted, and never waited on in its turn.
+
+        429, or 503 that names a wait, is the target saying "not now": the
+        next request to that host waits what it named (a few seconds where it
+        named nothing), up to MAX_RETRY_AFTER a time and MAX_WAITED_ON_TARGET
+        a run. Three such answers in a row and the run halves its rate; a
+        stretch of answers that are not, and it takes a halving back. The
+        rate never goes above the plan's.
+
+        A target that answers every request so is not pacing the run, it is
+        refusing it: after WAITS_IN_A_ROW waits with nothing but "later" in
+        between, no more are kept until it answers once."""
+        named = retry_after(headers, self.now()) if status in (429, 503) else None
+        if status != 429 and named is None:
+            self._throttled_run = 0
+            self._waits_in_a_row = 0
+            self._calm_run += 1
+            if self._calm_run >= EASE_AFTER and self.rate_limiter.factor > 1:
+                self.rate_limiter.ease()
+                self._calm_run = 0
+            return False
+        self.throttled += 1
+        self._calm_run = 0
+        self._throttled_run += 1
+        if self._throttled_run >= SLOW_AFTER and self.rate_limiter.factor < SLOWEST:
+            self.rate_limiter.slow_down(SLOWEST)
+            self.slowed += 1
+            self._throttled_run = 0
+        if again or self._waits_in_a_row >= WAITS_IN_A_ROW:
+            return False
+        wait = min(MAX_RETRY_AFTER, named if named is not None else DEFAULT_RETRY_AFTER)
+        if self.waited_on_target + wait > MAX_WAITED_ON_TARGET:
+            return False
+        self._waits_in_a_row += 1
+        self.waited_on_target += wait
+        self.rate_limiter.hold(urlsplit(url).hostname or "", wait)
+        return True
+
+    def count_external(self, requests: int) -> None:
+        """Count ``requests`` that something else sent to the target on this
+        run's behalf — an engine, through the scope proxy — against the run's
+        request budget, as its own are counted. They are not this client's
+        requests: its records and its request count stay its own."""
+        self.sent += max(0, int(requests))
+
+    @property
+    def seconds_left(self) -> float | None:
+        """How long the run may still go on sending (None: it has no time
+        limit; never below 0)."""
+        if not self.max_seconds:
+            return None
+        return max(0.0, self.max_seconds - (self._clock() - self._began))
+
+    @property
+    def budget_left(self) -> int | None:
+        """How many requests the run may still send (None: it has no budget)."""
+        if not self.max_requests:
+            return None
+        return max(0, self.max_requests - self.sent)
 
     def close(self) -> None:
         """Close the connections kept open to the target. Call it when the
@@ -1484,7 +1757,14 @@ class ScopedHttpClient:
         # A state-changing method is allowed only for an explicitly authorized
         # destructive scan; everything else stays non-destructive by default.
         authorized_destructive = method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
-        if method not in SAFE_METHODS and not authorized_destructive:
+        # …or, for a POST alone, to a function a person marked as one that
+        # only reads (a search sent by POST): their word, given one function
+        # at a time in the Function Catalog, and nobody else's.
+        if (
+            method not in SAFE_METHODS
+            and not authorized_destructive
+            and not (method == "POST" and self.marked_reads_only(url))
+        ):
             raise NonDestructiveViolation(
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )
@@ -1512,9 +1792,10 @@ class ScopedHttpClient:
         body: bytes | None = None,
     ) -> ScopedResponse:
         """The session was dropped mid-scan: establish it again and send the
-        same request once more. When that fails the session is lost, and said
-        to be — the next logged-out answer tries again, MAX_RELOGINS times in
-        all, rather than the scan quietly going on without one."""
+        same request once more — unless it had a body or changes state (see
+        below). When that fails the session is lost, and said to be — the
+        next logged-out answer tries again, MAX_RELOGINS times in all, rather
+        than the scan quietly going on without one."""
         if self.relogins >= MAX_RELOGINS:
             self._session_lost(
                 f"the target answered as logged out again after {self.relogins} fresh logins"
@@ -1532,6 +1813,18 @@ class ScopedHttpClient:
             self._session_lost(f"re-login failed: {e}", seen_at)
             return resp  # couldn't re-establish the session; return as-is
         self._rescrub()
+        if body is not None or method in DESTRUCTIVE_METHODS:
+            # The session is back for whatever is asked next. This request is
+            # not sent again: it carried a body or changes state, and a login
+            # page for an answer does not say the first one did nothing — an
+            # order placed twice is not what a test of it was approved for.
+            # The caller gets the answer it was given: logged out.
+            self.relogins += 1
+            self.not_sent_again += 1
+            if self._lost_at is not None:
+                self._session_gaps.append((self._lost_at, self._lost_why, self.request_count))
+                self._lost_at = None
+            return resp
         resp = self._dispatch(method, url, headers, max_body, body)
         if self._says_logged_out(auth, url, resp):
             # Fresh session, same answer: this path says so to everyone. The
@@ -1650,6 +1943,17 @@ class ScopedHttpClient:
             self._login_pages[path] = known
         return known
 
+    def marked_reads_only(self, url: str) -> bool:
+        """Whether ``url`` is the address of a function a person marked as
+        only reading (:attr:`reads_only`: patterns of whole paths)."""
+        if not self.reads_only:
+            return False
+        try:
+            path = urlsplit(url).path or "/"
+        except ValueError:
+            return False
+        return any(re.fullmatch(pattern, path) for pattern in self.reads_only)
+
     def would_skip(self, url: str) -> str | None:
         """Why the client would refuse ``url`` before any policy check — "excluded
         path", "logout link" or "state-changing link (word)" — or None. The
@@ -1663,7 +1967,7 @@ class ScopedHttpClient:
             # A scan asks with GET and takes GET for reading. A link named for
             # what it does (/cart/add, ?delete=1) is not read by asking.
             try:
-                word = action_word(url)
+                word = action_word(url, self.action_words)
             except ValueError:  # not a URL that can be taken apart
                 word = None
             if word is not None:
@@ -1716,6 +2020,17 @@ class ScopedHttpClient:
             status, resp_headers, text, elapsed, ips = self._egress_send(
                 method, send_url, headers or None, body, max_body
             )
+            if self._paced_by(send_url, status, resp_headers) and method in SAFE_METHODS:
+                # Asked too fast, and told so: the wait is kept (the limiter
+                # holds the next request for it) and the same request is sent
+                # once more, as a person would. Not one with a body: what
+                # that did, it may have done.
+                if self.records and self.records[-1].status == status:
+                    self.records[-1].asked_again = True
+                status, resp_headers, text, elapsed, ips = self._egress_send(
+                    method, send_url, headers or None, body, max_body
+                )
+                self._paced_by(send_url, status, resp_headers, again=True)
         finally:
             self._sending_as = ""
         # The mask as it stood when this was sent: a session the answer
@@ -1868,6 +2183,13 @@ class ScopedHttpClient:
             raise EgressDenied(
                 url, [f"target scan settings: paths under {excluded} are excluded from scans"]
             )
+        if self.sender is None and not self.allow_env_proxy and _outbound_proxy_applies(url):
+            # (With a stand-in sender nothing is dialled, and no proxy is in
+            # anybody's way.) The address below would be vetted, and the proxy
+            # would then look the name up for itself and connect where it
+            # found it: not a request this client can answer for.
+            self._record(RequestRecord(logged_url, method, False, None, [ENV_PROXY]))
+            raise EgressDenied(url, [ENV_PROXY])
         host = urlsplit(url).hostname or ""
         ips = self._addresses(host)
         decision = evaluate(ctx or self.ctx, host, ips, self.now(), url_port(url))
@@ -1876,6 +2198,10 @@ class ScopedHttpClient:
             raise EgressDenied(url, decision.reasons)
         if self.max_requests and self.sent >= self.max_requests:
             raise RequestBudgetExhausted(self.max_requests)
+        if self.max_seconds and self._clock() - self._began >= self.max_seconds:
+            raise TimeLimitReached(self.max_seconds)
+        if not self._probing and self.not_answering(url):
+            raise TargetNotAnswering(self._unanswered[_origin(url)])
         # The wait for this request's turn gives way to a halt, and a request
         # whose turn came after one is not sent: at a slow rate the wait is
         # long, and "halted" must mean nothing more leaves — a handshake too.
@@ -1914,9 +2240,16 @@ class ScopedHttpClient:
         except Exception as e:  # network error, timeout, TLS failure
             self._forget_addresses(url)
             elapsed = int((time.monotonic() - t0) * 1000)
-            self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
-            raise RequestFailed(url, str(e)) from e
+            # What the library says went wrong may name the address it asked:
+            # masked like the address itself, wherever it is written.
+            why = self._scrub(str(e))
+            self._record(RequestRecord(logged_url, method, True, None, [why[:200]], elapsed))
+            if not isinstance(e, ScanHalted):
+                origin = _origin(url)
+                self._unanswered[origin] = self._unanswered.get(origin, 0) + 1
+            raise RequestFailed(url, why, shown=logged_url) from e
         elapsed = int((time.monotonic() - t0) * 1000)
+        self._unanswered.pop(_origin(url), None)
         self._record(RequestRecord(logged_url, method, True, status, elapsed_ms=elapsed))
         return (
             status,
@@ -2190,10 +2523,11 @@ class ScopedHttpClient:
         except Exception as e:  # no TCP connection, timeout, or no direct route
             self._forget_addresses(probe_url)
             elapsed = int((time.monotonic() - t0) * 1000)
-            self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
+            why = self._scrub(str(e))
+            self._record(RequestRecord(logged_url, method, True, None, [why[:200]], elapsed))
             if isinstance(e, TlsProbeUnsupported):
                 raise
-            raise RequestFailed(probe_url, str(e)) from e
+            raise RequestFailed(probe_url, why, shown=logged_url) from e
         elapsed = int((time.monotonic() - t0) * 1000)
         if result.established:
             self._record(RequestRecord(logged_url, method, True, 0, [], elapsed, answered=True))

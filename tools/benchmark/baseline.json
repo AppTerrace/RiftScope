@@ -34,13 +34,14 @@
    "dvwa-default-password",
    "dvwa-file-inclusion",
    "dvwa-file-upload",
+   "dvwa-open-redirect",
    "dvwa-sql-injection",
    "dvwa-sql-injection-blind",
    "dvwa-weak-csp",
    "dvwa-xss-dom",
    "dvwa-xss-reflected"
   ],
-  "false": 4,
+  "false": 3,
   "false_established": 0,
   "found": [
    "dvwa-authorisation-bypass",
@@ -62,7 +63,7 @@
    "dvwa-brute-force"
   ],
   "unjudged": 0,
-  "unlisted": 71
+  "unlisted": 78
  },
  "dvwa-hardened": {
   "established": [
@@ -79,7 +80,7 @@
    "dvwa-open-redirect"
   ],
   "unjudged": 0,
-  "unlisted": 60
+  "unlisted": 62
  },
  "gitea": {
   "established": [],
@@ -90,54 +91,62 @@
   "in_reach_found": 0,
   "missed": [],
   "unjudged": 0,
-  "unlisted": 27
+  "unlisted": 19
  },
  "juice-shop": {
   "established": [
    "js-basket-of-another-user",
+   "js-csrf-profile",
+   "js-dom-xss-search",
    "js-ftp-listing",
    "js-nosql-injection-reviews",
+   "js-open-redirect",
+   "js-product-changed-by-anyone",
    "js-sql-injection-search",
-   "js-token-signature-not-checked"
+   "js-token-signature-not-checked",
+   "js-users-served-to-customers"
   ],
-  "false": 1,
+  "false": 2,
   "false_established": 0,
   "found": [
    "js-basket-of-another-user",
-   "js-error-handling",
-   "js-ftp-listing",
-   "js-nosql-injection-reviews",
-   "js-sql-injection-login",
-   "js-sql-injection-search",
-   "js-token-signature-not-checked"
-  ],
-  "in_reach": 21,
-  "in_reach_found": 7,
-  "missed": [
-   "js-access-log",
    "js-credentials-in-script",
    "js-csrf-profile",
    "js-dom-xss-search",
+   "js-error-handling",
    "js-exposed-metrics",
-   "js-negative-quantity",
+   "js-feedback-as-another-user",
+   "js-ftp-listing",
+   "js-nosql-injection-reviews",
    "js-open-redirect",
    "js-product-changed-by-anyone",
+   "js-sql-injection-login",
+   "js-sql-injection-search",
+   "js-ssrf-profile-image",
+   "js-token-signature-not-checked",
+   "js-users-served-to-customers"
+  ],
+  "in_reach": 21,
+  "in_reach_found": 15,
+  "missed": [
+   "js-access-log",
+   "js-negative-quantity",
    "js-register-as-admin",
    "js-registration-not-validated",
-   "js-ssrf-profile-image",
    "js-upload-not-restricted",
-   "js-users-served-to-customers",
    "js-vulnerable-library"
   ],
   "unjudged": 0,
-  "unlisted": 49
+  "unlisted": 112
  },
  "vampi": {
   "established": [
    "vampi-book-of-another-user",
    "vampi-password-of-another-user",
    "vampi-register-as-admin",
-   "vampi-user-enumeration"
+   "vampi-sql-injection",
+   "vampi-user-enumeration",
+   "vampi-weak-signing-key"
   ],
   "false": 0,
   "false_established": 0,
@@ -148,29 +157,29 @@
    "vampi-password-of-another-user",
    "vampi-register-as-admin",
    "vampi-sql-injection",
-   "vampi-user-enumeration"
-  ],
-  "in_reach": 8,
-  "in_reach_found": 7,
-  "missed": [
+   "vampi-user-enumeration",
    "vampi-weak-signing-key"
   ],
+  "in_reach": 8,
+  "in_reach_found": 8,
+  "missed": [],
   "unjudged": 0,
   "unlisted": 19
  },
  "vampi-hardened": {
-  "established": [],
+  "established": [
+   "vampi-weak-signing-key"
+  ],
   "false": 0,
   "false_established": 0,
   "found": [
    "vampi-debug-endpoint",
-   "vampi-no-rate-limit"
-  ],
-  "in_reach": 3,
-  "in_reach_found": 2,
-  "missed": [
+   "vampi-no-rate-limit",
    "vampi-weak-signing-key"
   ],
+  "in_reach": 3,
+  "in_reach_found": 3,
+  "missed": [],
   "unjudged": 0,
   "unlisted": 19
  }

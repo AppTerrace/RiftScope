@@ -150,6 +150,7 @@ def test_rendering_is_planned_with_a_crawl_where_a_browser_is(make_target) -> No
     assert any(n.startswith("DOM-based XSS is looked for there too") for n in plan.notes)
     assert plan.estimated_requests == plain.estimated_requests + (
         plan.crawl_max_pages * render.MAX_REQUESTS_PER_PAGE
+        + render.MAX_ROUTE_REQUESTS
         + xss_confirm.request_bound()
         + dom_xss.request_bound()
     )
@@ -217,6 +218,22 @@ window.addEventListener('hashchange', () => {
 
 _PASSWD = "root:x:0:0:root:/root:/bin/bash\n"
 
+_VIEWS = """<!doctype html><html><body><div id="o"></div>
+<a href="#/home">Home</a> <a href="#/search">Search</a> <a href="#/find">Find</a>
+<script>
+function draw() {
+  const at = location.hash.indexOf('?');
+  const view = at < 0 ? location.hash : location.hash.slice(0, at);
+  const q = new URLSearchParams(at < 0 ? '' : location.hash.slice(at + 1)).get('q') || '';
+  const out = document.getElementById('o');
+  fetch('/api/me?fields=id');
+  const asked = (path) => fetch(path + '?q=' + encodeURIComponent(q)).then(r => r.json());
+  if (view === '#/search') asked('/api/search').then(() => { out.innerHTML = q; });
+  if (view === '#/find') asked('/api/find').then(() => { out.textContent = q; });
+}
+window.addEventListener('hashchange', draw); draw();
+</script></body></html>"""
+
 
 @pytest.fixture
 def spa():
@@ -280,6 +297,14 @@ def spa():
                         "<html><div id=o></div><script>"
                         "document.getElementById('o').textContent = " + read + ";</script></html>"
                     )
+            elif parts.path in ("/api/search", "/api/find"):
+                # What a view is drawn from comes back late: in a scan every
+                # read of a page waits its turn at the scan's rate.
+                time.sleep(2.2)
+            elif parts.path == "/views":
+                # An application that keeps its views after the #: each reads
+                # its own parameter there, asks the API with it, and draws.
+                ctype, body = "text/html", _VIEWS
             elif parts.path == "/api/greet":
                 import re
 
@@ -530,9 +555,60 @@ def test_markup_a_pages_own_script_writes_is_seen_in_the_browser(spa, browser) -
     assert names == ["a", "b"]
     assert dom_xss.parameters("http://t/p?a=1", ("c", "d"), {"a"}) == ["c", "d"]
     assert dom_xss.parameters("http://t/p", (), set()) == []
-    assert dom_xss.request_bound() == (
-        dom_xss.MAX_PAGES * dom_xss.MAX_PARAMS * dom_xss.VARIATIONS * render.MAX_CONFIRM_REQUESTS
+    # …and a few views kept in the fragment, one parameter each: such a load
+    # lets the application read its API, which it draws the view from.
+    assert dom_xss.request_bound() == dom_xss.VARIATIONS * (
+        dom_xss.MAX_PAGES * dom_xss.MAX_PARAMS * render.MAX_CONFIRM_REQUESTS
+        + dom_xss.MAX_VIEWS * render.MAX_VIEW_CONFIRM_REQUESTS
     )
+    # Each parameter once, at the first view seen to pass it on; what every
+    # view sends comes last.
+    # Each parameter once: first one a view sent to a function named as the
+    # view is, at that view; then at the first view seen to pass it on; what
+    # every view sends comes last.
+    views = [
+        ("http://t/", "#/home", ("fields", "q"), ()),
+        ("http://t/", "#/orders", ("fields", "q", "page"), ()),
+        ("http://t/", "#/search", ("fields", "q"), ("q",)),
+    ]
+    assert dom_xss.views_to_ask(views) == [
+        ("http://t/", "#/search", "q"),
+        ("http://t/", "#/orders", "page"),
+        ("http://t/", "#/home", "fields"),
+    ]
+    assert dom_xss.view_address("http://t/app/?v=2", "#/search", "q", "<b>'x'") == (
+        "http://t/app/?v=2#/search?q=%3Cb%3E%27x%27"
+    )
+
+
+def test_a_view_kept_in_the_fragment_is_asked_about_its_own_parameter(spa, browser) -> None:
+    """An application drawn in the browser reads a view's parameter from the
+    part of the address the server never sees (#/search?q=…), and draws the
+    view from what its API answers. Which parameter a view takes is read off
+    what it was seen to ask its API with; the load that asks lets it read."""
+    from app.scanning import dom_xss
+
+    client = _scan_client(spa)
+    renderer = browser(client, spa.url + "/views")
+    shown = renderer.render(spa.url + "/views")
+    views = {route: (names, own) for route, names, own in shown.views}
+    # /api/search is named as the view #/search is: its q is the view's own.
+    assert views["#/search"] == (("fields", "q"), ("q",))
+    assert views["#/find"] == (("fields", "q"), ("q",))
+    assert views["#/home"] == (("fields",), ())
+    asks = dom_xss.views_to_ask([(spa.url + "/views", r, n, o) for r, n, o in shown.views])
+    assert asks[0][1:] == ("#/search", "q")
+
+    [found] = list(dom_xss.check_view(renderer, spa.url + "/views", "#/search", "q"))
+    assert (found.cwe, found.endpoint, found.param) == ("CWE-79", "/views#/search", "q")
+    assert found.confidence == Confidence.HIGH and "innerHTML" in found.evidence
+    assert "after the #" in found.description
+    # (The view's data came back after two seconds: asked before it was
+    # drawn, the browser would have seen nothing.)
+    # The twin writes the same value as text: nothing, after every variation.
+    assert list(dom_xss.check_view(renderer, spa.url + "/views", "#/find", "q")) == []
+    # Nothing but reads went out.
+    assert {m for m, _p in spa.asked()} == {"GET"}
 
 
 def test_a_page_is_held_to_the_scans_request_budget(spa, browser) -> None:

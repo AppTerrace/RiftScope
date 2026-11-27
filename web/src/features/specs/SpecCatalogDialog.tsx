@@ -338,6 +338,21 @@ function Catalog({
     },
     onError: (e) => toast("Couldn't approve", { tone: "error", description: (e as ApiError).message }),
   });
+  // A person's word that a function sent by POST only reads: one at a time.
+  const mark = useMutation({
+    mutationFn: (fn: CatalogFunction) =>
+      api.patch<CatalogFunction>(`/functions/${fn.id}`, { reads_only: !fn.reads_only }),
+    onSuccess: (updated) => {
+      void qc.invalidateQueries({ queryKey: ["spec", spec.id] });
+      toast(
+        updated.reads_only
+          ? `${updated.path} is marked as only reading`
+          : `${updated.path} is no longer marked as only reading`,
+        { tone: "success" },
+      );
+    },
+    onError: (e) => toast("Couldn't update", { tone: "error", description: (e as ApiError).message }),
+  });
 
   const all = spec.functions.length;
   const headState = checked.size === 0 ? false : checked.size === all ? true : "indeterminate";
@@ -378,7 +393,19 @@ function Catalog({
                 <Checkbox checked={headState} onCheckedChange={toggleAll} aria-label="Select all" />
               ) : null}
             </Th>
-            <Th>Function</Th>
+            <Th>
+              <span className="inline-flex items-center gap-1.5">
+                Function
+                {canRun && spec.functions.some((f) => f.method === "POST") && (
+                  <InfoTip label="About functions that only read">
+                    A scan that may not change anything sends GET and nothing else, so a search or a filter an
+                    API takes by POST is not asked about. Mark such a function <em>Only reads</em> and the
+                    read-only checks may send it a body, without the project&apos;s destructive authorization.
+                    It is your word that sending it changes nothing: mark only what you know.
+                  </InfoTip>
+                )}
+              </span>
+            </Th>
             <Th>Role</Th>
             <Th>Data</Th>
             <Th className="text-right">Status</Th>
@@ -386,7 +413,15 @@ function Catalog({
         </Thead>
         <Tbody>
           {spec.functions.map((fn) => (
-            <FunctionRow key={fn.id} fn={fn} canRun={canRun} checked={checked.has(fn.id)} onToggle={() => toggle(fn.id)} />
+            <FunctionRow
+              key={fn.id}
+              fn={fn}
+              canRun={canRun}
+              checked={checked.has(fn.id)}
+              onToggle={() => toggle(fn.id)}
+              onMark={() => mark.mutate(fn)}
+              marking={mark.isPending}
+            />
           ))}
         </Tbody>
       </Table>
@@ -416,11 +451,15 @@ function FunctionRow({
   canRun,
   checked,
   onToggle,
+  onMark,
+  marking,
 }: {
   fn: CatalogFunction;
   canRun: boolean;
   checked: boolean;
   onToggle: () => void;
+  onMark: () => void;
+  marking: boolean;
 }) {
   const st = CATALOG_STATUS[fn.status];
   return (
@@ -432,6 +471,24 @@ function FunctionRow({
         <div className="flex items-center gap-1.5">
           <Badge tone="outline" mono>{fn.method}</Badge>
           <span className="font-mono text-xs text-fg">{fn.path}</span>
+          {fn.method === "POST" &&
+            (canRun ? (
+              <button
+                type="button"
+                aria-pressed={!!fn.reads_only}
+                disabled={marking}
+                onClick={onMark}
+                className={
+                  fn.reads_only
+                    ? "rounded-[var(--radius-sm)] border border-accent-line px-1.5 py-px text-2xs text-accent-text"
+                    : "rounded-[var(--radius-sm)] border border-border px-1.5 py-px text-2xs text-fg-subtle hover:text-fg"
+                }
+              >
+                Only reads
+              </button>
+            ) : (
+              fn.reads_only && <Badge tone="outline">Only reads</Badge>
+            ))}
         </div>
         <div className="mt-0.5 max-w-[24rem] truncate text-xs text-fg-subtle" title={`${fn.source_section} — ${fn.business_rules}`}>
           {fn.source_section && <span className="text-fg-muted">{fn.source_section}</span>}

@@ -209,7 +209,7 @@ class RoundDesignerAgent(Agent):
                 not_available[family.key] = why
                 continue
             candidates[family.key] = family
-            how_far[family.key] = pentests.taken(scans, family)
+            how_far[family.key] = pentests.taken(scans, family, both_keys=s.destructive)
         known_pages = pentests.site_map(db, pentest, target)
         found_forms = pentests.forms(pentests.inventory_scan(db, pentest), target)
         pages = {f"p{n}": p for n, p in enumerate(known_pages[:MAX_PAGES_SHOWN], 1)}

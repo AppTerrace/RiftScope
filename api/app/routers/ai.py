@@ -1,9 +1,11 @@
 """Phase 8: AI layer API — propose-only agents behind a human approval gate.
 
 Requesting a proposal needs ai:propose; approving/rejecting (which applies a change)
-needs ai:approve plus the permission the agent's apply would require. The AI never
+needs ai:approve plus the permission the agent's apply would require. No agent
 acts on its own: these endpoints write proposals and, on human approval, run the
-agent's apply through the same gated mutations used elsewhere.
+agent's apply through the same gated mutations used elsewhere. (Inside a run, a
+model may be asked for the *order* of moves the plan already allows — the
+director, app/ai/director.py — and its decisions are read here.)
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
 from app import entitlements, pentests
@@ -24,7 +27,7 @@ from app.ai.providers import AiConfigError, AiDisabled, ProviderError
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import get_settings
 from app.deps import DbSession, HumanOnly, client_ip, require
-from app.models import AiProposal, Scan, User
+from app.models import AiDecision, AiProposal, Scan, User
 from app.rbac import Permission, has_permission
 from app.scanning import approval, plan_basis
 from app.scanning import settings as scan_settings
@@ -34,6 +37,8 @@ from app.schemas import (
     AiBatchEligibleOut,
     AiBatchIn,
     AiBatchOut,
+    AiDecisionOut,
+    AiLevelIn,
     AiOversightRowOut,
     AiPreviewOut,
     AiPromoteIn,
@@ -86,6 +91,8 @@ def _out(p: AiProposal) -> AiProposalOut:
         rationale=p.rationale,
         mode=p.mode,
         model=p.model,
+        level=p.level or "",
+        note=p.note or "",
         redaction=p.redaction,
         usage=p.usage,
         apply_ref=p.apply_ref,
@@ -144,6 +151,46 @@ def write_settings(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
     db.commit()
     return _settings_out(db)
+
+
+@router.put("/settings/level", response_model=AiSettingsOut)
+def write_level(
+    body: AiLevelIn, request: Request, actor: SettingsManager, db: DbSession
+) -> AiSettingsOut:
+    """Choose how much of the AI layer's work a model does — No AI, Less, Half
+    or Full — and, with it, a second model for the roles that read findings
+    and the most tokens a month may spend. It applies at the next proposal.
+    For whoever manages the system, as the mode and the model are."""
+    try:
+        ai_settings.save_level(
+            db,
+            actor,
+            level=body.level,
+            bulk_model=body.bulk_model,
+            monthly_token_cap=body.monthly_token_cap,
+            ip=client_ip(request),
+        )
+    except ai_settings.Refused as e:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+    db.commit()
+    return _settings_out(db)
+
+
+@router.get("/decisions", response_model=list[AiDecisionOut])
+def list_decisions(scan_id: uuid.UUID, user: SettingsManager, db: DbSession) -> list[AiDecisionOut]:
+    """What the director of one scan decided where a model was asked, or was
+    to be: which of the run's allowed moves it put first, its one line of
+    why, the model, the tokens — and what the model was shown, as it was
+    sent. For whoever manages the system."""
+    scan = db.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan not found")
+    get_project_or_404(db, user, scan.target.project_id)  # another organization's: 404
+    rows = db.scalars(
+        select(AiDecision).where(AiDecision.scan_id == scan.id).order_by(AiDecision.position)
+    ).all()
+    return [AiDecisionOut.model_validate(row) for row in rows]
 
 
 @router.post("/settings/test", response_model=AiSettingsTestOut)
@@ -275,9 +322,21 @@ def create_proposal(body: AiProposeIn, actor: Proposer, db: DbSession) -> AiProp
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
     except ProviderError as e:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+    except service.TooManyProposals as e:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(e)) from e
     except AgentError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     return _out(proposal)
+
+
+def _decidable(db: DbSession, proposal_id: uuid.UUID, actor) -> AiProposal:
+    """The proposal a person is about to decide — or 404, for one that is not
+    there and for one of an organization this person may not see. Reading a
+    proposal checked that; approving, rejecting and filing one did not."""
+    proposal = service.get(db, proposal_id)
+    if proposal is None or not service.visible_to(db, proposal, actor):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+    return proposal
 
 
 @router.get("/proposals/{proposal_id}", response_model=AiProposalOut)
@@ -292,9 +351,7 @@ def get_proposal(proposal_id: uuid.UUID, user: Proposer, db: DbSession) -> AiPro
     "/proposals/{proposal_id}/approve", response_model=AiProposalOut, dependencies=[HumanOnly]
 )
 def approve_proposal(proposal_id: uuid.UUID, actor: Approver, db: DbSession) -> AiProposalOut:
-    proposal = service.get(db, proposal_id)
-    if proposal is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+    proposal = _decidable(db, proposal_id, actor)
     agent = REGISTRY[AgentKind(proposal.agent)]
     # Applying requires the same permission the underlying action requires.
     if not has_permission(actor.role, agent.apply_permission):
@@ -309,10 +366,10 @@ def approve_proposal(proposal_id: uuid.UUID, actor: Approver, db: DbSession) -> 
     return _out(proposal)
 
 
-def _round_proposal(db: DbSession, proposal_id: uuid.UUID) -> tuple[AiProposal, RoundDesignerAgent]:
-    proposal = service.get(db, proposal_id)
-    if proposal is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+def _round_proposal(
+    db: DbSession, proposal_id: uuid.UUID, actor
+) -> tuple[AiProposal, RoundDesignerAgent]:
+    proposal = _decidable(db, proposal_id, actor)
     agent = REGISTRY[AgentKind(proposal.agent)]
     if not isinstance(agent, RoundDesignerAgent):
         raise HTTPException(
@@ -328,7 +385,7 @@ def proposal_plan(proposal_id: uuid.UUID, user: Proposer, db: DbSession) -> dict
     — what a person reads before deciding. Plans nothing, writes nothing,
     sends nothing. ``digest`` names this plan: handed back with
     ``approve-and-start``, it holds that step to what was read here."""
-    proposal, agent = _round_proposal(db, proposal_id)
+    proposal, agent = _round_proposal(db, proposal_id, user)
     if not service.visible_to(db, proposal, user):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
     try:
@@ -371,7 +428,7 @@ def approve_and_start(
     must be the one that was read: with another digest nothing is approved.
     Where the policy asks for a second person, the proposal is approved and
     its plan waits for them — ``started`` is false and ``detail`` says why."""
-    proposal, agent = _round_proposal(db, proposal_id)
+    proposal, agent = _round_proposal(db, proposal_id, actor)
     if not has_permission(actor.role, agent.apply_permission):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -426,9 +483,7 @@ def promote_proposal(
     Deliberately not part of approving the proposal, and limited to whoever
     manages the system. Replacing an existing entry needs ``replace: true``.
     """
-    proposal = service.get(db, proposal_id)
-    if proposal is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+    proposal = _decidable(db, proposal_id, actor)
     try:
         proposal, _guide = service.promote_to_library(db, proposal, actor, replace=body.replace)
     except GuideExists as e:
@@ -446,9 +501,7 @@ def promote_proposal(
 def reject_proposal(
     proposal_id: uuid.UUID, body: AiRejectIn, actor: Approver, db: DbSession
 ) -> AiProposalOut:
-    proposal = service.get(db, proposal_id)
-    if proposal is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+    proposal = _decidable(db, proposal_id, actor)
     try:
         proposal = service.reject(db, proposal, actor, body.note)
     except AgentError as e:

@@ -8,7 +8,9 @@ import type { AgentKind, AiPreview } from "@/lib/types_ext";
 
 function whereItGoes(p: AiPreview): string {
   if (!p.model_called) {
-    return "No model is called. The built-in proposer works from this, on this installation.";
+    // A model is configured, and this one is not its to answer: say why.
+    const why = p.note ? `No model is called: ${p.note}.` : "No model is called.";
+    return `${why} The built-in proposer works from this, on this installation.`;
   }
   return p.leaves_installation
     ? "This is sent to the hosted model, outside this installation."

@@ -76,6 +76,12 @@ services:
       RS_AI_MODEL: "${RS_AI_MODEL:-claude-opus-5-5}"
       RS_AI_API_KEY: "${RS_AI_API_KEY:-}"
       RS_AI_BASE_URL: "${RS_AI_BASE_URL:-}"
+      # How much of the agents' work a model does (none, less, half, full),
+      # a second model for the agents that read findings, and the most
+      # tokens a month may spend (0: no cap).
+      RS_AI_LEVEL: "${RS_AI_LEVEL:-less}"
+      RS_AI_BULK_MODEL: "${RS_AI_BULK_MODEL:-}"
+      RS_AI_MONTHLY_TOKEN_CAP: "${RS_AI_MONTHLY_TOKEN_CAP:-0}"
       RS_AI_MINUTES_SAVED: '${RS_AI_MINUTES_SAVED:-{}}'
       # APK deep analysis (optional). Set both in Coolify to send uploaded APKs
       # through MobSF (see the mobsf service below); blank = that stage is off.

@@ -220,6 +220,17 @@
   verdict: "true"
   note: "Ten wrong passwords in a row for gordonb at /login.php are each sent back to the login, and the right password then signs in — at low and at impossible alike. (The lock DVWA's impossible level has is in its brute-force exercise, not at its own login.)"
 
+- target: "dvwa*"
+  title: "Permissive CORS policy (Access-Control-Allow-Origin: [*])"
+  endpoint: "/vulnerabilities/api/v2/user/*"
+  verdict: "true"
+  note: "Checked on 27 November with curl on both containers: GET /vulnerabilities/api/v2/user/ with Origin: https://evil.example answers Access-Control-Allow-Origin: * and the users' names and levels as JSON — with a session and without one. One user's own address (/user/1) answers with the same header."
+- target: "dvwa*"
+  title: "XSLT Injection: parameter 'doc'"
+  endpoint: "/instructions.php"
+  verdict: "false"
+  note: "Read in the container's instructions.php on 27 November: doc is a key into a fixed list of four documents, any other value serves the README, and nothing is transformed. Asked with ZAP's kind of value (an xsl:value-of of the vendor) the page is the README, byte for byte the size of doc=x. The README names Apache, a word ZAP's rule takes for a processor's vendor."
+
 # ── DVWA at low only ────────────────────────────────────────────────────────
 - target: "dvwa"
   title: "Cookie set without Secure/HttpOnly/SameSite flags"
@@ -243,6 +254,11 @@
   endpoint: "/login.php"
   verdict: "true"
   note: "At low the PHPSESSID the login page set before the sign-in is the one that is signed in after it: the answer to the sign-in sets the same value again. (At impossible the page sets a new one.)"
+- target: "dvwa"
+  title: "Server fetches the address in parameter 'page'*"
+  endpoint: "/vulnerabilities/fi/"
+  verdict: "true"
+  note: "Checked on 26 November with a listener on the Docker bridge (172.17.0.1:8899): signed in as admin, GET /vulnerabilities/fi/?page=http://172.17.0.1:8899/hand-check-1 made the container (172.18.0.3) ask the listener for /hand-check-1, and the page came back with the listener's answer written into it. The file inclusion of the published list reaches other hosts as well as local files; the list names only the local case."
 
 # ── DVWA at impossible only ─────────────────────────────────────────────────
 - target: "dvwa-hardened"
@@ -331,6 +347,40 @@
   endpoint: "/rest/user/login"
   verdict: "true"
   note: "Ten wrong passwords in a row for one account are each answered 401, and the right one then 200."
+
+# ── Juice Shop's profile page (/profile), reached since 27 November ─────────
+# A page the server draws itself, behind the "token" cookie. Checked with curl
+# on the pinned image, signed in as a customer registered for the purpose.
+- target: "juice-shop"
+  title: "Cross Site Scripting (Reflected): parameter 'imageUrl'"
+  endpoint: "/profile/image/url"
+  verdict: "false"
+  note: "POST /profile/image/url with imageUrl=<script>alert(1)</script> answers 302 to /profile (or, sent twice, a 500 page that holds none of it). The profile page then has the value encoded in the picture's src (&lt;script&gt;…) and as it was sent in its Content-Security-Policy header (img-src 'self' <the value>), where it is no script. The policy taking a visitor's text is a flaw of its own, and not the one reported: nothing sent in imageUrl comes back as markup."
+- target: "juice-shop"
+  title: "Weak security header: content-security-policy"
+  endpoint: "/profile"
+  verdict: "true"
+  note: "GET /profile answers Content-Security-Policy: img-src 'self' <the picture's address>; script-src 'self' 'unsafe-eval' and two hosts: eval is allowed, and nothing is said of any other kind of content."
+- target: "juice-shop"
+  title: "CSP: *"
+  endpoint: "/profile*"
+  verdict: "true"
+  note: "The same header, read by ZAP: no default-src to fall back on, unsafe-eval for scripts, nothing for styles."
+- target: "juice-shop"
+  title: "Cookie No HttpOnly Flag"
+  endpoint: "/profile*"
+  verdict: "true"
+  note: "POST /profile (a new user name) answers 302 with Set-Cookie: token=<a session token>; Path=/ — no HttpOnly."
+- target: "juice-shop"
+  title: "Cookie without SameSite Attribute"
+  endpoint: "/profile*"
+  verdict: "true"
+  note: "The same Set-Cookie carries no SameSite."
+- target: "juice-shop"
+  title: "Information Disclosure - Debug Error Messages"
+  endpoint: "/api/Hints*"
+  verdict: "false"
+  note: "GET /api/Hints/ answers 200 with the shop's list of hints for its challenges. One hint's text holds the words \"Internal Server Error\", which is what ZAP's rule looks for. Nothing failed."
 
 # ── DVGA, each checked with curl against the pinned image ────────────────────
 - target: "dvga"
