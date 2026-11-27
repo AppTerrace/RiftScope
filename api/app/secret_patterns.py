@@ -633,6 +633,19 @@ RULES: dict[str, SecretRule] = {
         "and use the service-role key on your server only. A client gets the anon key, with "
         "row-level security policies deciding what it may see.",
     ),
+    # Found by the web scanner alone (app/scanning/checks.py): a name in a
+    # script that ends in "password", given a value there.
+    "script_password": SecretRule(
+        "password",
+        Severity.MEDIUM,
+        Confidence.LOW,
+        _C_MED,
+        'A name that ends in "password" is given a value in the script. If it is an '
+        "account's — a test account's, a service's — anyone who reads the file can sign in "
+        "with it. (A shape, not a proof: check what it is the password of.)",
+        "Take the password out of what is sent to the browser, and change it: it has been "
+        "published.",
+    ),
     "url_credentials": SecretRule(
         "credentials in a URL",
         Severity.MEDIUM,

@@ -3029,6 +3029,53 @@ def _credentials_in(text: str) -> list[tuple[str, str]]:
     return list(found)
 
 
+# A password a script gives a name to: ``testingPassword="…"``,
+# ``db_password: '…'``. The name ends in the word; the value is one quoted
+# string without a blank in it.
+_PASSWORD_ASSIGNED = re.compile(
+    r"""(?<![\w$])((?:[A-Za-z_$][\w$]{0,40}?)?(?:[Pp]assword|[Pp]asswd|PASSWORD|[Pp]wd))"""
+    r"""["']?\s*[:=]\s*(["'`])([^"'`\\\s]{8,64})\2"""
+)
+# Values a script writes there that are no password: a name of something (a
+# control's id, a translation key, a class), a placeholder, a pattern.
+_NAME_LIKE = re.compile(r"^(?:[a-z0-9]+(?:[-_.:][a-z0-9]+)*|[A-Z0-9]+(?:[_.][A-Z0-9]+)*)$")
+_NOT_A_PASSWORD = re.compile(
+    r"pass|pwd|secret|required|invalid|example|change|your|enter|confirm|repeat|{|}|\(|\)|<|>|="
+    r"|^[#./$%&@*]|\*{3}|x{4}",
+    re.I,
+)
+MAX_SCRIPT_PASSWORDS = 5
+
+
+def _passwords_in(text: str) -> list[tuple[str, str]]:
+    """("script_password", "<name> = <masked value>") for each password a
+    script assigns under a name, the first few. A shape, like every
+    credential here: the name ends in "password" and the value reads like
+    one — letters of both cases or letters and digits, not the name of
+    something, and not a word the script also uses as a name."""
+    found: dict[str, str] = {}
+    for m in _PASSWORD_ASSIGNED.finditer(text):
+        name, value = m.group(1), m.group(3)
+        if _NOT_A_PASSWORD.search(value) or _NAME_LIKE.match(value):
+            continue
+        # Letters and a digit, or a capital inside the word: "Kennwort" is a
+        # label in another language, "IamUsedForTesting" is not a word.
+        letters = any(c.isalpha() for c in value)
+        mixed = any(c.isupper() for c in value[1:]) and any(c.islower() for c in value)
+        if not letters or not (mixed or any(c.isdigit() for c in value)) or len(set(value)) < 6:
+            continue
+        # A word the script also uses as a name (a property, a function, a
+        # key) is a reference to that, not a secret.
+        if re.search(r"(?<![\w$])" + re.escape(value) + r"\s*(?:[:=(]|\.[A-Za-z_$])", text) or (
+            re.search(r"\." + re.escape(value) + r"(?![\w$])", text)
+        ):
+            continue
+        found.setdefault(value, f"{name} = {secret_patterns.mask(value.encode())}")
+        if len(found) >= MAX_SCRIPT_PASSWORDS:
+            break
+    return [("script_password", shown) for shown in found.values()]
+
+
 # A content hash in a file name, as build tools write one: eight or more hex
 # digits (letters and digits both), or the eight mixed-case characters Vite
 # and esbuild use, between separators. It changes with every build.
@@ -3061,7 +3108,7 @@ def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptF
     if script is None:
         return None
     text = script.text or ""
-    found = _credentials_in(text)
+    found = [*_credentials_in(text), *_passwords_in(text)]
     ref = (
         script.headers.get("sourcemap")
         or script.headers.get("x-sourcemap")
