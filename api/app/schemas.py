@@ -1,6 +1,6 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
     AfterValidator,
@@ -186,6 +186,8 @@ class ProjectOut(BaseModel):
     filters_in_scope: bool = False
     # The RoE lets a model write requests, where a round asks for it.
     allow_model_requests: bool = False
+    # A design document may be read by a model outside the installation.
+    allow_design_to_model: bool = False
     keep_screenshots: bool = False
     # How much of the AI layer's work a model does for this project: its own
     # choice (null: the installation's), which is never more than the
@@ -237,6 +239,7 @@ class ProjectUpdateIn(BaseModel):
     filters_in_scope: bool | None = None
     # The RoE lets a model write requests (app/ai/composer.py).
     allow_model_requests: bool | None = None
+    allow_design_to_model: bool | None = None
     # Keep a picture of the page for a finding the scan's browser witnessed.
     # A picture cannot be masked the way text is: off unless switched on.
     keep_screenshots: bool | None = None
@@ -2514,3 +2517,121 @@ class TargetLastRunOut(BaseModel):
 
 
 TargetSummaryOut.model_rebuild()
+
+
+# ── design documents (app/design) ────────────────────────────────────────────
+
+
+class DesignDocumentOut(BaseModel):
+    """A design document of a target: states and counts. Never its text."""
+
+    id: uuid.UUID
+    target_id: uuid.UUID
+    filename: str
+    source_format: str
+    size: int
+    pages: int = 0
+    replaces_id: uuid.UUID | None = None
+    # none, queued, reading, read, failed.
+    read_state: str
+    # Who reads it ("model" / "built-in" / "" before it is read) and, where
+    # a model is configured and the built-in reader answers, why.
+    reader: str = ""
+    reader_note: str = ""
+    note: str = ""
+    read_at: datetime | None = None
+    created_at: datetime
+    uploaded_by_name: str = ""
+    sections: int = 0
+    sections_read: int = 0
+    sections_carried: int = 0
+    sections_by_model: int = 0
+    sections_fell_back: int = 0
+    items: int = 0
+    items_pending: int = 0
+    items_approved: int = 0
+    items_excluded: int = 0
+    # Items a reader gave whose sentence is not in the section: not kept.
+    dropped: int = 0
+
+
+class DesignTextIn(BaseModel):
+    filename: str = Field(default="design.md", max_length=255)
+    text: str = Field(min_length=1, max_length=2_500_000)
+    replaces_id: uuid.UUID | None = None
+
+
+class DesignItemOut(BaseModel):
+    """One thing a design document says, with the sentence it came from."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    target_id: uuid.UUID
+    document_id: uuid.UUID | None = None
+    number: int
+    kind: str
+    statement: str
+    quote: str = ""
+    section_title: str = ""
+    page: int = 0
+    attributes: dict[str, Any] = Field(default_factory=dict)
+    links: dict[str, Any] = Field(default_factory=dict)
+    status: Literal["pending", "approved", "excluded"]
+    source: Literal["model", "built-in", "person"]
+    stale: bool = False
+    decided_at: datetime | None = None
+
+
+class DesignItemIn(BaseModel):
+    """An item a person writes."""
+
+    kind: str = Field(max_length=20)
+    statement: str = Field(min_length=1, max_length=400)
+    quote: str = Field(default="", max_length=800)
+    attributes: dict[str, str] = Field(default_factory=dict)
+    status: Literal["pending", "approved"] = "approved"
+
+
+class DesignItemUpdateIn(BaseModel):
+    kind: str | None = Field(default=None, max_length=20)
+    statement: str | None = Field(default=None, min_length=1, max_length=400)
+    attributes: dict[str, str] | None = None
+    status: Literal["pending", "approved", "excluded"] | None = None
+    # For a role: the account that stands for it ("" = none), which a
+    # person confirms by setting it. For any item: the catalog functions it
+    # is about, chosen by a person.
+    account: str | None = Field(default=None, max_length=40)
+    function_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
+
+
+class DesignDecideIn(BaseModel):
+    """Approve or exclude several items at once: the ones named, or every
+    pending one of the target (of one kind, where a kind is given)."""
+
+    status: Literal["approved", "excluded", "pending"]
+    ids: list[uuid.UUID] | None = Field(default=None, max_length=2000)
+    kind: str | None = Field(default=None, max_length=20)
+
+
+class DesignAccountOut(BaseModel):
+    label: str
+    title: str
+    rank: int = 0
+
+
+class DesignOverviewOut(BaseModel):
+    """What a target's Design screen opens with."""
+
+    documents: list[DesignDocumentOut] = Field(default_factory=list)
+    # By kind and by status: {"permission": {"pending": 3, "approved": 9}}.
+    counts: dict[str, dict[str, int]] = Field(default_factory=dict)
+    accounts: list[DesignAccountOut] = Field(default_factory=list)
+    # Who would read a document uploaded now, and why not a model where one
+    # is configured; whether what is read would leave the installation.
+    reader: str = "built-in"
+    reader_note: str = ""
+    leaves_installation: bool = False
+    allow_design_to_model: bool = False
+    kinds: list[str] = Field(default_factory=list)
+    rules: dict[str, list[str]] = Field(default_factory=dict)

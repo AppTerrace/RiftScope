@@ -47,6 +47,7 @@ from app import workdirs
 from app.apk import pipeline
 from app.config import get_settings
 from app.db import get_sessionmaker
+from app.design import reader as design_reader
 from app.logquiet import quiet_http_libraries
 from app.scanning import dispatch, killswitch, monitor, runner
 
@@ -97,6 +98,9 @@ def startup(owner: str) -> int:
         # once if the file is still there, closed out otherwise.
         pipeline.recover(db, owner)
         pipeline.sweep_files(db)
+        # The design documents this worker was reading are queued again; a
+        # section that was read stays read.
+        design_reader.recover(db, owner)
         db.commit()
     return interrupted
 
@@ -153,6 +157,7 @@ def main() -> None:
     # they found, then the worker says it is leaving.
     drained = loop.shutdown()
     pipeline.shutdown()  # the decompilers of a running APK job do not outlive the worker
+    design_reader.shutdown()  # and no further design document is begun
     log.info("scan worker '%s' stopped%s", owner, "" if drained else " with scans still running")
     if failed:
         raise SystemExit(1)

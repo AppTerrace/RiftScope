@@ -281,10 +281,11 @@ def month_spend(db: Session, settings: Settings) -> dict:
         )
     ):
         add("writes", seat or routing.Seat.RUN.value, model, usage)
-    # …and what read a design document (app/design).
-    for extra in _MONTH_EXTRAS:
-        for role, seat, model, usage in extra(db, since):
-            add(role, seat, model, usage)
+    # …and what read a design document (app/design/reader.py).
+    from app.design import documents as design_documents
+
+    for role, seat, model, usage in design_documents.month_usage(db, since):
+        add(role, seat, model, usage)
     cap = int(getattr(settings, "ai_monthly_token_cap", 0) or 0)
     cost_cap = float(getattr(settings, "ai_monthly_cost_cap", 0) or 0)
     reached = (bool(cap) and tokens >= cap) or (bool(cost_cap) and cost >= cost_cap)
@@ -303,11 +304,6 @@ def month_spend(db: Session, settings: Settings) -> dict:
         "unpriced": sorted(unpriced),
         "reached": reached,
     }
-
-
-# Other stores of model usage this month: each yields (role, seat, model,
-# usage). Filled by the modules that own them, so this one imports none.
-_MONTH_EXTRAS: list[Callable[[Session, datetime], list[tuple[str, str, str, dict]]]] = []
 
 
 def cap_says(month: dict) -> str:

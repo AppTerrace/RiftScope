@@ -73,6 +73,7 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         allow_proof=eng.allow_proof,
         filters_in_scope=eng.filters_in_scope,
         allow_model_requests=eng.allow_model_requests,
+        allow_design_to_model=eng.allow_design_to_model,
         keep_screenshots=eng.keep_screenshots,
         ai_level=_ai_level(eng.ai_level),
         compliance_frameworks=list(compliance.chosen(eng.compliance_frameworks)),
