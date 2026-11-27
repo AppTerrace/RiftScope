@@ -658,6 +658,7 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         # (ai.service: the license's ai.models, then the level, then the cap).
         ("PUT", "/ai/settings"),
         ("PUT", "/ai/settings/level"),
+        ("PUT", "/ai/settings/models"),
         ("POST", "/ai/settings/test"),
         ("PUT", "/projects/{project_id}/ai-level"),
         # The values a tactic sends are scan configuration, like wordlists.

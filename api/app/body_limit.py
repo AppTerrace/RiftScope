@@ -27,6 +27,15 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app import documents, staging, uploads
 from app.config import get_settings
 
+
+def _design_max() -> int:
+    """The largest design document a target takes. Imported when it is asked:
+    the design package reads the AI layer, which this module must not need."""
+    from app.design import documents as design_documents
+
+    return design_documents.MAX_BYTES
+
+
 MB = 1024 * 1024
 # A JSON request: the largest are a bulk list of targets or probe-list entries.
 DEFAULT_LIMIT = 2 * MB
@@ -62,6 +71,11 @@ _RULES: tuple[tuple[re.Pattern[str], Callable[[], int]], ...] = (
     ),
     # An API specification, as a file or pasted (JSON escapes make text longer).
     (re.compile(rf"^/api/targets/{_ID}/specs(?:/text)?$"), lambda: 16 * MB + _ENVELOPE),
+    # A design document, as a file or pasted (app/design/documents.py).
+    (
+        re.compile(rf"^/api/targets/{_ID}/design(?:/text)?$"),
+        lambda: _design_max() + _ENVELOPE,
+    ),
     # The whole scan configuration as one document, and the two pastes of many
     # lines at once (targets, probe-list entries).
     (re.compile(r"^/api/system/(?:scan-config/import|scan-wordlists/bulk)$"), lambda: 8 * MB),
