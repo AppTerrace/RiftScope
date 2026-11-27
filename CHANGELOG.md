@@ -6,7 +6,36 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ## Unreleased
 
+### Changed
+- The model for reading findings is now the **reading** seat (Admin → AI
+  settings → *A model for each kind of work*); `RS_AI_BULK_MODEL` still
+  works. Triage of a finding rated High or Critical, or of an unconfirmed
+  one, is now answered by the run seat's model — the planning model where
+  the run seat is empty — and no longer by the smaller one.
+
 ### Added
+- **The application's design document.** A target takes its design document
+  (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
+  may do what, whose an object is, what a field may hold — each with the
+  sentence it came from, and drops any rule whose sentence is not in the
+  document. You approve what was read on the target's new **Design** tab and
+  say which account stands for which role. From then on the scans ask the
+  rules about access directly (a rule that is not held is a finding that
+  quotes it), try the places a rule names first, and the tab says how every
+  rule stands: held, not held, not tested and why. The Function Catalog can
+  be filled in from the rules, and a design brief says what to try first.
+  The document goes to a model outside your installation only where the
+  project's new switch allows it; with no model, the built-in reader lists
+  the sentences that hold a rule.
+- **A model for each kind of work.** Admin → AI settings has three seats: a
+  planning model (it plans a round and defines the attack), a run model
+  (inside a scan) and a reading model (documents and findings). An empty
+  seat uses the planning model, so one model works as before. A role can be
+  moved to another seat. Where a model declines a request, the next seat up
+  is asked once.
+- **AI spend in money.** Each model has a price you can change; the month is
+  shown in US dollars by seat and can be capped in dollars beside the cap in
+  tokens. A model with no price is named.
 - **A model that writes requests**, off by default. In a round of a pentest
   that asks for it — the family *Requests a model writes* — a model is shown
   the places earlier rounds found and writes requests for them. The engine

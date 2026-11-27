@@ -96,6 +96,7 @@ const AGENT_ICON: Record<AgentKind, typeof Bot> = {
   compliance: ClipboardCheck,
   input_tests: TextCursorInput,
   round_designer: Route,
+  design_brief: FileSearch,
 };
 
 /** About what an agent card's two lines of description hold. */

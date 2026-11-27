@@ -231,6 +231,7 @@ def test_ai_status_and_agents(client, make_user, login) -> None:
         "compliance",
         "input_tests",
         "round_designer",
+        "design_brief",
     }
 
 

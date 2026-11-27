@@ -292,7 +292,8 @@ export type AgentKind =
   | "apk_review"
   | "compliance"
   | "input_tests"
-  | "round_designer";
+  | "round_designer"
+  | "design_brief";
 export type ProposalStatus = "pending" | "applied" | "approved" | "rejected";
 
 export interface AiStatus {

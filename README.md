@@ -1220,6 +1220,64 @@ approved scan, a schedule) is checked again when it starts.
   - **A month's cap** (`RS_AI_MONTHLY_TOKEN_CAP`, tokens in and out, UTC
     month): once reached the built-in forms answer until the month ends. The
     settings page shows the month's proposals and tokens, by role.
+  - **A model for each kind of work** (`app/ai/routing.py`; Admin → AI
+    settings → *A model for each kind of work*; `PUT /api/ai/settings/models`).
+    Three seats: **planning** (`RS_AI_MODEL`: the round designer, the scan
+    planner, the design brief — a few calls a pentest, asked to think),
+    **run** (`RS_AI_RUN_MODEL`: the director, the requests a model writes, a
+    report's summary, the triage of High, Critical and unconfirmed findings)
+    and **reading** (`RS_AI_READING_MODEL`: design documents, a
+    specification's functions, fix advice and compliance mapping). An empty
+    seat is answered by the planning seat's model. Every role has a seat and
+    an effort in one table; an administrator may move a role. A request a
+    model declines is answered by the provider's own fallback where it has
+    one, then asked of the next seat up once, and then the built-in form
+    answers. The reading seat may have an address of its own
+    (`RS_AI_READING_BASE_URL`): a model inside the network beside a hosted
+    one.
+  - **What it costs, in money** (`app/ai/pricing.py`). Each model has a
+    price (list prices built in; an administrator's own on the same screen,
+    or `RS_AI_PRICES`); the month is counted in dollars by role and by seat,
+    and may be capped in dollars (`RS_AI_MONTHLY_COST_CAP`) beside the cap
+    in tokens. A model with no price is named, never counted as free.
+  - **Less for the same call.** A prompt's rules, task and answer shape
+    come first and are the same in every call, with the one-time delimiter
+    after them, so the hosted provider can cache them; the answer is held to
+    a JSON schema by the provider where the role has one, and still parsed
+    and checked by code.
+- **Design documents** (`app/design/`, a target's *Design* tab,
+  `/api/targets/{id}/design…`). A target takes the design document (FSD) of
+  its application — PDF, Word, Markdown, text.
+  - **Read into rules.** Code splits it into sections by its headings; a
+    reader writes down what each section says as items of nine kinds (a
+    function, a role, who may do what, whose an object is, what a field may
+    hold, a flow, a limit, an integration, a technology), each with the
+    sentence it came from. Code keeps an item only where its sentence stands
+    in the section. The reading seat's model reads where one may; the
+    built-in reader, which lists the sentences that hold a rule word, reads
+    everywhere else.
+  - **The customer's document.** It is untrusted data, fenced like a page
+    of the target, and goes to a model outside the installation only where
+    the project says so (*Design documents may go to a model*, off by
+    default). A reading seat inside the network may read it either way.
+  - **A person approves.** Items are pending until approved, edited or
+    written by a person; a role is matched to an account of the target as a
+    suggestion a person confirms, or is said to have none.
+  - **What approved rules do.** A permission is asked as the account that
+    may and as those it leaves out, an ownership reads an object of one
+    account as another (`app/scanning/design_checks.py`, GET only): a rule
+    that is not held is a finding that quotes the rule and its section. The
+    Function Catalog is filled in — who a function is for, what its fields
+    may hold, functions it lacks as pending ones — which is what the
+    input-validation class then tests. A place a rule names is tried first.
+    The **rule ledger** says of every rule: held, not held, tested in part,
+    not tested and why, or left for a person; a report's method says the
+    same in a sentence.
+  - **The design brief** (`app/ai/agents/brief.py`), a planning role: from
+    the approved rules, never the document, what to go after — a rule, a
+    family, an oracle, an account, each from a list it is given. A person
+    approves it; the round designer is shown it, and the case file of a
+    model that writes requests holds what the design says of its places.
   - **One account an hour** (`RS_AI_PROPOSALS_PER_USER_PER_HOUR`, 120): the
     next model-backed proposal is refused with 429.
   - With the built-in proposer as the mode, every level is No AI.
