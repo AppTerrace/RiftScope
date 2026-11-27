@@ -15,7 +15,13 @@ from app.rbac import Role
 from app.scanning import checks, place_probes, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.checks import CheckContext
-from app.scanning.crawl import MAX_PARAMS_PER_PAGE, SEED_REQUESTS, Crawler, others_cap
+from app.scanning.crawl import (
+    MAX_PARAMS_PER_PAGE,
+    MAX_REDIRECTING_ASKED,
+    SEED_REQUESTS,
+    Crawler,
+    others_cap,
+)
 from app.scanning.planner import build_plan, estimate_requests
 from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
@@ -339,6 +345,11 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     # (scanning/place_probes.py): a bounded number a run.
     asked = set(plan.test_classes)
     extra += place_probes.request_bound(asked, 1 + found) - place_probes.request_bound(asked, 1)
+    # …and the addresses that sent the visitor elsewhere, each asked whether
+    # one of its own parameters decides where.
+    extra += MAX_REDIRECTING_ASKED * (
+        MAX_PAGE_ATTEMPTS + MAX_PARAMS_PER_PAGE + 2 * MAX_REDIRECT_BYPASS_PARAMS
+    )
     assert plan.estimated_requests == plain.estimated_requests + extra
 
     # Passive: no parameter probes, so discovered parameters add nothing.

@@ -140,6 +140,9 @@ MAX_SCRIPTS_MINED = 8
 MAX_SEEN_BODIES = 40
 # Views kept in the fragment that one run keeps, with what each asked for.
 MAX_VIEWS_KEPT = 80
+# Addresses that sent the visitor elsewhere whose own parameters the
+# open-redirect check asks about.
+MAX_REDIRECTING_ASKED = 5
 # The requests of a rendered page that are queued as pages: a document (a
 # frame), and what its scripts asked for.
 _REQUESTED_AS_PAGES = frozenset({"document", "xhr", "fetch", "eventsource"})

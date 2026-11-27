@@ -336,6 +336,12 @@ def estimate_requests(
         total += per_url * (crawl_pages + crawl_others)
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
         total += probes * crawling.MAX_PARAMS_PER_PAGE * (crawl_pages + crawl_others)
+        if TestClass.OPEN_REDIRECT in present:
+            # An address that redirects, asked about its own parameters: the
+            # address once, each parameter, and a steering one in two more forms.
+            total += crawling.MAX_REDIRECTING_ASKED * (
+                MAX_PAGE_ATTEMPTS + crawling.MAX_PARAMS_PER_PAGE + 2 * MAX_REDIRECT_BYPASS_PARAMS
+            )
     if login > 0:
         # The login before the first probe; then each login again and the
         # request that is repeated after it — for a session that was lost, and

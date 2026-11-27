@@ -124,7 +124,7 @@ from app.scanning import stages as stage
 from app.scanning.access_matrix import Account
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.checkpoints import Writer as CheckpointWriter
-from app.scanning.crawl import Crawler, path_template
+from app.scanning.crawl import MAX_REDIRECTING_ASKED, Crawler, path_template
 from app.scanning.egress_proxy import BUDGET_SPENT
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize, storable
@@ -1873,6 +1873,20 @@ def _run_scan(
                 dom_xss_of(page.url, tuple(page.params), reflected)
         if tc == TestClass.INPUT_REFLECTION:
             dom_xss_of_views()
+        if tc == TestClass.OPEN_REDIRECT and crawler is not None:
+            # An address that sent the visitor elsewhere is no page, so the
+            # loop above never came to it — and it is the first to ask
+            # whether a parameter decides where. Its own parameters, not
+            # the list's: it is known to take them.
+            for page in crawler.redirecting[:MAX_REDIRECTING_ASKED]:
+                given.append(page.url)
+                own = replace(
+                    check_ctx,
+                    found_params=tuple(page.params),
+                    wordlists=replace(check_ctx.wordlists, redirect_params=tuple(page.params)),
+                )
+                for rf in checks.iter_check(tc, client, page.url, own):
+                    keep(rf)
         if tc in place_probes.CHECKS:
             # …and the places the check did not reach by asking about query
             # parameters: the path, a few request headers, the cookies the
