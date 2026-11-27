@@ -263,8 +263,9 @@ class Crawler:
         self.redirecting: list[DiscoveredPage] = []
         # The views kept in the fragment the browser opened: (the document's
         # address, the view, the names of the parameters its reads of the
-        # application's API carried).
-        self.views: list[tuple[str, str, tuple[str, ...]]] = []
+        # application's API carried, those of them sent to a function named
+        # as the view is).
+        self.views: list[tuple[str, str, tuple[str, ...], tuple[str, ...]]] = []
         self._items_followed = 0
         self.seed_requests = 0
         # Links not followed, by reason — for the scan's coverage note.
@@ -527,9 +528,9 @@ class Crawler:
         if shown is None:
             return
         self.inputs.add_rendered(page.url, getattr(shown, "controls", None) or [])
-        for route, names in getattr(shown, "views", None) or []:
+        for route, names, own in getattr(shown, "views", None) or []:
             if len(self.views) < MAX_VIEWS_KEPT:
-                self.views.append((page.url, route, tuple(names)))
+                self.views.append((page.url, route, tuple(names), tuple(own)))
         for href in shown.links:
             self._consider(href, page.depth + 1)
         for method, action, fields in shown.forms:

@@ -559,14 +559,17 @@ def test_markup_a_pages_own_script_writes_is_seen_in_the_browser(spa, browser) -
     )
     # Each parameter once, at the first view seen to pass it on; what every
     # view sends comes last.
+    # Each parameter once: first one a view sent to a function named as the
+    # view is, at that view; then at the first view seen to pass it on; what
+    # every view sends comes last.
     views = [
-        ("http://t/", "#/home", ("fields",)),
-        ("http://t/", "#/search", ("fields", "q")),
-        ("http://t/", "#/orders", ("fields", "q", "page")),
+        ("http://t/", "#/home", ("fields", "q"), ()),
+        ("http://t/", "#/orders", ("fields", "q", "page"), ()),
+        ("http://t/", "#/search", ("fields", "q"), ("q",)),
     ]
     assert dom_xss.views_to_ask(views) == [
-        ("http://t/", "#/orders", "page"),
         ("http://t/", "#/search", "q"),
+        ("http://t/", "#/orders", "page"),
         ("http://t/", "#/home", "fields"),
     ]
     assert dom_xss.view_address("http://t/app/?v=2", "#/search", "q", "<b>'x'") == (
@@ -584,11 +587,12 @@ def test_a_view_kept_in_the_fragment_is_asked_about_its_own_parameter(spa, brows
     client = _scan_client(spa)
     renderer = browser(client, spa.url + "/views")
     shown = renderer.render(spa.url + "/views")
-    views = dict(shown.views)
-    assert views["#/search"] == ("fields", "q") and views["#/find"] == ("fields", "q")
-    assert views["#/home"] == ("fields",)
-    # The parameter one view in three does not send comes before the one all send.
-    asks = dom_xss.views_to_ask([(spa.url + "/views", r, n) for r, n in shown.views])
+    views = {route: (names, own) for route, names, own in shown.views}
+    # /api/search is named as the view #/search is: its q is the view's own.
+    assert views["#/search"] == (("fields", "q"), ("q",))
+    assert views["#/find"] == (("fields", "q"), ("q",))
+    assert views["#/home"] == (("fields",), ())
+    asks = dom_xss.views_to_ask([(spa.url + "/views", r, n, o) for r, n, o in shown.views])
     assert asks[0][1:] == ("#/search", "q")
 
     [found] = list(dom_xss.check_view(renderer, spa.url + "/views", "#/search", "q"))

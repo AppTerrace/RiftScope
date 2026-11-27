@@ -1514,17 +1514,29 @@ async function render(context, url, wanted = {}) {
       // What this view asked the application's own API for, by the names
       // of the parameters it sent: a view hands its own parameters on
       // (#/search?q=… asks /rest/products/search?q=…).
+      // …and which of them went to a function named as the view is: a view
+      // called "search" that asks ".../search?q=" hands on its own q.
       const names = new Set();
+      const own = new Set();
+      const word = (route.replace(/^#[!/]+/, "").split(/[/?]/).filter(Boolean).pop() || "").toLowerCase();
       for (const made of page.requests.slice(before)) {
         if (!made || typeof made.url !== "string" || !SAFE.has(String(made.method || "GET"))) continue;
         if (made.type !== "xhr" && made.type !== "fetch") continue;
         try {
-          for (const name of new URL(made.url).searchParams.keys()) {
-            if (/^[A-Za-z_][A-Za-z0-9_\-.]{0,40}$/.test(name) && names.size < 6) names.add(name);
+          const asked = new URL(made.url);
+          // A socket's own polling is no call of the view's.
+          if (/\/(socket\.io|engine\.io|sockjs|signalr)(\/|$)/i.test(asked.pathname)) continue;
+          const named = word.length >= 3 && asked.pathname.toLowerCase().split("/").includes(word);
+          for (const name of asked.searchParams.keys()) {
+            if (!/^[A-Za-z_][A-Za-z0-9_\-.]{0,40}$/.test(name) || names.size >= 6) continue;
+            names.add(name);
+            if (named) own.add(name);
           }
         } catch (_) { /* not an address */ }
       }
-      if (result.views.length < 60) result.views.push({ route, queries: [...names] });
+      if (result.views.length < 60) {
+        result.views.push({ route, queries: [...names], own: [...own] });
+      }
     }
     // What was set aside for views and not asked for is the run's again.
     result.route_requests -= Math.max(0, page.cap - page.asked);

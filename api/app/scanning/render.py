@@ -230,9 +230,10 @@ class Rendered:
     # inventory of. Untrusted: the page wrote every word of it.
     controls: list[dict[str, Any]] = field(default_factory=list)
     # The views kept in the fragment that were opened, each with the names
-    # of the parameters its reads of the application's API carried:
-    # ("#/search", ("q",)).
-    views: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
+    # of the parameters its reads of the application's API carried, and
+    # which of those went to a function named as the view is:
+    # ("#/search", ("fields", "q"), ("q",)).
+    views: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = field(default_factory=list)
     error: str = ""
 
 
@@ -1088,12 +1089,16 @@ class Renderer:
                 continue
             if not _HASH_ROUTE.fullmatch(view["route"]):
                 continue
-            names = tuple(
-                n
-                for n in view.get("queries") or []
-                if isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_\-.]{0,40}", n)
-            )[:6]
-            out.views.append((view["route"], names))
+
+            def named(key: str, view: dict = view) -> tuple[str, ...]:
+                return tuple(
+                    n
+                    for n in view.get(key) or []
+                    if isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_\-.]{0,40}", n)
+                )[:6]
+
+            names = named("queries")
+            out.views.append((view["route"], names, tuple(n for n in named("own") if n in names)))
         for request in result.get("requests") or []:
             if isinstance(request, dict) and isinstance(request.get("url"), str):
                 out.requests.append(

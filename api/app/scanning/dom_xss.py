@@ -78,22 +78,31 @@ def request_bound() -> int:
     )
 
 
-def views_to_ask(views: list[tuple[str, str, tuple[str, ...]]]) -> list[tuple[str, str, str]]:
+def views_to_ask(
+    views: list[tuple[str, str, tuple[str, ...], tuple[str, ...]]],
+) -> list[tuple[str, str, str]]:
     """(the document, the view, the parameter) to ask about, of the views a
-    crawl's browser opened: each parameter once, at the first view that was
-    seen to pass it on — and the parameters fewest views pass on first. One
-    that every view sends (``?fields=`` of a call the application makes
-    wherever it is) says little of any of them; one that a single view sends
-    is that view's own."""
+    crawl's browser opened: each parameter once. First those a view sent to a
+    function named as the view is (``#/search`` asks ``…/search?q=``: the q
+    is the view's own), at that view; then the rest, at the first view seen
+    to pass each on, the parameters fewest views pass on first. One that
+    every view sends (``?fields=`` of a call the application makes wherever
+    it is) says little of any of them."""
     seen_in: dict[str, int] = {}
-    for _page, _route, names in views:
+    for _page, _route, names, _own in views:
         for name in dict.fromkeys(names):
             seen_in[name] = seen_in.get(name, 0) + 1
-    first: dict[str, tuple[str, str, str]] = {}
-    for page, route, names in views:
+    asks: dict[str, tuple[str, str, str]] = {}
+    for page, route, _names, own in views:
+        for name in own:
+            asks.setdefault(name, (page, route, name))
+    owned = list(asks.values())
+    rest: dict[str, tuple[str, str, str]] = {}
+    for page, route, names, _own in views:
         for name in names:
-            first.setdefault(name, (page, route, name))
-    ordered = sorted(first.values(), key=lambda ask: seen_in[ask[2]])
+            if name not in asks:
+                rest.setdefault(name, (page, route, name))
+    ordered = [*owned, *sorted(rest.values(), key=lambda ask: seen_in[ask[2]])]
     return ordered[:MAX_VIEWS]
 
 
