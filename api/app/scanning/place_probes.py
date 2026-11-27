@@ -34,7 +34,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from app.enums import TestClass
-from app.scanning import active_probes, places
+from app.scanning import active_probes, places, ranking
 from app.scanning.normalize import RawFinding
 
 if TYPE_CHECKING:
@@ -128,6 +128,7 @@ def chosen(
     *,
     most: int = MAX_PLACES_PER_RUN,
     family: str = "",
+    hints: ranking.Hints = ranking.DEFAULT,
 ) -> list[Place]:
     """The places a run asks about, for the tactics of one check.
 
@@ -140,7 +141,12 @@ def chosen(
 
     And, where ``family`` has a tactic that is new to query parameters (a
     redirect behind an allow-list, a query operator), the query parameters
-    of the run that hold a value, up to MAX_QUERY_PLACES_PER_RUN."""
+    of the run that hold a value, up to MAX_QUERY_PLACES_PER_RUN.
+
+    Both bounds cut the same way: the places whose name or kind of value
+    suggests the family come first, whatever kind of place they are
+    (``hints``, app/scanning/ranking.py), so what a bound leaves out is what
+    a tester would have tried last."""
     from app.scanning import tactics
 
     fits = {kind for t in tactics.of_family(family, tactics.READ_ONLY) for kind in t.kinds}
@@ -160,6 +166,8 @@ def chosen(
         ),
         key=lambda p: order[p.kind],
     )
+    if family:
+        wanted = ranking.ordered(family, wanted, hints)
     kept: list[Place] = []
     for place in wanted:
         if len(kept) >= most:
@@ -168,7 +176,7 @@ def chosen(
             kept.append(place)
     if family and places.QUERY in fits:
         asked = 0
-        for place in found.of_kind(places.QUERY):
+        for place in ranking.ordered(family, found.of_kind(places.QUERY), hints):
             if asked >= MAX_QUERY_PLACES_PER_RUN:
                 break
             if place.method == "GET" and place.sample and client.would_skip(place.url) is None:

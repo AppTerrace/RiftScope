@@ -109,6 +109,7 @@ from app.scanning import (
     nuclei,
     place_probes,
     places,
+    ranking,
     render,
     seen_api,
     signin_tests,
@@ -1891,7 +1892,9 @@ def _run_scan(
             # …and the places the check did not reach by asking about query
             # parameters: the path, a few request headers, the cookies the
             # application set (scanning/place_probes.py).
-            asked_of = place_probes.chosen(places_of_run(), client, family=tc.value)
+            asked_of = place_probes.chosen(
+                places_of_run(), client, family=tc.value, hints=rank_hints
+            )
             learn()
             asked_of = [
                 asked_of[i]
@@ -1968,6 +1971,9 @@ def _run_scan(
         filters_in_scope=attack_state.filters_in_scope,
         values=run_values,
     )
+    # Which place a family is tried at first, by what it is called and what
+    # was seen there (scanning/ranking.py), with the run's own probe lists.
+    rank_hints = ranking.Hints.of(check_ctx.wordlists)
     # Every place of the target a value can be put in, as this run knows
     # them (scanning/places.py): filled once, from what the run has by then.
     run_places = places.Places()
@@ -2074,6 +2080,13 @@ def _run_scan(
                 f"{f.kind}: {f.value}" for f in notes if f.place == named(p)
             )
         rest = sorted((p for p in found if named(p) not in pointed), key=lambda p: order[p.kind])
+        if dc is not None:
+            # Of those, first the places whose name or kind of value suggests
+            # this class, and last those a marker changed nothing at
+            # (scanning/ranking.py). None is left out.
+            rest = ranking.ordered(
+                dc.value, rest, rank_hints, inert=lambda p: p.key in tactic_run.inert
+            )
         if dc is not None:
             # What a follow-up points at stays first; of the rest, which
             # comes first is the director's to say.

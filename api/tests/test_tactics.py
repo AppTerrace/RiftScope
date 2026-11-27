@@ -283,7 +283,9 @@ def test_the_places_chosen_for_a_check_are_those_its_tactics_fit() -> None:
     assert kinds("input_reflection") == ["path", "cookie", "header", "header", "header"]
     # The redirect's tactic is for query parameters that hold something.
     assert kinds("open_redirect") == ["query"]
-    assert kinds("injection_probes") == ["path", "cookie", "header", "header", "header", "query"]
+    # A cookie called "theme" is where a file is tried first (scanning/ranking.py):
+    # the order changes, and no place is left out.
+    assert kinds("injection_probes") == ["cookie", "path", "header", "header", "header", "query"]
     assert kinds("security_headers") == []
 
 

@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from app.enums import Confidence, DestructiveClass, Severity, TestClass
-from app.scanning import attack_values, exchanges, places, reflection
+from app.scanning import attack_values, exchanges, places, ranking, reflection
 from app.scanning.normalize import RawFinding
 
 if TYPE_CHECKING:
@@ -107,6 +107,10 @@ class Run:
     # What one tactic leaves for the next at the same place: the answer a
     # request got, so that a second reading of it costs no second request.
     answers: dict[tuple[str, tuple[str, str, str, str]], Any] = field(default_factory=dict)
+    # The places a marker changed nothing at: the page answered as it does
+    # with nothing under test (app/scanning/ranking.py). Tried last by what
+    # comes after — never left out.
+    inert: set[tuple[str, str, str, str]] = field(default_factory=set)
 
     def known(self, kind: str) -> str:
         """The last fact of this kind the run learned ("" = none)."""
@@ -292,6 +296,10 @@ def reflection_marker(run: Run, place: Place) -> Outcome:
     # What the same request showed of a database is the next tactic's to
     # read: the probe carries a quote, and is not sent twice.
     run.answers[("marker", place.key)] = (probe, resp)
+    # The page as every check read it, where the run has it: no request is
+    # sent to learn that a place does nothing.
+    if ranking.is_inert(run.ctx.pages.get(place.url), resp, probe, place.sample):
+        run.inert.add(place.key)
     if marker in body.lower() and checks._is_markup(resp):
         hit = reflection.worst(reflection.find(body, marker))
         if hit is not None and hit.context == "text-element" and not _leaves_it(run, place):
