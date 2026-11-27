@@ -415,13 +415,14 @@ class Crawler:
             # "/?lang=en" was crawled no further than its first answer. It is
             # followed, once, and is this page's address from then on.
             again = self._same_page_elsewhere(page, location) if location else None
-            if again is None or self.fetched >= self.max_pages:
-                self._no_page()
-                if again is None and page.params and len(self.redirecting) < self.max_pages:
+            self._no_page()  # a redirect is no page: the page, if any, is what follows
+            if again is None:
+                if page.params and len(self.redirecting) < self.max_pages:
                     self.redirecting.append(page)
                 return
+            if self.fetched >= self.max_pages or 0 < self.max_others <= self.others:
+                return
             page.url = again
-            self._no_page()  # the first answer; the page is the second
             resp = self._fetch_page(page)
             if resp is not None and 300 <= resp.status < 400:
                 location = resp.headers.get("location", "")

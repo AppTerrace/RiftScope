@@ -3045,6 +3045,23 @@ _NOT_A_PASSWORD = re.compile(
     re.I,
 )
 MAX_SCRIPT_PASSWORDS = 5
+# What a password found that way is called and how it is rated. A rule of
+# this check's own: the kinds of app/secret_patterns.py are those a byte
+# pattern finds in any file, an app's as well, and this is read off a
+# script's text alone.
+_SCRIPT_RULES: dict[str, secret_patterns.SecretRule] = {
+    "script_password": secret_patterns.SecretRule(
+        "password",
+        Severity.MEDIUM,
+        Confidence.LOW,
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+        'A name that ends in "password" is given a value in the script. If it is an '
+        "account's — a test account's, a service's — anyone who reads the file can sign in "
+        "with it. (A shape, not a proof: check what it is the password of.)",
+        "Take the password out of what is sent to the browser, and change it: it has been "
+        "published.",
+    )
+}
 
 
 def _passwords_in(text: str) -> list[tuple[str, str]]:
@@ -3377,7 +3394,7 @@ def check_client_scripts(
         )
 
     for (kind, where), found in sorted(credentials.items()):
-        rule = secret_patterns.RULES.get(kind)
+        rule = secret_patterns.RULES.get(kind) or _SCRIPT_RULES.get(kind)
         if rule is None:
             continue
         in_page = where == loaded_by

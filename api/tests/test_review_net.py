@@ -1728,9 +1728,15 @@ def test_a_page_that_keeps_redirecting_to_itself_is_followed_once() -> None:
     client = _client(sender)
     crawler = Crawler(BASE + "/", client.get, max_pages=30, max_depth=2, skip=client.would_skip)
     crawler.run()
-    assert crawler.fetched == 2 and crawler.finished
-    # And the follow-up is a page fetch like any other: the cap holds.
-    capped = Crawler(BASE + "/", _client(sender).get, max_pages=1, max_depth=2)
+    # Two requests, and no page among them: a redirect is counted beside the
+    # page cap, with everything else that is no page.
+    assert (crawler.fetched, crawler.others) == (0, 2) and crawler.finished
+    # A caller whose bound is the page cap alone has both counted against it…
+    strict = Crawler(BASE + "/", _client(sender).get, max_pages=30, max_depth=2, max_others=0)
+    strict.run()
+    assert (strict.fetched, strict.others) == (2, 0)
+    # …and there the follow-up is a fetch like any other: the cap holds.
+    capped = Crawler(BASE + "/", _client(sender).get, max_pages=1, max_depth=2, max_others=0)
     capped.run()
     assert capped.fetched == 1
 
