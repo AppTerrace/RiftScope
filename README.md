@@ -558,7 +558,9 @@ approved scan, a schedule) is checked again when it starts.
   (`api/app/oast`, `python -m app.oast`); a request arriving there shows
   server-side request forgery that the response itself never would. Planned
   only while `RS_OAST_PUBLIC_URL` is set and the listener is running; HTTP
-  only, no DNS (`deploy/README.md`, "Callback listener").
+  only, no DNS (`deploy/README.md`, "Callback listener"). The input tests
+  hand the same listener's address to a form field that asks for a web
+  address (a picture's link, a webhook), in the form's valid submission.
 - **GraphQL fields** *(done)*: where a GraphQL endpoint gives its schema, the
   fields of its query type that take a string are each asked once as intended
   and once with a quote in the value; a database's syntax error or a stack
@@ -1080,7 +1082,12 @@ approved scan, a schedule) is checked again when it starts.
     numbers after the first: different objects handed to the scan's one
     account are *objects of other accounts served by number* — high
     confidence when the objects themselves name different owners, low and
-    for a human to confirm when they do not. And the first function that
+    for a human to confirm when they do not. An object whose address says it
+    takes PUT or PATCH (its answer to OPTIONS) is sent back as it was read by
+    someone who is not signed in — up to four a run; where that is answered
+    as done, a marker in one text shows the write was applied and is taken
+    out again: *takes a write from someone who is not signed in*. No address
+    is written to on a guess. And the first function that
     refuses a caller with no token is sent the scan's own token twice more,
     its signature replaced by random bytes and its header declared unsigned
     (`"alg": "none"`): accepted, either is a *forged session token*.

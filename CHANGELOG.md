@@ -307,6 +307,9 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A disabled field its page shows again unchanged is no longer a lead.** A
+  profile's role or address, sent with another value and shown as it was:
+  the application kept its own, and there is nothing for a person to confirm.
 - **A page named `exec` is tested again.** `exec` had been added to the
   words that mark a link as doing something when merely asked for, and the
   page a command is typed into was then neither read nor attacked: the tests
