@@ -297,6 +297,36 @@ _SIGNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
 )
 
 
+_VERB = (
+    r"(?:may|can|must|open|opens|see|sees|read|reads|view|views|access|accesses|change|"
+    r"changes|edit|edits|create|creates|delete|deletes|approve|approves|set|sets|are|is|have|has)"
+)
+# "Only desk staff open …": who alone may.
+_ONLY_ROLE = re.compile(rf"^Only (?:the |an? )?([A-Za-z][A-Za-z \-]{{1,40}}?) {_VERB}\b")
+# "A customer sees only their own …": whose it is.
+_OWN_ROLE = re.compile(
+    rf"^(?:An? |The |Each |Every )?([A-Za-z][A-Za-z \-]{{1,40}}?) {_VERB}\b.*"
+    r"\b(?:their|his|her|its) own\b",
+    re.I,
+)
+_ONLY_OWNER = re.compile(r"\bonly (?:its|the|their) owner\b", re.I)
+
+
+def _named(kind: str, sentence: str) -> dict[str, str]:
+    """What a sentence plainly says of who a rule is about: the role in
+    "Only X may …" and "An X sees only their own …". Nothing is guessed: a
+    sentence written another way names nobody."""
+    if kind == design_items.PERMISSION:
+        only = _ONLY_ROLE.match(sentence)
+        if only:
+            return {"role": only.group(1).strip(), "rule": "only"}
+    if kind == design_items.OWNERSHIP:
+        own = _OWN_ROLE.match(sentence)
+        if own:
+            return {"role": own.group(1).strip(), "rule": "own"}
+    return {}
+
+
 def built_in(text: str) -> list[design_items.Item]:
     """The built-in reader: the sentences of a section that hold a rule
     word, each under the kind the word suggests, with the sentence itself as
@@ -313,7 +343,9 @@ def built_in(text: str) -> list[design_items.Item]:
             continue
         endpoint = _ENDPOINT.search(sentence)
         kind, rule = "", ""
-        for candidate, its_rule, sign in _SIGNS:
+        if _ONLY_OWNER.search(sentence):
+            kind, rule = design_items.OWNERSHIP, "own"
+        for candidate, its_rule, sign in _SIGNS if not kind else ():
             if sign.search(sentence):
                 kind, rule = candidate, its_rule
                 break
@@ -323,6 +355,7 @@ def built_in(text: str) -> list[design_items.Item]:
             continue
         seen.add(key)
         parts: dict[str, str] = {"rule": rule} if rule else {}
+        parts.update(_named(kind, sentence))
         if endpoint:
             parts.update(method=endpoint.group(1), path=endpoint.group(2))
         out.append(

@@ -226,7 +226,9 @@ def split(text: str, fmt: str, pages: int = 0) -> Split:
         body = "\n".join(body_lines).strip()
         if carry is not None:
             body = f"{carry[2]}\n\n{name}\n{body}".strip() if name else f"{carry[2]}\n\n{body}"
-            name, at = carry[0] or name, carry[1]
+            # Two short sections read as one keep both their titles.
+            joined = " / ".join(part for part in (carry[0], name) if part)
+            name, at = joined[:MAX_TITLE], carry[1]
             carry = None
         if len(body) < MIN_SECTION:
             carry = (name, at, body)
@@ -239,7 +241,8 @@ def split(text: str, fmt: str, pages: int = 0) -> Split:
         if out and len(out[-1][2]) + len(carry[2]) <= MAX_SECTION:
             last = out[-1]
             tail = f"{carry[0]}\n{carry[2]}" if carry[0] else carry[2]
-            out[-1] = (last[0], last[1], f"{last[2]}\n\n{tail}")
+            title = " / ".join(part for part in (last[0], carry[0]) if part)[:MAX_TITLE]
+            out[-1] = (title, last[1], f"{last[2]}\n\n{tail}")
         else:
             out.append((carry[0] or "Beginning of the document", carry[1], carry[2]))
     if len(out) > MAX_SECTIONS:

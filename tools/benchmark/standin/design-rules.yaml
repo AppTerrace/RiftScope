@@ -1,0 +1,40 @@
+# What Kestrel Parcels' design document (standin/design.md) says of each of
+# its weaknesses: the sentence a tester would read, the kind of rule it is
+# (app/design/items.py), and whether a scan can ask it without changing the
+# target. A weakness with no entry is none the design speaks of in a way a
+# rule check could use.
+#
+# This is not an answer key for scoring: tools/benchmark/truth/standin.yaml
+# is (truth/standin.yaml). It says where a design document could lead a scan, so that a run with
+# the document can be read against a run without it.
+target: standin
+document: tools/benchmark/standin/design.md
+rules:
+  - weakness: standin-parcel-of-another
+    says: A customer sees only their own parcels.
+    kind: ownership
+    read_only: true
+  - weakness: standin-staff-report
+    says: Only desk staff open the daily report at GET /staff/report.
+    kind: permission
+    read_only: true
+  - weakness: standin-register-as-staff
+    says: An account's tier is set by the desk.
+    kind: input_rule
+    read_only: false
+  - weakness: standin-negative-value
+    says: The declared value is a whole number of euros between 0 and 5000.
+    kind: input_rule
+    read_only: false
+  - weakness: standin-password-of-another
+    says: Nobody changes the password of another account.
+    kind: permission
+    read_only: false
+  - weakness: standin-fetch
+    says: it calls only addresses on the public internet.
+    kind: integration
+    read_only: false
+  - weakness: standin-coupon-twice
+    says: the same coupon is not taken twice for the same account.
+    kind: limit
+    read_only: false

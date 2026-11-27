@@ -39,3 +39,9 @@ identities:
     logged_in_url: /api/me
     logged_in_contains: omar
     rank: 50
+# Its design document, uploaded by ``run.py --design``. The benchmark holds
+# two customers and no account of the desk, and says so.
+design: standin/design.md
+design_roles:
+  Customer: primary
+  Desk staff: none
