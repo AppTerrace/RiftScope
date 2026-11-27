@@ -492,6 +492,12 @@ class Scan(TimestampMixin, Base):
     # "why"}, …], "gaps_left_out": n}``. NULL for a run that knew no place,
     # and for a scan made before the ledger. Loaded only when asked for.
     ledger: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # What this run's checks said of the rules of the target's design
+    # (app/scanning/design_checks.py), by the rule's id: ``{id: {"verdict":
+    # broken|held|partly|not_tested, "number", "why", "where"}}``. NULL for
+    # a run that asked none. The rule ledger is read from these
+    # (app/design/rules.py).
+    rules: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     # The engagement this round was started inside (app/engagements.py);
     # NULL for a scan a person approved by itself.
     engagement_id: Mapped[uuid.UUID | None] = mapped_column(

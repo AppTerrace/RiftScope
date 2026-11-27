@@ -235,6 +235,18 @@ _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 MAX_NAME = 200
 
 
+_TEMPLATED = re.compile(r"\{[^}/]*\}|:[A-Za-z_][A-Za-z0-9_]*|<[^>/]*>|(?<=/)\d+(?=/|$)")
+
+
+def path_key(path: str) -> str:
+    """A path as two spellings of it are compared: without its host and its
+    query, a placeholder or a number in it as one mark, no case."""
+    if "://" in path:
+        path = "/" + path.split("://", 1)[1].partition("/")[2]
+    path = _TEMPLATED.sub("{}", path.split("?")[0].split("#")[0]).rstrip("/")
+    return (path or "/").casefold()
+
+
 def words(name: str) -> tuple[str, ...]:
     """A name as its words, lower case: ``returnUrl``, ``return_url`` and
     ``return-url`` are all *return*, *url*. A field of a body is named by its
@@ -249,17 +261,48 @@ class Hints:
     """The names that suggest each group, for one run."""
 
     names: Mapping[str, frozenset[str]] = field(default_factory=lambda: dict(BUILT_IN))
+    # What the target's design names (app/design/rules.py): the paths of the
+    # functions a rule is about, and the fields a rule is about. A place
+    # there is tried before any other — a rule a person approved says more
+    # about where to look than a name does.
+    design_paths: frozenset[str] = frozenset()
+    design_fields: frozenset[str] = frozenset()
 
     @classmethod
-    def of(cls, wordlists: Wordlists | None) -> Hints:
+    def of(cls, wordlists: Wordlists | None, rules: Iterable[Any] = ()) -> Hints:
         """With the run's own redirect and reflection parameters: what an
         administrator added to those lists, or a definition package
-        delivered, counts here too."""
+        delivered, counts here too. ``rules``: the rules of the target's
+        design this run was handed."""
         names = dict(BUILT_IN)
         if wordlists is not None:
             names[REDIRECT] = frozenset(n.lower() for n in wordlists.redirect_params)
             names[REFLECTION] = frozenset(n.lower() for n in wordlists.reflection_params)
-        return cls(names)
+        paths: set[str] = set()
+        fields: set[str] = set()
+        for rule in rules:
+            if not isinstance(rule, Mapping):
+                continue
+            for fn in rule.get("functions") or []:
+                if isinstance(fn, Mapping) and fn.get("path"):
+                    paths.add(path_key(str(fn["path"])))
+            if rule.get("field"):
+                fields.add("".join(words(str(rule["field"]))))
+        return cls(names, frozenset(paths), frozenset(f for f in fields if f))
+
+    def named_by_design(self, place: Any) -> bool:
+        """Whether a rule of the target's design is about this place: its
+        path is a function's a rule names, or it is a field a rule names."""
+        if not self.design_paths and not self.design_fields:
+            return False
+        if isinstance(place, Mapping):
+            path, name = str(place.get("path", "")), str(place.get("name", ""))
+        else:
+            path = str(getattr(place, "path", "") or getattr(place, "url", ""))
+            name = str(getattr(place, "name", ""))
+        if name and "".join(words(name)) in self.design_fields:
+            return True
+        return bool(path) and path_key(path) in self.design_paths
 
     def suggests(self, family: str, name: str, holds: str = "", kind: str = "") -> bool:
         """Whether a place called ``name``, where ``holds`` was seen, is one
@@ -318,6 +361,8 @@ def ordered[T](
     def rank(place: T) -> int:
         if inert is not None and inert(place):
             return 2
+        if hints.named_by_design(place):
+            return -1
         name, holds, kind = _said_of(place)
         return 0 if hints.suggests(family, name, holds, kind) else 1
 

@@ -70,7 +70,13 @@ LABEL = {
 
 # The roles, by how often they ask.
 PLANS = frozenset(
-    {AgentKind.SPEC, AgentKind.PLANNER, AgentKind.INPUT_TESTS, AgentKind.ROUND_DESIGNER}
+    {
+        AgentKind.SPEC,
+        AgentKind.PLANNER,
+        AgentKind.INPUT_TESTS,
+        AgentKind.ROUND_DESIGNER,
+        AgentKind.DESIGN_BRIEF,
+    }
 )
 READS_FINDINGS = frozenset({AgentKind.TRIAGE, AgentKind.REMEDIATION, AgentKind.COMPLIANCE})
 READS_A_WHOLE_THING = frozenset({AgentKind.REPORTER, AgentKind.APK_REVIEW})

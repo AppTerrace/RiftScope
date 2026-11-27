@@ -22,8 +22,10 @@ from sqlalchemy import func, select
 from app import audit
 from app.db import get_sessionmaker
 from app.deps import DbSession, client_ip, require
+from app.design import catalog as design_catalog
 from app.design import documents, linking, reader
 from app.design import items as design_items
+from app.design import rules as design_rules
 from app.design.sections import DesignParseError
 from app.entitlements import Feature, require_feature
 from app.enums import TargetType
@@ -32,12 +34,15 @@ from app.rbac import Permission
 from app.scanning import dispatch as scan_dispatch
 from app.schemas import (
     DesignAccountOut,
+    DesignCatalogOut,
+    DesignCompareOut,
     DesignDecideIn,
     DesignDocumentOut,
     DesignItemIn,
     DesignItemOut,
     DesignItemUpdateIn,
     DesignOverviewOut,
+    DesignRuleLedgerOut,
     DesignTextIn,
 )
 from app.scoping import can_see_organization, get_target_or_404
@@ -519,3 +524,66 @@ def link(target_id: uuid.UUID, actor: Runner, db: DbSession) -> dict[str, int]:
     counts = linking.link_target(db, target.id)
     db.commit()
     return counts
+
+
+@router.get("/targets/{target_id}/design/rules", response_model=DesignRuleLedgerOut)
+def rule_ledger(target_id: uuid.UUID, user: Reader, db: DbSession) -> DesignRuleLedgerOut:
+    """Every approved rule of the target's design with how it stands after
+    the scans so far: held, broken, tested in part, not tested and why, or
+    left for a person."""
+    target = get_target_or_404(db, user, target_id)
+    return DesignRuleLedgerOut(**design_rules.ledger(db, target.id))
+
+
+@router.get("/targets/{target_id}/design/catalog", response_model=DesignCatalogOut)
+def catalog_proposal(target_id: uuid.UUID, user: Reader, db: DbSession) -> DesignCatalogOut:
+    """What the approved items would fill in of the Function Catalog: who a
+    function is for, what its fields may hold, the rules about it, and the
+    functions the catalog lacks. Nothing is written."""
+    target = get_target_or_404(db, user, target_id)
+    return DesignCatalogOut(**design_catalog.proposal(db, target.id))
+
+
+@router.post(
+    "/targets/{target_id}/design/catalog", response_model=DesignCatalogOut, dependencies=Focus
+)
+def catalog_apply(
+    target_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+) -> DesignCatalogOut:
+    """Write it. A value the catalog already holds stays; a function the
+    design adds is pending until a person approves it there."""
+    target = get_target_or_404(db, actor, target_id)
+    done = design_catalog.apply(db, actor, target.id, target.project_id)
+    audit.record(
+        db,
+        actor=actor,
+        action="design.catalog_apply",
+        entity_type="target",
+        entity_id=target.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details=done,
+    )
+    db.commit()
+    return DesignCatalogOut(**design_catalog.proposal(db, target.id), **done)
+
+
+@router.get("/targets/{target_id}/design/compare", response_model=DesignCompareOut)
+def compare(target_id: uuid.UUID, user: Reader, db: DbSession) -> DesignCompareOut:
+    """The design beside what was seen: documented and never seen, seen and
+    not documented, and the roles no account was given for."""
+    target = get_target_or_404(db, user, target_id)
+    return DesignCompareOut(**design_catalog.compare(db, target.id))
+
+
+@router.get("/targets/{target_id}/design/brief")
+def brief(target_id: uuid.UUID, user: Reader, db: DbSession) -> dict:
+    """The target's brief: the hypotheses of the last design brief a person
+    approved, or ``{}`` where there is none. A new one is asked for like any
+    proposal (``POST /ai/proposals`` with agent ``design_brief`` and the
+    target as its subject)."""
+    from app.ai.agents import brief as design_brief
+
+    target = get_target_or_404(db, user, target_id)
+    return design_brief.current(db, target.id) or {}

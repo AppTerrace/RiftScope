@@ -75,6 +75,27 @@ def path_key(path: str) -> str:
     return (path or "/").casefold()
 
 
+def same_path(a: str, b: str) -> bool:
+    """Whether two path keys are one path: equal part by part, a placeholder
+    in either standing for whatever the other holds there
+    (``/track/{}`` and ``/track/ab12``)."""
+    if a == b:
+        return True
+    left, right = a.split("/"), b.split("/")
+    return len(left) == len(right) and all(
+        x == y or "{}" in (x, y) for x, y in zip(left, right, strict=True)
+    )
+
+
+def among(key: str, keys: set[str] | dict[str, Any]) -> bool:
+    """Whether a path key is one of ``keys``, as :func:`same_path` compares."""
+    return (
+        key in keys
+        or ("{}" in key or any("{}" in k for k in keys))
+        and any(same_path(key, other) for other in keys)
+    )
+
+
 def _name_words(name: str) -> set[str]:
     return {_singular(w) for w in _WORD.findall(name.casefold())} - _NAME_NOISE
 

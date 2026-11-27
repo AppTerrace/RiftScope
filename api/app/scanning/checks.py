@@ -189,6 +189,12 @@ class CheckContext:
     # (app/scanning/api_attacks.py: ``ApiFunction``): the access matrix asks
     # for the objects under them as it asks for pages.
     functions: list = dc_field(default_factory=list, compare=False)
+    # The rules the target's design document states, approved and resolved
+    # (app/design/rules.py), for the check that asks them of the target
+    # (app/scanning/design_checks.py); and what that check said of each, by
+    # the rule's id, for the rule ledger.
+    design_rules: list = dc_field(default_factory=list, compare=False)
+    rule_verdicts: dict = dc_field(default_factory=dict, compare=False)
     # Per function that writes to an object: the properties its object shows
     # that its specification does not offer (app/scanning/api_properties.py)
     # — names, kept with the scan for a later plan to list.
@@ -3767,6 +3773,20 @@ def check_access_matrix(
 
         ctx.unoffered.extend(
             api_properties.note(client, base_url, ctx.functions, list(ctx.accounts))
+        )
+    if ctx.design_rules:
+        # …and what the application's design says of who may reach what,
+        # asked exactly: as the account a rule names, and as the others.
+        from app.scanning import design_checks
+
+        yield from design_checks.check(
+            client,
+            base_url,
+            ctx.design_rules,
+            list(ctx.accounts),
+            ctx.functions,
+            verdicts=ctx.rule_verdicts,
+            limits=ctx.limits,
         )
 
 

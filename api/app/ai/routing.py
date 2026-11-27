@@ -81,7 +81,7 @@ DIRECTOR = "director"
 COMPOSER = "composer"
 TRIAGE_URGENT = "triage_urgent"
 DESIGN_READER = "design_reader"
-DESIGN_BRIEF = "design_brief"
+DESIGN_BRIEF = AgentKind.DESIGN_BRIEF.value
 
 ROLES: tuple[Role, ...] = (
     Role(DESIGN_BRIEF, "Design brief", Seat.PLANNING, "high", "once a set of documents"),

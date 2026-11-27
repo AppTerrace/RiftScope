@@ -2635,3 +2635,62 @@ class DesignOverviewOut(BaseModel):
     allow_design_to_model: bool = False
     kinds: list[str] = Field(default_factory=list)
     rules: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class DesignRuleOut(BaseModel):
+    """One approved rule of a target's design and how it stands."""
+
+    id: str
+    number: int
+    kind: str
+    rule: str = ""
+    statement: str
+    quote: str = ""
+    section: str = ""
+    page: int = 0
+    role: str = ""
+    account: str = ""
+    field: str = ""
+    value: str = ""
+    functions: list[dict[str, str]] = Field(default_factory=list)
+    stale: bool = False
+    # broken, held, partly, not_tested or for_person — and, where it was not
+    # tested, why.
+    verdict: Literal["broken", "held", "partly", "not_tested", "for_person"]
+    why: str = ""
+    where: str = ""
+    finding_ids: list[str] = Field(default_factory=list)
+
+
+class DesignRuleLedgerOut(BaseModel):
+    """The rule ledger of a target: what its design states, and what the
+    scans so far showed of each rule."""
+
+    rules: list[DesignRuleOut] = Field(default_factory=list)
+    total: int = 0
+    tested: int = 0
+    counts: dict[str, int] = Field(default_factory=dict)
+
+
+class DesignCatalogOut(BaseModel):
+    """What the approved items of a design would fill in of the Function
+    Catalog (or, after applying, what they did)."""
+
+    functions: list[dict[str, Any]] = Field(default_factory=list)
+    new: list[dict[str, Any]] = Field(default_factory=list)
+    functions_changed: int = 0
+    functions_added: int = 0
+
+
+class DesignCompareOut(BaseModel):
+    """The design beside what was seen of the target."""
+
+    # Documented, and neither in the catalog nor come across by a scan.
+    never_seen: list[dict[str, Any]] = Field(default_factory=list)
+    # In the catalog or come across by a scan, and in no item of the design.
+    undocumented: list[dict[str, str]] = Field(default_factory=list)
+    undocumented_left_out: int = 0
+    # Roles the design names for which no account was confirmed, each with
+    # the rules that cannot be tested without one.
+    roles_without_account: list[dict[str, Any]] = Field(default_factory=list)
+    scanned: bool = False

@@ -272,6 +272,35 @@ class RoundDesignerAgent(Agent):
                     for fn in functions
                 ],
             )
+        # What the application's own design says to go after, as a person
+        # approved it (app/ai/agents/brief.py), and how its rules stand.
+        from app.ai.agents import brief as design_brief
+        from app.design import rules as design_rules
+
+        approved_brief = design_brief.current(db, target.id)
+        if approved_brief and approved_brief.get("hypotheses"):
+            block(
+                "what the application's design says to go after",
+                [
+                    json.dumps(
+                        {
+                            "rule": h.get("rule"),
+                            "says": str(h.get("says", ""))[:200],
+                            "try": str(h.get("attack", ""))[:200],
+                            "family": h.get("family"),
+                            "needs_both_keys": bool(h.get("both_keys")),
+                            "priority": h.get("priority"),
+                        },
+                        ensure_ascii=False,
+                    )
+                    for h in approved_brief["hypotheses"][:40]
+                ],
+            )
+        rule_ledger = design_rules.ledger(db, target.id, scans)
+        if rule_ledger["total"]:
+            context_rules = {"rules_of_the_design": rule_ledger["total"], **rule_ledger["counts"]}
+        else:
+            context_rules = {}
         last = _last_round(scans)
         if last is not None:
             block(f"what round {last.round} did", _round_lines(last))
@@ -327,6 +356,8 @@ class RoundDesignerAgent(Agent):
             "rounds_run": sum(1 for s_ in scans if pentests.ran(s_)),
             "signed_in_scan": pentests.signs_in(target),
             "destructive_authorized": s.destructive,
+            # How the rules of the application's design stand, where it has any.
+            **({"design_rules": context_rules} if context_rules else {}),
             "families": [
                 {
                     "key": f.key,
