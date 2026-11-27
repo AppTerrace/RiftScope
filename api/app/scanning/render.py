@@ -113,7 +113,16 @@ ROUTE_SETTLE = 1.5
 # the whole walk may take.
 MAX_FLOW_REQUESTS = 200
 WALK_DEADLINE = 300.0
-PAGE_DEADLINE = PAGE_TIMEOUT + SETTLE + (MAX_HASH_ROUTES + MAX_OPENS) * (ROUTE_SETTLE + 0.5) + 15.0
+# A view whose reads are still out when its settling time is up — each
+# request waits its turn at the scan's rate — is given this much longer.
+ROUTE_BUSY = 3.0
+PAGE_DEADLINE = (
+    PAGE_TIMEOUT
+    + SETTLE
+    + (MAX_HASH_ROUTES + MAX_OPENS) * (ROUTE_SETTLE + 0.5)
+    + MAX_HASH_ROUTES * ROUTE_BUSY
+    + 15.0
+)
 START_TIMEOUT = 40.0
 # A load that only asks whether a script ran (:meth:`Renderer.confirm`): the
 # document and its own scripts, this many requests at most, and this long for
@@ -123,6 +132,9 @@ CONFIRM_WAIT = 0.4
 # …and a load that asks it of a view kept in the fragment: the application
 # draws the view from what its API answers, so its reads go out too.
 MAX_VIEW_CONFIRM_REQUESTS = 25
+# …and is given this long for those reads to come back: each waits its turn
+# at the scan's rate, and a view asked about before it is drawn shows nothing.
+VIEW_SETTLE = 12.0
 # How long a submitted form's script is given to make its request
 # (:meth:`Renderer.capture`).
 CAPTURE_WAIT = 2.0
@@ -571,9 +583,11 @@ class Renderer:
                 "requestTimeoutMs": int(max(1.0, self.request_timeout) * 1000),
                 "settleMs": int(SETTLE * 1000),
                 "routeSettleMs": int(ROUTE_SETTLE * 1000),
+                "routeBusyMs": int(ROUTE_BUSY * 1000),
                 "maxRequestsPerPage": MAX_REQUESTS_PER_PAGE,
                 "maxConfirmRequests": MAX_CONFIRM_REQUESTS,
                 "maxViewConfirmRequests": MAX_VIEW_CONFIRM_REQUESTS,
+                "viewSettleMs": int(VIEW_SETTLE * 1000),
                 "maxRequestsPerRoute": MAX_REQUESTS_PER_ROUTE,
                 "captureWaitMs": int(CAPTURE_WAIT * 1000),
                 "probeWaitMs": int(PROBE_WAIT * 1000),

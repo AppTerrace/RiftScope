@@ -297,6 +297,10 @@ def spa():
                         "<html><div id=o></div><script>"
                         "document.getElementById('o').textContent = " + read + ";</script></html>"
                     )
+            elif parts.path in ("/api/search", "/api/find"):
+                # What a view is drawn from comes back late: in a scan every
+                # read of a page waits its turn at the scan's rate.
+                time.sleep(2.2)
             elif parts.path == "/views":
                 # An application that keeps its views after the #: each reads
                 # its own parameter there, asks the API with it, and draws.
@@ -599,6 +603,8 @@ def test_a_view_kept_in_the_fragment_is_asked_about_its_own_parameter(spa, brows
     assert (found.cwe, found.endpoint, found.param) == ("CWE-79", "/views#/search", "q")
     assert found.confidence == Confidence.HIGH and "innerHTML" in found.evidence
     assert "after the #" in found.description
+    # (The view's data came back after two seconds: asked before it was
+    # drawn, the browser would have seen nothing.)
     # The twin writes the same value as text: nothing, after every variation.
     assert list(dom_xss.check_view(renderer, spa.url + "/views", "#/find", "q")) == []
     # Nothing but reads went out.

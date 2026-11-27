@@ -1325,7 +1325,19 @@ async function confirm(context, url, token, view = false) {
   try {
     const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
     result.status = response ? response.status() : null;
-    if (view) await settle(tab, config.routeSettleMs);
+    // A view is drawn once its reads have come back, and each of them waits
+    // its turn at the scan's rate: until the network is quiet, or the script
+    // is seen to have run, whichever is first — within a bound.
+    if (view) {
+      const quiet = settle(tab, config.viewSettleMs || config.routeSettleMs);
+      const seen = tab
+        .waitForFunction((wanted) => window.__rsx === wanted, token, {
+          timeout: config.viewSettleMs || config.routeSettleMs,
+          polling: 200,
+        })
+        .catch(() => {});
+      await Promise.race([quiet, seen]);
+    }
     // An event handler (onerror, onfocus) fires a moment after the load.
     await tab.waitForTimeout(config.confirmWaitMs);
     result.ran = await tab.evaluate((wanted) => window.__rsx === wanted, token);
@@ -1441,6 +1453,29 @@ async function render(context, url, wanted = {}) {
   };
   const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  // What the page's scripts ask for, noted when they ask — an answer may be
+  // long in coming, each request waiting its turn at the scan's rate — and
+  // which of those reads are still out. (A socket's polling is always out.)
+  const SOCKET = /\/(socket\.io|engine\.io|sockjs|signalr)(\/|$)/i;
+  const started = [];
+  const out_now = new Set();
+  tab.on("request", (made) => {
+    const type = made.resourceType();
+    if (type !== "xhr" && type !== "fetch") return;
+    let path = "";
+    try { path = new URL(made.url()).pathname; } catch (_) { return; }
+    if (SOCKET.test(path)) return;
+    if (started.length < 600) started.push({ method: made.method(), url: made.url() });
+    out_now.add(made);
+  });
+  const back = (made) => out_now.delete(made);
+  tab.on("requestfinished", back);
+  tab.on("requestfailed", back);
+  const drawn = async () => {
+    await settle(tab, config.routeSettleMs);
+    const until = Date.now() + (config.routeBusyMs || 0);
+    while (out_now.size > 0 && Date.now() < until) await tab.waitForTimeout(200);
+  };
   try {
     const links = new Set();
     const forms = new Map();
@@ -1504,10 +1539,10 @@ async function render(context, url, wanted = {}) {
         forViews -= more;
         result.route_requests += more;
       }
-      const before = page.requests.length;
+      const before = started.length;
       await tab.evaluate((hash) => { location.hash = hash; }, route).catch(() => {});
       await tab.waitForTimeout(150);
-      await settle(tab, config.routeSettleMs);
+      await drawn();
       if (tab.url().split("#")[0] !== here) break; // the view navigated away
       merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [], controls: [] })));
       result.routes += 1;
@@ -1519,13 +1554,11 @@ async function render(context, url, wanted = {}) {
       const names = new Set();
       const own = new Set();
       const word = (route.replace(/^#[!/]+/, "").split(/[/?]/).filter(Boolean).pop() || "").toLowerCase();
-      for (const made of page.requests.slice(before)) {
-        if (!made || typeof made.url !== "string" || !SAFE.has(String(made.method || "GET"))) continue;
-        if (made.type !== "xhr" && made.type !== "fetch") continue;
+      for (const made of started.slice(before)) {
+        if (!SAFE.has(String(made.method || "GET"))) continue;
         try {
           const asked = new URL(made.url);
-          // A socket's own polling is no call of the view's.
-          if (/\/(socket\.io|engine\.io|sockjs|signalr)(\/|$)/i.test(asked.pathname)) continue;
+          if (asked.origin !== ORIGIN) continue;
           const named = word.length >= 3 && asked.pathname.toLowerCase().split("/").includes(word);
           for (const name of asked.searchParams.keys()) {
             if (!/^[A-Za-z_][A-Za-z0-9_\-.]{0,40}$/.test(name) || names.size >= 6) continue;
