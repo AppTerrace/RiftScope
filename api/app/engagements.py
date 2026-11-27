@@ -78,6 +78,15 @@ class Refused(ValueError):
     """What was asked of an engagement cannot be done; the message says why."""
 
 
+def lets_a_model_write(eng: Engagement) -> bool:
+    """Whether a round of this engagement may hold requests a model writes
+    (app/ai/composer.py): only where the engagement names that family — an
+    engagement that names none takes whichever the designer proposes of the
+    engine's own — and does not hold models below the Full level."""
+    named = families.MODEL_REQUESTS in (eng.families or [])
+    return named and eng.ai_level in (None, "", levels.AiLevel.FULL.value)
+
+
 def of_pentest(db: Session, pentest_id: uuid.UUID) -> Engagement | None:
     """The pentest's engagement: the current one, or the last that ended."""
     return db.scalar(
@@ -319,6 +328,28 @@ def advance(db: Session, eng: Engagement) -> str:
         return _end(db, eng, PAUSED, f"the next round could not be designed ({type(e).__name__})")
     proposed = proposal.proposed or {}
     asked = [str((c or {}).get("family") or "") for c in proposed.get("families") or []]
+    if families.MODEL_REQUESTS in asked and not lets_a_model_write(eng):
+        # Requests a model writes are in an engagement only where it names
+        # them: "whichever the designer proposes" never meant those. The
+        # round is designed without them — narrower than proposed, never
+        # wider — and where nothing else is left, the engagement is done.
+        kept = [
+            c
+            for c in proposed.get("families") or []
+            if str((c or {}).get("family") or "") != families.MODEL_REQUESTS
+        ]
+        if not kept:
+            service.reject(
+                db,
+                proposal,
+                approver,
+                "outside the engagement: it names no requests a model writes",
+            )
+            return _end(db, eng, DONE, "nothing is left to test inside it")
+        proposal.proposed = {**proposed, "families": kept}
+        db.flush()
+        proposed = proposal.proposed
+        asked = [str((c or {}).get("family") or "") for c in kept]
     outside = [k for k in asked if eng.families and k not in eng.families]
     why = ""
     if outside:

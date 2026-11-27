@@ -91,6 +91,8 @@ export interface Project {
   allow_proof?: boolean;
   /** The RoE puts the filters in front of the application in scope. */
   filters_in_scope?: boolean;
+  /** The RoE lets a model write requests, where a round asks for it. */
+  allow_model_requests?: boolean;
   /** A finding the scan's browser witnessed keeps a picture of the page. */
   keep_screenshots: boolean;
   /** The project's own AI level; null follows the installation's. */
@@ -727,6 +729,8 @@ export interface Finding {
   cvss4_proposed_vector: string;
   severity_confirmed: boolean;
   priority: Priority | null;
+  /** One of its CVEs is known to be exploited: why the priority is a step higher. */
+  known_exploited?: boolean;
   assignee: FindingAssignee | null;
   fix_note: string;
   test_class: string;
@@ -779,6 +783,7 @@ export interface FindingRow {
   cvss4_score: number;
   severity_confirmed: boolean;
   priority: Priority | null;
+  known_exploited?: boolean;
   cwe: string;
   cve: string;
   owasp_category: string;

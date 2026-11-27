@@ -27,7 +27,7 @@ export function FindingMarkers({
             className="inline-flex shrink-0 cursor-default rounded-[var(--radius-sm)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
           >
             <Badge
-              tone={m.key === "gone" ? "accent" : "outline"}
+              tone={m.key === "gone" ? "accent" : m.key === "exploited" ? "danger" : "outline"}
               // Nobody has decided about it: a dashed edge, not a colour.
               className={m.key === "lead" ? "border-dashed !border-fg-subtle" : undefined}
             >

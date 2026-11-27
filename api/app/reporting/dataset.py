@@ -31,6 +31,7 @@ from app.enums import (
 from app.findings_scope import in_latest_scan, latest_scans
 from app.models import (
     AiDecision,
+    AiStep,
     ApkAnalysis,
     Finding,
     FindingExchange,
@@ -527,7 +528,15 @@ def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
     person approved once, and decisions about the order of a run's tests
     that a model answered (app/ai/director.py)."""
     if not targets:
-        return {"engagement_rounds": 0, "director_decisions": 0}
+        return {
+            "engagement_rounds": 0,
+            "director_decisions": 0,
+            "model_steps": 0,
+            "model_requests": 0,
+            "places_known": 0,
+            "places_tested": 0,
+            "places_not_tested": 0,
+        }
     ids = [t.id for t in targets]
     rounds = db.scalar(
         select(func.count())
@@ -544,7 +553,46 @@ def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
         .join(Scan, Scan.id == AiDecision.scan_id)
         .where(Scan.target_id.in_(ids), AiDecision.by == "model")
     )
-    return {"engagement_rounds": int(rounds or 0), "director_decisions": int(decisions or 0)}
+    wrote = db.execute(
+        select(func.count(), func.coalesce(func.sum(AiStep.requests), 0))
+        .select_from(AiStep)
+        .join(Scan, Scan.id == AiStep.scan_id)
+        .where(Scan.target_id.in_(ids), AiStep.requests > 0)
+    ).one()
+    return {
+        "engagement_rounds": int(rounds or 0),
+        "director_decisions": int(decisions or 0),
+        # Requests a model wrote that the engine sent (app/ai/composer.py).
+        "model_steps": int(wrote[0] or 0),
+        "model_requests": int(wrote[1] or 0),
+        **_places_tested(db, ids),
+    }
+
+
+# The scans of a report's targets whose ledgers are read together: the newest.
+_MAX_LEDGERS = 60
+
+
+def _places_tested(db: Session, target_ids: list) -> dict[str, int]:
+    """Of the places the scans knew a value can be put in: how many a test
+    got through at, and how many not (app/scanning/ledger.py) — each target's
+    scans read together, so that a place an earlier round asked at is not
+    counted as untested for a later, narrower one. What the report's method
+    says of what was not looked at is written from this."""
+    from app.scanning import ledger
+
+    known = tested = 0
+    for target_id in target_ids:
+        rows = db.execute(
+            select(Scan.places, Scan.ledger)
+            .where(Scan.target_id == target_id, Scan.ledger.is_not(None))
+            .order_by(Scan.created_at.desc())
+            .limit(_MAX_LEDGERS)
+        ).all()
+        read = ledger.across((r.places, r.ledger) for r in reversed(rows))
+        known += read["places"]
+        tested += read["tested"]
+    return {"places_known": known, "places_tested": tested, "places_not_tested": known - tested}
 
 
 def _rounds(db: Session, target: Target) -> list[dict]:

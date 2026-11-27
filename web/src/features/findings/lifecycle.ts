@@ -195,10 +195,13 @@ export function checkRerun(
 /* ── Markers ──────────────────────────────────────────────────────────────── */
 
 /** What the markers read: a list row or a finding. */
-export type Marked = Pick<FindingRow, "lead" | "engine"> & { latest_run?: LatestRun | null };
+export type Marked = Pick<FindingRow, "lead" | "engine"> & {
+  latest_run?: LatestRun | null;
+  known_exploited?: boolean;
+};
 
 export interface Marker {
-  key: "lead" | "not_checked" | "gone";
+  key: "lead" | "exploited" | "not_checked" | "gone";
   label: string;
   reason: string;
 }
@@ -216,6 +219,14 @@ export function findingMarkers(f: Marked, { client = false }: { client?: boolean
       label: "Unconfirmed",
       reason:
         "An engine reported it without being sure, and nobody has looked at it yet. Reports list it apart until someone confirms it.",
+    });
+  }
+  if (f.known_exploited) {
+    out.push({
+      key: "exploited",
+      label: "Known exploited",
+      reason:
+        "One of its CVEs is on CISA's list of vulnerabilities attackers are known to use. Its proposed priority is one step higher for that.",
     });
   }
   if (f.latest_run === "not_checked") {

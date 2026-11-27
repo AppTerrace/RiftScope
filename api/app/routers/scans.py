@@ -47,6 +47,7 @@ from app.schemas import (
     NextStepOut,
     ScanDecisionIn,
     ScanInputsOut,
+    ScanLedgerOut,
     ScanNextStepsOut,
     ScanOut,
     ScanPageOut,
@@ -628,6 +629,29 @@ def get_scan_places(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanPlac
         places=[p for p in found if isinstance(p, dict)] if isinstance(found, list) else [],
         by_kind=by_kind if isinstance(by_kind, dict) else {},
         left_out=int(held.get("left_out") or 0),
+    )
+
+
+@router.get("/scans/{scan_id}/ledger", response_model=ScanLedgerOut)
+def get_scan_ledger(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanLedgerOut:
+    """What became of every place this scan knew: how many a test got
+    through at, how each family of tests ended place by place, and the places
+    that were not tested, each with why — beyond a bound, under an excluded
+    path, keys the scan did not hold, a run that ended first. Empty for a
+    scan that knew no place, and for one made before the ledger."""
+    scan = _get_scan(db, user, scan_id)  # scope-checked
+    held = scan.ledger if isinstance(scan.ledger, dict) else {}
+    families = held.get("families")
+    why_not = held.get("why_not")
+    gaps = held.get("gaps")
+    return ScanLedgerOut(
+        places=int(held.get("places") or 0),
+        tested=int(held.get("tested") or 0),
+        not_tested=int(held.get("not_tested") or 0),
+        families=families if isinstance(families, dict) else {},
+        why_not=why_not if isinstance(why_not, dict) else {},
+        gaps=[g for g in gaps if isinstance(g, dict)] if isinstance(gaps, list) else [],
+        gaps_left_out=int(held.get("gaps_left_out") or 0),
     )
 
 

@@ -167,6 +167,10 @@ describe("the words a reader sees", () => {
     const lead = { lead: true, engine: "baseline" as const, latest_run: "reported" as const };
     expect(findingMarkers(lead).map((m) => m.label)).toEqual(["Unconfirmed"]);
     expect(findingMarkers(lead, { client: true })).toEqual([]);
+    // A CVE attackers are known to use: said to everyone, the client included.
+    const used = { ...lead, lead: false, known_exploited: true };
+    expect(findingMarkers(used).map((m) => m.label)).toEqual(["Known exploited"]);
+    expect(findingMarkers(used, { client: true }).map((m) => m.key)).toEqual(["exploited"]);
   });
 
   it("names a reference by the CVE or CWE it is about", () => {

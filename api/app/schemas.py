@@ -184,6 +184,8 @@ class ProjectOut(BaseModel):
     # is proven), and puts filters in front of the application in scope.
     allow_proof: bool = False
     filters_in_scope: bool = False
+    # The RoE lets a model write requests, where a round asks for it.
+    allow_model_requests: bool = False
     keep_screenshots: bool = False
     # How much of the AI layer's work a model does for this project: its own
     # choice (null: the installation's), which is never more than the
@@ -233,6 +235,8 @@ class ProjectUpdateIn(BaseModel):
     # The RoE allows proof of impact; the RoE puts filters in scope.
     allow_proof: bool | None = None
     filters_in_scope: bool | None = None
+    # The RoE lets a model write requests (app/ai/composer.py).
+    allow_model_requests: bool | None = None
     # Keep a picture of the page for a finding the scan's browser witnessed.
     # A picture cannot be masked the way text is: off unless switched on.
     keep_screenshots: bool | None = None
@@ -749,6 +753,36 @@ class AttackValuesOut(BaseModel):
     digest: str
 
 
+class AiStepOut(BaseModel):
+    """One step of a run's composer (app/ai/composer.py): what a model was
+    shown, what it wrote, and what the engine did with it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    scan_id: _uuid.UUID
+    position: int
+    case_no: int
+    step_no: int
+    about: str = ""
+    end: str = ""
+    oracle: str = ""
+    refused: str = ""
+    said: str = ""
+    requests: int = 0
+    finding: str = ""
+    note: str = ""
+    asked: dict = Field(default_factory=dict)
+    fell_back: str = ""
+    mode: str = ""
+    model: str = ""
+    usage: dict[str, int] = Field(default_factory=dict)
+    prompt: str = ""
+    prompt_sha256: str = ""
+    answer: str = ""
+    created_at: datetime
+
+
 class AiDecisionOut(BaseModel):
     """One decision of a run's director (app/ai/director.py), with what a
     model was shown and what it answered."""
@@ -818,6 +852,24 @@ class ScanPlacesOut(BaseModel):
     by_kind: dict[str, int] = Field(default_factory=dict)
     # Places past the cap of one run, which were not kept.
     left_out: int = 0
+
+
+class ScanLedgerOut(BaseModel):
+    """What became of every place a scan knew (app/scanning/ledger.py): how
+    many were asked at, by family of tests how each place ended, and the
+    places no test got through at, each with why. Shapes only — no value."""
+
+    places: int = 0
+    tested: int = 0
+    not_tested: int = 0
+    # family -> {"label", "places", "finding", "clean", "with_page",
+    # "cut_short", "not_sent"}
+    families: dict[str, dict] = Field(default_factory=dict)
+    # reason -> how many places were not tested for it
+    why_not: dict[str, int] = Field(default_factory=dict)
+    gaps: list[dict] = Field(default_factory=list)
+    # Gaps past the number one scan lists; the counts hold them.
+    gaps_left_out: int = 0
 
 
 class ScanRequestOut(BaseModel):
@@ -1176,6 +1228,8 @@ class FindingOut(BaseModel):
     cvss4_proposed_vector: str
     severity_confirmed: bool
     priority: Priority | None
+    # One of its CVEs is known to be exploited: why the priority is a band higher.
+    known_exploited: bool = False
     assignee: AssigneeOut | None
     fix_note: str
     test_class: str
@@ -1295,6 +1349,7 @@ class FindingRowOut(BaseModel):
     cvss4_score: float
     severity_confirmed: bool
     priority: Priority | None
+    known_exploited: bool = False
     cwe: str
     cve: str
     owasp_category: str

@@ -191,6 +191,7 @@ def update_project(
         "allow_port_scan",
         "allow_proof",
         "filters_in_scope",
+        "allow_model_requests",
         "keep_screenshots",
     ):
         if field in data:

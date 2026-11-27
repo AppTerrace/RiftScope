@@ -74,9 +74,18 @@ published on loopback only.
 | `juice-shop` | OWASP Juice Shop, a single-page application over a REST API | none |
 | `dvga` | Damn Vulnerable GraphQL Application: pages over a GraphQL API | none |
 | `gitea` | Gitea, a maintained application that is not vulnerable on purpose: pages, scripts, an API with a description, two accounts | it is the sound one |
+| `standin` | Kestrel Parcels, the benchmark's own application (`standin/shop.py`): pages over a small API, two accounts, fifteen weaknesses a scan can reach and one left to a person | `standin-hardened` (`STANDIN_HARDENED=1`) |
 
 Each is a file under `targets/`, its image pinned by digest: an answer key is
 about one build of an application.
+
+`standin` is the one target no model can have read about: it was written for
+this benchmark and is published nowhere else. The others are famous, and a
+model that writes requests (`api/app/ai/composer.py`) may find their
+weaknesses from memory. Its image is built here from `standin/`, whose
+Dockerfile pins its base by digest; it needs nothing but Python's standard
+library. It is vulnerable on purpose: do not serve it where anyone can reach
+it.
 
 A target file is also where an application is set up as a tester would set it
 up, and that is part of what is measured: the paths a scan is kept off
@@ -133,6 +142,43 @@ weakness the application does not have.
   each total is how much of it is established — what a report would show,
   rightly or wrongly, with no person in between. More false reports among
   the established than the baseline has fails a run.
+
+## What a model buys
+
+`compare.py` holds three conditions against each other, each run `--runs`
+times: **No AI**, the **Full** AI level, and Full with **a model that writes
+requests** (`run.py --model-requests`, which sets the project's switch).
+
+```bash
+cd api && uv run python ../tools/benchmark/compare.py --password 'Benchmark-admin-2026' --start --only standin --only standin-hardened --runs 3
+```
+
+It sets the installation's AI level for each condition and puts it back at
+the end, stores each run as `history/<date>-<condition>-<n>.json`, and prints
+one table: found and established as a range over the runs, false reports,
+and the tokens the models were asked for (what `run.py` now stores with every
+run as `model_tokens`). Then the verdict by the plan's own rule
+(`docs/plan-2026-11-27-model-attacker.md`): a model that writes requests has
+earned its place where it found more in every run than Full without it, and
+filed no established false report.
+
+It needs a model: with the built-in proposer as the mode the three
+conditions are the same run, and the script says so and stops
+(`--without-a-model` runs them anyway, to see how much a run varies by
+itself). A hosted model costs money and is sent content of the target —
+here, a container on this host. No run with a real model is stored in this
+repository yet.
+
+### Checking the plumbing with no model
+
+`scripted_model.py` is a dozen fixed rules behind an OpenAI-compatible
+address. Point a RiftScope at it (`RS_AI_MODE=self_hosted`,
+`RS_AI_BASE_URL=http://127.0.0.1:8791/v1`, `RS_AI_MODEL=scripted`,
+`RS_AI_LEVEL=full`) and `run.py --model-requests` exercises the whole path:
+the family in a round, each step read, screened, sent, judged and stored,
+the counts on the Pentest panel. It is not a model. What it finds says
+nothing about what a model adds, and a run with it is never stored as a
+comparison.
 
 ## The same run, again
 

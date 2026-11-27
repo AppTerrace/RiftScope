@@ -748,6 +748,30 @@ describe("ProjectDetailPage · how much AI a project uses", () => {
     expect(sent[0]!.body).toEqual({ level: null });
   });
 
+  it("lets a model write requests only at the Full level, and only once a person says so", async () => {
+    // At Half: the switch is there, off, and cannot be turned on.
+    serve(project(), { extra: withAi(ai()) });
+    const first = renderPage(may, "settings");
+    const half = await panel("How much AI");
+    const locked = half.getByRole("switch", { name: "A model may write requests" });
+    expect(locked).not.toBeChecked();
+    expect(locked).toBeDisabled();
+    expect(half.getByText("Needs the Full AI level.")).toBeInTheDocument();
+    first.unmount();
+
+    const { sent } = serve(project(), { extra: withAi(ai({ level: "full" })) });
+    renderPage(may, "settings");
+    const full = await panel("How much AI");
+    const allow = full.getByRole("switch", { name: "A model may write requests" });
+    expect(allow).not.toBeChecked();
+    // What leaves the installation is said on the screen; how it works is behind the tip.
+    expect(full.getByText("Parts of the target's answers are shown to the model, masked.")).toBeInTheDocument();
+    expect(screen.queryByText(/Never DELETE, never another host/)).not.toBeInTheDocument();
+    await userEvent.click(allow);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ method: "PATCH", path: "/projects/p1", body: { allow_model_requests: true } });
+  });
+
   it("is not there where no model answers", async () => {
     serve(project(), { extra: withAi(ai({ mode: "heuristic", configured_mode: "heuristic" })) });
     renderPage(may, "settings");

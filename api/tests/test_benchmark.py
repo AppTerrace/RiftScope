@@ -295,7 +295,7 @@ def _keys() -> dict[str, dict]:
 
 def test_every_answer_key_is_one_the_scorer_takes() -> None:
     keys = _keys()
-    assert {"vampi", "dvwa", "juice-shop"} <= set(keys)
+    assert {"vampi", "dvwa", "juice-shop", "standin"} <= set(keys)
     for name, doc in keys.items():
         weaknesses = scoring.weaknesses_of(doc)
         # A sound application has no list; its key says so by being empty.
@@ -338,7 +338,9 @@ def test_every_target_is_pinned_and_has_its_key() -> None:
     listed = apps.load()
     assert len(listed) >= 5
     for t in listed:
-        assert "@sha256:" in t.image, t.name
+        # Pinned by digest — or built here, from a base that is (targets.load
+        # refuses one that is not).
+        assert "@sha256:" in t.image or (t.build and not t.image), t.name
         assert t.truth in keys, t.name
         assert t.kind in ("web_app", "api")
     names = {t.name for t in listed}
@@ -398,3 +400,71 @@ def test_the_scorecard_says_what_was_found_missed_and_false() -> None:
     )
     assert "Run with RiftScope at commit 0ld." in other
     assert text.rstrip().endswith("None.")
+
+
+def test_the_comparison_says_what_a_model_that_writes_requests_bought() -> None:
+    """The plan's own rule, as the script applies it: more found in every
+    run than Full without it, and no established false report — or it did
+    not earn its place, and the script says which of the two."""
+    import compare
+
+    def row(found, false_established=0, tokens=0):
+        return {
+            "runs": len(found),
+            "in_reach": 15,
+            "found": found,
+            "established": found,
+            "false": false_established,
+            "false_established": false_established,
+            "tokens": tokens,
+        }
+
+    earned = {
+        "no-ai": row([9, 9]),
+        "full": row([9, 10]),
+        "full-writes": row([12, 11], tokens=90000),
+    }
+    assert "found more in every run" in compare.verdict(earned)
+    shown = compare.table(earned)
+    assert "| full-writes | 2 | 15 | 11 to 12 | 11 to 12 | 0 | 0 | 90,000 |" in shown
+    assert "| no-ai | 2 | 15 | 9 | 9 | 0 | 0 | 0 |" in shown
+    # As many as Full found once: not more in every run.
+    level = {"full": row([9, 10]), "full-writes": row([10, 12])}
+    assert "did not find more in every run" in compare.verdict(level)
+    false = {"full": row([9]), "full-writes": row([12], false_established=1)}
+    assert "1 established false report" in compare.verdict(false)
+    assert "No verdict" in compare.verdict({"no-ai": row([9])})
+    # The three conditions differ in the level and in who may write, and in nothing else.
+    assert [c[1:] for c in compare.CONDITIONS] == [("none", False), ("full", False), ("full", True)]
+
+
+def test_the_scripted_stand_in_reads_the_case_file_a_model_is_handed(monkeypatch) -> None:
+    """``scripted_model.py`` checks the plumbing on a running RiftScope with
+    no model. It reads the composer's own prompt: where that changes, this
+    says so before a benchmark run does."""
+    import scripted_model
+
+    from app.ai import composer
+    from tests.test_ai_safety import FakeProvider
+
+    from .test_composed import _session
+    from .test_composer import _cases, _composer
+
+    provider = FakeProvider(scripted_model.step_for)
+    monkeypatch.setattr(composer, "model_provider", lambda _settings: provider)
+    writer, session = _composer(), _session()
+    writer.work(session, _cases("/go?to=/home", "/file?name=a.txt", "/render?name=Mira"))
+    ends = {r.about: r.end for r in writer.records if r.end in ("finding", "lead")}
+    # (The file page's parameter is called "name": its rule for a name writes
+    # a template's arithmetic there, which shows nothing. Rules are not judgement.)
+    assert ends == {"GET /go": "finding", "GET /render": "finding"}
+    # Without both keys it writes no value: it asks as nobody, and then stops.
+    writer, session = _composer(), _session(both_keys=False)
+    writer.work(session, _cases("/api/orders/5?x=1"))
+    assert [r.oracle for r in writer.records if r.oracle] == ["served_to_another"]
+    assert writer.records[-1].end == "done"
+    # Any other asker is given nothing to take.
+    assert scripted_model.step_for("Put first the moves most likely to show a weakness.") == {
+        "done": True,
+        "why": "nothing more without both keys",
+    }

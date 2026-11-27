@@ -34,7 +34,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from app.enums import TestClass
-from app.scanning import active_probes, places
+from app.scanning import active_probes, places, ranking
 from app.scanning.normalize import RawFinding
 
 if TYPE_CHECKING:
@@ -128,6 +128,7 @@ def chosen(
     *,
     most: int = MAX_PLACES_PER_RUN,
     family: str = "",
+    hints: ranking.Hints = ranking.DEFAULT,
 ) -> list[Place]:
     """The places a run asks about, for the tactics of one check.
 
@@ -140,41 +141,73 @@ def chosen(
 
     And, where ``family`` has a tactic that is new to query parameters (a
     redirect behind an allow-list, a query operator), the query parameters
-    of the run that hold a value, up to MAX_QUERY_PLACES_PER_RUN."""
+    of the run that hold a value, up to MAX_QUERY_PLACES_PER_RUN.
+
+    Both bounds cut the same way: the places whose name or kind of value
+    suggests the family come first, whatever kind of place they are
+    (``hints``, app/scanning/ranking.py), so what a bound leaves out is what
+    a tester would have tried last."""
+    return considered(found, client, most=most, family=family, hints=hints)[0]
+
+
+BEYOND_THE_BOUND = "beyond the number of places one check is tried at in a run"
+EXCLUDED = "under a path the scan leaves alone"
+NEEDS_BOTH_KEYS = "sending it changes something: it needs both keys"
+
+
+def considered(
+    found: places.Places,
+    client: ScopedHttpClient,
+    *,
+    most: int = MAX_PLACES_PER_RUN,
+    family: str = "",
+    hints: ranking.Hints = ranking.DEFAULT,
+) -> tuple[list[Place], list[tuple[Place, str]]]:
+    """:func:`chosen`, and beside it the places a tactic of the family fits
+    that were *not* chosen, each with why — what the coverage ledger says of
+    them (app/scanning/ledger.py)."""
     from app.scanning import tactics
 
     fits = {kind for t in tactics.of_family(family, tactics.READ_ONLY) for kind in t.kinds}
     order = {places.JSON: 0, places.FORM: 0, places.PATH: 1, places.COOKIE: 2, places.HEADER: 3}
-    wanted = sorted(
-        (
-            p
-            for p in found
-            if p.kind in order
-            and (not family or p.kind in fits)
-            and not p.changes_state
-            and (
-                p.method == "GET"
-                if p.kind not in (places.JSON, places.FORM)
-                else p.method == "POST" and client.marked_reads_only(p.url)
-            )
-        ),
-        key=lambda p: order[p.kind],
-    )
+    left: list[tuple[Place, str]] = []
+    wanted: list[Place] = []
+    for p in found:
+        if p.kind not in order or (family and p.kind not in fits):
+            continue
+        reads = (
+            p.method == "GET"
+            if p.kind not in (places.JSON, places.FORM)
+            else p.method == "POST" and client.marked_reads_only(p.url)
+        )
+        if p.changes_state or not reads:
+            left.append((p, NEEDS_BOTH_KEYS))
+        else:
+            wanted.append(p)
+    wanted.sort(key=lambda p: order[p.kind])
+    if family:
+        wanted = ranking.ordered(family, wanted, hints)
     kept: list[Place] = []
     for place in wanted:
-        if len(kept) >= most:
-            break
-        if client.would_skip(place.url) is None:
+        if client.would_skip(place.url) is not None:
+            left.append((place, EXCLUDED))
+        elif len(kept) >= most:
+            left.append((place, BEYOND_THE_BOUND))
+        else:
             kept.append(place)
     if family and places.QUERY in fits:
         asked = 0
-        for place in found.of_kind(places.QUERY):
-            if asked >= MAX_QUERY_PLACES_PER_RUN:
-                break
-            if place.method == "GET" and place.sample and client.would_skip(place.url) is None:
+        for place in ranking.ordered(family, found.of_kind(places.QUERY), hints):
+            if place.method != "GET" or not place.sample:
+                continue
+            if client.would_skip(place.url) is not None:
+                left.append((place, EXCLUDED))
+            elif asked >= MAX_QUERY_PLACES_PER_RUN:
+                left.append((place, BEYOND_THE_BOUND))
+            else:
                 kept.append(place)
                 asked += 1
-    return kept
+    return kept, left
 
 
 def run(

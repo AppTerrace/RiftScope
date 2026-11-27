@@ -27,7 +27,7 @@ from app.ai.providers import AiConfigError, AiDisabled, ProviderError
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import get_settings
 from app.deps import DbSession, HumanOnly, client_ip, require
-from app.models import AiDecision, AiProposal, Scan, User
+from app.models import AiDecision, AiProposal, AiStep, Scan, User
 from app.rbac import Permission, has_permission
 from app.scanning import approval, plan_basis
 from app.scanning import settings as scan_settings
@@ -50,6 +50,7 @@ from app.schemas import (
     AiSettingsTestOut,
     AiStatsOut,
     AiStatusOut,
+    AiStepOut,
 )
 from app.scoping import get_project_or_404
 
@@ -191,6 +192,22 @@ def list_decisions(scan_id: uuid.UUID, user: SettingsManager, db: DbSession) -> 
         select(AiDecision).where(AiDecision.scan_id == scan.id).order_by(AiDecision.position)
     ).all()
     return [AiDecisionOut.model_validate(row) for row in rows]
+
+
+@router.get("/steps", response_model=list[AiStepOut])
+def list_steps(scan_id: uuid.UUID, user: SettingsManager, db: DbSession) -> list[AiStepOut]:
+    """Every step of one scan in which a model wrote requests: the case, what
+    the model wrote, whether the engine sent it or refused it and why, which
+    oracle read the answer and what it said — and what the model was shown,
+    as it was sent. For whoever manages the system."""
+    scan = db.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan not found")
+    get_project_or_404(db, user, scan.target.project_id)  # another organization's: 404
+    rows = db.scalars(
+        select(AiStep).where(AiStep.scan_id == scan.id).order_by(AiStep.position)
+    ).all()
+    return [AiStepOut.model_validate(row) for row in rows]
 
 
 @router.post("/settings/test", response_model=AiSettingsTestOut)

@@ -586,9 +586,56 @@ director's, and nothing else is:
 | When it does not answer | the engine's order stands, and the decision says so |
 | What is kept | every decision: the prompt, the answer, the model, the tokens (`ai_decisions`; `GET /ai/decisions?scan_id=`), counted in the month's spend |
 
-So "the AI never acts on its own" now reads: a model never sends anything,
-never chooses what is sent, and never approves. At Half and Full it may put
-a run's already-allowed moves in an order, and each such choice is stored.
+### The composer: requests a model writes
+
+`api/app/ai/composer.py`, `api/app/scanning/composed.py`,
+`api/app/scanning/oracles.py`
+
+One family of a round is not made of the engine's own tests: *Requests a
+model writes*. It is in a round only where a person put it there and
+approved the plan, and it can be put there only where all of these hold.
+
+| What must hold | Where it is set |
+|---|---|
+| The project's Rules of Engagement allow it | the project's switch, off by default (`projects.allow_model_requests`) |
+| The AI level is Full | the installation's, or the project's own |
+| A model is configured and licensed, and the month's cap is not used up | Admin → AI settings |
+| The target has pages or approved functions | a reconnaissance comes first |
+
+```mermaid
+flowchart TD
+    case[The engine opens a case:<br/>an address and its places] --> ask[One call: the model is shown<br/>the places, the facts, its own<br/>earlier steps and a masked<br/>excerpt of the last answer]
+    ask --> move[The model writes one step:<br/>a place, a value, an oracle]
+    move --> screen{The engine's rules}
+    screen -- refused --> kept1[Kept with the reason;<br/>nothing is sent]
+    screen -- passes --> send[Sent through the scan's client:<br/>section 3]
+    send --> oracle{The oracle: code<br/>reads the answer}
+    oracle -- holds --> finding[The oracle builds the finding;<br/>a lead is confirmed by the<br/>engine's own test where it has one]
+    oracle -- does not --> kept2[Kept: tried, not shown]
+    kept1 --> next{Six steps, three alike,<br/>a finding, a note, done?}
+    kept2 --> next
+    finding --> close
+    next -- no --> ask
+    next -- yes --> close[The next case]
+```
+
+| | |
+|---|---|
+| What a model is shown | places by number and shape (no value), the run's facts, the accounts by number, the oracles, what is left of the run's bounds — and of the answers to its own requests an excerpt, masked by the run and by the AI layer's redaction, 4 kB at most, fenced as data. That excerpt is content of the target at the model's provider |
+| What a model can write | a place of the list, or a method, a path under the target, a kind and a name; a value; one oracle. Or a look (a GET of a path), a note for a person, or the end of the case |
+| What the engine refuses, before anything is sent | any value of the model's, or any method but GET, without both keys; DELETE always; a host a model named, in a path or in a value (an address is `{callback}` or `{elsewhere}`, which the engine fills); a header outside a short list — never `Host`, `Authorization`, `Cookie` or a forwarding header; a value that breaks its oracle's rule; the same request a fourth time; more requests than the plan allows |
+| The rule for a value | for a pause in a database, and a pause or an echo in a shell: the same lint the engine's own attack values pass (`scanning/attack_values.py`). For the others a narrow rule each: the two proof files and no other; `{a}*{b}` in a template's delimiters and no word beside it; a plain scalar for a property; markup that runs the engine's own token and reaches for nothing, and no script at all in what is written to stay |
+| What decides what an answer showed | an oracle, which is code (`scanning/oracles.py`): the product of two numbers the engine chose, the first lines of a proof file, a redirect to a name the engine made, a callback to the engine's token, the engine's script run in the scan's browser, the same object served to another account and naming the first, a written value read back — and four that only make a lead: the value written back unescaped, a database's error, a difference from a control, a pause. A status code alone is none |
+| What becomes a finding | what an oracle built, in the engine's words. Nothing the model wrote beside its request is in it. A lead for SQL or command injection is handed to the engine's own class at that place, and what that shows stands instead |
+| What a model suspects and nothing can check | a note for a person, listed under the scan's next steps, counted in nothing |
+| When it does not answer | a timeout, a refusal or an answer that is no object ends the writing; the run goes on |
+| What is kept | every step: the prompt, the answer, what was asked, whether it was sent or refused and why, the oracle and what it said, the model, the tokens (`ai_steps`; `GET /ai/steps?scan_id=`), counted in the month's spend |
+
+So "the AI never acts on its own" now reads: a model never sends anything
+and never approves. At Half and Full it may put a run's already-allowed
+moves in an order. At Full, where the project allows it and a person
+approved the round, it may write a request — which the engine holds to its
+rules, sends, and judges. Each such choice is stored.
 
 ## 8. Asking as another account
 

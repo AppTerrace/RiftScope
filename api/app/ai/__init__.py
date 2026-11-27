@@ -11,6 +11,14 @@ ask a model, at the Half and Full levels, for the *order* of moves the approved
 plan already allows — by number, never an address or a value — and stores each
 answer (``ai_decisions``). The engine sends the moves; the model sends nothing.
 
+And one more, off unless a project's Rules of Engagement allow it and a person
+approves a round that asks for it: the composer (app/ai/composer.py). There a
+model *writes* a request — a place, a value, and the one oracle that would
+prove something. It still sends nothing: the engine reads what it wrote, holds
+it to its rules, sends it through the scan's own client, and code says what the
+answer showed (app/scanning/composed.py, app/scanning/oracles.py). Each step is
+stored (``ai_steps``).
+
 Providers are swappable so an air-gapped install can run a self-hosted model, use
 the built-in offline proposer, or disable AI entirely.
 """

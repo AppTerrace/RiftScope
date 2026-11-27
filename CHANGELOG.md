@@ -7,6 +7,29 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A model that writes requests**, off by default. In a round of a pentest
+  that asks for it — the family *Requests a model writes* — a model is shown
+  the places earlier rounds found and writes requests for them. The engine
+  checks each against its rules before it is sent, sends it through the
+  scan, and code decides what the answer showed: nothing a model says is a
+  finding. It needs the project's new switch (*A model may write requests*,
+  for projects whose Rules of Engagement allow it), the Full AI level, and a
+  person who approves the round. Without the destructive authorization it
+  may only look and compare accounts; it never sends DELETE or names another
+  host. Parts of the target's answers are shown to the model, masked. Every
+  step is kept, and an administrator can read it.
+- **How many places were tested.** A scan now keeps what became of every
+  place it knew a value can be put in: tested, or not and why (past the
+  number one check is tried at, under an excluded path, in need of both
+  keys, not reached). The Pentest panel says "31 places (26 tested)", and a
+  report's method says how many were known, tested and not.
+- **Known to be exploited.** A finding for a CVE the imported feed marks as
+  exploited in the wild says so, and its proposed priority is one step
+  higher. A priority you chose stays.
+- **The likelier places first.** Where a scan has more places than a test is
+  tried at, it starts with those whose name suggests the test (`returnUrl`
+  for a redirect, `file` for a path, an `id` for a quote), and leaves for
+  last those where a first value changed nothing.
 - **An application drawn in the browser is read past its first views.** The
   scan's browser opens up to forty of its views (it stopped after about
   nine), and a view's own parameter (`#/search?q=`) is tested for a script

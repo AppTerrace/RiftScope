@@ -430,6 +430,13 @@ class ScanPlan:
     # "pages"}``. What an earlier run noted; nothing that is not listed here
     # is sent.
     graphql_mutations: dict = field(default_factory=dict)
+    # A model writes requests in this run (app/ai/composer.py): how many of
+    # them the run may send, how many addresses it works on, and how many
+    # tokens it may take — frozen here, so the run is what was approved.
+    model_requests: bool = False
+    model_request_max: int = 0
+    model_cases: int = 0
+    model_tokens: int = 0
 
     def as_dict(self) -> dict:
         return {
@@ -480,7 +487,47 @@ class ScanPlan:
             **({"flow": self.flow} if self.flow else {}),
             **({"account_functions": self.account_functions} if self.account_functions else {}),
             **({"graphql_mutations": self.graphql_mutations} if self.graphql_mutations else {}),
+            # Only where it is so: a plan without it reads as it always has.
+            **(
+                {
+                    "model_requests": True,
+                    "model_request_max": self.model_request_max,
+                    "model_cases": self.model_cases,
+                    "model_tokens": self.model_tokens,
+                }
+                if self.model_requests
+                else {}
+            ),
         }
+
+
+# What a run may send as requests a model wrote, the addresses it works on,
+# and the tokens it may take, unless a plan states less.
+MODEL_REQUEST_MAX = 2000
+MODEL_CASES = 12
+MODEL_TOKENS = 600_000
+
+
+def _model_notes(destructive: bool) -> list[str]:
+    """What a reviewer is told of a plan in which a model writes requests."""
+    keys = (
+        "With both keys it writes VALUES, and requests by POST, PUT and PATCH: each does "
+        "what the request does, and what it makes stays. Never DELETE"
+        if destructive
+        else "Without both keys it writes no value: it may look (a GET of a path) and ask a "
+        "place as another account"
+    )
+    return [
+        "Requests a model writes: a model is shown the places of up to "
+        f"{MODEL_CASES} addresses, one at a time, and writes requests for them — at most "
+        f"{MODEL_REQUEST_MAX} in this run, each checked by the engine before it is sent and "
+        "sent through the scan like any other request: this target's address only, the "
+        f"excluded paths, the rate, this plan's request budget. {keys}. What an answer "
+        "showed is decided by code, never by the model. Its values are screened by rule, "
+        "not held to a fixed list as the attack classes' own are. An excerpt of the answers "
+        "to its own requests is shown to the model, masked and cut: content of the target "
+        "at the model's provider"
+    ]
 
 
 def _zap_active_notes(cfg: ScanSettings, rate: float) -> list[str]:
@@ -690,6 +737,7 @@ def build_plan(
     account_functions: list[dict] | None = None,
     graphql_mutations: Any = None,
     graphql_pages: list[dict] | None = None,
+    model_requests: bool = False,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -879,7 +927,8 @@ def build_plan(
     given_pages = (
         _own_pages(target, pages, cfg.crawl_max_pages)
         # …and for ZAP, where it attacks: what it is handed is read off them.
-        if (destructive_classes or run_zap_active) and not run_crawl
+        # …and for a model that writes requests: the places it is shown.
+        if (destructive_classes or run_zap_active or model_requests) and not run_crawl
         else []
     )
     if destructive:
@@ -1568,10 +1617,17 @@ def build_plan(
     elif run_zap:
         notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
         est += _ZAP_NOMINAL_REQUESTS
+    if model_requests:
+        notes.extend(_model_notes(destructive))
+        est += MODEL_REQUEST_MAX
     needs_second = cfg.needs_second_approver(destructive=destructive)
     if needs_second:
         notes.append("Approval policy: someone other than the requester must approve this plan")
     return ScanPlan(
+        model_requests=model_requests,
+        model_request_max=MODEL_REQUEST_MAX if model_requests else 0,
+        model_cases=MODEL_CASES if model_requests else 0,
+        model_tokens=MODEL_TOKENS if model_requests else 0,
         test_classes=checks,
         severity_floor=floor,
         scope_hosts=[target.hostname.lower()],

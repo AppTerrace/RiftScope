@@ -51,7 +51,9 @@ from sqlalchemy.orm import Session
 
 from app import audit, suppressions, target_identities, triage
 from app import flows as target_flows
+from app.ai import composer as ai_composer
 from app.ai import director as ai_director
+from app.ai import redaction as ai_redaction
 from app.db import get_sessionmaker
 from app.enums import (
     ACCOUNT_TEST_CLASSES,
@@ -70,6 +72,7 @@ from app.enums import (
 )
 from app.models import (
     AiDecision,
+    AiStep,
     Finding,
     FindingExchange,
     FindingScreenshot,
@@ -91,6 +94,7 @@ from app.scanning import (
     attacks,
     checkpoints,
     checks,
+    composed,
     cve_feed,
     cvss4,
     destructive,
@@ -105,10 +109,12 @@ from app.scanning import (
     header_rules,
     input_tests,
     killswitch,
+    ledger,
     netscan,
     nuclei,
     place_probes,
     places,
+    ranking,
     render,
     seen_api,
     signin_tests,
@@ -429,6 +435,9 @@ class ScanOutcome:
     # (app/scanning/places.py): their shape, no values. None for a run that
     # knew none.
     places: dict | None = None
+    # What became of each of those places, by family of tests
+    # (app/scanning/ledger.py). None for a run that knew none.
+    ledger: dict | None = None
     # What the run learned about the target (app/scanning/facts.py), masked;
     # and what its facts made due that it did not take
     # (app/scanning/followups.py). None for a run that had none.
@@ -437,6 +446,10 @@ class ScanOutcome:
     # The decisions of the run's director where a model was asked, or was to
     # be (app/ai/director.py). None for a run that asked none.
     decisions: list | None = None
+    # The steps of the run's composer (app/ai/composer.py): what a model was
+    # shown, what it wrote and what the engine did with it. None for a run in
+    # which no model wrote requests.
+    steps: list | None = None
     # What walking a recorded flow learned (app/scanning/flows.py): the
     # flow's id, its chain and what its last page said. None for a run that
     # walked none.
@@ -1469,6 +1482,18 @@ def _run_scan(
     # month's cap). Nothing below asks the database again until the run ends.
     run_values = attack_values.load(db)
     director = ai_director.for_run(db, project.id)
+    # …and, where the plan holds requests a model writes, who writes them
+    # (ai/composer.py). Read now: the run holds no database connection later.
+    writer = (
+        ai_composer.for_run(
+            db,
+            project,
+            max_tokens=int(scan.plan.get("model_tokens") or 0) or ai_composer.MAX_RUN_TOKENS,
+        )
+        if scan.plan.get("model_requests")
+        else None
+    )
+    written: composed.Session | None = None
     if detach:
         db.commit()
 
@@ -1677,6 +1702,9 @@ def _run_scan(
     )
     # Per check: the addresses it was run on, beyond its own requests.
     pages_given: dict[str, list[str]] = {}
+    # What became of each place the run knew, by family of tests
+    # (scanning/ledger.py).
+    covered = ledger.Ledger()
 
     # An opted-in crawl (never on a Focus scan — the planner leaves it out).
     # Every fetch is the shared page fetch through the scan's client, so the
@@ -1891,7 +1919,12 @@ def _run_scan(
             # …and the places the check did not reach by asking about query
             # parameters: the path, a few request headers, the cookies the
             # application set (scanning/place_probes.py).
-            asked_of = place_probes.chosen(places_of_run(), client, family=tc.value)
+            asked_of, left_out = place_probes.considered(
+                places_of_run(), client, family=tc.value, hints=rank_hints
+            )
+            for place, why in left_out:
+                covered.say(tc.value, place, ledger.NOT_SENT, why)
+            covered.expect(tc.value, asked_of)
             learn()
             asked_of = [
                 asked_of[i]
@@ -1904,12 +1937,24 @@ def _run_scan(
                 )
             ]
             for place in asked_of:
+                sent_before, reported = client.request_count, False
                 for rf in place_probes.run(tc, client, place, check_ctx, of_run=tactic_run):
                     keep(rf, uuid.UUID(place.function_id) if place.function_id else None)
+                    reported = True
+                covered.say(
+                    tc.value,
+                    place,
+                    ledger.FINDING
+                    if reported
+                    else ledger.CLEAN
+                    if client.request_count > sent_before
+                    else ledger.CUT_SHORT,
+                )
             if asked_of:
                 given.extend(dict.fromkeys(pl.url for pl in asked_of))
-        if tc == TestClass.INPUT_REFLECTION and renderer is not None:
-            # The browser was kept for this check; nothing after it needs one.
+        if tc == TestClass.INPUT_REFLECTION and renderer is not None and writer is None:
+            # The browser was kept for this check; nothing after it needs one
+            # — but a model's request whose oracle is the browser itself.
             renderer.close()
         if tc == TestClass.OUT_OF_BAND:
             # The last probe is given its time to be answered, once per run.
@@ -1960,6 +2005,8 @@ def _run_scan(
     # Which of the run's allowed moves comes first: the engine's own order,
     # or — where the AI level says so — a model's (ai/director.py).
     director.masks_with(client.masked)
+    if writer is not None:
+        writer.masks_with(client.masked)
     tactic_run = tactics.Run(
         client,
         check_ctx,
@@ -1968,6 +2015,9 @@ def _run_scan(
         filters_in_scope=attack_state.filters_in_scope,
         values=run_values,
     )
+    # Which place a family is tried at first, by what it is called and what
+    # was seen there (scanning/ranking.py), with the run's own probe lists.
+    rank_hints = ranking.Hints.of(check_ctx.wordlists)
     # Every place of the target a value can be put in, as this run knows
     # them (scanning/places.py): filled once, from what the run has by then.
     run_places = places.Places()
@@ -1990,7 +2040,10 @@ def _run_scan(
             addresses += [(pg.url, tuple(pg.params)) for pg in crawler.redirecting]
         for page in scan.plan.get("pages") or [] if crawler is None else ():
             if isinstance(page, dict) and isinstance(page.get("url"), str):
-                addresses.append((page["url"], ()))
+                named = page.get("params")
+                addresses.append(
+                    (page["url"], tuple(str(n) for n in named) if isinstance(named, list) else ())
+                )
         # A cookie the session holds is the session's, whatever it is named.
         session_cookies = list(auth_session.cookies()) if auth_session is not None else []
         with_headers = 0
@@ -2074,6 +2127,13 @@ def _run_scan(
                 f"{f.kind}: {f.value}" for f in notes if f.place == named(p)
             )
         rest = sorted((p for p in found if named(p) not in pointed), key=lambda p: order[p.kind])
+        if dc is not None:
+            # Of those, first the places whose name or kind of value suggests
+            # this class, and last those a marker changed nothing at
+            # (scanning/ranking.py). None is left out.
+            rest = ranking.ordered(
+                dc.value, rest, rank_hints, inert=lambda p: p.key in tactic_run.inert
+            )
         if dc is not None:
             # What a follow-up points at stays first; of the rest, which
             # comes first is the director's to say.
@@ -2568,8 +2628,20 @@ def _run_scan(
                         # …and the places no form and no link shows: the
                         # path, a cookie, a request header, a field of a body
                         # a page's script sends (scanning/places.py).
-                        for place in attack_places(dc):
+                        at_places = attack_places(dc)
+                        covered.expect(dc.value, at_places)
+                        for place in at_places:
+                            sent_before = client.request_count
                             found_there = attacks.check_place(dc, client, place)
+                            covered.say(
+                                dc.value,
+                                place,
+                                ledger.FINDING
+                                if found_there is not None
+                                else ledger.CLEAN
+                                if client.request_count > sent_before
+                                else ledger.CUT_SHORT,
+                            )
                             if found_there is not None:
                                 found_there.test_class = dc.value
                                 led = led_there.get((dc.value, place.key))
@@ -2667,6 +2739,179 @@ def _run_scan(
                         "asked": destructive.asked(client, dc),
                     }
                     checkpoint(dc.value)
+
+        # Requests a model writes (ai/composer.py, scanning/composed.py), where
+        # the plan holds them: after everything the engine does by itself, so
+        # that a model works on what the engine left, with what it learned.
+        if writer is not None:
+            wrote = composed.FAMILY
+            silent = target_silent()
+            why_not = (
+                writer.why_not
+                or (spent_why if budget_spent else "")
+                or (NOT_ANSWERING if silent else "")
+            )
+            if why_not:
+                if renderer is not None and renderer.alive:
+                    renderer.close()  # it was kept for this stage alone
+                stages.skip(wrote, f"not run — {why_not}")
+                attack_report[wrote] = {
+                    "available": not writer.why_not,
+                    "requests": 0,
+                    "detail": f"not run — {why_not}",
+                }
+            else:
+                request_log.check = wrote
+                check_began = getattr(client, "exchange_seq", 0)
+                stages.begin(wrote, stage.DESTRUCTIVE if allow_destructive else stage.CHECK)
+                _show(
+                    scan_id,
+                    {"phase": "destructive" if allow_destructive else "check", "check": wrote},
+                )
+                before = client.request_count
+                wrote_state, wrote_detail = stage.DONE, ""
+
+                def confirm_at(dc: DestructiveClass, place: places.Place) -> RawFinding | None:
+                    """The engine's own test of a place a lead points at."""
+                    proven = attacks.check_place(dc, client, place)
+                    if proven is not None:
+                        proven.test_class = dc.value
+                    return proven
+
+                # What the engine's own tests already reported, by address and
+                # name: a model is told, so that its steps go elsewhere.
+                reported: dict[tuple[str, str], list[str]] = {}
+                for known_rf, _fid in raw_pairs:
+                    spot = (
+                        path_template(urlsplit(known_rf.endpoint).path or "/"),
+                        known_rf.param.split(" (", 1)[0],
+                    )
+                    reported.setdefault(spot, []).append(known_rf.title)
+
+                def facts_at(place: places.Place) -> list[str]:
+                    method, path, kind, name = place.key
+                    at = f"{method} {path} ({kind} {name})"
+                    return [f"{f.kind}: {f.value}" for f in notes if f.place == at] + [
+                        f"already reported here by the engine, not to be repeated: {title[:120]}"
+                        for title in reported.get((path, name), [])[:3]
+                    ]
+
+                def suggested_first(found: list[places.Place]) -> list[places.Place]:
+                    """A place whose name or value suggests any family first."""
+                    return sorted(
+                        found,
+                        key=lambda p: (
+                            0
+                            if any(
+                                rank_hints.suggests(f, p.name, places.value_shape(p.sample), p.kind)
+                                for f in ranking.OF_FAMILY
+                            )
+                            else 1
+                        ),
+                    )
+
+                def on_step(case: composed.Case, step: composed.Step) -> None:
+                    if step.finding is not None:
+                        keep(step.finding)
+                    if step.place_key is not None:
+                        covered.say(
+                            wrote,
+                            step.place_key,
+                            ledger.FINDING
+                            if step.finding is not None
+                            else ledger.CLEAN
+                            if step.requests
+                            else ledger.CUT_SHORT,
+                            step.refused,
+                        )
+
+                browser = renderer if renderer is not None and renderer.alive else None
+                written = composed.Session(
+                    client,
+                    target.base_url,
+                    limits=composed.Limits(
+                        both_keys=allow_destructive,
+                        max_requests=int(scan.plan.get("model_request_max") or 0),
+                        max_cases=int(scan.plan.get("model_cases") or 0),
+                    ),
+                    accounts=list(check_ctx.accounts),
+                    oob=check_ctx.oob,
+                    browse=(lambda url, token: browser.confirm(url, token))
+                    if browser is not None
+                    else None,
+                    confirm=confirm_at if allow_destructive else None,
+                    redact=lambda text: ai_redaction.redact(text, redact_pii=True).text,
+                )
+                try:
+                    learn()
+                    opened = composed.cases(
+                        list(places_of_run()),
+                        limit=written.limits.max_cases,
+                        ordered=suggested_first,
+                        facts_at=facts_at,
+                        both_keys=allow_destructive,
+                    )
+                    # One more case, with no place of its own: the addresses
+                    # the application's scripts name. No test of the engine
+                    # writes a request for those; a model may (a look, or a
+                    # request of its own), under the same rules.
+                    # (Those this run's crawl read out of script files — also
+                    # one that answers no GET, as an address that only takes a
+                    # POST does not — and those an earlier round noted.)
+                    mined = crawler.mined.endpoints if crawler is not None else []
+                    named_by_scripts = list(
+                        dict.fromkeys(
+                            [
+                                *(urlsplit(a).path or "/" for a in mined),
+                                *(f.value for f in notes.of(facts.ENDPOINT)),
+                            ]
+                        )
+                    )[:30]
+                    if named_by_scripts and written.limits.max_cases > 0:
+                        opened = opened[: written.limits.max_cases - 1]
+                        opened.append(
+                            composed.Case(
+                                len(opened),
+                                "the addresses the application's own scripts name",
+                                [],
+                                [f"a script names: {value}" for value in named_by_scripts],
+                            )
+                        )
+                    for case in opened:
+                        covered.expect(wrote, case.places)
+                    writer.work(written, opened, on_step=on_step)
+                except RequestBudgetExhausted as e:
+                    wrote_state, wrote_detail = stage.STOPPED, limit_met(e)
+                except ScanHalted:
+                    wrote_state, wrote_detail = stage.STOPPED, "stopped before it finished"
+                    raise
+                except Exception as e:  # as for a built-in check: the rest is kept
+                    log.exception("model-written requests failed in scan %s", scan.id)
+                    wrote_state = stage.FAILED
+                    wrote_detail = f"Did not finish ({type(e).__name__}: {str(e)[:200]})"
+                    partial.append("the requests a model writes failed")
+                finally:
+                    if browser is not None:
+                        browser.close()
+                    tally = writer.summary(written)
+                    stages.end(
+                        wrote,
+                        wrote_state,
+                        requests=client.request_count - before,
+                        detail=wrote_detail,
+                    )
+                    attack_report[wrote] = {
+                        "available": True,
+                        "requests": client.request_count - before,
+                        "detail": wrote_detail,
+                        # Why the model asked no more, where it stopped early:
+                        # said beside the findings, and not a run cut short.
+                        "said": f"the model asked no more: {writer.stopped}"
+                        if writer.stopped
+                        else "",
+                        "model": tally,
+                    }
+                    checkpoint(wrote)
     except ScanHalted:
         halted = True
         # The kill switch outranks the rest: if it is set, the scan was killed.
@@ -2926,6 +3171,23 @@ def _run_scan(
     ):
         followed.add(("seen_calls_as_other_accounts", ""))
     not_taken = followups.next_steps(notes, run_holds, followed)
+    if written is not None:
+        # What a model suspected and no oracle could show: a person's to test.
+        not_taken = [
+            *not_taken,
+            *(
+                {
+                    "rule": "a_models_note",
+                    "then": note,
+                    "place": "",
+                    "because": "a model that wrote requests in this round noted it",
+                    "tier": "",
+                    "family": composed.FAMILY,
+                    "needs": "a person: nothing the engine can check shows it",
+                }
+                for note in written.notes[: followups.MAX_NEXT_STEPS]
+            ),
+        ][: followups.MAX_NEXT_STEPS + 20]
 
     requests_blocked = sum(1 for r in client.records if not r.allowed)
     return ScanOutcome(
@@ -2959,6 +3221,7 @@ def _run_scan(
             else None
         ),
         places=_storable(places_of_run().document(masked=client.masked)),
+        ledger=_storable(_ledger_of(covered, places_of_run(), found, pages_given, client.masked)),
         facts=_storable(notes.document(masked=client.masked)) if len(notes) else None,
         next_steps=_storable(not_taken) if not_taken else None,
         decisions=_storable(
@@ -2966,7 +3229,52 @@ def _run_scan(
         )
         or None,
         flow=learned_flow,
+        steps=_storable([r.document() for r in writer.records]) if writer is not None else None,
     )
+
+
+# The checks that ask about a page's query parameters page by page
+# (scanning/checks.py), and the two-key classes that attack a page's forms and
+# links (scanning/attacks.py): what the ledger says of those places is that
+# they were asked with their page.
+_ASKS_QUERY_BY_PAGE = frozenset(
+    {
+        TestClass.INPUT_REFLECTION.value,
+        TestClass.OPEN_REDIRECT.value,
+        TestClass.INJECTION_PROBES.value,
+        TestClass.OUT_OF_BAND.value,
+    }
+)
+
+
+def _ledger_of(
+    covered: ledger.Ledger,
+    known: places.Places,
+    reported: list,
+    pages_given: dict[str, list[str]],
+    masked: Any,
+) -> dict | None:
+    """The run's coverage ledger as it is stored: what the run said place by
+    place, the query parameters of each page a page-by-page check was run
+    on, and the run's findings read back onto their places."""
+    for family, urls in pages_given.items():
+        if family not in _ASKS_QUERY_BY_PAGE:
+            continue
+        given = {u.split("?", 1)[0] for u in urls}
+        for place in known.of_kind(places.QUERY):
+            if place.method == "GET" and place.url.split("?", 1)[0] in given:
+                covered.say(family, place, ledger.WITH_PAGE)
+    covered.overlay(reported)
+    from app.scanning import families  # it reads the planner, which reads this module's kin
+
+    def label(family: str) -> str:
+        """The family as a person approving a round reads it."""
+        for known_family in families.FAMILIES.values():
+            if known_family.kind != families.RECON and family in known_family.coverage_keys:
+                return known_family.title
+        return family.replace("_", " ").capitalize()
+
+    return covered.document(known, masked=masked, labels=label)
 
 
 def _flow_stage(
@@ -3252,9 +3560,21 @@ def _refresh(
     authenticated: bool | None,
     now: datetime,
     events: list[dict],
+    exploited: bool = False,
 ) -> bool:
     """Bring a finding seen before up to date with what the engine reports
-    now. Returns whether that reopened it."""
+    now. Returns whether that reopened it. ``exploited``: one of its CVEs is
+    known to be exploited, by the feed in use now."""
+    # What was proposed while the feed said otherwise is proposed again; a
+    # priority a person chose differs from the proposal, and stays.
+    if existing.known_exploited != exploited:
+        if existing.priority == triage.propose_priority(
+            existing.severity, existing.confidence, exploited=existing.known_exploited
+        ):
+            existing.priority = triage.propose_priority(
+                existing.severity, existing.confidence, exploited=exploited
+            )
+        existing.known_exploited = exploited
     if moved:
         # The same finding under a new fingerprint. The endpoint goes with it:
         # the two are read together when the finding is retested.
@@ -3280,8 +3600,12 @@ def _refresh(
             # the new one — a High at the bottom of the queue as P4 is the
             # rating of a finding that no longer exists. A priority a person
             # chose differs from the proposal, and stays.
-            if existing.priority == triage.propose_priority(old, existing.confidence):
-                existing.priority = triage.propose_priority(n.severity, n.confidence)
+            if existing.priority == triage.propose_priority(
+                old, existing.confidence, exploited=exploited
+            ):
+                existing.priority = triage.propose_priority(
+                    n.severity, n.confidence, exploited=exploited
+                )
             if (
                 existing.status == FindingStatus.RISK_ACCEPTED
                 and _SEVERITY_RANK[n.severity] > _SEVERITY_RANK[old]
@@ -3309,8 +3633,12 @@ def _refresh(
     # is less sure adds to how often it was seen, and takes nothing away.
     was, now_ = _CONFIDENCE_RANK.get(existing.confidence, 0), _CONFIDENCE_RANK.get(n.confidence, 0)
     if now_ > was and not existing.is_manual:
-        if existing.priority == triage.propose_priority(existing.severity, existing.confidence):
-            existing.priority = triage.propose_priority(existing.severity, n.confidence)
+        if existing.priority == triage.propose_priority(
+            existing.severity, existing.confidence, exploited=exploited
+        ):
+            existing.priority = triage.propose_priority(
+                existing.severity, n.confidence, exploited=exploited
+            )
         existing.title = n.title[:300]
         existing.confidence = n.confidence
         if n.test_class:
@@ -3387,6 +3715,8 @@ def upsert_findings(
     hit: list[Finding] = []
     events: list[dict] = []
     now = datetime.now(UTC)
+    # The CVEs known to be exploited, by the feed in use (read once a store).
+    known_exploited = cve_feed.exploited(db)
     # What this store may still keep of requests and answers, in all.
     proof_room = exchanges.MAX_PER_SCAN
 
@@ -3412,13 +3742,16 @@ def upsert_findings(
     for n, existing, moved in resolved:
         owed: list[dict] = []
         suppressed = suggested = was_reopened = False
+        exploited = cve_feed.names_exploited(n.cve, known_exploited)
         try:
             with db.begin_nested():
                 if existing is None:
                     # AI/engine proposes a CVSS 4.0 vector and a priority; a human confirms.
                     proposed4 = cvss4.propose_from_cvss31(n.cvss_vector, n.severity)
                     score4, _ = cvss4.score(proposed4)
-                    priority = triage.propose_priority(n.severity, n.confidence)
+                    priority = triage.propose_priority(
+                        n.severity, n.confidence, exploited=exploited
+                    )
                     finding = Finding(
                         project_id=project_id,
                         target_id=target_id,
@@ -3434,6 +3767,7 @@ def upsert_findings(
                         cvss4_proposed_vector=proposed4,
                         cvss4_score=score4,
                         priority=priority,
+                        known_exploited=exploited,
                         owasp_category=n.owasp_category[:32],
                         cwe=n.cwe[:32],
                         cve=n.cve,
@@ -3470,6 +3804,7 @@ def upsert_findings(
                         authenticated=authenticated,
                         now=now,
                         events=owed,
+                        exploited=exploited,
                     )
                 db.flush()
                 if n.proof or n.screenshot:
@@ -3735,8 +4070,37 @@ def _execute(
         scan.seen_api = outcome.seen_api
     if outcome.places is not None:
         scan.places = outcome.places
+    if outcome.ledger is not None:
+        scan.ledger = outcome.ledger
     if outcome.next_steps is not None:
         scan.next_steps = outcome.next_steps
+    for position, taken in enumerate(outcome.steps or []):
+        # Every request a model wrote, and what became of it: on record.
+        db.add(
+            AiStep(
+                scan_id=scan.id,
+                project_id=scan.project_id,
+                position=position,
+                case_no=int(taken.get("case") or 0),
+                step_no=int(taken.get("step") or 0),
+                about=str(taken.get("about", ""))[:300],
+                end=str(taken.get("end", ""))[:16],
+                oracle=str(taken.get("oracle", ""))[:40],
+                refused=str(taken.get("refused", ""))[:400],
+                said=str(taken.get("said", ""))[:400],
+                requests=int(taken.get("requests") or 0),
+                finding=str(taken.get("finding", ""))[:300],
+                note=str(taken.get("note", "")),
+                asked=dict(taken.get("asked") or {}),
+                fell_back=str(taken.get("fell_back", ""))[:300],
+                mode=str(taken.get("mode", ""))[:32],
+                model=str(taken.get("model", ""))[:80],
+                usage=dict(taken.get("usage") or {}),
+                prompt=str(taken.get("prompt", "")),
+                prompt_sha256=str(taken.get("prompt_sha256", ""))[:64],
+                answer=str(taken.get("answer", "")),
+            )
+        )
     for position, decided in enumerate(outcome.decisions or []):
         # What the director decided, and what a model was shown: on record.
         db.add(

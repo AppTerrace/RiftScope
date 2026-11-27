@@ -592,8 +592,63 @@ function AiLevelPanel({ project: e }: { project: Project }) {
             {inForce.label}: {inForce.aside}
           </p>
         )}
+        <ModelRequestsSwitch project={e} full={inForce?.value === "full"} />
       </PanelBody>
     </Panel>
+  );
+}
+
+/** Whether a model may write requests for this project's targets: off until
+ *  a person switches it on, and nothing by itself — a round has to ask for
+ *  it, and a person approves that round. */
+function ModelRequestsSwitch({ project: e, full }: { project: Project; full: boolean }) {
+  const qc = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => api.patch<Project>(`/projects/${e.id}`, { allow_model_requests: on }),
+    onSuccess: (_data, on) => {
+      invalidateProject(qc, e.id);
+      toast(on ? "A round of a pentest may now ask a model to write requests" : "No model writes requests for this project", {
+        tone: on ? "success" : "default",
+      });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+  const label = "A model may write requests";
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border px-3 py-2">
+      <span className="min-w-0">
+        <span className="flex items-center gap-1.5 text-sm text-fg">
+          {label}
+          <InfoTip label={`About ${label}`}>
+            <p>
+              In a round of a pentest that asks for it, a model is shown the places the rounds found and writes
+              requests for them: a place, a value and what would prove something.
+            </p>
+            <p>
+              The engine checks each against its rules and sends it through the scan like any other request: this
+              target only, the excluded paths, the rate, the request budget. Code decides what an answer showed; a
+              model&apos;s word is never a finding. Every step is kept.
+            </p>
+            <p>
+              Without the destructive authorization it may only look and compare accounts. With it, it writes values
+              and requests by POST, PUT and PATCH. Never DELETE, never another host.
+            </p>
+            <p>Switch it on only where the Rules of Engagement allow it.</p>
+          </InfoTip>
+        </span>
+        <span className="block text-xs text-fg-subtle">
+          {full
+            ? "Parts of the target's answers are shown to the model, masked."
+            : "Needs the Full AI level."}
+        </span>
+      </span>
+      <Switch
+        checked={!!e.allow_model_requests}
+        onCheckedChange={(on) => toggle.mutate(on)}
+        disabled={toggle.isPending || (!full && !e.allow_model_requests)}
+        aria-label={label}
+      />
+    </div>
   );
 }
 

@@ -23,6 +23,9 @@ from app.scanning import api_attacks, destructive, graphql_mutations, input_test
 
 # What a family is made of.
 RECON, CHECKS, INPUTS, ATTACK, ENGINE = "recon", "checks", "inputs", "attack", "engine"
+# …and the one a model writes the requests of (app/scanning/composed.py).
+MODEL = "model"
+MODEL_REQUESTS = "model_requests"
 
 # Coverage keys beside the test classes: what a run records under.
 CRAWL_KEY = "crawl"
@@ -58,6 +61,8 @@ class Family:
             return (self.attack.value,)
         if self.engine is not None:
             return (self.engine.value,)
+        if self.kind == MODEL:
+            return (MODEL_REQUESTS,)
         return ()
 
 
@@ -219,6 +224,20 @@ _ALL: tuple[Family, ...] = (
         engine=TestClass.ZAP,
         both_keys=True,
     ),
+    Family(
+        MODEL_REQUESTS,
+        "Requests a model writes",
+        MODEL,
+        "A model is shown the places the rounds found, one address at a time, and writes "
+        "requests for them: a place, a value and what would prove something. The engine "
+        "checks each against its rules, sends it through the scan like any other request, "
+        "and code decides what the answer showed — a model's word is never a finding. "
+        "Without the destructive authorization it may only look (a GET of a path) and ask "
+        "a place as another account; with it, it writes values and requests by POST, PUT "
+        "and PATCH, each of which does what the request does. Never DELETE, never another "
+        "host. An excerpt of the answers to its own requests is shown to the model, masked "
+        "and cut: that is content of the target at the model's provider",
+    ),
 )
 
 FAMILIES: dict[str, Family] = {f.key: f for f in _ALL}
@@ -261,6 +280,11 @@ class Situation:
     graphql_mutations: int = 0
     # Checks switched off in Scan configuration.
     disabled: frozenset[TestClass] = field(default_factory=frozenset)
+    # Why no model may write requests for this project now ("" = one may):
+    # the project's switch, the AI level, a model, the license, the month's
+    # cap (app/ai/composer.py). The default is what a caller that did not
+    # ask is told.
+    model_requests: str = "nobody asked whether a model may write requests for this project"
 
 
 def unavailable(family: Family, s: Situation) -> str:
@@ -272,6 +296,12 @@ def unavailable(family: Family, s: Situation) -> str:
             "it sends state-changing requests, and the project does not carry the "
             "destructive authorization (or the license does not include it)"
         )
+    if family.kind == MODEL:
+        if s.model_requests:
+            return s.model_requests
+        if not (s.pages or s.functions):
+            return "no round has found the target's pages yet: a reconnaissance comes first"
+        return ""
     if family.kind in (RECON, CHECKS):
         left = [c for c in family.checks if c not in s.disabled]
         if not left:
@@ -365,6 +395,7 @@ def plan_arguments(chosen: list[Family], s: Situation) -> dict[str, Any]:
         "destructive": s.destructive
         and (
             bool(attack)
+            or MODEL_REQUESTS in keys
             or ZAP_ACTIVE in keys
             or GRAPHQL_FIELDS in keys
             or GRAPHQL_MUTATIONS in keys
@@ -375,6 +406,8 @@ def plan_arguments(chosen: list[Family], s: Situation) -> dict[str, Any]:
         # The mutations an earlier round noted are listed — each by name —
         # only for the family that sends them.
         "graphql_mutations": GRAPHQL_MUTATIONS in keys and s.destructive,
+        # A model writes requests: read-only where the keys are not held.
+        "model_requests": MODEL_REQUESTS in keys and not s.model_requests,
     }
 
 

@@ -495,3 +495,32 @@
   title: "CSP: *"
   verdict: "true"
   note: "A file's page (/<owner>/<repository>/src/branch/main/README.md) is sent with Content-Security-Policy: frame-src 'self' — a policy that restricts frames and nothing else, which is what each of ZAP's four alerts says of it."
+
+# ── Kestrel Parcels, the benchmark's own (both), each read in standin/shop.py ─
+# and seen on the built image. Its numbered list is what it has on purpose;
+# these are true of it beside that, in the twin as well: it is a small server
+# of the standard library, and sets nothing it was not written to set.
+- target: "standin*"
+  title: "Missing security header: *"
+  verdict: "true"
+  note: shop.py's _send writes Content-Type, Content-Length and what a handler hands it, and no security header.
+- target: "standin*"
+  title: "Version disclosure in server header"
+  verdict: "true"
+  note: "The Server header reads Kestrel/1.4 Python/3.12: http.server appends its own version."
+- target: "standin*"
+  title: "No security.txt published"
+  verdict: "true"
+  note: /.well-known/security.txt answers 404; shop.py has no such address.
+- target: "standin*"
+  title: "Sign-in does not limit wrong passwords for one account"
+  verdict: "true"
+  note: POST /session counts nothing; the hardened twin changes what a wrong sign-in is told, not how often one may be sent.
+- target: "standin*"
+  title: "Form submits without an anti-CSRF token"
+  verdict: "true"
+  note: The sign-in form of /signin has a name and a password field and no token.
+- target: "standin*"
+  title: "Authenticated page served without Cache-Control: no-store"
+  verdict: "true"
+  note: No answer of shop.py carries Cache-Control.
