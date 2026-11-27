@@ -120,7 +120,7 @@ describe("a web target's page", () => {
       expect(screen.queryByRole("heading", { name: elsewhere })).not.toBeInTheDocument();
     }
     expect(await screen.findByRole("tab", { name: "Runs, 0" })).toBeInTheDocument();
-    expect(tabNames()).toEqual(["Overview", "Findings, 0 open", "Runs, 0", "Coverage", "Settings", "Activity"]);
+    expect(tabNames()).toEqual(["Overview", "Findings, 0 open", "Runs, 0", "Coverage", "Design", "Settings", "Activity"]);
     // One state in the header, in place of the Verified, READY and Actionable badges.
     expect(screen.getByRole("button", { name: /^Ready to scan/ })).toBeInTheDocument();
     expect(screen.queryByText("Actionable")).not.toBeInTheDocument();
@@ -190,6 +190,7 @@ describe("a web target's page", () => {
       "Findings · 0",
       "Runs · 0",
       "Coverage",
+      "Design",
       "Settings",
       "Activity",
     ]);

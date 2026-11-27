@@ -330,7 +330,71 @@ export interface AiMonth {
   by_role: Record<string, number>;
   /** 0: no cap. */
   cap: number;
+  /** The same in money (US dollars), at each model's price. */
+  cost?: number;
+  cost_by_role?: Record<string, number>;
+  /** By the seat that was asked: planning, run, reading. */
+  cost_by_seat?: Record<string, number>;
+  /** The month's cap in money; 0: none. */
+  cost_cap?: number;
+  /** Models that were asked and have no price: their tokens count as nothing in the sum. */
+  unpriced?: string[];
   reached: boolean;
+}
+
+export type AiSeatKey = "planning" | "run" | "reading";
+
+/** One of the three seats and the model in it. */
+export interface AiSeat {
+  seat: AiSeatKey;
+  title: string;
+  does: string;
+  /** What was put in it; "" = the planning seat's model answers it. */
+  own: string;
+  model: string;
+  own_address: boolean;
+}
+
+/** One role of the table: where it sits, and where the table puts it. */
+export interface AiRole {
+  role: string;
+  title: string;
+  often: string;
+  seat: AiSeatKey;
+  effort: string;
+  default_seat: AiSeatKey;
+  default_effort: string;
+  moved: boolean;
+  model: string;
+}
+
+export interface AiPreset {
+  key: string;
+  title: string;
+  does: string;
+  planning: string;
+  run: string;
+  reading: string;
+}
+
+/** A model's price, US dollars a million tokens. */
+export interface AiPrice {
+  model: string;
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  source: "saved" | "built-in" | "none";
+  in_use: boolean;
+}
+
+/** `PUT /ai/settings/models`. A member left out keeps what is saved. */
+export interface AiModelsChange {
+  run_model?: string;
+  reading_model?: string;
+  roles?: Record<string, { seat?: AiSeatKey; effort?: string }>;
+  prices?: Record<string, { input: number; output: number }>;
+  monthly_cost_cap?: number;
 }
 
 /** Admin › AI settings (`GET /ai/settings`). The API key is write-only: this
@@ -360,6 +424,13 @@ export interface AiSettings {
   bulk_model: string;
   /** The most tokens a month may spend on models; 0 = no cap. */
   monthly_token_cap: number;
+  /** A model for each kind of work: the seats, the role table, the presets
+   *  on offer, each model's price, and the month's cap in money (0 = none). */
+  seats?: AiSeat[];
+  roles?: AiRole[];
+  presets?: AiPreset[];
+  prices?: AiPrice[];
+  monthly_cost_cap?: number;
   month: AiMonth;
   status: AiStatus;
   updated_at: string | null;
@@ -897,4 +968,112 @@ export interface PentestKnows {
     by_model: number;
     last: { family: string; by: string; why: string; fell_back: string } | null;
   };
+}
+
+
+// ── design documents (features/design) ───────────────────────────────────────
+
+/** A design document of a target: states and counts, never its text. */
+export interface DesignDocument {
+  id: string;
+  target_id: string;
+  filename: string;
+  source_format: string;
+  size: number;
+  pages: number;
+  replaces_id: string | null;
+  read_state: "none" | "queued" | "reading" | "read" | "failed";
+  /** Who reads it: "model", "built-in", or "" before it is read. */
+  reader: string;
+  /** Why the built-in reader answers where a model is configured. */
+  reader_note: string;
+  note: string;
+  read_at: string | null;
+  created_at: string;
+  uploaded_by_name: string;
+  sections: number;
+  sections_read: number;
+  sections_carried: number;
+  sections_by_model: number;
+  sections_fell_back: number;
+  items: number;
+  items_pending: number;
+  items_approved: number;
+  items_excluded: number;
+  /** Items a reader gave whose sentence is not in the section: not kept. */
+  dropped: number;
+}
+
+export type DesignItemStatus = "pending" | "approved" | "excluded";
+
+/** One thing a design document says, with the sentence it came from. */
+export interface DesignItem {
+  id: string;
+  target_id: string;
+  document_id: string | null;
+  number: number;
+  kind: string;
+  statement: string;
+  quote: string;
+  section_title: string;
+  page: number;
+  attributes: Record<string, string>;
+  links: { account?: string; account_confirmed?: boolean; function_ids?: string[]; functions_by?: string };
+  status: DesignItemStatus;
+  source: "model" | "built-in" | "person";
+  stale: boolean;
+}
+
+export interface DesignOverview {
+  documents: DesignDocument[];
+  /** By kind and by status. */
+  counts: Record<string, Partial<Record<DesignItemStatus, number>>>;
+  accounts: { label: string; title: string; rank: number }[];
+  reader: "model" | "built-in";
+  reader_note: string;
+  leaves_installation: boolean;
+  allow_design_to_model: boolean;
+  kinds: string[];
+  rules: Record<string, string[]>;
+}
+
+export type DesignVerdict = "broken" | "held" | "partly" | "not_tested" | "for_person";
+
+/** One approved rule of a target's design and how it stands. */
+export interface DesignRule {
+  id: string;
+  number: number;
+  kind: string;
+  statement: string;
+  quote: string;
+  section: string;
+  page: number;
+  role: string;
+  account: string;
+  verdict: DesignVerdict;
+  why: string;
+  where: string;
+  finding_ids: string[];
+}
+
+export interface DesignRuleLedger {
+  rules: DesignRule[];
+  total: number;
+  tested: number;
+  counts: Partial<Record<DesignVerdict, number>>;
+}
+
+export interface DesignCatalogProposal {
+  functions: { function_id: string; method: string; path: string; role: string | null; sensitivity: string | null; fields: unknown[]; rules: string[] }[];
+  new: { method: string; path: string; name: string }[];
+  functions_changed: number;
+  functions_added: number;
+}
+
+export interface DesignCompare {
+  never_seen: { method: string; path: string; rule: number; statement: string }[];
+  undocumented: { method: string; path: string; from: string }[];
+  undocumented_left_out: number;
+  roles_without_account: { item_id: string; role: string; suggested: string; rules: number[] }[];
+  scanned: boolean;
 }

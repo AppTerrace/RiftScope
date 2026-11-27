@@ -93,6 +93,8 @@ export interface Project {
   filters_in_scope?: boolean;
   /** The RoE lets a model write requests, where a round asks for it. */
   allow_model_requests?: boolean;
+  /** A design document may be read by a model outside the installation. */
+  allow_design_to_model?: boolean;
   /** A finding the scan's browser witnessed keeps a picture of the page. */
   keep_screenshots: boolean;
   /** The project's own AI level; null follows the installation's. */
