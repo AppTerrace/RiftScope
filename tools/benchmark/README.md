@@ -169,6 +169,17 @@ itself). A hosted model costs money and is sent content of the target —
 here, a container on this host. No run with a real model is stored in this
 repository yet.
 
+### Checking the plumbing with no model
+
+`scripted_model.py` is a dozen fixed rules behind an OpenAI-compatible
+address. Point a RiftScope at it (`RS_AI_MODE=self_hosted`,
+`RS_AI_BASE_URL=http://127.0.0.1:8791/v1`, `RS_AI_MODEL=scripted`,
+`RS_AI_LEVEL=full`) and `run.py --model-requests` exercises the whole path:
+the family in a round, each step read, screened, sent, judged and stored,
+the counts on the Pentest panel. It is not a model. What it finds says
+nothing about what a model adds, and a run with it is never stored as a
+comparison.
+
 ## The same run, again
 
 One run says what was found; it does not say whether the next would find the

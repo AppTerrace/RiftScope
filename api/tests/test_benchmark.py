@@ -436,3 +436,35 @@ def test_the_comparison_says_what_a_model_that_writes_requests_bought() -> None:
     assert "No verdict" in compare.verdict({"no-ai": row([9])})
     # The three conditions differ in the level and in who may write, and in nothing else.
     assert [c[1:] for c in compare.CONDITIONS] == [("none", False), ("full", False), ("full", True)]
+
+
+def test_the_scripted_stand_in_reads_the_case_file_a_model_is_handed(monkeypatch) -> None:
+    """``scripted_model.py`` checks the plumbing on a running RiftScope with
+    no model. It reads the composer's own prompt: where that changes, this
+    says so before a benchmark run does."""
+    import scripted_model
+
+    from app.ai import composer
+    from tests.test_ai_safety import FakeProvider
+
+    from .test_composed import _session
+    from .test_composer import _cases, _composer
+
+    provider = FakeProvider(scripted_model.step_for)
+    monkeypatch.setattr(composer, "model_provider", lambda _settings: provider)
+    writer, session = _composer(), _session()
+    writer.work(session, _cases("/go?to=/home", "/file?name=a.txt", "/render?name=Mira"))
+    ends = {r.about: r.end for r in writer.records if r.end in ("finding", "lead")}
+    # (The file page's parameter is called "name": its rule for a name writes
+    # a template's arithmetic there, which shows nothing. Rules are not judgement.)
+    assert ends == {"GET /go": "finding", "GET /render": "finding"}
+    # Without both keys it writes no value: it asks as nobody, and then stops.
+    writer, session = _composer(), _session(both_keys=False)
+    writer.work(session, _cases("/api/orders/5?x=1"))
+    assert [r.oracle for r in writer.records if r.oracle] == ["served_to_another"]
+    assert writer.records[-1].end == "done"
+    # Any other asker is given nothing to take.
+    assert scripted_model.step_for("Put first the moves most likely to show a weakness.") == {
+        "done": True,
+        "why": "nothing more without both keys",
+    }

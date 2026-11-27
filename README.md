@@ -2584,6 +2584,36 @@ approved scan, a schedule) is checked again when it starts.
   start; and the web server sends a Content-Security-Policy and revalidates
   the HTML shell.
 
+- **A model that writes requests, inside the guard** *(done; not yet
+  measured with a model)*: plan and progress in
+  `docs/plan-2026-11-27-model-attacker.md`, flow in `docs/scan-flow.md`,
+  section 7.
+  - **Without a model, for every edition.** A coverage ledger: what became
+    of every place a run knew, by family of tests — tested, or not and why
+    (`api/app/scanning/ledger.py`, `scans.ledger`); the Pentest panel and
+    the report's method say how many. The engine's own order of places by
+    what a name and a value suggest, with those a marker changed nothing at
+    last (`scanning/ranking.py`). A finding for a CVE the feed marks as
+    known to be exploited says so and is proposed a band higher.
+  - **The composer** (`api/app/ai/composer.py`), off by default. In a round
+    that holds the family *Requests a model writes*, a model is shown one
+    address at a time and writes a step: a place, a value, an oracle. The
+    engine screens it before anything is sent (`scanning/composed.py`: both
+    keys for any value or any method but GET, never DELETE, no host or
+    e-mail address a third party owns, a value held to the attack values'
+    lint or to its oracle's narrow rule), sends it through the scan's
+    client, and an oracle — code — says what the answer showed
+    (`scanning/oracles.py`). A model's word is never a finding. It needs the
+    project's switch, the Full AI level, a licensed model, and a person who
+    approves the round; an engagement runs it only where it names the
+    family. Every step is kept (`ai_steps`).
+  - **What is not shown.** That a model finds more this way than the engine
+    does without it. The comparison is written (`tools/benchmark/compare.py`)
+    and the benchmark has an application of its own no model has read about
+    (`tools/benchmark/standin/`), but no run with a real model has been
+    made: every test of the composer uses a stand-in that answers from a
+    script.
+
 ## Repository layout
 
 ```
