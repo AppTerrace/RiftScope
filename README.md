@@ -379,7 +379,10 @@ approved scan, a schedule) is checked again when it starts.
     of its router, and asks for each address once by GET; pages kept at one
     path are told apart by the parameter that routes them; crawled pages
     with parameters go to Nuclei; the GET calls the browser saw are asked
-    about by the object-access check in the same run.
+    about by the object-access check in the same run. An address that
+    answers as an API is kept with those calls, and a list is followed to
+    one of its objects (`/api/orders` to `/api/orders/17`); a path the
+    script names that is one of its router's views is the browser's to open.
 - **AI input testing** *(done)*: does the server keep the rules its pages
   state? Three steps, each a person's decision:
   1. **The input inventory.** A crawl records every control its pages ask a
@@ -983,9 +986,13 @@ approved scan, a schedule) is checked again when it starts.
 - **Crawl** *(done)*: a scan can opt in to a bounded, same-origin crawl — GET
   only, through the scan's client, following links, GET forms, robots.txt and
   sitemap.xml, never excluded paths or logout links, stopping at a page cap and
-  depth cap set in Scan configuration (30 pages, 2 links deep by default). The
-  per-page checks run on every page found, and parameter names seen on a page
-  join that page's reflection and redirect probes. Focus scans do not crawl.
+  depth cap set in Scan configuration (30 pages, 2 links deep by default). An
+  address that turns out to be no page — an API's answer, a redirect elsewhere,
+  an error — is counted beside the page cap, as many again, and what looks
+  like a page is asked first. The per-page checks run on every address that
+  answered, and parameter names seen on a page join that page's reflection
+  and redirect probes; an address that sent the visitor elsewhere is asked
+  whether one of its own parameters decides where. Focus scans do not crawl.
 - **Scope is host and port** *(done)*: the target's port plus 80 and 443. The
   egress policy, the built-in client and the forward proxy all refuse another
   port. Nuclei runs with `-pt http`, because its other protocol types open
