@@ -80,8 +80,13 @@ def focus_scope_endpoints(db: Session, target: Target, function_ids: list[uuid.U
                 # Per method that writes: the fields of its body, where the
                 # specification states them (app/specs/parsers.py).
                 "bodies": {},
+                # The methods a person said only read, though they are sent
+                # with a body (a search by POST): never any but POST.
+                "reads_only": [],
             }
             scoped.append(entry)
+        if fn.reads_only and fn.method == "POST" and "POST" not in entry["reads_only"]:
+            entry["reads_only"].append("POST")
         if fn.method not in entry["methods"]:
             entry["methods"].append(fn.method)
         fields = [

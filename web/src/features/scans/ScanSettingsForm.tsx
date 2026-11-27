@@ -17,6 +17,7 @@ import { toast } from "@/lib/toast";
 import type { ScanIntensity, ScanProfile } from "@/lib/types";
 import type { AiProposal } from "@/lib/types_ext";
 import { PortsField } from "./PortsField";
+import { AttackerProfilePicker } from "./AttackerProfile";
 import { PresetPicker } from "./PresetPicker";
 import { whoCanAllow } from "./scanWords";
 import { BASELINE, type PlannerSuggestion, type ScanForm } from "./useScanForm";
@@ -63,6 +64,7 @@ export function ScanSettingsForm({ form, refusal }: { form: ScanForm; refusal?: 
   if (f.range) return <RangeScanForm form={f}>{refusal}</RangeScanForm>;
   return (
     <div className="space-y-4">
+      <AttackerProfilePicker form={f} />
       <div className="flex flex-wrap items-end justify-between gap-2">
         <PresetPicker onPick={f.applyPreset} />
         <SuggestButton form={f} />

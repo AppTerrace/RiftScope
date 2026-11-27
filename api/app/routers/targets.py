@@ -75,6 +75,7 @@ from app.schemas import (
     TargetBulkOut,
     TargetBulkRowOut,
     TargetCreateIn,
+    TargetFactOut,
     TargetIdentityCreateIn,
     TargetIdentityIn,
     TargetIdentityOut,
@@ -766,6 +767,18 @@ def _identity_or_404(db: DbSession, target: Target, identity_id: uuid.UUID) -> T
     if identity is None or identity.target_id != target.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such account of this target")
     return identity
+
+
+@router.get("/targets/{target_id}/facts", response_model=list[TargetFactOut])
+def list_target_facts(target_id: uuid.UUID, user: TReader, db: DbSession) -> list[TargetFactOut]:
+    """What scans have learned about this target, the latest seen first: a
+    technology, the database an error named, a filter in front, where a
+    value is written back or run, where a credential stands (its kind and
+    place, never its value)."""
+    from app.scanning import facts
+
+    target = get_target_or_404(db, user, target_id)
+    return [TargetFactOut.model_validate(row) for row in facts.of_target(db, target.id)]
 
 
 @router.get("/targets/{target_id}/identities", response_model=list[TargetIdentityOut])

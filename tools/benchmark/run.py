@@ -141,7 +141,10 @@ def main() -> int:
         metavar="NAME=URL",
         help="where RiftScope reaches a target, if not this host's loopback",
     )
-    ap.add_argument("--round-limit", type=float, default=2400.0, help="seconds a round may run")
+    # ZAP's attack alone may take 30 minutes (zap_active_timeout_seconds), and
+    # with a request budget of 50,000 it is the clock that ends it, not the
+    # budget: a round is given that and the stages around it.
+    ap.add_argument("--round-limit", type=float, default=5400.0, help="seconds a round may run")
     ap.add_argument(
         "--jobs",
         type=int,

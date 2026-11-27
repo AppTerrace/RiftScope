@@ -65,7 +65,7 @@ from app.enums import (
     TestClass,
 )
 from app.models import CatalogFunction, Scan, Target, TargetIdentity
-from app.scanning import header_rules, nuclei, target_settings, wordlists
+from app.scanning import attack_values, header_rules, nuclei, target_settings, wordlists
 from app.scanning import settings as scan_settings
 
 # The key the fingerprint is stored under in a plan document.
@@ -92,6 +92,7 @@ _NOT_IN_A_PLAN = frozenset({"max_concurrent_scans", "second_approver", "apk_rule
 # What each part is called when a person is told it changed.
 LABELS: dict[str, str] = {
     "probe_lists": "the probe lists",
+    "attack_values": "the values the attack classes send",
     "header_rules": "the header rules",
     "engine_settings": "Scan configuration",
     "target_settings": "the target's scan settings",
@@ -265,6 +266,12 @@ class Basis:
         lists = self._probe_lists(classes)
         if lists is not None:
             out["probe_lists"] = lists
+        if classes & _SENDS_ATTACK_VALUES:
+            # Only where the set is not the built-in one: a plan made before
+            # values could be added keeps the fingerprint it was given.
+            values = attack_values.load(self.db).digest()
+            if values != attack_values.DEFAULT.digest():
+                out["attack_values"] = values
         if TestClass.SECURITY_HEADERS.value in classes:
             out["header_rules"] = self._header_rules()
         if TestClass.NUCLEI.value in classes:
@@ -280,6 +287,16 @@ def fingerprint(db: Session, target: Target, test_classes: list[str]) -> dict[st
 # (app/scanning/api_objects.py): a plan that holds it, for a scan scoped to
 # functions, is a plan for the target's accounts as one of the account
 # checks is.
+# The classes that send what a set of attack values holds
+# (app/scanning/attack_values.py): a plan made with one set is stale under
+# another.
+_SENDS_ATTACK_VALUES = frozenset(
+    {
+        DestructiveClass.ACTIVE_SQL_INJECTION.value,
+        DestructiveClass.COMMAND_INJECTION.value,
+        TestClass.INJECTION_PROBES.value,
+    }
+)
 _WRITES_AS_ACCOUNTS = DestructiveClass.API_ACCESS_CONTROL.value
 # …and the class that sends the target's own sign-in wrong sign-ins
 # (app/scanning/signin_tests.py), for an account of the target: the
@@ -298,6 +315,9 @@ def classes_of(plan: dict[str, Any] | None) -> list[str]:
         classes.append(_WRITES_AS_ACCOUNTS)
     if _TESTS_SIGN_INS in (plan.get("destructive_classes") or []):
         classes.append(_TESTS_SIGN_INS)
+    for sends in (DestructiveClass.ACTIVE_SQL_INJECTION, DestructiveClass.COMMAND_INJECTION):
+        if sends.value in (plan.get("destructive_classes") or []):
+            classes.append(sends.value)
     return classes
 
 

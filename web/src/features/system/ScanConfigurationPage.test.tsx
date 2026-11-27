@@ -12,6 +12,7 @@ const SETTINGS = {
   rate_thorough: 8,
   request_timeout_seconds: 10,
   max_requests_per_scan: 5000,
+  max_scan_minutes: 240,
   user_agent: "RiftScope",
   nuclei_rate_limit: 20,
   nuclei_timeout_seconds: 3600,
@@ -134,6 +135,7 @@ describe("ScanConfigurationPage tabs", () => {
       "Nuclei templates",
       "Header rules",
       "Probe lists",
+      "Attack values",
       "APK rules",
       "History",
     ]);

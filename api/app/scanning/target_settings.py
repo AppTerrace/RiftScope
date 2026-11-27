@@ -13,6 +13,12 @@ an internal CA.
                                   Credentials belong in the target's login
                                   settings, which are encrypted; they always win
                                   over a header set here.
+  ``action_words``                words that mark a link of this target as
+                                  doing something when it is merely asked for
+                                  (``/keranjang/tambah``, ``?verwijder=1``),
+                                  beside the built-in list (scanning/
+                                  actions.py). Such a link is not requested by
+                                  a scan that may not change anything.
   ``accept_invalid_certificate``  let the scanner's requests to this target skip
                                   certificate verification, so a target with a
                                   self-signed or internal-CA certificate can be
@@ -55,6 +61,8 @@ if TYPE_CHECKING:
     from app.models import Target
 
 MAX_EXCLUDED_PATHS = 50
+MAX_ACTION_WORDS = 50
+MAX_ACTION_WORD_LENGTH = 40
 MAX_PATH_LENGTH = 512
 MAX_EXTRA_HEADERS = 20
 MAX_HEADER_VALUE = 1000
@@ -79,6 +87,7 @@ class TargetScanSettings(BaseModel):
     excluded_paths: tuple[str, ...] = Field(default=(), max_length=MAX_EXCLUDED_PATHS)
     max_rate_per_second: float | None = Field(default=None, ge=0.1, le=MAX_RATE)
     extra_headers: dict[str, str] = Field(default_factory=dict, max_length=MAX_EXTRA_HEADERS)
+    action_words: tuple[str, ...] = Field(default=(), max_length=MAX_ACTION_WORDS)
     accept_invalid_certificate: bool = False
     # The reset test: all three, or none.
     reset_url: str = Field(default="", max_length=MAX_PATH_LENGTH)
@@ -152,6 +161,32 @@ class TargetScanSettings(BaseModel):
                 out.append(path)
         return tuple(out)
 
+    @field_validator("action_words", mode="before")
+    @classmethod
+    def _action_words(cls, v: Any) -> Any:
+        """Lower-cased, each once. A word is letters and digits: it is matched
+        against the words of a path segment or a parameter name, which are
+        what is left when everything else is taken as a separator."""
+        if not isinstance(v, list | tuple):
+            return v
+        out: list[str] = []
+        for raw in v:
+            if not isinstance(raw, str):
+                raise ValueError("A word is text")
+            word = raw.strip().lower()
+            if not word:
+                continue
+            if not (2 <= len(word) <= MAX_ACTION_WORD_LENGTH) or not (
+                word.isascii() and word.isalnum()
+            ):
+                raise ValueError(
+                    f"{raw.strip()!r}: a word is 2 to {MAX_ACTION_WORD_LENGTH} letters or "
+                    "digits (a-z, 0-9), with nothing between them"
+                )
+            if word not in out:
+                out.append(word)
+        return tuple(out)
+
     @field_validator("extra_headers")
     @classmethod
     def _headers(cls, v: dict[str, str]) -> dict[str, str]:
@@ -194,6 +229,7 @@ class TargetScanSettings(BaseModel):
             "excluded_paths": self.excluded_paths,
             "extra_headers": dict(self.extra_headers),
             "verify_tls": not self.accept_invalid_certificate,
+            "action_words": self.action_words,
         }
 
 

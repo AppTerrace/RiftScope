@@ -296,6 +296,9 @@ def reap_lost(db: Session, *, timeout: float, confirm: float = CONFIRM_SECONDS) 
         scan.partial_reason = why
         scan.finished_at = finished
         scan.timeline = _salvaged_timeline(db, scan.id, why) or scan.timeline
+        # What its stages had written down before the executor went
+        # (app/scanning/checkpoints.py) is stored now.
+        kept = runner.salvage(db, scan)
         events.append(
             {
                 "action": "scan.interrupted",
@@ -307,6 +310,7 @@ def reap_lost(db: Session, *, timeout: float, confirm: float = CONFIRM_SECONDS) 
                     "reason": reason,
                     "runner": view.owner,
                     "silent_seconds": int(view.silent_seconds),
+                    **({"findings_kept": kept} if kept else {}),
                 },
             }
         )

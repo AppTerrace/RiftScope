@@ -90,6 +90,12 @@ services:
       RS_AI_MODEL: ${RS_AI_MODEL:-claude-opus-5-5}
       RS_AI_API_KEY: ${RS_AI_API_KEY:-}
       RS_AI_BASE_URL: ${RS_AI_BASE_URL:-}
+      # How much of the agents' work a model does (none, less, half, full),
+      # a second model for the agents that read findings, and the most
+      # tokens a month may spend (0: no cap). See .env.example.
+      RS_AI_LEVEL: ${RS_AI_LEVEL:-less}
+      RS_AI_BULK_MODEL: ${RS_AI_BULK_MODEL:-}
+      RS_AI_MONTHLY_TOKEN_CAP: ${RS_AI_MONTHLY_TOKEN_CAP:-0}
       # Minutes of work an accepted proposal stands in for, by agent, as JSON
       # (the AI Console's "time saved"): {"triage": 6, "reporter": 60}.
       RS_AI_MINUTES_SAVED: '${RS_AI_MINUTES_SAVED:-{}}'
@@ -168,6 +174,12 @@ services:
       RS_AI_MODEL: ${RS_AI_MODEL:-claude-opus-5-5}
       RS_AI_API_KEY: ${RS_AI_API_KEY:-}
       RS_AI_BASE_URL: ${RS_AI_BASE_URL:-}
+      # How much of the agents' work a model does (none, less, half, full),
+      # a second model for the agents that read findings, and the most
+      # tokens a month may spend (0: no cap). See .env.example.
+      RS_AI_LEVEL: ${RS_AI_LEVEL:-less}
+      RS_AI_BULK_MODEL: ${RS_AI_BULK_MODEL:-}
+      RS_AI_MONTHLY_TOKEN_CAP: ${RS_AI_MONTHLY_TOKEN_CAP:-0}
       # The callback listener's address as targets reach it (the `callback`
       # service below). Unset: no out-of-band check is planned.
       RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}

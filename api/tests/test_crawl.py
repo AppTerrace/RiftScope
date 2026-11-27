@@ -12,7 +12,7 @@ import pytest
 
 from app.enums import ScanIntensity, ScanProfile, ScanStatus, Severity, TestClass
 from app.rbac import Role
-from app.scanning import checks, wordlists
+from app.scanning import checks, place_probes, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.checks import CheckContext
 from app.scanning.crawl import MAX_PARAMS_PER_PAGE, SEED_REQUESTS, Crawler
@@ -324,21 +324,31 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     # The names the page itself shows, for both probes, and the reflection
     # check's one request with a made-up parameter.
     per_url += 2 * MAX_PAGE_PARAMS + 1
+    # …and, for a parameter a database complained about, the quote once and
+    # twice more.
+    per_url += 2 * checks.MAX_PARAM_FINDINGS
     # The injection probes: a bounded number of the page's known parameters.
     per_url += MAX_INJECTION_PARAMS * INJECTION_REQUESTS_PER_PARAM
     # The crawl's fetches, the per-page checks on every page it may find, and
     # up to ten discovered parameter names on each for both parameter probes.
     extra = (12 + SEED_REQUESTS) + per_url * 12 + 2 * MAX_PARAMS_PER_PAGE * 12
+    # …and the places beyond the query on the pages it may find
+    # (scanning/place_probes.py): a bounded number a run.
+    asked = set(plan.test_classes)
+    extra += place_probes.request_bound(asked, 13) - place_probes.request_bound(asked, 1)
     assert plan.estimated_requests == plain.estimated_requests + extra
 
     # Passive: no parameter probes, so discovered parameters add nothing.
     passive = [TestClass.SECURITY_HEADERS, TestClass.CORS_MISCONFIG]
     each = page + 2
     from app.scanning.checks import CORS_LOOKALIKE_REQUESTS
+    from app.scanning.crawl import MAX_SCRIPTS_MINED
 
-    # The CORS look-alike origins are asked once per run, not once per page.
+    # The CORS look-alike origins are asked once per run, not once per page;
+    # and a crawl reads a few of its pages' script files for the addresses
+    # they name (where no check reads them anyway).
     assert estimate_requests(passive, wl, urls=1, crawl_pages=5) == (
-        each + (5 + SEED_REQUESTS) + each * 5 + CORS_LOOKALIKE_REQUESTS
+        each + (5 + SEED_REQUESTS) + each * 5 + CORS_LOOKALIKE_REQUESTS + MAX_SCRIPTS_MINED
     )
 
 

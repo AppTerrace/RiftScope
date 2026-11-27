@@ -220,6 +220,17 @@
   verdict: "true"
   note: "Ten wrong passwords in a row for gordonb at /login.php are each sent back to the login, and the right password then signs in — at low and at impossible alike. (The lock DVWA's impossible level has is in its brute-force exercise, not at its own login.)"
 
+- target: "dvwa*"
+  title: "Permissive CORS policy (Access-Control-Allow-Origin: [*])"
+  endpoint: "/vulnerabilities/api/v2/user/"
+  verdict: "true"
+  note: "Checked on 27 November with curl on both containers: GET /vulnerabilities/api/v2/user/ with Origin: https://evil.example answers Access-Control-Allow-Origin: * and the users' names and levels as JSON — with a session and without one."
+- target: "dvwa*"
+  title: "XSLT Injection: parameter 'doc'"
+  endpoint: "/instructions.php"
+  verdict: "false"
+  note: "Read in the container's instructions.php on 27 November: doc is a key into a fixed list of four documents, any other value serves the README, and nothing is transformed. Asked with ZAP's kind of value (an xsl:value-of of the vendor) the page is the README, byte for byte the size of doc=x. The README names Apache, a word ZAP's rule takes for a processor's vendor."
+
 # ── DVWA at low only ────────────────────────────────────────────────────────
 - target: "dvwa"
   title: "Cookie set without Secure/HttpOnly/SameSite flags"
@@ -243,6 +254,11 @@
   endpoint: "/login.php"
   verdict: "true"
   note: "At low the PHPSESSID the login page set before the sign-in is the one that is signed in after it: the answer to the sign-in sets the same value again. (At impossible the page sets a new one.)"
+- target: "dvwa"
+  title: "Server fetches the address in parameter 'page'*"
+  endpoint: "/vulnerabilities/fi/"
+  verdict: "true"
+  note: "Checked on 26 November with a listener on the Docker bridge (172.17.0.1:8899): signed in as admin, GET /vulnerabilities/fi/?page=http://172.17.0.1:8899/hand-check-1 made the container (172.18.0.3) ask the listener for /hand-check-1, and the page came back with the listener's answer written into it. The file inclusion of the published list reaches other hosts as well as local files; the list names only the local case."
 
 # ── DVWA at impossible only ─────────────────────────────────────────────────
 - target: "dvwa-hardened"

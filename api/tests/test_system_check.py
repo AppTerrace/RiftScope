@@ -31,6 +31,8 @@ def host(monkeypatch):
         return {**found, "checked_at": "2026-11-26T00:00:00+00:00"}
 
     monkeypatch.setattr(system_check, "executor_environment", environment)
+    # …and without the outbound proxy the host these tests run on may have.
+    monkeypatch.setattr(system_check, "proxy_facts", lambda: {"schemes": [], "allowed": False})
     return found
 
 
@@ -105,6 +107,27 @@ def test_what_is_not_configured_is_off_not_a_problem(db, host, monkeypatch) -> N
     assert checks["mobsf"]["state"] == "off"
     assert checks["callback"]["state"] == "off"
     assert found["ok"] is True
+
+
+def test_an_outbound_proxy_for_the_process_that_scans_is_a_problem(db, host, monkeypatch) -> None:
+    """A scan cannot hold its connections to the address it vetted through a
+    proxy the environment names: its requests are refused, and the check says
+    so before a scan does."""
+    assert _by_key(system_check.run(db))["proxy"]["state"] == "ok"
+    monkeypatch.setattr(
+        system_check, "proxy_facts", lambda: {"schemes": ["https"], "allowed": False}
+    )
+    found = system_check.run(db)
+    check = _by_key(found)["proxy"]
+    assert check["state"] == "problem" and check["label"] == "Scan connections"
+    assert "HTTPS_PROXY" in check["says"] and "NO_PROXY" in check["fix"]
+    assert found["ok"] is False
+    # Knowingly: a warning, not a problem.
+    monkeypatch.setattr(
+        system_check, "proxy_facts", lambda: {"schemes": ["https"], "allowed": True}
+    )
+    found = system_check.run(db)
+    assert _by_key(found)["proxy"]["state"] == "warning" and found["ok"] is True
 
 
 def test_a_worker_speaks_for_its_own_host(db, host, monkeypatch) -> None:

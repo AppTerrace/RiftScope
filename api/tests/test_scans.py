@@ -671,8 +671,21 @@ def test_a_target_that_stops_answering_mid_scan_leaves_the_scan_partial(
     assert "refused or went unanswered in:" in second["partial_reason"]
     incomplete = {k for k, c in second["engines"].items() if not c["complete"]}
     assert incomplete, second["engines"]
-    for name in incomplete - {"transport_security"}:
-        assert "got no answer (connection reset by peer)" in second["engines"][name]["detail"]
+    # The check that was asking when it went says so; after ten requests in a
+    # row went unanswered the asking stops, and the checks after that are not
+    # run for a target that still does not answer.
+    said = {name: second["engines"][name]["detail"] for name in incomplete - {"transport_security"}}
+    for name, detail in said.items():
+        assert (
+            "got no answer (connection reset by peer)" in detail
+            or "the target left 10 requests in a row unanswered" in detail
+            or detail == "not run — the target was not answering"
+        ), (name, detail)
+    assert "not run — the target was not answering" in said.values()
+    assert "the target was not answering" in second["partial_reason"]
+    # It did not go on asking: about ten unanswered, and one more for each of
+    # the next three checks (plus what the transport check asks of other ports).
+    assert sent <= 6 + 10 + 3 + 6, sent
     # Nothing the first scan found in those checks is reported as gone.
     counts = second["summary"]["counts"]
     assert counts["no_longer_observed"] == 0 and counts["not_checked"] > 0, counts

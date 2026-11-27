@@ -24,15 +24,31 @@ from app.config import get_settings
 from app.deps import CurrentUser, DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
 from app.enums import BASELINE_TEST_CLASSES
-from app.models import ScanSettingsRow, ScanWordlistEntry, SecurityHeaderRule, User
+from app.models import (
+    ScanAttackValue,
+    ScanSettingsRow,
+    ScanWordlistEntry,
+    SecurityHeaderRule,
+    User,
+)
 from app.rbac import Permission, has_permission
 from app.routers import scan_presets
-from app.scanning import dispatch, header_rules, killswitch, monitor, wordlists
+from app.scanning import (
+    attack_values,
+    dispatch,
+    header_rules,
+    killswitch,
+    monitor,
+    wordlists,
+)
 from app.scanning import settings as scan_settings
 from app.scanning.header_rules import HeaderRule
 from app.scanning.normalize import cvss_score
 from app.scanning.settings import ScanSettings
 from app.schemas import (
+    AttackValueIn,
+    AttackValueOut,
+    AttackValuesOut,
     DefinitionSourceOut,
     HeaderRuleDrift,
     HeaderRuleIn,
@@ -302,6 +318,190 @@ def delete_nuclei_templates(actor: Manager, db: DbSession, request: Request) -> 
         )
         db.commit()
     return nuclei.availability(db)
+
+
+def _attack_values_payload(db: DbSession) -> AttackValuesOut:
+    from app.scanning import attacks
+
+    held = attack_values.load(db)
+    own = {
+        (row.tactic, row.text): row
+        for row in db.scalars(select(ScanAttackValue).order_by(ScanAttackValue.created_at))
+    }
+    listed = [
+        AttackValueOut(
+            id=own[v.key].id if v.key in own and v.source == attack_values.CUSTOM else None,
+            tactic=v.tactic,
+            text=v.text,
+            pair=v.pair,
+            context=v.context,
+            database=v.database,
+            system=v.system,
+            source=v.source,
+        )
+        for v in held
+    ]
+    # An administrator's own that is switched off is listed too, as off.
+    listed += [
+        AttackValueOut(
+            id=row.id,
+            tactic=row.tactic,
+            text=row.text,
+            pair=row.pair,
+            context=row.context,
+            database=row.database,
+            system=row.system,
+            source=attack_values.CUSTOM,
+            enabled=False,
+        )
+        for row in own.values()
+        if not row.enabled
+    ]
+    return AttackValuesOut(
+        values=listed,
+        tactics=list(attack_values.TACTICS),
+        refused=[
+            {"tactic": r.value.tactic, "text": r.value.text, "reasons": r.reasons}
+            for r in held.refused
+        ],
+        per_place={
+            attack_values.SQL_CONDITION: attacks.MAX_CONDITIONS_PER_POINT,
+            attack_values.SQL_PAUSE: attacks.MAX_SQL_PAUSES_PER_POINT,
+            attack_values.COMMAND_PRINT: attacks.MAX_PRINTS_PER_POINT,
+            attack_values.COMMAND_PAUSE: attacks.MAX_COMMAND_PAUSES_PER_POINT,
+            attack_values.TRAVERSAL_FILE: 2,
+        },
+        digest=held.digest(),
+    )
+
+
+@router.get("/attack-values", response_model=AttackValuesOut)
+def get_attack_values(_: Operator, db: DbSession) -> AttackValuesOut:
+    """What the attack classes write after a value: the built-in values,
+    those of an installed definition package, and the administrator's own —
+    each of which passed its tactic's lint (app/scanning/attack_values.py)."""
+    return _attack_values_payload(db)
+
+
+@router.post(
+    "/attack-values", response_model=AttackValueOut, status_code=http_status.HTTP_201_CREATED
+)
+def add_attack_value(
+    body: AttackValueIn, actor: Manager, db: DbSession, request: Request
+) -> AttackValueOut:
+    """Add a value to a tactic's. It is held to what the tactic promises —
+    one pause, one echo, a condition joined with AND and nothing else — and
+    refused, with the reason, where it breaks that. Adding one makes plans
+    that send the class stale: they were approved with the set as it was."""
+    value = attack_values.Value(
+        body.tactic,
+        body.text,
+        pair=body.pair,
+        context=body.context,
+        database=body.database,
+        system=body.system,
+        source=attack_values.CUSTOM,
+    )
+    reasons = attack_values.lint(value)
+    if reasons:
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, "; ".join(reasons))
+    if value.key in {v.key for v in attack_values.load(db)}:
+        raise HTTPException(http_status.HTTP_409_CONFLICT, "That value is already in the set")
+    row = ScanAttackValue(
+        tactic=value.tactic,
+        text=value.text,
+        pair=value.pair,
+        context=value.context,
+        database=value.database,
+        system=value.system,
+        created_by=actor.id,
+    )
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError as e:
+        db.rollback()
+        raise HTTPException(
+            http_status.HTTP_409_CONFLICT, "That value is already in the set"
+        ) from e
+    audit.record(
+        db,
+        actor=actor,
+        action="attack_value.add",
+        entity_type="scan_attack_value",
+        entity_id=row.id,
+        ip=client_ip(request),
+        details={"tactic": row.tactic, "text": row.text, "database": row.database},
+    )
+    db.commit()
+    return AttackValueOut(
+        id=row.id,
+        tactic=row.tactic,
+        text=row.text,
+        pair=row.pair,
+        context=row.context,
+        database=row.database,
+        system=row.system,
+        source=attack_values.CUSTOM,
+    )
+
+
+@router.patch("/attack-values/{value_id}", response_model=AttackValueOut)
+def switch_attack_value(
+    value_id: uuid.UUID,
+    body: WordlistEntryPatch,
+    actor: Manager,
+    db: DbSession,
+    request: Request,
+) -> AttackValueOut:
+    """Switch one of the administrator's own values on or off."""
+    row = db.get(ScanAttackValue, value_id)
+    if row is None:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "Value not found")
+    if body.enabled is not None and body.enabled != row.enabled:
+        row.enabled = body.enabled
+        audit.record(
+            db,
+            actor=actor,
+            action="attack_value.update",
+            entity_type="scan_attack_value",
+            entity_id=row.id,
+            ip=client_ip(request),
+            details={"tactic": row.tactic, "text": row.text, "enabled": row.enabled},
+        )
+        db.commit()
+    return AttackValueOut(
+        id=row.id,
+        tactic=row.tactic,
+        text=row.text,
+        pair=row.pair,
+        context=row.context,
+        database=row.database,
+        system=row.system,
+        source=attack_values.CUSTOM,
+        enabled=row.enabled,
+    )
+
+
+@router.delete("/attack-values/{value_id}", status_code=http_status.HTTP_204_NO_CONTENT)
+def remove_attack_value(
+    value_id: uuid.UUID, actor: Manager, db: DbSession, request: Request
+) -> Response:
+    row = db.get(ScanAttackValue, value_id)
+    if row is None:
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "Value not found")
+    audit.record(
+        db,
+        actor=actor,
+        action="attack_value.remove",
+        entity_type="scan_attack_value",
+        entity_id=row.id,
+        ip=client_ip(request),
+        details={"tactic": row.tactic, "text": row.text},
+    )
+    db.delete(row)
+    db.commit()
+    return Response(status_code=http_status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/scan-wordlists", response_model=WordlistsOut)

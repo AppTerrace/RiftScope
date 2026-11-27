@@ -186,7 +186,15 @@ def test_the_compose_files_hand_the_ai_settings_to_the_processes_that_ask() -> N
 
     import yaml
 
-    names = ("RS_AI_MODE", "RS_AI_MODEL", "RS_AI_API_KEY", "RS_AI_BASE_URL")
+    names = (
+        "RS_AI_MODE",
+        "RS_AI_MODEL",
+        "RS_AI_API_KEY",
+        "RS_AI_BASE_URL",
+        "RS_AI_LEVEL",
+        "RS_AI_BULK_MODEL",
+        "RS_AI_MONTHLY_TOKEN_CAP",
+    )
     root = pathlib.Path(__file__).resolve().parents[2]
     for path, services in (
         ("compose.yaml", ("api", "worker")),

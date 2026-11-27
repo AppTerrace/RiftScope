@@ -42,7 +42,14 @@ from app.models import (
 )
 from app.rbac import Permission, has_permission
 from app.scanning import dispatch
-from app.schemas import DocumentOut, ProjectCreateIn, ProjectOut, ProjectRowOut, ProjectUpdateIn
+from app.schemas import (
+    DocumentOut,
+    ProjectAiLevelIn,
+    ProjectCreateIn,
+    ProjectOut,
+    ProjectRowOut,
+    ProjectUpdateIn,
+)
 from app.scoping import can_see_organization, get_project_or_404, visible_projects
 from app.serializers import document_out, project_out
 
@@ -182,6 +189,8 @@ def update_project(
         "allow_private_ips",
         "allow_metadata_ip",
         "allow_port_scan",
+        "allow_proof",
+        "filters_in_scope",
         "keep_screenshots",
     ):
         if field in data:
@@ -333,8 +342,10 @@ def authorize_destructive(
 def revoke_destructive(
     project_id: uuid.UUID, actor: Manager, db: DbSession, request: Request
 ) -> ProjectOut:
-    """Withdraw destructive authorization. In-flight scans keep their own grant;
-    new destructive scans are refused once this is revoked."""
+    """Withdraw destructive authorization. New destructive scans are refused
+    from now on, and a destructive scan that is running ends: here at once
+    where this process runs it, within a poll where a worker does. What it had
+    found is kept."""
     eng = get_project_or_404(db, actor, project_id)
     if eng.allow_destructive:
         eng.allow_destructive = False
@@ -349,6 +360,52 @@ def revoke_destructive(
             project_id=eng.id,
             ip=client_ip(request),
             details={},
+        )
+        db.commit()
+        # One of the two keys is gone: what was sending under it stops now.
+        dispatch.enforce_gate(db)
+    return project_out(eng)
+
+
+@router.put("/{project_id}/ai-level", response_model=ProjectOut)
+def set_ai_level(
+    project_id: uuid.UUID,
+    body: ProjectAiLevelIn,
+    actor: Manager,
+    db: DbSession,
+    request: Request,
+) -> ProjectOut:
+    """How much of the AI layer's work a model does for this project (No AI,
+    Less, Half, Full — app/ai/levels.py). Null follows the installation's
+    level. A project may ask for less than the installation allows; a level
+    above it is refused, since it would only read as the installation's.
+    Whatever the project's state: this is about what is spent, not about
+    what is authorized."""
+    from app.ai import levels as ai_levels
+    from app.ai import service as ai_service
+
+    eng = get_project_or_404(db, actor, project_id)
+    most = ai_levels.parse(ai_service.settings_for(db).ai_level)
+    if body.level is not None and ai_levels.rank(ai_levels.AiLevel(body.level)) > ai_levels.rank(
+        most
+    ):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"The installation's AI level is {ai_levels.LABEL[most]}: a project can choose "
+            "that or less",
+        )
+    before = eng.ai_level
+    if before != body.level:
+        eng.ai_level = body.level
+        audit.record(
+            db,
+            actor=actor,
+            action="project.ai_level",
+            entity_type="project",
+            entity_id=eng.id,
+            project_id=eng.id,
+            ip=client_ip(request),
+            details={"from": before, "to": body.level},
         )
         db.commit()
     return project_out(eng)

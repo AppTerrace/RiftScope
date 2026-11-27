@@ -29,7 +29,7 @@ import yaml
 
 from app.enums import Severity
 from app.offline.package import API_VERSION
-from app.scanning import wordlists
+from app.scanning import attack_values, wordlists
 from app.scanning.header_rules import HeaderRule
 
 MAX_YAML_BYTES = 2 * 1024 * 1024
@@ -37,6 +37,7 @@ MAX_DEPTH = 40
 MAX_FILES = 2000
 
 KINDS = (
+    "AttackValueSet",
     "ProbeList",
     "HeaderRuleSet",
     "PageSignatureSet",
@@ -50,10 +51,11 @@ KINDS = (
 # The kinds this engine reads, by the package that carries them.
 READ = {
     "web-rules": ("HeaderRuleSet",),
-    "probe-lists": ("ProbeList",),
+    "probe-lists": ("ProbeList", "AttackValueSet"),
     "apk-rules": ("ApkRuleSet",),
 }
 KIND_LABELS = {
+    "AttackValueSet": "attack values",
     "HeaderRuleSet": "security-header rules",
     "ProbeList": "probe lists",
     "ApkRuleSet": "APK rule classification",
@@ -108,6 +110,9 @@ class Definitions:
     # category -> (value, body signature or None), in the package's order.
     probes: dict[str, tuple[tuple[str, str | None], ...]] = field(default_factory=dict)
     apk_rules: dict[str, VendorApkRule] | None = None
+    # What the attack classes write after a value, beside what is built in
+    # (app/scanning/attack_values.py): each passed its tactic's lint.
+    attack_values: tuple[attack_values.Value, ...] = ()
     # How many files of each kind the package holds.
     kinds: dict[str, int] = field(default_factory=dict)
 
@@ -247,6 +252,33 @@ def _probe_list(spec: dict, where: str) -> tuple[str, list[tuple[str, str | None
     return category, out
 
 
+def _attack_values(spec: dict, where: str) -> list[attack_values.Value]:
+    """The values of one ``AttackValueSet``. One that breaks what its tactic
+    promises fails the whole package, with the reason: a signed package is
+    held to the lint an administrator's own value is held to."""
+    out: list[attack_values.Value] = []
+    for i, item in enumerate(_items(spec, "values", where)):
+        at = f"{where}: values[{i}]"
+        if not _flag(item.get("enabled"), f"{at}.enabled", True):
+            continue
+        value = attack_values.Value(
+            _text(item.get("tactic"), f"{at}.tactic", max_length=32),
+            _text(item.get("text"), f"{at}.text", max_length=attack_values.MAX_LENGTH),
+            pair=_text(
+                item.get("pair"), f"{at}.pair", max_length=attack_values.MAX_LENGTH, required=False
+            ),
+            context=_text(item.get("context"), f"{at}.context", max_length=16, required=False),
+            database=_text(item.get("database"), f"{at}.database", max_length=32, required=False),
+            system=_text(item.get("system"), f"{at}.system", max_length=16, required=False),
+            source=attack_values.VENDOR,
+        )
+        reasons = attack_values.lint(value)
+        if reasons:
+            raise DefinitionError(f"{at}: {'; '.join(reasons)}")
+        out.append(value)
+    return out
+
+
 def _apk_rules(spec: dict, where: str) -> list[VendorApkRule]:
     out: list[VendorApkRule] = []
     for i, item in enumerate(_items(spec, "rules", where)):
@@ -297,6 +329,7 @@ def parse_dir(package: str, content_dir: str) -> Definitions:
     headers: list[VendorHeaderRule] = []
     apk: list[VendorApkRule] = []
     probes: dict[str, list[tuple[str, str | None]]] = {}
+    values: list[attack_values.Value] = []
     for rel, full in _yaml_files(content_dir):
         try:
             with open(full, "rb") as fh:
@@ -330,6 +363,10 @@ def parse_dir(package: str, content_dir: str) -> Definitions:
             probes.setdefault(category, []).extend(entries)
         elif kind == "ApkRuleSet":
             apk += _apk_rules(spec, rel)
+        elif kind == "AttackValueSet":
+            values += _attack_values(spec, rel)
+    if values:
+        out.attack_values = tuple({v.key: v for v in values}.values())
     if not out.kinds:
         raise DefinitionError("the package holds no definition files")
     if "HeaderRuleSet" in out.kinds and package == "web-rules":

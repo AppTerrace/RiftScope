@@ -26,6 +26,7 @@ from app.enums import Confidence, Severity, TestClass
 from app.scanning import (
     access_matrix,
     active_probes,
+    exchanges,
     graphql_check,
     input_tests,
     jslibs,
@@ -34,7 +35,7 @@ from app.scanning import (
     reflection,
     session_checks,
 )
-from app.scanning.actions import action_word
+from app.scanning.actions import action_word, sends_a_message
 from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveFeed, CveHit
 from app.scanning.header_rules import DEFAULT_HEADER_RULES, HeaderRule
@@ -42,6 +43,7 @@ from app.scanning.normalize import RawFinding, cvss_base_score
 from app.scanning.policy import normalize_host
 from app.scanning.tls_check import check_tls_certificate
 from app.scanning.transport import (
+    MAX_BODY_BYTES,
     MAX_LARGE_BODY_BYTES,
     EgressDenied,
     RequestFailed,
@@ -1224,7 +1226,7 @@ def _action_link(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> 
     would repeat that change: the page is left alone, and the check says so."""
     if getattr(getattr(client, "ctx", None), "allow_destructive", False):
         return False
-    word = action_word(base_url)
+    word = action_word(base_url, getattr(client, "action_words", ()))
     if word is None:
         return False
     ctx.gaps.append(
@@ -1281,7 +1283,11 @@ def _page_params(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> 
 
     note(base_url, [])  # the names the address itself carries
     for form in doc.forms:
-        if form.method == "GET":
+        # (Not a form that would send a mail or a message each time: its
+        # fields are not probed — see app/scanning/actions.py.)
+        if form.method == "GET" and not sends_a_message(
+            (name, kind) for name, kind, _value in form.inputs
+        ):
             note(form.action, list(form.fields))
     for href in doc.links[:2000]:
         note(href, [])
@@ -1315,6 +1321,12 @@ def check_input_reflection(
     endpoint = urlsplit(base_url).path or "/"
     reported = 0
     cut: list[str] = []
+    # What each parameter of the page's own address holds: what a quote is
+    # written after when a database's complaint is asked about once more.
+    try:
+        own_values = dict(parse_qsl(urlsplit(base_url).query, keep_blank_values=True))
+    except ValueError:
+        own_values = {}
     # What any request carrying the probe is answered with, whatever the
     # parameter (a filter in front that refuses a quote): asked once, the
     # first time a probe gets an error, with a parameter that cannot exist.
@@ -1342,19 +1354,45 @@ def check_input_reflection(
                 if plain is not None and reflection.database_error(plain.text or "") is None:
                     dbms, line = db_error
                     reported += 1
+                    # A lead confirms itself: a quote ends a string in the
+                    # text of a query, and the same quote written twice is
+                    # one character of that string. An error that follows
+                    # the number of quotes is the query's own.
+                    held = own_values.get(field, "")
+                    once = _probe_page(client, _with_query(base_url, {field: held + "'"}), cut)
+                    twice = _probe_page(client, _with_query(base_url, {field: held + "''"}), cut)
+                    established = (
+                        once is not None
+                        and twice is not None
+                        and reflection.database_error(once.text or "") is not None
+                        and reflection.database_error(twice.text or "") is None
+                    )
                     yield RawFinding(
                         title=(
-                            f"Parameter '{field}' causes a database error (possible SQL injection)"
+                            f"SQL injection: a quote in parameter '{field}' breaks the query"
+                            if established
+                            else f"Parameter '{field}' causes a database error "
+                            "(possible SQL injection)"
                         ),
                         description=(
                             f"A quote character in '{field}' made the page show a syntax error "
-                            f"from {dbms}, which it does not show otherwise. The value is then "
-                            "being placed into the text of a query rather than passed as a "
-                            "parameter — the condition SQL injection needs. Nothing was sent "
-                            "beyond the quote: a human must confirm what can be done with it."
+                            f"from {dbms}, which it does not show otherwise. "
+                            + (
+                                "Asked again, the error came with one quote and not with two: "
+                                "the value is placed into the text of a query, where a doubled "
+                                "quote is one character of a string and a single one ends it. "
+                                "Whoever can end the string can write the rest of the query. "
+                                "Nothing was sent beyond the quotes, and nothing was read from "
+                                "the database."
+                                if established
+                                else "The value is then being placed into the text of a query "
+                                "rather than passed as a parameter — the condition SQL "
+                                "injection needs. Nothing was sent beyond the quote: a human "
+                                "must confirm what can be done with it."
+                            )
                         ),
                         severity=Severity.HIGH,
-                        confidence=Confidence.MEDIUM,
+                        confidence=Confidence.HIGH if established else Confidence.MEDIUM,
                         cwe="CWE-89",
                         owasp_category="A03:2021",
                         # AC:H: seen, not exploited.
@@ -1365,6 +1403,19 @@ def check_input_reflection(
                             f"Sent {field}={probe!r} -> HTTP {resp.status}; the response "
                             f"carries a syntax error from {dbms} that the page without the "
                             f"parameter does not:\n{line}"
+                            + (
+                                f"\nWith one quote after the value -> HTTP {once.status}, the "
+                                f"error again; with two -> HTTP {twice.status}, no error."
+                                if established and once is not None and twice is not None
+                                else ""
+                            )
+                        ),
+                        proof=(
+                            exchanges.proof(once, "one quote: the database complains")
+                            + exchanges.compared(twice, "two quotes: it does not")
+                            if established
+                            else exchanges.proof(resp, "the quote", around=line[:60])
+                            + exchanges.compared(plain, "the page as it is")
                         ),
                     )
                     continue  # the error is the finding; the status adds nothing
@@ -2840,8 +2891,17 @@ def check_api_exposure(
         # happens to carry the marker, it is still not documentation at this path.
         if matched is None or catch_all.matches(body, path):
             continue
-        if not ctx.found_specs and _is_a_specification(body):
-            ctx.found_specs.append({"path": path, "text": body})
+        if not ctx.found_specs:
+            whole = body
+            if _filled(resp, MAX_BODY_BYTES):
+                # A description of a real API is longer than a page is read
+                # to: cut short it is not a document, and was never kept.
+                # Asked for once more, to its end.
+                again = _safe_get(client, origin + path, max_body=MAX_LARGE_BODY_BYTES)
+                if again is not None and again.status == 200:
+                    whole = again.text or body
+            if _is_a_specification(whole):
+                ctx.found_specs.append({"path": path, "text": whole})
         yield RawFinding(
             title=f"API documentation exposed: {path}",
             description=(
@@ -2909,8 +2969,12 @@ def check_api_exposure(
 # pages (a site's pages share their bundles), and source maps asked for.
 MAX_SCRIPT_FETCHES = 12
 MAX_SOURCE_MAP_PROBES = 3
-# How much of one script is read: a bundle is far larger than a page.
-MAX_SCRIPT_BYTES = 1024 * 1024
+# How much of one script is read: a bundle is far larger than a page, and an
+# application drawn in the browser is one bundle of a megabyte or two — a
+# credential or a library's banner past the first megabyte was never seen.
+MAX_SCRIPT_BYTES = MAX_LARGE_BODY_BYTES
+# …and of a source map.
+MAX_SOURCE_MAP_BYTES = 2 * 1024 * 1024
 MAX_SCRIPTS_PER_PAGE = 40
 
 
@@ -3216,7 +3280,7 @@ def check_client_scripts(
         ctx.once.add(key)
         ctx.spent["maps"] = ctx.spent.get("maps", 0) + 1
         # A map is larger than its script: read as far as a file is read.
-        answer = _safe_get(client, map_url, max_body=MAX_LARGE_BODY_BYTES)
+        answer = _safe_get(client, map_url, max_body=MAX_SOURCE_MAP_BYTES)
         if answer is None or answer.status != 200:
             continue
         text = answer.text or ""

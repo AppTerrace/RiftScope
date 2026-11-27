@@ -70,7 +70,10 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         allow_private_ips=eng.allow_private_ips,
         allow_metadata_ip=eng.allow_metadata_ip,
         allow_port_scan=eng.allow_port_scan,
+        allow_proof=eng.allow_proof,
+        filters_in_scope=eng.filters_in_scope,
         keep_screenshots=eng.keep_screenshots,
+        ai_level=_ai_level(eng.ai_level),
         compliance_frameworks=list(compliance.chosen(eng.compliance_frameworks)),
         allow_destructive=eng.allow_destructive,
         destructive_authorized_by=eng.destructive_authorized_by,
@@ -78,6 +81,12 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         window_open=eng.window_start <= now < eng.window_end,
         created_at=eng.created_at,
     )
+
+
+def _ai_level(stored: str | None) -> str | None:
+    """A project's stored AI level, or None where it has none (or one this
+    version does not know)."""
+    return stored if stored in ("none", "less", "half", "full") else None
 
 
 def target_out(target: Target) -> TargetOut:

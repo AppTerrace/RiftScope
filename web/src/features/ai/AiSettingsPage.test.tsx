@@ -41,6 +41,11 @@ const settings = (over: Partial<AiSettings> = {}): AiSettings => ({
     { value: "disabled", unavailable: "" },
   ],
   hosted_models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
+  level: "less",
+  level_source: "environment",
+  bulk_model: "",
+  monthly_token_cap: 0,
+  month: { since: "2026-11-01T00:00:00Z", proposals: 0, tokens: 0, by_role: {}, cap: 0, reached: false },
   status: status(),
   updated_at: null,
   updated_by_name: null,
@@ -67,6 +72,10 @@ function serve(first: AiSettings, answer: (body: Record<string, unknown>) => unk
     if (path === "/system/entitlements") return entitlements("standard");
     if (method === "GET" && path === "/ai/settings") return first;
     if (method === "PUT" && path === "/ai/settings") {
+      puts.push(body as Record<string, unknown>);
+      return answer(body as Record<string, unknown>);
+    }
+    if (method === "PUT" && path === "/ai/settings/level") {
       puts.push(body as Record<string, unknown>);
       return answer(body as Record<string, unknown>);
     }
@@ -194,5 +203,73 @@ describe("AiSettingsPage", () => {
     const now = screen.getByRole("region", { name: "Answering now" });
     expect(within(now).getByText("Off")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Claude, hosted.*this installation is air-gapped/ })).toBeDisabled();
+  });
+
+  it("chooses how much of the work a model does, a second model and a month's cap", async () => {
+    const user = userEvent.setup();
+    const saved = { ...HOSTED, level: "half" as const, level_source: "saved" as const, bulk_model: "claude-haiku-5-5", monthly_token_cap: 2000000 };
+    const { puts } = serve(HOSTED, (body) => (body.level === null ? HOSTED : saved));
+    renderApp(<AiSettingsPage />, { permissions: ["system:manage"] });
+
+    const panel = await screen.findByRole("region", { name: "How much AI" });
+    expect(within(panel).getByRole("radio", { name: /^Less/ })).toBeChecked();
+    // A model answers: nothing says the level is idle.
+    expect(within(panel).queryByText("No model answers")).not.toBeInTheDocument();
+    // Nothing was saved, so there is nothing to give back.
+    expect(within(panel).queryByRole("button", { name: "Use the server's level" })).not.toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("radio", { name: /^Half/ }));
+    await user.type(within(panel).getByLabelText("Model for reading findings"), "claude-haiku-5-5");
+    await user.type(within(panel).getByLabelText("Most tokens a month"), "2000000");
+    await user.click(within(panel).getByRole("button", { name: "Save level" }));
+
+    const after = await screen.findByRole("region", { name: "How much AI" });
+    await within(after).findByRole("button", { name: "Use the server's level" });
+    expect(puts).toEqual([{ level: "half", bulk_model: "claude-haiku-5-5", monthly_token_cap: 2000000 }]);
+    expect(within(after).getByRole("radio", { name: /^Half/ })).toBeChecked();
+    expect(within(after).getByLabelText("Most tokens a month")).toHaveValue("2000000");
+
+    await user.click(within(after).getByRole("button", { name: "Use the server's level" }));
+    await vi.waitFor(() => expect(puts[1]).toEqual({ level: null, monthly_token_cap: null }));
+  });
+
+  it("shows what the month has spent as counts, and says when the cap is reached", async () => {
+    serve(
+      settings({
+        ...HOSTED,
+        level: "full",
+        monthly_token_cap: 100000,
+        month: {
+          since: "2026-11-01T00:00:00Z",
+          proposals: 42,
+          tokens: 120500,
+          by_role: { plans: 20500, reads_findings: 100000 },
+          cap: 100000,
+          reached: true,
+        },
+      }),
+    );
+    renderApp(<AiSettingsPage />, { permissions: ["system:manage"] });
+
+    const month = await screen.findByLabelText("This month");
+    expect(month).toHaveTextContent("120,500 / 100,000 tokens");
+    expect(month).toHaveTextContent("42 proposals by a model");
+    expect(month).toHaveTextContent("Planning 20,500");
+    expect(month).toHaveTextContent("Reading findings 100,000");
+    expect(month).not.toHaveTextContent("Apps and reports");
+    expect(month).toHaveTextContent("Cap reached: the built-in proposer answers");
+  });
+
+  it("says the level is idle while no model answers, and refuses a cap that is no number", async () => {
+    const user = userEvent.setup();
+    const { puts } = serve(settings());
+    renderApp(<AiSettingsPage />, { permissions: ["system:manage"] });
+
+    const panel = await screen.findByRole("region", { name: "How much AI" });
+    expect(within(panel).getByText("No model answers")).toBeInTheDocument();
+    await user.type(within(panel).getByLabelText("Most tokens a month"), "lots");
+    expect(within(panel).getByText("A whole number, or empty for no cap")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Save level" })).toBeDisabled();
+    expect(puts).toEqual([]);
   });
 });

@@ -3,8 +3,13 @@
 Every agent assembles its input as DATA (never instructions), redacts secrets and
 PII before any model sees it, asks a model (or a built-in deterministic proposer)
 for a structured suggestion, and writes an AiProposal for a human to approve or
-reject. The AI never acts on its own and never sends scan traffic — approval flows
+reject. No agent acts on its own and none sends scan traffic — approval flows
 through the same gated, deterministic mutations the rest of RiftScope uses.
+
+One part is not an agent: the director (app/ai/director.py). Inside a run it may
+ask a model, at the Half and Full levels, for the *order* of moves the approved
+plan already allows — by number, never an address or a value — and stores each
+answer (``ai_decisions``). The engine sends the moves; the model sends nothing.
 
 Providers are swappable so an air-gapped install can run a self-hosted model, use
 the built-in offline proposer, or disable AI entirely.

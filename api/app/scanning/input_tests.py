@@ -101,7 +101,7 @@ from urllib.parse import quote, quote_plus, urlencode, urljoin, urlsplit, urluns
 from app.enums import Confidence, Severity
 from app.scanning import forms, markup, pattern_safety, reflection, script_forms
 from app.scanning import inputs as inventory
-from app.scanning.actions import action_word
+from app.scanning.actions import NOWHERE, action_word
 from app.scanning.crawl import path_template
 from app.scanning.inputs import SUBMIT_HTTP, SUBMIT_SCRIPT, InputEntry
 from app.scanning.normalize import RawFinding
@@ -887,9 +887,9 @@ def valid_value(entry: Field, proposed: str | None = None) -> str:
         # The first real choice: a list often opens on an empty "Choose…".
         return next((o for o in entry.options if o), "")
     if kind == "email":
-        value = f"rs.{_token()}@example.com"
+        value = f"rs.{_token()}@{NOWHERE}"
     elif kind == "url":
-        value = "https://example.com/"
+        value = f"https://{NOWHERE}/"
     elif kind == "tel":
         value = "5550100"
     elif kind in _NUMERIC:
@@ -1096,10 +1096,10 @@ _BY_PURPOSE = {
 def _longer(entry: InputEntry, length: int) -> str:
     """A value of the field's own kind, ``length`` characters long."""
     if entry.kind == "email":
-        domain = "@example.com"
+        domain = f"@{NOWHERE}"
         return "r" * max(1, length - len(domain)) + domain
     if entry.kind == "url":
-        start = "https://example.com/"
+        start = f"https://{NOWHERE}/"
         return start + "a" * max(0, length - len(start))
     if entry.kind == "tel":
         return "5" * length

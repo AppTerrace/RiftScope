@@ -268,6 +268,8 @@ HUMAN_ONLY = {
     ("POST", "/api/ai/proposals/{proposal_id}/approve-and-start"),
     # Not an approval, but a statement that an assessment is over.
     ("POST", "/api/pentests/{pentest_id}/close"),
+    # Approving an engagement approves every round that stays inside it.
+    ("POST", "/api/pentests/{pentest_id}/engagement/approve"),
     ("POST", "/api/findings/{finding_id}/risk-accept"),
     ("POST", "/api/projects/{project_id}/destructive-authorization"),
     ("POST", "/api/system/resume"),

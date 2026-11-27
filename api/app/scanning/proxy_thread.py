@@ -23,12 +23,18 @@ class ProxyThread:
         halt_check: Callable[[], bool] | None = None,
         resolver: Callable[[str], list[str]] | None = None,
         excluded_paths: tuple[str, ...] = (),
+        max_requests: int | None = None,
+        rate: float | None = None,
     ) -> None:
         self.ctx = ctx
         self.halt_check = halt_check
         self.resolver = resolver  # None = the proxy's own (the system resolver)
         # The target's excluded path prefixes, refused on plain HTTP.
         self.excluded_paths = tuple(excluded_paths)
+        # What is left of the run's request budget, and the rate the engine
+        # was told: both held by the proxy as well (see EgressProxy).
+        self.max_requests = max_requests
+        self.rate = rate
         self.proxy: EgressProxy | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -50,7 +56,12 @@ class ProxyThread:
         # proxy does not have to wait out a lookup that is still in flight.
         lookups = ThreadPoolExecutor(max_workers=8, thread_name_prefix="scope-proxy-dns")
         loop.set_default_executor(lookups)
-        options: dict = {"halt_check": self.halt_check, "excluded_paths": self.excluded_paths}
+        options: dict = {
+            "halt_check": self.halt_check,
+            "excluded_paths": self.excluded_paths,
+            "max_requests": self.max_requests,
+            "rate": self.rate,
+        }
         if self.resolver is not None:
             options["resolver"] = self.resolver
         try:

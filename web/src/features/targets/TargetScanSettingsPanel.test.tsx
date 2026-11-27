@@ -64,6 +64,7 @@ describe("TargetScanSettingsPanel", () => {
     const calls = renderPanel(target());
     expect(screen.getByText("Defaults")).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Excluded paths"), "/admin/{enter}/private");
+    await userEvent.type(screen.getByLabelText("Words for links that change something"), "Tambah, hapus tambah");
     await userEvent.type(screen.getByLabelText("Maximum requests per second"), "1.5");
     await userEvent.type(screen.getByLabelText("Extra request headers"), "X-Pentest: acme");
     await userEvent.click(screen.getByRole("switch", { name: "Accept this target's certificate" }));
@@ -74,6 +75,8 @@ describe("TargetScanSettingsPanel", () => {
     expect(call?.url).toBe("/api/targets/t1/scan-settings");
     expect(call?.body).toEqual({
       excluded_paths: ["/admin/", "/private"],
+      // Lower-cased, each once.
+      action_words: ["tambah", "hapus"],
       max_rate_per_second: 1.5,
       extra_headers: { "X-Pentest": "acme" },
       accept_invalid_certificate: true,

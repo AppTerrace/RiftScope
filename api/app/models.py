@@ -165,6 +165,23 @@ class Project(TimestampMixin, Base):
     allow_port_scan: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # The RoE allows proof of impact: where a weakness is proven, one harmless
+    # fact is read to show it — a database's version (app/scanning/proof.py).
+    # Default deny; it needs both keys beside it.
+    allow_proof: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # The RoE puts the filters in front of the application in scope: a value
+    # a filter refuses is then tried in other spellings
+    # (app/scanning/filters.py). Default deny.
+    filters_in_scope: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # How much of the AI layer's work a model does for this project
+    # (app/ai/levels.py): NULL follows the installation's level, and a value
+    # above it is read as it. A project may spend less on models than the
+    # installation allows, never more.
+    ai_level: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # A finding the scan's browser witnessed keeps a picture of the page
     # (finding_screenshots). Off unless switched on: a picture cannot be
     # masked the way text is, and a page may show personal data.
@@ -443,6 +460,23 @@ class Scan(TimestampMixin, Base):
     # application's own API: a recording without its values
     # (app/scanning/seen_api.py). A person sends them to the Function Catalog.
     seen_api: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # Every place of the target a value can be put in, as the run knew them
+    # (app/scanning/places.py): ``{"places": […], "by_kind": {…}, "left_out":
+    # n}`` — where each is and what kind of value was seen there, never a
+    # value. NULL for a run that knew none. Loaded only when asked for.
+    places: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # The engagement this round was started inside (app/engagements.py);
+    # NULL for a scan a person approved by itself.
+    engagement_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("engagements.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # What the run's facts made due and the run did not take
+    # (app/scanning/followups.py): ``[{"rule", "then", "place", "because",
+    # "tier", "family", "needs"}, …]``. NULL for a run that had none, and for
+    # a scan made before follow-ups.
+    next_steps: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB, nullable=True, deferred=True
+    )
 
     target: Mapped[Target] = relationship(lazy="joined")
 
@@ -530,6 +564,40 @@ class ScanLiveProgress(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class ScanCheckpoint(Base):
+    """What one stage of a running scan found, written as the stage ends.
+
+    A run stores its findings in one write at its end. Until then these rows
+    are the only copy outside the memory of the process running it: a run
+    whose executor is gone, or whose own store failed, is closed out with what
+    they hold (app/scanning/checkpoints.py). A run that ends as it should
+    takes its rows away with that last write.
+
+    ``findings`` are findings as the store takes them — fitted to the scan's
+    profile, masked, their proof cut to size — not yet folded with one
+    another: that is done once, over all of them."""
+
+    __tablename__ = "scan_checkpoints"
+    __table_args__ = (UniqueConstraint("scan_id", "seq", name="uq_scan_checkpoint_seq"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    stage: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    # Whether the run carried a session: what a finding seen in it is told.
+    authenticated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    findings: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class ScanRequest(Base):
     """One HTTP request a scan sent (or the egress policy refused), in order."""
 
@@ -566,6 +634,31 @@ class ScanWordlistEntry(Base):
     value: Mapped[str] = mapped_column(String(2048), nullable=False)
     # Only meaningful for sensitive_file: a body substring required to flag a hit.
     signature: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ScanAttackValue(Base):
+    """A value an administrator added to what an attack class writes after
+    the value under test (app/scanning/attack_values.py): a pause in another
+    database's syntax, another way a shell ends a value. Each passed the lint
+    of its tactic when it was saved, and passes it again every time a run
+    loads it. A *disabled* row is kept and not sent."""
+
+    __tablename__ = "scan_attack_values"
+    __table_args__ = (UniqueConstraint("tactic", "text", name="uq_attack_value_tactic_text"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    tactic: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    text: Mapped[str] = mapped_column(String(300), nullable=False)
+    # For a condition: the same condition made false.
+    pair: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    context: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    database: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    system: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -886,8 +979,105 @@ class CatalogFunction(TimestampMixin, Base):
     )
     decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A person's word that this function, though it is sent by POST, only
+    # reads (a search, a filter, a login-free lookup): the read-only probes
+    # may then send it a body without the project's destructive
+    # authorization. False for every function nobody said it of; meaningless
+    # for a function that is not a POST.
+    reads_only: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    reads_only_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reads_only_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     spec: Mapped[SpecDocument] = relationship(back_populates="functions")
+
+
+class AiDecision(Base):
+    """One decision of a run's director (app/ai/director.py): which of the
+    run's allowed moves came first, who said so — the engine's own order or
+    a model — and, where a model was asked, what it was shown and what it
+    answered. Kept so that a decision can be read again."""
+
+    __tablename__ = "ai_decisions"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    family: Mapped[str] = mapped_column(String(64), nullable=False)
+    tier: Mapped[str] = mapped_column(String(16), nullable=False)
+    # "model", or "built-in" where a model was to be asked and the engine's
+    # own order stood (``fell_back`` says why).
+    by: Mapped[str] = mapped_column(String(16), nullable=False)
+    fell_back: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    candidates: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    chosen: Mapped[list[int]] = mapped_column(JSONB, nullable=False, default=list)
+    why: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # What the model was shown (shapes and facts, masked: no value of the
+    # target's) and what it answered, with the hash of the whole prompt.
+    prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class Engagement(TimestampMixin, Base):
+    """The limits of a pentest, approved once (app/engagements.py): how many
+    rounds, how many requests in all, whether a round may carry both keys,
+    which families, how much AI, when it stops by itself. Inside them the
+    next round is designed and started by the system; a round that needs
+    anything outside them pauses the engagement."""
+
+    __tablename__ = "engagements"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'approved', 'paused', 'done', 'cancelled')",
+            name="ck_engagement_status",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    pentest_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("pentests.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="draft", server_default="draft"
+    )
+    # Why it is paused, or how it ended.
+    paused_reason: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    max_rounds: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    max_requests: Mapped[int] = mapped_column(Integer, nullable=False, default=20000)
+    both_keys: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The families a round may hold; [] = whichever the tier allows.
+    families: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    ai_level: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    stop_on_critical: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The target's addresses when it was approved: what was approved was that host.
+    resolved_ips: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Report(TimestampMixin, Base):
@@ -1113,6 +1303,11 @@ class AiProposal(TimestampMixin, Base):
     model: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     redaction: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # The AI level in force when it was made ("" before levels existed), and —
+    # where a model is configured and the built-in form answered all the same
+    # — why: the level leaves this role out, or a cap was reached.
+    level: Mapped[str] = mapped_column(String(8), nullable=False, default="", server_default="")
+    note: Mapped[str] = mapped_column(String(400), nullable=False, default="", server_default="")
     apply_ref: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -1160,6 +1355,12 @@ class AiSettingsRow(Base):
     api_key_hint: Mapped[str] = mapped_column(
         String(8), nullable=False, default="", server_default=""
     )
+    # How much of the layer's work a model does (app/ai/levels.py), a second
+    # model for the roles that read findings, and the most tokens a calendar
+    # month may spend. NULL follows the environment, as the mode does.
+    level: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    bulk_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    monthly_token_cap: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
@@ -1473,6 +1674,37 @@ class MethodologyMark(TimestampMixin, Base):
     )
 
     marker: Mapped["User | None"] = relationship(lazy="joined")
+
+
+class TargetFact(Base):
+    """Something a scan learned about a target (app/scanning/facts.py): a
+    technology, the database an error named, a filter in front, where a
+    value is written back or run, an address a script named that answered,
+    where a credential stands. Kept from run to run, with the scan that
+    first saw it and the one that saw it last. ``value`` is masked and is
+    never a secret: a credential is its kind and its place."""
+
+    __tablename__ = "target_facts"
+    __table_args__ = (
+        UniqueConstraint("target_id", "kind", "value", "place", name="uq_target_fact"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    value: Mapped[str] = mapped_column(String(300), nullable=False)
+    place: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    seen_by: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    first_scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    last_scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class TargetIdentity(TimestampMixin, Base):

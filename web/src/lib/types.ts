@@ -87,8 +87,14 @@ export interface Project {
   allow_private_ips: boolean;
   /** The RoE authorizes a port scan of the targets' hosts. */
   allow_port_scan: boolean;
+  /** The RoE allows proof of impact: one harmless fact read where a weakness is proven. */
+  allow_proof?: boolean;
+  /** The RoE puts the filters in front of the application in scope. */
+  filters_in_scope?: boolean;
   /** A finding the scan's browser witnessed keeps a picture of the page. */
   keep_screenshots: boolean;
+  /** The project's own AI level; null follows the installation's. */
+  ai_level?: "none" | "less" | "half" | "full" | null;
   /** The compliance frameworks this project is held to (catalog keys). */
   compliance_frameworks: string[];
   window_open: boolean;
@@ -126,6 +132,9 @@ export interface TargetScanSettings {
   max_rate_per_second?: number | null;
   /** Non-secret headers sent on every request. */
   extra_headers?: Record<string, string>;
+  /** Words that mark a link of this target as doing something when it is
+   *  asked for, beside the built-in list. */
+  action_words?: string[];
   /** The scanner's requests skip certificate verification for this target. */
   accept_invalid_certificate?: boolean;
   /** The one password-reset test: the reset form's path, the field the
@@ -935,6 +944,8 @@ export interface CatalogFunction {
   business_rules: string;
   source_section: string;
   status: CatalogFunctionStatus;
+  /** A person said this function, sent by POST, only reads. */
+  reads_only?: boolean;
   created_at: string;
 }
 

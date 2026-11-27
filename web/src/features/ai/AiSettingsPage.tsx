@@ -18,13 +18,22 @@ import {
   Panel,
   PanelBody,
   PanelHeader,
+  UsageBar,
 } from "@/components/ui";
 import { stamp } from "@/features/admin/when";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
-import type { AiMode, AiSettings, AiSettingsChange, AiSettingsTest } from "@/lib/types_ext";
+import type {
+  AiLevel,
+  AiLevelChange,
+  AiMode,
+  AiSettings,
+  AiSettingsChange,
+  AiSettingsTest,
+} from "@/lib/types_ext";
+import { AI_LEVELS, aiLevelLabel, modelAnswers } from "./levels";
 
 const AI_SETTINGS_KEY = ["ai-settings"];
 
@@ -82,6 +91,10 @@ export function AiSettingsPage() {
             <Now settings={s} />
             {/* A save answers with new settings: the form starts over from them. */}
             <SettingsForm key={`${s.updated_at}-${s.mode}-${s.model}-${s.key_hint}`} settings={s} />
+            <LevelPanel
+              key={`level-${s.updated_at}-${s.level}-${s.bulk_model}-${s.monthly_token_cap}`}
+              settings={s}
+            />
           </>
         )}
       </PageBody>
@@ -453,6 +466,187 @@ function SettingsForm({ settings: s }: { settings: AiSettings }) {
           </DialogContent>
         )}
       </Dialog>
+    </Panel>
+  );
+}
+
+const ROLES: { key: string; label: string }[] = [
+  { key: "plans", label: "Planning" },
+  { key: "reads_findings", label: "Reading findings" },
+  { key: "reads_whole", label: "Apps and reports" },
+];
+
+const count = (n: number) => n.toLocaleString("en");
+
+/** What models were asked this month, as counts: proposals, tokens against
+ *  the cap, and which kind of agent the tokens went to. */
+function ThisMonth({ settings: s }: { settings: AiSettings }) {
+  const m = s.month;
+  const spent = ROLES.filter((r) => (m.by_role[r.key] ?? 0) > 0);
+  return (
+    <div aria-label="This month" className="space-y-1.5 rounded-[var(--radius-md)] border border-border px-3 py-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+        <span className="label-mono">This month</span>
+        <span className={cn("font-mono text-xs tabular-nums", m.reached ? "text-danger" : "text-fg")}>
+          {count(m.tokens)}
+          <span className="text-fg-subtle"> / {m.cap > 0 ? count(m.cap) : "∞"} tokens</span>
+        </span>
+      </div>
+      <UsageBar used={m.tokens} max={m.cap} />
+      <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-fg-muted">
+        <span>
+          {count(m.proposals)} proposal{m.proposals === 1 ? "" : "s"} by a model
+        </span>
+        {spent.map((r) => (
+          <span key={r.key}>
+            {r.label} {count(m.by_role[r.key] ?? 0)}
+          </span>
+        ))}
+        {m.reached && <span className="text-danger">Cap reached: the built-in proposer answers</span>}
+      </p>
+    </div>
+  );
+}
+
+/** How much of the agents' work a model does — No AI, Less, Half or Full —
+ *  with a second model for the agents that read findings and a month's cap:
+ *  the three things that decide what the layer costs. */
+function LevelPanel({ settings: s }: { settings: AiSettings }) {
+  const qc = useQueryClient();
+  const [level, setLevel] = useState<AiLevel>(s.level);
+  const [bulk, setBulk] = useState(s.bulk_model);
+  const [cap, setCap] = useState(s.monthly_token_cap > 0 ? String(s.monthly_token_cap) : "");
+
+  const change = (body: AiLevelChange) => api.putJson<AiSettings>("/ai/settings/level", body);
+  const applied = (data: AiSettings, said: string) => {
+    qc.setQueryData(AI_SETTINGS_KEY, data);
+    void qc.invalidateQueries({ queryKey: ["ai-status"] });
+    toast(said, { tone: "success" });
+  };
+  const capNumber = cap.trim() === "" ? 0 : Number(cap);
+  const badCap = !Number.isInteger(capNumber) || capNumber < 0;
+  const save = useMutation({
+    mutationFn: () => change({ level, bulk_model: bulk.trim(), monthly_token_cap: capNumber }),
+    onSuccess: (d) => applied(d, `AI level: ${aiLevelLabel(d.level)}`),
+  });
+  const reset = useMutation({
+    mutationFn: () => change({ level: null, monthly_token_cap: null }),
+    onSuccess: (d) => applied(d, "The server's level is used again"),
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!badCap) save.mutate();
+  };
+  const asked = modelAnswers(s.status.mode);
+
+  return (
+    <Panel aria-label="How much AI">
+      <PanelHeader
+        title="How much AI"
+        info={
+          <>
+            What an agent costs is how often it asks. Planning asks a few times a pentest. Triage, fix advice and
+            compliance mapping ask once for every finding, each of the three: sixty findings are 180 calls. Every
+            agent also has a built-in form that asks no model. Where the level leaves an agent out, that form
+            answers, and the proposal says so. A project can choose a lower level than this one, never a higher.
+          </>
+        }
+        actions={
+          !asked ? (
+            <span className="flex items-center gap-1.5">
+              <Badge tone="outline">No model answers</Badge>
+              <InfoTip label="About the level without a model">
+                With the built-in proposer, or with the layer off, no model is asked whatever is chosen here. The
+                level is kept, and used once a model answers.
+              </InfoTip>
+            </span>
+          ) : undefined
+        }
+      />
+      <PanelBody>
+        <form onSubmit={submit} className="space-y-5">
+          <fieldset className="space-y-1">
+            <legend className="mb-1.5 text-sm font-medium text-fg">A model answers for</legend>
+            {AI_LEVELS.map((l) => (
+              <label
+                key={l.value}
+                className="flex cursor-pointer items-start gap-2 rounded-[var(--radius-md)] px-1 py-1 text-sm text-fg"
+              >
+                <input
+                  type="radio"
+                  name="ai-level"
+                  checked={level === l.value}
+                  onChange={() => setLevel(l.value)}
+                  className="mt-0.5 size-3.5 shrink-0 accent-[var(--accent-line)]"
+                />
+                <span className="min-w-0">
+                  {l.label}
+                  <span className="text-fg-subtle"> · {l.aside}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+
+          <Field
+            id="ai-bulk-model"
+            label="Model for reading findings"
+            tip="Triage, fix advice and compliance mapping ask once for every finding. A smaller model named here answers those, and the model above answers the rest. Empty: the one model answers all."
+          >
+            <Input
+              id="ai-bulk-model"
+              list={s.mode === "anthropic" ? "ai-bulk-models" : undefined}
+              value={bulk}
+              onChange={(e) => setBulk(e.target.value)}
+              maxLength={120}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="The same model"
+              className="font-mono"
+            />
+          </Field>
+          <datalist id="ai-bulk-models">
+            {s.hosted_models.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+
+          <Field
+            id="ai-token-cap"
+            label="Most tokens a month"
+            tip="Tokens in and out of every proposal a model answers, in a calendar month (UTC). Once reached, the built-in proposer answers until the month ends. Empty: no cap."
+            error={badCap ? "A whole number, or empty for no cap" : null}
+          >
+            <Input
+              id="ai-token-cap"
+              inputMode="numeric"
+              value={cap}
+              onChange={(e) => setCap(e.target.value)}
+              maxLength={15}
+              autoComplete="off"
+              placeholder="No cap"
+              className="font-mono"
+            />
+          </Field>
+
+          <ThisMonth settings={s} />
+
+          {(save.isError || reset.isError) && (
+            <p role="alert" className="text-sm text-danger">
+              {((save.error ?? reset.error) as ApiError).message}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+            <Button type="submit" variant="primary" loading={save.isPending} disabled={badCap}>
+              Save level
+            </Button>
+            {s.level_source === "saved" && (
+              <Button type="button" variant="ghost" loading={reset.isPending} onClick={() => reset.mutate()}>
+                Use the server&apos;s level
+              </Button>
+            )}
+          </div>
+        </form>
+      </PanelBody>
     </Panel>
   );
 }

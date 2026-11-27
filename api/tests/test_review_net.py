@@ -830,6 +830,40 @@ def test_a_session_that_cannot_be_brought_back_stays_lost_and_stops_trying() -> 
     assert client.session_note.startswith("session lost at request 2: re-login failed")
 
 
+def test_a_request_with_a_body_is_not_sent_again_after_a_fresh_login() -> None:
+    """A session that dropped under a two-key scan: the scan signs in again,
+    and a GET is asked again. A POST is not — a login page for an answer does
+    not say the first one did nothing, and it was sent twice."""
+    state = {"alive": True, "logins": 0}
+    orders: list[bytes] = []
+
+    def sender(method, url, timeout, headers, body):
+        if url.endswith("/login") and method == "POST":
+            state["alive"] = True
+            state["logins"] += 1
+            return 200, {"set-cookie": f"sid=SESSION-{state['logins']:04d}"}, "ok"
+        if url.endswith("/orders") and method == "POST":
+            orders.append(body)
+            # It took the order, and then answered as to nobody.
+            return (200, {}, "ordered") if state["alive"] else (200, {}, _LOGIN_PAGE)
+        if url.endswith("/login") or not state["alive"]:
+            return 200, {}, _LOGIN_PAGE
+        return 200, {}, "private page"
+
+    auth = AuthSession(_form_spec(prefetch_login=False), BASE)
+    client = _client(sender, auth=auth, ctx=_ctx(allow_destructive=True))
+    client.prepare()
+    state["alive"] = False
+    answer = client.request("POST", f"{BASE}/orders", body=b"qty=1")
+    # Sent once; the caller is told what it was told. The session is back for
+    # what is asked next.
+    assert orders == [b"qty=1"] and answer.text == _LOGIN_PAGE
+    assert state["logins"] == 2 and client.relogins == 1 and client.not_sent_again == 1
+    assert client.get(f"{BASE}/account").text == "private page"
+    assert client.request("POST", f"{BASE}/orders", body=b"qty=2").text == "ordered"
+    assert orders == [b"qty=1", b"qty=2"] and state["logins"] == 2
+
+
 def test_the_login_form_served_in_place_of_a_page_is_a_lost_session() -> None:
     """An expired session answered 200, with the login page: not noticed."""
     state = {"alive": True, "logins": 0}
@@ -1620,7 +1654,10 @@ def test_many_gzip_members_are_still_held_to_the_cap(no_outbound_proxy) -> None:
     try:
         with _live_client(target) as client:
             assert len(client.get(target.url("/")).text) == 64 * 1024
-            assert len(client.get(target.url("/"), max_body=10**9).text) == 2 * 1024 * 1024
+            from app.scanning.transport import MAX_LARGE_BODY_BYTES
+
+            asked = client.get(target.url("/"), max_body=10**9).text
+            assert len(asked) == MAX_LARGE_BODY_BYTES == 4 * 1024 * 1024
     finally:
         target.close()
 
@@ -1796,3 +1833,73 @@ def test_a_listing_does_not_take_the_whole_page_cap() -> None:
     assert crawler.finished and not crawler.truncated
     assert path_template("/product/17/reviews/3") == "/product/{n}/reviews/{n}"
     assert path_template("/v2/about") == "/v2/about"
+
+
+# ── The run's budget and rate at the proxy; what it keeps for the request log ─
+
+
+def test_the_proxy_lets_through_what_is_left_of_the_budget_and_no_more(recorder) -> None:
+    port = recorder
+    with ProxyThread(_live_ctx(port), max_requests=2) as proxy:
+        with httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c:
+            statuses = [c.get(f"http://localhost:{port}/p{n}").status_code for n in range(4)]
+            refused = c.get(f"http://localhost:{port}/p9")
+        assert statuses == [200, 200, 403, 403]
+        assert "Request budget reached" in refused.text
+        assert proxy.allowed == 2 and proxy.over_budget == 3
+        assert proxy.denials[0].endswith("the scan's request budget is used up")
+        asked = proxy.drain()
+        assert [(a.method, a.url, a.allowed) for a in asked] == [
+            ("GET", f"http://localhost:{port}/p0", True),
+            ("GET", f"http://localhost:{port}/p1", True),
+            ("GET", f"http://localhost:{port}/p2", False),
+            ("GET", f"http://localhost:{port}/p3", False),
+            ("GET", f"http://localhost:{port}/p9", False),
+        ]
+        assert asked[2].reasons == ("the scan's request budget is used up",)
+        assert proxy.drain() == []  # handed over once
+    # Nothing past the budget reached the target.
+    assert [p for _m, p, *_ in _Recorder.seen] == ["/p0", "/p1"]
+
+
+def test_the_proxy_keeps_what_it_refused_with_why_and_a_tunnel_by_its_host(recorder) -> None:
+    port = recorder
+    with ProxyThread(_live_ctx(port), excluded_paths=("/admin",)) as proxy:
+        with httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c:
+            assert c.post(f"http://localhost:{port}/x", content=b"a").status_code == 403
+            assert c.get(f"http://localhost:{port}/admin/users").status_code == 403
+            assert c.get("http://elsewhere.example/").status_code == 403
+        # Over HTTPS the proxy sees a tunnel to a host and a port, and no more.
+        opened = _raw(proxy.port, f"CONNECT localhost:{port} HTTP/1.1\r\n\r\n".encode(), 0.5)
+        assert opened.startswith(b"HTTP/1.1 200")
+        asked = proxy.drain()
+    kept = [(a.method, a.url, a.allowed) for a in asked]
+    assert kept == [
+        ("POST", f"http://localhost:{port}/x", False),
+        ("GET", f"http://localhost:{port}/admin/users", False),
+        ("GET", "http://elsewhere.example/", False),
+        ("CONNECT", f"localhost:{port}", True),
+    ]
+    assert "the method is not allowed" in asked[0].reasons[0]
+    assert "excluded from scans" in asked[1].reasons[0]
+    assert asked[2].reasons  # the egress policy's own words
+
+
+def test_the_proxy_holds_an_engine_to_the_rate_it_was_told(recorder) -> None:
+    """An engine that does not keep to the rate it was given is paced here:
+    five requests at ten a second cannot take less than four tenths."""
+    port = recorder
+    with (
+        ProxyThread(_live_ctx(port), rate=10) as proxy,
+        httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c,
+    ):
+        began = time.monotonic()
+        for n in range(5):
+            assert c.get(f"http://localhost:{port}/p{n}").status_code == 200
+        took = time.monotonic() - began
+    assert took >= 0.38, took
+    # (That an unpaced proxy is quicker is not measured here: how quick depends
+    # on what else the host is doing, and a test that fails on a busy host
+    # says nothing of the proxy.)
+    with ProxyThread(_live_ctx(port)) as proxy:
+        assert proxy.rate is None

@@ -131,6 +131,13 @@ class Settings(BaseSettings):
     # How often the executor looks for queued scans, per-scan stop requests and
     # the kill switch in the database.
     scan_poll_seconds: float = Field(default=2.0, ge=0.2, le=60.0)
+    # A scan holds each connection to the address its egress policy vetted.
+    # Through an outbound proxy it cannot: the proxy looks the name up again.
+    # So where the environment of the process that scans names a proxy for a
+    # target (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY — and the target not on
+    # NO_PROXY), the scan's requests are refused, and say so. True lets a scan
+    # go through that proxy knowingly, as it silently did before.
+    scan_allow_env_proxy: bool = False
     # How often the executor checks for due scan schedules, and for a due
     # automatic check for definitions (app/offline/agent.py).
     schedule_tick_seconds: float = Field(default=30.0, ge=1.0, le=3600.0)
@@ -141,9 +148,12 @@ class Settings(BaseSettings):
     # not go on sending traffic. 0 switches this off.
     scan_signal_grace_seconds: float = Field(default=60.0, ge=0.0, le=3600.0)
     # An executor that has not reported for this long is taken for lost: the
-    # scans it had claimed are closed out as interrupted, and their slots and
-    # targets are free again.
-    scan_executor_timeout_seconds: float = Field(default=180.0, ge=30.0, le=86_400.0)
+    # scans it had claimed are closed out as interrupted — with what their
+    # stages had found — and their slots and targets are free again. It
+    # reports every poll (two seconds), so this is some forty reports missed;
+    # it has to stay above the dead-man's grace above (a scan ends itself
+    # before its executor is taken for lost, not after).
+    scan_executor_timeout_seconds: float = Field(default=90.0, ge=30.0, le=86_400.0)
     # On shutdown the executor asks its running scans to end and waits this
     # long for them, so each keeps what it found and is closed out at once
     # rather than left "running" until the next start. Give the container at
@@ -224,6 +234,25 @@ class Settings(BaseSettings):
     # these. Agents carry defaults; set what your own team measures, as JSON:
     # RS_AI_MINUTES_SAVED='{"triage": 6, "reporter": 60}'.
     ai_minutes_saved: dict[str, int] = Field(default_factory=dict)
+    # How much of the layer's work a model does, where a model is configured:
+    # none | less | half | full (app/ai/levels.py). The planning roles ask a
+    # few times a pentest; the roles that read findings ask once a finding.
+    # An administrator's choice on the AI settings screen is used in place of
+    # this; a project may choose a lower level, never a higher one.
+    ai_level: str = "less"
+    # A second model for the roles that read findings (triage, fix advice,
+    # compliance mapping), which ask the most: unset, the one model answers
+    # all. With a hosted model, a hosted model id; with a self-hosted one, a
+    # name that endpoint serves.
+    ai_bulk_model: str | None = None
+    # The most tokens (in and out together) the installation may spend on
+    # models in a calendar month (UTC); 0 = no cap. When it is reached the
+    # built-in form of each agent answers until the month ends.
+    ai_monthly_token_cap: int = Field(default=0, ge=0)
+    # The most model-backed proposals one user (or one API token's user) may
+    # ask for in an hour; 0 = no limit. A script in a loop is stopped here
+    # before it is stopped by the bill.
+    ai_proposals_per_user_per_hour: int = Field(default=120, ge=0)
 
     # ── Notifications (app/notify.py) ───────────────────────────────────────
     # Webhooks are outbound requests to an admin-supplied URL, so they are

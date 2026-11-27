@@ -32,6 +32,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app import audit, crypto
+from app.ai import levels
 from app.ai.providers import (
     MODEL_MODES,
     AiConfigError,
@@ -97,6 +98,13 @@ def effective(db: Session, base: Settings | None = None) -> Settings:
         update["ai_mode"] = row.mode
         if row.model:
             update["ai_model"] = row.model
+    # The level, the second model and the cap are each saved by themselves.
+    if row.level:
+        update["ai_level"] = row.level
+    if row.bulk_model:
+        update["ai_bulk_model"] = row.bulk_model
+    if row.monthly_token_cap is not None:
+        update["ai_monthly_token_cap"] = int(row.monthly_token_cap)
     if update.get("ai_mode", base.ai_mode) == AiMode.ANTHROPIC.value:
         key, _ = _saved_key(row)
         if key:
@@ -163,6 +171,12 @@ def describe(db: Session, *, models_licensed: bool) -> dict[str, Any]:
             for m in (AiMode.HEURISTIC, AiMode.ANTHROPIC, AiMode.SELF_HOSTED, AiMode.DISABLED)
         ],
         "hosted_models": list(HOSTED_MODELS),
+        # How much of the work a model does, and what it has spent this month.
+        "level": levels.parse(eff.ai_level).value,
+        "level_source": "saved" if row and row.level else "environment",
+        "bulk_model": eff.ai_bulk_model or "",
+        "monthly_token_cap": int(eff.ai_monthly_token_cap or 0),
+        "month": service.month_spend(db, eff),
         "status": service.status(eff, models_licensed=models_licensed),
         "updated_at": row.updated_at if row else None,
         "updated_by_name": updater.name if updater else None,
@@ -253,6 +267,63 @@ def save(
             "model": {"from": before["model"], "to": model},
             "api_key": key_change,
         },
+    )
+
+
+MAX_TOKEN_CAP = 10**12
+
+
+def save_level(
+    db: Session,
+    actor: User,
+    *,
+    level: str | None,
+    bulk_model: str | None = None,
+    monthly_token_cap: int | None = None,
+    ip: str = "",
+) -> None:
+    """Store how much of the layer's work a model does, the second model for
+    the roles that read findings, and the month's token cap. ``level`` None
+    gives the level back to the environment (RS_AI_LEVEL); ``bulk_model``
+    "" means the one model answers all; ``monthly_token_cap`` 0 is no cap,
+    None gives it back to the environment. Flushes; the caller commits."""
+    if level is not None:
+        try:
+            level = levels.AiLevel(level).value
+        except ValueError as e:
+            raise Refused(f"There is no AI level named {level!r}") from e
+    model = (bulk_model or "").strip()
+    if model and not _MODEL_NAME.match(model):
+        raise Refused("A model's name is letters, digits and . _ : @ - / + (120 at most)")
+    if monthly_token_cap is not None and not 0 <= monthly_token_cap <= MAX_TOKEN_CAP:
+        raise Refused("A month's token cap is 0 (no cap) or a positive number")
+    row = _row(db)
+    if row is None:
+        row = AiSettingsRow(id=1)
+        db.add(row)
+    before = {
+        "level": row.level,
+        "bulk_model": row.bulk_model,
+        "monthly_token_cap": row.monthly_token_cap,
+    }
+    row.level = level
+    row.bulk_model = (model or None) if bulk_model is not None else row.bulk_model
+    row.monthly_token_cap = monthly_token_cap
+    row.updated_by = actor.id
+    db.flush()
+    after = {
+        "level": row.level,
+        "bulk_model": row.bulk_model,
+        "monthly_token_cap": row.monthly_token_cap,
+    }
+    audit.record(
+        db,
+        action="ai_settings.level",
+        entity_type="system",
+        entity_id="ai-settings",
+        actor=actor,
+        ip=ip,
+        details={k: {"from": before[k], "to": after[k]} for k in after if before[k] != after[k]},
     )
 
 
