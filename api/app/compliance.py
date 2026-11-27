@@ -382,6 +382,10 @@ class Topic:
     iso: tuple[str, ...] = ()
     asvs: tuple[str, ...] = ()
     masvs: tuple[str, ...] = ()
+    # CWEs that are this class on a mobile app, where the same CWE is another
+    # class on the web: an app's analysis reports what it was built without
+    # under CWE-693, which a web scan uses for a header a browser reads.
+    mobile_cwes: tuple[int, ...] = ()
 
     def refs(
         self, *, mobile: bool, frameworks: tuple[str, ...] | None = None
@@ -701,6 +705,21 @@ TOPICS: tuple[Topic, ...] = (
         iso=("A.8.9", "A.8.26"),
         asvs=("V14.4",),
     ),
+    # On a mobile app CWE-693 is what the app's analyses file a missing build
+    # protection under: native libraries or an executable without NX, PIE,
+    # stack canaries, full RELRO or FORTIFY_SOURCE, unstripped or unsigned
+    # (app/apk/mobsf.py, app/ipa/analyzer.py). The exploit mitigations are there
+    # for memory corruption, so the controls are memory safety's; the MASTG
+    # tests of them are filed under MASVS-CODE-4, as app/ipa/analyzer.py does.
+    Topic(
+        "app_hardening",
+        "a protection the app's binaries are built without",
+        (),
+        pci=("6.2.4",),
+        iso=("A.8.28",),
+        masvs=("MASVS-CODE-4",),
+        mobile_cwes=(693,),
+    ),
     # CWE-644 is header neutralization in general; the scanner reports a
     # trusted Host header under it.
     Topic(
@@ -911,6 +930,7 @@ REGULATORS: dict[str, dict[str, tuple[str, ...]]] = {
             "input_validation",
             "open_redirect",
             "memory_safety",
+            "app_hardening",
             "deserialization",
             "ssrf",
             "path_traversal",
@@ -993,6 +1013,7 @@ BY_CHOICE: frozenset[tuple[str, str]] = frozenset(
 
 _BY_KEY = {topic.key: topic for topic in TOPICS}
 _BY_CWE: dict[int, Topic] = {cwe: topic for topic in TOPICS for cwe in topic.cwes}
+_BY_MOBILE_CWE: dict[int, Topic] = {cwe: topic for topic in TOPICS for cwe in topic.mobile_cwes}
 
 # Where the CWE is not one we know, the OWASP Top 10:2021 category still says
 # what kind of weakness it is. (Only the 2021 list: the numbers mean other
@@ -1164,10 +1185,13 @@ def _short(ref: dict[str, str]) -> str:
     return control if control.startswith(short) else f"{short} {control}"
 
 
-def topic_for(cwe: str, owasp_category: str) -> Topic | None:
-    """The weakness class a finding belongs to: by its CWE, else by its OWASP
-    Top 10 category. None when neither is one we know."""
+def topic_for(cwe: str, owasp_category: str, *, mobile: bool = False) -> Topic | None:
+    """The weakness class a finding belongs to: by its CWE — as a mobile app
+    reads it, for one — else by its OWASP Top 10 category. None when neither
+    is one we know."""
     m = _CWE.search(cwe or "")
+    if m and mobile and int(m.group(1)) in _BY_MOBILE_CWE:
+        return _BY_MOBILE_CWE[int(m.group(1))]
     if m and int(m.group(1)) in _BY_CWE:
         return _BY_CWE[int(m.group(1))]
     m = _OWASP.search(owasp_category or "")
@@ -1192,7 +1216,7 @@ def suggest(
     its weakness class — patching and the component inventory apply as well.
     """
     refs: list[dict[str, str]] = []
-    topic = topic_for(cwe, owasp_category)
+    topic = topic_for(cwe, owasp_category, mobile=mobile)
     if topic is not None:
         refs += [
             {"framework": f, "control": c, "reason": f"The finding is about {topic.why}."}
@@ -1218,7 +1242,7 @@ def suggest(
         how = "Mapped from its CVE by the built-in catalog: a component with a known vulnerability."
     else:
         m = _CWE.search(cwe or "")
-        by_cwe = m is not None and int(m.group(1)) in topic.cwes
+        by_cwe = m is not None and int(m.group(1)) in (*topic.cwes, *topic.mobile_cwes)
         basis = f"CWE-{m.group(1)}" if by_cwe and m else f"OWASP {owasp_category}"
         how = f"Mapped from {basis} by the built-in catalog."
     return normalize(refs, mobile=mobile, frameworks=frameworks), how

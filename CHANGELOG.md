@@ -363,6 +363,14 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **An app's missing build protection is no longer mapped as a browser's.**
+  A mobile app's finding filed under CWE-693 — *Native libraries without
+  full RELRO*, an executable not built as PIE — was proposed the controls of
+  a missing browser header, with the reason "a browser protection the server
+  does not switch on". It is now mapped as secure coding, with its own
+  reason: PCI DSS 6.2.4, ISO/IEC 27001 A.8.28, MASVS-CODE-4, and OJK's and
+  Bank Indonesia's secure-coding provisions. A proposal made before stays as
+  it was: reject it and ask again.
 - **A disabled field its page shows again unchanged is no longer a lead.** A
   profile's role or address, sent with another value and shown as it was:
   the application kept its own, and there is nothing for a person to confirm.

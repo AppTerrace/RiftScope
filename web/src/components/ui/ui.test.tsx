@@ -173,6 +173,35 @@ describe("Field tip / PanelHeader info", () => {
   });
 });
 
+describe("SelectTrigger", () => {
+  // A test sees no stylesheet, so this checks what decides the width there:
+  // the trigger's own is the .select-trigger rule (styles/index.css, in the
+  // components layer that every utility outranks), not the w-full utility,
+  // which came later in the stylesheet and beat a caller's w-36 or w-auto.
+  it("fills its line by default, and leaves the width to a caller who gives one", () => {
+    render(
+      <>
+        <Select value="a">
+          <SelectTrigger aria-label="Plain">
+            <SelectValue />
+          </SelectTrigger>
+        </Select>
+        <Select value="a">
+          <SelectTrigger aria-label="Narrow" className="w-36">
+            <SelectValue />
+          </SelectTrigger>
+        </Select>
+      </>,
+    );
+    for (const name of ["Plain", "Narrow"]) {
+      const trigger = screen.getByRole("combobox", { name });
+      expect(trigger).toHaveClass("select-trigger");
+      expect(trigger).not.toHaveClass("w-full");
+    }
+    expect(screen.getByRole("combobox", { name: "Narrow" })).toHaveClass("w-36");
+  });
+});
+
 describe("SeverityBadge", () => {
   it("labels severity in text, not color alone", () => {
     render(<SeverityBadge severity="critical" />);
