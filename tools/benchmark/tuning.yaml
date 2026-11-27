@@ -314,3 +314,40 @@
     given to whoever asks (CWE-497) — and not as a file that leaks
     credentials (CWE-538), which is how the first run on Juice Shop filed
     it and why the answer key, rightly, did not count that as its weakness.
+- when: 2026-11-26
+  what: >-
+    The first run after the work of 26 November (places, tactics, facts,
+    follow-ups, the director) showed two defects of that work, and both are
+    corrections of it, not fittings. A new probe of a path's segments
+    reported script injection on VAmPI for a value its error page writes
+    into its title: nothing runs there (checked by hand and in a browser).
+    The probe now sends the closing tags of the elements that hold text and
+    reports only where they come back as markup. And an engine's requests
+    count against the request budget since that work: on Gitea ZAP's attack
+    used the budget up and the classes after it were never run — fourteen
+    findings of the run before were not looked for. An engine now leaves the
+    stages after it a share, where there are any.
+- when: 2026-11-27
+  what: >-
+    The request budget's default went from 5,000 to 50,000, the owner's
+    decision after the run on 5,000: with engines counted, ZAP's attack was
+    refused 2,000 to 3,800 requests a round on DVWA, Gitea and Juice Shop.
+    The stored run is on 50,000 and no round was cut short by the budget.
+    The benchmark gives a round 90 minutes in place of 40 (ZAP's attack ends
+    at its own 30-minute limit now, not at the budget). General: a default,
+    for every target.
+- when: 2026-11-27
+  what: >-
+    DVWA's command injection, found by every run before, was missed: the
+    safety work of 26 November had put "exec" among the words that mark a
+    link as doing something when merely asked for, and the page of that
+    module is /vulnerabilities/exec/ — not crawled without both keys, not
+    attacked with them. "exec" is off the built-in list ("execute" stays; a
+    target's own settings can name it). This is the nearest thing to a
+    fitting on this list — a word taken off because an application here has
+    a page of that name — and it is said as one; the reason given for it is
+    that the word names the page a command is typed into, as "pay" and
+    "send" name pages with a form. Found on the way and general: a
+    reconnaissance that left action links alone was complete and no later
+    round went back; where both keys can be turned it is now proposed once
+    more, in the round that follows such links.
