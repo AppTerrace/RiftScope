@@ -6,6 +6,7 @@ the license — and a person who puts the family into a round and approves the
 plan. Each of them missing is said, in words, where the families are listed.
 """
 
+# ruff: noqa: F811 — the fixtures of the pentest tests are used by name.
 from __future__ import annotations
 
 import pytest
@@ -16,7 +17,7 @@ from app.scanning import families
 from app.scanning.families import Situation
 
 from .test_composer import _model_settings
-from .test_pentest_rounds import _family, _recon_done, _target
+from .test_pentest_rounds import _family, _no_browser, _recon_done, _target, quick  # noqa: F401
 
 FAMILY = families.FAMILIES[families.MODEL_REQUESTS]
 
@@ -144,3 +145,94 @@ def test_below_the_full_level_no_model_writes(
     db.commit()
     shown = _shown(c, target)
     assert shown["available"] is False and "below Full" in shown["reason"]
+
+
+# ── in an engagement ─────────────────────────────────────────────────────────
+
+
+def test_an_engagement_lets_a_model_write_only_where_it_names_that() -> None:
+    from types import SimpleNamespace
+
+    from app import engagements
+
+    named = [families.MODEL_REQUESTS]
+    lets = engagements.lets_a_model_write
+    assert lets(SimpleNamespace(families=named, ai_level=None))
+    assert lets(SimpleNamespace(families=[*named, "enumeration"], ai_level="full"))
+    # "Whichever the designer proposes" never meant requests a model writes.
+    assert not lets(SimpleNamespace(families=[], ai_level=None))
+    assert not lets(SimpleNamespace(families=None, ai_level="full"))
+    assert not lets(SimpleNamespace(families=["enumeration"], ai_level="full"))
+    # …and an engagement that holds models below Full holds this one too.
+    assert not lets(SimpleNamespace(families=named, ai_level="half"))
+    assert not lets(SimpleNamespace(families=named, ai_level="none"))
+
+
+_DESIGNED = {
+    "families": [
+        {"family": "model_requests", "why": "let the model look"},
+        {"family": "enumeration", "why": "directories were not asked for"},
+    ],
+    "pages": [],
+    "forms": [],
+    "left_for_person": [],
+    "rationale": "Both.",
+    "notes": [],
+}
+
+
+def _engagement_round(db, make_project, make_user, login, monkeypatch, *, named: list[str]):
+    """A pentest whose reconnaissance ran, an engagement approved with
+    ``named`` families, a round designer that proposes requests a model
+    writes — and the round the engagement then starts."""
+    from app import engagements
+    from app.ai import composer, service
+    from app.db import get_sessionmaker
+    from tests.attack_target import serving
+    from tests.test_ai_safety import FakeProvider
+
+    from .test_pentest_rounds import _finished, _first_round, _open
+
+    with serving() as shop:
+        target = _target(db, make_project, shop.port, destructive=False)
+        lead = login(make_user(Role.LEAD))
+        _first_round(lead, target.id)
+        pid = _open(lead, target.id)["id"]
+        target.project.allow_model_requests = True
+        db.commit()
+        _model_settings(monkeypatch)
+        monkeypatch.setattr(service, "model_provider", lambda _s: FakeProvider(_DESIGNED))
+        writer = FakeProvider({"done": True, "why": "nothing to try"})
+        monkeypatch.setattr(composer, "model_provider", lambda _s: writer)
+        limits = {"max_rounds": 1, "max_requests": 50000, "both_keys": False, "families": named}
+        assert lead.put(f"/api/pentests/{pid}/engagement", json=limits).status_code == 200
+        assert lead.post(f"/api/pentests/{pid}/engagement/approve").status_code == 200
+        said = engagements.tick(get_sessionmaker())
+        assert said and said[0].endswith("round 2 started"), said
+        second = _open(lead, target.id)["rounds"][1]
+        scan = _finished(lead, second["scan_id"])
+        return second, scan, writer
+
+
+def test_an_engagement_that_names_none_runs_its_round_without_them(
+    client, make_user, login, make_project, db, quick, monkeypatch
+) -> None:
+    second, scan, writer = _engagement_round(
+        db, make_project, make_user, login, monkeypatch, named=[]
+    )
+    assert [f["key"] for f in second["families"]] == ["enumeration"]
+    assert "model_requests" not in scan["plan"] and writer.calls == []
+
+
+def test_an_engagement_that_names_them_runs_them(
+    client, make_user, login, make_project, db, quick, monkeypatch
+) -> None:
+    second, scan, writer = _engagement_round(
+        db, make_project, make_user, login, monkeypatch, named=["model_requests", "enumeration"]
+    )
+    assert {f["key"] for f in second["families"]} == {"enumeration", "model_requests"}
+    assert scan["plan"]["model_requests"] is True and scan["status"] == "completed"
+    # The model was asked, said it had nothing to try, and the run went on.
+    assert writer.calls and scan["engines"]["model_requests"]["model"]["by_end"] == {
+        "done": len(writer.calls)
+    }
