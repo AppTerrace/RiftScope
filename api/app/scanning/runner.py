@@ -2752,6 +2752,8 @@ def _run_scan(
                 or (NOT_ANSWERING if silent else "")
             )
             if why_not:
+                if renderer is not None and renderer.alive:
+                    renderer.close()  # it was kept for this stage alone
                 stages.skip(wrote, f"not run — {why_not}")
                 attack_report[wrote] = {
                     "available": not writer.why_not,
