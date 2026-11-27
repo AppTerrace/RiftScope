@@ -3759,6 +3759,23 @@ def check_access_matrix(
         logout_links=ctx.logout_links,
         limits=ctx.limits,
     )
+    if ctx.design_rules:
+        # What the application's design says of who may reach what, asked
+        # exactly: as the account a rule names, and as the others. Before
+        # the question below, which guesses whose an object is: where both
+        # find the same thing, the finding that quotes the rule is the one
+        # that is kept.
+        from app.scanning import design_checks
+
+        yield from design_checks.check(
+            client,
+            base_url,
+            ctx.design_rules,
+            list(ctx.accounts),
+            ctx.functions,
+            verdicts=ctx.rule_verdicts,
+            limits=ctx.limits,
+        )
     if ctx.functions:
         # …and the same question of an API: an object under an approved
         # function, asked for as another account. GET only, as above.
@@ -3773,20 +3790,6 @@ def check_access_matrix(
 
         ctx.unoffered.extend(
             api_properties.note(client, base_url, ctx.functions, list(ctx.accounts))
-        )
-    if ctx.design_rules:
-        # …and what the application's design says of who may reach what,
-        # asked exactly: as the account a rule names, and as the others.
-        from app.scanning import design_checks
-
-        yield from design_checks.check(
-            client,
-            base_url,
-            ctx.design_rules,
-            list(ctx.accounts),
-            ctx.functions,
-            verdicts=ctx.rule_verdicts,
-            limits=ctx.limits,
         )
 
 

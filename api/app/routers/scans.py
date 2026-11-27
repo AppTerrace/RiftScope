@@ -9,6 +9,7 @@ from app import audit, entitlements, notify, target_identities
 from app import flows as target_flows
 from app.config import get_settings
 from app.deps import DbSession, HumanOnly, client_ip, require
+from app.design import rules as design_rules
 from app.entitlements import Feature
 from app.enums import (
     TERMINAL_SCAN_STATUSES,
@@ -302,6 +303,7 @@ def _build(db: DbSession, target: Target, body: ScanStartIn) -> ScanPlan:
         scoped,
         destructive=body.destructive,
         wordlists=wordlists.load(db),
+        design_rules=design_rules.for_run(db, target.id),
         use_nuclei=body.use_nuclei and not again,
         nuclei_available=nuclei.availability(db)["available"],
         settings=scan_settings.load(db),

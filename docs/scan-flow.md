@@ -764,7 +764,7 @@ sequenceDiagram
 | A rule not held | is a finding of the access matrix check that quotes the rule and its section. Where the account that may was there to compare with, at high confidence for a JSON answer; where no account of the role was given, at medium, for a person to confirm |
 | What is not asked here | a function that writes (the ledger says it needs both keys); a rule of another kind — an input rule reaches the input-validation class through the catalog, a flow or a limit over time is left for a person |
 | The rule ledger | `scans.rules` holds what each run said of each rule; a target's ledger reads the runs together, and what knows more stands: not held over held over tested in part over not tested |
-| The plan | does not yet say that rules will be asked or count their requests: they are read when the run begins. They are bounded (sixty rules a run) and under the scan's request budget |
+| The plan | says how many rules will be asked and counts their requests (sixty rules a run at most). The rules are read again when the run begins |
 
 ### A property the write does not offer: noted by one scan, sent by a later one
 

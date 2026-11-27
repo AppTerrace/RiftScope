@@ -52,6 +52,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app import audit, target_identities
 from app.config import get_settings
+from app.design import rules as design_rules
 from app.enums import NETWORK_TEST_CLASSES, ProjectStatus, ScanStatus, TestClass
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanSchedule, User
@@ -298,6 +299,7 @@ def planned(db: Session, sched: ScanSchedule) -> ScanPlan:
         [],
         destructive=False,  # destructive scans are never automated
         wordlists=wordlists.load(db),
+        design_rules=design_rules.for_run(db, sched.target.id),
         use_nuclei=sched.use_nuclei,
         nuclei_available=nuclei.availability(db)["available"],
         settings=scan_settings.load(db),
