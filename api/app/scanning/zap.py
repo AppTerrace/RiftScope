@@ -29,15 +29,17 @@ Option names, the plan's schema and the report's fields are those of ZAP
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import secrets
 import socket
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, ScanEngine, Severity
-from app.scanning import exchanges, zap_rules
+from app.scanning import exchanges, reflection, zap_rules
 from app.scanning.exchanges import Exchange, Proof
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
@@ -102,6 +104,12 @@ TIMING_REQUESTS = 4
 _PAUSE_MS = 1000
 _PAUSE_FACTOR = 2.0
 _TIMED = re.compile(r"time[- ]?based|timing", re.IGNORECASE)
+# Values ZAP says a page wrote back as markup that a run asks about again:
+# the request once with a marker of the scan's own (no script), and the page
+# it leads to.
+MAX_REFLECTION_CLAIMS = 6
+REFLECTION_REQUESTS = 2
+_REFLECTED = re.compile(r"cross[- ]site scripting \(reflected\)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -114,6 +122,17 @@ class TimingClaim:
     body: str
     param: str
     attack: str
+
+
+@dataclass(frozen=True)
+class ReflectionClaim:
+    """A request ZAP says was answered with the value of one parameter
+    written back as markup: the request as ZAP sent it, without its value."""
+
+    method: str
+    url: str
+    body: str
+    param: str
 
 
 _RISK = {"0": Severity.INFO, "1": Severity.LOW, "2": Severity.MEDIUM, "3": Severity.HIGH}
@@ -781,7 +800,7 @@ def _attack_findings(
         other = _text(fired[0].get("otherinfo"))
         out.append(
             RawFinding(
-                claim=_timing_claim(name, fired[0]),
+                claim=_timing_claim(name, fired[0]) or _reflection_claim(name, fired[0]),
                 title=f"{name}: parameter '{param}'" if param else name,
                 description=(f"{description}\n\n{other}".strip() if other else description),
                 severity=_RISK.get(str(alert.get("riskcode")), Severity.INFO),
@@ -818,6 +837,19 @@ def _timing_claim(name: str, instance: dict[str, Any]) -> TimingClaim | None:
     return TimingClaim(method, uri, str(instance.get("request-body") or ""), param, attack)
 
 
+def _reflection_claim(name: str, instance: dict[str, Any]) -> ReflectionClaim | None:
+    """What a claim of a reflected script rests on, where the report holds
+    the request it was seen in."""
+    if not _REFLECTED.search(name):
+        return None
+    asked, _headers = _header_lines(str(instance.get("request-header") or ""))
+    method = (asked.split(" ", 1)[0] or str(instance.get("method") or "")).upper()
+    uri, param = str(instance.get("uri") or ""), str(instance.get("param") or "")
+    if method not in ("GET", "POST") or not uri or not param:
+        return None
+    return ReflectionClaim(method, uri, str(instance.get("request-body") or ""), param)
+
+
 def _with_value(text: str, param: str, value: str) -> str | None:
     """A query or a form's body with ``param`` set to ``value``; None where
     it does not hold the parameter."""
@@ -830,8 +862,8 @@ def _with_value(text: str, param: str, value: str) -> str | None:
     return urlencode([(name, value if name == param else held) for name, held in pairs])
 
 
-def _timed(client: Any, claim: TimingClaim, value: str) -> int | None:
-    """How long the claim's request takes with ``value`` in its parameter,
+def _asked(client: Any, claim: TimingClaim | ReflectionClaim, value: str) -> Any:
+    """The answer to the claim's request with ``value`` in its parameter,
     sent by the scan's own client. None where it could not be sent."""
     parts = urlsplit(claim.url)
     query, body = parts.query, claim.body
@@ -844,10 +876,44 @@ def _timed(client: Any, claim: TimingClaim, value: str) -> int | None:
     url = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, ""))
     headers = {"Content-Type": "application/x-www-form-urlencoded"} if body else None
     try:
-        resp = client.request(claim.method, url, headers, body=body.encode() if body else None)
+        return client.request(claim.method, url, headers, body=body.encode() if body else None)
     except (EgressDenied, RequestFailed, NonDestructiveViolation):
         return None
-    return int(resp.elapsed_ms)
+
+
+def _timed(client: Any, claim: TimingClaim, value: str) -> int | None:
+    """How long the claim's request takes with ``value`` in its parameter."""
+    resp = _asked(client, claim, value)
+    return int(resp.elapsed_ms) if resp is not None else None
+
+
+def _written_back(client: Any, claim: ReflectionClaim) -> tuple[bool | None, str]:
+    """Whether the claim's parameter is written back as markup: the request
+    sent once by the scan's own client with a marker and the characters that
+    end a context — no script — and the answer read, with the page it leads
+    to on the same site. (True, where) when the characters came back as they
+    were sent; (False, what was seen) when they did not; (None, why) when it
+    could not be asked."""
+    marker = f"rsrefl{secrets.token_hex(3)}"
+    first = _asked(client, claim, reflection.probe(marker))
+    if first is None:
+        return None, "could not be asked again by the scan's own client"
+    answers = [first]
+    location = first.headers.get("location", "")
+    if 300 <= first.status < 400 and location:
+        try:
+            target = urljoin(claim.url, location)
+            same = urlsplit(target).netloc == urlsplit(claim.url).netloc
+        except ValueError:
+            target, same = "", False
+        if same:
+            with contextlib.suppress(EgressDenied, RequestFailed, NonDestructiveViolation):
+                answers.append(client.request("GET", target))
+    for answer in answers:
+        if reflection.worst(reflection.find(answer.text or "", marker)) is not None:
+            return True, f"HTTP {answer.status}"
+    seen = ", then ".join(f"HTTP {a.status}" for a in answers)
+    return False, seen
 
 
 def reask(client: Any, findings: list[RawFinding]) -> tuple[list[RawFinding], list[str]]:
@@ -862,9 +928,41 @@ def reask(client: Any, findings: list[RawFinding]) -> tuple[list[RawFinding], li
     behind it was reported as injectable because it answered late once."""
     kept: list[RawFinding] = []
     dropped: list[str] = []
-    asked = 0
+    asked = reflected = 0
     for finding in findings:
         claim = finding.claim
+        if isinstance(claim, ReflectionClaim) and reflected < MAX_REFLECTION_CLAIMS:
+            # …and about each value ZAP says a page wrote back as markup:
+            # where the scan's own marker comes back as it was sent, the
+            # finding stays; where it comes back encoded, or not at all, ZAP
+            # read something else for it — a header, another parameter's
+            # stored value — and it is not filed.
+            reflected += 1
+            try:
+                there, seen = _written_back(client, claim)
+            except RequestBudgetExhausted:
+                kept.append(finding)
+                reflected = MAX_REFLECTION_CLAIMS
+                continue
+            if there is None:
+                finding.evidence = (
+                    finding.evidence + f"\n{seen[:1].upper()}{seen[1:]}: as ZAP reported it."
+                )[:4000]
+                kept.append(finding)
+            elif there:
+                finding.evidence = (
+                    finding.evidence
+                    + "\nAsked again by the scan's own client with a marker in place of the "
+                    f"script: it came back as it was sent ({seen})."
+                )[:4000]
+                kept.append(finding)
+            else:
+                dropped.append(
+                    f"{finding.title} at {finding.endpoint} — reported by ZAP as a script "
+                    "written back, and not filed: asked again with a marker, the characters "
+                    f"that end a context did not come back as they were sent ({seen})"
+                )
+            continue
         if not isinstance(claim, TimingClaim) or asked >= MAX_TIMING_CLAIMS:
             kept.append(finding)
             continue

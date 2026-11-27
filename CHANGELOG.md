@@ -7,6 +7,26 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **An application drawn in the browser is read past its first views.** The
+  scan's browser opens up to forty of its views (it stopped after about
+  nine), and a view's own parameter (`#/search?q=`) is tested for a script
+  that runs — DOM-based cross-site scripting the server never sees.
+- **A write taken from someone who is not signed in.** With state-changing
+  tests allowed, an object an API serves is sent back as it was read, with
+  no session, where its address says it takes PUT or PATCH. Where that is
+  taken, a marker in one text proves it and is taken out again.
+- **A password in a script.** A name that ends in "password" given a value
+  in a script the site serves is reported, masked, for a person to check.
+- **A form field that asks for a web address** (a profile picture's link, a
+  webhook) is given the callback listener's address by the input tests,
+  where the listener runs: a server that goes and gets it is reported.
+- **A reflected script ZAP reports is checked again**, as its pauses are:
+  the request is sent once more by the scan's own client, with a marker in
+  place of the script. Where the characters that end a context do not come
+  back as they were sent, the finding is not filed and the run names it.
+- **A redirect behind a link.** A link that sends the visitor on is now
+  asked whether its parameter decides where — also when only addresses that
+  hold an allowed one are let through.
 - **New scan asks who attacks.** *Attack as* — Outsider, Signed-in user, Two
   users, API with its description — fills the form as a preset does and
   shows what will run in counts and what the target still lacks for it: its
@@ -196,6 +216,12 @@ built before versions were released is in `README.md`, *Build phases*.
   A plan made before the upgrade has no limit.
 
 ### Changed
+- **The crawl's page cap counts pages.** An API's answers, redirects and
+  errors are counted beside it, twice as many (30 and 60 by default), and
+  what looks like a page is asked first: an application that names sixty
+  addresses of its API in its script no longer uses the cap up before its
+  pages are read. A plan's estimate is larger for it, about three times
+  for the per-page checks; what a scan sends grows by what answers.
 - **A scan's request budget is 50,000 by default**, not 5,000. Nuclei and
   ZAP now count against it, and ZAP's attack on a large application used up
   5,000 by itself. A budget an Admin set is kept. A new engagement suggests
@@ -285,6 +311,9 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A disabled field its page shows again unchanged is no longer a lead.** A
+  profile's role or address, sent with another value and shown as it was:
+  the application kept its own, and there is nothing for a person to confirm.
 - **A page named `exec` is tested again.** `exec` had been added to the
   words that mark a link as doing something when merely asked for, and the
   page a command is typed into was then neither read nor attacked: the tests

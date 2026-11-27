@@ -124,6 +124,109 @@ def test_a_crawl_asks_once_for_each_address_its_pages_scripts_name() -> None:
     assert crawler.mined_queued >= 5 and crawler.mined.hash_routing
 
 
+_JSON = {"Content-Type": "application/json"}
+
+
+def _api_heavy(extra: dict | None = None) -> dict:
+    """An application drawn in the browser whose script names forty addresses
+    of its API before it names the one page the server draws itself."""
+    names = [f"/api/Thing{n}" for n in range(40)]
+    bundle = (
+        'const routes=[{path:"basket",c:B},{path:"login",c:L}];'
+        "RouterModule.forRoot(routes,{useHash:!0});"
+        + "".join(f'http.get("{n}");' for n in names)
+        + 'go("/profile");go("/basket");'
+    )
+    pages: dict = {
+        "/": (200, HTML, _SHELL),
+        "/main.js": (200, JS, bundle),
+        "/profile": (200, HTML, '<html><form method="post" action="/profile"></form></html>'),
+        # Any path it does not know is answered with the shell.
+        "/basket": (200, HTML, _SHELL),
+        **{n: (200, _JSON, '{"status":"success","data":[]}') for n in names},
+    }
+    pages.update(extra or {})
+    return pages
+
+
+def test_an_apis_answers_do_not_use_up_the_page_cap() -> None:
+    """Sixty addresses of an API named by a script were asked like links and
+    counted as pages: with a cap of thirty the crawl ended before it asked
+    for the profile page the same script names. What answers as an API does
+    is counted beside the pages, and what looks like a page is asked first."""
+    crawler, client, _ctx = _crawl(_api_heavy(), max_pages=5)
+    asked = _requested(client)
+    assert "/profile" in asked and crawler.pages["/profile"].answered_ok
+    # Two pages (the first, the profile) of the five; the API's answers are
+    # counted apart, twice as many as there may be pages.
+    assert crawler.fetched == 2 and crawler.others == 10 and crawler.truncated
+    assert sum(a.startswith("/api/Thing") for a in asked) == 10
+    # The view the script also names as a path is the browser's to open: asked
+    # like a link it would be the first page again.
+    assert "/basket" not in asked
+    # An answer of an API is kept with the calls the browser saw.
+    assert ("GET", BASE + "/api/Thing0") in crawler.seen_api.calls
+
+
+def test_the_first_page_served_again_under_another_path_is_no_page() -> None:
+    pages = _api_heavy({"/": (200, HTML, _SHELL + '<a href="/about">About</a>'), "/about": None})
+    pages["/about"] = pages["/"]
+    crawler, _client_, _ctx = _crawl(pages, max_pages=5)
+    about = crawler.pages["/about"]
+    assert about.fetched and about.shell and not about.answered_ok
+    assert "/about" not in [p.path for p in crawler.checkable()]
+
+
+def test_a_site_with_one_answer_for_two_addresses_keeps_both_pages() -> None:
+    """Without a router that keeps its views in the fragment, two addresses
+    with the same answer are two pages: each may read its address its own way."""
+    same = (200, HTML, '<html><a href="/list">List</a> <a href="/orders/17">Order</a></html>')
+    crawler, _client_, _ctx = _crawl({"/": same, "/list": same, "/orders/17": same})
+    assert {p.path for p in crawler.checkable()} == {"/list", "/orders/17"}
+    assert crawler.others == 0
+
+
+def test_a_list_of_an_api_is_followed_to_one_of_its_objects() -> None:
+    """The checks that ask for one account's object as another need the
+    function that serves one object. A script names the list; the first
+    object the list shows is asked for at the list's address and its id."""
+    bundle = 'http.get("/api/Orders");http.get("/api/Notes");http.get("/api/Config");'
+    pages = {
+        "/": (200, HTML, _SHELL),
+        "/main.js": (200, JS, bundle),
+        "/api/Orders": (200, _JSON, '{"status":"success","data":[{"id":17,"total":3},{"id":18}]}'),
+        "/api/Orders/17": (200, _JSON, '{"status":"success","data":{"id":17,"total":3}}'),
+        "/api/Notes": (200, _JSON, '[{"id":"a1b2","text":"x"}]'),
+        "/api/Notes/a1b2": (200, _JSON, '{"id":"a1b2","text":"x"}'),
+        # An object, not a list: its own id leads nowhere.
+        "/api/Config": (200, _JSON, '{"id":5,"name":"shop","items":[1,2]}'),
+    }
+    crawler, client, _ctx = _crawl(pages)
+    asked = _requested(client)
+    assert "/api/Orders/17" in asked and "/api/Notes/a1b2" in asked
+    assert "/api/Orders/18" not in asked and "/api/Config/5" not in asked
+    assert ("GET", BASE + "/api/Orders/17") in crawler.seen_api.calls
+    assert {r.method for r in client.records} == {"GET"}
+
+
+def test_an_address_that_sends_the_visitor_elsewhere_is_kept_with_its_parameter() -> None:
+    """A link that redirects is no page — and the first place to ask whether
+    a parameter decides where a visitor is sent. It was asked for, answered
+    302, and nothing was ever sent at it again."""
+    pages = {
+        "/": (200, HTML, '<html><a href="/redirect?to=https://partner.example/x">Out</a></html>'),
+        "/redirect?to=https://partner.example/x": (
+            302,
+            {"Location": "https://partner.example/x"},
+            "",
+        ),
+    }
+    crawler, _client_, _ctx = _crawl(pages)
+    assert [(p.path, p.params) for p in crawler.redirecting] == [("/redirect", ["to"])]
+    assert crawler.others == 1 and crawler.fetched == 1
+    assert not crawler.checkable()
+
+
 def test_views_kept_in_the_fragment_are_handed_to_the_browser_once() -> None:
     handed: list[tuple[str, tuple[str, ...]]] = []
 

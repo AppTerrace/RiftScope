@@ -124,7 +124,7 @@ from app.scanning import stages as stage
 from app.scanning.access_matrix import Account
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.checkpoints import Writer as CheckpointWriter
-from app.scanning.crawl import Crawler, path_template
+from app.scanning.crawl import MAX_REDIRECTING_ASKED, Crawler, path_template
 from app.scanning.egress_proxy import BUDGET_SPENT
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize, storable
@@ -1817,6 +1817,25 @@ def _run_scan(
         except Exception:
             log.exception("asking the browser about a page's script failed in scan %s", scan_id)
 
+    def dom_xss_of_views() -> None:
+        """…and about the views an application drawn in the browser keeps in
+        the fragment: each with the parameters it was seen to hand on to the
+        application's own API."""
+        if renderer is None or crawler is None:
+            return
+        for page_url, route, name in dom_xss.views_to_ask(crawler.views):
+            if not renderer.alive:
+                return
+            if client.would_skip(page_url) is not None:
+                continue
+            try:
+                for rf in dom_xss.check_view(renderer, page_url, route, name):
+                    keep(rf)
+            except (ScanHalted, RequestBudgetExhausted):
+                raise
+            except Exception:
+                log.exception("asking the browser about a view failed in scan %s", scan_id)
+
     def run_baseline(tc: TestClass) -> None:
         given = pages_given.setdefault(tc.value, [])
         base_ctx = context_for(urlsplit(target.base_url).path or "/")
@@ -1852,6 +1871,22 @@ def _run_scan(
                 # …and what the server does not write back, the page's own
                 # script may: asked of the browser, where there is one.
                 dom_xss_of(page.url, tuple(page.params), reflected)
+        if tc == TestClass.INPUT_REFLECTION:
+            dom_xss_of_views()
+        if tc == TestClass.OPEN_REDIRECT and crawler is not None:
+            # An address that sent the visitor elsewhere is no page, so the
+            # loop above never came to it — and it is the first to ask
+            # whether a parameter decides where. Its own parameters, not
+            # the list's: it is known to take them.
+            for page in crawler.redirecting[:MAX_REDIRECTING_ASKED]:
+                given.append(page.url)
+                own = replace(
+                    check_ctx,
+                    found_params=tuple(page.params),
+                    wordlists=replace(check_ctx.wordlists, redirect_params=tuple(page.params)),
+                )
+                for rf in checks.iter_check(tc, client, page.url, own):
+                    keep(rf)
         if tc in place_probes.CHECKS:
             # …and the places the check did not reach by asking about query
             # parameters: the path, a few request headers, the cookies the
@@ -1950,6 +1985,9 @@ def _run_scan(
         addresses: list[tuple[str, tuple[str, ...]]] = [(target.base_url, ())]
         if crawler is not None:
             addresses += [(pg.url, tuple(pg.params)) for pg in crawler.checkable()]
+            # An address that sent the visitor elsewhere is no page, and its
+            # parameters are the first to ask whether one decides where.
+            addresses += [(pg.url, tuple(pg.params)) for pg in crawler.redirecting]
         for page in scan.plan.get("pages") or [] if crawler is None else ():
             if isinstance(page, dict) and isinstance(page.get("url"), str):
                 addresses.append((page["url"], ()))
@@ -2838,6 +2876,9 @@ def _run_scan(
             "inputs": crawler.inputs.counts(),
             "inputs_truncated": crawler.inputs.truncated,
             "fetched": crawler.fetched,
+            # Addresses asked that were no page: an API's answer, a redirect
+            # elsewhere, an error, the first page again under another path.
+            "others": crawler.others,
             # The page cap was reached with links still unvisited.
             "truncated": crawler.truncated,
             "skipped": dict(crawler.skipped),

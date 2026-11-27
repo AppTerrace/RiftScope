@@ -614,3 +614,80 @@ def test_only_so_many_places_are_attacked_in_a_run() -> None:
         attacks.check_place(DestructiveClass.COMMAND_INJECTION, client, place)
         attacked += len(client.records) > before
     assert attacked == attacks.MAX_PLACE_POINTS_PER_RUN
+
+
+class _SendsVisitorsOn(http.server.BaseHTTPRequestHandler):
+    """A site with three links that each send the visitor on: /go to
+    wherever its parameter says, /partner to addresses that hold an allowed
+    one, /safe only to pages of its own."""
+
+    ALLOWED = "https://partner.example/shop"
+
+    def log_message(self, *args):  # silence
+        pass
+
+    def do_GET(self):
+        parts = urlsplit(self.path)
+        to = parse_qs(parts.query).get("to", [""])[0]
+        lets = {
+            "/go": bool(to),
+            "/partner": self.ALLOWED in to,
+            "/safe": to in ("/home", "/help"),
+        }
+        where = to if lets.get(parts.path) else None
+        if where is not None:
+            self.send_response(302)
+            self.send_header("Location", where)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        ok = parts.path in ("/", "/home", "/help")
+        body = (
+            '<html><a href="/go?to=/home">Home</a> '
+            f'<a href="/partner?to={self.ALLOWED}">Partner</a> '
+            '<a href="/safe?to=/help">Help</a></html>'
+            if ok
+            else "<html>no</html>"
+        ).encode()
+        self.send_response(200 if ok else 406 if parts.path in ("/partner", "/safe") else 404)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_an_address_that_redirects_is_asked_whether_its_parameter_decides_where(
+    db, make_project
+) -> None:
+    """A link that sends the visitor on answers 302: no page, so no per-page
+    check ever ran on it, and its parameter was no place of the run. It is
+    the first address to ask. One open to any address is found by the check;
+    one behind an allow-list by the tactic made for it, which needs the
+    address the link carried; one that goes only to its own pages by neither."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _SendsVisitorsOn)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        target = _ready_scannable_target(db, make_project, server.server_address[1])
+        plan = build_plan(
+            ScanProfile.FULL,
+            ScanIntensity.ACTIVE,
+            target,
+            settings=scan_settings.ScanSettings(rate_active=50, crawl_max_pages=10),
+            crawl=True,
+            only_checks=[TestClass.OPEN_REDIRECT],
+        )
+        scan = _approved_scan(db, target, plan)
+        runner.execute(db, scan, detach=False)
+        assert scan.status == ScanStatus.COMPLETED, scan.error
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    from app.models import Finding
+
+    found = db.query(Finding).filter(Finding.target_id == target.id, Finding.cwe == "CWE-601").all()
+    assert sorted((f.endpoint, f.param, f.title) for f in found) == [
+        ("/go", "to", "Open redirect via parameter 'to'"),
+        ("/partner", "to", "Open redirect behind an allow-list via parameter 'to'"),
+    ]
+    assert scan.engines["crawl"]["others"] == 3

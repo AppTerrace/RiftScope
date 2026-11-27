@@ -228,7 +228,10 @@ an analysed mobile app names — gives each class the functions as well
 and attacked like a form's field, a function that signs in is sent the
 default passwords, and a fifth class, *API access control*, asks each
 function that is read with the scan's session, without it, for the object
-numbers after the first, and once with the scan's token forged. That class is
+numbers after the first, and once with the scan's token forged; an object
+whose address says it takes a write is sent back as it was read, with no
+session, and where that is taken a marker in one text proves it and is
+removed. That class is
 planned only for a scan that has functions. A function that writes is sent
 only where its specification states the fields of its body and its path
 names no object: a sixth class, *API input validation*, sends it a valid body
@@ -921,7 +924,8 @@ flowchart TD
 | Two orders | `/orders/17` and `/orders/18` are one function, `/orders/{id}`: the calls are read by the parser a person's own recording is read by |
 | Sending them to the catalog | asks nothing of the target and tests nothing. A function the catalog holds already — from a description, a recording, an earlier scan — is not added again |
 | Testing | only a function a person approved, by a scan a person approved: the scan proposes, a person approves, the engine sends |
-| A view in the fragment | is opened where the page links to it (`#/orders`) or names it by its router's attribute (`routerLink="/orders"`, on a page whose anchors show that its views are kept in the fragment): ten routes a page at most. What the view asks the API for is seen like any other call |
+| A view in the fragment | is opened where the page links to it (`#/orders`) or names it by its router's attribute (`routerLink="/orders"`, on a page whose anchors show that its views are kept in the fragment), or its script's router lists it: forty views a page at most. A view may ask for fifteen requests beyond what the document has left of its sixty, out of 450 for all views of a run. What the view asks the API for is seen like any other call, and kept with the view: the names of the parameters it sent |
+| A view's own parameter | (`#/search?q=`) is read by the page's script alone and never reaches the server. Up to six views a run are opened with a script in one parameter each — first one the view sent to a function named as the view is, then the ones fewest views send — and the browser says whether it ran. That load lets the application read its API, since it draws the view from it; a write is refused as always |
 | Signed in or not | the crawl's browser starts each page with what a browser sign-in left in the page's storage (section 10). A target signed in to by a replayed request has a signed-in client and a browser that is a visitor: the views of an account are opened as such only with a browser sign-in |
 | What it does not see | what a script calls only after a click or a form being filled in, and the views nothing on the page names (a menu that is built when it is opened); the fields of a body; the operations of a GraphQL API, which all go to one address |
 

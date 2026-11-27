@@ -1310,8 +1310,14 @@ async function capture(context, url, wanted) {
 }
 
 // Load one address and say whether the script the scan put in it ran.
-async function confirm(context, url, token) {
-  tally = freshTally(config.maxConfirmRequests, new Set(["document", "script"]));
+// ``view``: the address is a view of an application drawn in the browser
+// (#/search?q=…). Such a view is drawn from what the application's own API
+// answers, so its scripts' reads are let through as well — more of them,
+// and given time to come back.
+async function confirm(context, url, token, view = false) {
+  tally = view
+    ? freshTally(config.maxViewConfirmRequests || config.maxConfirmRequests, null)
+    : freshTally(config.maxConfirmRequests, new Set(["document", "script"]));
   const page = tally;
   const result = { url, ran: false, status: null, error: "" };
   const tab = await openTab(context);
@@ -1319,6 +1325,19 @@ async function confirm(context, url, token) {
   try {
     const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
     result.status = response ? response.status() : null;
+    // A view is drawn once its reads have come back, and each of them waits
+    // its turn at the scan's rate: until the network is quiet, or the script
+    // is seen to have run, whichever is first — within a bound.
+    if (view) {
+      const quiet = settle(tab, config.viewSettleMs || config.routeSettleMs);
+      const seen = tab
+        .waitForFunction((wanted) => window.__rsx === wanted, token, {
+          timeout: config.viewSettleMs || config.routeSettleMs,
+          polling: 200,
+        })
+        .catch(() => {});
+      await Promise.race([quiet, seen]);
+    }
     // An event handler (onerror, onfocus) fires a moment after the load.
     await tab.waitForTimeout(config.confirmWaitMs);
     result.ran = await tab.evaluate((wanted) => window.__rsx === wanted, token);
@@ -1430,10 +1449,33 @@ async function render(context, url, wanted = {}) {
   const page = tally;
   const result = {
     url, final_url: url, status: null, links: [], forms: [], controls: [], routes: 0, opened: 0,
-    error: "",
+    views: [], route_requests: 0, error: "",
   };
   const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  // What the page's scripts ask for, noted when they ask — an answer may be
+  // long in coming, each request waiting its turn at the scan's rate — and
+  // which of those reads are still out. (A socket's polling is always out.)
+  const SOCKET = /\/(socket\.io|engine\.io|sockjs|signalr)(\/|$)/i;
+  const started = [];
+  const out_now = new Set();
+  tab.on("request", (made) => {
+    const type = made.resourceType();
+    if (type !== "xhr" && type !== "fetch") return;
+    let path = "";
+    try { path = new URL(made.url()).pathname; } catch (_) { return; }
+    if (SOCKET.test(path)) return;
+    if (started.length < 600) started.push({ method: made.method(), url: made.url() });
+    out_now.add(made);
+  });
+  const back = (made) => out_now.delete(made);
+  tab.on("requestfinished", back);
+  tab.on("requestfailed", back);
+  const drawn = async () => {
+    await settle(tab, config.routeSettleMs);
+    const until = Date.now() + (config.routeBusyMs || 0);
+    while (out_now.size > 0 && Date.now() < until) await tab.waitForTimeout(200);
+  };
   try {
     const links = new Set();
     const forms = new Map();
@@ -1484,15 +1526,54 @@ async function render(context, url, wanted = {}) {
       .filter((link) => link.split("#")[0] === here && /#[!/]/.test(link))
       .map((link) => link.slice(link.indexOf("#")))
       .concat(named);
+    // A view is a page of its own to the application: each may ask for a
+    // few things beyond what the document was allowed, out of what the run
+    // has left for views (wanted.routeAllowance). The document's own
+    // allowance, where some is left, is used first.
+    let forViews = Math.max(0, Number(wanted.routeAllowance) || 0);
     for (const route of [...new Set(routes)].slice(0, config.maxHashRoutes)) {
-      if (page.asked >= page.cap) break;
+      if (page.asked >= page.cap) {
+        if (forViews <= 0) break;
+        const more = Math.min(config.maxRequestsPerRoute || 0, forViews);
+        page.cap = page.asked + more;
+        forViews -= more;
+        result.route_requests += more;
+      }
+      const before = started.length;
       await tab.evaluate((hash) => { location.hash = hash; }, route).catch(() => {});
       await tab.waitForTimeout(150);
-      await settle(tab, config.routeSettleMs);
+      await drawn();
       if (tab.url().split("#")[0] !== here) break; // the view navigated away
       merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [], controls: [] })));
       result.routes += 1;
+      // What this view asked the application's own API for, by the names
+      // of the parameters it sent: a view hands its own parameters on
+      // (#/search?q=… asks /rest/products/search?q=…).
+      // …and which of them went to a function named as the view is: a view
+      // called "search" that asks ".../search?q=" hands on its own q.
+      const names = new Set();
+      const own = new Set();
+      const word = (route.replace(/^#[!/]+/, "").split(/[/?]/).filter(Boolean).pop() || "").toLowerCase();
+      for (const made of started.slice(before)) {
+        if (!SAFE.has(String(made.method || "GET"))) continue;
+        try {
+          const asked = new URL(made.url);
+          if (asked.origin !== ORIGIN) continue;
+          const named = word.length >= 3 && asked.pathname.toLowerCase().split("/").includes(word);
+          for (const name of asked.searchParams.keys()) {
+            if (!/^[A-Za-z_][A-Za-z0-9_\-.]{0,40}$/.test(name) || names.size >= 6) continue;
+            names.add(name);
+            if (named) own.add(name);
+          }
+        } catch (_) { /* not an address */ }
+      }
+      if (result.views.length < 60) {
+        result.views.push({ route, queries: [...names], own: [...own] });
+      }
     }
+    // What was set aside for views and not asked for is the run's again.
+    result.route_requests -= Math.max(0, page.cap - page.asked);
+    if (result.route_requests < 0) result.route_requests = 0;
     result.links = [...links];
     result.forms = [...forms.values()];
     result.controls = [...controls.values()];
@@ -1587,7 +1668,7 @@ async function render(context, url, wanted = {}) {
       busy = busy.then(async () => out({ result: await render(context, message.url, message) }));
     } else if (message.cmd === "confirm") {
       busy = busy.then(async () =>
-        out({ result: await confirm(context, message.url, message.token) }),
+        out({ result: await confirm(context, message.url, message.token, message.view === true) }),
       );
     } else if (message.cmd === "capture") {
       busy = busy.then(async () => out({ result: await capture(context, message.url, message) }));

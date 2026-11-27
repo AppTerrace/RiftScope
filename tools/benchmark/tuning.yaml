@@ -351,3 +351,49 @@
     reconnaissance that left action links alone was complete and no later
     round went back; where both keys can be turned it is now proposed once
     more, in the round that follows such links.
+- when: 2026-11-27
+  what: >-
+    Juice Shop stood at 8 of 21 against targets of 12, 14 and 16, and the
+    owner asked for the scanner to be brought to them. Each miss was traced
+    on a run of the pinned image, and what kept the scan from it was changed
+    where that is general — for every application of the kind, with a
+    stand-in and a "must not report" twin in the test suite. No path, name
+    or value of Juice Shop's is in the engine. What was changed: an API's
+    answers no longer use up the crawl's page cap, so the page the server
+    draws itself (/profile) is read; an address that sends the visitor
+    elsewhere is asked whether its parameter decides where, also behind an
+    allow-list; the scan's browser opens forty of an application's views in
+    place of nine and asks about a view's own parameter (the search view's
+    script injection); a list of an API is followed to one of its objects,
+    which is the function the account checks need (/api/Users/{id}); an
+    object whose address says it takes a write is sent back as it was read
+    with no session (a product changed by anyone); a form field that asks
+    for an address is handed the callback listener's (the profile picture's
+    fetch); a password a script gives a name to is reported. Its number
+    moves because of all of it; DVWA's open redirect, which only ZAP had
+    reported, is now the engine's own finding.
+- when: 2026-11-27
+  what: >-
+    What that work cost and what it did not reach, said here because a
+    scorecard shows neither. A reconnaissance of Juice Shop sends about
+    2,100 requests where it sent 1,200, and its second round about 5,200
+    where it sent 2,600: the per-address checks run on up to sixty API
+    answers beside thirty pages, and each files its own finding of what is
+    the same for all of them (a wildcard CORS header, no Cache-Control) —
+    "found beside the list" grows by those. ZAP reported two things on
+    pages not read before that are not there, both leads, both judged false
+    by hand: a reflected script in the address of the profile picture — its
+    reflected scripts are now asked again by the scan's own client with a
+    marker, as its pauses are, and this one is no longer filed, nor one on
+    DVWA that ZAP had put down to the wrong field — and a debug message in
+    the list of the shop's hints, which stays: Juice Shop has two false
+    reports where it had one, neither established. The first form of the
+    test for a write taken with no session filed a lead on DVWA, whose
+    demonstration API answers a write and keeps nothing; it now reports
+    only what the object, read again, shows. Still missed, and
+    why: the access logs (an address nothing names), the registration's two
+    weaknesses and the basket's negative quantity (their requests are sent
+    by a form of the single-page application whose fields have no names,
+    which the input tests cannot yet fill and capture), the complaint upload
+    (the same, with a file), the vulnerable library (its version is in a
+    backup file the server refuses without a trick of encoding).

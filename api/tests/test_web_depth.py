@@ -558,6 +558,54 @@ def test_a_credential_in_a_script_or_in_the_page_is_reported_masked() -> None:
     assert titles["/static/app.js"].endswith("a script the site serves")
 
 
+def test_a_password_a_script_gives_a_name_to_is_reported_masked() -> None:
+    """An application drawn in the browser kept a test account in its bundle
+    (``testingPassword=`…```): no pattern of a vendor's key matches that, and
+    nothing was said. The name ends in "password" and the value reads like
+    one."""
+    site = _files(
+        {
+            "/": _html('<html><script src="/main.js"></script></html>'),
+            "/main.js": _js(
+                "class L{testingUsername=`testing@shop.example`;"
+                "testingPassword=`IamUsedForTesting`;login(){}}"
+            ),
+        }
+    )
+    f = _only(_run(TestClass.CLIENT_SCRIPTS, site)[0])
+    assert (f.endpoint, f.param, f.cwe) == ("/main.js", "secret:script_password", "CWE-798")
+    # A shape, not a proof: a lead for a person, and the value is not kept.
+    assert (f.severity, f.confidence) == (Severity.MEDIUM, Confidence.LOW)
+    assert "IamUsedForTesting" not in f.evidence and "testingPassword = IamUse…" in f.evidence
+    assert f.title == "Password exposed in a script the site serves"
+    _agrees(f)
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        # A label, in any language; the name of a control; a translation key.
+        'const t={password:"Password",password2:"Kennwort",pwd:"Contraseña"};',
+        'form={password:"mat-input-3",newPassword:"newPasswordControl"};',
+        'i18n={PASSWORD:"LABEL_PASSWORD_REQUIRED",password:"auth.password.label"};',
+        # A word the script also uses as a name is that name.
+        'var dbPassword="currentValue";state.currentValue=1;',
+        # A placeholder, a pattern, a value that is built.
+        'cfg={password:"********",pwd:"xxxxxxxxxx",adminPassword:"{{password}}"};',
+        'x.password="changeMe123";y.password="YourPassword1";',
+        # Digits alone are a number someone typed in a sample, not a secret.
+        'demo.password="12345678";',
+        # A sentence is a message.
+        'e.password="Password must be 8 characters";',
+    ],
+)
+def test_what_only_stands_where_a_password_would_is_not_one(script: str) -> None:
+    site = _files(
+        {"/": _html('<html><script src="/app.js"></script></html>'), "/app.js": _js(script)}
+    )
+    assert _run(TestClass.CLIENT_SCRIPTS, site)[0] == []
+
+
 def test_a_catch_all_page_is_not_a_script() -> None:
     # A single-page app answers /missing.js with its HTML shell — which names
     # the key the real bundle would have carried.
