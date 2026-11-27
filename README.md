@@ -1287,7 +1287,11 @@ approved scan, a schedule) is checked again when it starts.
   - **The catalog** (`api/app/compliance.py`) holds the controls a finding can
     be mapped to and, per weakness class (its CWEs), the controls that class
     bears on; an unknown CWE falls back to the OWASP Top 10:2021 category, and
-    a finding with a CVE also bears on patching. Titles are our own short
+    a finding with a CVE also bears on patching. A CWE an app's analysis files
+    something else under is read by the kind of target: CWE-693 is a missing
+    browser header on the web, and in a mobile app a protection its binaries
+    are built without (NX, PIE, stack canaries, full RELRO), which bears on
+    secure coding. Titles are our own short
     descriptions, not the standards' text. The ASVS and MASVS entries were
     checked against OWASP's published files, the PCI DSS and ISO entries
     against published reproductions of the standards; have someone who holds
