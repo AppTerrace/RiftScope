@@ -70,6 +70,11 @@
 }
 
 @layer components {
+  /* A select's trigger fills its line. Set here, below the utilities layer,
+     so a width the caller gives it (w-40, w-auto, @2xl:w-56) always wins:
+     as a utility, w-full came later in the stylesheet and beat them all. */
+  .select-trigger { width: 100%; }
+
   /* Mono micro-label: section eyebrows, column heads, metadata keys. */
   .label-mono {
     font-family: var(--font-mono);
