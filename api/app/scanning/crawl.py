@@ -372,6 +372,10 @@ class Crawler:
         self._consider(f"{self._root}{page.path.rstrip('/')}/{ident}", page.depth)
         if len(self.pages) > before:
             self._items_followed += 1
+            # Asked for next among the addresses of the API: an object is
+            # worth more to the checks than one more list, and what is left
+            # of the allowance may not reach the end of the queue.
+            self._queue.appendleft(self._queue.pop())
 
     def _fetch_page(self, page: DiscoveredPage) -> ScopedResponse | None:
         self.fetched += 1

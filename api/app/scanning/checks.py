@@ -3672,7 +3672,22 @@ def check_network_services(
 def check_input_validation(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    """The approved input tests of the plan (app/scanning/input_tests.py)."""
+    """The approved input tests of the plan (app/scanning/input_tests.py).
+
+    Where the run's callback listener is there to hear it, a field that asks
+    for an address is handed one of its in the form's valid submission, and
+    a call that came back is a finding of this check: the server fetched
+    what a visitor typed."""
+    oob = ctx.oob
+    callback: input_tests.Callback | None = None
+    if oob is not None and oob.listening():
+
+        def give(endpoint: str, name: str) -> str:
+            return oob.plant(
+                endpoint, name, f"the form's field {name}={{url}}", owner=_INPUT_TESTS_OWN
+            ).url
+
+        callback = input_tests.Callback(give)
     yield from input_tests.check_input_validation(
         client,
         base_url,
@@ -3684,7 +3699,21 @@ def check_input_validation(
         ctx.input_put_back,
         # The run's browser, where it has one, for forms a script sends.
         ctx.browser[0] if ctx.browser else None,
+        callback,
     )
+    if oob is None or callback is None or not callback.handed:
+        return
+    ctx.target_ips.update(callback.ips)
+    if oob.unanswered_of(_INPUT_TESTS_OWN):
+        oob.wait()
+    for planted, hits in oob.heard(_INPUT_TESTS_OWN):
+        rf = active_probes._oob_finding(planted, hits, ctx.target_ips)
+        rf.test_class = TestClass.INPUT_VALIDATION.value
+        yield rf
+
+
+# Whose the callback addresses the input tests hand out are (app/oast/session.py).
+_INPUT_TESTS_OWN = "input tests"
 
 
 def check_access_matrix(

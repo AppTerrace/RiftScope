@@ -1096,6 +1096,14 @@ def build_plan(
                 else ""
             )
         )
+        if oob_available:
+            notes.append(
+                "Input tests: a field that asks for a web address (by its type, its name or "
+                f"the example its page shows; up to {input_tests.MAX_CALLBACK_FIELDS} a run) is "
+                "given an address of the callback listener in the form's valid submission, "
+                "where the listener is running — if the server goes and gets it, that is "
+                "reported. No request is added for it"
+            )
         if posted:
             notes.append(
                 f"Input tests: {posted} of the forms are sent by POST — each submission does "
