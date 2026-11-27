@@ -165,14 +165,11 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "method.text": {
         "en": "RiftScope performed authorized, non-destructive testing against ownership-verified "
-        "targets within the authorized window. The AI assistant proposed checks and ratings; a "
-        "human reviewer approved each scan and confirmed each finding. The AI never sent traffic, "
-        "and all requests were scope-enforced at an egress proxy.",
+        "targets within the authorized window. A person approved each scan's plan before "
+        "anything was sent.",
         "id": "RiftScope melakukan pengujian yang terotorisasi dan tidak merusak terhadap target "
-        "yang kepemilikannya terverifikasi dalam jendela yang diotorisasi. Asisten AI mengusulkan "
-        "pemeriksaan dan penilaian; seorang peninjau manusia menyetujui setiap pemindaian dan "
-        "mengonfirmasi setiap temuan. AI tidak pernah mengirim lalu lintas, dan semua permintaan "
-        "dibatasi ruang lingkupnya pada proksi egress.",
+        "yang kepemilikannya terverifikasi dalam jendela yang diotorisasi. Seseorang menyetujui "
+        "rencana setiap pemindaian sebelum apa pun dikirim.",
     },
     # The same, for a report whose scans carried the destructive authorization.
     "method.text_destructive": {
@@ -180,17 +177,13 @@ _STRINGS: dict[str, dict[str, str]] = {
         "the authorized window. Tests that change state on a target — the attack classes, and "
         "forms sent as a visitor sends them — ran only where the Rules of Engagement authorize "
         "destructive testing and a person approved the scan for it; every other scan was "
-        "non-destructive. The AI assistant proposed checks and ratings; a human reviewer approved "
-        "each scan and confirmed each finding. The AI never sent traffic, and all requests were "
-        "scope-enforced at an egress proxy.",
+        "non-destructive. A person approved each scan's plan before anything was sent.",
         "id": "RiftScope melakukan pengujian yang terotorisasi terhadap target yang kepemilikannya "
         "terverifikasi dalam jendela yang diotorisasi. Pengujian yang mengubah keadaan target — "
         "kelas serangan, dan formulir yang dikirim seperti pengunjung mengirimnya — hanya "
         "dijalankan jika Rules of Engagement mengizinkan pengujian destruktif dan seseorang "
-        "menyetujui pemindaian untuk itu; setiap pemindaian lain tidak merusak. Asisten AI "
-        "mengusulkan pemeriksaan dan penilaian; seorang peninjau manusia menyetujui setiap "
-        "pemindaian dan mengonfirmasi setiap temuan. AI tidak pernah mengirim lalu lintas, dan "
-        "semua permintaan dibatasi ruang lingkupnya pada proksi egress.",
+        "menyetujui pemindaian untuk itu; setiap pemindaian lain tidak merusak. Seseorang "
+        "menyetujui rencana setiap pemindaian sebelum apa pun dikirim.",
     },
     # Delta
     "delta.since": {"en": "Changes since", "id": "Perubahan sejak"},
@@ -422,6 +415,52 @@ _STRINGS: dict[str, dict[str, str]] = {
     "mth.round_destructive": {
         "en": " State-changing requests were authorized for it.",
         "id": " Permintaan yang mengubah keadaan diotorisasi untuk putaran ini.",
+    },
+    # What follows the opening is said only where it happened, from what the
+    # runs and the findings record of themselves (reporting/dataset.py): a
+    # report states nothing of its method that its own data does not show.
+    "method.scope": {
+        "en": " Every request of the built-in checks was held to the project's scope before it "
+        "was sent.",
+        "id": " Setiap permintaan dari pemeriksaan bawaan dibatasi pada ruang lingkup proyek "
+        "sebelum dikirim.",
+    },
+    "method.scope_engines": {
+        "en": " The external engines ({engines}) sent theirs through a proxy that applies the "
+        "same scope.",
+        "id": " Mesin eksternal ({engines}) mengirim permintaannya melalui proksi yang "
+        "menerapkan ruang lingkup yang sama.",
+    },
+    "method.scheduled": {
+        "en": " {n} of the scans ran on a schedule a person approved once.",
+        "id": " {n} dari pemindaian berjalan menurut jadwal yang disetujui seseorang satu kali.",
+    },
+    "method.findings_all": {
+        "en": " A person confirmed or acted on each of the {n} findings reported.",
+        "id": " Seseorang mengonfirmasi atau menindaklanjuti setiap dari {n} temuan yang "
+        "dilaporkan.",
+    },
+    "method.findings_some": {
+        "en": " Of the {n} findings reported, a person confirmed or acted on {person}; the "
+        "others are reported as the engine established them, each with the request and the "
+        "answer that showed it.",
+        "id": " Dari {n} temuan yang dilaporkan, {person} dikonfirmasi atau ditindaklanjuti "
+        "oleh seseorang; yang lain dilaporkan sebagaimana ditetapkan oleh mesin, masing-masing "
+        "dengan permintaan dan jawaban yang menunjukkannya.",
+    },
+    "method.findings_none": {
+        "en": " The {n} findings reported are as the engine established them, each with the "
+        "request and the answer that showed it; a person has not yet confirmed them.",
+        "id": " {n} temuan yang dilaporkan adalah sebagaimana ditetapkan oleh mesin, "
+        "masing-masing dengan permintaan dan jawaban yang menunjukkannya; belum ada yang "
+        "dikonfirmasi oleh seseorang.",
+    },
+    "method.model_proposals": {
+        "en": " A model drafted {n} proposals (ratings, plans of tests or texts) that a person "
+        "approved before they were used. The engine, not a model, sent every request.",
+        "id": " Sebuah model menyusun {n} usulan (penilaian, rencana pengujian, atau teks) yang "
+        "disetujui seseorang sebelum digunakan. Mesin, bukan model, yang mengirim setiap "
+        "permintaan.",
     },
     "method.rounds": {
         "en": " Where a target was assessed as a pentest, the work ran in rounds: each was "
@@ -1091,9 +1130,26 @@ def method_text(dataset: dict, lang: str) -> str:
     authorization."""
     destructive = (dataset.get("coverage") or {}).get("destructive")
     text = t(lang, "method.text_destructive" if destructive else "method.text")
+    coverage = dataset.get("coverage") or {}
+    text += t(lang, "method.scope")
+    if coverage.get("engines_used"):
+        text += t(lang, "method.scope_engines", engines=", ".join(coverage["engines_used"]))
+    if coverage.get("scheduled_scans"):
+        text += t(lang, "method.scheduled", n=coverage["scheduled_scans"])
+    reported, person = coverage.get("findings_reported"), coverage.get("findings_person", 0)
+    if reported:
+        key = (
+            "method.findings_all"
+            if person >= reported
+            else "method.findings_some"
+            if person
+            else "method.findings_none"
+        )
+        text += t(lang, key, n=reported, person=person)
+    if coverage.get("model_proposals"):
+        text += t(lang, "method.model_proposals", n=coverage["model_proposals"])
     if any(m.get("rounds") for m in dataset.get("methodology") or []):
         text += t(lang, "method.rounds")
-    coverage = dataset.get("coverage") or {}
     if coverage.get("engagement_rounds"):
         text += t(lang, "method.engagement", n=coverage["engagement_rounds"])
     if coverage.get("director_decisions"):

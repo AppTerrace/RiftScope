@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
 from app import compliance, methodology, pentests, triage
+from app.ai.types import ProposalStatus
 from app.apk.scope import ApkScope
 from app.enums import (
     FindingStatus,
@@ -31,6 +32,7 @@ from app.enums import (
 from app.findings_scope import in_latest_scan, latest_scans
 from app.models import (
     AiDecision,
+    AiProposal,
     AiStep,
     ApkAnalysis,
     Finding,
@@ -571,6 +573,81 @@ def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
     }
 
 
+# A finding in one of these states has had a person's decision on it: it was
+# confirmed, handed to somebody, worked on, or its risk accepted. Open,
+# closed and reopened are states a run can leave a finding in by itself.
+_DECIDED_BY_A_PERSON = frozenset(
+    {
+        FindingStatus.CONFIRMED,
+        FindingStatus.ASSIGNED,
+        FindingStatus.IN_PROGRESS,
+        FindingStatus.FIX_CLAIMED,
+        FindingStatus.RETEST,
+        FindingStatus.RISK_ACCEPTED,
+        FindingStatus.REMEDIATED,
+    }
+)
+# The engines beside the built-in checks, as a report names them.
+_ENGINE_NAMES = {"nuclei": "Nuclei", "zap": "ZAP"}
+
+
+def _how_it_was_done(db: Session, targets: list[Target], current: list[dict]) -> dict:
+    """What a report's method paragraph may say of the work, each a count of
+    something on record: how many of the findings it reports a person
+    decided on, which external engines ran, how many scans a schedule
+    started, and how many proposals a model wrote that a person approved.
+    The paragraph says of each only what is here (reporting/i18n.py)."""
+    decided = sum(
+        1
+        for f in current
+        if f.get("is_manual") or FindingStatus(f["status"]) in _DECIDED_BY_A_PERSON
+    )
+    out: dict = {
+        "findings_reported": len(current),
+        "findings_person": decided,
+        "engines_used": [],
+        "scheduled_scans": 0,
+        "model_proposals": 0,
+    }
+    if not targets:
+        return out
+    ids = [t.id for t in targets]
+    ran: set[str] = set()
+    for engines in db.scalars(
+        select(Scan.engines).where(Scan.target_id.in_(ids), Scan.started_at.is_not(None))
+    ):
+        for key in _ENGINE_NAMES:
+            entry = (engines or {}).get(key)
+            if isinstance(entry, dict) and entry.get("available") is not False:
+                ran.add(key)
+    out["engines_used"] = [_ENGINE_NAMES[k] for k in _ENGINE_NAMES if k in ran]
+    out["scheduled_scans"] = int(
+        db.scalar(
+            select(func.count())
+            .select_from(Scan)
+            .where(
+                Scan.target_id.in_(ids),
+                Scan.schedule_id.is_not(None),
+                Scan.started_at.is_not(None),
+            )
+        )
+        or 0
+    )
+    out["model_proposals"] = int(
+        db.scalar(
+            select(func.count())
+            .select_from(AiProposal)
+            .where(
+                AiProposal.project_id.in_({t.project_id for t in targets}),
+                AiProposal.status.in_((ProposalStatus.APPLIED, ProposalStatus.APPROVED)),
+                AiProposal.mode.notin_(("heuristic", "disabled", "")),
+            )
+        )
+        or 0
+    )
+    return out
+
+
 # Rules that were not held, as a report names them.
 _MAX_BROKEN_RULES = 12
 
@@ -917,6 +994,7 @@ def build_dataset(
             **_coverage(db, targets, latest),
             "destructive": _ran_destructive(db, targets),
             **_ahead_of_time(db, targets),
+            **_how_it_was_done(db, targets, current),
         },
         # Which test cases of the method were run, found something, or are
         # left for a person — per target.
