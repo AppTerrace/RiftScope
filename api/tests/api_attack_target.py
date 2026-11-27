@@ -224,7 +224,7 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                         self._answer(401, {"error": "sign in first"})
                     else:
                         self._object(PRODUCTS, number)
-                case ["api", "catalog" | "safe-catalog", number]:
+                case ["api", "catalog" | "safe-catalog" | "echo-catalog", number]:
                     self._object(api.catalog, number)
                 case ["api", "profile"]:
                     # Never looks at the session at all.
@@ -272,7 +272,7 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
         def do_OPTIONS(self) -> None:
             api.requests.append(("OPTIONS", self.path))
             parts = [p for p in urlsplit(self.path).path.split("/") if p]
-            if len(parts) == 3 and parts[:2] in (["api", "catalog"], ["api", "safe-catalog"]):
+            if len(parts) == 3 and parts[0] == "api" and parts[1].endswith("catalog"):
                 self.send_response(204)
                 self.send_header("Allow", "GET, PUT, OPTIONS")
                 self.send_header("Content-Length", "0")
@@ -293,7 +293,8 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
             if (
                 self.command == "PUT"
                 and len(parts) == 3
-                and parts[:2] in (["api", "catalog"], ["api", "safe-catalog"])
+                and parts[0] == "api"
+                and parts[1].endswith("catalog")
             ):
                 held = api.catalog.get(int(parts[2])) if parts[2].isdigit() else None
                 signed_in = self._caller() is not None
@@ -301,6 +302,10 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                     self._answer(404, {"error": "no such object"})
                 elif parts[1] == "safe-catalog" and not signed_in:
                     self._answer(401, {"error": "sign in first"})
+                elif parts[1] == "echo-catalog":
+                    # Says what it was sent, and keeps none of it.
+                    api.catalog_writes.append((parts[1], signed_in, dict(doc)))
+                    self._answer(200, {**held, **doc})
                 else:
                     api.catalog_writes.append((parts[1], signed_in, dict(doc)))
                     held.update({k: v for k, v in doc.items() if k != "id"})
@@ -475,6 +480,7 @@ def scoped(*paths: str) -> list[dict]:
         "/api/products/{id}": {"methods": ["GET"]},
         "/api/catalog/{id}": {"methods": ["GET"]},
         "/api/safe-catalog/{id}": {"methods": ["GET"]},
+        "/api/echo-catalog/{id}": {"methods": ["GET"]},
         "/api/profile": {"methods": ["GET"]},
         "/api/me": {"methods": ["GET"]},
         "/api/config": {"methods": ["GET"]},

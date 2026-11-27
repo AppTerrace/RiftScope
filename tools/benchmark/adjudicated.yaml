@@ -222,9 +222,9 @@
 
 - target: "dvwa*"
   title: "Permissive CORS policy (Access-Control-Allow-Origin: [*])"
-  endpoint: "/vulnerabilities/api/v2/user/"
+  endpoint: "/vulnerabilities/api/v2/user/*"
   verdict: "true"
-  note: "Checked on 27 November with curl on both containers: GET /vulnerabilities/api/v2/user/ with Origin: https://evil.example answers Access-Control-Allow-Origin: * and the users' names and levels as JSON — with a session and without one."
+  note: "Checked on 27 November with curl on both containers: GET /vulnerabilities/api/v2/user/ with Origin: https://evil.example answers Access-Control-Allow-Origin: * and the users' names and levels as JSON — with a session and without one. One user's own address (/user/1) answers with the same header."
 - target: "dvwa*"
   title: "XSLT Injection: parameter 'doc'"
   endpoint: "/instructions.php"

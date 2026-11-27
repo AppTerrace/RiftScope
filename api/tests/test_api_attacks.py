@@ -360,7 +360,11 @@ def test_the_access_class_is_bounded_and_only_reads() -> None:
         _run(ACCESS, client, api)
         reads = [p for _m, p in api.requests]
         written = [p for m, p in api.requests if m == "POST"]  # the stand-in's name for a write
-        assert {urlsplit(p).path for p in written} <= {"/api/catalog/1", "/api/safe-catalog/1"}
+        assert {urlsplit(p).path for p in written} <= {
+            "/api/catalog/1",
+            "/api/safe-catalog/1",
+            "/api/echo-catalog/1",
+        }
         assert {m for m, _p in api.requests} <= {"GET", "OPTIONS", "POST"}
         gets = sum(1 for f in functions_of(scoped()) if f.method == "GET")
         assert len(reads) <= (
@@ -405,6 +409,19 @@ def test_an_object_anyone_may_write_to_is_found_and_left_as_it_was() -> None:
         assert api.catalog[1] == before
         # The twin refused the first write: nothing more was sent to it.
         assert [w for w in api.catalog_writes if w[0] == "safe-catalog"] == []
+
+
+def test_a_write_that_is_answered_and_not_applied_is_not_reported() -> None:
+    """DVWA's demonstration API answers a PUT from anyone with what it was
+    sent and keeps nothing of it. "Answered as done" was filed as a lead for
+    a person to confirm, when the object read again had already said: the
+    marker was not there."""
+    with serving() as api:
+        client = _signed_in(api)
+        assert _run(ACCESS, client, api, "/api/echo-catalog/{id}") == []
+        # Sent as read, then with the marker; nothing to put back.
+        assert len([w for w in api.catalog_writes if w[0] == "echo-catalog"]) == 2
+        assert "not shown to be applied, and not reported" in destructive.notes(client, ACCESS)
 
 
 def test_an_address_that_does_not_say_it_takes_a_write_is_not_written_to() -> None:

@@ -940,7 +940,8 @@ def _written_by_nobody(
     (its answer to OPTIONS names PUT or PATCH): the object is sent back as
     it was read, which changes nothing. Where that is taken, one text of it
     is sent with a marker, read back, and sent back what it held — the proof
-    that the write was applied and not only answered."""
+    that the write was applied and not only answered. Answered and not
+    applied, nothing is reported; an object with no text to mark is a lead."""
     if not fn.path.rstrip("/").endswith("}") or "?" in url:
         return  # not an object named by the last part of its address
     if not getattr(getattr(client, "ctx", None), "allow_destructive", False):
@@ -1011,6 +1012,17 @@ def _written_by_nobody(
                     _ACCESS,
                     f"{where}: the marker written into '{text}' could not be taken back",
                 )
+        else:
+            # Answered as done, and the object read again does not hold what
+            # was sent: the write was not applied (an address that answers
+            # every method alike, a demonstration that keeps nothing). What
+            # was seen speaks against a finding, and none is filed.
+            state.note(
+                _ACCESS,
+                f"{where} with no session was answered as done, and the object read again "
+                "did not hold what was sent: not shown to be applied, and not reported",
+            )
+            return
     yield RawFinding(
         title="API function takes a write from someone who is not signed in",
         description=(

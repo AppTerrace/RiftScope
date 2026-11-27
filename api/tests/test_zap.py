@@ -3,10 +3,12 @@ report read as findings, and the planner's opt-in. ZAP itself is never run
 here — a script stands in for it (CI runs the real one in the worker image,
 see .github/smoke-zap)."""
 
+import html
 import json
 import os
 import stat
 import time
+from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
 
 import yaml
@@ -1290,6 +1292,139 @@ def test_what_cannot_be_asked_again_is_left_as_zap_reported_it() -> None:
     kept, not_filed = zap.reask(quiet, many)
     assert len(not_filed) == zap.MAX_TIMING_CLAIMS and len(kept) == 2
     assert len(quiet.sent) == zap.MAX_TIMING_CLAIMS * zap.TIMING_REQUESTS
+
+
+# ── A reflected script ZAP reports, asked again ──────────────────────────────
+
+
+def _reflected_report(method: str = "POST", param: str = "imageUrl") -> str:
+    attack = "<scrIpt>alert(1);</scRipt>"
+    body = f"{param}={quote(attack)}&save=1" if method == "POST" else ""
+    uri = "https://app.example/profile/image" + ("" if body else f"?{param}={quote(attack)}")
+    return json.dumps(
+        {
+            "site": [
+                {
+                    "@name": "https://app.example",
+                    "alerts": [
+                        {
+                            "pluginid": "40012",
+                            "alertRef": "40012",
+                            "name": "Cross Site Scripting (Reflected)",
+                            "riskcode": "3",
+                            "confidence": "2",
+                            "cweid": "79",
+                            "desc": "<p>A script was written back.</p>",
+                            "instances": [
+                                {
+                                    "uri": uri,
+                                    "method": method,
+                                    "param": param,
+                                    "attack": attack,
+                                    "evidence": attack,
+                                    "request-header": (
+                                        f"{method} {uri} HTTP/1.1\r\nHost: app.example"
+                                    ),
+                                    "request-body": body,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+
+
+class _Writes:
+    """A client whose target answers a request by what a function says:
+    (status, headers, body), with the value it was sent to hand."""
+
+    def __init__(self, answer) -> None:
+        self.answer = answer
+        self.sent: list[tuple[str, str, bytes | None]] = []
+
+    def request(self, method, url, headers=None, *, body=None):
+        from urllib.parse import parse_qsl
+
+        self.sent.append((method, url, body))
+        sent = dict(parse_qsl((body or b"").decode() or urlsplit(url).query))
+        status, answered, text = self.answer(method, urlsplit(url).path, sent)
+        return SimpleNamespace(status=status, headers=answered, text=text)
+
+
+def test_a_script_zap_says_was_written_back_stays_only_where_a_marker_is() -> None:
+    """On a profile page ZAP reported a reflected script in the address of
+    the picture: the form answers with a redirect, and the page it leads to
+    has the value encoded in the picture's address and as it was sent in a
+    header. Nothing of it is markup. The request is sent once more by the
+    scan's own client, with a marker and the characters that end a context
+    in place of ZAP's script."""
+    [claimed] = zap.parse_report(_reflected_report())
+    assert claimed.title == "Cross Site Scripting (Reflected): parameter 'imageUrl'"
+    assert isinstance(claimed.claim, zap.ReflectionClaim) and claimed.claim.param == "imageUrl"
+    kept_value: list[str] = []
+
+    def encodes(method, path, sent):
+        # The form keeps the value and sends the visitor to the page, which
+        # writes it encoded, in an attribute.
+        if method == "POST":
+            kept_value[:] = [sent["imageUrl"]]
+            return 302, {"location": "/profile"}, ""
+        shown = html.escape(kept_value[0], quote=True) if kept_value else ""
+        return 200, {}, f'<html><img src="{shown}" alt="picture"></html>'
+
+    client = _Writes(encodes)
+    kept, not_filed = zap.reask(client, [claimed])
+    assert kept == [] and len(not_filed) == 1
+    assert "reported by ZAP as a script written back, and not filed" in not_filed[0]
+    assert "HTTP 302, then HTTP 200" in not_filed[0]
+    # One request as ZAP sent it — the other field as it was — and the page it led to.
+    assert [(m, urlsplit(u).path) for m, u, _b in client.sent] == [
+        ("POST", "/profile/image"),
+        ("GET", "/profile"),
+    ]
+    assert len(client.sent) == zap.REFLECTION_REQUESTS
+    sent = client.sent[0][2].decode()
+    assert "save=1" in sent and "rsrefl" in sent
+    # No script was sent for it: a marker, and the characters that end a context.
+    assert "script" not in sent.lower() and "alert" not in sent
+
+    # A page that writes the value back as it came: the finding stays, and says so.
+    [claimed] = zap.parse_report(_reflected_report())
+
+    def writes_raw(method, path, sent):
+        return 200, {}, f"<html><p>Picture at {sent.get('imageUrl', '')}</p></html>"
+
+    kept, not_filed = zap.reask(_Writes(writes_raw), [claimed])
+    assert kept == [claimed] and not_filed == []
+    assert "it came back as it was sent (HTTP 200)" in claimed.evidence
+
+    # By GET, in the query, the same.
+    [claimed] = zap.parse_report(_reflected_report("GET", "q"))
+    by_get = _Writes(lambda m, p, sent: (200, {}, f"<html>Results for {sent.get('q', '')}</html>"))
+    kept, not_filed = zap.reask(by_get, [claimed])
+    assert kept == [claimed] and [m for m, _u, _b in by_get.sent] == ["GET"]
+
+
+def test_a_reflection_that_cannot_be_asked_again_is_left_as_zap_reported_it() -> None:
+    from app.scanning.transport import RequestFailed
+
+    class _Down:
+        def request(self, *a, **k):
+            raise RequestFailed("https://app.example/profile/image", "no answer")
+
+    [claimed] = zap.parse_report(_reflected_report())
+    kept, not_filed = zap.reask(_Down(), [claimed])
+    assert kept == [claimed] and not_filed == []
+    assert (
+        "Could not be asked again by the scan's own client: as ZAP reported it" in claimed.evidence
+    )
+    # No more than the bound are asked about in one run; the rest stay.
+    many = [zap.parse_report(_reflected_report())[0] for _ in range(zap.MAX_REFLECTION_CLAIMS + 2)]
+    quiet = _Writes(lambda m, p, sent: (200, {}, "<html>nothing of it</html>"))
+    kept, not_filed = zap.reask(quiet, many)
+    assert len(not_filed) == zap.MAX_REFLECTION_CLAIMS and len(kept) == 2
 
 
 # ── Words and digits that say nothing about what they are ────────────────────

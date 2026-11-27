@@ -516,6 +516,11 @@ def _zap_active_notes(cfg: ScanSettings, rate: float) -> list[str]:
         "twice as ZAP sent them and twice with a plain value; only a pause seen both times "
         "is filed, and the run names the others. Information-only results are listed with "
         "the run, not filed",
+        "ZAP: a reflected script it reports is checked again. Up to "
+        f"{zap.MAX_REFLECTION_CLAIMS} are asked once more by the scan's own client, with a "
+        "marker in place of ZAP's script: only where the characters that end a context come "
+        "back as they were sent — in the answer, or on the page it leads to — is the finding "
+        "filed. A form sent by POST is sent once more for it",
         "ZAP: excluded paths and the attack list bind ZAP through its own configuration, "
         "not the proxy — inside HTTPS the proxy sees the host, not the path. Host, port, "
         "window and kill switch are held by the proxy as for everything else",
@@ -1558,6 +1563,8 @@ def build_plan(
         notes.extend(_zap_active_notes(cfg, rate))
         # …and the pauses ZAP reports, asked again by the scan's own client.
         est += _ZAP_NOMINAL_REQUESTS + zap.MAX_TIMING_CLAIMS * zap.TIMING_REQUESTS
+        # …and the scripts it says were written back.
+        est += zap.MAX_REFLECTION_CLAIMS * zap.REFLECTION_REQUESTS
     elif run_zap:
         notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
         est += _ZAP_NOMINAL_REQUESTS
