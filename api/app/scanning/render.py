@@ -24,7 +24,8 @@ What is sent is decided here, not in the page:
     The scan admits it where it is a document of queries, and refuses a
     mutation there as the browser refuses every other write.)
   - Every request so admitted is written to the scan's request log and counts
-    against its budget; a page may make :data:`MAX_REQUESTS_PER_PAGE` at most,
+    against its budget; a page may make :data:`MAX_REQUESTS_PER_PAGE` at most
+    and the views kept in its fragment :data:`MAX_ROUTE_REQUESTS` more a run,
     which is what the plan's estimate allows for.
   - Chromium itself has no way out. The one proxy it is given accepts a
     connection and closes it (:class:`_DeadEnd`): what a browser asks for on
@@ -92,7 +93,14 @@ _SCRIPT = os.path.join(os.path.dirname(__file__), "render_page.cjs")
 # The most one rendered page may send (the plan's estimate counts this), and
 # how many of its fragment routes (#/users) are opened.
 MAX_REQUESTS_PER_PAGE = 60
-MAX_HASH_ROUTES = 16
+MAX_HASH_ROUTES = 40
+# A view kept in the fragment is a page of its own to the application: each
+# asks its API for what it shows. Sixty requests for the document were spent
+# after nine views of forty, and the rest — the registration, the search —
+# were never opened. A view may ask for this much beyond what the document
+# has left, out of this much for all the views of one run.
+MAX_REQUESTS_PER_ROUTE = 15
+MAX_ROUTE_REQUESTS = 450
 # How many things a page keeps folded shut (a menu, a tab, a section) the
 # browser opens on it, to see what they hold.
 MAX_OPENS = 8
@@ -112,6 +120,9 @@ START_TIMEOUT = 40.0
 # an event handler to fire after the load.
 MAX_CONFIRM_REQUESTS = 5
 CONFIRM_WAIT = 0.4
+# …and a load that asks it of a view kept in the fragment: the application
+# draws the view from what its API answers, so its reads go out too.
+MAX_VIEW_CONFIRM_REQUESTS = 25
 # How long a submitted form's script is given to make its request
 # (:meth:`Renderer.capture`).
 CAPTURE_WAIT = 2.0
@@ -218,6 +229,10 @@ class Rendered:
     # as the browser read it: what app/scanning/inputs.py makes the input
     # inventory of. Untrusted: the page wrote every word of it.
     controls: list[dict[str, Any]] = field(default_factory=list)
+    # The views kept in the fragment that were opened, each with the names
+    # of the parameters its reads of the application's API carried:
+    # ("#/search", ("q",)).
+    views: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
     error: str = ""
 
 
@@ -478,6 +493,9 @@ class Renderer:
         self._dead_end: _DeadEnd | None = None
         # The sign-in whose storage the browser was last handed.
         self._storage_sent = 0
+        # What the views of this run may still ask for beyond their
+        # documents' allowance (MAX_ROUTE_REQUESTS).
+        self._for_views = MAX_ROUTE_REQUESTS
 
     # ── the process ──────────────────────────────────────────────────────────
 
@@ -554,6 +572,8 @@ class Renderer:
                 "routeSettleMs": int(ROUTE_SETTLE * 1000),
                 "maxRequestsPerPage": MAX_REQUESTS_PER_PAGE,
                 "maxConfirmRequests": MAX_CONFIRM_REQUESTS,
+                "maxViewConfirmRequests": MAX_VIEW_CONFIRM_REQUESTS,
+                "maxRequestsPerRoute": MAX_REQUESTS_PER_ROUTE,
                 "captureWaitMs": int(CAPTURE_WAIT * 1000),
                 "probeWaitMs": int(PROBE_WAIT * 1000),
                 "probeBudgetMs": int(PROBE_BUDGET * 1000),
@@ -785,19 +805,32 @@ class Renderer:
         that its scripts name and no link on it shows
         (app/scanning/script_routes.py); they are opened after those the
         page links, within the same bound."""
-        asked: dict[str, Any] = {"cmd": "render", "url": url}
+        asked: dict[str, Any] = {
+            "cmd": "render",
+            "url": url,
+            "routeAllowance": max(0, self._for_views),
+        }
         if routes:
-            asked["routes"] = [r for r in routes if _HASH_ROUTE.fullmatch(r)][:40]
+            asked["routes"] = [r for r in routes if _HASH_ROUTE.fullmatch(r)][:MAX_HASH_ROUTES]
         result = self._ask_browser(asked)
+        if isinstance(result, dict):
+            used = result.get("route_requests")
+            if isinstance(used, int) and not isinstance(used, bool) and used > 0:
+                self._for_views -= min(used, self._for_views)
         return self._rendered(url, result) if result is not None else None
 
-    def confirm(self, url: str, token: int) -> bool | None:
+    def confirm(self, url: str, token: int, *, view: bool = False) -> bool | None:
         """Load ``url`` and say whether the script the scan placed in it ran
         (it sets ``window.__rsx`` to ``token``, and does nothing else). None
         when the browser could not load it. Only the document and its own
         scripts are fetched, each asked of the scan's client like any other
-        request of a page."""
-        result = self._ask_browser({"cmd": "confirm", "url": url, "token": token})
+        request of a page — and, for a ``view`` kept in the fragment, what
+        its scripts read from the application's own API to draw it
+        (MAX_VIEW_CONFIRM_REQUESTS; a write is refused as always)."""
+        asked = {"cmd": "confirm", "url": url, "token": token}
+        if view:
+            asked["view"] = True
+        result = self._ask_browser(asked)
         self.last_shot = None
         if not isinstance(result, dict) or result.get("error"):
             return None
@@ -1050,6 +1083,17 @@ class Renderer:
                 fields = [str(f) for f in form.get("fields") or [] if isinstance(f, str)][:50]
                 out.forms.append((str(form.get("method") or "GET").upper(), form["action"], fields))
         out.controls = [c for c in result.get("controls") or [] if isinstance(c, dict)][:300]
+        for view in (result.get("views") or [])[:60]:
+            if not isinstance(view, dict) or not isinstance(view.get("route"), str):
+                continue
+            if not _HASH_ROUTE.fullmatch(view["route"]):
+                continue
+            names = tuple(
+                n
+                for n in view.get("queries") or []
+                if isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_\-.]{0,40}", n)
+            )[:6]
+            out.views.append((view["route"], names))
         for request in result.get("requests") or []:
             if isinstance(request, dict) and isinstance(request.get("url"), str):
                 out.requests.append(

@@ -169,7 +169,14 @@ def _shown(
         return resp
 
     crawler = Crawler(
-        base_url, fetch, max_pages=max_pages, max_depth=max_depth, skip=client.would_skip
+        base_url,
+        fetch,
+        max_pages=max_pages,
+        max_depth=max_depth,
+        skip=client.would_skip,
+        # Every address this asks counts against its page cap: the bound of
+        # the check (:func:`request_bound`) is that cap.
+        max_others=0,
     )
     crawler.run()
     if logout_links is not None:

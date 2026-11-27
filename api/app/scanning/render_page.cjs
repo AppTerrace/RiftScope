@@ -1310,8 +1310,14 @@ async function capture(context, url, wanted) {
 }
 
 // Load one address and say whether the script the scan put in it ran.
-async function confirm(context, url, token) {
-  tally = freshTally(config.maxConfirmRequests, new Set(["document", "script"]));
+// ``view``: the address is a view of an application drawn in the browser
+// (#/search?q=…). Such a view is drawn from what the application's own API
+// answers, so its scripts' reads are let through as well — more of them,
+// and given time to come back.
+async function confirm(context, url, token, view = false) {
+  tally = view
+    ? freshTally(config.maxViewConfirmRequests || config.maxConfirmRequests, null)
+    : freshTally(config.maxConfirmRequests, new Set(["document", "script"]));
   const page = tally;
   const result = { url, ran: false, status: null, error: "" };
   const tab = await openTab(context);
@@ -1319,6 +1325,7 @@ async function confirm(context, url, token) {
   try {
     const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
     result.status = response ? response.status() : null;
+    if (view) await settle(tab, config.routeSettleMs);
     // An event handler (onerror, onfocus) fires a moment after the load.
     await tab.waitForTimeout(config.confirmWaitMs);
     result.ran = await tab.evaluate((wanted) => window.__rsx === wanted, token);
@@ -1430,7 +1437,7 @@ async function render(context, url, wanted = {}) {
   const page = tally;
   const result = {
     url, final_url: url, status: null, links: [], forms: [], controls: [], routes: 0, opened: 0,
-    error: "",
+    views: [], route_requests: 0, error: "",
   };
   const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
@@ -1484,15 +1491,44 @@ async function render(context, url, wanted = {}) {
       .filter((link) => link.split("#")[0] === here && /#[!/]/.test(link))
       .map((link) => link.slice(link.indexOf("#")))
       .concat(named);
+    // A view is a page of its own to the application: each may ask for a
+    // few things beyond what the document was allowed, out of what the run
+    // has left for views (wanted.routeAllowance). The document's own
+    // allowance, where some is left, is used first.
+    let forViews = Math.max(0, Number(wanted.routeAllowance) || 0);
     for (const route of [...new Set(routes)].slice(0, config.maxHashRoutes)) {
-      if (page.asked >= page.cap) break;
+      if (page.asked >= page.cap) {
+        if (forViews <= 0) break;
+        const more = Math.min(config.maxRequestsPerRoute || 0, forViews);
+        page.cap = page.asked + more;
+        forViews -= more;
+        result.route_requests += more;
+      }
+      const before = page.requests.length;
       await tab.evaluate((hash) => { location.hash = hash; }, route).catch(() => {});
       await tab.waitForTimeout(150);
       await settle(tab, config.routeSettleMs);
       if (tab.url().split("#")[0] !== here) break; // the view navigated away
       merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [], controls: [] })));
       result.routes += 1;
+      // What this view asked the application's own API for, by the names
+      // of the parameters it sent: a view hands its own parameters on
+      // (#/search?q=… asks /rest/products/search?q=…).
+      const names = new Set();
+      for (const made of page.requests.slice(before)) {
+        if (!made || typeof made.url !== "string" || !SAFE.has(String(made.method || "GET"))) continue;
+        if (made.type !== "xhr" && made.type !== "fetch") continue;
+        try {
+          for (const name of new URL(made.url).searchParams.keys()) {
+            if (/^[A-Za-z_][A-Za-z0-9_\-.]{0,40}$/.test(name) && names.size < 6) names.add(name);
+          }
+        } catch (_) { /* not an address */ }
+      }
+      if (result.views.length < 60) result.views.push({ route, queries: [...names] });
     }
+    // What was set aside for views and not asked for is the run's again.
+    result.route_requests -= Math.max(0, page.cap - page.asked);
+    if (result.route_requests < 0) result.route_requests = 0;
     result.links = [...links];
     result.forms = [...forms.values()];
     result.controls = [...controls.values()];
@@ -1587,7 +1623,7 @@ async function render(context, url, wanted = {}) {
       busy = busy.then(async () => out({ result: await render(context, message.url, message) }));
     } else if (message.cmd === "confirm") {
       busy = busy.then(async () =>
-        out({ result: await confirm(context, message.url, message.token) }),
+        out({ result: await confirm(context, message.url, message.token, message.view === true) }),
       );
     } else if (message.cmd === "capture") {
       busy = busy.then(async () => out({ result: await capture(context, message.url, message) }));

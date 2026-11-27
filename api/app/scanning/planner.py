@@ -312,23 +312,30 @@ def estimate_requests(
         )
     # The places beyond the query (the path, a few request headers, cookies)
     # that the reflection check and the injection probes also ask about.
-    host += place_probes.request_bound(present, max(urls, 1) + crawl_pages)
+    # What a crawl asks beside its pages: the answers of an API, redirects,
+    # errors (crawling.others_cap). The checks run on what answered.
+    crawl_others = crawling.others_cap(crawl_pages) if crawl_pages > 0 else 0
+    host += place_probes.request_bound(present, max(urls, 1) + crawl_pages + crawl_others)
     total = per_url * max(urls, 1) + host
     if crawl_pages > 0:
-        total += crawl_pages + crawling.SEED_REQUESTS  # the crawl's own fetches
+        # The crawl's own fetches.
+        total += crawl_pages + crawl_others + crawling.SEED_REQUESTS
         if TestClass.CLIENT_SCRIPTS not in present:
             # The pages' script files, read for the addresses they name (the
             # client-scripts check reads the same files, once for both).
             total += crawling.MAX_SCRIPTS_MINED
         if render:
             total += crawl_pages * rendering.MAX_REQUESTS_PER_PAGE  # what each page asks for
+            # …and what the views kept in the fragment ask for beyond that.
+            total += rendering.MAX_ROUTE_REQUESTS
             if TestClass.INPUT_REFLECTION in present:
                 # The browser is asked whether a reflection it finds runs, and
                 # whether a page's own script writes a parameter as markup.
                 total += xss_confirm.request_bound() + dom_xss.request_bound()
-        total += per_url * crawl_pages  # the per-page checks on what it found
+        # The per-page checks on what it found, and its discovered parameters.
+        total += per_url * (crawl_pages + crawl_others)
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
-        total += probes * crawling.MAX_PARAMS_PER_PAGE * crawl_pages  # discovered parameters
+        total += probes * crawling.MAX_PARAMS_PER_PAGE * (crawl_pages + crawl_others)
     if login > 0:
         # The login before the first probe; then each login again and the
         # request that is repeated after it — for a session that was lost, and
@@ -1191,8 +1198,10 @@ def build_plan(
     if run_crawl:
         notes.append(
             f"Crawl included: up to {cfg.crawl_max_pages} same-origin page(s), "
-            f"{cfg.crawl_max_depth} link(s) deep, GET only — per-page checks run on each "
-            "page found, within the estimate"
+            f"{cfg.crawl_max_depth} link(s) deep, GET only — and up to "
+            f"{crawling.others_cap(cfg.crawl_max_pages)} further address(es) that turn out "
+            "to be no page (an API's answers, redirects); per-page checks run on each "
+            "address that answered, within the estimate"
         )
     elif crawl:
         notes.append("Crawl not included: a Focus scan stays on its approved functions")
@@ -1201,8 +1210,11 @@ def build_plan(
             "Crawl: pages are also rendered in a browser (Chromium) to find links and "
             "requests made by scripts. Every request a page makes goes through this scan's "
             "rules (same origin, GET only, excluded paths, rate, budget), up to "
-            f"{rendering.MAX_REQUESTS_PER_PAGE} a page. Nothing is clicked. The target's "
-            "scripts run in a browser inside the scanner"
+            f"{rendering.MAX_REQUESTS_PER_PAGE} a page — and, where an application keeps "
+            f"its views after a # in the address, up to {rendering.MAX_HASH_ROUTES} of them "
+            f"are opened, with up to {rendering.MAX_ROUTE_REQUESTS} further requests for all "
+            "of them. Nothing is clicked. The target's scripts run in a browser inside the "
+            "scanner"
         )
         if TestClass.INPUT_REFLECTION in checks:
             notes.append(
@@ -1215,8 +1227,9 @@ def build_plan(
                 "DOM-based XSS is looked for there too: up to "
                 f"{dom_xss.MAX_PAGES} pages are loaded with a script in a parameter the crawl "
                 f"saw ({dom_xss.MAX_PARAMS} parameters a page, {dom_xss.VARIATIONS} "
-                "variations), to see whether the page's own script writes it into the "
-                "document. GET only, in the scanner's browser"
+                f"variations), and up to {dom_xss.MAX_VIEWS} views kept after a # with a "
+                "parameter each was seen to pass on, to see whether the page's own script "
+                "writes it into the document. GET only, in the scanner's browser"
             )
     elif render and run_crawl:
         notes.append("Crawl: pages are not rendered — no browser is installed on this host")
@@ -1275,7 +1288,14 @@ def build_plan(
             # each page once between them; beyond that a class is bounded for
             # the whole run, however many pages there are.
             attacked = (
-                1 + len(scoped) + (cfg.crawl_max_pages if run_crawl else 0) + len(given_pages)
+                1
+                + len(scoped)
+                + (
+                    cfg.crawl_max_pages + crawling.others_cap(cfg.crawl_max_pages)
+                    if run_crawl
+                    else 0
+                )
+                + len(given_pages)
             )
             signed_in = getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE)
             attack = attacks.page_reads(attacked, signed_in) + sum(
