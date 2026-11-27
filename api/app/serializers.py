@@ -321,6 +321,7 @@ def finding_row_out(
         cvss4_score=finding.cvss4_score,
         severity_confirmed=finding.severity_confirmed,
         priority=finding.priority,
+        known_exploited=finding.known_exploited,
         cwe=finding.cwe,
         cve=finding.cve,
         owasp_category=finding.owasp_category,

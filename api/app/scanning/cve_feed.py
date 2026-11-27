@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass
 
@@ -566,3 +567,54 @@ def active_path(db) -> str | None:
 def load_active(db) -> CveFeed | None:
     """The imported CVE feed in use, or None when none is imported."""
     return load_path(active_path(db))
+
+
+# ── Known exploitation ───────────────────────────────────────────────────────
+# A feed record may say ``"kev": true``: the CVE is in CISA's catalogue of
+# vulnerabilities known to be exploited (the Update Server's packer marks
+# them). That is not a property of one finding's evidence but of the world,
+# and it is what decides which of two Highs is fixed first.
+
+_CVE_ID = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
+# One answer per feed file, for as long as the file is the same one: a feed
+# is a quarter of a million records, and every store of findings asks.
+_exploited_of: dict[tuple[str, float, int], frozenset[str]] = {}
+
+
+def exploited_in(path: str | None) -> frozenset[str]:
+    """The CVE ids a feed file marks as known to be exploited (upper case).
+    Empty where there is no feed, it cannot be read, or it marks none."""
+    if not path:
+        return frozenset()
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return frozenset()
+    key = (path, stat.st_mtime, stat.st_size)
+    known = _exploited_of.get(key)
+    if known is None:
+        try:
+            entries, _ = _read_entries(path)
+        except _UNREADABLE as e:
+            log.warning("could not read CVE feed %s for known exploitation: %s", path, str(e)[:200])
+            entries = []
+        known = frozenset(
+            str(e["cve"]).upper()
+            for e in entries
+            if isinstance(e, dict) and e.get("kev") is True and isinstance(e.get("cve"), str)
+        )
+        _exploited_of.clear()  # one feed is in use at a time
+        _exploited_of[key] = known
+    return known
+
+
+def exploited(db) -> frozenset[str]:
+    """The CVE ids the feed in use marks as known to be exploited."""
+    return exploited_in(active_path(db))
+
+
+def names_exploited(cve_field: str, known: frozenset[str]) -> bool:
+    """Whether a finding's CVE field (ids, however joined) names one of them."""
+    if not known or not cve_field:
+        return False
+    return any(c.upper() in known for c in _CVE_ID.findall(cve_field))

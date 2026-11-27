@@ -92,6 +92,8 @@ class TriageAgent(Agent):
             "current_cvss31_vector": finding.cvss_vector,
             "current_cvss31_score": finding.cvss_score,
             "current_cvss4_vector": finding.cvss4_vector,
+            # One of its CVEs is known to be exploited (app/scanning/cve_feed.py).
+            "known_exploited": bool(finding.known_exploited),
         }
         return AgentInput(
             subject_id=finding.id,
@@ -138,7 +140,9 @@ class TriageAgent(Agent):
             vector = cvss4.propose_from_cvss31("", severity_hint)
         score, severity = cvss4.score(vector)
         confidence = Confidence(payload["confidence"])
-        priority = propose_priority(severity, confidence)
+        priority = propose_priority(
+            severity, confidence, exploited=bool(inp.context.get("known_exploited"))
+        )
         payload.update(
             cvss4_vector=vector,
             cvss4_score=score,

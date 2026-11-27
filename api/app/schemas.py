@@ -1176,6 +1176,8 @@ class FindingOut(BaseModel):
     cvss4_proposed_vector: str
     severity_confirmed: bool
     priority: Priority | None
+    # One of its CVEs is known to be exploited: why the priority is a band higher.
+    known_exploited: bool = False
     assignee: AssigneeOut | None
     fix_note: str
     test_class: str
@@ -1295,6 +1297,7 @@ class FindingRowOut(BaseModel):
     cvss4_score: float
     severity_confirmed: bool
     priority: Priority | None
+    known_exploited: bool = False
     cwe: str
     cve: str
     owasp_category: str

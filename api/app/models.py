@@ -790,6 +790,12 @@ class Finding(TimestampMixin, Base):
     priority: Mapped[Priority | None] = mapped_column(
         pg_enum(Priority, "finding_priority"), nullable=True
     )
+    # One of its CVEs is known to be exploited (the CVE feed's ``kev`` mark,
+    # app/scanning/cve_feed.py), as of the last run that reported it. It is
+    # why the proposed priority is a band higher than the rating alone gives.
+    known_exploited: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     assignee_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )

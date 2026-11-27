@@ -1065,7 +1065,9 @@ def confirm_severity(
     finding.severity_confirmed_by = actor.id
     # Re-propose priority from the confirmed severity and the function's sensitivity.
     sensitivity = finding.catalog_function.data_sensitivity if finding.catalog_function else None
-    finding.priority = triage.propose_priority(sev4, finding.confidence, sensitivity)
+    finding.priority = triage.propose_priority(
+        sev4, finding.confidence, sensitivity, exploited=finding.known_exploited
+    )
     audit.record(
         db,
         actor=actor,

@@ -79,26 +79,36 @@ _SEVERITY_RANK = {
 }
 
 
+_PRIORITY_UP = {Priority.P4: Priority.P3, Priority.P3: Priority.P2, Priority.P2: Priority.P1}
+
+
 def propose_priority(
     severity: Severity,
     confidence: Confidence,
     sensitivity: DataSensitivity | None = None,
+    *,
+    exploited: bool = False,
 ) -> Priority:
     """Propose P1–P4 from severity, confidence and (if known) data sensitivity.
 
-    Sensitive data or high confidence bumps borderline findings up a band."""
+    Sensitive data or high confidence bumps borderline findings up a band.
+    ``exploited``: the finding names a CVE that is known to be exploited (the
+    CVE feed's ``kev`` mark, app/scanning/cve_feed.py) — one band higher: of
+    two findings rated alike, the one attackers are using is fixed first."""
     sensitive = sensitivity in (DataSensitivity.CONFIDENTIAL, DataSensitivity.RESTRICTED)
     high_conf = confidence == Confidence.HIGH
 
     if severity == Severity.CRITICAL:
-        return Priority.P1
-    if severity == Severity.HIGH:
-        return Priority.P1 if (high_conf or sensitive) else Priority.P2
-    if severity == Severity.MEDIUM:
-        return Priority.P2 if sensitivity == DataSensitivity.RESTRICTED else Priority.P3
-    if severity == Severity.LOW:
-        return Priority.P3 if sensitive else Priority.P4
-    return Priority.P4
+        priority = Priority.P1
+    elif severity == Severity.HIGH:
+        priority = Priority.P1 if (high_conf or sensitive) else Priority.P2
+    elif severity == Severity.MEDIUM:
+        priority = Priority.P2 if sensitivity == DataSensitivity.RESTRICTED else Priority.P3
+    elif severity == Severity.LOW:
+        priority = Priority.P3 if sensitive else Priority.P4
+    else:
+        priority = Priority.P4
+    return _PRIORITY_UP.get(priority, priority) if exploited else priority
 
 
 def is_active(status: FindingStatus) -> bool:

@@ -727,6 +727,8 @@ export interface Finding {
   cvss4_proposed_vector: string;
   severity_confirmed: boolean;
   priority: Priority | null;
+  /** One of its CVEs is known to be exploited: why the priority is a step higher. */
+  known_exploited?: boolean;
   assignee: FindingAssignee | null;
   fix_note: string;
   test_class: string;
@@ -779,6 +781,7 @@ export interface FindingRow {
   cvss4_score: number;
   severity_confirmed: boolean;
   priority: Priority | null;
+  known_exploited?: boolean;
   cwe: string;
   cve: string;
   owasp_category: string;

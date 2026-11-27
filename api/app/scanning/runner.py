@@ -3252,9 +3252,21 @@ def _refresh(
     authenticated: bool | None,
     now: datetime,
     events: list[dict],
+    exploited: bool = False,
 ) -> bool:
     """Bring a finding seen before up to date with what the engine reports
-    now. Returns whether that reopened it."""
+    now. Returns whether that reopened it. ``exploited``: one of its CVEs is
+    known to be exploited, by the feed in use now."""
+    # What was proposed while the feed said otherwise is proposed again; a
+    # priority a person chose differs from the proposal, and stays.
+    if existing.known_exploited != exploited:
+        if existing.priority == triage.propose_priority(
+            existing.severity, existing.confidence, exploited=existing.known_exploited
+        ):
+            existing.priority = triage.propose_priority(
+                existing.severity, existing.confidence, exploited=exploited
+            )
+        existing.known_exploited = exploited
     if moved:
         # The same finding under a new fingerprint. The endpoint goes with it:
         # the two are read together when the finding is retested.
@@ -3280,8 +3292,12 @@ def _refresh(
             # the new one — a High at the bottom of the queue as P4 is the
             # rating of a finding that no longer exists. A priority a person
             # chose differs from the proposal, and stays.
-            if existing.priority == triage.propose_priority(old, existing.confidence):
-                existing.priority = triage.propose_priority(n.severity, n.confidence)
+            if existing.priority == triage.propose_priority(
+                old, existing.confidence, exploited=exploited
+            ):
+                existing.priority = triage.propose_priority(
+                    n.severity, n.confidence, exploited=exploited
+                )
             if (
                 existing.status == FindingStatus.RISK_ACCEPTED
                 and _SEVERITY_RANK[n.severity] > _SEVERITY_RANK[old]
@@ -3309,8 +3325,12 @@ def _refresh(
     # is less sure adds to how often it was seen, and takes nothing away.
     was, now_ = _CONFIDENCE_RANK.get(existing.confidence, 0), _CONFIDENCE_RANK.get(n.confidence, 0)
     if now_ > was and not existing.is_manual:
-        if existing.priority == triage.propose_priority(existing.severity, existing.confidence):
-            existing.priority = triage.propose_priority(existing.severity, n.confidence)
+        if existing.priority == triage.propose_priority(
+            existing.severity, existing.confidence, exploited=exploited
+        ):
+            existing.priority = triage.propose_priority(
+                existing.severity, n.confidence, exploited=exploited
+            )
         existing.title = n.title[:300]
         existing.confidence = n.confidence
         if n.test_class:
@@ -3387,6 +3407,8 @@ def upsert_findings(
     hit: list[Finding] = []
     events: list[dict] = []
     now = datetime.now(UTC)
+    # The CVEs known to be exploited, by the feed in use (read once a store).
+    known_exploited = cve_feed.exploited(db)
     # What this store may still keep of requests and answers, in all.
     proof_room = exchanges.MAX_PER_SCAN
 
@@ -3412,13 +3434,16 @@ def upsert_findings(
     for n, existing, moved in resolved:
         owed: list[dict] = []
         suppressed = suggested = was_reopened = False
+        exploited = cve_feed.names_exploited(n.cve, known_exploited)
         try:
             with db.begin_nested():
                 if existing is None:
                     # AI/engine proposes a CVSS 4.0 vector and a priority; a human confirms.
                     proposed4 = cvss4.propose_from_cvss31(n.cvss_vector, n.severity)
                     score4, _ = cvss4.score(proposed4)
-                    priority = triage.propose_priority(n.severity, n.confidence)
+                    priority = triage.propose_priority(
+                        n.severity, n.confidence, exploited=exploited
+                    )
                     finding = Finding(
                         project_id=project_id,
                         target_id=target_id,
@@ -3434,6 +3459,7 @@ def upsert_findings(
                         cvss4_proposed_vector=proposed4,
                         cvss4_score=score4,
                         priority=priority,
+                        known_exploited=exploited,
                         owasp_category=n.owasp_category[:32],
                         cwe=n.cwe[:32],
                         cve=n.cve,
@@ -3470,6 +3496,7 @@ def upsert_findings(
                         authenticated=authenticated,
                         now=now,
                         events=owed,
+                        exploited=exploited,
                     )
                 db.flush()
                 if n.proof or n.screenshot:
