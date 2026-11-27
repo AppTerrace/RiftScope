@@ -239,7 +239,7 @@ describe("AiConsolePage · what approving applies", () => {
     expect(shown).toHaveTextContent("End of fix.");
     // It is this field, not the summary, that approval writes.
     expect(screen.getByText(/approving writes this to the finding's fix note/).parentElement).toHaveTextContent(
-      /^permanent fix/,
+      /^Permanent fix/,
     );
     for (const url of references) expect(screen.getByText(url)).toBeInTheDocument();
     // Model output: never a link, whatever it claims to point at.

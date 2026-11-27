@@ -81,6 +81,10 @@ def test_the_catalog_is_consistent() -> None:
     # A CWE belongs to one weakness class, so its mapping does not depend on order.
     counts = collections.Counter(cwe for topic in compliance.TOPICS for cwe in topic.cwes)
     assert [cwe for cwe, n in counts.items() if n > 1] == []
+    # …and on a mobile app to at most one other, which the web reads otherwise.
+    apps = collections.Counter(cwe for topic in compliance.TOPICS for cwe in topic.mobile_cwes)
+    assert [cwe for cwe, n in apps.items() if n > 1] == []
+    assert all(cwe in compliance._BY_CWE for cwe in apps)
     # Nothing is carried that no weakness leads to.
     carried = {(f, c) for f, controls in compliance.CONTROLS.items() for c in controls}
     assert carried - used == set()
@@ -157,6 +161,29 @@ def test_a_mobile_app_is_mapped_to_masvs_not_asvs() -> None:
     assert compliance.short_text(compliance.suggest("CWE-926", "", mobile=True)[0]).endswith(
         "MASVS-PLATFORM-1"
     )
+
+
+def test_what_an_app_is_built_without_is_not_a_browser_protection() -> None:
+    """CWE-693 is a header a browser reads on the web, and a protection the
+    app's binaries are built without in an app ("Native libraries without full
+    RELRO", an executable that is not PIE): each with its own reason and
+    controls."""
+    web, _ = compliance.suggest("CWE-693", "")
+    assert _pairs(web) == [(PCI, "2.2.6"), (ISO, "A.8.9"), (ISO, "A.8.26"), (ASVS, "V14.4")]
+    assert {r["reason"] for r in web} == {
+        "The finding is about a browser protection the server does not switch on."
+    }
+    app, how = compliance.suggest("CWE-693", "M7:2024", mobile=True)
+    assert _pairs(app) == [(PCI, "6.2.4"), (ISO, "A.8.28"), (MASVS, "MASVS-CODE-4")]
+    assert {r["reason"] for r in app} == {
+        "The finding is about a protection the app's binaries are built without."
+    }
+    assert how == "Mapped from CWE-693 by the built-in catalog."
+    # The regulators' duty to code securely, not the one to keep servers configured.
+    refs, _ = compliance.suggest("CWE-693", "", mobile=True, frameworks=(OJK, BI))
+    assert _pairs(refs) == [(OJK, "SEOJK 29/2022 IV.3.i"), (BI, "PADG 24/2024 Ps. 23(c)")]
+    # A CWE that means one thing on both is read the same on both.
+    assert compliance.topic_for("CWE-295", "", mobile=True) is compliance.topic_for("CWE-295", "")
 
 
 def test_only_what_the_catalog_holds_survives() -> None:
@@ -371,6 +398,23 @@ def test_a_mobile_app_finding_is_mapped_to_masvs(client, make_user, login, make_
     assert (
         "[owasp_masvs] OWASP MASVS 2.1" in preview["user"] and "[owasp_asvs]" not in preview["user"]
     )
+
+
+def test_an_apps_missing_build_protection_is_proposed_as_secure_coding(
+    client, make_user, login, make_target, db
+) -> None:
+    c = login(make_user(Role.LEAD))
+    target = make_target(ready=True)
+    target.type = TargetType.MOBILE_APP
+    db.commit()
+    finding = _finding(db, target, title="Native libraries without full RELRO (3)", cwe="CWE-693")
+    p = _propose(c, finding.id)
+    controls = p["proposed"]["controls"]
+    assert _pairs(controls) == [(PCI, "6.2.4"), (ISO, "A.8.28"), (MASVS, "MASVS-CODE-4")]
+    assert {x["reason"] for x in controls} == {
+        "The finding is about a protection the app's binaries are built without."
+    }
+    assert p["rationale"] == "Mapped from CWE-693 by the built-in catalog."
 
 
 def test_a_whole_project_is_mapped_in_one_request(

@@ -7,6 +7,9 @@ import { cn } from "@/lib/cn";
 export const Select = SelectPrimitive.Root;
 export const SelectValue = SelectPrimitive.Value;
 
+/** The button that opens a select. It fills its line unless `className`
+ *  gives it a width (`w-40`, `w-auto min-w-44`, `w-full @2xl:w-56`): the
+ *  default is the `.select-trigger` rule, which any width utility outranks. */
 export const SelectTrigger = forwardRef<
   HTMLButtonElement,
   ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger> & { bare?: boolean }
@@ -15,7 +18,7 @@ export const SelectTrigger = forwardRef<
     <SelectPrimitive.Trigger
       ref={ref}
       className={cn(
-        "inline-flex h-8 w-full items-center justify-between gap-2 rounded-[var(--radius-md)] px-2.5 text-sm text-fg",
+        "select-trigger inline-flex h-8 items-center justify-between gap-2 rounded-[var(--radius-md)] px-2.5 text-sm text-fg",
         "transition-[border-color,background-color] duration-[var(--dur-fast)] data-[placeholder]:text-fg-subtle",
         "disabled:opacity-50 [&>span]:truncate",
         bare

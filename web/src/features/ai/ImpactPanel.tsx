@@ -131,7 +131,7 @@ export function OversightExport({ days }: { days: Period }) {
   });
   if (!can("audit:read")) return null;
   return (
-    <Button size="sm" loading={download.isPending} onClick={() => download.mutate()}>
+    <Button loading={download.isPending} onClick={() => download.mutate()}>
       <Download /> Oversight record
     </Button>
   );

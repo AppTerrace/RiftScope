@@ -109,8 +109,13 @@ describe("AiConsolePage · impact", () => {
     expect(screen.queryByText(/Model usage/)).not.toBeInTheDocument();
 
     // Each agent carries its own record, and the minutes the estimate uses.
-    expect(screen.getByText("7 proposed · 80% accepted · 10 min each")).toBeInTheDocument();
-    expect(screen.getByText("No proposals in 30 days · 45 min each")).toBeInTheDocument();
+    const agents = screen.getByRole("table", { name: "Agents" });
+    const cells = (name: string) =>
+      within(within(agents).getByText(name).closest("tr")!)
+        .getAllByRole("cell")
+        .map((c) => c.textContent);
+    expect(cells("Triage")).toEqual(["TriageRate a finding.", "Finding", "7", "80%", "2", "10 min"]);
+    expect(cells("Reporter")).toEqual(["ReporterDraft a summary.", "Project", "0", "—", "—", "45 min"]);
   });
 
   it("asks again when the period changes, and says when a hosted model answered", async () => {
@@ -196,7 +201,7 @@ describe("AiConsolePage · oversight record", () => {
   it("is not offered to someone who does not", async () => {
     consoleApi();
     renderApp(<AiConsolePage />, { permissions: ["ai:propose"] });
-    await screen.findByText("1 waiting, oldest", { exact: false });
+    await screen.findByText(/^Oldest first/);
     expect(screen.queryByRole("button", { name: "Oversight record" })).not.toBeInTheDocument();
   });
 });
@@ -352,8 +357,12 @@ describe("AiConsolePage · a compliance mapping", () => {
     consoleApi((_m, path) =>
       path.startsWith("/ai/proposals") ? [{ ...mapping, proposed: { controls: [], not_in_catalog: 1 } }] : undefined,
     );
-    renderApp(<AiConsolePage />, { permissions: ["ai:propose"] });
+    renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
     expect(await screen.findByText(/proposes no control/)).toBeInTheDocument();
     expect(screen.getByText(/1 control the model named is not in the catalog and was left out/)).toBeInTheDocument();
+    // The API refuses to approve a mapping with no control: only Reject is offered.
+    expect(screen.getByText("Nothing to apply: reject it to close it.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
   });
 });
