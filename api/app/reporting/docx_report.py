@@ -42,6 +42,7 @@ from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.i18n import (
     closure_summary,
     confirmed_count,
+    epss_text,
     method_text,
     round_line,
     sev_label,
@@ -1214,6 +1215,9 @@ def _ticket_facts(ctx: _Ctx, f: dict) -> None:
     if f.get("assignee"):
         facts.append((t(lang, "fld.assignee"), f["assignee"], False))
     wide: list[tuple[str, str, bool]] = []
+    if f["cve"] and "epss" in f:
+        # A sentence, not a word: a row of its own.
+        wide.append((t(lang, "fld.epss"), epss_text(f, lang, _fmt_dt), False))
     if f.get("compliance_text"):
         wide.append((t(lang, "fld.compliance"), f["compliance_text"], True))
     if f.get("cvss4_vector"):

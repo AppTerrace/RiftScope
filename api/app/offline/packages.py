@@ -250,14 +250,25 @@ def _validate(package: str, content_dir: str) -> tuple[defs.Definitions | None, 
     if package == CVE_DB:
         from app.scanning import cve_feed
 
+        # Records, exploitation data (the vulnerability feed's), or both.
         path = os.path.join(content_dir, CVE_FILE)
-        if not os.path.isfile(path):
+        exploitation = os.path.join(content_dir, cve_feed.EXPLOITATION_FILE)
+        has_records, has_exploitation = os.path.isfile(path), os.path.isfile(exploitation)
+        if not has_records and not has_exploitation:
             raise defs.DefinitionError(f"the package holds no {CVE_FILE}")
-        usable, total = cve_feed.usable_entries_file(path)
-        if not usable:
-            raise defs.DefinitionError(
-                f"{CVE_FILE} holds {total} record(s), none the CVE matcher can use"
-            )
+        if has_records:
+            usable, total = cve_feed.usable_entries_file(path)
+            if not usable:
+                raise defs.DefinitionError(
+                    f"{CVE_FILE} holds {total} record(s), none the CVE matcher can use"
+                )
+        if has_exploitation:
+            usable, total = cve_feed.usable_exploitation_file(exploitation)
+            if not usable:
+                raise defs.DefinitionError(
+                    f"{cve_feed.EXPLOITATION_FILE} holds {total} line(s), none of them a CVE "
+                    "with exploitation data"
+                )
         return None, None
     if package == NUCLEI:
         from app.scanning import nuclei

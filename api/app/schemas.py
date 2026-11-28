@@ -1244,6 +1244,26 @@ class AlsoReportedOut(BaseModel):
     at: str = ""
 
 
+class FindingEpssOut(BaseModel):
+    """EPSS (FIRST) for a finding that names a CVE, as the vulnerability feed in
+    use carries it (app/scanning/cve_feed.py). ``known`` is False when the feed
+    scores none of its CVEs, or there is no feed: "not known", not zero."""
+
+    known: bool
+    # The CVE scored: the highest of those the finding names.
+    cve: str = ""
+    # The probability of exploitation activity in the next 30 days, 0 to 1.
+    score: float | None = None
+    # The share of all scored CVEs at or below it, 0 to 1.
+    percentile: float | None = None
+    # The day EPSS made the score, and how many days ago that was.
+    scored_on: date | None = None
+    age_days: int | None = None
+    # Older than EPSS_STALE_DAYS: the feed in use has not been updated since.
+    stale: bool = False
+    stale_after_days: int = 30
+
+
 class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -1289,6 +1309,9 @@ class FindingOut(BaseModel):
     priority: Priority | None
     # One of its CVEs is known to be exploited: why the priority is a band higher.
     known_exploited: bool = False
+    # EPSS for a finding that names a CVE, from the CVE feed in use; None when
+    # it names none. It changes neither severity nor priority.
+    epss: FindingEpssOut | None = None
     assignee: AssigneeOut | None
     fix_note: str
     test_class: str

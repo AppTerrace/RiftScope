@@ -50,7 +50,7 @@ from app.reporting import firm
 from app.reporting.methodology_text import TITLES as CASE_TITLES
 from app.reporting.mitigation import mitigation_for
 from app.reporting.proof import exchange_dict
-from app.scanning import exchanges, followups
+from app.scanning import cve_feed, exchanges, followups
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
 _SEV_RANK = {s: i for i, s in enumerate(_SEVERITIES)}
@@ -232,6 +232,23 @@ def _finding_dict(
         # Steps to see it again, each a sentence and a command, made from the
         # same kept requests (scanning/exchanges.py).
         "steps": [],
+    }
+
+
+def _epss(table: cve_feed.Exploitation | None, cve: str) -> dict | None:
+    """EPSS for a finding's CVE field, as a report carries it: None when the
+    finding names no CVE, ``known`` False when the feed scores none of them."""
+    view = cve_feed.epss_view(table, cve)
+    if view is None:
+        return None
+    return {
+        "known": view.known,
+        "cve": view.cve,
+        "score": view.score,
+        "percentile": view.percentile,
+        "scored_on": view.scored_on.isoformat() if view.scored_on else None,
+        "age_days": view.age_days,
+        "stale": view.stale,
     }
 
 
@@ -968,6 +985,9 @@ def build_dataset(
     current: list[dict] = []
     not_observed: list[dict] = []
     leads: list[dict] = []
+    # What the CVE feed in use says of exploitation (app/scanning/cve_feed.py),
+    # read once for the report.
+    exploitation = cve_feed.exploitation(db)
     for f in findings:
         observed = in_latest_scan(f, latest, apk)
         lead = triage.is_lead(f.status, f.confidence, f.is_manual)
@@ -980,6 +1000,8 @@ def build_dataset(
             idx,
             url_by_id.get(f.target_id, ""),
         )
+        d["known_exploited"] = f.known_exploited
+        d["epss"] = _epss(exploitation, f.cve)
         # Its category of each edition of the Top 10, and of the API list on
         # a target that is an API (app/top10.py).
         d["owasp"] = top10.shown(f.cwe, f.owasp_category, api=api_by_id.get(f.target_id, False))

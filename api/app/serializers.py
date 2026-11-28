@@ -164,6 +164,32 @@ def scan_row_out(scan, positions=None):
     return ScanRowOut(**row, target_hostname=scan.target.hostname)
 
 
+def finding_epss_out(cve: str, session, table=None):
+    """EPSS for a finding's CVE field, from the vulnerability feed in use, or
+    None when the field names no CVE. ``table`` is the feed's exploitation
+    data, when the caller has it already (a list of findings)."""
+    from app.scanning import cve_feed
+    from app.schemas import FindingEpssOut
+
+    if not cve:
+        return None
+    if table is None and session is not None:
+        table = cve_feed.exploitation(session)
+    view = cve_feed.epss_view(table, cve)
+    if view is None:
+        return None
+    return FindingEpssOut(
+        known=view.known,
+        cve=view.cve,
+        score=view.score,
+        percentile=view.percentile,
+        scored_on=view.scored_on,
+        age_days=view.age_days,
+        stale=view.stale,
+        stale_after_days=cve_feed.EPSS_STALE_DAYS,
+    )
+
+
 def finding_out(finding, viewer=None):
     """``viewer`` is who the finding is shown to. A client viewer gets the
     assignee's name only (the staff roster is withheld from them, see
@@ -197,6 +223,7 @@ def finding_out(finding, viewer=None):
     out.owasp_2021 = filed.get(top10.Y2021, "")
     out.owasp_2025 = filed.get(top10.Y2025, "")
     out.owasp_api = filed.get(top10.API_2023, "")
+    out.epss = finding_epss_out(finding.cve, session)
     # Which of its text a person may change (app/finding_text.py).
     from app import finding_text
 

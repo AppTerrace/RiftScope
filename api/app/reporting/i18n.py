@@ -5,6 +5,8 @@ Renderers call t(lang, key, **fmt); the same template drives both languages.
 
 from __future__ import annotations
 
+import math
+
 _STRINGS: dict[str, dict[str, str]] = {
     # Report titles
     "title.executive": {"en": "Executive Summary", "id": "Ringkasan Eksekutif"},
@@ -111,6 +113,21 @@ _STRINGS: dict[str, dict[str, str]] = {
     "fld.status": {"en": "Status", "id": "Status"},
     "fld.confidence": {"en": "Confidence", "id": "Keyakinan"},
     "fld.cvss": {"en": "CVSS 4.0", "id": "CVSS 4.0"},
+    # EPSS beside the CVE: the chance it is exploited in the next 30 days, as
+    # the CVE feed in use carries it. It changes neither severity nor priority.
+    "fld.epss": {"en": "EPSS", "id": "EPSS"},
+    "epss.value": {
+        "en": "{score} chance of exploitation in 30 days · percentile {percentile} · scored {date}",
+        "id": "peluang dieksploitasi {score} dalam 30 hari · persentil {percentile} · "
+        "dinilai {date}",
+    },
+    "epss.of": {"en": "{cve}: ", "id": "{cve}: "},
+    "epss.age": {"en": " ({n} days old)", "id": " ({n} hari yang lalu)"},
+    "epss.unknown": {"en": "Not known", "id": "Tidak diketahui"},
+    "epss.exploited": {
+        "en": "Known exploited (CISA catalogue) · ",
+        "id": "Diketahui dieksploitasi (katalog CISA) · ",
+    },
     "fld.cwe": {"en": "CWE", "id": "CWE"},
     "fld.owasp": {"en": "OWASP", "id": "OWASP"},
     "fld.evidence": {"en": "Evidence (redacted)", "id": "Bukti (disunting)"},
@@ -1182,6 +1199,37 @@ def t(lang: str, key: str, **fmt) -> str:
         return key
     s = entry.get(lang) or entry.get("en") or key
     return s.format(**fmt) if fmt else s
+
+
+def epss_percent(value: float) -> str:
+    """A probability as a percentage, never rounded up: 0.99999 is "99.9%",
+    not "100.0%"; small ones keep their digits ("0.043%")."""
+    pct = value * 100
+    digits = 1 if pct >= 10 else 2 if pct >= 1 else 3
+    factor = 10**digits
+    return f"{math.floor(pct * factor + 1e-9) / factor:.{digits}f}%"
+
+
+def epss_text(f: dict, lang: str, fmt_date) -> str:
+    """What a report says of EPSS for a finding that names a CVE: the score,
+    its percentile and the day it was made (with its age when the feed in use
+    is old), or "not known" where the feed scores none of its CVEs. A finding
+    on CISA's catalogue says so first. ``fmt_date`` formats an ISO date."""
+    epss = f.get("epss") or {}
+    lead = t(lang, "epss.exploited") if f.get("known_exploited") else ""
+    if not epss.get("known"):
+        return lead + t(lang, "epss.unknown")
+    several = len([c for c in str(f.get("cve") or "").split(",") if c.strip()]) > 1
+    text = t(
+        lang,
+        "epss.value",
+        score=epss_percent(float(epss["score"])),
+        percentile=f"{math.floor(float(epss['percentile']) * 1000 + 1e-9) / 10:.1f}",
+        date=fmt_date(epss.get("scored_on")),
+    )
+    if epss.get("stale") and epss.get("age_days") is not None:
+        text += t(lang, "epss.age", n=epss["age_days"])
+    return lead + (t(lang, "epss.of", cve=epss.get("cve", "")) if several else "") + text
 
 
 def method_text(dataset: dict, lang: str) -> str:

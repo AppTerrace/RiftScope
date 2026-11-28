@@ -34,6 +34,7 @@ from app.reporting.html_css import stylesheet
 from app.reporting.i18n import (
     closure_summary,
     confirmed_count,
+    epss_text,
     method_text,
     round_line,
     sev_label,
@@ -1508,6 +1509,8 @@ def _finding_detail(f: dict, lang: str) -> str:
     ]
     if f["cve"]:
         facts.insert(4, ("CVE", f["cve"], True))
+        if "epss" in f:
+            facts.insert(5, (t(lang, "fld.epss"), epss_text(f, lang, _fmt_dt), False))
     if f.get("affected"):
         facts.insert(2, (t(lang, "fld.affected"), also_at(f["affected"], lang), True))
     if f["risk_accepted_until"]:
