@@ -105,6 +105,9 @@ class _Run:
     lists: dict[tuple[str, str], list[dict[str, Any]] | None] = field(default_factory=dict)
     reads: int = 0
     writes: int = 0
+    # What a write showed beside what it was sent for: a session that stood
+    # after the password it was opened with was changed (session_lifetime.py).
+    also: list[RawFinding] = field(default_factory=list)
 
 
 _RUNS: weakref.WeakKeyDictionary[ScopedHttpClient, _Run] = weakref.WeakKeyDictionary()
@@ -620,6 +623,9 @@ def check_writes(
         finding = _write_as_others(client, base_url, places, fn, parties)
         if finding is not None:
             yield finding
+        seen_beside = _run(client).also
+        yield from seen_beside
+        seen_beside.clear()
     if len(changing) > MAX_WRITE_FUNCTIONS:
         _say(
             client,
@@ -833,6 +839,16 @@ def _password_as_other(
         return None  # refused: nothing has changed
     if _signs_in(client, owner, base_url) is not False:
         return None  # taken, and the owner still signs in: not their password
+    # The owner's password is changed, and the session it opened before is
+    # still held: is that session still signed in? Asked here, between the
+    # change and the restore — the one place a run changes a password.
+    from app.scanning import session_lifetime
+
+    survived = session_lifetime.after_password_change(
+        client, owner, where, f"by '{other.label}', through {where}"
+    )
+    if survived is not None:
+        run.also.append(survived)
     # The owner's password is now the other's. Set it back with the session
     # the owner still holds, and see that it holds again.
     back_headers, back_body = api_attacks._encoded(fn, {name: mine})

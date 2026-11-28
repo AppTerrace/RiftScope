@@ -97,6 +97,8 @@ class Api:
     # (method, path, who asked) of everything that arrived.
     received: list[tuple[str, str, str]] = field(default_factory=list)
     tokens: dict[str, str] = field(default_factory=dict)
+    # Whether setting a password ends the sessions the account had open.
+    password_ends_sessions: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
     # Whether the order twin refuses a write by another with 403 (else 404).
     next_id: int = 100
@@ -266,7 +268,11 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                     return self._say(200, {"username": named, "email": s["emails"][named]})
                 if len(parts) == 3 and method == "PUT":
                     if parts[2] == "password" and body.get("password"):
+                        changed = s["passwords"][target] != str(body["password"])
                         s["passwords"][target] = str(body["password"])
+                        if changed and api.password_ends_sessions:
+                            for token in [t for t, n in api.tokens.items() if n == target]:
+                                del api.tokens[token]
                         return self._say(204)
                     if parts[2] == "email" and body.get("email"):
                         s["emails"][target] = str(body["email"])

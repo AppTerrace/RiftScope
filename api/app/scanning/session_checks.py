@@ -24,6 +24,13 @@ neither renewed nor ended by it:
     sign-ins are never guessed at for the run's own accounts (an account the
     run needs is not the one that gets locked), so this is where it is said.
 
+Beside these, with what the check already holds: whether an earlier session
+stands unnoticed beside the spare one, how the identifiers of the run's own
+sessions are made, and what a "remember me" box leaves behind
+(app/scanning/session_lifetime.py); and what the scan's browser asked while
+it signed in — an authorization request without state, by the implicit
+flow, or without a code challenge (app/scanning/signin_flow.py).
+
 "Signed in" is judged by the account's own logged-in check (its address and,
 where one is set, its marker text). Without one, nothing here can tell a
 signed-in page from a public one, and the tests that need it say so instead
@@ -228,9 +235,23 @@ _HMAC = {"HS256": hashlib.sha256, "HS384": hashlib.sha384, "HS512": hashlib.sha5
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]*$")
 
 
-def request_bound(login: int) -> int:
-    """The most the check sends, given what one login of the account takes."""
-    return SPARE_LOGINS * login + OWN_REQUESTS + MAX_LOGIN_REDIRECTS
+def request_bound(login: int, *, idle: bool = False) -> int:
+    """The most the check sends, given what one login of the account takes:
+    its own tests, the earlier session asked beside the spare one, a sign-in
+    with "remember me" ticked, the sign-in's authorization request asked
+    again (both keys) — and, where the target's settings name a wait
+    (``idle``), a session left alone and asked when the run ends."""
+    from app.scanning import session_lifetime, signin_flow
+
+    return (
+        SPARE_LOGINS * login
+        + OWN_REQUESTS
+        + MAX_LOGIN_REDIRECTS
+        + session_lifetime.CONCURRENT_REQUESTS
+        + session_lifetime.remember_bound(login)
+        + signin_flow.REQUEST_BOUND
+        + (session_lifetime.idle_bound(login) if idle else 0)
+    )
 
 
 def _spare(accounts: list[Account]) -> Account | None:
@@ -713,6 +734,26 @@ def check(
     signed = [(a, a.session) for a in accounts if a.session is not None]
     if not signed:
         return
+    from app.oast import tokens
+    from app.scanning import session_lifetime, signin_flow
+
+    # What the scan's browser asked while it signed in: read, nothing sent —
+    # and, for a scan that holds both keys, the one endpoint of the target's
+    # own asked again with another return address (signin_flow.py).
+    asked_again = False
+    for traced, signed_in in signed:
+        yield from signin_flow.read(traced, base_url)
+        if not asked_again and getattr(signed_in, "authorization_requests", None):
+            asked_again = True
+            yield from signin_flow.ask_again(
+                client, base_url, traced, listener=tokens.public_url(), said=said
+            )
+    # The identifiers of the sessions this run holds, for what they show of
+    # how they are made (session_lifetime.py): the accounts' own, the one
+    # left idle since the run began, and the spare ones made below.
+    held = [h for a, s in signed for h in session_lifetime.held_by(a.label, a.name, s)]
+    own_spec = signed[0][1].spec
+    made_at = _path(own_spec.login_url or own_spec.logged_in_url or base_url)
     for account, session in signed:
         spec = session.spec
         where = _path(spec.login_url or spec.logged_in_url or base_url)
@@ -736,8 +777,11 @@ def check(
             else "sign-in and logout were not tested: no account of this target signs in "
             "through a form (a pasted cookie, header or key cannot be signed in again)"
         )
+        yield from session_lifetime.identifiers(held, made_at)
         return
     account = account_or_none
+    idle = session_lifetime.idle_session(client)
+    held += session_lifetime.held_by(f"{account.label} (left idle)", account.name, idle)
     spec = account_or_none.session.spec
     # Per logged-in check: whether it tells a session from none.
     tells: dict[str, bool] = {}
@@ -749,8 +793,15 @@ def check(
             f"a second sign-in as '{account.label}' was refused ({str(e)[:120]}): how the "
             "session is renewed and ended was not tested"
         )
+        yield from session_lifetime.identifiers(held, made_at)
         return
+    held += session_lifetime.held_by(f"{account.label} (a second sign-in)", account.name, fresh)
     finding = _not_renewed(account, fresh, _path(spec.login_url or base_url))
+    if finding is not None:
+        yield finding
+    # The account now has two sessions: does the first still stand, and does
+    # anything say so (session_lifetime.py)?
+    finding = session_lifetime.concurrent(client, account, fresh, tells)
     if finding is not None:
         yield finding
     logout_url = _logout_address(fresh, base_url, logout_links or [])
@@ -771,6 +822,9 @@ def check(
         finding = _after_logout(client, account, fresh, logout_url)
         if finding is not None:
             yield finding
+    # A sign-in with "remember me" ticked, where the form has such a box.
+    yield from session_lifetime.remember_me(client, base_url, account, fresh, said=said)
+    yield from session_lifetime.identifiers(held, made_at)
     for candidate, session in signed:
         steps = session.spec
         if (

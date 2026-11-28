@@ -1354,6 +1354,202 @@ def _token(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+_JWT_BCP = "https://datatracker.ietf.org/doc/html/rfc8725"
+_OAUTH_BCP = "https://datatracker.ietf.org/doc/html/rfc9700"
+_SESSION_WSTG = f"{_WSTG}/06-Session_Management_Testing"
+
+
+def _token_verify(f: dict, lang: str, stack: str) -> dict:
+    """A token the server did not sign, taken (app/scanning/token_attacks.py):
+    one playbook, a first step for each way in."""
+    kind = {
+        "alg": "confusion",
+        "kid": "kid",
+        "jwk": "jwk",
+        "jku": "address",
+        "x5u": "address",
+        "exp": "expired",
+        "claims": "claims",
+        "alg (any signature)": "unchecked",
+        "kid (any signature)": "unchecked",
+        "jwk (any signature)": "unchecked",
+        "alg (empty secret)": "empty",
+    }.get(f.get("param") or "", "confusion")
+    return _advice(
+        "tokenverify",
+        lang,
+        short_key=f"mit.tokenverify.short_{kind}",
+        references=[f"{_OWASP_CS}/JSON_Web_Token_for_Java_Cheat_Sheet.html", _JWT_BCP],
+        verify=[
+            _step(
+                _status(_page(f), "-H 'Authorization: Bearer <the forged token of the finding>' "),
+                t(lang, "mit.tokenverify.expect"),
+            )
+        ],
+    )
+
+
+def _concurrent(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "concurrent",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Session_Management_Cheat_Sheet.html",
+            f"{_SESSION_WSTG}/01-Testing_for_Session_Management_Schema",
+        ],
+        verify=[
+            _step(
+                _status(_page(f), "-H 'Cookie: SESSION=<the first of two sessions>' "),
+                t(lang, "mit.concurrent.expect"),
+            )
+        ],
+    )
+
+
+def _session_life(f: dict, lang: str, stack: str) -> dict:
+    """A session that outlives what should have ended it: time without a
+    request, or a change of password (app/scanning/session_lifetime.py)."""
+    kind = "password" if "password" in (f.get("title") or "").lower() else "idle"
+    return _advice(
+        "sessionlife",
+        lang,
+        short_key=f"mit.sessionlife.short_{kind}",
+        references=[
+            f"{_OWASP_CS}/Session_Management_Cheat_Sheet.html",
+            f"{_SESSION_WSTG}/07-Testing_Session_Timeout",
+        ],
+        verify=[
+            _step(
+                _status(_page(f), f"-H 'Cookie: SESSION=<a session {_LIFE_SESSION[kind]}>' "),
+                t(lang, "mit.sessionlife.expect"),
+            )
+        ],
+    )
+
+
+_LIFE_SESSION = {"idle": "left unused for the time", "password": "opened before the change"}
+
+
+def _session_id(f: dict, lang: str, stack: str) -> dict:
+    title = (f.get("title") or "").lower()
+    kind = "holds" if "holds" in title else "predictable"
+    cookie = (f.get("param") or "session").split(" (")[0]
+    return _advice(
+        "sessionid",
+        lang,
+        short_key=f"mit.sessionid.short_{kind}",
+        references=[
+            f"{_OWASP_CS}/Session_Management_Cheat_Sheet.html",
+            f"{_SESSION_WSTG}/01-Testing_for_Session_Management_Schema",
+        ],
+        verify=[
+            _step(
+                f"curl -s -c - -o /dev/null {shlex.quote(_page(f))}",
+                t(lang, "mit.sessionid.expect"),
+            )
+        ],
+        cookie=cookie,
+    )
+
+
+def _remember(f: dict, lang: str, stack: str) -> dict:
+    title = (f.get("title") or "").lower()
+    kind = "password" if "password" in title else "name" if "name" in title else "flags"
+    cookie = (f.get("param") or "remember").split(" (")[0]
+    return _advice(
+        "remember",
+        lang,
+        short_key=f"mit.remember.short_{kind}",
+        references=[
+            f"{_OWASP_CS}/Session_Management_Cheat_Sheet.html",
+            f"{_WSTG}/04-Authentication_Testing/05-Testing_for_Vulnerable_Remember_Password",
+        ],
+        verify=[
+            _step(
+                f"curl -s -D - -o /dev/null -X POST {shlex.quote(_page(f))} "
+                "-d '<the sign-in form, with the box ticked>' | grep -i '^set-cookie'",
+                t(lang, "mit.remember.expect"),
+            )
+        ],
+        cookie=cookie,
+    )
+
+
+def _oauth_flow(f: dict, lang: str, stack: str) -> dict:
+    """What a sign-in's authorization request lacks, read off the scan's
+    browser (app/scanning/signin_flow.py)."""
+    kind = {"state": "state", "response_type": "implicit", "code_challenge": "pkce"}.get(
+        f.get("param") or "", "state"
+    )
+    return _advice(
+        "oauthflow",
+        lang,
+        short_key=f"mit.oauthflow.short_{kind}",
+        references=[
+            _OAUTH_BCP,
+            f"{_WSTG}/05-Authorization_Testing/05-Testing_for_OAuth_Weaknesses",
+        ],
+        verify=[
+            _step(
+                f"curl -sI {shlex.quote(_root(f) + '/<the address that starts the sign-in>')} "
+                "| grep -i '^location'",
+                t(lang, f"mit.oauthflow.expect_{kind}"),
+            )
+        ],
+    )
+
+
+def _redirect_uri(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "redirecturi",
+        lang,
+        references=[
+            _OAUTH_BCP,
+            f"{_WSTG}/05-Authorization_Testing/05-Testing_for_OAuth_Weaknesses",
+        ],
+        verify=[
+            _step(
+                f"curl -sI {shlex.quote(_page(f) + '?<the sign-in parameters>&redirect_uri=https://example.org/')} "
+                "| grep -i '^location'",
+                t(lang, "mit.redirecturi.expect"),
+            )
+        ],
+        path=_served_path(f) or "/",
+    )
+
+
+def _cache_deception(f: dict, lang: str, stack: str) -> dict:
+    lead = "headers that allow it" in (f.get("title") or "")
+    return _advice(
+        "cachedeception",
+        lang,
+        short_key=f"mit.cachedeception.short_{'lead' if lead else 'served'}",
+        references=[
+            f"{_WSTG}/04-Authentication_Testing/06-Testing_for_Browser_Cache_Weaknesses",
+            "https://cwe.mitre.org/data/definitions/524.html",
+        ],
+        verify=[
+            _step(
+                _status(
+                    _page(f).rstrip("/") + "/check.css",
+                    "-H 'Cookie: SESSION=<the account>' ",
+                ),
+                t(lang, "mit.cachedeception.expect"),
+            )
+        ],
+        path=_served_path(f) or "/",
+    )
+
+
+def _framed(f: dict, lang: str, stack: str) -> dict:
+    """A page the scan's browser drew in a frame of another site: the header
+    that forbids it, as for the header that is missing."""
+    advice = _header("x-frame-options", lang, stack, f)
+    if advice is None:  # the header is one of the table's: kept for the type
+        return _fallback(f, lang)
+    return advice
+
+
 # What the built-in checks title their findings, mapped to the playbook for it.
 # Titles are stable engine output; a manual finding worded the same way gets the
 # same advice, which is what its author would want.
@@ -1411,6 +1607,33 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     ),
     (re.compile(r"^One-time code (is not checked|can be tried again)", re.I), _code_limit),
     (re.compile(r"^Session token (is not signed|is signed with|carries no expiry)", re.I), _token),
+    (
+        re.compile(
+            r"^(API accepts a token |API reads a token's signing key|API fetches a token's "
+            r"signing keys|Token with a changed account claim)",
+            re.I,
+        ),
+        _token_verify,
+    ),
+    (re.compile(r"^Earlier session stays signed in after another sign-in", re.I), _concurrent),
+    (
+        re.compile(
+            r"^Session (is still signed in after a stated time|stays signed in after)", re.I
+        ),
+        _session_life,
+    ),
+    (re.compile(r"^Session identifier (counts|differs|holds)", re.I), _session_id),
+    (re.compile(r"^Remember-me cookie ", re.I), _remember),
+    (
+        re.compile(r"^Sign-in('s authorization request| uses the implicit| redeems its)", re.I),
+        _oauth_flow,
+    ),
+    (re.compile(r"^Authorization endpoint redirects to ", re.I), _redirect_uri),
+    (
+        re.compile(r"^Page of an account is served (to a visitor )?under a name", re.I),
+        _cache_deception,
+    ),
+    (re.compile(r"^Page is drawn inside a frame of another site", re.I), _framed),
     (re.compile(r"^Sensitive file exposed", re.I), _file),
     (re.compile(r"^Directory listing enabled", re.I), _dirlist),
     (re.compile(r"^Verbose error message", re.I), _errors),

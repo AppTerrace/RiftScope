@@ -298,6 +298,28 @@ built before versions were released is in `README.md`, *Build phases*.
   callback that arrives after its scan has ended is filed within a minute at
   the place the address was handed over — or raises the lead already there —
   with evidence that says it came late, when, and from what address.
+- **More tests of tokens, sessions and sign-in.** With both keys, a Focus
+  scan whose session is a signed token (a JSON Web Token) now sends that
+  token signed in the ways a backend should refuse: with the target's own
+  published public key as a shared secret (algorithm confusion), with a `kid`
+  that names an empty file, with a key the token carries, with a key address
+  at the callback listener — and, where one is taken, once saying it has
+  expired and once saying it is another of the target's accounts. A changed
+  header that switches the signature check off, and an HMAC secret that is
+  empty, are reported as such. The session
+  check now says where an earlier session stands unnoticed beside a new one,
+  reads how the identifiers of its own sessions are made, reads the cookie a
+  "remember me" box leaves, and reads the authorization request of a browser
+  sign-in for a missing `state`, the implicit flow and a missing code
+  challenge; with both keys it asks an authorization endpoint of the target's
+  own once more with another return address. A target's **Scan settings**
+  take a wait for an **idle session**: one is left alone from the start of a
+  scan and asked at its end, without the scan waiting for it. The access
+  matrix asks a few pages of an account under a name a cache would keep, and
+  then as nobody (web cache deception). A scan that renders loads a page
+  that forbids no framing inside a frame of another origin, and says whether
+  its browser drew it. Each has its own advice in reports, in English and
+  Indonesian. `docs/scan-flow.md`, sections 8, 9 and 10, says what each sends.
 - **The application's design document.** A target takes its design document
   (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
   may do what, whose an object is, what a field may hold — each with the

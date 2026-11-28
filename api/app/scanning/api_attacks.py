@@ -21,7 +21,9 @@ Per class, on each approved function:
   - API access control (a class of its own, :data:`API_ONLY`): a function
     that is read is asked for with the scan's session and without it, and for
     the object numbers next to the first; and the scan's own token is sent
-    once with its signature replaced and once with none.
+    once with its signature replaced and once with none — and, where it is
+    a signed token, signed in the ways a backend can be made to accept
+    without checking nothing at all (``token_attacks.py``).
 
 They run only behind the two-key authorization (``destructive.py``), through
 the scan's own client: every request passes the scope, the window, the request
@@ -101,6 +103,9 @@ NEIGHBOURS = 2
 ACCESS_REQUESTS_PER_FUNCTION = 2 + NEIGHBOURS
 # The scan's token with its signature replaced, and with none.
 FORGED_TOKENS = 2
+# …and signed in the ways a tester tries on a JSON Web Token
+# (app/scanning/token_attacks.py, which holds the sum to this figure).
+TOKEN_ATTACK_REQUESTS = 40
 # Objects one run sends back as they were read, as someone who is not
 # signed in, where the address says it takes a write: the question (OPTIONS),
 # the object as it is, the object with a marker in one text, the object read,
@@ -114,7 +119,9 @@ ANONYMOUS_WRITE_REQUESTS = 6
 # whether it still holds. A DELETE is sent for an object the run made: the
 # POST that makes it, the DELETE as each asker, and the one that cleans up.
 MAX_OBJECT_WRITES = 6
-OBJECT_WRITE_REQUESTS = 24
+# (…and, where a password was changed, the logged-in check asked with no
+# session and with the session the account held before: session_lifetime.py.)
+OBJECT_WRITE_REQUESTS = 26
 OBJECT_REMOVE_REQUESTS = 6
 # Properties an object shows and its write's specification does not offer,
 # sent back changed (app/scanning/api_properties.py): the functions of one
@@ -153,6 +160,7 @@ RUN_BOUND: dict[DestructiveClass, int] = {
     DestructiveClass.API_ACCESS_CONTROL: (
         MAX_ACCESS_FUNCTIONS * ACCESS_REQUESTS_PER_FUNCTION
         + FORGED_TOKENS
+        + TOKEN_ATTACK_REQUESTS
         + MAX_ANONYMOUS_WRITES * ANONYMOUS_WRITE_REQUESTS
         + MAX_OBJECT_WRITES * (OBJECT_WRITE_REQUESTS + OBJECT_REMOVE_REQUESTS)
         + MAX_PROPERTY_FUNCTIONS * PROPERTY_REQUESTS
@@ -168,6 +176,13 @@ EFFECTS: dict[DestructiveClass, str] = {
         "— with the scan's session, without it, and for the object numbers after the first "
         "— and the scan's own token is sent with a forged signature; an answer that holds "
         "another account's object is compared and not kept, a finding names its fields only. "
+        "Where the scan's session is a signed token (a JSON Web Token), that token is also "
+        "sent to one function signed in ways the target should refuse — with the target's "
+        "published public key as a shared secret, with a kid that names an empty file, with "
+        "a key the token carries, with a key address at the callback listener — and, where "
+        "one is taken or the token's secret is a well-known one, once saying it has expired "
+        "and once saying it is a further account of the target: THE ANSWER MEANT FOR ANOTHER "
+        "ACCOUNT IS THEN READ ONCE, compared and not kept. Every one of these is a GET. "
         f"Up to {MAX_ANONYMOUS_WRITES} objects whose address says it takes a write (PUT, "
         "PATCH) are sent back as they were read by someone who is not signed in — which "
         "changes nothing; where that is taken, a marker is added to one text of the object "
@@ -180,7 +195,9 @@ EFFECTS: dict[DestructiveClass, str] = {
         "back what it held, as its owner. A function that sets a password is sent the other "
         "account's own password the same way: if the first account can then no longer sign "
         "in, its password is set back — AN ACCOUNT MAY BE LEFT WITH ANOTHER'S PASSWORD if "
-        "that fails, and the run says so. A DELETE is sent as another account only for an "
+        "that fails, and the run says so. Between that change and its restore, the session "
+        "the account had opened before is asked once whether it is still signed in. "
+        "A DELETE is sent as another account only for an "
         "object this run made itself (a POST of its collection), never for one that was "
         "there. Where an earlier run noted properties an object shows and its write's "
         f"specification does not offer: up to {MAX_PROPERTIES_PER_FUNCTION} of them a "

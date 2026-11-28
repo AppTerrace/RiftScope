@@ -447,6 +447,13 @@ class AuthSession:
         # was refused: for whoever sets the login up.
         self.browser_steps: list[str] = []
         self.refused_hosts: list[str] = []
+        # What the last browser login asked, a request a line: where it went
+        # and the names of its query's parameters, never a value
+        # (app/scanning/signin_flow.py) — and, in memory only, the
+        # authorization requests it made of the target's own host, for the
+        # one test that asks such a request again.
+        self.sign_in_trace: list[dict[str, Any]] = []
+        self.authorization_requests: list[str] = []
         # Whether the session has stood once: only then can it be lost.
         self._established = False
         # Whether something showed the session is accepted — the logged-in
@@ -712,6 +719,13 @@ class AuthSession:
         ][:60]
         refused = got.get("refused_hosts") if isinstance(got, dict) else None
         self.refused_hosts = [str(h)[:253] for h in (refused if isinstance(refused, list) else [])]
+        from app.scanning import signin_flow
+
+        self.sign_in_trace = signin_flow.clean(got.get("trace") if isinstance(got, dict) else None)
+        asked = got.get("authorization_requests") if isinstance(got, dict) else None
+        self.authorization_requests = [
+            u for u in (asked if isinstance(asked, list) else []) if isinstance(u, str)
+        ][: signin_flow.MAX_KEPT_REQUESTS]
         elsewhere = (
             " The login tried to reach "
             + ", ".join(self.refused_hosts[:5])

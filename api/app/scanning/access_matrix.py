@@ -37,6 +37,11 @@ such pages are one finding together, a question for a person, not one each.
 Pages are told apart by path and query: ``/orders?id=7`` shown to one account
 and ``/orders?id=8`` to another are two pages.
 
+A few pages of an account are also asked for under a name a cache in front
+of the application would keep — as their owner, and then as nobody
+(app/scanning/cache_deception.py, by the same rule of what makes a page that
+page).
+
 Nothing is changed on the target: every request is a GET, sent through the
 scan's one client (its scope, rate, budget and log), with the session of the
 account it is asked as. Evidence names pages and statuses, never what a page
@@ -580,3 +585,8 @@ def check(
                 f"{record.unclear} page(s) differ each time their own account reads them, "
                 "and could not be compared with another account's answer"
             )
+    # Last: a few pages of an account asked for under a name a cache would
+    # keep, as their owner and then as nobody (app/scanning/cache_deception.py).
+    from app.scanning import cache_deception
+
+    yield from cache_deception.check(client, base_url, parties, shown, public)

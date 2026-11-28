@@ -21,6 +21,7 @@ interface FormState {
   resetField: string;
   resetAccount: string;
   resetJson: boolean;
+  idleMinutes: string; // "" = the idle-session test is off
 }
 
 function toForm(s: TargetScanSettings | undefined): FormState {
@@ -36,6 +37,7 @@ function toForm(s: TargetScanSettings | undefined): FormState {
     resetField: s?.reset_field ?? "",
     resetAccount: s?.reset_account ?? "",
     resetJson: s?.reset_json ?? false,
+    idleMinutes: s?.idle_session_minutes ? String(s.idle_session_minutes) : "",
   };
 }
 
@@ -105,7 +107,9 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
       : reset[0] && (!reset[0].startsWith("/") || reset[0].startsWith("//"))
         ? "The reset form is a path of this target, starting with a single \"/\""
         : null;
-  const invalid = !!(parsed.error || rateError || pathError || resetError || wordError);
+  const idle = form.idleMinutes.trim() === "" ? 0 : Number(form.idleMinutes);
+  const idleError = !(Number.isInteger(idle) && idle >= 0 && idle <= 60) ? "Whole minutes, 1 to 60, or empty for off" : null;
+  const invalid = !!(parsed.error || rateError || pathError || resetError || wordError || idleError);
 
   const body = (): TargetScanSettings => ({
     excluded_paths: lines(form.excluded),
@@ -117,6 +121,7 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
     reset_field: reset[1],
     reset_account: reset[2],
     reset_json: resetGiven === 3 && form.resetJson,
+    idle_session_minutes: idleError ? 0 : idle,
   });
   const dirty = JSON.stringify(toForm(saved)) !== JSON.stringify(form);
   const customised = Object.keys(saved ?? {}).length > 0;
@@ -340,6 +345,29 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
             <span>Send it as JSON (an API&apos;s reset function) rather than as a form</span>
           </div>
         </fieldset>
+
+        <Field
+          id="ts-idle"
+          label="Idle session should end after (minutes)"
+          hint="Empty = not tested · 60 at most"
+          tip="A scan with the session check signs one account in once more when it begins, sends nothing with that session, and asks it the logged-in check when everything else is done. Still signed in after this many minutes is a finding. A scan never waits for it: one that ends sooner says so."
+          error={idleError}
+        >
+          <div className="w-28">
+            <Input
+              id="ts-idle"
+              type="number"
+              min={1}
+              max={60}
+              step={1}
+              disabled={!canManage}
+              aria-invalid={!!idleError}
+              value={form.idleMinutes}
+              onChange={(e) => set("idleMinutes", e.target.value)}
+              className="font-mono text-xs"
+            />
+          </div>
+        </Field>
         </>
         )}
 

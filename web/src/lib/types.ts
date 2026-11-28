@@ -150,6 +150,9 @@ export interface TargetScanSettings {
   reset_account?: string;
   /** The reset form is sent as JSON rather than as a form. */
   reset_json?: boolean;
+  /** The idle-session test: minutes after which a session nobody uses should
+   *  have ended (0 or absent: not tested; 60 at most). */
+  idle_session_minutes?: number;
 }
 
 /** A compliance framework a project can be held to. */

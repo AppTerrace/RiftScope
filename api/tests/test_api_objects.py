@@ -190,7 +190,7 @@ def test_nothing_is_written_where_the_function_checks_whose_the_object_is(api) -
 def test_a_password_set_by_another_account_is_found_and_set_back(api) -> None:
     client, accounts = _run(api, "alice", "bob")
     found = list(api_objects.check_writes(client, api.url, functions_of(scoped("users")), accounts))
-    takeover = [f for f in found if "password" in f.title]
+    takeover = [f for f in found if "set another account's password" in f.title]
     (finding,) = takeover
     assert finding.title == "API function lets one account set another account's password"
     assert (finding.severity, finding.cwe) == (Severity.HIGH, "CWE-639")
@@ -205,6 +205,41 @@ def test_a_password_set_by_another_account_is_found_and_set_back(api) -> None:
     assert any("change an object" in f.title for f in found)
     assert api.snapshot()["emails"]["alice"] == "alice@example.test"
     assert api.snapshot()["emails"]["bob"] == "bob@example.test"
+
+
+SURVIVES = "Session stays signed in after the account's password is changed"
+
+
+def test_a_session_that_survives_the_password_change_is_found_between_change_and_restore(
+    api,
+) -> None:
+    """The one place a run changes a password is also where it can ask what
+    became of the session opened before (session_lifetime.py)."""
+    client, accounts = _run(api, "alice", "bob")
+    found = list(api_objects.check_writes(client, api.url, functions_of(scoped("users")), accounts))
+    (survived,) = [f for f in found if f.title == SURVIVES]
+    assert (survived.cwe, survived.severity) == ("CWE-613", Severity.MEDIUM)
+    assert survived.confidence == Confidence.HIGH  # the marker text was there
+    assert (survived.endpoint, survived.param) == ("/me", "password-change")
+    assert "PUT /users/{username}/password" in survived.evidence
+    assert survived.test_class == "api_access_control"
+    for secret in (*PASSWORDS.values(), *api.tokens):
+        assert secret not in survived.evidence + survived.description
+    # Asked with what the session held, sent as it was: nobody was signed in
+    # again for the answer, and the password is the account's own again.
+    assert api.snapshot()["passwords"] == PASSWORDS
+
+
+def test_a_password_change_that_ends_the_earlier_sessions_is_not_a_finding() -> None:
+    with serving(Api(password_ends_sessions=True)) as api:
+        client, accounts = _run(api, "alice", "bob")
+        found = list(
+            api_objects.check_writes(client, api.url, functions_of(scoped("users")), accounts)
+        )
+        assert SURVIVES not in _titles(found)
+        # The takeover is still found, and still set back.
+        assert "API function lets one account set another account's password" in _titles(found)
+        assert api.snapshot()["passwords"] == PASSWORDS
 
 
 def test_a_function_that_writes_to_the_caller_s_own_is_not_a_finding_and_changes_nothing(
