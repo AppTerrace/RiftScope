@@ -81,7 +81,9 @@ LISTS_READ_BY: dict[TestClass, tuple[str, ...]] = {
     TestClass.SENSITIVE_FILES: ("sensitive_files",),
     TestClass.API_EXPOSURE: ("api_docs",),
     TestClass.OPEN_REDIRECT: ("redirect_params",),
-    TestClass.INPUT_REFLECTION: ("reflection_params",),
+    # …and the names a Thorough scan's crawl asks its pages about: one a
+    # page is seen to read is probed by this check.
+    TestClass.INPUT_REFLECTION: ("reflection_params", "param_names"),
     TestClass.VERBOSE_ERRORS: ("error_signatures",),
     TestClass.INPUT_VALIDATION: ("error_signatures",),
 }

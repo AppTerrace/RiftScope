@@ -16,6 +16,7 @@ import { DATA_SENSITIVITY, SCAN_INTENSITY, SCAN_PROFILE, TEST_CLASS } from "@/li
 import { toast } from "@/lib/toast";
 import type { ScanIntensity, ScanProfile } from "@/lib/types";
 import type { AiProposal } from "@/lib/types_ext";
+import { crawlLimits } from "./crawlLimits";
 import { PortsField } from "./PortsField";
 import { AttackerProfilePicker } from "./AttackerProfile";
 import { PresetPicker } from "./PresetPicker";
@@ -240,7 +241,7 @@ export function ScanSettingsForm({ form, refusal }: { form: ScanForm; refusal?: 
               <InfoTip label="About Crawl the site first">
                 Follows links, GET forms, robots.txt and sitemap.xml on this origin
                 {f.settings
-                  ? ` — up to ${f.settings.settings.crawl_max_pages} pages, ${f.settings.settings.crawl_max_depth} links deep`
+                  ? ` — up to ${crawlLimits(f.settings.settings, f.intensity).pages} pages, ${crawlLimits(f.settings.settings, f.intensity).depth} links deep at this intensity`
                   : ""}
                 . The per-page checks then run on every page found, not just the base URL. GET only; excluded paths
                 and logout links are left alone.

@@ -30,7 +30,11 @@ How an input can be tested is in ``submit``:
     form — what is typed is sent by the page's own script (or not at all).
     The engine sends such a form only where the scan's browser has shown it
     what the script sends (app/scanning/script_forms.py), and only for a
-    named control in a form;
+    control it can name: by its name, or — a control of such a form that has
+    none — by the handle the browser gave it (``handle``: its id, its
+    aria-label, its placeholder, or its place among the form's controls),
+    which is then what the engine calls the field. A box of controls beside
+    a button, in no form at all, is such a form;
   - ``elsewhere``: a form that sends to another site, which is out of scope.
 """
 
@@ -69,7 +73,15 @@ class InputEntry:
     name: str  # what it is sent as ("" for a control that has no name)
     tag: str  # input, textarea or select
     kind: str  # an input's type, or the tag
-    id: str = ""  # its id on the page, which is all a control without a name has
+    id: str = ""  # its id on the page
+    # For a control without a name in a form its page's script sends: how the
+    # scan's browser finds it again — ``#id``, ``@label:…``,
+    # ``@placeholder:…`` or ``@nth:3`` (render_page.cjs, ``HANDLES``). It is
+    # then also the entry's ``name``: the engine knows a field by what it is
+    # called, and nothing is sent under this name — where the field's value
+    # goes in what the script sends is found by the value (script_forms.py).
+    # "" for every control that has a name, and for one no script form holds.
+    handle: str = ""
     form_method: str = ""  # GET or POST; "" when it is in no form
     form_action: str = ""  # where its form sends it (absolute); "" when in no form
     submit: str = SUBMIT_SCRIPT
@@ -129,7 +141,9 @@ def input_key(
     if form_action:
         parts = urlsplit(form_action)
         which = name or (f"#{ident}" if ident else f"({tag} {kind})")
-        basis = f"form {form_method} {parts.path or '/'}?{parts.query} {which}"
+        # (A form of a view kept in the fragment is that view's.)
+        view = f"#{parts.fragment}" if parts.fragment else ""
+        basis = f"form {form_method} {parts.path or '/'}?{parts.query}{view} {which}"
     elif name or ident:
         basis = f"loose {tag} {kind} {name} #{ident}"
     else:
@@ -239,8 +253,21 @@ class Inventory:
                 # listens to for being submitted is that script's to send,
                 # whatever the page's HTML made it look like.
                 handled = not form.get("has_action") and form.get("handled") is True
+                if not form.get("has_action") and "#" in page_url and action:
+                    # A form that names no address, drawn by a view kept in
+                    # the fragment: it is where that view is, and two views'
+                    # forms are two.
+                    action = f"{action}#{page_url.split('#', 1)[1]}"
+                if not fields["name"] and fields["handle"] and (handled or not sendable):
+                    # No name, in a form its page's script sends: known by
+                    # its handle. (A form a browser sends by itself sends
+                    # nothing for a control without a name.)
+                    fields["name"] = fields["handle"]
+                else:
+                    fields["handle"] = ""
             else:
                 handled = False
+                fields["handle"] = ""
             self._add(page_url, fields, method, action, "browser", sendable, handled)
 
     def _add(
@@ -369,6 +396,10 @@ def _from_control(control: markup.Control) -> dict[str, Any]:
 
 
 _TAGS = frozenset({"input", "textarea", "select"})
+# A handle as the scan's browser writes one (render_page.cjs, ``HANDLES``).
+HANDLE = re.compile(
+    r"#[A-Za-z][\w\-:.]{0,79}|@(?:label|placeholder):[^\x00-\x1f]{1,80}|@nth:[1-9]\d{0,2}"
+)
 
 
 def _from_rendered(raw: dict[str, Any]) -> dict[str, Any] | None:
@@ -378,11 +409,13 @@ def _from_rendered(raw: dict[str, Any]) -> dict[str, Any] | None:
     kind = _text(raw.get("kind"), 30).lower() or ("text" if tag == "input" else tag)
     options = raw.get("options")
     visible = raw.get("visible")
+    handle = raw.get("handle")
     return {
         "name": _text(raw.get("name"), 100),
         "tag": tag,
         "kind": kind,
         "id": _text(raw.get("id"), 100),
+        "handle": handle if isinstance(handle, str) and HANDLE.fullmatch(handle) else "",
         "label": _text(raw.get("label")),
         "placeholder": _text(raw.get("placeholder")),
         "required": raw.get("required") is True,
@@ -406,6 +439,7 @@ def _from_rendered(raw: dict[str, Any]) -> dict[str, Any] | None:
 
 _TEXT_FIELDS = (
     ("key", 64), ("page", 2048), ("name", 100), ("tag", 16), ("kind", 30), ("id", 100),
+    ("handle", 100),
     ("form_method", 8), ("form_action", 2048), ("submit", 16), ("label", 120),
     ("placeholder", 120), ("pattern", 200), ("min", 40), ("max", 40), ("step", 40),
     ("autocomplete", 60), ("inputmode", 30), ("source", 20), ("value_shape", 12),

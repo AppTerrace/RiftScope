@@ -469,11 +469,15 @@ async function serve(route) {
       // stopped here like every other one that is not a GET.
       const headers = await request.allHeaders().catch(() => request.headers());
       const body = request.postData();
+      // A body that is not text as it stands — a file among a form's parts —
+      // is read as the bytes it is, each kept as one character: the scan
+      // reads its shape (script_forms.py), and a file it made itself is text.
+      const raw = typeof body === "string" ? null : request.postDataBuffer();
       page.captured = {
         method,
         url,
         headers,
-        body: typeof body === "string" ? body.slice(0, 200000) : "",
+        body: typeof body === "string" ? body.slice(0, 200000) : raw ? raw.subarray(0, 200000).toString("latin1") : "",
         nav,
       };
     }
@@ -631,12 +635,18 @@ function collect() {
   };
   const length = (value) => (typeof value === "number" && value >= 0 ? value : null);
   const controls = [];
+  const handles = window.__rsHandles || null;
   for (const element of document.querySelectorAll("input, textarea, select")) {
     if (controls.length >= 300) break;
     const tag = element.tagName.toLowerCase();
     const kind = tag === "input" ? (element.getAttribute("type") || "text").toLowerCase() : tag;
     if (["submit", "button", "reset", "image"].includes(kind)) continue;
     const form = element.form;
+    // A control in no form, beside a button: what a single-page application
+    // has in place of one. The box that holds them is read as a form its
+    // page's script sends (HANDLES, below).
+    const group = !form && handles ? handles.group(element) : null;
+    const holder = form || group;
     let visible = kind !== "hidden";
     if (visible) {
       const style = window.getComputedStyle(element);
@@ -646,6 +656,10 @@ function collect() {
       tag,
       kind: kind.slice(0, 30),
       name: text(element.getAttribute("name"), 100),
+      // How the browser finds a control again that has no name: its id, its
+      // label, its placeholder, or its place among its form's controls.
+      handle:
+        !element.getAttribute("name") && holder && handles ? String(handles.of(element, holder)).slice(0, 100) : "",
       id: text(element.id, 100),
       label: labelOf(element),
       placeholder: text(element.getAttribute("placeholder")),
@@ -672,7 +686,17 @@ function collect() {
             // Whether a script of the page listens for it being submitted.
             handled: heard(form),
           }
-        : null,
+        : group
+          ? {
+              // No form at all: a script sends what is typed, when the
+              // button beside the controls is pressed.
+              method: "GET",
+              action: absolute(document.baseURI),
+              has_action: false,
+              handled: true,
+              group: true,
+            }
+          : null,
     });
   }
   return { links: [...links], forms, controls, title: document.title.slice(0, 200) };
@@ -698,6 +722,119 @@ function LISTENING() {
   };
 }
 
+// Run in every page before its own scripts: how a control is found again,
+// and what stands in for a form where a page has none. It changes nothing a
+// page does.
+//
+// A field of a single-page application often has no name: its script reads
+// it by reference and builds a request of its own. Such a control is known
+// by a handle the browser can give — "#id" where it has an id of its own,
+// "@label:…" by its aria-label, "@placeholder:…" by its placeholder (each
+// where no other control of the form says the same), "@nth:3" by its place
+// among the form's controls. A control with a name is known by its name.
+//
+// And where the controls are in no form at all, the box that holds them and
+// a button is read as one (group): it is "submitted" by pressing that button
+// — never one named for undoing or removing something.
+function HANDLES() {
+  const CONTROLS = "input, textarea, select";
+  const BUTTONS = new Set(["submit", "button", "reset", "image"]);
+  const DESTROYS =
+    /\b(delete|remove|log\s?out|sign\s?out|cancel|reset|clear|close|back|deactivate|unsubscribe|destroy|erase|purge|revoke|hapus|batal|keluar)\b/i;
+  const SENDS =
+    /\b(submit|save|send|register|sign\s?up|create|update|add|apply|continue|next|ok|confirm|post|go|search|simpan|kirim|daftar|lanjut)\b/i;
+  const kindOf = (element) =>
+    element.tagName === "INPUT" ? (element.getAttribute("type") || "text").toLowerCase() : element.tagName.toLowerCase();
+  const said = (value) => String(value || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  // The controls of a form, or of a box read as one: in the page's order.
+  const controls = (holder) =>
+    [...holder.querySelectorAll(CONTROLS)].filter(
+      (element) => !BUTTONS.has(kindOf(element)) && (holder.tagName === "FORM" || !element.form),
+    );
+  const of = (element, holder) => {
+    const list = controls(holder);
+    const id = element.id || "";
+    if (/^[A-Za-z][\w\-:.]{0,79}$/.test(id) && document.querySelectorAll("#" + CSS.escape(id)).length === 1) {
+      return "#" + id;
+    }
+    for (const [prefix, attribute] of [["@label:", "aria-label"], ["@placeholder:", "placeholder"]]) {
+      const text = said(element.getAttribute(attribute));
+      if (text && list.filter((other) => said(other.getAttribute(attribute)) === text).length === 1) {
+        return prefix + text;
+      }
+    }
+    const at = list.indexOf(element);
+    return at >= 0 && at < 999 ? "@nth:" + (at + 1) : "";
+  };
+  const find = (holder, key) => {
+    const wanted = String(key);
+    const list = controls(holder);
+    const named = list.find((element) => element.getAttribute("name") === wanted);
+    if (named) return named;
+    const nameless = list.filter((element) => !element.getAttribute("name"));
+    if (wanted.startsWith("#")) return nameless.find((element) => element.id === wanted.slice(1)) || null;
+    for (const [prefix, attribute] of [["@label:", "aria-label"], ["@placeholder:", "placeholder"]]) {
+      if (wanted.startsWith(prefix)) {
+        const text = wanted.slice(prefix.length);
+        return nameless.find((element) => said(element.getAttribute(attribute)) === text) || null;
+      }
+    }
+    if (wanted.startsWith("@nth:")) {
+      const at = Number(wanted.slice(5));
+      const element = Number.isInteger(at) ? list[at - 1] : null;
+      return element && !element.getAttribute("name") ? element : null;
+    }
+    return null;
+  };
+  // The button a box of controls is sent with: one that says it submits,
+  // else one whose words say so, else the last — and never one named for
+  // undoing or removing something.
+  const submitter = (holder) => {
+    const eligible = [...holder.querySelectorAll("button, input[type=submit]")].filter((button) => {
+      if (button.closest("form")) return false;
+      if ((button.getAttribute("type") || "").toLowerCase() === "reset") return false;
+      const words = `${button.textContent || ""} ${button.getAttribute("aria-label") || ""} ${button.getAttribute("title") || ""} ${button.value || ""}`;
+      return !DESTROYS.test(words.slice(0, 200));
+    });
+    const worded = (button) =>
+      SENDS.test(`${button.textContent || ""} ${button.getAttribute("aria-label") || ""} ${button.value || ""}`.slice(0, 200));
+    return (
+      eligible.find((button) => (button.getAttribute("type") || "").toLowerCase() === "submit") ||
+      eligible.find(worded) ||
+      eligible[eligible.length - 1] ||
+      null
+    );
+  };
+  // The box a control in no form belongs to: the nearest one around it that
+  // also holds such a button, where it holds no more than a form's worth of
+  // controls.
+  const group = (element) => {
+    if (element.form) return null;
+    let node = element.parentElement;
+    for (let depth = 0; node && node !== document.documentElement && depth < 10; depth += 1) {
+      if (node.tagName !== "FORM" && submitter(node)) return controls(node).length <= 30 ? node : null;
+      node = node.parentElement;
+    }
+    return null;
+  };
+  // Have a form, or a box read as one, submitted as its page would have it.
+  const submit = (holder) => {
+    if (holder.tagName === "FORM") {
+      if (typeof holder.requestSubmit === "function") holder.requestSubmit();
+      else holder.submit();
+      return true;
+    }
+    const button = submitter(holder);
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  };
+  Object.defineProperty(window, "__rsHandles", {
+    value: { controls, of, find, submitter, group, submit },
+    enumerable: false,
+  });
+}
+
 async function settle(page, ms) {
   await page.waitForLoadState("networkidle", { timeout: ms }).catch(() => {});
 }
@@ -713,16 +850,29 @@ function freshTally(cap, only) {
 
 // In the page: the form that holds the most of the named fields, marked so
 // that it can be found again. How many of them it holds.
+// A field is named by its name or, where it has none, by its handle
+// (HANDLES); and a box of controls with a button, in no form, counts as one.
 function markForm(names) {
+  const handles = window.__rsHandles;
+  const holders = [...document.querySelectorAll("form")];
+  if (handles) {
+    for (const element of document.querySelectorAll("input, textarea, select")) {
+      const group = holders.length < 200 ? handles.group(element) : null;
+      if (group && !holders.includes(group)) holders.push(group);
+    }
+  }
   let best = null;
   let most = 0;
-  for (const form of document.querySelectorAll("form")) {
+  for (const holder of holders) {
     let held = 0;
     for (const name of names) {
-      if (form.querySelector(`[name="${CSS.escape(name)}"]`)) held += 1;
+      const found = handles
+        ? handles.find(holder, name)
+        : holder.querySelector(`[name="${CSS.escape(name)}"]`);
+      if (found) held += 1;
     }
     if (held > most) {
-      best = form;
+      best = holder;
       most = held;
     }
   }
@@ -733,20 +883,32 @@ function markForm(names) {
 // In the page: the marked form written out with the values it holds now — a
 // value typed into a field is in the field, not in the markup — and what
 // each named control would send.
+// A control without a name is written out under its handle: the scan knows a
+// field by what it is called, and that is what this one is called. (In the
+// copy only. The page's own control is left as it is.) A box of controls
+// that is no form is written out as one.
 function readForm() {
-  const form = document.querySelector('form[data-rs-form="1"]');
+  const form = document.querySelector('[data-rs-form="1"]');
   if (!form) return null;
+  const handles = window.__rsHandles;
+  const own = handles ? new Set(handles.controls(form)) : null;
   const copy = form.cloneNode(true);
   const selector = "input, textarea, select";
   const live = form.querySelectorAll(selector);
   const written = copy.querySelectorAll(selector);
   const typed = {};
+  const files = [];
   live.forEach((element, index) => {
     const twin = written[index];
     if (!twin) return;
     const tag = element.tagName;
     const kind = (element.getAttribute("type") || "").toLowerCase();
-    const name = element.getAttribute("name") || "";
+    let name = element.getAttribute("name") || "";
+    if (!name && own && own.has(element)) {
+      name = String(handles.of(element, form)).slice(0, 100);
+      if (name) twin.setAttribute("name", name);
+    }
+    if (kind === "file" && name && files.length < 10) files.push(name);
     if (tag === "TEXTAREA") {
       twin.textContent = element.value;
     } else if (tag === "SELECT") {
@@ -765,13 +927,34 @@ function readForm() {
     if (name && !element.disabled && kind !== "file" && kind !== "password") typed[name] = element.value;
   });
   copy.removeAttribute("data-rs-form");
-  return { html: copy.outerHTML.slice(0, 300000), typed };
+  for (const marked of copy.querySelectorAll("[data-rs-field]")) marked.removeAttribute("data-rs-field");
+  if (form.tagName === "FORM") return { html: copy.outerHTML.slice(0, 300000), typed, files };
+  // No form: its controls, as one. (A form the box also holds is another's.)
+  for (const inner of copy.querySelectorAll("form")) inner.remove();
+  return { html: `<form>${copy.innerHTML}</form>`.slice(0, 300000), typed, files };
+}
+
+// The control of the marked form that is called ``name`` — by its name, or
+// by its handle where it has none — marked in turn, so that the driver can
+// act on it. Whether there is one.
+function markField(form, name) {
+  for (const marked of document.querySelectorAll("[data-rs-field]")) marked.removeAttribute("data-rs-field");
+  const handles = window.__rsHandles;
+  const field = handles ? handles.find(form, name) : form.querySelector(`[name="${CSS.escape(name)}"]`);
+  if (!field) return false;
+  field.setAttribute("data-rs-field", "1");
+  return true;
 }
 
 // Type a value into the named control of a form, as a visitor would (the
 // page's scripts see it typed). Whether that could be done.
 async function typeInto(form, name, value) {
-  const control = form.locator(`[name="${String(name).replace(/["\\]/g, "\\$&")}"]`).first();
+  try {
+    if (!(await form.evaluate(markField, String(name), { timeout: 2000 }))) return false;
+  } catch {
+    return false;
+  }
+  const control = form.locator('[data-rs-field="1"]').first();
   try {
     const tag = await control.evaluate((element) => element.tagName, null, { timeout: 2000 });
     if (tag === "SELECT") await control.selectOption(String(value), { timeout: 2000 });
@@ -785,8 +968,10 @@ async function typeInto(form, name, value) {
 // In the page: what the marked form shows about one of its fields — whether
 // the browser holds it valid, and what the page says beside it.
 function readField(name) {
-  const form = document.querySelector('form[data-rs-form="1"]');
-  const field = form && form.querySelector(`[name="${CSS.escape(name)}"]`);
+  const form = document.querySelector('[data-rs-form="1"]');
+  const handles = window.__rsHandles;
+  const field =
+    form && (handles ? handles.find(form, name) : form.querySelector(`[name="${CSS.escape(name)}"]`));
   if (!field) return null;
   const texts = [];
   const add = (node) => {
@@ -812,7 +997,15 @@ function readField(name) {
   const said = '[role="alert"], [aria-live], [class*="error" i], [class*="invalid" i], [class*="danger" i]';
   if (box && box !== form) box.querySelectorAll(said).forEach(add);
   form.querySelectorAll('[role="alert"]').forEach(add);
-  const buttons = [...form.querySelectorAll('button:not([type="button"]), input[type="submit"]')];
+  // The button it is sent with: a form's own, or — for a box of controls
+  // that is no form — the one that would be pressed.
+  const pressed = form.tagName !== "FORM" && handles ? handles.submitter(form) : null;
+  const buttons =
+    form.tagName === "FORM"
+      ? [...form.querySelectorAll('button:not([type="button"]), input[type="submit"]')]
+      : pressed
+        ? [pressed]
+        : [];
   return {
     valid: field.validity ? field.validity.valid : true,
     message: String(field.validationMessage || "").slice(0, 200),
@@ -843,7 +1036,8 @@ async function press(tab, form, page, waitMs) {
             }
           });
         }
-        if (typeof element.requestSubmit === "function") element.requestSubmit();
+        if (window.__rsHandles) window.__rsHandles.submit(element);
+        else if (typeof element.requestSubmit === "function") element.requestSubmit();
       })
       .catch(() => {});
     const until = Date.now() + waitMs;
@@ -928,7 +1122,7 @@ async function probe(context, url, wanted) {
     const names = (wanted.fields || []).map(String).slice(0, 60);
     result.found = await tab.evaluate(markForm, names);
     if (!result.found) return result;
-    const form = tab.locator('form[data-rs-form="1"]');
+    const form = tab.locator('[data-rs-form="1"]');
     const valid = Object.entries(wanted.values || {});
     const fill = async () => {
       for (const [name, value] of valid) await typeInto(form, name, value);
@@ -1262,6 +1456,7 @@ async function capture(context, url, wanted) {
   const page = tally;
   const result = {
     url, status: null, error: "", found: 0, html: "", typed: {}, request: null, not_typed: [],
+    files: [], files_given: [],
   };
   const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
@@ -1272,7 +1467,7 @@ async function capture(context, url, wanted) {
     const names = (wanted.fields || []).map(String).slice(0, 60);
     result.found = await tab.evaluate(markForm, names);
     if (!result.found) return result;
-    const form = tab.locator('form[data-rs-form="1"]');
+    const form = tab.locator('[data-rs-form="1"]');
     for (const [name, value] of Object.entries(wanted.values || {})) {
       // Hidden, disabled, read-only, or a kind that cannot be typed into:
       // left as the page has it.
@@ -1280,16 +1475,43 @@ async function capture(context, url, wanted) {
         result.not_typed.push(name);
       }
     }
+    // A file its field is handed: a small one the scan made, so that the
+    // request an upload's script makes can be read. It goes nowhere — that
+    // request is stopped like every other that is not a GET.
+    for (const [name, file] of Object.entries(wanted.files || {}).slice(0, 4)) {
+      const given = file && typeof file === "object" ? file : {};
+      const content = Buffer.from(String(given.content || ""), "utf8").subarray(0, 4096);
+      let chosen = false;
+      try {
+        if (await form.evaluate(markField, String(name), { timeout: 2000 })) {
+          await form.locator('[data-rs-field="1"]').first().setInputFiles(
+            {
+              name: String(given.name || "riftscope.txt").slice(0, 80),
+              mimeType: String(given.type || "text/plain").slice(0, 80),
+              buffer: content,
+            },
+            { timeout: 2000 },
+          );
+          chosen = true;
+        }
+      } catch {
+        chosen = false;
+      }
+      if (chosen) result.files_given.push(name);
+      else if (result.not_typed.length < 60) result.not_typed.push(name);
+    }
     const read = await tab.evaluate(readForm);
     if (read) {
       result.html = read.html;
       result.typed = read.typed;
+      result.files = read.files;
     }
     if (wanted.submit) {
       page.capturing = true;
       await form
         .evaluate((element) => {
-          if (typeof element.requestSubmit === "function") element.requestSubmit();
+          if (window.__rsHandles) window.__rsHandles.submit(element);
+          else if (typeof element.requestSubmit === "function") element.requestSubmit();
           else element.submit();
         })
         .catch(() => {});
@@ -1406,6 +1628,41 @@ async function shown(context, url, wanted) {
   };
 }
 
+// In the page: how tall the document is and how many links it shows — and,
+// with ``move``, scroll to the end first: the window, and the largest box of
+// the page that scrolls by itself (an application that keeps its content in
+// a shell scrolls there, not the window). ``moved``: whether there was
+// anywhere to scroll to.
+function SCROLL(move) {
+  const root = document.documentElement;
+  const height = () => Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0);
+  let box = null;
+  let most = 0;
+  let seen = 0;
+  for (const element of document.querySelectorAll("main, section, article, div, ul, ol, table, [role]")) {
+    seen += 1;
+    if (seen > 1500) break;
+    if (element.clientHeight < 80 || element.scrollHeight <= element.clientHeight + 40) continue;
+    const flow = window.getComputedStyle(element).overflowY;
+    if (flow !== "auto" && flow !== "scroll") continue;
+    if (element.scrollHeight > most) {
+      box = element;
+      most = element.scrollHeight;
+    }
+  }
+  const out = { height: height() + most, links: document.querySelectorAll("a[href]").length, moved: false };
+  if (!move) return out;
+  if (height() > window.innerHeight + window.scrollY + 40) {
+    window.scrollTo(0, height());
+    out.moved = true;
+  }
+  if (box && box.scrollTop + box.clientHeight < box.scrollHeight - 40) {
+    box.scrollTop = box.scrollHeight;
+    out.moved = true;
+  }
+  return out;
+}
+
 // In the page: what a visitor sees only after opening it — a menu, a tab, a
 // section folded shut — each marked for the browser to click, in the order
 // of the document. Not a link (a link is read, not clicked), nothing in a
@@ -1449,7 +1706,7 @@ async function render(context, url, wanted = {}) {
   const page = tally;
   const result = {
     url, final_url: url, status: null, links: [], forms: [], controls: [], routes: 0, opened: 0,
-    views: [], route_requests: 0, error: "",
+    views: [], route_requests: 0, scrolled: 0, frames: 0, error: "",
   };
   const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
@@ -1480,15 +1737,44 @@ async function render(context, url, wanted = {}) {
     const links = new Set();
     const forms = new Map();
     const controls = new Map();
-    const merge = (found) => {
+    // ``view``: the view kept in the fragment that drew what was found.
+    // A control of a form that names no address, first seen in a view, is
+    // that view's: it is kept with the view, so that the form can be found
+    // again where it is (#/register), and so that two views' forms with a
+    // field of the same name stay two. What the document shows whatever the
+    // view (a search box in its header) was seen before any view, and is one.
+    const merge = (found, view = "") => {
       for (const link of found.links) if (links.size < 3000) links.add(link);
       for (const form of found.forms) {
         forms.set(`${form.method} ${form.action} ${form.fields.join(",")}`, form);
       }
       for (const control of found.controls || []) {
         const where = control.form ? `${control.form.method} ${control.form.action}` : "";
-        const key = `${where} ${control.tag} ${control.kind} ${control.name} ${control.id}`;
+        const plain = `${where} ${control.tag} ${control.kind} ${control.name} ${control.handle || ""} ${control.id}`;
+        const ofView = view && !(control.form && control.form.has_action) && !controls.has(plain);
+        const key = ofView ? `${view} ${plain}` : `${control.frame || ""} ${plain}`.trimStart();
+        if (ofView) control.view = view;
         if (!controls.has(key) && controls.size < 300) controls.set(key, control);
+      }
+    };
+    // A page that draws more of itself as it is scrolled — a list that loads
+    // on — is scrolled to its end, a few times: the window, and the largest
+    // box of the page that scrolls by itself. What appears is read like the
+    // rest; what the page asks for meanwhile is asked of the scan like every
+    // request of a page. Nothing is pressed and nothing is typed.
+    let scrollsLeft = config.maxScrolls || 0;
+    const scrollOn = async (view = "") => {
+      while (scrollsLeft > 0 && page.asked < page.cap) {
+        const before = started.length;
+        const was = await tab.evaluate(SCROLL, true).catch(() => null);
+        if (!was || !was.moved) return;
+        scrollsLeft -= 1;
+        await tab.waitForTimeout(250);
+        await drawn();
+        const now = await tab.evaluate(SCROLL, false).catch(() => null);
+        if (!now || (now.height <= was.height && now.links <= was.links && started.length === before)) return;
+        merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [], controls: [] })), view);
+        result.scrolled += 1;
       }
     };
     const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
@@ -1497,6 +1783,28 @@ async function render(context, url, wanted = {}) {
     result.final_url = tab.url();
     merge(await tab.evaluate(collect));
     const here = tab.url().split("#")[0];
+    await scrollOn();
+    // A frame of the target's own is read where it stands: its links, its
+    // forms and its controls, each with the frame's address. The frame's
+    // document was asked of the scan when the page loaded, like every
+    // request of a page; reading it asks for nothing more.
+    for (const frame of tab.frames()) {
+      if (result.frames >= (config.maxFrames || 0)) break;
+      if (frame === tab.mainFrame()) continue;
+      let within = "";
+      try {
+        within = new URL(frame.url()).origin;
+      } catch {
+        continue;
+      }
+      if (within !== ORIGIN) continue;
+      const found = await frame.evaluate(collect).catch(() => null);
+      if (!found) continue;
+      const at = frame.url().split("#")[0];
+      for (const control of found.controls || []) control.frame = at;
+      merge(found);
+      result.frames += 1;
+    }
     // What the page keeps folded shut — a menu, a tab, a section: opened, a
     // few of them, for the links and the forms inside. A click that takes
     // the browser to another document ends the opening; what the page then
@@ -1544,7 +1852,8 @@ async function render(context, url, wanted = {}) {
       await tab.waitForTimeout(150);
       await drawn();
       if (tab.url().split("#")[0] !== here) break; // the view navigated away
-      merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [], controls: [] })));
+      merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [], controls: [] })), route);
+      await scrollOn(route);
       result.routes += 1;
       // What this view asked the application's own API for, by the names
       // of the parameters it sent: a view hands its own parameters on
@@ -1629,6 +1938,7 @@ async function render(context, url, wanted = {}) {
     permissions: [],
   });
   await context.addInitScript(LISTENING);
+  await context.addInitScript(HANDLES);
   api = await apiRequest.newContext({
     proxy: { server: config.proxy, bypass: "<-loopback>" },
     ignoreHTTPSErrors: !!config.ignoreHTTPSErrors,

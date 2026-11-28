@@ -676,6 +676,10 @@ export interface ScanSettings {
   /** An opted-in crawl stops after this many pages, this many links from the base URL. */
   crawl_max_pages: number;
   crawl_max_depth: number;
+  crawl_max_pages_passive: number;
+  crawl_max_depth_passive: number;
+  crawl_max_pages_thorough: number;
+  crawl_max_depth_thorough: number;
   disabled_checks: string[];
   second_approver: SecondApprover;
 }

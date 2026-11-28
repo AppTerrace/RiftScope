@@ -939,6 +939,22 @@ def _hand_address(
     return out
 
 
+_EMAIL_WORDS = re.compile(r"\b(?:e ?mail|surel)\b")
+
+
+def _says_email(entry: Field) -> bool:
+    """Whether a field typed as plain text is an e-mail address by what it is
+    called: its name, its id, its label, its placeholder, what it asks the
+    browser to fill in. A page whose script checks the address refuses any
+    other text there, and its form is then never sent at all."""
+    if entry.tag != "input" or entry.kind not in ("text", ""):
+        return False
+    if entry.autocomplete.strip().lower() == "email":
+        return True
+    said = words_of(entry.name, entry.id, entry.label, getattr(entry, "placeholder", ""))
+    return _EMAIL_WORDS.search(said) is not None
+
+
 def valid_value(entry: Field, proposed: str | None = None) -> str:
     """A value the page would take for ``entry``: one made for the field's
     type and rules. ``proposed`` — a plan's sample — is used in its place
@@ -977,6 +993,8 @@ def valid_value(entry: Field, proposed: str | None = None) -> str:
         value = "#336699"
     elif kind == "password":
         value = f"Rs-{secrets.token_urlsafe(9)}9!"
+    elif _says_email(entry):
+        value = f"rs.{_token()}@{NOWHERE}"
     elif re.search(r"user|login|handle|nick", name):
         value = f"rs_{_token()}"
     elif _numberish(entry):
@@ -1749,6 +1767,26 @@ def _filled(
     return out, unsure, spared
 
 
+def filled_as_a_visitor(form: markup.Form, page: str, action: str) -> list[tuple[str, str]]:
+    """The fields a browser sends for ``form`` when a visitor fills it in and
+    changes nothing else: what its page wrote stays, and a field the page
+    leaves empty holds a value of the kind it asks for (:func:`valid_value`)
+    — the filling of a form's valid submission, for whoever sends a form once
+    to see where it leads (app/scanning/discovery_forms.py). No password is
+    made up: a form that asks for one is not this function's to fill."""
+    live = _LiveForm(
+        page=page,
+        method=_method_of(form) or "GET",
+        action=action,
+        items=forms.items(form),
+        controls={c.name: c for c in form.controls if c.name},
+        button=form.submitter,
+        password=form.password,
+    )
+    fields, _unsure, _spared = _filled(live, {}, no_password=True)
+    return fields
+
+
 def _broken(
     fields: list[tuple[str, str]],
     name: str,
@@ -2206,6 +2244,7 @@ def check_input_validation(
     put_back: list[str] | None = None,
     browser: Any = None,
     callback: Callback | None = None,
+    led: list[dict[str, str]] | None = None,
 ) -> Iterator[RawFinding]:
     """Run an approved input-test plan. ``browser`` is the scan's browser
     (app/scanning/render.py), for the forms of the plan a page's script
@@ -2217,7 +2256,9 @@ def check_input_validation(
     name"), the tests that were sent and judged — what a later scan's "no
     longer observed" rests on; ``gaps``, what could not be looked at, or put
     back, for a reason of the engine's own; ``put_back``, the forms whose
-    page's own values were sent again once their tests were done."""
+    page's own values were sent again once their tests were done; ``led``,
+    the pages the forms' valid submissions led to (:data:`MAX_LED_PAGES`):
+    what a crawl could not reach, because it never sends a form by POST."""
     results = results if results is not None else []
     asked = asked if asked is not None else {}
     gaps = gaps if gaps is not None else []
@@ -2245,6 +2286,7 @@ def check_input_validation(
                     planted,
                     browser,
                     callback,
+                    led,
                 )
             except (ScanHalted, RequestBudgetExhausted):
                 raise
@@ -2263,6 +2305,29 @@ def check_input_validation(
                 "values its forms were sent — whether one is written back elsewhere was not seen"
             )
         raise
+
+
+# Pages one run keeps of those its forms' valid submissions led to.
+MAX_LED_PAGES = 10
+
+
+def _note_led(led: list[dict[str, str]], live: _LiveForm, answer: _Answer) -> None:
+    """Keep the page a form's valid submission led to, where it is a page of
+    the target's own: its address and its text, for whoever reads the run's
+    pages (the runner adds its forms to the scan's inventory, and names it in
+    the check's coverage). A crawl never sends a form by POST; this is the
+    one submission of it the run makes anyway, and no request is added."""
+    if live.method == "GET" or len(led) >= MAX_LED_PAGES:
+        return
+    final = answer.final
+    if final.status != 200 or not final.text:
+        return
+    if not markup.looks_like_html(final.headers.get("content-type", ""), final.text):
+        return
+    url = (final.url or "").split("#", 1)[0]
+    if _origin(url) != _origin(live.action) or any(p["url"] == url for p in led):
+        return
+    led.append({"url": url, "form": live.action, "html": final.text[:_TEXT_CHARS]})
 
 
 def _hit(body: str, marker: str) -> reflection.Reflection | None:
@@ -2563,6 +2628,7 @@ def _test_form(
     planted: list[_Planted] | None = None,
     browser: Any = None,
     callback: Callback | None = None,
+    led: list[dict[str, str]] | None = None,
 ) -> Iterator[RawFinding]:
     planted = planted if planted is not None else []
     forgery = FORGERY in _form_tests(form)
@@ -2730,6 +2796,8 @@ def _test_form(
         refused = unread(valid, live)
     strong = moved_on(valid, live)
     path = endpoint_identity(live.action, keep_query=False)
+    if led is not None and not refused:
+        _note_led(led, live, answer)
     # What the page's own script says of the values the tests will send
     # where its markup states no rule: asked of the scan's browser, which
     # sends nothing for it. None where there is nobody to ask.

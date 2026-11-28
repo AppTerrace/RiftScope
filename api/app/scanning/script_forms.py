@@ -19,11 +19,28 @@ value of its own into every field, and the place in the body that holds that
 value is that field's place — whatever the script called it, and however
 deep it put it. A field whose value is nowhere in the body (the script left
 it out, or changed it on the way) cannot be tested, and is said so.
+
+That is also what makes a field without a name testable. The scan's browser
+knows such a field by a handle — its id, its label, its placeholder, its
+place among the form's controls (render_page.cjs, ``HANDLES``) — and types
+into it by that; the engine calls the field by the handle, and the place its
+value went to is found exactly as for any other. Nothing is ever sent under
+a handle: it names a control of the page, not a part of a request.
+
+An upload a script sends is read here too (:func:`read_upload`): the scan's
+browser hands the form's file field a small file the engine made, and the
+request the script then makes — stopped in the browser like every other —
+says how such a file is sent: where to, in which part, beside which fields.
+The class that tests uploads (app/scanning/attacks.py) is handed that shape
+(:func:`capture_upload`, :func:`upload_body`) and sends what it sends
+through the scan's client, under both keys, as it sends any form.
 """
 
 from __future__ import annotations
 
 import json
+import re
+import secrets
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -246,6 +263,165 @@ def body(captured: Captured, fields: list[tuple[str, str]]) -> bytes:
     for path in sorted(gone, key=len, reverse=True):
         document = _drop(document, path)
     return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+# ── An upload a script sends ─────────────────────────────────────────────────
+
+# The file the scan's browser hands a form's file field so that the request
+# its script makes can be read: text, a few bytes, named for what it is.
+PROBE_FILE = {
+    "name": "riftscope-upload-probe.txt",
+    "type": "text/plain",
+    "content": "RiftScope upload probe\n",
+}
+MAX_UPLOAD_PARTS = 40
+_BOUNDARY = re.compile(r'boundary="?([^";,\s]{1,200})"?', re.I)
+_DISPOSITION = re.compile(r'\b(name|filename)="((?:[^"\\]|\\.)*)"', re.I)
+
+
+@dataclass
+class Upload:
+    """The request an upload's script made when its form was submitted with
+    a file: where it goes and how, the fields that went beside the file, and
+    the part the file went in. What the file held is not kept — the engine
+    made it."""
+
+    method: str
+    url: str
+    # What the page's script added to the request, sent again with it (the
+    # content type is the body's own, written anew with every body).
+    headers: dict[str, str] = field(default_factory=dict)
+    # The parts that are no file, in the order they were sent.
+    fields: list[tuple[str, str]] = field(default_factory=list)
+    file_field: str = ""  # the name of the part that carried the file
+    filename: str = ""  # …the file name it was sent under
+    content_type: str = ""  # …and the type it was said to be
+
+
+def read_upload(request: Any, origin: str) -> tuple[Upload | None, str]:
+    """A captured upload as the engine can send it again, or None and why it
+    cannot: ``request`` is what the browser handed back for a form whose
+    file field was given a file; ``origin`` the target's own."""
+    if not isinstance(request, dict):
+        return None, "its script sent nothing when the form was submitted"
+    method = str(request.get("method") or "").upper()
+    url = str(request.get("url") or "")
+    if method not in METHODS:
+        return None, f"its script sends it by {method or 'no method'}, which is not tested"
+    parts = urlsplit(url)
+    if f"{parts.scheme}://{parts.netloc}".lower() != origin.lower():
+        return None, "its script sends it to another site"
+    body = request.get("body")
+    if not isinstance(body, str) or not body.strip():
+        return None, "its script sent a request without a body"
+    if len(body) > MAX_BODY:
+        return None, "its script sent more than a form's fields and a small file"
+    given = {
+        str(k).lower(): str(v)
+        for k, v in (request.get("headers") or {}).items()
+        if isinstance(k, str) and isinstance(v, str)
+    }
+    said = given.get("content-type", "")
+    found = _BOUNDARY.search(said)
+    if not said.lower().startswith("multipart/form-data") or found is None:
+        kind = said.split(";", 1)[0].strip()[:60] or "no stated type"
+        return None, f"its script sends the file as {kind}, not as a part of a form"
+    upload = Upload(
+        method,
+        url.split("#", 1)[0],
+        {k: v for k, v in given.items() if k in _KEPT_HEADERS and k != "content-type"},
+    )
+    for part in body.split("--" + found.group(1))[1 : MAX_UPLOAD_PARTS + 1]:
+        if part.startswith("--"):
+            break  # the closing boundary
+        head, sep, content = part.lstrip("\r\n").partition("\r\n\r\n")
+        if not sep:
+            head, sep, content = part.lstrip("\r\n").partition("\n\n")
+        if not sep:
+            continue
+        said_of: dict[str, str] = {}
+        its_type = ""
+        for line in head.splitlines():
+            name, _, value = line.partition(":")
+            if name.strip().lower() == "content-disposition":
+                said_of = {k.lower(): v for k, v in _DISPOSITION.findall(value)}
+            elif name.strip().lower() == "content-type":
+                its_type = value.strip()[:100]
+        if "name" not in said_of:
+            continue
+        if "filename" in said_of:
+            if not upload.file_field:
+                upload.file_field = said_of["name"][:200]
+                upload.filename = said_of["filename"][:200]
+                upload.content_type = its_type
+            continue
+        if content.endswith("\r\n"):
+            content = content[:-2]
+        elif content.endswith("\n"):
+            content = content[:-1]
+        upload.fields.append((said_of["name"][:200], content[:5000]))
+    if not upload.file_field:
+        return None, "its script sent a form with no file in it"
+    return upload, ""
+
+
+def upload_body(
+    upload: Upload,
+    filename: str,
+    content_type: str,
+    content: bytes,
+    fields: list[tuple[str, str]] | None = None,
+    boundary: str = "",
+) -> tuple[bytes, str]:
+    """(the body, its content type) of the captured upload sent again with
+    another file in the file's part — and the fields beside it as they were
+    captured, or as ``fields`` has them."""
+    boundary = boundary or "----RiftScope" + secrets.token_hex(12)
+
+    def quoted(value: str) -> str:
+        return value.replace("\\", "\\\\").replace('"', '\\"').replace("\r", " ").replace("\n", " ")
+
+    out: list[bytes] = []
+    for name, value in upload.fields if fields is None else fields:
+        out.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{quoted(name)}"\r\n\r\n'.encode()
+            + value.encode("utf-8", "replace")
+            + b"\r\n"
+        )
+    kind = "".join(c for c in content_type if 32 < ord(c) < 127) or "application/octet-stream"
+    out.append(
+        (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{quoted(upload.file_field)}"; '
+            f'filename="{quoted(filename)}"\r\nContent-Type: {kind}\r\n\r\n'
+        ).encode("utf-8", "replace")
+        + content
+        + b"\r\n"
+    )
+    out.append(f"--{boundary}--\r\n".encode())
+    return b"".join(out), f"multipart/form-data; boundary={boundary}"
+
+
+def capture_upload(
+    browser: Any,
+    page: str,
+    fields: list[str],
+    values: dict[str, str],
+    file_field: str,
+    origin: str,
+) -> tuple[Upload | None, str]:
+    """Ask the scan's browser (app/scanning/render.py, ``capture``) what the
+    script of the form on ``page`` sends when the form — known by ``fields``,
+    filled with ``values`` — is submitted with a file in ``file_field``, and
+    read that request. The browser stops it; nothing is sent to the target.
+    Each field is named by its name or, where it has none, by its handle."""
+    if browser is None or not getattr(browser, "alive", False):
+        return None, "this run has no browser to see what the form's script sends"
+    got = browser.capture(page, fields, values, submit=True, files={file_field: dict(PROBE_FILE)})
+    if got is None:
+        return None, "its page, or the form on it, did not come up in the scan's browser"
+    if file_field not in (got.get("files_given") or []):
+        return None, "the form's file field could not be handed a file"
+    return read_upload(got.get("request"), origin)
 
 
 def _drop(document: Any, path: Path) -> Any:

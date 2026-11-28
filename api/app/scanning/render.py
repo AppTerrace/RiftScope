@@ -33,8 +33,15 @@ What is sent is decided here, not in the page:
     The requests that were admitted are made by the script that drives it,
     through the scope proxy, and their answers handed to the page.
 
-What it does not do: click. A view that only appears after a button is
-pressed is not found. Scripts a page loads from another host are not fetched
+What it does beyond loading a page, and no more: it opens a few things a page
+keeps folded shut (:data:`MAX_OPENS`), scrolls a page that draws more of
+itself as it is scrolled to its end a few times (:data:`MAX_SCROLLS`), and
+reads a frame of the target's own where it stands (:data:`MAX_FRAMES`) —
+each asking for nothing that a browser showing the page would not ask for,
+and each request asked of the scan first.
+
+What it does not do: press a button that submits. A view that only appears
+after one is pressed is not found. Scripts a page loads from another host are not fetched
 (that host is out of scope), so a page that needs one does not come up; how
 many were held back is in the crawl's account of itself.
 
@@ -104,6 +111,13 @@ MAX_ROUTE_REQUESTS = 450
 # How many things a page keeps folded shut (a menu, a tab, a section) the
 # browser opens on it, to see what they hold.
 MAX_OPENS = 8
+# How often one rendered page — its document and the views kept in its
+# fragment together — is scrolled to its end for what it draws only then (a
+# list that loads on), and how many frames of the target's own are read
+# where they stand. What a page asks for while it is scrolled counts against
+# its allowance of requests like everything else it asks for.
+MAX_SCROLLS = 6
+MAX_FRAMES = 5
 # Times, in seconds: for the document to load, for its requests to die down,
 # for a route's, and — the outer bound — for one page start to finish.
 PAGE_TIMEOUT = 20.0
@@ -121,6 +135,7 @@ PAGE_DEADLINE = (
     + SETTLE
     + (MAX_HASH_ROUTES + MAX_OPENS) * (ROUTE_SETTLE + 0.5)
     + MAX_HASH_ROUTES * ROUTE_BUSY
+    + MAX_SCROLLS * (ROUTE_SETTLE + ROUTE_BUSY + 0.5)
     + 15.0
 )
 START_TIMEOUT = 40.0
@@ -262,6 +277,10 @@ class RenderStats:
     routes: int = 0
     # Menus, tabs and folded sections the browser opened on the pages.
     opened: int = 0
+    # Times a page was scrolled to its end and showed more for it, and
+    # frames of the target's own that were read where they stand.
+    scrolled: int = 0
+    frames: int = 0
     # What Chromium tried to fetch by itself, past the interception: none of
     # it was sent.
     unasked: int = 0
@@ -296,6 +315,10 @@ class RenderStats:
             held.append(f"{self.unasked} the browser tried by itself (a favicon, a socket)")
         if held:
             parts.append("requests the pages wanted and were not sent: " + ", ".join(held))
+        if self.scrolled:
+            parts.append(f"{self.scrolled} time(s) a page showed more when scrolled to its end")
+        if self.frames:
+            parts.append(f"{self.frames} frame(s) of the target's own read where they stand")
         if self.failed:
             parts.append(f"{self.failed} page(s) did not render")
         if self.error:
@@ -596,6 +619,8 @@ class Renderer:
                 "confirmWaitMs": int(CONFIRM_WAIT * 1000),
                 "maxHashRoutes": MAX_HASH_ROUTES,
                 "maxOpens": MAX_OPENS,
+                "maxScrolls": MAX_SCROLLS,
+                "maxFrames": MAX_FRAMES,
                 "screenshots": bool(self.screenshots),
                 "maxScreenshotBytes": exchanges.MAX_SCREENSHOT,
                 # What a picture must not show: the run's secrets, blanked in
@@ -902,11 +927,25 @@ class Renderer:
         values: dict[str, str] | None = None,
         *,
         submit: bool = False,
+        files: dict[str, dict[str, str]] | None = None,
     ) -> dict[str, Any] | None:
         """Load ``url``, find the form that holds ``fields``, type ``values``
         into it and — with ``submit`` — submit it; hand back the form as it
         then stands (``html``, and what each field holds: ``typed``) and the
         request its script made (``request``: method, url, headers, body).
+
+        A field is named by its name — or, where it has none, by the handle
+        the browser gave it when the page was rendered (``#id``,
+        ``@label:…``, ``@placeholder:…``, ``@nth:3``: render_page.cjs,
+        ``HANDLES``). The form written out carries such a field under its
+        handle, so that what reads it reads a form whose fields all have
+        names. A box of controls with a button that is in no form at all is
+        read, and submitted, as one.
+
+        ``files``: for a field that takes a file, a small file to hand it
+        (``{"name", "type", "content"}``, text of at most 4,096 bytes) — so
+        that the request an upload's script makes can be read
+        (app/scanning/script_forms.py, ``read_upload``). It goes nowhere.
 
         That request is not sent. The browser sends nothing that is not a
         GET, and this is no exception: it is stopped where every other is,
@@ -924,6 +963,15 @@ class Renderer:
                 "fields": [str(f) for f in fields][:60],
                 "values": {str(k): str(v) for k, v in (values or {}).items()},
                 "submit": bool(submit),
+                "files": {
+                    str(name): {
+                        "name": str(given.get("name") or "")[:80],
+                        "type": str(given.get("type") or "")[:80],
+                        "content": str(given.get("content") or "")[:4096],
+                    }
+                    for name, given in list((files or {}).items())[:4]
+                    if isinstance(given, dict)
+                },
             }
         )
         if not isinstance(result, dict):
@@ -1133,6 +1181,8 @@ class Renderer:
         self.stats.failed += bool(out.error)
         self.stats.routes += int(result.get("routes") or 0)
         self.stats.opened += int(result.get("opened") or 0)
+        self.stats.scrolled += int(result.get("scrolled") or 0)
+        self.stats.frames += int(result.get("frames") or 0)
         self.stats.writes += int(result.get("writes_total") or 0)
         self.stats.off_origin += int(result.get("off_origin") or 0)
         self.stats.off_origin_scripts += int(result.get("off_origin_scripts") or 0)

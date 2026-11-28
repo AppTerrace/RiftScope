@@ -48,7 +48,14 @@ same origin, the same caps, the same things left alone.
 
 Every page it reads also adds to the scan's input inventory
 (app/scanning/inputs.py): the controls its forms — and, when rendering, its
-scripts — ask a visitor to fill in. Nothing is typed into them here.
+scripts — ask a visitor to fill in.
+
+With ``submit_forms`` a form sent by GET — a search, a filter, a list's
+paging — is also submitted, once, with a value of the kind each field asks
+for (app/scanning/discovery_forms.py), and what it answers is read like any
+page: its links are queued and it counts against the page cap. Not a login,
+not a form that sends a message, not one named for what it does; never a
+form sent by POST.
 """
 
 from __future__ import annotations
@@ -62,7 +69,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
-from app.scanning import inputs, markup, script_routes, seen_api
+from app.scanning import forms, inputs, markup, script_routes, seen_api
 from app.scanning.actions import sends_a_message
 from app.scanning.transport import ScopedResponse, url_port
 
@@ -144,6 +151,9 @@ MAX_VIEWS_KEPT = 80
 # Addresses that sent the visitor elsewhere whose own parameters the
 # open-redirect check asks about.
 MAX_REDIRECTING_ASKED = 5
+# A view kept in the fragment, as the browser names the one a control was
+# drawn by.
+_VIEW = re.compile(r"#[!/][A-Za-z0-9_\-./]{0,120}")
 # The requests of a rendered page that are queued as pages: a document (a
 # frame), and what its scripts asked for.
 _REQUESTED_AS_PAGES = frozenset({"document", "xhr", "fetch", "eventsource"})
@@ -191,6 +201,11 @@ class DiscoveredPage:
     # single-page application answers every path it does not know with its
     # shell): not another page.
     shell: bool = False
+    # Its address is a form sent by GET, filled in
+    # (app/scanning/discovery_forms.py) — and, with ``apart``, one asked for
+    # beside the page of its path, which was read without the form's values.
+    submitted: bool = False
+    apart: bool = False
 
     @property
     def answered_ok(self) -> bool:
@@ -220,6 +235,7 @@ class Crawler:
         render: Render | None = None,
         scripts: ReadScript | None = None,
         max_others: int | None = None,
+        submit_forms: int = 0,
     ) -> None:
         parts = urlsplit(base_url)
         self.base_url = base_url
@@ -235,6 +251,11 @@ class Crawler:
         self._on_page = on_page
         self._render = render
         self._scripts = scripts
+        # Forms sent by GET this crawl may submit, one submission each
+        # (0: none — a crawl that reads addresses and types nothing).
+        self._submit_forms = max(0, submit_forms)
+        self.forms_submitted = 0
+        self._forms_seen: set[tuple[str, tuple[str, ...]]] = set()
         try:
             base_query = parse_qsl(parts.query, keep_blank_values=True)
         except ValueError:
@@ -299,9 +320,21 @@ class Crawler:
     def checkable(self) -> list[DiscoveredPage]:
         """Pages to run the per-page checks on: fetched and served, other than
         the base URL itself (which every scan already checks)."""
-        return [
-            p for p in self.pages.values() if p.answered_ok and (p.key or p.path) != self._base_key
-        ]
+        out: list[DiscoveredPage] = []
+        for p in self.pages.values():
+            if not p.answered_ok or (p.key or p.path) == self._base_key:
+                continue
+            if p.apart:
+                # A form's submission asked for beside the page of its path:
+                # that page is checked, with the form's fields among its
+                # parameters. Only where it is no page is this one.
+                own = self.pages.get(p.path)
+                if own is not None and (
+                    own.answered_ok or (own.key or own.path) == self._base_key
+                ):
+                    continue
+            out.append(p)
+        return out
 
     def params_for(self, key: str) -> tuple[str, ...]:
         """The parameter names seen on the page of this key (its path, as a
@@ -476,10 +509,87 @@ class Crawler:
                 # a request. Its address and its fields are left alone.
                 self._note(MESSAGE_FORM)
                 continue
-            self._consider(_join(base, form.action or page.url), page.depth + 1, form.fields)
+            sent_to = _join(base, form.action or page.url)
+            self._consider(sent_to, page.depth + 1, form.fields)
+            self._submit_form(form, sent_to, page, forms.page_charset(resp))
         routes = self._mine(page, doc, base) if self._scripts is not None else ()
         if self._render is not None:
             self._add_rendered(page, routes)
+
+    def _submit_form(
+        self,
+        form: markup.Form,
+        sent_to: str | None,
+        page: DiscoveredPage,
+        charset: str = "utf-8",
+    ) -> None:
+        """Queue one submission of a form sent by GET that ``page`` shows:
+        the address a browser asks for when a visitor fills it in. Asked for
+        like any page of the queue — through the scan's client, against the
+        page cap — and read like one."""
+        if self._submit_forms <= 0 or not sent_to or not self._same_origin(sent_to):
+            return
+        # (Imported here: it fills a form as the input tests do, and they
+        # read this module.)
+        from app.scanning import discovery_forms
+
+        url, why = discovery_forms.submission(
+            form, sent_to, page.url, charset=charset, skip=self._skip
+        )
+        if url is None:
+            if why:
+                self._note(why)
+            return
+        known = discovery_forms.identity(url)
+        if known in self._forms_seen:
+            return
+        if self.forms_submitted >= self._submit_forms:
+            self._note(discovery_forms.OVER)
+            return
+        self._forms_seen.add(known)
+        path, names = known
+        own = self.pages.get(path)
+        if own is not None and not own.fetched and "?" not in own.url and own in self._queue:
+            # Its address is waiting to be asked for bare: it is asked for
+            # with the form filled in instead — one request for both.
+            own.url, own.submitted = url, True
+            self.forms_submitted += 1
+            return
+        if len(self.pages) >= self.max_pages * _QUEUE_FACTOR:
+            self.truncated = True
+            return
+        key = f"{path} (form: {' '.join(names)})"[:300]
+        entry = DiscoveredPage(
+            url=url,
+            path=path,
+            depth=page.depth + 1,
+            key=key,
+            params=[n for n in names if n and len(n) <= 100 and set(n) <= _PARAM_OK][
+                :MAX_PARAMS_PER_PAGE
+            ],
+            submitted=True,
+            apart=True,
+        )
+        self.pages[key] = entry
+        self._queue.append(entry)
+        self.forms_submitted += 1
+
+    def _shown_at(self, page_url: str, control: Any) -> str:
+        """The page a control the browser showed is on: the page that was
+        rendered — or, for a control read inside a frame of the target's
+        own, that frame's document; or, for one a view kept in the fragment
+        drew, the page at that view (``/#/register``). The input tests look
+        for a form where the inventory says it is."""
+        if not isinstance(control, dict):
+            return page_url
+        frame = control.get("frame")
+        if isinstance(frame, str) and frame.startswith(("http://", "https://")):
+            if self._same_origin(frame):
+                return frame.split("#", 1)[0]
+        view = control.get("view")
+        if isinstance(view, str) and _VIEW.fullmatch(view):
+            return page_url.split("#", 1)[0] + view
+        return page_url
 
     def _mine(self, page: DiscoveredPage, doc: markup.Document, base: str) -> tuple[str, ...]:
         """Read the page's own script files for the addresses and the views
@@ -529,7 +639,12 @@ class Crawler:
         shown = self._render(page.url, routes=routes) if routes else self._render(page.url)
         if shown is None:
             return
-        self.inputs.add_rendered(page.url, getattr(shown, "controls", None) or [])
+        controls = getattr(shown, "controls", None) or []
+        by_page: dict[str, list[Any]] = {}
+        for control in controls:
+            by_page.setdefault(self._shown_at(page.url, control), []).append(control)
+        for where, group in by_page.items():
+            self.inputs.add_rendered(where, group)
         for route, names, own in getattr(shown, "views", None) or []:
             if len(self.views) < MAX_VIEWS_KEPT:
                 self.views.append((page.url, route, tuple(names), tuple(own)))
@@ -542,6 +657,13 @@ class Crawler:
                 self._note(MESSAGE_FORM)
                 continue
             self._consider(action, page.depth + 1, list(fields))
+        if self._submit_forms > 0:
+            from app.scanning import discovery_forms
+
+            # The forms sent by GET that only the browser showed.
+            for action, form in discovery_forms.rendered_forms(controls):
+                if not sends_a_message((n, k) for n, k, _v in form.inputs):
+                    self._submit_form(form, action, page)
         for method, url, kind in shown.requests:
             self.seen_api.add(method, url, kind)
             if method == "GET" and kind in _REQUESTED_AS_PAGES:

@@ -84,6 +84,7 @@ const PLACEHOLDER: Record<string, string> = {
   api_doc: "/internal/openapi.json",
   redirect_param: "returnUrl",
   reflection_param: "comment",
+  param_name: "debugMode",
   error_signature: "Unhandled exception at",
 };
 
@@ -391,7 +392,11 @@ type NumericKey =
   | "zap_active_timeout_seconds"
   | "max_concurrent_scans"
   | "crawl_max_pages"
-  | "crawl_max_depth";
+  | "crawl_max_depth"
+  | "crawl_max_pages_passive"
+  | "crawl_max_depth_passive"
+  | "crawl_max_pages_thorough"
+  | "crawl_max_depth_thorough";
 
 /** A time limit kept in seconds, read in minutes and hours: " (1 hr 00 min)". */
 function inTime(unit: string, value: unknown): string {
@@ -422,8 +427,12 @@ const NUMERIC: {
   { key: "zap_timeout_seconds", label: "ZAP time limit", unit: "Seconds", tip: "Seconds one ZAP passive scan may take: its spider gets part of it, and at the limit ZAP is stopped.", min: 180, max: 86400, step: 60 },
   { key: "zap_active_timeout_seconds", label: "ZAP active time limit", unit: "Seconds", tip: "Seconds one ZAP active scan may take: the requests it starts from, the attack and the report.", min: 300, max: 86400, step: 60 },
   { key: "max_concurrent_scans", label: "Max concurrent scans", unit: "Scans", tip: "Scans running at once, one per target; the rest wait in the queue.", min: 1, max: 20, step: 1 },
-  { key: "crawl_max_pages", label: "Crawl page cap", unit: "Pages", tip: "Most pages an opted-in crawl fetches; each gets the per-page checks.", min: 1, max: 500, step: 5 },
-  { key: "crawl_max_depth", label: "Crawl depth", unit: "Links · 0 = base page only", tip: "Links followed from the base URL; 0 = the base page only.", min: 0, max: 10, step: 1 },
+  { key: "crawl_max_pages_passive", label: "Crawl pages, Passive", unit: "Pages", tip: "Most pages a crawl fetches in a scan of this intensity; each gets the per-page checks.", min: 1, max: 500, step: 5 },
+  { key: "crawl_max_depth_passive", label: "Crawl depth, Passive", unit: "Links · 0 = base page only", tip: "Links followed from the base URL in a scan of this intensity; 0 = the base page only.", min: 0, max: 10, step: 1 },
+  { key: "crawl_max_pages", label: "Crawl pages, Active", unit: "Pages", tip: "Most pages a crawl fetches in a scan of this intensity; each gets the per-page checks.", min: 1, max: 500, step: 5 },
+  { key: "crawl_max_depth", label: "Crawl depth, Active", unit: "Links · 0 = base page only", tip: "Links followed from the base URL in a scan of this intensity; 0 = the base page only.", min: 0, max: 10, step: 1 },
+  { key: "crawl_max_pages_thorough", label: "Crawl pages, Thorough", unit: "Pages", tip: "Most pages a crawl fetches in a scan of this intensity; each gets the per-page checks.", min: 1, max: 500, step: 5 },
+  { key: "crawl_max_depth_thorough", label: "Crawl depth, Thorough", unit: "Links · 0 = base page only", tip: "Links followed from the base URL in a scan of this intensity; 0 = the base page only.", min: 0, max: 10, step: 1 },
 ];
 
 /** How every scan behaves on the wire, and which checks are off. Who approves
@@ -475,6 +484,10 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
       max_concurrent_scans: Math.round(Number(value("max_concurrent_scans"))),
       crawl_max_pages: Math.round(Number(value("crawl_max_pages"))),
       crawl_max_depth: Math.round(Number(value("crawl_max_depth"))),
+      crawl_max_pages_passive: Math.round(Number(value("crawl_max_pages_passive"))),
+      crawl_max_depth_passive: Math.round(Number(value("crawl_max_depth_passive"))),
+      crawl_max_pages_thorough: Math.round(Number(value("crawl_max_pages_thorough"))),
+      crawl_max_depth_thorough: Math.round(Number(value("crawl_max_depth_thorough"))),
       user_agent: value("user_agent").trim(),
       disabled_checks: disabledChecks,
       second_approver: approver,

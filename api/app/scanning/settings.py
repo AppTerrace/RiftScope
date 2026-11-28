@@ -17,7 +17,14 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.orm import Session
 
 from app.apk.rules import ApkRuleOverride
@@ -88,8 +95,18 @@ class ScanSettings(BaseModel):
     # An opted-in crawl stops after this many pages, and follows links at most
     # this many steps from the target's base URL. The page cap bounds the
     # traffic a crawl adds: every discovered page gets the per-page checks.
+    # These two are an Active scan's; a Passive and a Thorough scan have their
+    # own below (:meth:`crawl_pages_for`, :meth:`crawl_depth_for`).
     crawl_max_pages: int = Field(default=30, ge=1, le=500)
     crawl_max_depth: int = Field(default=2, ge=0, le=10)
+    # …a Passive scan's, and a Thorough scan's, which reads further: more
+    # pages, one link deeper. An installation that set the two above before
+    # there were these has what it set for every intensity until it sets
+    # these too (:meth:`_one_setting_for_all`).
+    crawl_max_pages_passive: int = Field(default=30, ge=1, le=500)
+    crawl_max_depth_passive: int = Field(default=2, ge=0, le=10)
+    crawl_max_pages_thorough: int = Field(default=100, ge=1, le=500)
+    crawl_max_depth_thorough: int = Field(default=3, ge=0, le=10)
     # Built-in checks switched off for every scan.
     disabled_checks: tuple[str, ...] = ()
     second_approver: SecondApprover = "off"
@@ -97,6 +114,23 @@ class ScanSettings(BaseModel):
     # CWE or OWASP category, or the rule switched off. Only what differs from
     # the built-in rules is kept. Read when an APK is analysed.
     apk_rules: dict[str, ApkRuleOverride] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_setting_for_all(cls, data: object) -> object:
+        """The crawl's limits were one pair for every intensity. Values that
+        name that pair and not an intensity's own — what an installation
+        stored before, what an older client sends — mean what they meant:
+        that limit, whatever the intensity."""
+        if not isinstance(data, dict):
+            return data
+        filled = dict(data)
+        for single in ("crawl_max_pages", "crawl_max_depth"):
+            if single not in data or data[single] == cls.model_fields[single].default:
+                continue
+            for intensity in ("passive", "thorough"):
+                filled.setdefault(f"{single}_{intensity}", data[single])
+        return filled
 
     @field_validator("user_agent")
     @classmethod
@@ -127,6 +161,20 @@ class ScanSettings(BaseModel):
             ScanIntensity.PASSIVE: self.rate_passive,
             ScanIntensity.THOROUGH: self.rate_thorough,
         }.get(intensity, self.rate_active)
+
+    def crawl_pages_for(self, intensity: ScanIntensity) -> int:
+        """The page cap of a crawl in a scan of this intensity."""
+        return {
+            ScanIntensity.PASSIVE: self.crawl_max_pages_passive,
+            ScanIntensity.THOROUGH: self.crawl_max_pages_thorough,
+        }.get(intensity, self.crawl_max_pages)
+
+    def crawl_depth_for(self, intensity: ScanIntensity) -> int:
+        """How many links deep a crawl goes in a scan of this intensity."""
+        return {
+            ScanIntensity.PASSIVE: self.crawl_max_depth_passive,
+            ScanIntensity.THOROUGH: self.crawl_max_depth_thorough,
+        }.get(intensity, self.crawl_max_depth)
 
     @property
     def disabled(self) -> frozenset[TestClass]:
@@ -163,7 +211,15 @@ def changed_values(settings: ScanSettings) -> dict:
     """Only the fields that differ from the built-in defaults (what is stored)."""
     current = settings.model_dump(mode="json")
     base = DEFAULTS.model_dump(mode="json")
-    return {k: v for k, v in current.items() if v != base[k]}
+    changed = {k: v for k, v in current.items() if v != base[k]}
+    # A crawl limit that is stored alone is read as the limit of every
+    # intensity (``_one_setting_for_all``): where it is stored, the
+    # intensities' own are stored beside it, also where they are the default.
+    for single in ("crawl_max_pages", "crawl_max_depth"):
+        if single in changed:
+            for intensity in ("passive", "thorough"):
+                changed[f"{single}_{intensity}"] = current[f"{single}_{intensity}"]
+    return changed
 
 
 def load(db: Session) -> ScanSettings:

@@ -38,7 +38,9 @@ from app.scanning import (
     api_properties,
     api_registration,
     attacks,
+    content_discovery,
     design_checks,
+    discovery_forms,
     dom_xss,
     flows,
     focus,
@@ -398,6 +400,12 @@ class ScanPlan:
     crawl_max_depth: int = scan_settings.DEFAULTS.crawl_max_depth
     # The crawl's pages are rendered in a browser as well.
     crawl_render: bool = False
+    # Forms sent by GET the crawl submits, one submission each
+    # (app/scanning/discovery_forms.py): 0 for a crawl that types nothing.
+    crawl_forms: int = 0
+    # Content discovery at Thorough, each part with its bound
+    # (app/scanning/content_discovery.py): empty for a plan that has none.
+    content_discovery: dict = field(default_factory=dict)
     # A port scan: the TCP ports it asks, frozen here; and, for a target that
     # is a network range, the range whose hosts are found first.
     ports: list[int] = field(default_factory=list)
@@ -473,6 +481,8 @@ class ScanPlan:
             "crawl_max_depth": self.crawl_max_depth,
             # Only where it is so: a plan without it reads as it always has.
             **({"crawl_render": True} if self.crawl_render else {}),
+            **({"crawl_forms": self.crawl_forms} if self.crawl_forms else {}),
+            **({"content_discovery": self.content_discovery} if self.content_discovery else {}),
             # Only where there is one: a plan without a port scan reads as it
             # always has.
             **({"ports": self.ports} if self.ports else {}),
@@ -827,15 +837,29 @@ def build_plan(
     run_crawl = crawl and profile != ScanProfile.FOCUS
     # Rendering is a way of crawling: without a crawl there are no pages to render.
     run_render = render and run_crawl and render_available
+    # How far the crawl reads is the intensity's (Scan configuration).
+    crawl_pages = cfg.crawl_pages_for(intensity)
+    crawl_depth = cfg.crawl_depth_for(intensity)
+    # A crawl that reads only (Passive) types nothing into a form.
+    crawl_forms = (
+        discovery_forms.MAX_FORMS_SUBMITTED
+        if run_crawl and normalize_intensity(intensity) != ScanIntensity.PASSIVE
+        else 0
+    )
     login = login_requests(target)
     est = estimate_requests(
         checks,
         wl,
         urls=1 + len(scoped),
-        crawl_pages=cfg.crawl_max_pages if run_crawl else 0,
+        crawl_pages=crawl_pages if run_crawl else 0,
         login=login,
         render=run_render,
     )
+    # Content discovery beyond the lists, at Thorough: one level beneath
+    # the directories that answered, copies beside the files the crawl read,
+    # and the parameter names its pages are asked about.
+    discovery = content_discovery.planned(normalize_intensity(intensity), checks, run_crawl)
+    est += content_discovery.request_bound(discovery, len(wl.dirs), len(wl.param_names))
     # The query parameters a specification names for a scoped function join
     # that function's reflection and redirect probes, as a crawl's do a page's.
     spec_names = sum(len(focus.query_names(ep)) for ep in scoped)
@@ -900,7 +924,7 @@ def build_plan(
         # Each further account signs in once before the checks.
         est += sum(login_requests(a) for a in further)
     if TestClass.ACCESS_MATRIX in checks:
-        est += access_matrix.request_bound(1 + len(further), cfg.crawl_max_pages)
+        est += access_matrix.request_bound(1 + len(further), crawl_pages)
         # …and the objects under the approved functions, asked for the same way.
         est += api_objects.request_bound(1 + len(further), functions)
         # …and read once each for what they show beside what their writes offer.
@@ -933,7 +957,7 @@ def build_plan(
     nuclei_rate = scan_settings.nuclei_rate(rate, nuclei_ceiling)
     # Pages to go back to: for the classes, where no crawl finds them anew.
     given_pages = (
-        _own_pages(target, pages, cfg.crawl_max_pages)
+        _own_pages(target, pages, crawl_pages)
         # …and for ZAP, where it attacks: what it is handed is read off them.
         # …and for a model that writes requests: the places it is shown.
         if (destructive_classes or run_zap_active or model_requests) and not run_crawl
@@ -1041,10 +1065,10 @@ def build_plan(
         )
     if TestClass.ACCESS_MATRIX in checks:
         named = ", ".join(f"'{a['label']}'" for a in listed)
-        most = access_matrix.request_bound(len(listed), cfg.crawl_max_pages)
+        most = access_matrix.request_bound(len(listed), crawl_pages)
         notes.append(
             f"Access matrix: the site is crawled again as each account ({named}) and with no "
-            f"session, up to {cfg.crawl_max_pages} page(s) each, GET only; up to "
+            f"session, up to {crawl_pages} page(s) each, GET only; up to "
             f"{access_matrix.MAX_ASKED} pages one account sees are then requested as lower- "
             "and same-rank accounts and as nobody. Nothing is changed; at most "
             f"{most:,} request(s)"
@@ -1283,14 +1307,24 @@ def build_plan(
         )
     if run_crawl:
         notes.append(
-            f"Crawl included: up to {cfg.crawl_max_pages} same-origin page(s), "
-            f"{cfg.crawl_max_depth} link(s) deep, GET only — and up to "
-            f"{crawling.others_cap(cfg.crawl_max_pages)} further address(es) that turn out "
+            f"Crawl included: up to {crawl_pages} same-origin page(s), "
+            f"{crawl_depth} link(s) deep, GET only — and up to "
+            f"{crawling.others_cap(crawl_pages)} further address(es) that turn out "
             "to be no page (an API's answers, redirects); per-page checks run on each "
             "address that answered, within the estimate"
         )
+        if crawl_forms:
+            notes.append(
+                f"Crawl: up to {crawl_forms} form(s) sent by GET (a search, a filter, a "
+                "list's paging) are submitted once each, with a value of the kind each field "
+                "asks for, and what they answer is read like a page, within the page cap. "
+                "Not a login, not a form that sends a message, not one named for what it "
+                "does; a form sent by POST is never submitted by the crawl"
+            )
     elif crawl:
         notes.append("Crawl not included: a Focus scan stays on its approved functions")
+    if discovery:
+        notes.append(content_discovery.note(discovery))
     if run_render:
         notes.append(
             "Crawl: pages are also rendered in a browser (Chromium) to find links and "
@@ -1377,7 +1411,7 @@ def build_plan(
                 1
                 + len(scoped)
                 + (
-                    cfg.crawl_max_pages + crawling.others_cap(cfg.crawl_max_pages)
+                    crawl_pages + crawling.others_cap(crawl_pages)
                     if run_crawl
                     else 0
                 )
@@ -1671,9 +1705,11 @@ def build_plan(
         skipped_checks=skipped,
         second_approver_required=needs_second,
         crawl=run_crawl,
-        crawl_max_pages=cfg.crawl_max_pages,
-        crawl_max_depth=cfg.crawl_max_depth,
+        crawl_max_pages=crawl_pages,
+        crawl_max_depth=crawl_depth,
         crawl_render=run_render,
+        crawl_forms=crawl_forms,
+        content_discovery=discovery,
         ports=list(port_list) if port_scan else [],
         input_tests=input_plan if (run_inputs or input_left_out) else {},
         pages=given_pages,

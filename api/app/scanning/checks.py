@@ -26,6 +26,7 @@ from app.enums import Confidence, Severity, TestClass
 from app.scanning import (
     access_matrix,
     active_probes,
+    content_discovery,
     exchanges,
     graphql_check,
     input_tests,
@@ -147,6 +148,12 @@ class CheckContext:
     input_asked: dict = dc_field(default_factory=dict, compare=False)
     # The forms whose page's own values were sent again after their tests.
     input_put_back: list = dc_field(default_factory=list, compare=False)
+    # The pages the valid submissions of forms sent by POST led to
+    # (``{"url", "form", "html"}``): read by the run like a page of its crawl.
+    input_led: list = dc_field(default_factory=list, compare=False)
+    # What the plan froze of content discovery
+    # (app/scanning/content_discovery.py: ``Limits``); None: none of it.
+    discovery: Any = dc_field(default=None, compare=False)
     # The machine-readable description of its API the target served the
     # API-exposure check (``{"path", "text"}``, the first one): kept with the
     # scan, for a person to send to the Function Catalog.
@@ -1134,11 +1141,13 @@ def check_directory_listing(
     ):
         known = {d.rstrip("/") for d in asked}
         asked += [d for d in robots_directories(robots.text or "") if d.rstrip("/") not in known]
+    answered: list[tuple[str, ScopedResponse]] = []
     for d in asked:
         url = urlunsplit((parts.scheme, parts.netloc, d, "", ""))
         resp = _safe_get(client, url)
         if resp is None or resp.status != 200:
             continue
+        answered.append((d, resp))
         listing = (resp.text or "").lower()
         if any(sig in listing for sig in _DIRLIST_SIGNATURES):
             yield RawFinding(
@@ -1153,6 +1162,8 @@ def check_directory_listing(
                 param="",
                 evidence=f"HTTP 200 with a directory index at {d}",
             )
+    # …and, where the plan says so, one level beneath those that answered.
+    yield from content_discovery.directories_below(client, base_url, ctx, answered)
 
 
 # Findings one parameter check reports for one page. The probes go on after a
@@ -1833,6 +1844,8 @@ def check_sensitive_files(
                 "fetch the file to see what it exposes."
             ),
         )
+    # …and, where the plan says so, the copies left beside the files this run read.
+    yield from content_discovery.backup_copies(client, base_url, ctx)
 
 
 def _leaves_for_marker(location: str) -> bool:
@@ -3723,6 +3736,7 @@ def check_input_validation(
         # The run's browser, where it has one, for forms a script sends.
         ctx.browser[0] if ctx.browser else None,
         callback,
+        ctx.input_led,
     )
     if oob is None or callback is None or not callback.handed:
         return
