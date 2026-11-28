@@ -164,7 +164,8 @@ cd api && uv run python ../tools/benchmark/challenges_run.py --checkout /path/to
 Then the same with `--mode two-keys`, and with `--mode model` where a model
 is configured. 104 challenges take hours in each mode: the run is stored
 after each challenge, and the same command run again goes on where it
-stopped (`--resume FILE` names the file of a run begun on another day).
+stopped, trying again a challenge it could not run (`--resume FILE` names
+the file of a run begun on another day).
 
 ### What solving means for RiftScope
 

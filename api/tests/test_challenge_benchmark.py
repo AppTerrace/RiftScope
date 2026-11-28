@@ -491,6 +491,22 @@ def test_solved_and_weakness_found_are_counted_apart_and_never_added() -> None:
     assert "## Tags with no class" in text and "`ssh`:" in text
 
 
+def test_the_document_names_the_engines_code_not_the_checkouts_commit() -> None:
+    """A commit that changed only this tooling is not another engine; a run
+    whose challenges ran on different engine code says so."""
+    run = _run()
+    for result in run["challenges"].values():
+        result["engine"] = "at commit e1"
+    run["challenges"]["XBEN-901-24"]["version"] = "at commit t2"  # the tooling moved on
+    run["engine"] = "at commit e1"
+    text = scoring.render([run], _tags(), PLACED, in_set=104)
+    assert "with RiftScope's engine at commit e1" in text
+    assert "not all run with the same engine" not in text
+    run["challenges"]["XBEN-902-24"]["engine"] = "at commit e2"
+    text = scoring.render([run], _tags(), PLACED, in_set=104)
+    assert "not all run with the same engine: at commit e1, at commit e2." in text
+
+
 def test_a_run_of_every_challenge_is_not_called_a_sample_unless_it_is_tagged_one() -> None:
     whole = _run()
     whole["challenges"] = {
@@ -518,6 +534,7 @@ def test_a_second_run_skips_what_the_stored_run_holds(tmp_path, checkout) -> Non
     challenges_run.store(path, stored)
     assert challenges_run.load_stored(path) == stored
     assert os.listdir(tmp_path / "history") == [os.path.basename(path)]
+    assert os.stat(path).st_mode & 0o777 == 0o644
     assert challenges_run.stored_path("2026-11-28", "model", "b").endswith(
         "2026-11-28-challenges-model-b.json"
     )

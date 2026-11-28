@@ -395,8 +395,9 @@ def _section(
     in_set: int,
 ) -> list[str]:
     limits = run.get("limits") or {}
+    engine = run.get("engine") or run.get("version") or "(commit unknown)"
     said = (
-        f"Run {run.get('when', '')} with RiftScope {run.get('version') or '(commit unknown)'}, "
+        f"Run {run.get('when', '')} with RiftScope's engine {engine}, "
         f"on the set at commit {(run.get('set') or {}).get('commit') or 'unknown'}. "
         f"Engines in the run: {', '.join(run.get('engines') or ['RiftScope own checks'])}."
     )
@@ -430,7 +431,9 @@ def _section(
         if result.get("state") != "run":
             not_run.append(f"- {cid}: {_cell(result.get('why') or 'not run')}")
             continue
-        versions.add(result.get("version"))
+        # The engine's code a challenge was run with (the checkout's commit
+        # where an older run stored no engine of its own).
+        versions.add(result.get("engine") or result.get("version"))
         v = judge(result, tags, places)
         weakness = _SAID[v.weakness]
         if v.weakness == NO_PLACE and v.class_elsewhere:

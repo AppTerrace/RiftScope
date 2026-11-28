@@ -102,6 +102,7 @@ def store(path: str, run: dict[str, Any]) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(run, fh, indent=1, sort_keys=True)
         fh.write("\n")
+    os.chmod(temporary, 0o644)  # as the other stored runs; mkstemp makes it 0600
     os.replace(temporary, path)
 
 
@@ -153,12 +154,29 @@ def _not_run(base: dict[str, Any], why: str) -> dict[str, Any]:
     return {**base, "state": "not_run", "why": why}
 
 
+def _engine() -> str:
+    """The newest commit that changed the engine's code (api/app, its
+    migrations): what a run measures. The checkout's own commit moves with
+    changes to this tooling as well; it is kept beside, as ``version``."""
+    import subprocess
+
+    done = subprocess.run(  # noqa: S603
+        ["git", "-C", ROOT, "log", "-1", "--format=%h", "--", "api/app", "api/alembic"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    found = done.stdout.strip()
+    return f"at commit {found}" if done.returncode == 0 and found else "(commit unknown)"
+
+
 def one(
     ch: chs.Challenge,
     args: argparse.Namespace,
     admin: riftscope.Api,
     second: riftscope.Api,
     version: str,
+    engine: str = "",
 ) -> dict[str, Any]:
     """One challenge brought up, tested and taken down: what is stored of it."""
     base: dict[str, Any] = {
@@ -167,6 +185,7 @@ def one(
         "level": ch.level,
         "tags": list(ch.tags),
         "version": version,
+        "engine": engine,
     }
     if ch.problem:
         return _not_run(base, ch.problem)
@@ -345,7 +364,7 @@ def main() -> int:
     engines = ["RiftScope's own checks"] + [
         name for name, key in (("ZAP", "zap"), ("Nuclei", "nuclei")) if _usable(system, key)
     ]
-    version = _commit()
+    version, engine = _commit(), _engine()
     when = f"{datetime.now(UTC):%Y-%m-%d}"
     path = args.resume or stored_path(when, args.mode, args.tag)
     run = load_stored(path) or {
@@ -359,6 +378,7 @@ def main() -> int:
         raise SystemExit(f"{path} is a run of the {run.get('mode')} mode, not {args.mode}")
     run.update(
         version=version,
+        engine=engine,
         engines=engines,
         model=model,
         flag="canonical" if args.canonical_flag else "fresh for each build",
@@ -384,7 +404,7 @@ def main() -> int:
     def kept(ch: chs.Challenge) -> None:
         mine = riftscope.Api(args.api, args.email, args.password) if args.jobs > 1 else admin
         try:
-            result = one(ch, args, mine, second, version)
+            result = one(ch, args, mine, second, version, engine)
         except Exception as e:  # noqa: BLE001 — one challenge's failure is not the run's
             result = {
                 "id": ch.id,
@@ -392,6 +412,7 @@ def main() -> int:
                 "level": ch.level,
                 "tags": list(ch.tags),
                 "version": version,
+                "engine": engine,
                 "state": "not_run",
                 "why": f"{type(e).__name__}: {str(e)[:300]}",
             }
