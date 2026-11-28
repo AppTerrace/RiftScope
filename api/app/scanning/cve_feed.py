@@ -360,7 +360,9 @@ class CveFeed:
         # else loads the feed and never asks it anything.
         self._filed: tuple[dict[str, list[int]], dict[str, list[int]]] | None = None
         self._banner_answers: dict[str, tuple[CveHit, ...]] = {}
-        self._component_answers: dict[tuple[frozenset[str], str, str], tuple[CveHit, ...]] = {}
+        self._component_answers: dict[
+            tuple[frozenset[str], str, str, bool], tuple[CveHit, ...]
+        ] = {}
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -422,23 +424,30 @@ class CveFeed:
                 )
         return hits
 
-    def match_component(self, names: tuple[str, ...], version: str, shown: str) -> list[CveHit]:
+    def match_component(
+        self, names: tuple[str, ...], version: str, shown: str, *, whole: bool = True
+    ) -> list[CveHit]:
         """CVEs affecting one bundled library (an APK's, a page's script),
         known to the feed under any of ``names``: an entry matches when one of
         its ``match_tokens``, or its whole ``product``, is among them — or is
         a name one of them is known to stand for (``_COMPONENT_PRODUCTS``).
-        ``shown`` is how the library is called in what is reported."""
+        ``shown`` is how the library is called in what is reported.
+        ``whole=False``: the version is what a site says of itself, which may
+        be cut short ("Drupal 9"), and one less precise than an entry's range
+        places nothing in it (as for a banner)."""
         wanted = {n.lower() for n in names if n}
         if not wanted or not version:
             return []
-        key = (frozenset(wanted), version, shown)
+        key = (frozenset(wanted), version, shown, whole)
         known = self._component_answers.get(key)
         if known is None:
-            known = tuple(self._match_component(wanted, version, shown))
+            known = tuple(self._match_component(wanted, version, shown, whole))
             _remember(self._component_answers, key, known)
         return list(known)
 
-    def _match_component(self, wanted: set[str], version: str, shown: str) -> list[CveHit]:
+    def _match_component(
+        self, wanted: set[str], version: str, shown: str, whole: bool = True
+    ) -> list[CveHit]:
         wanted = wanted.union(*(_COMPONENT_PRODUCTS.get(n, ()) for n in wanted))
         by_component = self._index()[1]
         positions = sorted({i for name in wanted for i in by_component.get(name, ())})
@@ -449,7 +458,7 @@ class CveFeed:
             cve = entry["cve"]
             if cve in seen:
                 continue
-            if not _in_range(version, entry, _vtuple_lettered):
+            if not _in_range(version, entry, _vtuple_lettered, whole=whole):
                 continue
             seen.add(cve)
             hits.append(

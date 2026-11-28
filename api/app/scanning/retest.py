@@ -63,6 +63,7 @@ from app.scanning import (
     place_probes,
     places,
     planner,
+    products,
     runner,
     target_rate,
     target_settings,
@@ -497,6 +498,7 @@ def retest_finding(
         cve_matcher=feed.match if feed is not None else None,
         authenticated=auth_session is not None,
         cve_feed=feed,
+        products=products.load(db),
         # The finding's own parameter, not every name its page shows.
         page_params=False,
         found_params=(

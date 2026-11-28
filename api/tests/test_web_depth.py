@@ -1292,7 +1292,9 @@ def test_a_script_that_is_gone_is_not_a_library() -> None:
 def test_a_script_shared_by_many_pages_is_worked_through_once(monkeypatch) -> None:
     calls = []
     real = jslibs.from_banner
-    monkeypatch.setattr(jslibs, "from_banner", lambda text: calls.append(1) or real(text))
+    monkeypatch.setattr(
+        jslibs, "from_banner", lambda text, *table: calls.append(1) or real(text, *table)
+    )
     site = _files(
         {
             "/": _html('<html><script src="/app.js"></script></html>'),

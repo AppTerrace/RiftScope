@@ -311,6 +311,8 @@ class Library:
     shown: str  # as written in a report: "jQuery", "AngularJS" …
     version: str
     source: str  # how it was identified, for the evidence
+    # Other names the CVE feed may give it (a product catalogue's cve_names).
+    aliases: tuple[str, ...] = ()
 
 
 # Every run of digits has an end: a file can put five thousand of them after
@@ -326,8 +328,13 @@ class _Known:
     files: tuple[str, ...]
     # Directory names a CDN or a package manager files it under.
     folders: tuple[str, ...]
-    # The banner comment at the top of the file.
-    banner: re.Pattern[str]
+    # The banner comment at the top of the file (or one of several shapes).
+    banner: re.Pattern[str] | tuple[re.Pattern[str], ...]
+    # Other names the CVE feed may give it (a product catalogue's cve_names).
+    aliases: tuple[str, ...] = ()
+
+    def found(self, version: str, source: str) -> Library:
+        return Library(self.name, self.shown, version, source, self.aliases)
 
 
 # Banners are matched in the shape the library's own build writes them, not as
@@ -427,9 +434,11 @@ def _file_stem(filename: str) -> tuple[str, str]:
     return stem, ""
 
 
-def from_url(url: str) -> Library | None:
+def from_url(url: str, known: tuple[_Known, ...] | None = None) -> Library | None:
     """The library and version a script URL names, or None. The query string
-    is not read: a ``?ver=`` there is as often the site's own version."""
+    is not read: a ``?ver=`` there is as often the site's own version.
+    ``known``: the library table (a product catalogue's); the built-in one
+    when None."""
     if len(url) > MAX_URL:
         return None  # not an address anyone wrote by hand; nothing to learn from it
     try:
@@ -440,37 +449,41 @@ def from_url(url: str) -> Library | None:
     if not segments or not segments[-1].endswith(".js"):
         return None
     stem, version = _file_stem(segments[-1])
-    for lib in _LIBRARIES:
+    for lib in known if known is not None else _LIBRARIES:
         if stem not in lib.files:
             continue
         if version:
-            return Library(lib.name, lib.shown, version, "the file name")
+            return lib.found(version, "the file name")
         # No version in the file name: a directory may carry it, next to one
         # that names the library — /jquery/3.4.1/…, /jquery@3.4.1/…
         folders = segments[:-1]
         for i, seg in enumerate(folders):
             name, _, at = seg.partition("@")
             if at and name in lib.folders and _VERSION_ONLY.match(at):
-                return Library(lib.name, lib.shown, at.lstrip("v"), "the URL path")
+                return lib.found(at.lstrip("v"), "the URL path")
             if seg in lib.folders and i + 1 < len(folders):
                 m = _VERSION_ONLY.match(folders[i + 1])
                 if m is not None:
-                    return Library(lib.name, lib.shown, m.group(1), "the URL path")
+                    return lib.found(m.group(1), "the URL path")
         return None
     return None
 
 
-def from_banner(text: str) -> list[Library]:
+def from_banner(text: str, known: tuple[_Known, ...] | None = None) -> list[Library]:
     """The libraries whose own banner comment is in ``text``. A bundle holds
     several, each where its file was pasted in — so the whole text is read,
     not only its top."""
     found: list[Library] = []
-    for lib in _LIBRARIES:
-        m = lib.banner.search(text)
-        if m is None:
-            continue
-        version = next(g for g in m.groups() if g)
-        found.append(Library(lib.name, lib.shown, version, "the file's banner comment"))
+    for lib in known if known is not None else _LIBRARIES:
+        shapes = lib.banner if isinstance(lib.banner, tuple) else (lib.banner,)
+        for shape in shapes:
+            m = shape.search(text)
+            if m is None:
+                continue
+            version = next((g for g in m.groups() if g), "")
+            if version:
+                found.append(lib.found(version, "the file's banner comment"))
+                break
     return found
 
 
@@ -519,16 +532,16 @@ _YARN_PATH = re.compile(
 )
 
 
-def _package(name: str, version: str, source: str) -> Library:
+def _package(name: str, version: str, source: str, known: tuple[_Known, ...]) -> Library:
     """A package by its npm name, as the library a check knows it as where it
     knows it ("angular" on npm is AngularJS)."""
-    for lib in _LIBRARIES:
+    for lib in known:
         if name == lib.name or name in lib.files or name in lib.folders:
-            return Library(lib.name, lib.shown, version, source)
+            return lib.found(version, source)
     return Library(name, name, version, source)
 
 
-def from_source_map(text: str) -> list[Library]:
+def from_source_map(text: str, known: tuple[_Known, ...] | None = None) -> list[Library]:
     """The libraries a source map says its script was built from, each with
     its version: from the banner comment in the original text the map
     carries (``sourcesContent``), or from a package's path where the package
@@ -544,14 +557,19 @@ def from_source_map(text: str) -> list[Library]:
         return []
     sources = doc.get("sources")
     contents = doc.get("sourcesContent")
+    table = known if known is not None else _LIBRARIES
     found: dict[str, Library] = {}
     for body in contents[:MAX_MAP_SOURCES] if isinstance(contents, list) else []:
         if isinstance(body, str):
-            for lib in from_banner(body):
+            for lib in from_banner(body, table):
                 found.setdefault(
                     lib.name,
                     Library(
-                        lib.name, lib.shown, lib.version, "the banner comment in its source map"
+                        lib.name,
+                        lib.shown,
+                        lib.version,
+                        "the banner comment in its source map",
+                        lib.aliases,
                     ),
                 )
     for path in sources[:MAX_MAP_SOURCES] if isinstance(sources, list) else []:
@@ -562,6 +580,6 @@ def from_source_map(text: str) -> list[Library]:
         if m is None:
             continue
         name = m.group(1).replace("+", "/")
-        lib = _package(name, m.group(2), "a package path in its source map")
+        lib = _package(name, m.group(2), "a package path in its source map", table)
         found.setdefault(lib.name, lib)
     return list(found.values())
