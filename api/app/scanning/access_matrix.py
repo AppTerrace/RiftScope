@@ -493,11 +493,6 @@ def check(
                 ) + exchanges.compared(again, f"the same address as '{owner.label}', whose it is")
                 yield finding
                 break  # the lowest asker it answers is the finding
-    # …and a few pages of an account asked for under a name a cache would
-    # keep, as their owner and then as nobody (app/scanning/cache_deception.py).
-    from app.scanning import cache_deception
-
-    yield from cache_deception.check(client, base_url, parties, shown, public)
     if open_pages and first_open is not None:
         together = _open_pages(open_pages)
         # The first of them stands for the rest: what nobody was answered,
@@ -518,3 +513,8 @@ def check(
                 f"{record.unclear} page(s) differ each time their own account reads them, "
                 "and could not be compared with another account's answer"
             )
+    # Last: a few pages of an account asked for under a name a cache would
+    # keep, as their owner and then as nobody (app/scanning/cache_deception.py).
+    from app.scanning import cache_deception
+
+    yield from cache_deception.check(client, base_url, parties, shown, public)

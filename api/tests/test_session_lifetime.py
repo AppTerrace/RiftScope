@@ -226,15 +226,24 @@ def test_an_identifier_that_decodes_to_the_account_or_the_time_is_a_lead() -> No
     # In hex, and as it is.
     assert _titles(_made(_held(b"user=alice;n=4".hex()), now=now)) == [f.title]
     assert _titles(_made(_held("alice-7731-zz"), now=now)) == [f.title]
-    # The time: digits of about now, or the first eight of a hexadecimal one.
-    [timed] = _made(_held(f"{now - 40:08x}" + "9f" * 8), now=now)
+    # The time: digits of about now in one identifier, or the first eight
+    # hexadecimal digits of each of two or more.
+    begins = [f"{now - 40:08x}" + "9f" * 8, f"{now - 20:08x}" + "3c" * 8]
+    [timed] = _made(_held(*begins), now=now)
     assert timed.title == "Session identifier holds the time it was made"
     assert (timed.severity, timed.confidence) == (Severity.LOW, Confidence.MEDIUM)
+    assert "each of the 2 identifiers" in timed.evidence
+    assert all(b not in timed.evidence + timed.description for b in begins)
     assert _titles(_made(_held(f"k{now - 3}q"), now=now)) == [timed.title]
     _consistent([f, timed])
+    # One random value begins with the time of about now once in some ten
+    # thousand: alone, or beside one that does not, it is not reported.
+    assert _made(_held(begins[0]), now=now) == []
+    assert _made(_held(begins[0], secrets.token_hex(16)), now=now) == []
     # A time of another year is not "the time it was made"; a user name that
     # is part of another word is not the account.
-    assert _made(_held(f"{now - 400 * 86400:08x}" + "9f" * 8), now=now) == []
+    then = now - 400 * 86400
+    assert _made(_held(f"{then:08x}" + "9f" * 8, f"{then + 20:08x}" + "3c" * 8), now=now) == []
     assert _made(_held("malice-4471-zz-9q"), now=now) == []
 
 
@@ -252,6 +261,12 @@ def test_what_is_not_an_identifier_is_left_alone() -> None:
         secrets.token_hex(12), secrets.token_hex(12), cookie="PHPSESSID"
     )
     assert _made(mixed, now=now) == []
+    # Where none is, a short value is no session: the time of the last visit
+    # differs from one sign-in to the next, and is not reported.
+    assert _made(_held(str(now - 30), str(now - 20), cookie="last_visit"), now=now) == []
+    # A long one stands for the session whatever its name.
+    [counts] = _made(_held("app-0000000000917", "app-0000000000918", cookie="_shop"), now=now)
+    assert counts.title == "Session identifier counts upwards from one sign-in to the next"
 
 
 @pytest.mark.parametrize(

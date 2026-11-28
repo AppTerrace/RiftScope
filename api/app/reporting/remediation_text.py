@@ -957,6 +957,24 @@ STRINGS: dict[str, dict[str, str]] = {
         "keduanya ke satu alamat milik penerbit. Periksa di log keluar server apa lagi yang "
         "pernah diambil dengan cara ini.",
     },
+    "mit.tokenverify.short_unchecked": {
+        "en": "Refuse every token whose header is not exactly what the server issues, now, "
+        "and check the signature of every token that is left. Until that is deployed, "
+        "treat every account as reachable by anyone: such a token needs no key at all.",
+        "id": "Tolak sekarang setiap token yang header-nya tidak persis seperti yang "
+        "diterbitkan server, dan periksa tanda tangan setiap token yang tersisa. Sampai itu "
+        "diterapkan, anggap setiap akun dapat dijangkau siapa pun: token seperti itu tidak "
+        "memerlukan kunci sama sekali.",
+    },
+    "mit.tokenverify.short_empty": {
+        "en": "Refuse every token that names HS256, now, where the server issues another "
+        "algorithm; where it issues HS256, give it a long random secret and refuse to start "
+        "without one. Have everyone sign in again once the fix is deployed.",
+        "id": "Tolak sekarang setiap token yang menyebut HS256 bila server menerbitkan "
+        "algoritma lain; bila server menerbitkan HS256, beri rahasia acak yang panjang dan "
+        "tolak berjalan tanpanya. Minta semua orang masuk kembali setelah perbaikan "
+        "diterapkan.",
+    },
     "mit.tokenverify.short_expired": {
         "en": "Check exp on every request, now. The key that signed the expired token is "
         "known outside the server as well: replace it, and have everyone sign in again.",

@@ -169,8 +169,50 @@ def test_a_backend_whose_secret_is_empty_is_not_reported_as_a_kid_path() -> None
     empty, which the session check reads off the token."""
     with serving(Api(secret="")) as api:
         found, notes, _client = _run(api, further=False)
+        assert not [f for f in found if f.param.startswith(("kid", "alg"))]
+        assert any("the API's own tokens are signed so" in n for n in notes)
+
+
+def test_a_backend_that_also_takes_an_empty_hmac_secret_is_found() -> None:
+    """Its own tokens are RS256, and a token that names HS256 is verified
+    with an empty secret: whatever the kid names, which no path explains."""
+    with serving(Api(empty_hs256=True)) as api:
+        found, _notes, _client = _run(api, further=False)
+        [f] = [f for f in found if f.param == "alg (empty secret)"]
+        assert f.title == "API accepts a token signed with an empty secret"
+        assert (f.cwe, f.severity, f.confidence) == ("CWE-347", Severity.CRITICAL, Confidence.HIGH)
+        assert "RS256" in f.description and "with one that names nothing" in f.evidence
         assert not [f for f in found if f.param == "kid"]
-        assert any("the key is empty, not read from a path" in n for n in notes)
+        _consistent(found)
+        _nothing_of_a_token(api, found)
+
+
+@pytest.mark.parametrize(
+    ("unchecked", "field", "what"),
+    [("HS256", "alg", "it names HS256"), ("jwk", "jwk", "it carries a key of its own (jwk)")],
+)
+def test_a_header_that_switches_the_signature_check_off_is_found_once(
+    unchecked: str, field: str, what: str
+) -> None:
+    """The forgery is taken, and so is its control with random bytes for a
+    signature: no key was needed, and that is what is filed — once, not as
+    the attack that "held"."""
+    with serving(Api(unchecked=unchecked)) as api:
+        found, _notes, client = _run(api)
+        [f] = [f for f in found if f.title.endswith("once its header is changed")]
+        assert f.title == "API accepts a token with any signature once its header is changed"
+        assert f.param == f"{field} (any signature)"
+        assert (f.cwe, f.severity, f.confidence) == ("CWE-347", Severity.CRITICAL, Confidence.HIGH)
+        assert what in f.description and what in f.evidence
+        # Not reported as the attack whose control it is, nor as a kid read
+        # from a path.
+        assert not [g for g in found if g.param in ("alg", "kid", "jwk")]
+        # It signs tokens the target takes: another account's data is reached.
+        [claims] = [g for g in found if g.param == "claims"]
+        assert "random bytes for a signature" in claims.description
+        _consistent(found)
+        _nothing_of_a_token(api, found)
+        assert client.request_count <= token_attacks.REQUEST_BOUND
 
 
 def test_a_key_the_token_carries_is_found() -> None:
@@ -235,6 +277,19 @@ def test_an_object_of_the_other_account_is_what_a_changed_claim_is_judged_by() -
         found, _notes, _client = _run(api, functions=functions)
         [f] = [f for f in found if f.param == "claims"]
         assert f.endpoint in ("/api/notes", "/api/notes/{id}")
+
+
+def test_a_changed_claim_the_backend_does_not_go_by_is_not_reported() -> None:
+    """The run knows the key, and the claims it writes are not the one the
+    backend reads the account from: the changed token is answered as the
+    scan's own, and nothing is said of another account."""
+    with serving(Api(secret="changeme", account_claim="acct")) as api:
+        found, _notes, client = _run(api)
+        assert found == []
+        # The changed token was sent: ben's sub and name, ana's own account.
+        said = [json.loads(token_attacks._unb64(t.split(".")[1])) for t in api.tokens_seen]
+        assert any(c.get("sub") == "2" and c.get("acct") == "1" for c in said)
+        assert client.request_count <= token_attacks.REQUEST_BOUND
 
 
 def test_a_changed_claim_needs_a_further_account_and_a_key() -> None:

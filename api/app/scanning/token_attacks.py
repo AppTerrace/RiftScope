@@ -33,6 +33,13 @@ compared (``api_attacks._same_answer``). The last test is judged by the
 other account's own answer: the forged token is served what that account is
 served, and the scan's own token is not.
 
+Where that control is answered too, the forgery shows no key: the changed
+header alone switched the signature check off, which is filed as that,
+once. And where a token signed with an empty secret is answered whatever
+its ``kid`` names, the key is empty, not read from a path: filed as that
+where the API's own tokens are signed another way (where they are signed
+with nothing, the session check says so).
+
 Nothing is written by any of this: every request is a GET. A token that is
 taken says what the scan's own says — but for the last test, which says what
 another of the target's own accounts says, and reads one answer of it. What
@@ -370,6 +377,9 @@ class _At:
     fn: ApiFunction
     url: str
     mine: ScopedResponse
+    # Whether a changed header was seen to switch the signature check off:
+    # filed once, and the attacks that header would make "hold" are not sent.
+    unchecked: bool = False
 
     def served(self, token: str) -> ScopedResponse | None:
         """The answer to ``token`` where it is the answer the real one gets."""
@@ -377,6 +387,82 @@ class _At:
         if resp is None or not api_attacks._same_answer(resp, self.mine):
             return None
         return resp
+
+
+def _any_signature(
+    at: _At, forged_header: Mapping[str, Any], got: ScopedResponse, what: str, field: str
+) -> tuple[RawFinding | None, Signer | None]:
+    """The token with its header changed (``what``) was answered with random
+    bytes for a signature — where the same claims under the scan's own header
+    with random bytes were refused. The header decides whether a signature is
+    checked at all. Filed once a run."""
+    if at.unchecked:
+        return None, None
+    at.unchecked = True
+    size = 256 if str(forged_header.get("alg") or "")[:2] in ("RS", "PS") else 32
+    signer = Signer(
+        f"with its header changed ({what}) and random bytes for a signature",
+        dict(forged_header),
+        lambda h, c: _unvouched(h, c, size),
+    )
+    return (
+        _finding(
+            at.fn,
+            "API accepts a token with any signature once its header is changed",
+            (
+                f"{at.fn.path} refuses the scan's own token with random bytes for a signature. "
+                f"It answered the same token with its header changed — {what} — and random "
+                "bytes for a signature exactly as it answers the token the API issued. What a "
+                "token's header says decides whether its signature is checked at all: anyone "
+                "can call the API as any account and with any role by writing such a header. "
+                "The forged token said what the scan's own says."
+            ),
+            f"{field} (any signature)",
+            (
+                f"the token's header changed ({what}), random bytes for a signature -> HTTP "
+                f"{got.status} and the same answer"
+            ),
+            at.mine,
+            got,
+            remediation=_PIN,
+        ),
+        signer,
+    )
+
+
+def _empty_secret(
+    at: _At, algorithm: str, claims: Mapping[str, Any], got: ScopedResponse
+) -> tuple[RawFinding, Signer]:
+    """A token re-signed HS256 with an empty secret was answered whatever its
+    kid named, and the API's own tokens are not signed that way: the server
+    also takes HMAC signatures, made with a secret that is empty."""
+    header = {"alg": "HS256", "typ": "JWT"}
+    return (
+        _finding(
+            at.fn,
+            "API accepts a token signed with an empty secret",
+            (
+                f"The API signs its own tokens with {algorithm}. {at.fn.path} answered the "
+                "scan's token with its header changed to HS256 and an HMAC made with an "
+                "empty secret exactly as it answers the token the API issued — whatever its "
+                "kid named — and refused the same header with random bytes for a signature. "
+                "The server also takes an HMAC made with an empty secret: anyone signs tokens "
+                "the API accepts, for any account and with any role. The forged token said "
+                "what the scan's own says."
+            ),
+            "alg (empty secret)",
+            (
+                "the token's header changed to HS256, signed with an empty secret -> HTTP "
+                f"{got.status} and the same answer, with a kid that names an empty file and "
+                "with one that names nothing; the same header with random bytes for a "
+                "signature -> refused"
+            ),
+            at.mine,
+            got,
+            remediation=_PIN,
+        ),
+        Signer("signed HS256 with an empty secret", header, _with_secret(b"")),
+    )
 
 
 def _guarded(
@@ -443,13 +529,10 @@ def _confusion(
         got = at.served(_hs(forged_header, claims, secret))
         if got is None:
             continue
-        if at.served(_unvouched(forged_header, claims)) is not None:
-            _say(
-                at.client,
-                "token: a token that names HS256 is answered whatever its signature — not "
-                "algorithm confusion, and not reported as it",
-            )
-            return None, None
+        control = at.served(_unvouched(forged_header, claims))
+        if control is not None:
+            # Not algorithm confusion: no key was needed.
+            return _any_signature(at, forged_header, control, "it names HS256", "alg")
         signer = Signer(
             "re-signed HS256 with the target's public key",
             forged_header,
@@ -484,31 +567,34 @@ def _confusion(
 
 
 def _kid(
-    at: _At, header: Mapping[str, Any], claims: Mapping[str, Any]
+    at: _At, header: Mapping[str, Any], claims: Mapping[str, Any], own_secret: str | None
 ) -> tuple[RawFinding | None, Signer | None]:
     """A token whose ``kid`` names a file that holds nothing, signed with
-    nothing."""
+    nothing. ``own_secret`` is the well-known secret the API's own token is
+    signed with, where it is one."""
     for path in KID_PATHS:
         forged_header = {"alg": "HS256", "typ": "JWT", "kid": path}
         got = at.served(_hs(forged_header, claims, b""))
         if got is None:
             continue
-        if at.served(_unvouched(forged_header, claims)) is not None:
-            _say(
-                at.client,
-                "token: a token with another kid is answered whatever its signature — not "
-                "reported as a key read from a path",
-            )
-            return None, None
+        control = at.served(_unvouched(forged_header, claims))
+        if control is not None:
+            # Not a key read from a path: no key was needed.
+            what = f'it names HS256 and the kid "{path}"'
+            return _any_signature(at, forged_header, control, what, "kid")
         nowhere = {**forged_header, "kid": f"riftscope-{secrets.token_hex(6)}"}
-        if at.served(_hs(nowhere, claims, b"")) is not None:
-            _say(
-                at.client,
-                "token: a token signed with an empty secret is answered whatever its kid "
-                "names — the key is empty, not read from a path; the session check reads "
-                "that off the token itself",
-            )
-            return None, None
+        empty = at.served(_hs(nowhere, claims, b""))
+        if empty is not None:
+            # The key is empty whatever the kid names: not read from a path.
+            if own_secret == "":
+                _say(
+                    at.client,
+                    "token: a token signed with an empty secret is answered whatever its kid "
+                    "names — the API's own tokens are signed so, which the session check "
+                    "reports",
+                )
+                return None, None
+            return _empty_secret(at, str(header.get("alg") or "?"), claims, empty)
         signer = Signer(
             "signed with an empty secret, its kid naming an empty file",
             forged_header,
@@ -567,13 +653,11 @@ def _embedded(
     got = at.served(_rs(forged_header, claims, key))
     if got is None:
         return None, None
-    if at.served(_unvouched(forged_header, claims, 256)) is not None:
-        _say(
-            at.client,
-            "token: a token that carries a key of its own is answered whatever its "
-            "signature — not reported as a key taken from the token",
-        )
-        return None, None
+    control = at.served(_unvouched(forged_header, claims, 256))
+    if control is not None:
+        # Not a key taken from the token: no key was needed.
+        what = "it carries a key of its own (jwk)"
+        return _any_signature(at, forged_header, control, what, "jwk")
     signer = Signer(
         "signed with a key of the scan's own, carried in the token's jwk header",
         forged_header,
@@ -766,6 +850,9 @@ def _as_another(
                 break
             if api_attacks._left_alone(client, base_url, fn, _ACCESS):
                 continue
+            # Counted before its lists are read: a function whose lists show
+            # no object of the other account has cost requests all the same.
+            tried += 1
             if fn.placeholders:
                 split = api_objects._split(fn.path)
                 found = api_objects._objects_of(client, base_url, places, fn.path, other, [me])
@@ -774,7 +861,6 @@ def _as_another(
                 url = fn.url(base_url, {split[1]: found[0][0]})
             else:
                 url = fn.url(base_url)
-            tried += 1
             theirs = _ask(client, url, other)
             if not api_attacks._holds_something(theirs) or theirs is None:
                 continue
@@ -877,7 +963,9 @@ def check(
         yield finding
     if signer is not None:
         signers.append(signer)
-    finding, signer = _kid(at, header, claims)
+    # Where a token that names HS256 is taken whatever its signature, a kid
+    # would "hold" for no reason of its own: it is not sent.
+    finding, signer = (None, None) if at.unchecked else _kid(at, header, claims, secret)
     if finding is not None:
         yield finding
     if signer is not None:

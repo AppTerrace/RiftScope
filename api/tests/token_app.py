@@ -14,7 +14,14 @@ that does it properly (every switch off):
   - ``fetches_keys``: a ``jku`` or ``x5u`` is "fetched" before anything is
     verified (the address is written down; nothing is sent anywhere);
   - ``checks_expiry`` off: ``exp`` is not looked at;
-  - ``checks_signature`` off: nothing is verified at all.
+  - ``checks_signature`` off: nothing is verified at all;
+  - ``unchecked``: a token whose header says so (``HS256``: it names that
+    algorithm; ``jwk``: it carries a key) is taken whatever its signature;
+  - ``empty_hs256``: a token that names HS256 is verified with an empty
+    secret, beside the key pair its own tokens are signed with.
+
+``account_claim`` names the claim the account is read from: ``sub``, or one
+of this backend's own that no attack writes.
 
 ``/api/me`` and ``/api/notes`` answer for the account the token names;
 ``/api/notes/{id}`` only its owner.
@@ -102,7 +109,12 @@ class Api:
     fetches_keys: bool = False
     checks_expiry: bool = True
     checks_signature: bool = True
+    unchecked: str = ""
+    empty_hs256: bool = False
     states_expiry: bool = True
+    # The claim the account is read from: "sub", or one of this backend's
+    # own that no attack writes ("acct").
+    account_claim: str = "sub"
     port: int = 0
     requests: list[tuple[str, str]] = field(default_factory=list)
     tokens_seen: list[str] = field(default_factory=list)
@@ -117,6 +129,8 @@ class Api:
         user = USERS[user_id]
         now = int(time.time())
         said = {"sub": str(user_id), "user": user["name"], "role": user["role"], "iat": now}
+        if self.account_claim != "sub":
+            said[self.account_claim] = str(user_id)
         if self.states_expiry:
             said["exp"] = now + 3600
         said.update(claims)
@@ -165,6 +179,12 @@ def _verified(api: Api, token: str) -> dict | None:
         )
     else:
         taken = taken or (alg == "RS256" and _rsa_verifies(PUBLIC, signing_input, signature))
+    if not taken and api.unchecked == "HS256" and alg == "HS256":
+        taken = True  # its header names HS256: nothing is verified
+    if not taken and api.unchecked == "jwk" and isinstance(header.get("jwk"), dict):
+        taken = True  # it carries a key: nothing is verified
+    if not taken and api.empty_hs256 and alg == "HS256":
+        taken = _hmac_verifies(b"", signing_input, signature)
     if not taken and api.confused and alg == "HS256":
         taken = _hmac_verifies(_public(api.confused), signing_input, signature)
     if not taken and api.kid_is_a_path and alg == "HS256" and isinstance(header.get("kid"), str):
@@ -212,7 +232,7 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
             if claims is None:
                 return None
             try:
-                return USERS.get(int(claims.get("sub", 0)))
+                return USERS.get(int(claims.get(api.account_claim, 0)))
             except (TypeError, ValueError):
                 return None
 

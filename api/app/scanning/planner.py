@@ -1366,6 +1366,16 @@ def build_plan(
                 "parameter each was seen to pass on, to see whether the page's own script "
                 "writes it into the document. GET only, in the scanner's browser"
             )
+            if TestClass.SECURITY_HEADERS in checks:
+                from app.scanning import framing
+
+                notes.append(
+                    f"Framing is tried in that browser: up to {framing.MAX_PAGES} pages that "
+                    "send neither X-Frame-Options nor a frame-ancestors are each loaded inside "
+                    "a frame of a page of another origin — one the browser is handed as text, "
+                    "fetched from nowhere — to see whether they are drawn there. One GET a "
+                    "page, for its document only"
+                )
     elif render and run_crawl:
         notes.append("Crawl: pages are not rendered — no browser is installed on this host")
     elif render and not crawl:

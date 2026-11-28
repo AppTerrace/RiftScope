@@ -20,7 +20,9 @@ built before versions were released is in `README.md`, *Build phases*.
   published public key as a shared secret (algorithm confusion), with a `kid`
   that names an empty file, with a key the token carries, with a key address
   at the callback listener — and, where one is taken, once saying it has
-  expired and once saying it is another of the target's accounts. The session
+  expired and once saying it is another of the target's accounts. A changed
+  header that switches the signature check off, and an HMAC secret that is
+  empty, are reported as such. The session
   check now says where an earlier session stands unnoticed beside a new one,
   reads how the identifiers of its own sessions are made, reads the cookie a
   "remember me" box leaves, and reads the authorization request of a browser

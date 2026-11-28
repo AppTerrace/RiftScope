@@ -342,6 +342,10 @@ _NOT_A_SESSION = re.compile(
     r"csrf|xsrf|lang|locale|theme|consent|^tz$|timezone|remember|pref|^_ga|^_gid|track|banner",
     re.I,
 )
+# Where no cookie is named as the session, the cookies whose values are at
+# least this long stand for it: a visit counter or the time of the last
+# visit is short, and is no session.
+MIN_UNNAMED_LENGTH = 16
 # How far apart identifiers that count may lie, and how alike two must be
 # (the share of their characters that may differ) to be "nearly the same".
 COUNT_SPAN = 1000
@@ -412,18 +416,20 @@ def _names(text: str, name: str) -> bool:
     return any(re.search(rf"(?<![a-z0-9]){re.escape(n.lower())}(?![a-z0-9])", low) for n in wanted)
 
 
-def _a_time(how: str, text: str, now: float) -> bool:
-    """Whether ``text`` holds the time of about now: seconds since 1970 as
-    digits, or — an identifier of hexadecimal digits as it is — in its first
-    eight."""
-    for found in _EPOCH.finditer(text):
-        if abs(int(found.group(1)) - now) <= TIME_WINDOW:
-            return True
-    return (
-        how == "as it is"
-        and len(text) >= 16
-        and bool(_HEX.match(text))
-        and abs(int(text[:8], 16) - now) <= TIME_WINDOW
+def _a_time(text: str, now: float) -> bool:
+    """Whether ``text`` holds the time of about now, as the digits of the
+    seconds since 1970."""
+    return any(abs(int(found.group(1)) - now) <= TIME_WINDOW for found in _EPOCH.finditer(text))
+
+
+def _begins_with_the_time(values: Sequence[str], now: float) -> bool:
+    """Whether identifiers of hexadecimal digits each begin with the time of
+    about now in their first eight. Asked of two or more together: one random
+    value begins so once in some ten thousand, two together once in some
+    hundred million."""
+    return len(values) >= 2 and all(
+        len(v) >= 16 and bool(_HEX.match(v)) and abs(int(v[:8], 16) - now) <= TIME_WINDOW
+        for v in values
     )
 
 
@@ -474,7 +480,10 @@ def identifiers(
             continue  # a signed token, or a cookie that is no session
         by_cookie.setdefault(h.cookie, []).append(h)
     named = {c for c in by_cookie if not c or _SESSION_NAME.search(c)}
-    for cookie in sorted(named or set(by_cookie)):
+    unnamed = {
+        c for c, hs in by_cookie.items() if all(len(h.value) >= MIN_UNNAMED_LENGTH for h in hs)
+    }
+    for cookie in sorted(named or unnamed):
         samples = by_cookie[cookie]
         shown = f"cookie '{cookie}'" if cookie else "the bearer token"
         param = cookie or "token"
@@ -536,8 +545,12 @@ def identifiers(
             for how, text in _readings(sample.value):
                 if not named_by and sample.name and _names(text, sample.name):
                     named_by = f"the identifier of '{sample.label}', {how}"
-                if not timed_by and _a_time(how, text, at):
+                if not timed_by and _a_time(text, at):
                     timed_by = f"the identifier of '{sample.label}', {how}"
+        if not timed_by and _begins_with_the_time(values, at):
+            timed_by = (
+                f"each of the {len(values)} identifiers, in its first eight hexadecimal digits"
+            )
         if named_by:
             yield RawFinding(
                 title="Session identifier holds the account's name",

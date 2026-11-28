@@ -1370,6 +1370,10 @@ def _token_verify(f: dict, lang: str, stack: str) -> dict:
         "x5u": "address",
         "exp": "expired",
         "claims": "claims",
+        "alg (any signature)": "unchecked",
+        "kid (any signature)": "unchecked",
+        "jwk (any signature)": "unchecked",
+        "alg (empty secret)": "empty",
     }.get(f.get("param") or "", "confusion")
     return _advice(
         "tokenverify",

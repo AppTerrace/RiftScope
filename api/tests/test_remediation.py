@@ -592,6 +592,22 @@ ACCOUNT_CHECKS = [
         severity="critical",
         test_class="api_access_control",
     ),
+    _finding(
+        "API accepts a token with any signature once its header is changed",
+        param="alg (any signature)",
+        endpoint="/api/me",
+        cwe="CWE-347",
+        severity="critical",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API accepts a token signed with an empty secret",
+        param="alg (empty secret)",
+        endpoint="/api/me",
+        cwe="CWE-347",
+        severity="critical",
+        test_class="api_access_control",
+    ),
     # How long a session lasts and what names it (app/scanning/session_lifetime.py).
     _finding(
         "Earlier session stays signed in after another sign-in, and no page says so",
@@ -738,7 +754,7 @@ def test_the_advice_for_the_session_token_and_sign_in_findings_is_each_its_own()
         if t.startswith(("API accepts a token", "API reads a token", "API fetches a token"))
         or t.startswith("Token with a changed")
     ]
-    assert len(forged) == 6 and len({m["short_term"] for m in forged}) == 6
+    assert len(forged) == 8 and len({m["short_term"] for m in forged}) == 8
     assert len({m["permanent_fix"] for m in forged}) == 1
     assert "the forged token of the finding" in forged[0]["verify"][0]["run"]
     # A session that outlives its time, and one that outlives its password.
