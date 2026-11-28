@@ -4,6 +4,22 @@ For the person who runs the server. It covers a first installation with Docker
 Compose and what to do afterwards; `deploy/README.md` is the reference for
 every setting, the air-gapped installation and Coolify.
 
+## One installation, one testing firm
+
+An installation is for the people of one firm that tests. Its Admins, Leads
+and Testers see every client organization in it, and its settings — the scan
+configuration, the kill switch, the queue, the audit log, the notification
+channels — are the installation's, not a client's. A client's own people are
+given the *Client viewer* or *Developer* role, each pinned to their
+organization, and see nothing else.
+
+Do not share one installation between two firms that test, or hand a client's
+staff a tester's role in an installation that holds other clients: for that,
+run an installation each. Where an installation tests systems that are not
+its operator's own, set `RS_SCAN_DENIED_NETWORKS` to the installation's own
+networks (`deploy/README.md`), so that no project's switch for private
+addresses can turn a scan inward.
+
 ## What you need
 
 - A Linux host with Docker and the Compose plugin. Plan for 4 CPU cores, 8 GB

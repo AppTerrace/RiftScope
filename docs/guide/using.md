@@ -218,6 +218,30 @@ customer's: it goes to a model outside your installation only where the
 project's switch **Design documents may go to a model** is on. Switch it on
 only where the customer agreed.
 
+## How this stands against a standard for autonomous testing
+
+OWASP has a draft *Autonomous Penetration Testing Standard*, built on three
+things: a scope that is enforced, a person's oversight, and a record that
+can be audited. RiftScope was built on the same three before the draft
+existed, and where a customer or an auditor asks how a test that used
+automation was governed, this is the answer to give — each line names where
+to see it.
+
+| The draft asks for | In RiftScope | Where to see it |
+|---|---|---|
+| Authorization before anything is sent | Ownership verified, a signed Rules of Engagement on file, inside the window: asked when a scan is planned, approved, started, and every few seconds while it runs | The target's page says which part is missing; `docs/scan-flow.md` section 1 |
+| A scope the automation cannot leave | Every request of the built-in checks is held to the target's host, ports and resolved address before it is sent; the external engines send through a proxy that applies the same rules; an installation's own deny list stands above every project | `docs/scan-flow.md` section 3 |
+| A person's oversight | A person approves each plan, or once the limits of an engagement; never an API token. A person turns on anything that widens a project's scope | **Approvals**; the audit log |
+| No destructive action without consent | Tests that change the target need two separate authorizations, the project's and the scan's own; a plan says in capitals what it will leave behind | The plan's notes |
+| A way to stop | The kill switch halts all scanning within seconds; Stop ends one scan; a withdrawn authorization ends a running scan | **Scans** |
+| A model that cannot act alone | A model proposes; where a project allows it, a model may write a request, which the engine holds to its rules, sends and judges. Nothing a model says is a finding, and a model's doubt about a finding asks for a second look and dismisses nothing | *A model that writes requests*, above |
+| Findings that rest on evidence | Code decides what an answer showed; each finding keeps the request and the answer; what the engine was not sure of is listed apart as a lead | A finding's page; `docs/scan-flow.md` sections 12 and 13 |
+| A record that can be audited | An append-only log chained by hashes, with every plan, approval, start, stop and decision; every request a scan sent; every prompt and answer of a model | **Audit**; `GET /api/audit/export` |
+| Saying what was not tested | Coverage per check, a ledger per place, the cases left to a person | A scan's **Coverage**; a target's **Coverage** tab |
+
+The draft is not final, and RiftScope claims no conformance to it. The table
+is what to point at.
+
 ## What RiftScope leaves to you
 
 Business logic, a flow of several steps that depends on what the application
