@@ -136,6 +136,7 @@ function SettingsSummary({ project: e }: { project: Project }) {
         <SummaryRow label="Compliance frameworks">
           {frameworks.length ? frameworks.join(" · ") : `${e.compliance_frameworks.length}`}
         </SummaryRow>
+        <SummaryRow label="OWASP Top 10">{e.owasp_top10 ?? "2021"}</SummaryRow>
       </dl>
       <p className="border-t border-border px-3.5 py-2 text-xs text-fg-subtle">
         {e.status === "closed" ? "A closed project can't be changed." : "A Lead or Admin changes these."}
@@ -704,6 +705,12 @@ function DesignToModelSwitch({ project: e }: { project: Project }) {
  *  banks"): the list is shown when the count beside it is pointed at. */
 const plainName = (label: string) => label.replace(/\s*\(.*\)\s*$/, "");
 
+type Top10Edition = NonNullable<Project["owasp_top10"]>;
+const TOP10_EDITIONS: { value: Top10Edition; label: string }[] = [
+  { value: "2021", label: "2021" },
+  { value: "2025", label: "2025" },
+];
+
 /** Which compliance frameworks the project is held to: what a finding of it
  *  may be mapped to, and what its reports list. A bank is not a payment
  *  provider — a mapping to rules that do not bind the client is noise. */
@@ -731,6 +738,14 @@ function CompliancePanel({ project: e }: { project: Project }) {
     }
     choose.mutate(next);
   };
+  const edition = useMutation({
+    mutationFn: (year: Top10Edition) => api.patch<Project>(`/projects/${e.id}`, { owasp_top10: year }),
+    onSuccess: (p) => {
+      invalidateProject(qc, e.id);
+      toast(`Reports count by the Top 10:${p.owasp_top10 ?? "2021"}`, { tone: "success" });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
 
   return (
     <Panel>
@@ -740,6 +755,21 @@ function CompliancePanel({ project: e }: { project: Project }) {
         info="Findings are mapped to these, and reports list them. A mapping aids judgement; it is not legal advice."
       />
       <PanelBody>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-sm text-fg">
+            OWASP Top 10
+            <InfoTip label="About the OWASP Top 10 edition">
+              A report's table of findings by category is of this edition. A finding shows its category of both
+              editions whichever is chosen: 2021 as it was filed, 2025 from its weakness (CWE).
+            </InfoTip>
+          </span>
+          <Segmented<Top10Edition>
+            label="OWASP Top 10 edition"
+            value={e.owasp_top10 ?? "2021"}
+            onChange={(year) => year !== (e.owasp_top10 ?? "2021") && edition.mutate(year)}
+            options={TOP10_EDITIONS}
+          />
+        </div>
         <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
           {(catalog.data ?? []).map((f) => {
             const name = plainName(f.label);

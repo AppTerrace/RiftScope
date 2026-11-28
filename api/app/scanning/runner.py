@@ -2068,8 +2068,9 @@ def _run_scan(
             log.exception("confirming a reflection failed in scan %s", scan_id)
 
     # Pages the browser was asked whether their own script writes a
-    # parameter as markup (dom_xss.py), in this run.
+    # parameter as markup (dom_xss.py), in this run — and the views.
     dom_pages = 0
+    dom_views = 0
 
     def dom_xss_of(page_url: str, found: tuple[str, ...], settled: set[str]) -> None:
         """Where the crawl rendered pages, its browser is asked about the
@@ -2094,6 +2095,7 @@ def _run_scan(
         """…and about the views an application drawn in the browser keeps in
         the fragment: each with the parameters it was seen to hand on to the
         application's own API."""
+        nonlocal dom_views
         if renderer is None or crawler is None:
             return
         for page_url, route, name in dom_xss.views_to_ask(crawler.views):
@@ -2101,6 +2103,7 @@ def _run_scan(
                 return
             if client.would_skip(page_url) is not None:
                 continue
+            dom_views += 1
             try:
                 for rf in dom_xss.check_view(renderer, page_url, route, name):
                     keep(rf)
@@ -3309,6 +3312,16 @@ def _run_scan(
             ):
                 if key in check_ctx.graphql:
                     coverage[tc.value][key] = _storable(check_ctx.graphql[key])
+        if tc == TestClass.INPUT_REFLECTION:
+            # Whether the scan's browser was asked anything beside the check:
+            # the cases about a page's own script rest on it (app/methodology.py).
+            asked_browser = dom_pages + dom_views + confirmations
+            coverage[tc.value]["subtests"] = {
+                "browser": "ran"
+                if asked_browser
+                else "not_run: "
+                + ("the browser was asked about no page" if renderer is not None else "no browser")
+            }
         if tc == TestClass.API_EXPOSURE and check_ctx.found_specs:
             # A specification was served: the scan keeps it, and says where.
             coverage[tc.value]["spec"] = str(check_ctx.found_specs[0]["path"])[:300]

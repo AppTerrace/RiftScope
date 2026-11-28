@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy import delete, func, select
 
-from app import api_tokens, audit, compliance
+from app import api_tokens, audit, compliance, top10
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.entitlements import Feature, require_feature
@@ -136,6 +136,10 @@ def create_project(
         window_start=body.window_start,
         window_end=body.window_end,
         created_by=actor.id,
+        # What a project starts with, until somebody chooses otherwise: the
+        # current editions. (One that was there before keeps what it had.)
+        compliance_frameworks=list(compliance.NEW_PROJECT_FRAMEWORKS),
+        owasp_top10=top10.NEW_PROJECT_EDITION,
     )
     db.add(eng)
     db.flush()
@@ -218,6 +222,7 @@ def update_project(
         "allow_model_requests",
         "allow_design_to_model",
         "keep_screenshots",
+        "owasp_top10",
     ):
         if field in data:
             setattr(eng, field, data[field])

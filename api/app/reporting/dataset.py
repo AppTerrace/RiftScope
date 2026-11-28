@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
-from app import compliance, methodology, pentests, triage
+from app import compliance, methodology, pentests, top10, triage
 from app.ai.types import ProposalStatus
 from app.apk.scope import ApkScope
 from app.enums import (
@@ -110,19 +110,6 @@ CWE_NAMES = {
     "CWE-1275": "Cookie sent with cross-site requests (no SameSite)",
     "CWE-1392": "Default credentials",
     "CWE-1395": "Vulnerable third-party component",
-}
-
-OWASP_2021 = {
-    "A01": "Broken Access Control",
-    "A02": "Cryptographic Failures",
-    "A03": "Injection",
-    "A04": "Insecure Design",
-    "A05": "Security Misconfiguration",
-    "A06": "Vulnerable and Outdated Components",
-    "A07": "Identification and Authentication Failures",
-    "A08": "Software and Data Integrity Failures",
-    "A09": "Security Logging and Monitoring Failures",
-    "A10": "Server-Side Request Forgery",
 }
 
 
@@ -379,9 +366,54 @@ def _stats(findings: list[dict]) -> dict:
     }
 
 
-def _owasp_label(code: str) -> str:
-    key = code[:3].upper()
-    return f"{key} {OWASP_2021[key]}" if key in OWASP_2021 else code
+def _owasp_label(row: dict, lang: str, edition: str) -> str:
+    """A finding's OWASP categories in one line: of the edition the report
+    counts by first, then of the other, then of the API list. One filed under
+    another list (an app's, under the Mobile Top 10) is shown as written."""
+    filed = row["owasp"]
+    order = (edition, *(e for e in top10.EDITIONS if e != edition), top10.API_2023)
+    said = [top10.label(filed[key], lang) for key in order if filed.get(key)]
+    return " · ".join(said) or row["owasp_category"]
+
+
+def _top10(findings: list[dict], lang: str, edition: str) -> dict:
+    """The findings by category of one edition of the Top 10: every category
+    of the list, in its order, with the findings filed under it. A false
+    positive is in no row; a finding whose weakness is in no category of the
+    edition is counted beside the table, not left out in silence."""
+    rows: dict[str, dict] = {
+        code: {
+            "code": code,
+            "name": top10.name(code, lang),
+            "total": 0,
+            "open": 0,
+            "worst": None,
+            "refs": [],
+        }
+        for code in top10.categories(edition)
+    }
+    unfiled = 0
+    for f in findings:
+        if f["status"] == FindingStatus.FALSE_POSITIVE.value:
+            continue
+        row = rows.get(f["owasp"].get(edition, ""))
+        if row is None:
+            unfiled += 1
+            continue
+        row["total"] += 1
+        row["refs"].append(f["ref"])
+        if triage.is_active(FindingStatus(f["status"])):
+            row["open"] += 1
+        worst = row["worst"]
+        if worst is None or _SEV_RANK[Severity(f["severity"])] < _SEV_RANK[Severity(worst)]:
+            row["worst"] = f["severity"]
+    return {
+        "edition": edition,
+        "label": f"OWASP Top 10:{edition}",
+        "rows": list(rows.values()),
+        "filed": sum(row["total"] for row in rows.values()),
+        "unfiled": unfiled,
+    }
 
 
 def _risk_rating(stats: dict) -> str:
@@ -779,10 +811,13 @@ def _methodology(
                         "status": r["status"],
                         "status_label": r["status_label"],
                         "left": r["left"],
-                        # The sources that ran to the end, by what they are.
-                        "tested_by": [
-                            s["key"] for s in r["sources"] if s["state"] == methodology.RAN
-                        ],
+                        # The sources that ran to the end, by what they are:
+                        # a class, and the part of it where the case names one.
+                        "tested_by": list(
+                            dict.fromkeys(
+                                s["name"] for s in r["sources"] if s["state"] == methodology.RAN
+                            )
+                        ),
                         "finding_count": r["finding_count"],
                         "refs": [ref_by_id[f["id"]] for f in r["findings"] if f["id"] in ref_by_id],
                         "mark": (
@@ -838,6 +873,7 @@ def build_dataset(
     wanted = None if target_ids is None else set(target_ids)
     targets = [t for t in all_targets if wanted is None or t.id in wanted]
     host_by_id = {t.id: t.hostname for t in targets}
+    api_by_id = {t.id: t.type == TargetType.API for t in targets}
     stack_by_id = {t.id: t.tech_stack for t in targets}
     url_by_id = {t.id: t.base_url for t in targets}
 
@@ -864,6 +900,9 @@ def build_dataset(
             idx,
             url_by_id.get(f.target_id, ""),
         )
+        # Its category of each edition of the Top 10, and of the API list on
+        # a target that is an API (app/top10.py).
+        d["owasp"] = top10.shown(f.cwe, f.owasp_category, api=api_by_id.get(f.target_id, False))
         if lead:
             leads.append(d)
         elif observed or not triage.is_active(f.status):
@@ -881,6 +920,7 @@ def build_dataset(
     if with_proof:
         _attach_proof(db, current + unconfirmed)
     frameworks = compliance.chosen(project.compliance_frameworks)
+    edition = top10.edition_of(project.owasp_top10)
 
     def order(f: dict) -> tuple:
         return (
@@ -906,7 +946,7 @@ def build_dataset(
         # Kept under its old name: the DOCX, tracker and machine renderers read it.
         row["resolution"] = row["mitigation"]
         row["cwe_name"] = CWE_NAMES.get(row["cwe"], "")
-        row["owasp_label"] = _owasp_label(row["owasp_category"]) if row["owasp_category"] else ""
+        row["owasp_label"] = _owasp_label(row, lang, edition)
         # The controls it was mapped to, among the frameworks the project is
         # held to, and titled in the report's language.
         row["compliance"] = compliance.resolve(row["compliance"], lang, frameworks=frameworks)
@@ -988,6 +1028,9 @@ def build_dataset(
             if row["led_by"]
         ],
         "categories": _categories(current),
+        # The findings by category of the Top 10, in the edition the project
+        # counts by.
+        "owasp_top10": _top10(current, lang, edition),
         "compliance_summary": _compliance_summary(current),
         "matrix": _matrix(current),
         "coverage": {

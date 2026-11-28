@@ -143,6 +143,23 @@ finding whether it was **reported again**, is **no longer observed**, or was
 
 Reports are available in English and Bahasa Indonesia.
 
+**The standards a report is held to** are the project's choice (**Settings →
+Frameworks**):
+
+- **OWASP Top 10.** A finding shows its category of both lists, 2021 and
+  2025. The technical report's table *Findings by OWASP Top 10* is of one of
+  them: 2025 for a new project, and 2021 for a project that was there before
+  the choice, until you change it.
+- **Compliance frameworks.** PCI DSS, ISO/IEC 27001, OWASP ASVS 4.0.3 and
+  5.0, MASVS for a mobile app, OJK, Bank Indonesia, the personal data
+  protection law, and BSSN's regulation 4/2021 for a government system. A
+  new project starts with ASVS 5.0; an older one keeps 4.0.3 until you
+  change it. The two versions number their chapters differently, so a
+  control always says which version it is of.
+
+A mapping aids judgement. It is not an assessor's opinion, and not legal
+advice.
+
 ## Repeating a scan
 
 A **schedule** runs a scan of one target at set times: every N hours, daily,
@@ -248,3 +265,17 @@ Business logic, a flow of several steps that depends on what the application
 is for, and anything that needs outside knowledge are listed for a person to
 test, not passed over. The **Coverage** tab of a target shows, area by area,
 what was tested, what was found, and what still needs a person.
+
+Read a status as what was asked, not as a verdict on the application:
+
+- **Tested, nothing found** is said of four cases only, where a scan asks
+  what the case asks: the files for crawlers, the transport-security
+  header, the browser cache and cross-origin sharing.
+- **Partly tested** is every other case a scan reaches. The line under it
+  says what a scan did, and *For a person* says what is left.
+- A case rests on the part of a test that asks its question. A scan that
+  attacked the sign-in and found no one-time-code step has not tested
+  whether a code can be skipped; a scan in which ZAP only read has tested
+  none of the cases only ZAP's attack reaches; a page's own script is tested
+  only where the scan opened pages in a browser. *To test it* says what a
+  scan would have to be.

@@ -772,6 +772,8 @@ def test_a_rule_or_probe_switched_off_does_not_make_its_findings_gone(
     assert "x-frame-options" in first["engines"]["security_headers"]["rules"]
     assert "/.env" in first["engines"]["sensitive_files"]["paths"]
     assert "q" in first["engines"]["input_reflection"]["params"]
+    # No browser ran beside the reflection check, and the run says so.
+    assert first["engines"]["input_reflection"]["subtests"] == {"browser": "not_run: no browser"}
     rows = _rows(db, target)
     header = next(f for f in rows if f.param == "x-frame-options")
     env = next(f for f in rows if f.endpoint == "/.env")

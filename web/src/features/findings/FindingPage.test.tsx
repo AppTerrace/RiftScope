@@ -216,6 +216,12 @@ describe("FindingPage", () => {
     expect(await screen.findByRole("region", { name: "How to fix it" })).toBeInTheDocument();
   });
 
+  it("names the finding's category of both editions of the Top 10, and of the API list on an API", async () => {
+    serve(finding({ owasp_category: "A03:2021", owasp_2021: "A03:2021", owasp_2025: "A05:2025", owasp_api: "" }));
+    renderPage();
+    expect(await screen.findByText("OWASP A03:2021 / A05:2025")).toBeInTheDocument();
+  });
+
   it("shows the team's note first on Details", async () => {
     serve(finding({ triage_note: "Reproduced by hand: q=1%27 returns a MySQL error." }));
     renderPage(["findings:read"]);

@@ -1341,7 +1341,12 @@ approved scan, a schedule) is checked again when it starts.
     is the evidence of human review that an AI-governance audit asks for.
 - **Compliance mapping** *(done)*: a finding can carry the controls of the
   standards it bears on — PCI DSS v4.0.1, ISO/IEC 27001:2022 Annex A and OWASP
-  ASVS 4.0.3, with OWASP MASVS 2.1 in ASVS's place for a mobile app.
+  ASVS 4.0.3, with OWASP MASVS 2.1 in ASVS's place for a mobile app. (Since
+  28 November 2026 also OWASP ASVS 5.0.0, as a framework of its own that a
+  new project starts with, and Peraturan BSSN 4/2021 for a government
+  system; and a finding shows its OWASP Top 10 category of 2021 and of 2025
+  — `api/app/top10.py`, with the lists as they were fetched in
+  `api/app/standards/`.)
   - **The catalog** (`api/app/compliance.py`) holds the controls a finding can
     be mapped to and, per weakness class (its CWEs), the controls that class
     bears on; an unknown CWE falls back to the OWASP Top 10:2021 category, and
@@ -1381,7 +1386,11 @@ approved scan, a schedule) is checked again when it starts.
     Guide v4.2 and, for a target that is an API or has a function catalog, the
     OWASP API Security Top 10 2023. Each case names what tests it — built-in
     checks, destructive classes, input tests, the engines, the crawl — each
-    in full or only partly, and what is left for a person. Identifiers are
+    in full or only partly, and what is left for a person. (Since the audit
+    of 27 November 2026 a source can name the part of a class that asks the
+    case's question, ZAP's attack is a source apart from ZAP reading, and
+    requests a model wrote and a design's rules are sources of their own:
+    the module's docstring says how each is read.) Identifiers are
     OWASP's; titles are our own words, in English and Bahasa Indonesia
     (`reporting/methodology_text.py`). A test fails when a check, a class or
     an input test is named by no case.

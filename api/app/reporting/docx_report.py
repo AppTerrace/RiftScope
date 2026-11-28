@@ -929,6 +929,43 @@ def _priority_badge(cell: _Cell, priority: str | None, *, keep: bool = False) ->
     _run(p, priority.upper(), size=8, bold=True, mono=True, colour=colour)
 
 
+def _top10_table(ctx: _Ctx, dataset: dict) -> None:
+    """The findings by category of the OWASP Top 10, in the edition the
+    project counts by: every category of the list, also one with nothing
+    under it. Absent from a report with no finding to count."""
+    doc, lang = ctx.doc, ctx.lang
+    listed = dataset.get("owasp_top10") or {}
+    if not listed.get("filed") and not listed.get("unfiled"):
+        return
+    _gap(doc, 12)
+    _run(_body(doc, after=2), t(lang, "top10.title", list=listed["label"]), size=10, bold=True)
+    _body(doc, t(lang, "top10.text"), after=6)
+    table = _table(doc, [4300, 1000, 1000, 1300, 2300])
+    head = _row(table, header=True, height=20)
+    keys = ("top10.category", "top10.findings", "top10.open", "top10.worst", "top10.refs")
+    for cell, key in zip(head, keys, strict=True):
+        _shade(cell, INK)
+        _label(_cp(cell, pad=90), t(lang, key), colour=CARD)
+    _middle(*head)
+    rule: Edge = (0.5, LINE)
+    for row in listed["rows"]:
+        category, total, still_open, worst, refs = cells = _row(table, height=22)
+        _middle(*cells)
+        for cell in cells:
+            _edges(cell, bottom=rule)
+        named = f"{row['code']} {row['name']}"
+        _run(_cp(category, pad=90), named, size=8.5, bold=bool(row["total"]))
+        _run(_cp(total, pad=90), str(row["total"]), size=8.5, mono=True)
+        _run(_cp(still_open, pad=90), str(row["open"]), size=8.5, mono=True)
+        rated = t(lang, f"sev.{row['worst']}") if row["worst"] else "—"
+        _run(_cp(worst, pad=90), rated, size=8.5)
+        _run(_cp(refs, pad=90), ", ".join(row["refs"]) or "—", size=7, mono=True, colour=MUTED)
+    if listed["unfiled"]:
+        n = listed["unfiled"]
+        said = t(lang, "top10.unfiled.one" if n == 1 else "top10.unfiled.many", n=n)
+        _run(_body(doc, before=4), said, size=8, colour=MUTED)
+
+
 def _findings_table(ctx: _Ctx, findings: list[dict], *, leads: bool = False) -> None:
     """One row per finding under a dark header that repeats on every page.
     ``leads``: in place of a status, how sure the engine that reported it was."""
@@ -1453,6 +1490,7 @@ def render_docx(
         if dataset["findings"]:
             _gap(doc, 12)
             _findings_table(ctx, dataset["findings"])
+        _top10_table(ctx, dataset)
         paths = dataset.get("attack_paths") or []
         if paths:
             _heading(ctx, f"{t(lang, 'sec.attack_paths')} ({len(paths)})")
