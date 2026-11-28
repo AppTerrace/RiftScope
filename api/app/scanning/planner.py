@@ -72,6 +72,7 @@ from app.scanning.checks import (
     MAX_SCRIPT_FETCHES,
     MAX_SENSITIVE_CATCH_ALLS,
     MAX_SOURCE_MAP_PROBES,
+    NEVER_ABOVE_MEDIUM,
     WELL_KNOWN_REQUESTS,
 )
 from app.scanning.settings import ScanSettings, format_duration
@@ -213,6 +214,17 @@ def login_requests(target: Target) -> int:
     legs += bool(config.get("two_page_login"))
     legs += bool(config.get("totp_field")) and (config.get("totp_step") or "next") == "next"
     return legs * (MAX_LOGIN_REDIRECTS + 1)
+
+
+def _unwatched_credentials(target: Target) -> bool:
+    """Whether the target's credentials are pasted ones (a header, a cookie,
+    a key) with no logged-in check: a session nothing can verify or watch
+    (app/scanning/auth.py, ``is_logged_out``)."""
+    kind = getattr(target, "auth_kind", TargetAuthKind.NONE)
+    if kind in (None, TargetAuthKind.NONE, TargetAuthKind.FORM, TargetAuthKind.BROWSER):
+        return False
+    config = getattr(target, "auth_config", None) or {}
+    return not (config.get("logged_in_url") or "").strip()
 
 
 def estimate_requests(
@@ -799,6 +811,15 @@ def build_plan(
     else:
         # Copy: _INTENSITY_CHECKS holds shared module lists we must not mutate.
         selected = list(_INTENSITY_CHECKS[intensity])
+    # A Quick scan keeps High and Critical findings only. A check none of
+    # whose rules is rated above Medium can add nothing to it, so its requests
+    # are not sent — unless a person asked for that check by name.
+    below_floor = (
+        [c for c in selected if c in NEVER_ABOVE_MEDIUM]
+        if only_checks is None and _PROFILE_FLOOR[profile] == Severity.HIGH
+        else []
+    )
+    selected = [c for c in selected if c not in below_floor]
     # Out of band needs somewhere for the target to call. Without it the
     # check is not part of the plan — said below when it was asked for by name.
     oob_left_out = TestClass.OUT_OF_BAND in selected and not oob_available
@@ -966,6 +987,26 @@ def build_plan(
         notes.append(
             "Switched off in Scan configuration, not run: "
             + ", ".join(c.value.replace("_", " ") for c in skipped)
+        )
+    if _unwatched_credentials(target):
+        notes.append(
+            "NO LOGGED-IN CHECK: this target's credentials are sent as they were pasted, and "
+            "nothing is set that shows they are accepted. The scan cannot tell whether it is "
+            "signed in, nor notice the credentials expiring while it runs: what it reports "
+            "may be what a visitor reaches. Set a logged-in check on the target (an address "
+            "only a signed-in account is served) before relying on this scan."
+        )
+    if below_floor:
+        notes.append(
+            "Not run, since a Quick scan keeps High and Critical findings only and none of "
+            "their findings is rated above Medium: "
+            + ", ".join(c.value.replace("_", " ") for c in below_floor)
+            + ". A Full scan runs them."
+        )
+    if profile == ScanProfile.QUICK and not run_crawl:
+        notes.append(
+            "This Quick scan checks the base address only: it does not crawl unless asked to. "
+            "A Full scan crawls the application."
         )
     if rate < asked_rate:
         notes.append(

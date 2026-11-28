@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy import delete, func, select
 
-from app import audit, compliance
+from app import api_tokens, audit, compliance
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.entitlements import Feature, require_feature
@@ -158,6 +158,19 @@ def _require_draft(eng: Project) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, "A closed project cannot be changed")
 
 
+# The switches of a project that widen what its scans may reach or send, each
+# one a statement about what its Rules of Engagement allow.
+_SCOPE_SWITCHES = (
+    "allow_private_ips",
+    "allow_metadata_ip",
+    "allow_port_scan",
+    "allow_proof",
+    "filters_in_scope",
+    "allow_model_requests",
+    "allow_design_to_model",
+)
+
+
 @router.patch("/{project_id}", response_model=ProjectOut)
 def update_project(
     project_id: uuid.UUID,
@@ -169,6 +182,17 @@ def update_project(
     eng = get_project_or_404(db, actor, project_id)
     _require_draft(eng)
     data = body.model_dump(exclude_unset=True)
+    # A switch that widens what a scan of this project may reach or send is a
+    # person's to turn on, as the destructive grant is: never an API token's,
+    # whoever the token is of. Turning one off narrows, and a token may.
+    widened = [f for f in _SCOPE_SWITCHES if data.get(f) is True and not getattr(eng, f)]
+    if widened and api_tokens.request_token(request) is not None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "This change widens what the project's scans may do ("
+            + ", ".join(widened)
+            + "): it needs a signed-in person, not an API token",
+        )
     if eng.status == ProjectStatus.ACTIVE and (
         ("roe_signed_by" in data and not data["roe_signed_by"].strip())
         or ("roe_signed_on" in data and data["roe_signed_on"] is None)

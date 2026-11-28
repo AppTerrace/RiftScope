@@ -194,6 +194,34 @@ class TimeLimitReached(RequestBudgetExhausted):
         return f"the scan's time limit of {_span(self.seconds)} was reached"
 
 
+class SessionGone(RequestBudgetExhausted):
+    """The scan's own session is gone and cannot be had again: a credential
+    that was pasted for the target and is no longer taken, or a login that
+    was repeated as often as a run repeats one. What a scan asks after that
+    it asks as nobody — and a result that reads "completed" would pass for a
+    test of the account. So nothing more is asked: what was found is kept,
+    the stages not reached say why they did not run, and the run is partial."""
+
+    def __init__(self, why: str) -> None:
+        self.why = why
+        self.limit = 0
+        Exception.__init__(self, f"The scan's session is gone: {why}")
+
+    @property
+    def reached(self) -> str:
+        return (
+            f"the scan's session was lost and could not be established again ({self.why}): "
+            "nothing more was asked without it"
+        )
+
+
+# How many of its own requests a scan sends between two askings of the
+# logged-in check, where the target has one. A target that answers a dead
+# session with the pages it shows anybody (200, no redirect, no login form)
+# gives no other sign that the scan has become a visitor.
+SESSION_CHECK_EVERY = 250
+
+
 class TargetNotAnswering(RequestBudgetExhausted):
     """The target has left this many requests in a row unanswered — refused
     connections, timeouts. Asking on would take a timeout a request and look
@@ -1431,6 +1459,8 @@ class ScopedHttpClient:
         # it) and why, while it is lost; and the stretches it was lost for
         # before a later login brought it back: (lost at, why, back at).
         self._lost_at: int | None = None
+        # The request count at which the logged-in check was last asked.
+        self._session_checked_at = 0
         self._lost_why = ""
         self._session_gaps: list[tuple[int, str, int]] = []
         # Pages a redirect led to, by path: whether each holds a login form.
@@ -1737,6 +1767,7 @@ class ScopedHttpClient:
         if session is not None:
             self._label_of(session)  # ValueError for one this client was not handed
         self._halt_guard()
+        self._session_guard()
         skip = self.would_skip(url)
         if skip == "logout link":
             # Never follow a logout/session-ending link during a scan.
@@ -1837,6 +1868,62 @@ class ScopedHttpClient:
             self._session_gaps.append((self._lost_at, self._lost_why, self.request_count))
             self._lost_at = None
         return resp
+
+    def _session_guard(self) -> None:
+        """Before a request of the run: is the scan's own session still to be
+        had? Three things are looked at, none of which sends anything unless
+        the logged-in check is due.
+
+        A token that says it has ended is taken at its word. A session that
+        is lost and cannot be made again — pasted credentials, or a login
+        already repeated MAX_RELOGINS times — ends the asking
+        (:class:`SessionGone`). And every SESSION_CHECK_EVERY requests the
+        logged-in check is asked again, where the target has one."""
+        auth = self.auth
+        if auth is None or not auth.spec.active or not auth.established:
+            return
+        if self._lost_at is None and not auth.spec.signs_in:
+            ended = auth.expired()
+            if ended:
+                self._session_lost(ended)
+        if self._lost_at is not None and (not auth.spec.signs_in or self.relogins >= MAX_RELOGINS):
+            raise SessionGone(self._lost_why)
+        if (
+            auth.spec.logged_in_url
+            and self._lost_at is None
+            and self.request_count - self._session_checked_at >= SESSION_CHECK_EVERY
+        ):
+            self._session_checked_at = self.request_count
+            self._ask_the_check_again(auth)
+
+    def _ask_the_check_again(self, auth: AuthSession) -> None:
+        """Ask the target's logged-in check with the session as it stands. A
+        session that fails it is made again where it can be (a login); where
+        it cannot, or the login fails too, it is lost — and the guard that
+        called this ends the asking."""
+        seen_at = self.request_count
+        try:
+            auth._verify(self._login_send)
+            return
+        except AuthError as first:
+            why = str(first)
+        except (EgressDenied, RequestFailed):
+            return  # not asked, or not answered: that says nothing of the session
+        if auth.spec.signs_in and self.relogins < MAX_RELOGINS:
+            auth.invalidate()
+            self.relogins += 1
+            try:
+                auth.login(self._login_send)
+            except AuthError as again:
+                why = f"re-login failed: {again}"
+            else:
+                self._rescrub()
+                self._session_gaps.append(
+                    (seen_at, f"the logged-in check failed: {why}"[:300], self.request_count)
+                )
+                return
+        self._session_lost(f"the logged-in check no longer passes: {why}", seen_at)
+        raise SessionGone(self._lost_why)
 
     def _session_lost(self, why: str, at: int | None = None) -> None:
         if self._lost_at is None:

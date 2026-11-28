@@ -68,10 +68,16 @@ export function useScanForm(target: Target, { attack = false, enabled = true }: 
   const [advanced, setAdvanced] = useState(false);
   const [customChecks, setCustomChecks] = useState<TestClass[] | null>(null);
   const [rate, setRate] = useState("");
-  // Opt in to a bounded same-origin crawl; a Focus scan stays on its functions.
-  const [crawl, setCrawl] = useState(false);
+  // A bounded same-origin crawl. Until a person (or a preset) says yes or no,
+  // a Full scan crawls and a Quick scan does not: a Full scan that stays on
+  // the first page covers almost nothing of an application. A Focus scan
+  // stays on its functions whatever is set.
+  const [crawlChoice, setCrawl] = useState<boolean | null>(null);
+  const crawl = crawlChoice ?? profile === "full";
   // With the crawl: open each page in a browser too (a single-page app).
-  const [render, setRender] = useState(false);
+  // Unsaid, a scan that crawls does.
+  const [renderChoice, setRender] = useState<boolean | null>(null);
+  const render = renderChoice ?? true;
   // Opt in to a port scan of the target's host, and the ports it asks.
   const [portScan, setPortScan] = useState(false);
   const [ports, setPorts] = useState<string>(DEFAULT_PORTS);

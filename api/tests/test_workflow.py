@@ -14,7 +14,11 @@ def test_planner_profiles_and_intensity(make_target) -> None:
     # passive = reads of the base URL (headers, banner, cookies, CORS, page
     # content) and of the scripts it loads, the other scheme, the TLS
     # handshakes, security.txt and robots.txt
-    assert len(quick.test_classes) == 9
+    # — but for the other scheme: a Quick scan keeps High and Critical
+    # findings only, and leaves out a check that rates nothing above Medium
+    # (tests/test_quick_floor.py).
+    assert len(quick.test_classes) == 8
+    assert len(build_plan(ScanProfile.FULL, ScanIntensity.PASSIVE, t).test_classes) == 9
     full = build_plan(ScanProfile.FULL, ScanIntensity.THOROUGH, t)
     assert full.severity_floor == Severity.INFO
     # Thorough adds the active probes and enumeration. The out-of-band check

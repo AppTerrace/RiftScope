@@ -142,6 +142,23 @@ def _gate_refusal(e: TargetNotActionable) -> HTTPException:
     )
 
 
+def _crawls(body: ScanStartIn) -> bool:
+    """Whether the plan crawls: what the request says, and where it says
+    nothing, what its profile does by itself — a Full scan crawls, so that a
+    scan started with nothing chosen covers the application and not its
+    first page alone."""
+    if body.crawl is not None:
+        return body.crawl
+    return get_settings().scan_full_crawls and body.profile == ScanProfile.FULL
+
+
+def _renders(body: ScanStartIn) -> bool:
+    """Whether the crawl's pages are drawn in a browser too: as asked, and
+    left unsaid, whenever the plan crawls (the planner drops it where no
+    browser is installed, and says so)."""
+    return body.render if body.render is not None else _crawls(body)
+
+
 @router.post(
     "/targets/{target_id}/scans", response_model=ScanOut, status_code=status.HTTP_201_CREATED
 )
@@ -309,14 +326,14 @@ def _build(db: DbSession, target: Target, body: ScanStartIn) -> ScanPlan:
         settings=scan_settings.load(db),
         only_checks=[] if again else body.checks,
         rate_per_second=body.rate_per_second,
-        crawl=body.crawl and not again,
+        crawl=_crawls(body) and not again,
         use_zap=body.use_zap and not again,
         zap_available=engines.zap_available(),
         zap_active=body.zap_active and not again,
         port_scan=body.port_scan and not again,
         ports=netscan.parse_ports(body.ports),
         oob_available=bool(oast_tokens.public_url()),
-        render=body.render and not again,
+        render=_renders(body) and not again,
         render_available=render.available(),
         input_test_plan=input_plan,
         # The destructive authorization of a run of input tests is for their

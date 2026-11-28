@@ -30,11 +30,13 @@ leave the egress boundary and are scrubbed from evidence and request logs
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -197,6 +199,45 @@ MIN_CAPTURED_SECRET_LENGTH = 8
 
 # The shortest part of a stated secret worth masking by itself.
 MIN_SECRET_FRAGMENT = 8
+
+
+def _token_claims(value: str) -> dict | None:
+    """The claims of ``value`` where it is a signed token of three parts whose
+    first two are JSON objects (a JWT), else None. Nothing is verified: this
+    reads what the token says of itself."""
+    parts = value.strip().split(".")
+    if len(parts) != 3 or not all(parts[:2]):
+        return None
+    decoded: list[dict] = []
+    for part in parts[:2]:
+        try:
+            obj = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        except (ValueError, binascii.Error, UnicodeDecodeError):
+            return None
+        if not isinstance(obj, dict):
+            return None
+        decoded.append(obj)
+    return decoded[1] if "alg" in decoded[0] else None
+
+
+def token_expiry(values: Iterable[str]) -> float | None:
+    """When the first of ``values`` to end says it ends, in seconds since the
+    epoch: the ``exp`` claim of each that is a signed token. None where none
+    states one. A credential that is no such token says nothing here."""
+    ends: list[float] = []
+    for value in values:
+        # A header's value may lead with its scheme ("Bearer eyJ…").
+        for candidate in (value, value.strip().rpartition(" ")[2]):
+            claims = _token_claims(candidate)
+            exp = (claims or {}).get("exp")
+            if isinstance(exp, int | float) and not isinstance(exp, bool) and exp > 0:
+                ends.append(float(exp))
+                break
+    return min(ends) if ends else None
+
+
+def _when(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def secret_fragments(secret: str) -> list[str]:
@@ -457,6 +498,15 @@ class AuthSession:
             if without_code:
                 return
         else:
+            # A token that says it has ended is not sent to find out: a scan
+            # with it would test as nobody, and "completed" would say nothing
+            # of that. The scan fails here, before anything is tested.
+            ended = self.expires_at
+            if ended is not None and ended <= time.time():
+                raise AuthError(
+                    f"the token given to this target says it expired on {_when(ended)}: "
+                    "give the target a current one"
+                )
             self._verify(send)
             self._logged_in = True
             if self.verified:
@@ -1201,6 +1251,29 @@ class AuthSession:
     def cookie_header(self) -> str:
         """The full cookie header an external engine should send, or ""."""
         return self._cookie_header()
+
+    @property
+    def expires_at(self) -> float | None:
+        """When the credentials this session sends say they end (seconds
+        since the epoch), or None where none of them says: the ``exp`` of a
+        signed token among what was pasted for the target or what a login
+        answered with."""
+        sent = [
+            *self.spec.static_headers.values(),
+            *self.spec.static_query.values(),
+            *self._cookies.values(),
+        ]
+        if self._token:
+            sent.append(self._token)
+        return token_expiry(sent)
+
+    def expired(self) -> str:
+        """ "" while the credentials stand by what they say of themselves,
+        else a sentence saying when they ended."""
+        ended = self.expires_at
+        if ended is None or ended > time.time():
+            return ""
+        return f"the scan's token expired at {_when(ended)}"
 
     def engine_headers(self) -> dict[str, str]:
         """Static headers plus the live cookie jar, for Nuclei/ZAP (-H)."""

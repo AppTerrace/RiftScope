@@ -17,10 +17,13 @@ Deny-by-default:
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urlsplit
+
+from app.config import get_settings
 
 # Addresses that answer for the cloud platform itself, not for anything the
 # customer runs there: the metadata services (the link-local address most
@@ -109,6 +112,35 @@ class EgressDecision:
     reasons: list[str] = field(default_factory=list)
 
 
+@functools.lru_cache(maxsize=8)
+def _denied_networks(raw: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """The operator's deny list, parsed. An entry that is no network refuses
+    every address: a list that cannot be read must not be read as empty."""
+    out = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            out.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            return (ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0"))
+    return tuple(out)
+
+
+def _denied_here(ip: str) -> bool:
+    """Whether ``ip`` is on the installation's deny list
+    (``RS_SCAN_DENIED_NETWORKS``): above every project's own switches."""
+    raw = get_settings().scan_denied_networks
+    if not raw.strip():
+        return False
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(address.version == net.version and address in net for net in _denied_networks(raw))
+
+
 def ip_category(ip: str) -> str | None:
     """Return the blocking category for an IP, or None if it is a public address."""
     try:
@@ -173,7 +205,12 @@ def evaluate(
 
     for ip in resolved_ips:
         category = ip_category(ip)
-        if category == "metadata" and not ctx.allow_metadata_ip:
+        if _denied_here(ip):
+            reasons.append(
+                f"{ip} is on this installation's list of addresses no scan may reach "
+                "(RS_SCAN_DENIED_NETWORKS): no project can allow it"
+            )
+        elif category == "metadata" and not ctx.allow_metadata_ip:
             reasons.append(f"cloud metadata address {ip} is blocked (RoE does not authorize it)")
         elif (
             category in ("private", "loopback", "link-local", "reserved")

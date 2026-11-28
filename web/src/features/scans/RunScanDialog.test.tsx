@@ -104,20 +104,38 @@ describe("RunScanDialog · rendering the crawl's pages", () => {
     return bodies;
   }
 
-  it("offers it with the crawl, where a browser is installed, and asks for both", async () => {
+  it("a Full scan crawls and renders unless a person switches either off", async () => {
     const bodies = await opened({ render: { available: true } });
-    // Part of the crawl: not offered until there is one.
-    expect(screen.queryByRole("switch", { name: "Render pages in a browser" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("switch", { name: "Crawl the site first" }));
-    await userEvent.click(await screen.findByRole("switch", { name: "Render pages in a browser" }));
+    // Both are on before anything is touched: a Full scan that stays on the
+    // first page covers almost nothing of an application.
+    expect(screen.getByRole("switch", { name: "Crawl the site first" })).toBeChecked();
+    expect(await screen.findByRole("switch", { name: "Render pages in a browser" })).toBeChecked();
     await userEvent.click(screen.getByRole("button", { name: "Review the plan" }));
     await vi.waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ crawl: true, render: true });
   });
 
-  it("does not offer it where there is no browser", async () => {
-    const bodies = await opened({});
+  it("rendering is part of the crawl: switched off with it, and by itself", async () => {
+    const bodies = await opened({ render: { available: true } });
+    await userEvent.click(await screen.findByRole("switch", { name: "Render pages in a browser" }));
+    await userEvent.click(screen.getByRole("button", { name: "Review the plan" }));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ crawl: true, render: false });
+  });
+
+  it("a person who switches the crawl off is heard", async () => {
+    const bodies = await opened({ render: { available: true } });
     await userEvent.click(screen.getByRole("switch", { name: "Crawl the site first" }));
+    // Part of the crawl: not offered without one.
+    expect(screen.queryByRole("switch", { name: "Render pages in a browser" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Review the plan" }));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ crawl: false, render: false });
+  });
+
+  it("does not offer rendering where there is no browser", async () => {
+    const bodies = await opened({});
+    expect(screen.getByRole("switch", { name: "Crawl the site first" })).toBeChecked();
     expect(screen.queryByRole("switch", { name: "Render pages in a browser" })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Review the plan" }));
     await vi.waitFor(() => expect(bodies).toHaveLength(1));

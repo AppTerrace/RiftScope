@@ -579,14 +579,17 @@ class ScanStartIn(BaseModel):
     checks: list[TestClass] | None = None
     # Requests per second for this scan, instead of the intensity's configured rate.
     rate_per_second: float | None = Field(default=None, ge=0.1, le=50.0)
-    # Opt in to a bounded, same-origin crawl (GET only) before the checks: the
-    # per-page checks then run on every page it discovers. Not for Focus scans,
+    # A bounded, same-origin crawl (GET only) before the checks: the per-page
+    # checks then run on every page it discovers. Left unsaid, a Full scan
+    # crawls and a Quick scan does not (``RS_SCAN_FULL_CRAWLS``); true and
+    # false are a person's own choice either way. Never for a Focus scan,
     # whose scope is the approved functions.
-    crawl: bool = False
+    crawl: bool | None = None
     # With a crawl: also render each page in a browser, so that links and
     # requests a page only makes from its scripts are found (a single-page
-    # app). Honored only when a browser is installed; ignored without a crawl.
-    render: bool = False
+    # app). Left unsaid, a scan that crawls renders. Honored only when a
+    # browser is installed; ignored without a crawl.
+    render: bool | None = None
     # Opt in to a port scan of the target's host (its network services).
     # Honored only when the project's Rules of Engagement authorize one;
     # rejected otherwise at scan creation. A target that is a network range

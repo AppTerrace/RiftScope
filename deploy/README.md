@@ -675,6 +675,8 @@ The two processes share only the database:
 |---------|---------|---------|
 | `RS_SCAN_WORKER` | `embedded` | `embedded`: the api runs scans. `external`: only a worker does. |
 | `RS_SCAN_WORKER_ID` | `worker` | The name a worker claims scans under. Give each worker its own if you run more than one, so a restarting worker only closes out its own scans. |
+| `RS_SCAN_FULL_CRAWLS` | `true` | Whether a Full scan crawls (and renders, where a browser is installed) when whoever plans it says neither yes nor no. `false` keeps such a scan to the base address, as before. A Quick scan and a Focus scan never crawl unless asked to. |
+| `RS_SCAN_DENIED_NETWORKS` | *(empty)* | Networks no scan of this installation may reach, whatever a project's Rules of Engagement switches say: CIDR blocks separated by commas, e.g. `10.0.0.0/8, 192.168.50.0/24, fd00::/8`. The ownership check obeys it too. Set it to the installation's own networks when it tests other people's systems. A list that cannot be read refuses every address. |
 | `RS_SCAN_ALLOW_ENV_PROXY` | `false` | Whether a scan may go through an outbound proxy named in the environment of the process that scans (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`). Through one, a scan cannot hold its connection to the address it vetted — the proxy looks the name up again — so by default such a request is refused and the scan says so. Prefer `NO_PROXY` for the targets. |
 | `RS_SCAN_POLL_SECONDS` | `2` | How often the executor looks for queued scans, stop requests and the kill switch. This is the worst-case delay before a Stop or the kill switch reaches a scan run by the worker. |
 | `RS_SCHEDULE_TICK_SECONDS` | `30` | How often due schedules are checked. |

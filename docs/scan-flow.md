@@ -62,7 +62,7 @@ stateDiagram-v2
 | Step | Who | What is checked |
 |---|---|---|
 | Plan | a user with `scans:run` | kill switch, license, the gate, destructive grant; the plan is a pure function of profile, intensity and Scan configuration |
-| Approve | a human (never an API token) | kill switch, license, the gate again, destructive grant again, four-eyes policy |
+| Approve | a human (never an API token) | kill switch, license, the gate again, the proof of ownership asked for again (a DNS record or a challenge file; a signed letter stands), destructive grant again, four-eyes policy |
 | Start | the dispatcher | concurrency limit, one scan per target, kill switch, the gate again, license again |
 | Run | the executor | the gate every poll; every request passes the chain in section 3 |
 
@@ -301,6 +301,15 @@ found is kept, and the run says what it did not get to:
   pacing: after three waits in a row that changed nothing, no more are kept
   until it answers once.
 
+A fourth limit is the scan's own session (`transport.py`, `_session_guard`).
+A session that is lost and cannot be made again — credentials pasted for the
+target that it no longer takes, a token past the expiry it states, a login
+already repeated five times — ends the asking as a spent budget does: what a
+scan asked after that it would ask as nobody, and "completed" would pass for a
+test of the account. Where the target has a logged-in check it is asked again
+every 250 requests, since a target may answer a dead session with the pages it
+shows anybody.
+
 The request budget and the rate bind an external engine too: the scope proxy
 lets through what is left of the budget when the engine starts, paces what it
 lets through at the rate the engine was told, and keeps what was asked for
@@ -429,6 +438,7 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 | An engine reached its time limit | `completed`, partial | kept |
 | Executor shut down (SIGTERM) | `failed`, *Interrupted* | kept |
 | Executor could not read the kill switch | `failed`, *Interrupted* | kept |
+| The scan's session was lost for good | `completed`, partial | kept; nothing more is asked |
 | Target answered nothing, or login failed | `failed` | none to keep |
 | Executor died (killed, crashed, host lost) | `failed`, *Interrupted* | kept, up to the last stage that ended: each stage writes down what it found as it ends (`scan_checkpoints`), and whoever closes the scan out stores it. What the stage at work had found so far is lost |
 | The run's own store failed | `failed` | kept, from the same checkpoints |

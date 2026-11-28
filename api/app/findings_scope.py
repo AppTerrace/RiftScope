@@ -26,7 +26,7 @@ import uuid
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.apk.scope import ApkScope
 from app.enums import DestructiveClass, LatestRun, ScanEngine, ScanStatus, Severity, TestClass
@@ -82,6 +82,14 @@ class LatestScans(dict[uuid.UUID, Scan]):
     def __init__(self, *args: object, **kwargs: object) -> None:
         super().__init__(*args, **kwargs)
         self.rounds: dict[uuid.UUID, list[Scan]] = {}
+        # A target's completed scans before its latest run, newest first
+        # (MAX_EARLIER of them): what looked before the latest scan did.
+        self.earlier: dict[uuid.UUID, list[Scan]] = {}
+
+
+# How many of a target's completed scans before its latest run are read to
+# say whether one of them looked for a finding and no longer saw it.
+MAX_EARLIER = 25
 
 
 def latest_scans(db: Session, target_ids: set[uuid.UUID]) -> LatestScans:
@@ -105,6 +113,27 @@ def latest_scans(db: Session, target_ids: set[uuid.UUID]) -> LatestScans:
         )
         for r in rounds:
             latest.rounds.setdefault(r.target_id, []).append(r)
+    # The scans before the latest run. A narrow scan — a Quick scan, a round
+    # of input tests, a Focus scan of three functions — says nothing of most
+    # findings; the wider scan before it may have looked and no longer seen
+    # them, and that is not undone by a later scan that did not look.
+    in_the_run = {r.id for rs in latest.rounds.values() for r in rs} | {
+        s.id for s in latest.values()
+    }
+    older = db.scalars(
+        select(Scan)
+        .where(
+            Scan.target_id.in_(target_ids),
+            Scan.status == ScanStatus.COMPLETED,
+            Scan.id.notin_(in_the_run),
+        )
+        .options(defer(Scan.finding_ids), defer(Scan.summary), defer(Scan.timeline))
+        .order_by(Scan.target_id, Scan.finished_at.desc().nulls_last(), Scan.created_at.desc())
+    )
+    for scan in older:
+        kept = latest.earlier.setdefault(scan.target_id, [])
+        if len(kept) < MAX_EARLIER:
+            kept.append(scan)
     return latest
 
 
@@ -390,7 +419,21 @@ def latest_run(f: Finding, latest: dict[uuid.UUID, Scan], apk: ApkScope | None =
     if scan.finished_at is not None and f.last_seen_at > scan.finished_at:
         return LatestRun.REPORTED  # seen since then
     looked = any(s.status == ScanStatus.COMPLETED and could_reobserve(s, f) for s in run)
-    return LatestRun.NO_LONGER_OBSERVED if looked else LatestRun.NOT_CHECKED
+    if looked:
+        return LatestRun.NO_LONGER_OBSERVED
+    # The latest run did not look. An earlier one, since the finding was last
+    # seen, may have — a full scan that no longer saw it, followed by a narrow
+    # one. What decides is the newest run that could have seen it, not the
+    # newest run: a fixed finding does not come back because somebody then
+    # scanned something else.
+    for earlier in getattr(latest, "earlier", {}).get(f.target_id) or ():
+        if earlier.id == f.last_scan_id:
+            break  # the scan that last reported it: nothing before it is news
+        if earlier.finished_at is not None and f.last_seen_at > earlier.finished_at:
+            break  # seen since this scan ended, and so since every older one
+        if _looked_again(earlier, f):
+            return LatestRun.NO_LONGER_OBSERVED
+    return LatestRun.NOT_CHECKED
 
 
 def in_latest_scan(f: Finding, latest: dict[uuid.UUID, Scan], apk: ApkScope | None = None) -> bool:

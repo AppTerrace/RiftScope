@@ -148,6 +148,7 @@ from app.scanning.transport import (
     RequestRecord,
     ScanHalted,
     ScopedHttpClient,
+    SessionGone,
     TargetNotAnswering,
     TimeLimitReached,
     _merge_headers,
@@ -963,6 +964,25 @@ def _turned_away(
     return parts
 
 
+def _login_note(client: ScopedHttpClient) -> str:
+    """What the login stage says beside "done": that nothing showed the
+    credentials are accepted, and when the token the scan carries says it
+    ends, where that is before the scan's own time is up."""
+    said = [client.session_note] if client.session_state == "unverified" else []
+    auth = client.auth
+    ends = auth.expires_at if auth is not None else None
+    left = client.seconds_left
+    if ends is not None and (left is None or ends - time.time() < left):
+        minutes = max(0, int((ends - time.time()) // 60))
+        renews = (
+            "the scan signs in again when it does"
+            if auth is not None and auth.spec.signs_in
+            else "the scan ends its asking when it does"
+        )
+        said.append(f"the scan's token says it expires in {minutes} minute(s); {renews}")
+    return "; ".join(part for part in said if part)
+
+
 def _unseen(
     records: list[RequestRecord],
     silence_is_an_answer: bool = False,
@@ -1573,7 +1593,7 @@ def _run_scan(
             requests=client.request_count,
             # Nothing showed that the credentials are accepted: said where the
             # login is reported, so "0 findings behind the login" is read with it.
-            detail=client.session_note if client.session_state == "unverified" else "",
+            detail=_login_note(client),
         )
 
     # The accounts the run can ask as: its own, and each further one that
@@ -2187,7 +2207,7 @@ def _run_scan(
             budget_spent = True
             spent_why = (
                 e.reached
-                if isinstance(e, TimeLimitReached | TargetNotAnswering)
+                if isinstance(e, TimeLimitReached | TargetNotAnswering | SessionGone)
                 else "the request budget was reached"
             )
         if e.reached not in partial:

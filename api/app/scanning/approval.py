@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, entitlements
+from app import audit, entitlements, verification
 from app.db import get_sessionmaker
 from app.enums import ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
@@ -98,6 +98,36 @@ def approve(db: Session, scan: Scan, actor: User, *, note: str = "", ip: str = "
         raise Refused(
             409, {"message": "Target is no longer actionable", "reasons": e.reasons}
         ) from e
+    # Is the target still its owner's to offer? A proof that can be asked for
+    # again — a DNS record, a challenge file — is asked for again before a
+    # person's approval lets anything be sent. One that is gone refuses the
+    # approval and leaves the plan waiting: put the record back, or verify
+    # the target again, and approve then.
+    again = verification.proven_again(scan.target)
+    if again is not None and not again.ok:
+        audit.record(
+            db,
+            actor=actor,
+            action="target.ownership_not_proven_again",
+            entity_type="target",
+            entity_id=scan.target_id,
+            project_id=scan.project_id,
+            target_id=scan.target_id,
+            ip=ip,
+            details={"scan_id": str(scan.id), "detail": again.detail[:300]},
+        )
+        db.commit()
+        raise Refused(
+            409,
+            {
+                "message": "Ownership of the target could not be proven again",
+                "reasons": [
+                    f"{again.detail}. The proof this target was verified by is asked for "
+                    "again before a scan is approved: restore it, or verify the target "
+                    "again, then approve."
+                ],
+            },
+        )
     # Is it still the plan on the screen? What a plan does not freeze — the
     # probe lists, the target's settings and credentials, the functions a Focus
     # plan is scoped to — may have changed since it was made. Then nobody has

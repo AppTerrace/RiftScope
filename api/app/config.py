@@ -138,6 +138,21 @@ class Settings(BaseSettings):
     # NO_PROXY), the scan's requests are refused, and say so. True lets a scan
     # go through that proxy knowingly, as it silently did before.
     scan_allow_env_proxy: bool = False
+    # Addresses no scan of this installation may reach, whatever a project's
+    # Rules of Engagement switches say: networks in CIDR form, separated by
+    # commas ("10.0.0.0/8, 192.168.50.0/24, fd00::/8"). A project's switch
+    # for private addresses is set by its Lead; this list is the operator's,
+    # read from the environment, and nothing in the application changes it.
+    # Put the installation's own network here when it tests other people's.
+    scan_denied_networks: str = ""
+    # Whether a Full scan crawls (and, where a browser is installed, draws
+    # its pages in it) when whoever plans it says neither yes nor no. A scan
+    # that does not crawl checks the base address and nothing else: on a
+    # test application that was 1 known weakness of 15 found, against 6 with
+    # the crawl (docs/pentest-readiness-review-2026-11-27.md). A Quick scan
+    # and a Focus scan do not crawl unless asked to; false keeps a Full scan
+    # to one page too, as it was.
+    scan_full_crawls: bool = True
     # How often the executor checks for due scan schedules, and for a due
     # automatic check for definitions (app/offline/agent.py).
     schedule_tick_seconds: float = Field(default=30.0, ge=1.0, le=3600.0)

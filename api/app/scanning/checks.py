@@ -3808,6 +3808,25 @@ def check_session_management(
     )
 
 
+# The checks every rule of which is rated Medium or below, and whose requests
+# feed no other check. A Quick scan keeps High and Critical findings only, so
+# these could add nothing to it: it does not run them (planner.build_plan),
+# and says so in its plan. Each is a check whose severities are written out
+# in its own code; one that takes a severity from a rule, a feed or a
+# variable is not here, whatever it usually reports, nor is one that others
+# read from (the page content, the files a site publishes, the error page,
+# a served API description). tests/test_quick_floor.py holds this list to
+# the code.
+NEVER_ABOVE_MEDIUM = frozenset(
+    {
+        TestClass.HTTP_METHODS,
+        TestClass.HOST_HEADER,
+        TestClass.TRANSPORT_SECURITY,
+        TestClass.OPEN_REDIRECT,
+        TestClass.DIRECTORY_LISTING,
+    }
+)
+
 CHECKS = {
     TestClass.HOST_DISCOVERY: check_host_discovery,
     TestClass.NETWORK_SERVICES: check_network_services,

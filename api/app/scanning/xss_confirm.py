@@ -29,7 +29,7 @@ import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from app.enums import Confidence
+from app.enums import Confidence, Severity
 from app.scanning.normalize import RawFinding
 
 if TYPE_CHECKING:
@@ -94,6 +94,11 @@ def confirm(renderer: Renderer, page_url: str, param: str) -> Confirmation:
     return out
 
 
+# The vector of a script that ran in a visitor's browser, the same the DOM
+# check files (dom_xss.py): 8.2, High.
+CONFIRMED_VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:L/A:N"
+
+
 def apply(finding: RawFinding, result: Confirmation) -> None:
     """Write what the browser showed into the reflection check's finding."""
     if result.ran:
@@ -105,6 +110,13 @@ def apply(finding: RawFinding, result: Confirmation) -> None:
             "reflected XSS.",
         )
         finding.confidence = Confidence.HIGH
+        # A script that ran is rated as the page's own script writing a
+        # parameter into the page is (dom_xss.py): the same thing happens in
+        # the visitor's browser whichever side wrote the markup. One weakness,
+        # one severity — and a Quick scan, which keeps High and Critical
+        # findings only, keeps a script injection a browser confirmed.
+        finding.severity = Severity.HIGH
+        finding.cvss_vector = CONFIRMED_VECTOR
         finding.evidence += (
             f"\nConfirmed in a browser: with {finding.param}={result.value!r} (made for "
             f"{result.context}) the page ran the script, which set one variable and did "

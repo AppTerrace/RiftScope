@@ -16,7 +16,10 @@ export const ATTACKERS: { key: AttackerKey; label: string; aside: string; recipe
     key: "signed_in",
     label: "Signed-in user",
     aside: "one account: what a customer can reach",
-    recipe: { profile: "full", intensity: "thorough", checks: null, rate_per_second: null, use_nuclei: false, options: { crawl: true, render: true } },
+    // Thorough's checks at Active's pace: at Thorough's own eight requests a
+    // second a sign-in in the scan's browser was seen to fail, and a scan
+    // that cannot sign in tests nothing of what this attacker reaches.
+    recipe: { profile: "full", intensity: "thorough", checks: null, rate_per_second: 4, use_nuclei: false, options: { crawl: true, render: true } },
   },
   {
     key: "two_users",

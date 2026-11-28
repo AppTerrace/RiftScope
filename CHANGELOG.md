@@ -7,6 +7,48 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Changed
+- **A Full scan crawls unless you switch the crawl off**, and draws its pages
+  in a browser where one is installed. Started with nothing chosen, a Full
+  scan used to check the base address alone: on a test application that was
+  1 known weakness of 15 found, against 6 with the crawl. A Quick scan and a
+  Focus scan do not crawl unless asked to, and a Quick scan's plan says so.
+  `RS_SCAN_FULL_CRAWLS=false` keeps a Full scan to one page as before. A
+  schedule, a preset and a pentest's rounds say what they do themselves and
+  are unchanged.
+- **A Quick scan no longer sends what it would throw away.** The checks none
+  of whose findings is rated above Medium (HTTP methods, the Host header,
+  the other scheme, open redirects, directory listings) are left out of its
+  plan, which names them; ask for one by name and it runs. A script
+  injection the scan's browser confirmed is now rated High, as the same
+  weakness is where a page's own script writes it, so a Quick scan keeps it.
+- **A scan does not go on as nobody.** A session that is lost and cannot be
+  made again — credentials pasted for the target that it no longer takes, or
+  a login repeated as often as a run repeats one — ends the asking: what was
+  found is kept, the checks not reached say why, and the result is partial.
+  Before, the scan went on signed out and could end "completed". A token
+  that says it has expired fails the sign-in before anything is tested; one
+  that expires mid-scan ends it then. Where the target has a logged-in
+  check, it is asked again every 250 requests. A plan for a target whose
+  pasted credentials have no logged-in check says so in capitals.
+- **A fixed finding stays fixed.** Whether a finding is current is decided
+  by the newest scan that could have seen it, not by the newest scan: a full
+  scan that no longer saw it, followed by a Quick scan or a round of input
+  tests, used to bring it back as current in every list and report.
+- **The switches that widen a project's scope are a person's to turn on.**
+  Private addresses, the metadata address, port scans, proof of impact,
+  filters in scope, a model's requests and a design document to a model can
+  no longer be switched on with an API token (switching one off still can).
+- **Ownership is asked about again at approval.** A target verified by a DNS
+  record or a challenge file has that proof asked for again before a scan of
+  it is approved; where it is gone, the approval is refused and the plan
+  waits. A target verified by a signed letter is unchanged.
+- The "Signed-in user" recipe of *Attack as* runs Thorough's checks at four
+  requests a second, not eight: at eight a sign-in in the scan's browser was
+  seen to fail.
+- A report's method paragraph says only what its scans and findings show:
+  how many findings a person confirmed, which engines ran, whether a model
+  drafted anything. It no longer states that "a human reviewer … confirmed
+  each finding" whatever happened.
 - The model for reading findings is now the **reading** seat (Admin → AI
   settings → *A model for each kind of work*); `RS_AI_BULK_MODEL` still
   works. Triage of a finding rated High or Critical, or of an unconfirmed
