@@ -129,6 +129,52 @@ be shown to the person who has to fix it. A later scan says of each earlier
 finding whether it was **reported again**, is **no longer observed**, or was
 **not checked** this time.
 
+### Retesting a fix
+
+Every finding can be retested. How depends on what found it, and the
+finding's page offers the right action:
+
+| What found it | Retest |
+|---|---|
+| A built-in check that only reads, a Nuclei template, a check that asks as an account (the access matrix, the session check), or a passive ZAP alert that one of RiftScope's own checks also covers (headers, cookies, CORS, banners) | **Retest this check**: the engine asks again, at once, for that finding alone. |
+| A class that changes the target (SQL injection, command injection, file upload, brute force, API access control, API input validation) | **Plan a retest**: a plan of that class alone, aimed at where the finding was found. It waits for approval like any plan, and is made only where the project has destructive testing granted. |
+| A person (written by hand or imported), or anything the engine cannot ask again: the page says why | **Record retest**: you retest by hand and record what you found. |
+
+- The engine's retest of an account check's finding signs in the accounts the
+  finding names. Where one of them can no longer sign in, the retest says so
+  and moves nothing.
+- A plan's scan that ends closes the finding where the class attacked the
+  finding's place and no longer found it, and reopens it where it did. A
+  rejected plan, or one that could not reach the place, moves nothing.
+- **Record retest** (under More where it is not the main button) takes the
+  outcome — *Fixed*, *Still there* or *Could not tell* — what you did, and up
+  to five files as evidence. The files are attached to the finding, marked
+  as the retest's. A Tester, a Lead or an Admin records it, signed in: an API
+  token cannot.
+- The outcome moves the finding as a person may move it: *Fixed* closes a
+  finding whose fix is claimed, *Still there* reopens a closed one and leaves
+  an open one open, *Could not tell* moves nothing.
+- Every retest, the engine's, a plan's and yours, is listed under
+  **History → Retests** with its outcome, who and when.
+
+### A retest round
+
+The project's **Retests** tab → **Start a round** looks at several findings
+again together: those whose fix is claimed (of every target, or of one),
+every finding of a report that is still open, or the findings you choose.
+
+- The engine retests what it can by itself, one finding after the other. It
+  waits while a scan runs on a finding's target.
+- Each finding that needs a plan gets one, which waits for approval.
+- Each finding only a person can retest is listed as theirs, with **Record
+  retest** beside it.
+
+The round shows each finding as *Waiting*, *Running*, *Fixed*, *Still there*,
+*Could not tell*, *Needs a plan* or *Needs a person*, and keeps who started it
+and when. A round the kill switch or a restart stopped is resumed with **Take
+up again**. A report's JSON export carries the project's rounds
+(`retest_rounds`), each as the round's page shows it.
+
 ### Writing on a finding
 
 **More → Edit** on a finding's page.
@@ -179,7 +225,7 @@ The answer counts every result of the file:
 
 - **Imported**: a new finding. It says which tool it came from and who
   imported it, and counts as a tester's own entry: established, not a lead.
-  The engine has no check to retest it with.
+  A person retests it (**Record retest**).
 - **Already known**: the target has a finding at the same address, for the
   same parameter and weakness. Nothing is added; the finding notes that the
   tool reported it too.

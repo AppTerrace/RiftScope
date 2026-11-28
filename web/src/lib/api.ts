@@ -154,4 +154,11 @@ export const api = {
     for (const [name, value] of Object.entries(fields)) form.append(name, value);
     return (await sendBody<T>("POST", p, form)).data;
   },
+  /** POST form fields and any number of files, each under `field`. */
+  postFiles: async <T>(p: string, fields: Record<string, string>, files: File[], field = "files") => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.append(name, value);
+    for (const file of files) form.append(field, file);
+    return (await sendBody<T>("POST", p, form)).data;
+  },
 };

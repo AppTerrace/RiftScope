@@ -10,9 +10,11 @@ import {
   checkRerun,
   findingMarkers,
   foundByLabel,
+  isAutoRetestable,
   isRequestParam,
   mayMove,
   nextStep,
+  retestKind,
   runLabel,
   scoreRating,
   showsTriage,
@@ -59,15 +61,41 @@ describe("a finding's next step", () => {
     expect(nextStep(f(claimed), { canTriage: false, canRun: true })).toEqual({ kind: "retest" });
     // A triager who cannot run scans waits for someone who can.
     expect(nextStep(f(claimed), triager)).toBeNull();
-    expect(nextStep(f({ ...claimed, is_manual: true }), triager)).toEqual({ kind: "status", to: "retest" });
+    // By hand: the retest is recorded, and its outcome moves the finding.
+    expect(nextStep(f({ ...claimed, is_manual: true }), triager)).toEqual({ kind: "record" });
     // The server refused the automated retest: by hand, then.
-    expect(nextStep(f(claimed), { ...triager, autoRefused: true })).toEqual({ kind: "status", to: "retest" });
+    expect(nextStep(f(claimed), { ...triager, autoRefused: true })).toEqual({ kind: "record" });
   });
 
-  it("waits for a running retest, and closes a manual one", () => {
+  it("plans the retest of a claimed fix found by changing the target, and waits for its plan", () => {
+    const claimed = {
+      status: "fix_claimed" as const,
+      allowed_transitions: ["retest" as const, "in_progress" as const],
+      retest_kind: "plan" as const,
+    };
+    const tester = { canTriage: true, canRun: true };
+    expect(nextStep(f(claimed), tester)).toEqual({ kind: "plan" });
+    // Its plan waits for approval or runs: its end moves the finding.
+    expect(nextStep(f(claimed), { ...tester, pendingPlan: true })).toBeNull();
+    // Someone who cannot run scans retests it by hand.
+    expect(nextStep(f(claimed), triager)).toEqual({ kind: "record" });
+  });
+
+  it("goes by who the finding says retests it, before what its check suggests", () => {
+    const zap = { is_manual: false, test_class: "zap", param: "zap-10038" };
+    expect(retestKind(f(zap))).toBe("person");
+    expect(retestKind(f({ ...zap, retest_kind: "engine" }))).toBe("engine");
+    expect(isAutoRetestable(f({ ...zap, retest_kind: "engine" }))).toBe(true);
+    // An account check's finding: the engine's where the server says so.
+    const access = { is_manual: false, test_class: "access_matrix", param: "" };
+    expect(retestKind(f(access))).toBe("person");
+    expect(retestKind(f({ ...access, retest_kind: "engine" }))).toBe("engine");
+  });
+
+  it("waits for a running retest, and asks a manual one for its record", () => {
     const retest = { status: "retest" as const, allowed_transitions: ["closed" as const, "reopened" as const] };
     expect(nextStep(f(retest), triager)).toBeNull();
-    expect(nextStep(f({ ...retest, is_manual: true }), triager)).toEqual({ kind: "status", to: "closed" });
+    expect(nextStep(f({ ...retest, is_manual: true }), triager)).toEqual({ kind: "record" });
   });
 
   it("offers nothing a person may not do, or where the path has ended", () => {

@@ -18,6 +18,7 @@ the code; each section names the file it is drawn from.
 - [10. Signing in with the scan's browser](#10-signing-in-with-the-scans-browser)
 - [11. ZAP, attacking](#11-zap-attacking)
 - [12. What a finding keeps as proof](#12-what-a-finding-keeps-as-proof)
+- [12a. A retest: one finding asked again](#12a-a-retest-one-finding-asked-again)
 
 ## 1. Lifecycle: the states of a scan
 
@@ -1173,6 +1174,48 @@ flowchart TD
 | An engine's finding | ZAP's carries the request and answer of ZAP's own report; Nuclei's carries none from a scan |
 | A screenshot | only where the project keeps them; taken by the scan's browser of a page it already has, with password fields and the run's secrets blanked in the page first |
 | A model | is shown none of it |
+
+## 12a. A retest: one finding asked again
+
+`api/app/scanning/retest.py`, `api/app/scanning/retest_accounts.py`,
+`api/app/scanning/retest_plans.py`, `api/app/retests.py`
+
+A retest sends traffic, so it is held to what a scan is held to: the target
+passes the gate when it starts, every request goes through the scan's client
+(section 3) at the target's rate, shared with everything else this process
+sends there, the kill switch stops it, and it does not start while a scan
+runs on the target (a scan approved meanwhile waits for it). Who retests a
+finding depends on what found it.
+
+```mermaid
+flowchart TD
+    f[A finding] --> who{What found it}
+    who -- a check that only reads,<br/>a Nuclei template --> run[Its check or template run again<br/>where the finding was seen]
+    who -- a check that asks<br/>as an account --> acc[The accounts it names signed in;<br/>what it was filed for asked again]
+    who -- a passive ZAP alert<br/>a built-in check covers --> zap[That built-in check<br/>at the finding's address]
+    who -- a class that changes<br/>the target --> plan[A plan of that class alone,<br/>aimed at the finding's place]
+    who -- a person, or nothing<br/>the engine can ask --> hand[A person retests by hand<br/>and records it]
+    run --> seen{Seen again?}
+    acc --> seen
+    zap --> seen
+    plan --> approve[Approved by a person,<br/>never a token] --> scan[Runs as a scan:<br/>gate, both keys, kill switch] --> seen
+    seen -- yes --> reopen[Reopened]
+    seen -- no, and it could look --> close[Closed]
+    seen -- it could not look --> back[Back where it was,<br/>and why]
+    hand --> moves[Its outcome moves the finding<br/>as a person may move it]
+```
+
+| What | Holds |
+|---|---|
+| The engine's retest | a budget of 60 requests, or 150 for an account check, which signs several accounts in first; the finding's own parameter or path, not the whole probe list |
+| An account check's finding | the page asked as its owner (twice, and the owner's home page) and as the account it was served to; the object asked as the other account; the design rule it quotes; the part of the session check it came from. An account the finding names that cannot sign in: inconclusive, and the retest says which |
+| A passive ZAP alert | asked again without ZAP where a built-in check covers its rule (`runner._ZAP_REPEATS`: headers, cookies, CORS, banners), and judged by that check. Another alert, and one of ZAP's active scan, is a person's |
+| A plan | one class, the finding's, aimed at its place (`plan["retest_of"]`): a parameter of a page or a form, a path segment, a cookie or a header, or one function of the catalog (a Focus plan of it). Nothing else is attacked; the base address, guessed sign-in pages and the tests of the target's own sign-in are left out. Made only where the project has destructive testing granted, and approved like any plan |
+| A plan's outcome | written when its scan ends: the class reported the finding again — reopened; the class attacked the place to its end and did not — closed (the judge of "no longer observed", `findings_scope.could_reobserve`); rejected, stopped, or the place not reached — nothing moves |
+| No plan | a recorded flow (tested whole), the tests of the target's own sign-in (run together), a body a page's script sends, a GraphQL mutation: each says why, and is a person's |
+| A retest by hand | the outcome, what was done (masked as a person's words are) and up to five files, attached to the finding and marked as the retest's; triage rights and a person, never an API token |
+| The record | every retest is a row of `finding_retests`: its kind, outcome, who, when, the finding's state before and after, and a plan's scan |
+| A round | the findings chosen (those whose fix is claimed, of a project or a target; a report's still open; or a hand-picked set), 200 at most. The engine's are retested one after the other, waiting at most 30 minutes for a scan of a target to end; plans are made and wait; the rest are a person's. `GET /api/retest-rounds/{id}` holds what a report of the round needs, and a report's JSON export repeats it under `retest_rounds` |
 
 ## 13. What a report carries: established findings, and leads
 

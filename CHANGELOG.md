@@ -164,6 +164,32 @@ built before versions were released is in `README.md`, *Build phases*.
   imported finding says which tool it came from and who imported it, counts
   as a tester's own entry, and keeps Burp's request and answer as its proof,
   masked like the engine's. Nothing is sent to the target.
+- **Every finding can be retested, and every retest is on record.** The
+  engine now also retests a finding of a check that asks as an account (it
+  signs in the accounts the finding names and asks what the finding was
+  filed for; an account that can no longer sign in makes the retest
+  inconclusive, and it says which), and a passive ZAP alert that one of the
+  built-in checks covers (headers, cookies, CORS, banners), judged by that
+  check without ZAP. A finding of a class that changes the target gets
+  *Plan a retest*: a plan of that class alone, aimed at where the finding
+  was found, approved like any plan and made only where the project has
+  destructive testing granted; its scan closes or reopens the finding when
+  it ends. A recorded flow's finding, one of the tests of the target's own
+  sign-in, one in a body a page's script sends and a GraphQL mutation get no
+  plan, and say why. *Record retest* keeps a retest a person did by hand,
+  for any finding: the outcome, what was done and up to five files as its
+  evidence (attached to the finding, marked as the retest's); it moves the
+  finding as a person may, and only a person records one, never an API
+  token. Every retest is listed under the finding's History.
+- **Retest rounds.** A project's *Retests* tab starts a round of the
+  findings whose fix is claimed (of every target or one), of a report's
+  findings still open, or of findings chosen by hand: the engine retests
+  what it can one after the other, each finding that needs a plan gets one,
+  which waits for approval, and what only a person can retest is listed as
+  theirs. Each finding shows waiting, running, fixed, still there,
+  could not tell, needs a plan or needs a person. `GET
+  /api/retest-rounds/{id}` holds what a report of a round needs, and a
+  report's JSON export carries the project's rounds under `retest_rounds`.
 - **The application's design document.** A target takes its design document
   (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
   may do what, whose an object is, what a field may hold — each with the

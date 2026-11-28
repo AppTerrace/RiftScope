@@ -127,7 +127,8 @@ export function WhereLine({ finding: f }: { finding: Finding }) {
 }
 
 /** The one state a finding is in that its buttons do not say: a retest under
- *  way or waiting for someone, or a refused automated retest. */
+ *  way or waiting for someone, a retest plan waiting for approval, or a
+ *  refused automated retest. */
 export function FindingState({ a }: { a: FindingActions }) {
   const f = a.finding;
   const auto = isAutoRetestable(f);
@@ -139,15 +140,27 @@ export function FindingState({ a }: { a: FindingActions }) {
         <RotateCw className="size-3 animate-spin" aria-hidden /> Retesting: re-running the check.
       </>
     );
-    tip = "If no result arrives, verify the fix by hand, then close or reopen the finding from More.";
+    tip = "If no result arrives, retest the fix by hand and record the retest: its outcome closes or reopens the finding.";
+  } else if (a.pendingPlanId) {
+    text = (
+      <>
+        Retest plan under way.{" "}
+        <Link to={scanPath(a.pendingPlanId)} className="text-accent-text underline-offset-2 hover:underline">
+          Open the plan
+        </Link>
+      </>
+    );
+    tip = "When the plan's scan has ended, its outcome closes or reopens the finding. A rejected plan decides nothing.";
   } else if (f.status === "retest") {
     text = "Waiting for a manual retest.";
-    tip = "This finding has no automated check: verify the fix by hand, then close or reopen it.";
+    tip = "Retest the fix by hand and record the retest: its outcome closes or reopens the finding.";
   } else if (a.autoRefused) {
     text = "The automated retest was refused.";
-    tip = "The target cannot be scanned now. Send the finding to a manual retest from More, verify the fix by hand, then close or reopen it.";
+    tip = "The target cannot be scanned now. Retest the fix by hand and record the retest: its outcome closes or reopens the finding.";
   } else if (f.status === "fix_claimed" && auto && !a.canRun) {
     text = "Fix claimed. Waiting for someone who can run scans to retest it.";
+  } else if (f.status === "fix_claimed" && a.retestKind === "plan" && !a.canRun && !a.canTriage) {
+    text = "Fix claimed. Waiting for someone who can run scans to plan its retest.";
   }
   if (!text) return null;
   return (

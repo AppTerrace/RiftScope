@@ -396,12 +396,18 @@ describe("FindingPage", () => {
   it("puts the other steps under More, and accepts a risk only with the right and a reason", async () => {
     const { calls, bodies } = serve(finding());
     const tester = renderPage(STAFF);
-    // A tester triages but does not accept risks.
-    expect(await moreActions()).toEqual(["Back to open", "Copy as ticket", "Copy link"]);
+    // A tester triages but does not accept risks. Either records a retest done by hand.
+    expect(await moreActions()).toEqual(["Back to open", "Record retest…", "Copy as ticket", "Copy link"]);
     tester.unmount();
 
     renderPage(LEAD);
-    expect(await moreActions()).toEqual(["Back to open", "Accept risk…", "Copy as ticket", "Copy link"]);
+    expect(await moreActions()).toEqual([
+      "Back to open",
+      "Accept risk…",
+      "Record retest…",
+      "Copy as ticket",
+      "Copy link",
+    ]);
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Accept risk…" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Accept the risk" }));
@@ -464,7 +470,8 @@ describe("FindingPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Retest this check/ }));
     await waitFor(() => expect(calls).toContain("POST /findings/f1/retest"));
     expect(await screen.findByText("The automated retest was refused.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Send to manual retest" })).toBeInTheDocument();
+    // The fix is retested by hand, and the retest recorded.
+    expect(screen.getByRole("button", { name: /Record retest/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Retest this check/ })).not.toBeInTheDocument();
   });
 

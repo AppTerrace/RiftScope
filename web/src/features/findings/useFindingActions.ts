@@ -1,26 +1,31 @@
 /* The requests that change one finding, shared by its page and its dialog:
-   status steps, who owns it and how urgent it is, the fix note, a retest or a
-   look again, a risk accepted and a CVSS 4.0 rating. */
+   status steps, who owns it and how urgent it is, the fix note, a retest, a
+   retest plan or a look again, a risk accepted and a CVSS 4.0 rating. */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { PRIORITY } from "@/lib/labels";
+import { scanPath } from "@/lib/nav";
 import { toast } from "@/lib/toast";
-import type { Assignee, Finding, FindingProof, FindingStatus, Priority } from "@/lib/types";
+import type { Assignee, Finding, FindingProof, FindingStatus, Priority, Scan } from "@/lib/types";
 import type { AiProposal } from "@/lib/types_ext";
-import { checkRerun, isAutoRetestable, statusName } from "./lifecycle";
+import { checkRerun, isAutoRetestable, retestKind, statusName } from "./lifecycle";
+import { useRetestOptions } from "./retests";
 
 /** Everything a change to findings can move: the finding (or every finding),
- *  its history, the lists and their counts, a target's findings and a
- *  project's per-target open counts. */
+ *  its history and its retests, the lists and their counts, a target's
+ *  findings, a project's per-target open counts and its retest rounds. */
 export function invalidateFindings(qc: QueryClient, id?: string) {
   void qc.invalidateQueries({ queryKey: id ? ["finding", id] : ["finding"] });
   void qc.invalidateQueries({ queryKey: id ? ["finding-history", id] : ["finding-history"] });
+  void qc.invalidateQueries({ queryKey: id ? ["finding-retests", id] : ["finding-retests"] });
+  void qc.invalidateQueries({ queryKey: id ? ["finding-retest-options", id] : ["finding-retest-options"] });
   void qc.invalidateQueries({ queryKey: ["findings"] });
   void qc.invalidateQueries({ queryKey: ["target"] });
   void qc.invalidateQueries({ queryKey: ["project-targets"] });
+  void qc.invalidateQueries({ queryKey: ["retest-rounds"] });
 }
 
 /** GET /findings/{id}, as a query: under the key the app shell's breadcrumb
@@ -162,6 +167,26 @@ export function useFindingActions(f: Finding) {
     },
     onError: failed("Couldn't re-run the check"),
   });
+  // A finding found by changing the target is retested by a plan a person
+  // approves; the one it has waiting, if any, is asked for.
+  const kind = retestKind(f);
+  const options = useRetestOptions(f.id, kind === "plan");
+  const pendingPlan = options.data?.pending_scan_id ?? null;
+  const planRetest = useMutation({
+    mutationFn: () => api.post<Scan>(`/findings/${f.id}/retest-plan`, {}),
+    onSuccess: (scan) => {
+      done();
+      toast("Retest planned", {
+        tone: "success",
+        description: "It waits for approval.",
+        action: { label: "Open the plan", href: scanPath(scan.id) },
+      });
+    },
+    onError: (e) => {
+      done();
+      failed("Couldn't plan the retest")(e);
+    },
+  });
   const riskAccept = useMutation({
     mutationFn: (v: { until: string; reason: string }) => api.post<Finding>(`/findings/${f.id}/risk-accept`, v),
     onSuccess: () => {
@@ -259,5 +284,11 @@ export function useFindingActions(f: Finding) {
     rerunKind,
     rerun,
     rerunning: retest.isPending || verify.isPending,
+    /** Who retests it: the engine, a plan, or a person. */
+    retestKind: kind,
+    /** Its retest plan waiting for approval or running: whether, and its scan. */
+    pendingPlan: pendingPlan !== null,
+    pendingPlanId: pendingPlan,
+    planRetest,
   };
 }

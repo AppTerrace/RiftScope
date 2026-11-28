@@ -237,6 +237,7 @@ describe("ProjectDetailPage", () => {
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
       "Overview",
       "Findings",
+      "Retests",
       "Reports 0",
       "Settings",
     ]);
@@ -279,6 +280,7 @@ describe("ProjectDetailPage", () => {
         "Overview",
         "Targets 2",
         "Findings 6",
+        "Retests",
         "Runs 3",
         "Reports 1",
         "Settings",
