@@ -6,18 +6,12 @@ same findings as the human reports.
 
 from __future__ import annotations
 
-import hashlib
 import json
-import re
+
+from app import sarif
 
 # SARIF result level by qualitative severity.
-_SARIF_LEVEL = {
-    "critical": "error",
-    "high": "error",
-    "medium": "warning",
-    "low": "note",
-    "info": "note",
-}
+_SARIF_LEVEL = sarif.LEVELS
 
 
 def _without_pictures(findings: list[dict]) -> list[dict]:
@@ -62,24 +56,10 @@ def json_bytes(dataset: dict) -> bytes:
     return json.dumps(lean, indent=2, ensure_ascii=False).encode("utf-8")
 
 
-_SLUG_MAX = 80
-
-
 def _rule_id(f: dict) -> str:
-    """One rule per kind of finding: its CWE *and* its title.
-
-    A CWE alone is too coarse a key. A missing CSP and a clickjackable page are
-    both CWE-1021, and a rule carries one description, one help text and one
-    severity; keyed by CWE, every finding after the first would be shown under
-    the first one's.
-    """
-    title = f["title"].lower()
-    slug = re.sub(r"[^a-z0-9]+", "-", title).strip("-") or "finding"
-    if len(slug) > _SLUG_MAX:
-        # Keep long titles apart even when they share their first 80 characters.
-        digest = hashlib.sha256(title.encode("utf-8", "replace")).hexdigest()[:8]
-        slug = f"{slug[:_SLUG_MAX].rstrip('-')}-{digest}"
-    return f"{f['cwe']}/{slug}" if f["cwe"] else f"riftscope-{slug}"
+    """The finding's rule, as the findings' own SARIF export names it: by its
+    CWE and the title its check gave it, not one a person gave it since."""
+    return sarif.rule_id(f["cwe"], f.get("engine_title") or f["title"])
 
 
 def _cves(f: dict) -> list[str]:
@@ -158,7 +138,16 @@ def sarif_bytes(dataset: dict) -> bytes:
                         "logicalLocations": [{"name": f["target_hostname"], "kind": "resource"}],
                     }
                 ],
+                # The finding's own fingerprint, under the key the findings'
+                # SARIF export uses: a reader can match the two, and a
+                # dashboard can tell a finding it has seen from a new one.
+                **(
+                    {"partialFingerprints": {sarif.FINGERPRINT_KEY: f["fingerprint"]}}
+                    if f.get("fingerprint")
+                    else {}
+                ),
                 "properties": {
+                    "id": f.get("id", ""),
                     "severity": f["severity"],
                     "security-severity": f"{score:.1f}",
                     "cvss4_score": f["cvss4_score"],
@@ -177,22 +166,11 @@ def sarif_bytes(dataset: dict) -> bytes:
             }
         )
 
-    sarif = {
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "version": "2.1.0",
-        "runs": [
-            {
-                "tool": {
-                    "driver": {
-                        "name": "RiftScope",
-                        "version": dataset["meta"]["version"],
-                        "informationUri": "https://riftscope.local",
-                        "rules": list(rules.values()),
-                    }
-                },
-                "automationDetails": {"id": dataset["project"]["name"]},
-                "results": results,
-            }
-        ],
-    }
-    return json.dumps(sarif, indent=2, ensure_ascii=False).encode("utf-8")
+    doc = sarif.document(
+        list(rules.values()),
+        results,
+        version=dataset["meta"]["version"],
+        information_uri="https://riftscope.local",
+        automation_id=dataset["project"]["name"],
+    )
+    return json.dumps(doc, indent=2, ensure_ascii=False).encode("utf-8")

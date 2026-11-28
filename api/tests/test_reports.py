@@ -129,6 +129,15 @@ def test_sarif_is_single_source(client, make_user, login, make_project, db, vuln
     assert len(leads) == sum(1 for f in findings if f["lead"]) > 0
     assert all(r["level"] == "none" for r in leads)
     assert all(r["level"] in ("error", "warning", "note") for r in results if r not in leads)
+    # The report's file and the findings' own export name each finding the
+    # same way: the same rule, the same fingerprint under the same key.
+    own = client.get(f"/api/targets/{target_id}/findings.sarif?unresolved=false").json()
+    theirs = {r["properties"]["id"]: r for r in own["runs"][0]["results"]}
+    assert set(theirs) == {r["properties"]["id"] for r in results}
+    for r in results:
+        twin = theirs[r["properties"]["id"]]
+        assert r["ruleId"] == twin["ruleId"]
+        assert r["partialFingerprints"] == twin["partialFingerprints"] != {}
 
 
 def test_tracker_csv_rows_match_findings(

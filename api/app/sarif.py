@@ -1,11 +1,14 @@
 """Findings as SARIF 2.1.0, for whatever reads it: a CI job that fails a build
 on a new High, a code-scanning dashboard, another tracker.
 
-One run, one tool (RiftScope). A rule is a kind of finding — the check that
-filed it and the weakness it names — and a result is one finding at one
-address. What is not in it: evidence. Evidence holds what a target answered,
-and a SARIF file is made to be uploaded elsewhere; the finding's own page is
-linked instead.
+One run, one tool (RiftScope). A rule is a kind of finding — the weakness it
+names and the title its check gave it (``rule_id``) — and a result is one
+finding at one address. The report's SARIF (app/reporting/machine.py) is made
+from the same pieces of this module — rule ids, levels, the fingerprint's key
+and the document around the results — so that a reader who holds both files
+can match a result of one to a result of the other. What is not in it:
+evidence. Evidence holds what a target answered, and a SARIF file is made to
+be uploaded elsewhere; the finding's own page is linked instead.
 
 Levels follow severity: Critical and High are ``error``, Medium ``warning``,
 Low and Info ``note``. ``security-severity`` (the number code-scanning tools
@@ -22,6 +25,8 @@ problem" — and its level is ``none``, as the standard asks of every kind but
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -57,9 +62,55 @@ _SUPPRESSED = {
 }
 
 
-def _rule_id(finding: Finding) -> str:
-    check = finding.test_class or ("manual" if finding.is_manual else str(finding.engine.value))
-    return f"{check}/{finding.cwe}" if finding.cwe and finding.cwe != "CWE-0" else check
+# The key a result's fingerprint is filed under: the finding's own, which is
+# the same in every export and from scan to scan.
+FINGERPRINT_KEY = "riftscope/v1"
+LEVELS = {severity.value: level for severity, level in _LEVEL.items()}
+_SLUG_MAX = 80
+
+
+def rule_id(cwe: str, title: str) -> str:
+    """One rule per kind of finding: its CWE *and* the title its check gave it.
+
+    A CWE alone is too coarse a key. A missing CSP and a clickjackable page are
+    both CWE-1021, and a rule carries one description, one help text and one
+    severity; keyed by CWE, every finding after the first would be shown under
+    the first one's. ``title`` is the engine's own title, not one a person
+    gave the finding afterwards: renaming a finding does not move it to
+    another rule.
+    """
+    lowered = title.lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", lowered).strip("-") or "finding"
+    if len(slug) > _SLUG_MAX:
+        # Keep long titles apart even when they share their first 80 characters.
+        digest = hashlib.sha256(lowered.encode("utf-8", "replace")).hexdigest()[:8]
+        slug = f"{slug[:_SLUG_MAX].rstrip('-')}-{digest}"
+    return f"{cwe}/{slug}" if cwe and cwe != "CWE-0" else f"riftscope-{slug}"
+
+
+def document(
+    rules: list[dict[str, Any]],
+    results: list[dict[str, Any]],
+    *,
+    version: str = "",
+    information_uri: str = "",
+    automation_id: str = "",
+) -> dict[str, Any]:
+    """The SARIF document around ``rules`` and ``results``."""
+    run: dict[str, Any] = {
+        "tool": {
+            "driver": {
+                "name": "RiftScope",
+                "informationUri": information_uri or "https://riftscope.invalid/",
+                **({"version": version} if version else {}),
+                "rules": rules,
+            }
+        },
+    }
+    if automation_id:
+        run["automationDetails"] = {"id": automation_id}
+    run["results"] = results
+    return {"$schema": SCHEMA, "version": VERSION, "runs": [run]}
 
 
 def _score(finding: Finding) -> float:
@@ -100,11 +151,11 @@ def build(
         key=lambda f: (-_ORDER.index(f.severity), f.endpoint, f.title, str(f.id)),
     )
     for f in kept:
-        rule_id = _rule_id(f)
-        rule = rules.get(rule_id)
+        rid = rule_id(f.cwe, f.title)
+        rule = rules.get(rid)
         if rule is None:
-            rule = rules[rule_id] = {
-                "id": rule_id,
+            rule = rules[rid] = {
+                "id": rid,
                 "name": (f.test_class or "finding").replace("_", " ").title().replace(" ", ""),
                 "shortDescription": {"text": f.title[:200]},
                 "properties": {
@@ -122,7 +173,7 @@ def build(
         target = targets.get(f.target_id)
         lead = triage.is_lead(f.status, f.confidence, f.is_manual)
         result: dict[str, Any] = {
-            "ruleId": rule_id,
+            "ruleId": rid,
             **({"kind": "review", "level": "none"} if lead else {"level": _LEVEL[f.severity]}),
             "message": {"text": f.title + (f" (parameter {f.param})" if f.param else "")},
             "locations": [
@@ -137,9 +188,10 @@ def build(
                     ],
                 }
             ],
-            "partialFingerprints": {"riftscope/v1": f.fingerprint},
+            "partialFingerprints": {FINGERPRINT_KEY: f.fingerprint},
             "properties": {
                 "id": str(f.id),
+                "check": f.test_class or ("manual" if f.is_manual else str(f.engine.value)),
                 "severity": f.severity.value,
                 "confidence": f.confidence.value,
                 "lead": lead,
@@ -163,20 +215,4 @@ def build(
                 }
             ]
         results.append(result)
-    return {
-        "$schema": SCHEMA,
-        "version": VERSION,
-        "runs": [
-            {
-                "tool": {
-                    "driver": {
-                        "name": "RiftScope",
-                        "informationUri": public_url or "https://riftscope.invalid/",
-                        **({"version": version} if version else {}),
-                        "rules": list(rules.values()),
-                    }
-                },
-                "results": results,
-            }
-        ],
-    }
+    return document(list(rules.values()), results, version=version, information_uri=public_url)

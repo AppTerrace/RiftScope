@@ -7,6 +7,14 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Changed
+- **The two SARIF files name a finding the same way.** The findings' own
+  export (`/findings.sarif`) and the report's SARIF give a finding the same
+  rule (its CWE and the title its check gave it) and the same fingerprint
+  under the same key, so a dashboard that reads both does not count one
+  finding twice. A rule id of the findings' export changes from
+  `<check>/<CWE>` to `<CWE>/<title>`; the check is in the result's
+  properties. A title a person gives a finding does not move it to another
+  rule.
 - **A Full scan crawls unless you switch the crawl off**, and draws its pages
   in a browser where one is installed. Started with nothing chosen, a Full
   scan used to check the base address alone: on a test application that was

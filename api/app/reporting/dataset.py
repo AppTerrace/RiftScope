@@ -157,6 +157,7 @@ def _finding_dict(
         }
     return {
         "id": str(f.id),
+        "fingerprint": f.fingerprint,
         # The title a reader is shown: a person's, where they gave an
         # engine's finding one. The engine's own stays beside it.
         "title": f.title_override or f.title,
