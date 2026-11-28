@@ -70,6 +70,14 @@ export const TARGET_AUTH_KIND: Record<
     label: "Sign in with a browser",
     hint: "For a login a request cannot replay — a page built by script, single sign-on: the scanner's own browser signs in, and the scan carries the session it is given",
   },
+  digest: {
+    label: "HTTP Digest",
+    hint: "A user name and a password the server asks for with a Digest challenge: each request answers it with a hash, never the password",
+  },
+  certificate: {
+    label: "Client certificate only",
+    hint: "Mutual TLS and nothing beside it: every connection presents the certificate. A certificate can also be added to any other method",
+  },
 };
 
 /** One-line summary of an audit entry's details, e.g. `profile=full  intensity=active`. */

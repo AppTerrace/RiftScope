@@ -29,6 +29,8 @@ import { toast } from "@/lib/toast";
 import type { TargetAuth, TargetAuthKind, TargetAuthTestResult, TargetIdentity } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { EditionLock } from "@/features/licensing/EditionLock";
+import { type CarriedState, carriedPayload, carriedProblem, initialCarried } from "./carried";
+import { TargetAuthCarried } from "./TargetAuthCarried";
 
 type Kind = TargetAuthKind;
 
@@ -69,6 +71,11 @@ interface FormState {
   logout_url: string;
   /** Its rank among the target's accounts, as typed. */
   rank: string;
+  /** Who gives the login's code: an authenticator secret on file, or a
+   *  person, on the scan's page, each time the scan signs in. */
+  code_source: "totp" | "person";
+  /** What the login carries beside its method (TargetAuthCarried). */
+  carried: CarriedState;
 }
 
 /** The rank of the target's own account, and of a new one, when nobody said. */
@@ -110,6 +117,8 @@ function initialForm(auth: TargetAuth | undefined): FormState {
     recorded_login: null,
     logout_url: str(c.logout_url),
     rank: String(auth?.rank ?? PRIMARY_RANK),
+    code_source: c.code_source === "person" ? "person" : "totp",
+    carried: initialCarried(auth),
   };
 }
 
@@ -141,6 +150,42 @@ function secretLabel(kind: Kind): string {
       : kind === "api_key"
         ? "API key value"
         : "Password";
+}
+
+/** Where a login's one-time code comes from. Shown once a code is asked. */
+function CodeSource({
+  id,
+  value,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  value: "totp" | "person";
+  disabled: boolean;
+  onChange: (v: "totp" | "person") => void;
+}) {
+  return (
+    <>
+      <Field
+        id={id}
+        label="The code comes from"
+        tip="An authenticator secret lets the scan compute the code by itself. A person: for a code sent by SMS or e-mail. The scan then waits on its page each time it signs in — up to ten minutes unless the installation says otherwise — for someone who may run scans to type the code; it is passed to the run and kept nowhere. With nobody there, the sign-in fails and the scan with it."
+      >
+        <Select value={value} onValueChange={(v) => onChange(v as "totp" | "person")} disabled={disabled}>
+          <SelectTrigger id={id}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="totp">An authenticator secret (TOTP)</SelectItem>
+            <SelectItem value="person">A person, on the scan&apos;s page</SelectItem>
+          </SelectContent>
+        </Select>
+      </Field>
+      {value === "person" && (
+        <p className="text-xs text-sev-medium">A scan of this target waits for a person each time it signs in.</p>
+      )}
+    </>
+  );
 }
 
 /** How the scanner logs in before probing this target's authenticated surface.
@@ -278,12 +323,14 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
           totp_step: form.totp_step,
           totp_url: form.totp_url,
         });
+        if (form.code_source === "person") p.code_source = "person";
         // Like the password: only sent when one was typed.
-        if (form.totp_secret) p.totp_secret = form.totp_secret;
+        else if (form.totp_secret) p.totp_secret = form.totp_secret;
         // An option this panel has no input for is sent back as stored.
         if (stored.totp_digits === 8) p.totp_digits = 8;
       }
     }
+    if (form.kind === "digest") p.username = form.username;
     if (form.kind === "browser") {
       Object.assign(p, {
         login_url: form.login_url,
@@ -296,10 +343,12 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
       if (form.recorded_login !== null) p.recorded_login = form.recorded_login;
       if (form.totp_field.trim()) {
         p.totp_field = "code";
-        if (form.totp_secret) p.totp_secret = form.totp_secret;
+        if (form.code_source === "person") p.code_source = "person";
+        else if (form.totp_secret) p.totp_secret = form.totp_secret;
         if (stored.totp_digits === 8) p.totp_digits = 8;
       }
     }
+    Object.assign(p, carriedPayload(form.carried, form.kind));
     if (form.kind !== "none") {
       if (form.logout_url.trim()) p.logout_url = form.logout_url.trim();
       // The rank is sent when it was changed; unsent, what is stored stands.
@@ -338,7 +387,20 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     mutationFn: () => api.putJson<TargetAuth>(base, payload()),
     onSuccess: (data) => {
       invalidate();
-      setForm((f) => ({ ...f, secret: "", totp_secret: "", recorded_login: null }));
+      setForm((f) => ({
+        ...f,
+        secret: "",
+        totp_secret: "",
+        recorded_login: null,
+        carried: {
+          ...f.carried,
+          cert_pem: "",
+          cert_key: "",
+          cert_passphrase: "",
+          signing_secret: "",
+          refresh_token: "",
+        },
+      }));
       toast(data.kind === "none" ? "Authentication cleared" : "Authentication saved", {
         tone: "success",
       });
@@ -357,7 +419,9 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   // The stored secret belongs to the stored method: it is only reusable while
   // the method is unchanged (a cookie is not a password).
   const secretKept = !!authQ.data?.secret_set && form.kind === authQ.data.kind;
-  const needsSecret = form.kind !== "none" && !secretKept;
+  // (A certificate alone has no secret of that kind: its key is its own field.)
+  const needsSecret = form.kind !== "none" && form.kind !== "certificate" && !secretKept;
+  const carriedWrong = carriedProblem(form.carried, form.kind, authQ.data);
   // The second factor's secret is kept the same way, while a code was already
   // configured for this login.
   const storedConfig = (authQ.data?.config ?? {}) as Record<string, unknown>;
@@ -365,6 +429,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   const needsTotpSecret =
     (form.kind === "form" || form.kind === "browser") &&
     !!form.totp_field.trim() &&
+    form.code_source !== "person" &&
     !totpKept &&
     !form.totp_secret;
   const storedSteps = Array.isArray(storedConfig.steps) && form.kind === authQ.data?.kind ? storedConfig.steps.length : 0;
@@ -694,7 +759,16 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                   />
                 </Field>
                 {form.totp_field.trim() && (
+                  <CodeSource
+                    id="auth-code-source"
+                    value={form.code_source}
+                    disabled={!canManage}
+                    onChange={(v) => set("code_source", v)}
+                  />
+                )}
+                {form.totp_field.trim() && (
                   <>
+                    {form.code_source !== "person" && (
                     <Field
                       id="auth-totp-secret"
                       label="Authenticator secret"
@@ -718,6 +792,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                         autoComplete="off"
                       />
                     </Field>
+                    )}
                     <div className="flex items-start gap-2 text-sm text-fg">
                       <Switch
                         checked={form.totp_step === "with_password"}
@@ -810,14 +885,22 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     <span className="flex items-center gap-1.5">
                       The login asks for a one-time code
                       <InfoTip label="About The login asks for a one-time code">
-                        A code sent by SMS or e-mail, a push approval, a passkey and a CAPTCHA are not
-                        something the browser can answer by itself.
+                        A code from an authenticator app is computed from its secret. A code sent by SMS
+                        or e-mail is typed by a person on the scan&apos;s page while the scan waits. A push
+                        approval, a passkey and a CAPTCHA are not something the browser can answer.
                       </InfoTip>
                     </span>
-                    <span className="block text-xs text-fg-subtle">From an authenticator app (TOTP).</span>
                   </span>
                 </div>
                 {form.totp_field.trim() && (
+                  <CodeSource
+                    id="auth-browser-code-source"
+                    value={form.code_source}
+                    disabled={!canManage}
+                    onChange={(v) => set("code_source", v)}
+                  />
+                )}
+                {form.totp_field.trim() && form.code_source !== "person" && (
                   <Field
                     id="auth-browser-totp-secret"
                     label="Authenticator secret"
@@ -897,11 +980,23 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
               </>
             )}
 
+            {form.kind === "digest" && (
+              <Field id="auth-digest-username" label="User name">
+                <Input
+                  id="auth-digest-username"
+                  value={form.username}
+                  disabled={!canManage}
+                  onChange={(e) => set("username", e.target.value)}
+                  autoComplete="off"
+                />
+              </Field>
+            )}
+
             {/* A pasted cookie expires and a key is revoked: the check is what
                 tells a scan (and Test login) that these are still accepted. */}
             {form.kind !== "none" && form.kind !== "form" && loggedInCheck}
 
-            {form.kind !== "none" && (
+            {form.kind !== "none" && form.kind !== "certificate" && (
               <Field
                 id="auth-secret"
                 label={secretLabel(form.kind)}
@@ -925,6 +1020,14 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 />
               </Field>
             )}
+
+            <TargetAuthCarried
+              state={form.carried}
+              onChange={(next) => set("carried", next)}
+              kind={form.kind}
+              stored={authQ.data}
+              disabled={!canManage}
+            />
 
             {form.kind !== "none" && (
               <>
@@ -966,7 +1069,12 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                   size="sm"
                   loading={saveJson.isPending}
                   disabled={
-                    !licensed || invalid || rankInvalid || (needsSecret && !form.secret) || needsTotpSecret
+                    !licensed ||
+                    invalid ||
+                    rankInvalid ||
+                    (needsSecret && !form.secret) ||
+                    needsTotpSecret ||
+                    !!carriedWrong
                   }
                   onClick={() => saveJson.mutate()}
                 >
@@ -977,7 +1085,9 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     variant="secondary"
                     size="sm"
                     loading={test.isPending}
-                    disabled={!licensed || invalid || (needsSecret && !form.secret) || needsTotpSecret}
+                    disabled={
+                      !licensed || invalid || (needsSecret && !form.secret) || needsTotpSecret || !!carriedWrong
+                    }
                     onClick={() => test.mutate()}
                   >
                     <LogIn /> Test login
@@ -1005,6 +1115,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 )}
               </div>
             )}
+
+            {canManage && carriedWrong && <p className="text-xs text-sev-medium">{carriedWrong}</p>}
 
             {!target.actionable && form.kind !== "none" && canRun && (
               <p className="flex items-start gap-1.5 text-2xs text-fg-subtle">

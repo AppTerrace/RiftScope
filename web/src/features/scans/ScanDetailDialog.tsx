@@ -32,6 +32,7 @@ import {
 import { endedEarly, hasRun, isLive, useLiveScan, useRequestLog } from "./scanRun";
 import { ScanStages } from "./ScanStages";
 import { fullDate, hostAndPort, requestNote } from "./scanWords";
+import { SignInCodePrompt } from "./SignInCodePrompt";
 
 /** The target a scan was run against, as a dialog names it: by its name,
  *  with a link to its page where the dialog is opened from elsewhere. */
@@ -232,10 +233,13 @@ export function ScanDetailDialog({
               <ScanStats scan={scan} />
             </>
           ) : running ? (
-            <RunningNow
-              progress={scan.progress}
-              sent={Math.max(scan.progress?.sent ?? 0, requests.data?.rows.length ?? 0)}
-            />
+            <>
+              <SignInCodePrompt scan={scan} />
+              <RunningNow
+                progress={scan.progress}
+                sent={Math.max(scan.progress?.sent ?? 0, requests.data?.rows.length ?? 0)}
+              />
+            </>
           ) : null}
 
           {/* The run itself: every stage, how it stands, how long it took. */}

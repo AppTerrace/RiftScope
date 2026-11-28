@@ -343,5 +343,5 @@ def test_an_account_of_its_own_rule_signs_with_it_and_one_without_with_the_targe
 
 def test_the_engines_are_said_to_run_without_the_signature(api) -> None:
     session = _session(api.base)
-    assert "without the signature" in session.engine_credentials_note()
-    assert _session(api.base, rule=None).engine_credentials_note() == ""
+    assert "without the signature" in session.engines_run_without()
+    assert _session(api.base, rule=None).engines_run_without() == ""

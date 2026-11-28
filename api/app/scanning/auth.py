@@ -1501,6 +1501,18 @@ class AuthSession:
         self.refresh_note = ""
         if not (spec.refresh_url and self._refresh_token):
             return False
+        if (
+            urlsplit(self.base_url).scheme.lower() == "https"
+            and urlsplit(spec.refresh_url).scheme.lower() != "https"
+        ):
+            # A refresh token outlives the token it renews: it is not put on
+            # the wire in the clear for a target that is reached over TLS.
+            self._refresh_failures = MAX_REFRESH_FAILURES
+            self.refresh_note = (
+                "the refresh address is plain http and the target is https: the refresh "
+                "token was not sent unencrypted"
+            )
+            return False
         fields = {
             "grant_type": "refresh_token",
             **spec.refresh_fields,

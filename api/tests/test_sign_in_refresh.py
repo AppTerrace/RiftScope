@@ -389,7 +389,6 @@ def test_a_refresh_may_go_to_a_named_sign_in_host_and_carries_nothing_of_the_tar
     ("url", "hosts"),
     [
         ("https://elsewhere.example.test/oauth/token", ["login.example.test"]),  # not named
-        ("http://login.example.test/oauth/token", ["login.example.test"]),  # in the clear
         ("https://login.example.test:8443/oauth/token", ["login.example.test"]),  # another port
     ],
 )
@@ -399,6 +398,23 @@ def test_a_refresh_goes_nowhere_else(url: str, hosts: list[str]) -> None:
     assert sent == [] and scan.refreshes == 0
     refused = [r for r in scan.records if not r.allowed]
     assert len(refused) == 1 and refused[0].url == url
+
+
+@pytest.mark.parametrize(
+    ("url", "hosts"),
+    [
+        ("http://app.example.test/oauth/token", []),  # the target's own host
+        ("http://login.example.test/oauth/token", ["login.example.test"]),  # a sign-in host
+    ],
+)
+def test_a_refresh_token_is_not_sent_in_the_clear_for_a_target_reached_over_tls(
+    url: str, hosts: list[str]
+) -> None:
+    session = _at_provider(url, hosts)
+    scan, sent = _stubbed(session, {})
+    scan.prepare()
+    assert sent == [] and scan.records == []
+    assert "not sent unencrypted" in session.refresh_note and not session.can_refresh
 
 
 def test_only_the_refresh_address_itself_is_let_through_to_a_sign_in_host() -> None:

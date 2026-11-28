@@ -12,6 +12,7 @@ import { useNow } from "@/lib/useNow";
 import { checkNames, notInPlan } from "./planFacts";
 import { RunDetails } from "./RunDetails";
 import { StageMarker } from "./ScanStages";
+
 import {
   clockTime,
   countStages,
@@ -25,6 +26,7 @@ import {
   STAGE_TONE,
   stageLabel,
   stageSeconds,
+  waitsForCode,
 } from "./stages";
 
 /* ── What it is doing now ───────────────────────────────────────────────── */
@@ -32,6 +34,8 @@ import {
 /** The stage at work by the name a person knows it by; the parts of a run
  *  that are not a check say what they do. */
 function nowTitle(progress: ScanProgress | null | undefined, current: ScanStage | undefined): string {
+  // A sign-in that waits for a person: nothing is sent until the code comes.
+  if (waitsForCode(progress)) return "Waiting for a sign-in code";
   switch (progress?.phase) {
     case undefined:
     case "starting":
