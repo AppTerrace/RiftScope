@@ -192,6 +192,8 @@ _TARGET_PORT = re.compile(r"\{\{\s*Port\s*\}\}")
 _STRAY_BREAK = re.compile("\r(?!\n)|[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 # The ``Host`` header of a raw request.
 _HOST_HEADER = re.compile(r"^Host:[ \t]*(\S+)", re.IGNORECASE | re.MULTILINE)
+# Names a Host header may carry that are the machine itself.
+_ITSELF = frozenset({"localhost", "127.0.0.1", "::1"})
 # Headers many frameworks take for the request's real method.
 METHOD_OVERRIDE_HEADERS = frozenset(
     {"x-http-method-override", "x-http-method", "x-method-override"}
@@ -484,9 +486,10 @@ def _paths(doc: dict) -> list[str]:
 
 def _names(doc: dict, own: str, own_has_path: bool) -> tuple[set[str], set[int]]:
     """(the hosts other than the target's, the ports) a template's requests
-    are written to: by a path that is an address of its own, and — the port
-    only — by the ``Host`` header of a raw request, which names the service
-    the template is about. The first line of a raw request names neither:
+    are written to: by a path that is an address of its own, and by the
+    ``Host`` header of a raw request, which names the service the template
+    is about — and, where it is not the target's, another site of the same
+    address. The first line of a raw request names neither:
     whatever address is written there, Nuclei asks the target for its path
     (3.11.1, as above), and ``@Host`` changes nothing behind a proxy."""
     hosts: set[str] = set()
@@ -503,7 +506,17 @@ def _names(doc: dict, own: str, own_has_path: bool) -> tuple[set[str], set[int]]
     for block in _blocks(doc):
         for raw in block.get("raw") or ():
             for authority in _HOST_HEADER.findall(raw):
-                port = _host_and_port(authority, own)[1]
+                host, port = _host_and_port(authority, own)
+                # Over HTTPS the scope proxy sees the name a connection is
+                # opened for and nothing inside it: a request sent down the
+                # target's connection under another name is asked of whatever
+                # other site the target's address serves. A template that
+                # writes another host into ``Host`` is held back for it.
+                # ("localhost" is the target's own machine under its other
+                # name — the usual way to ask a server for what it keeps for
+                # itself — and no other site's.)
+                if host is not None and own and host != own and host not in _ITSELF:
+                    hosts.add(host)
                 if port is not None:
                     ports.add(port)
     return hosts, ports

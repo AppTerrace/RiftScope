@@ -166,7 +166,13 @@ def test_a_whole_target_is_spidered_get_only_and_read_passively() -> None:
     assert yaml.safe_load(yaml.safe_dump(plan)) == plan  # it is plain YAML
     context = plan["env"]["contexts"][0]
     assert context["urls"] == ["https://app.example/"]
-    assert context["excludePaths"] == ["https?://[^/]+/admin/.*", r"https?://[^/]+/a\.b.*"]
+    # The target's own first, then the links named for an action
+    # (tests/test_zap_spider_actions.py).
+    assert context["excludePaths"] == [
+        "https?://[^/]+/admin/.*",
+        r"https?://[^/]+/a\.b.*",
+        *zap.action_patterns(),
+    ]
     assert plan["env"]["parameters"]["failOnWarning"] is False
     kinds = [job["type"] for job in plan["jobs"]]
     # No active-scan job, in any plan: ZAP sends no attack request.
@@ -371,7 +377,7 @@ def test_a_run_gives_zap_its_plan_and_reads_its_report(tmp_path, monkeypatch) ->
     assert "network.connection.httpProxy.port=9911" in args
     assert "network.ratelimit.rules.rule(0).reqsPerSec=3" in args
     plan = yaml.safe_load((tmp_path / "plan.yaml").read_text())
-    assert plan["env"]["contexts"][0]["excludePaths"] == ["https?://[^/]+/admin/.*"]
+    assert plan["env"]["contexts"][0]["excludePaths"][:1] == ["https?://[^/]+/admin/.*"]
     assert plan["jobs"][1]["rules"][0]["replacementString"] == "sid=abc"
     assert plan["jobs"][2]["parameters"]["maxDuration"] == 5  # of a 10 minute limit
 

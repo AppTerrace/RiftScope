@@ -39,7 +39,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, ScanEngine, Severity
-from app.scanning import exchanges, reflection, zap_rules
+from app.scanning import actions, exchanges, reflection, zap_rules
 from app.scanning.exchanges import Exchange, Proof
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
@@ -189,6 +189,32 @@ def exclude_patterns(excluded_paths: tuple[str, ...]) -> list[str]:
     """The target's excluded path prefixes as the regexes ZAP's context takes:
     a URL under one is outside the context, and the spider does not fetch it."""
     return [f"https?://[^/]+{re.escape(prefix)}.*" for prefix in excluded_paths]
+
+
+def action_patterns(words: frozenset[str] = actions.ACTION_WORDS) -> list[str]:
+    """The links named for what asking for them does (``/cart/add``,
+    ``/users/5/delete``, ``?remove=1``), as regexes ZAP's context takes: its
+    spider walks a site by GET, and a link that changes something each time
+    it is asked for is not one a scan without both keys follows. The built-in
+    crawl leaves these alone (app/scanning/actions.py); ZAP's spider did not.
+
+    A word counts in one of the last two segments of the path, or in the
+    name of a query parameter, set off from what is around it by anything
+    that is not a letter or a digit — as the crawl reads them. Written
+    broader than the crawl's rule in one respect: a file named for an action
+    (``delete.png``) is left alone too, which costs a spider nothing."""
+    if not words:
+        return []
+    any_word = "|".join(sorted(re.escape(w) for w in words))
+    edge, inside = "[^a-z0-9/?#]", "[^/?#]"
+    segment = f"(?:{inside}*{edge})?(?:{any_word})(?:{edge}{inside}*)?"
+    name = f"(?:[^=&#]*[^a-z0-9=&#])?(?:{any_word})(?:[^a-z0-9=&#][^=&#]*)?"
+    return [
+        # …in the last segment of the path, or the one before it.
+        f"(?i)https?://[^/?#]+(?:/{inside}*)*/{segment}(?:/{inside}*)?/?(?:[?#].*)?",
+        # …or in the name of a query parameter.
+        f"(?i)https?://[^?#]*\\?(?:[^#]*&)?{name}(?:=[^&#]*)?(?:[&#].*)?",
+    ]
 
 
 def durations(limit: float) -> tuple[int, int]:
@@ -383,7 +409,11 @@ def build_plan(
                 {
                     "name": CONTEXT,
                     "urls": [start],
-                    "excludePaths": exclude_patterns(excluded_paths),
+                    # An active scan is handed its requests and walks nothing;
+                    # a passive one's spider is kept off the links that do
+                    # something when merely asked for.
+                    "excludePaths": exclude_patterns(excluded_paths)
+                    + ([] if active is not None else action_patterns()),
                 }
             ],
             "parameters": {
