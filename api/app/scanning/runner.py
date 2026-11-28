@@ -3337,6 +3337,20 @@ def _run_scan(
                 else "not_run: "
                 + ("the browser was asked about no page" if renderer is not None else "no browser")
             }
+        if tc == TestClass.SESSION_MANAGEMENT:
+            # Whether the page's storage was read: only an account the scan's
+            # browser signed in has it (auth.py, ``_take_storage``), and the
+            # case about browser storage rests on it (app/methodology.py).
+            read_storage = any(
+                getattr(account.session, "storage_version", 0)
+                for account in check_ctx.accounts
+                if account.session is not None
+            )
+            coverage[tc.value]["subtests"] = {
+                "storage": "ran"
+                if read_storage
+                else "not_run: no account was signed in by the scan's browser"
+            }
         if tc == TestClass.API_EXPOSURE and check_ctx.found_specs:
             # A specification was served: the scan keeps it, and says where.
             coverage[tc.value]["spec"] = str(check_ctx.found_specs[0]["path"])[:300]

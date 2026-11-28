@@ -74,8 +74,14 @@ EXPECTED: dict[str, tuple[str, ...]] = {
         "check:access_matrix:partly:862",
         "model:property_not_offered:partly:915",
     ),
-    "WSTG-SESS-07": ("check:session_management:partly:613~no expiry",),
-    "WSTG-INPV-03": ("engine:zap_active/10058:partly:16", "engine:zap_active/40038:partly:348"),
+    "WSTG-SESS-07": ("check:session_management:partly:613~no expiry|valid for a long time",),
+    "WSTG-INPV-03": (
+        "check:access_matrix:partly:650",
+        "engine:zap_active/10058:partly:16",
+        "engine:zap_active/40038:partly:348",
+    ),
+    # Checks added since the audit.
+    "WSTG-CLNT-12": ("check:session_management/storage:partly:922",),
     "WSTG-INPV-06": ("engine:zap_active/40015:partly:90",),
     "WSTG-INPV-07": ("engine:zap_active/90023:partly:611", "engine:zap_active/90017:partly:91"),
     "WSTG-INPV-08": ("engine:zap_active/40009:partly:97",),
@@ -217,7 +223,6 @@ def test_the_cases_nothing_tests_are_a_persons() -> None:
             "CLNT-08",
             "CLNT-10",
             "CLNT-11",
-            "CLNT-12",
             "CLNT-13",
         ]
     } | {"API10:2023"}
@@ -337,7 +342,6 @@ def test_an_entry_that_names_no_parts_is_read_as_it_always_was(db, make_target) 
 
 _ZAP_ONLY = (
     "WSTG-CONF-08",
-    "WSTG-INPV-03",
     "WSTG-INPV-06",
     "WSTG-INPV-07",
     "WSTG-INPV-08",
@@ -684,6 +688,7 @@ _WRITTEN_IN = {
     "another account's password": "api_objects.py",
     "after logout": "session_checks.py",
     "no expiry": "session_checks.py",
+    "valid for a long time": "session_checks.py",
     "own script writes": "dom_xss.py",
     "(confirmed in a browser)": "xss_confirm.py",
     "follows as an address": "reflection.py",
@@ -729,6 +734,79 @@ def test_what_is_left_to_a_person_does_not_contradict_the_engine() -> None:
     # Every case that names ZAP's attack alone says so to the person.
     for case in _ZAP_ONLY:
         assert "ZAP" in words.LEFT[case]["en"] and "ZAP" in words.LEFT[case]["id"], case
+
+
+# ── Checks added since the audit ─────────────────────────────────────────────
+
+
+def test_the_storage_case_needs_a_browser_that_signed_in(db, make_target) -> None:
+    target = make_target()
+    # The session checks ran and say nothing of the storage: not read.
+    _scan(db, target, {"session_management": _ok()}, age=3)
+    rows = _rows(db, target)
+    assert rows["WSTG-CLNT-12"]["status"] == m.NOT_TESTED
+    assert "browser goes through" in rows["WSTG-CLNT-12"]["needs"][0]
+    # The token cases do not rest on the browser.
+    assert rows["WSTG-SESS-07"]["status"] == m.PARTLY_TESTED
+    _scan(
+        db,
+        target,
+        {
+            "session_management": _ok(
+                subtests={"storage": "not_run: no account was signed in by the scan's browser"}
+            )
+        },
+        age=2,
+    )
+    assert _rows(db, target)["WSTG-CLNT-12"]["status"] == m.NOT_TESTED
+    scan = _scan(db, target, {"session_management": _ok(subtests={"storage": "ran"})})
+    assert _rows(db, target)["WSTG-CLNT-12"]["status"] == m.PARTLY_TESTED
+    _finding(
+        db,
+        target,
+        scan,
+        cwe="CWE-922",
+        test_class="session_management",
+        title="Session token is kept in the browser's storage",
+        param="token-storage",
+    )
+    assert _rows(db, target)["WSTG-CLNT-12"]["status"] == m.FINDING
+
+
+def test_a_long_lived_token_is_the_timeout_cases_and_a_head_bypass_verb_tamperings(
+    db, make_target
+) -> None:
+    target = make_target()
+    scan = _scan(db, target, {"session_management": _ok(), "access_matrix": _ok()})
+    rows = _rows(db, target)
+    assert rows["WSTG-INPV-03"]["status"] == m.PARTLY_TESTED
+    assert rows["WSTG-INPV-03"]["sources"][0]["name"] == "access_matrix"
+    _finding(
+        db,
+        target,
+        scan,
+        cwe="CWE-613",
+        test_class="session_management",
+        title="Session token is valid for a long time",
+        param="token-lifetime",
+    )
+    rows = _rows(db, target)
+    assert rows["WSTG-SESS-07"]["status"] == m.FINDING
+    assert rows["WSTG-SESS-06"]["status"] == m.PARTLY_TESTED
+    _finding(
+        db,
+        target,
+        scan,
+        cwe="CWE-650",
+        test_class="access_matrix",
+        title="Access to a page is refused for GET and not for HEAD",
+        param="method",
+        endpoint="/admin",
+    )
+    rows = _rows(db, target)
+    assert rows["WSTG-INPV-03"]["status"] == m.FINDING
+    # The methods case holds the same weakness number.
+    assert rows["WSTG-CONF-06"]["status"] == m.FINDING
 
 
 # ── Fault 7: an API with no GraphQL endpoint ─────────────────────────────────

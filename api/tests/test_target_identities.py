@@ -243,6 +243,11 @@ def test_a_scan_asks_as_each_account_and_as_nobody(
         scan = _finished(c, planned["id"])
         assert scan["status"] == "completed", scan
         assert scan["partial_reason"] == "", scan["partial_reason"]
+        # Every account signed in by its form: the page's storage was not read,
+        # and the run says so for the case that rests on it (app/methodology.py).
+        assert scan["engines"]["session_management"]["subtests"] == {
+            "storage": "not_run: no account was signed in by the scan's browser"
+        }
 
         db.expire_all()
         found = db.query(Finding).filter(Finding.target_id == target.id).all()

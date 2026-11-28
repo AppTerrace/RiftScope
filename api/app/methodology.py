@@ -325,6 +325,15 @@ SUBTESTS: dict[str, dict[str, Subtest]] = {
             strict=True,
         ),
     },
+    # scanning/session_checks.py: what the page's storage holds is read only
+    # where the scan's browser signed an account in.
+    T.SESSION_MANAGEMENT.value: {
+        "storage": Subtest(
+            "the page's local and session storage, read after the scan's browser signed in",
+            "a scan of a target whose login the scan's browser goes through",
+            strict=True,
+        ),
+    },
     T.GRAPHQL.value: {
         "endpoint": Subtest(
             "the fields and limits of a GraphQL endpoint",
@@ -598,8 +607,17 @@ CATALOG: tuple[Item, ...] = (
         _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-613", marks="after logout"),
         cwes=("CWE-613",),
     ),
-    # A token that carries no expiry, read offline: no session is left idle.
-    _w("SESS-07", _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-613", marks="no expiry")),
+    # A token that carries no expiry, or one good for longer than a day, read
+    # offline: no session is left idle.
+    _w(
+        "SESS-07",
+        _c(
+            T.SESSION_MANAGEMENT,
+            PARTLY,
+            "CWE-613",
+            marks="no expiry|valid for a long time",
+        ),
+    ),
     _w("SESS-08"),
     _w("SESS-09", _c(T.INSECURE_COOKIES, PARTLY), _c(T.TRANSPORT_SECURITY, PARTLY)),
     # ── Input validation ─────────────────────────────────────────────────────
@@ -617,7 +635,14 @@ CATALOG: tuple[Item, ...] = (
         # Markup written through a mutation and read back where it is shown.
         _c(T.GRAPHQL, PARTLY, "CWE-79", sub="mutations"),
     ),
-    _w("INPV-03", _za(10058, "CWE-16"), _za(40038, "CWE-348")),
+    # A page refused to one account asked again by HEAD (the access matrix,
+    # with two accounts), and ZAP's attack.
+    _w(
+        "INPV-03",
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-650"),
+        _za(10058, "CWE-16"),
+        _za(40038, "CWE-348"),
+    ),
     _w("INPV-04", _i("duplicate_parameter"), cwes=("CWE-235",)),
     _w(
         "INPV-05",
@@ -798,7 +823,13 @@ CATALOG: tuple[Item, ...] = (
     ),
     _w("CLNT-10"),
     _w("CLNT-11"),
-    _w("CLNT-12"),
+    # Whether the session's token is kept in the page's storage, read where
+    # the scan's browser signed in.
+    _w(
+        "CLNT-12",
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-922", sub="storage"),
+        cwes=("CWE-922",),
+    ),
     _w("CLNT-13"),
     # ── API testing ──────────────────────────────────────────────────────────
     _w("APIT-01", _c(T.GRAPHQL, PARTLY), _c(T.API_EXPOSURE, PARTLY)),

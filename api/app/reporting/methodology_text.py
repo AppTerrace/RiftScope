@@ -524,8 +524,8 @@ LEFT: dict[str, dict[str, str]] = {
         "sendiri lalu mengirim sekali lagi apa yang dipegangnya.",
     ),
     "WSTG-SESS-07": _t(
-        "How long an idle session lasts: it takes waiting. A scan reads whether a token carries an expiry at all, and leaves no session idle.",
-        "Berapa lama sesi yang diam bertahan: perlu menunggu. Pemindaian membaca apakah token memiliki masa berlaku, dan tidak membiarkan sesi diam.",
+        "How long an idle session lasts: it takes waiting. A scan reads whether a token carries an expiry and how long it says it is good for, and leaves no session idle.",
+        "Berapa lama sesi yang diam bertahan: perlu menunggu. Pemindaian membaca apakah token memiliki masa berlaku dan berapa lama token menyatakan dirinya berlaku, dan tidak membiarkan sesi diam.",
     ),
     "WSTG-SESS-08": _t(
         "Whether one flow's session variable is trusted by another.",
@@ -547,8 +547,8 @@ LEFT: dict[str, dict[str, str]] = {
         "perayapannya.",
     ),
     "WSTG-INPV-03": _t(
-        "Ask protected pages with another method and see whether the check still holds: only ZAP's attack does it — a form's POST sent as GET, and a refused page asked again in other spellings.",
-        "Minta halaman terlindungi dengan metode lain dan lihat apakah pemeriksaan tetap berlaku: hanya serangan ZAP yang melakukannya — POST formulir dikirim sebagai GET, dan halaman yang ditolak diminta lagi dengan ejaan lain.",
+        "Ask protected pages with every other method and see whether the check still holds: a scan with two accounts asks a page refused to one of them again by HEAD; ZAP's attack sends a form's POST as GET and asks a refused page again in other spellings.",
+        "Minta halaman terlindungi dengan setiap metode lain dan lihat apakah pemeriksaan tetap berlaku: pemindaian dengan dua akun meminta lagi dengan HEAD halaman yang ditolak bagi salah satunya; serangan ZAP mengirim POST formulir sebagai GET dan meminta lagi halaman yang ditolak dengan ejaan lain.",
     ),
     "WSTG-INPV-04": _t(
         "Which value each layer reads when a parameter comes twice: a scan sends it twice "
@@ -752,8 +752,8 @@ LEFT: dict[str, dict[str, str]] = {
         "Penangan pesan yang memercayai pengirim mana pun.",
     ),
     "WSTG-CLNT-12": _t(
-        "What the application keeps in local and session storage.",
-        "Apa yang disimpan aplikasi di local storage dan session storage.",
+        "What else the application keeps in local and session storage: a scan reads, after its browser signed in, whether the session's token is kept there.",
+        "Apa lagi yang disimpan aplikasi di local storage dan session storage: pemindaian membaca, setelah perambannya masuk, apakah token sesi disimpan di sana.",
     ),
     "WSTG-CLNT-13": _t(
         "Scripts that carry a signed-in user's data and can be loaded from another site.",
