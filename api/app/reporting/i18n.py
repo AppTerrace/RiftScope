@@ -984,6 +984,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     "fld.due": {"en": "Fix by", "id": "Perbaiki dalam"},
     "fld.seen": {"en": "Last seen", "id": "Terakhir terlihat"},
     "fld.engine": {"en": "Found by", "id": "Ditemukan oleh"},
+    "fld.affected": {"en": "Also at", "id": "Juga di"},
+    "fld.affected_more": {"en": "and {n} more", "id": "dan {n} lagi"},
     "fld.manual": {"en": "manual entry", "id": "entri manual"},
     "fld.fix_note": {"en": "Remediation notes", "id": "Catatan perbaikan"},
     "engine.baseline": {"en": "RiftScope checks", "id": "Pemeriksaan RiftScope"},

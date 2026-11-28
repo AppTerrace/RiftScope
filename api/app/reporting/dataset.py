@@ -202,6 +202,9 @@ def _finding_dict(
         "references": list(f.reference_links or []),
         "engine": f.engine.value,
         "is_manual": f.is_manual,
+        # The other addresses this finding stands for: the same property of
+        # an answer, read at each of them (app/scanning/runner.py, _grouped).
+        "affected": [str(a) for a in (f.affected or [])],
         "assignee": f.assignee.name if f.assignee else None,
         "fix_note": f.fix_note,
         "triage_note": f.triage_note,

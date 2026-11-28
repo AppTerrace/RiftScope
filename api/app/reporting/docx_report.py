@@ -1339,6 +1339,11 @@ def _finding_person_text(ctx: _Ctx, f: dict) -> None:
         blocks.append((t(lang, "fld.also_reported"), tools))
     if f.get("engine_title"):
         blocks.append((t(lang, "fld.engine_title"), f["engine_title"]))
+    if f.get("affected"):
+        # The other addresses the finding stands for, as the PDF lists them.
+        from app.reporting.html import also_at
+
+        blocks.append((t(lang, "fld.affected"), also_at(f["affected"], lang)))
     if f.get("impact"):
         blocks.append((t(lang, "fld.impact"), f["impact"]))
     if f.get("steps_to_reproduce"):

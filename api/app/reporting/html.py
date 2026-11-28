@@ -1399,6 +1399,17 @@ _CHECK = (
 # ── What a person added to a finding (app/routers/finding_work.py) ───────────
 
 
+# How many of a finding's other addresses a report prints; the rest are counted.
+MAX_AFFECTED_SHOWN = 12
+
+
+def also_at(affected: list[str], lang: str) -> str:
+    """The other addresses a finding stands for, as a report lists them."""
+    shown = ", ".join(affected[:MAX_AFFECTED_SHOWN])
+    more = len(affected) - MAX_AFFECTED_SHOWN
+    return f"{shown} {t(lang, 'fld.affected_more', n=more)}" if more > 0 else shown
+
+
 def _found_by(f: dict, lang: str) -> str:
     """Who filed the finding: an engine, a person by hand, or a person by
     importing another tool's result — and the tools that reported it too."""
@@ -1497,6 +1508,8 @@ def _finding_detail(f: dict, lang: str) -> str:
     ]
     if f["cve"]:
         facts.insert(4, ("CVE", f["cve"], True))
+    if f.get("affected"):
+        facts.insert(2, (t(lang, "fld.affected"), also_at(f["affected"], lang), True))
     if f["risk_accepted_until"]:
         facts.append((t(lang, "fld.risk_until"), _fmt_dt(f["risk_accepted_until"]), False))
     if f["compliance_text"]:

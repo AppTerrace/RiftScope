@@ -727,6 +727,9 @@ export interface Finding {
   engine: ScanEngine;
   status: FindingStatus;
   times_seen: number;
+  /** The other addresses this finding stands for: the same property of an
+   *  answer, read at each of them by the scan that last reported it. */
+  affected?: string[];
   last_seen_at: string;
   triage_note: string;
   created_at: string;

@@ -206,3 +206,27 @@ def test_an_alert_of_zap_that_repeats_a_built_in_finding_is_not_filed_twice() ->
     assert "Absence of Anti-CSRF Tokens" in titles and len(out) == 3
     # Without the built-in finding, the alert is the only word on it.
     assert len(_folded([repeat])) == 1
+
+
+def test_a_report_lists_the_other_addresses(db, make_target) -> None:
+    """The finding a report prints says where else the same thing is true."""
+    from app.reporting.html import also_at
+
+    assert also_at(["/a", "/b"], "en") == "/a, /b"
+    many = [f"/p{n}" for n in range(15)]
+    assert also_at(many, "en").endswith("/p11 and 3 more")
+    assert also_at(many, "id").endswith("/p11 dan 3 lagi")
+
+    target = make_target(ready=True)
+    found = _folded(
+        [_found(target.id, "cors_misconfig", "Permissive CORS policy", p) for p in ("/", "/x")]
+    )
+    new, _reopened, _hit = upsert_findings(
+        db, project_id=target.project_id, target_id=target.id, findings=found
+    )
+    db.commit()
+    from app.enums import ResolutionStack
+    from app.reporting.dataset import _finding_dict
+
+    row = _finding_dict(new[0], "h", ResolutionStack.GENERIC, {}, "")
+    assert row["affected"] == ["/x"]

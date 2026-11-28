@@ -295,6 +295,20 @@ export function WherePanel({ finding: f }: { finding: Finding }) {
             </span>
           </Row>
         )}
+        {f.affected && f.affected.length > 0 && (
+          <Row label="Also at">
+            <details>
+              <summary className="cursor-pointer text-xs text-fg-muted">
+                {f.affected.length.toLocaleString()} other address{f.affected.length === 1 ? "" : "es"}
+              </summary>
+              <ul className="mt-1 space-y-0.5 font-mono text-xs [overflow-wrap:anywhere]">
+                {f.affected.map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            </details>
+          </Row>
+        )}
         {param && isRequestParam(f) && (
           <Row label="Parameter">
             <span className="font-mono text-xs">{param}</span>
