@@ -5,6 +5,8 @@ A definition file is one YAML document with an envelope: ``apiVersion``
 three kinds:
 
 - ``HeaderRuleSet`` (package ``web-rules``): the security-header rules;
+- ``ProductCatalog`` (package ``web-rules``): how products and their versions
+  are recognised (app/scanning/products.py);
 - ``ProbeList`` (package ``probe-lists``): one probe-list category;
 - ``ApkRuleSet`` (package ``apk-rules``): how each APK rule is classified.
 
@@ -30,6 +32,7 @@ import yaml
 from app.enums import Severity
 from app.offline.package import API_VERSION
 from app.scanning import attack_values, wordlists
+from app.scanning import products as products_mod
 from app.scanning.header_rules import HeaderRule
 
 MAX_YAML_BYTES = 2 * 1024 * 1024
@@ -45,12 +48,13 @@ KINDS = (
     "ApkRuleSet",
     "SecretPatternSet",
     "LibrarySignatureSet",
+    "ProductCatalog",
     "Taxonomy",
     "RemediationGuideSet",
 )
 # The kinds this engine reads, by the package that carries them.
 READ = {
-    "web-rules": ("HeaderRuleSet",),
+    "web-rules": ("HeaderRuleSet", "ProductCatalog"),
     "probe-lists": ("ProbeList", "AttackValueSet"),
     "apk-rules": ("ApkRuleSet",),
 }
@@ -63,6 +67,7 @@ KIND_LABELS = {
     "CheckCatalog": "check descriptions",
     "SecretPatternSet": "secret patterns",
     "LibrarySignatureSet": "library signatures",
+    "ProductCatalog": "product catalogue",
     "Taxonomy": "taxonomy",
     "RemediationGuideSet": "remediation guides",
 }
@@ -113,6 +118,9 @@ class Definitions:
     # What the attack classes write after a value, beside what is built in
     # (app/scanning/attack_values.py): each passed its tactic's lint.
     attack_values: tuple[attack_values.Value, ...] = ()
+    # How products and their versions are recognised: replaces the built-in
+    # table (app/scanning/products.py) when present.
+    products: tuple[products_mod.Product, ...] | None = None
     # How many files of each kind the package holds.
     kinds: dict[str, int] = field(default_factory=dict)
 
@@ -330,6 +338,7 @@ def parse_dir(package: str, content_dir: str) -> Definitions:
     apk: list[VendorApkRule] = []
     probes: dict[str, list[tuple[str, str | None]]] = {}
     values: list[attack_values.Value] = []
+    catalogue: list[products_mod.Product] = []
     for rel, full in _yaml_files(content_dir):
         try:
             with open(full, "rb") as fh:
@@ -365,8 +374,19 @@ def parse_dir(package: str, content_dir: str) -> Definitions:
             apk += _apk_rules(spec, rel)
         elif kind == "AttackValueSet":
             values += _attack_values(spec, rel)
+        elif kind == "ProductCatalog":
+            try:
+                catalogue += products_mod.parse(spec, f"{rel}: ")
+            except ValueError as e:
+                raise DefinitionError(str(e)) from e
     if values:
         out.attack_values = tuple({v.key: v for v in values}.values())
+    if catalogue:
+        ids = [p.id for p in catalogue]
+        twice = sorted({i for i in ids if ids.count(i) > 1})
+        if twice:
+            raise DefinitionError(f"product {twice[0]} is defined twice")
+        out.products = tuple(catalogue)
     if not out.kinds:
         raise DefinitionError("the package holds no definition files")
     if "HeaderRuleSet" in out.kinds and package == "web-rules":

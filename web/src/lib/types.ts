@@ -719,6 +719,24 @@ export interface ComplianceControl {
   title: string;
 }
 
+/** EPSS (FIRST) for a finding that names a CVE, as the vulnerability feed in
+ *  use carries it. `known` false: the feed scores none of its CVEs, or there is
+ *  no feed — "not known", never zero. */
+export interface FindingEpss {
+  known: boolean;
+  /** The CVE scored: the highest of those the finding names. */
+  cve: string;
+  /** Probability of exploitation activity in the next 30 days, 0 to 1. */
+  score: number | null;
+  /** Share of all scored CVEs at or below it, 0 to 1. */
+  percentile: number | null;
+  scored_on: string | null;
+  age_days: number | null;
+  /** Older than `stale_after_days`: the feed in use has not been updated since. */
+  stale: boolean;
+  stale_after_days: number;
+}
+
 export interface Finding {
   id: string;
   project_id: string;
@@ -761,6 +779,9 @@ export interface Finding {
   priority: Priority | null;
   /** One of its CVEs is known to be exploited: why the priority is a step higher. */
   known_exploited?: boolean;
+  /** EPSS for a finding that names a CVE, from the CVE feed in use; null when
+   *  it names none. It changes neither severity nor priority. */
+  epss?: FindingEpss | null;
   assignee: FindingAssignee | null;
   fix_note: string;
   test_class: string;

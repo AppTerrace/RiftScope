@@ -564,6 +564,53 @@ describe("FindingPage", () => {
     await waitFor(() => expect(bodies).toEqual([{ cvss4_vector: vector }]));
   });
 
+  it("shows EPSS beside the known-exploited mark for a finding that names a CVE, with its day", async () => {
+    const scored = {
+      known: true,
+      cve: "CVE-2021-44228",
+      score: 0.99999,
+      percentile: 1,
+      scored_on: "2026-11-27",
+      age_days: 1,
+      stale: false,
+      stale_after_days: 30,
+    };
+    serve(finding({ cve: "CVE-2021-44228", known_exploited: true, epss: scored }));
+    const { unmount } = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    const rating = region("Rating");
+    expect(rating.getByText("EPSS")).toBeInTheDocument();
+    expect(rating.getByText("99.9% · percentile 100.0")).toBeInTheDocument();
+    expect(rating.getByText("· 27 Nov 2026")).toBeInTheDocument();
+    expect(rating.getByText("Known exploited")).toBeInTheDocument();
+    expect(rating.queryByText(/days old/)).not.toBeInTheDocument();
+    // How it works, and that it moves no rating, is behind the tip.
+    await userEvent.click(rating.getByRole("button", { name: "About EPSS" }));
+    expect(await screen.findByText("It does not change the finding's severity or priority.")).toBeInTheDocument();
+    unmount();
+
+    // An old feed says how old its score is.
+    serve(finding({ cve: "CVE-2021-44228", epss: { ...scored, age_days: 45, stale: true } }));
+    const second = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").getByText("45 days old")).toBeInTheDocument();
+    second.unmount();
+
+    // A CVE the feed does not score: not known, never 0%.
+    serve(finding({ cve: "CVE-2023-0001", epss: { ...scored, known: false, cve: "", score: null, percentile: null, scored_on: null, age_days: null } }));
+    const third = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").getByText("Not known")).toBeInTheDocument();
+    expect(region("Rating").queryByText(/%/)).not.toBeInTheDocument();
+    third.unmount();
+
+    // No CVE: no row at all.
+    serve(finding({ epss: null }));
+    renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").queryByText("EPSS")).not.toBeInTheDocument();
+  });
+
   it("does not show a client viewer the engine's own score", async () => {
     serve(finding());
     renderPage(["findings:read"], "/findings/f1", { id: "u-client", role: "ClientViewer" } as Me);

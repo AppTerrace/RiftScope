@@ -27,7 +27,10 @@ import json
 import logging
 import os
 import re
+from array import array
+from bisect import bisect_left
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 from app.enums import Severity
 from app.scanning.normalize import cvss_score, severity_band
@@ -357,7 +360,9 @@ class CveFeed:
         # else loads the feed and never asks it anything.
         self._filed: tuple[dict[str, list[int]], dict[str, list[int]]] | None = None
         self._banner_answers: dict[str, tuple[CveHit, ...]] = {}
-        self._component_answers: dict[tuple[frozenset[str], str, str], tuple[CveHit, ...]] = {}
+        self._component_answers: dict[
+            tuple[frozenset[str], str, str, bool], tuple[CveHit, ...]
+        ] = {}
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -419,23 +424,30 @@ class CveFeed:
                 )
         return hits
 
-    def match_component(self, names: tuple[str, ...], version: str, shown: str) -> list[CveHit]:
+    def match_component(
+        self, names: tuple[str, ...], version: str, shown: str, *, whole: bool = True
+    ) -> list[CveHit]:
         """CVEs affecting one bundled library (an APK's, a page's script),
         known to the feed under any of ``names``: an entry matches when one of
         its ``match_tokens``, or its whole ``product``, is among them — or is
         a name one of them is known to stand for (``_COMPONENT_PRODUCTS``).
-        ``shown`` is how the library is called in what is reported."""
+        ``shown`` is how the library is called in what is reported.
+        ``whole=False``: the version is what a site says of itself, which may
+        be cut short ("Drupal 9"), and one less precise than an entry's range
+        places nothing in it (as for a banner)."""
         wanted = {n.lower() for n in names if n}
         if not wanted or not version:
             return []
-        key = (frozenset(wanted), version, shown)
+        key = (frozenset(wanted), version, shown, whole)
         known = self._component_answers.get(key)
         if known is None:
-            known = tuple(self._match_component(wanted, version, shown))
+            known = tuple(self._match_component(wanted, version, shown, whole))
             _remember(self._component_answers, key, known)
         return list(known)
 
-    def _match_component(self, wanted: set[str], version: str, shown: str) -> list[CveHit]:
+    def _match_component(
+        self, wanted: set[str], version: str, shown: str, whole: bool = True
+    ) -> list[CveHit]:
         wanted = wanted.union(*(_COMPONENT_PRODUCTS.get(n, ()) for n in wanted))
         by_component = self._index()[1]
         positions = sorted({i for name in wanted for i in by_component.get(name, ())})
@@ -446,7 +458,7 @@ class CveFeed:
             cve = entry["cve"]
             if cve in seen:
                 continue
-            if not _in_range(version, entry, _vtuple_lettered):
+            if not _in_range(version, entry, _vtuple_lettered, whole=whole):
                 continue
             seen.add(cve)
             hits.append(
@@ -609,8 +621,12 @@ def exploited_in(path: str | None) -> frozenset[str]:
 
 
 def exploited(db) -> frozenset[str]:
-    """The CVE ids the feed in use marks as known to be exploited."""
-    return exploited_in(active_path(db))
+    """The CVE ids the feed in use marks as known to be exploited: its records'
+    ``kev`` marks, and every CVE the catalogue lists when the feed carries the
+    catalogue itself (``exploitation.jsonl``, below)."""
+    known = exploited_in(active_path(db))
+    table = exploitation(db)
+    return known | table.listed() if table is not None else known
 
 
 def names_exploited(cve_field: str, known: frozenset[str]) -> bool:
@@ -618,3 +634,350 @@ def names_exploited(cve_field: str, known: frozenset[str]) -> bool:
     if not known or not cve_field:
         return False
     return any(c.upper() in known for c in _CVE_ID.findall(cve_field))
+
+
+# ── Exploitation: CISA's catalogue and EPSS, CVE by CVE ──────────────────────
+# The vulnerability feed (the Update Server's ``vuln-feed``) carries, beside
+# the records, one line per CVE that CISA's catalogue lists or FIRST's EPSS
+# scores (``exploitation.jsonl``), and where each came from, with its licence
+# and the date of its data (``sources.json``). Both are files of the ``cve-db``
+# package; a v1 bundle has neither. Nothing here reaches the network: the data
+# comes with the package, on the package's schedule. Where it does not come at
+# all, what a finding says of EPSS is "not known" — never a score of zero.
+
+EXPLOITATION_FILE = "exploitation.jsonl"
+SOURCES_FILE = "sources.json"
+KEV_SOURCE = "cisa-kev"
+EPSS_SOURCE = "first-epss"
+# A score older than this is shown with its age: EPSS scores every day, and a
+# feed that has not been updated for a month says something about the feed.
+EPSS_STALE_DAYS = 30
+# Scores and percentiles are kept as whole numbers of this many parts: EPSS
+# publishes five decimal places.
+_SCALE = 100_000
+_NO_SCORE = (1 << 17) - 1
+_DAY_ZERO = date(1999, 1, 1)
+_CVE_PARTS = re.compile(r"^CVE-([0-9]{4})-([0-9]{4,9})$")
+# Lines read from one file at most: EPSS scores about four hundred thousand
+# CVEs; a file far longer is not the feed.
+MAX_EXPLOITATION_LINES = 3_000_000
+
+
+def _cve_key(cve_id: str) -> int | None:
+    m = _CVE_PARTS.match(cve_id.strip().upper())
+    return None if m is None else int(m.group(1)) * 1_000_000_000 + int(m.group(2))
+
+
+@dataclass(frozen=True)
+class Epss:
+    """EPSS's score of one CVE: the probability of exploitation activity in the
+    next 30 days, and the share of scored CVEs at or below it (each 0 to 1),
+    on the day it was scored."""
+
+    cve: str
+    score: float
+    percentile: float
+    scored_on: date | None
+
+
+@dataclass(frozen=True)
+class FeedSource:
+    """One source of the feed, as ``sources.json`` describes it."""
+
+    id: str
+    name: str
+    licence: str
+    on: date | None  # the date of its data
+    version: str = ""
+    url: str = ""
+
+
+def _line(rec: object) -> tuple[int, int] | None:
+    """(key, packed) of one exploitation line; None when it is not one."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("cve"), str):
+        return None
+    key = _cve_key(rec["cve"])
+    if key is None:
+        return None
+    values = [rec.get("epss"), rec.get("percentile")]
+    numbers = [
+        float(v)
+        for v in values
+        if isinstance(v, int | float) and not isinstance(v, bool) and 0 <= v <= 1
+    ]
+    scored = len(numbers) == 2
+    listed = rec.get("kev") is True
+    if not scored and not listed:
+        return None
+    score, pct = (round(n * _SCALE) for n in numbers) if scored else (_NO_SCORE, _NO_SCORE)
+    added = 0
+    if listed and isinstance(rec.get("kev_added"), str):
+        try:
+            added = (date.fromisoformat(rec["kev_added"][:10]) - _DAY_ZERO).days
+        except ValueError:
+            added = 0
+    packed = score | pct << 17 | int(listed) << 34 | max(0, min(added, (1 << 16) - 1)) << 35
+    return key, packed
+
+
+class Exploitation:
+    """What the feed in use says of exploitation, CVE by CVE. Kept small: a
+    feed scores four hundred thousand CVEs, and every API process holds it —
+    two arrays of whole numbers, sorted by CVE, looked up by bisection."""
+
+    def __init__(
+        self,
+        rows: list[tuple[int, int]],
+        sources: tuple[FeedSource, ...] = (),
+        *,
+        skipped: int = 0,
+    ) -> None:
+        rows.sort()
+        self._keys = array("q", (k for k, _ in rows))
+        self._packed = array("Q", (p for _, p in rows))
+        self.sources = sources
+        self.skipped = skipped
+        self._listed: frozenset[str] | None = None
+
+    def __len__(self) -> int:
+        return len(self._keys)
+
+    def source(self, source_id: str) -> FeedSource | None:
+        return next((s for s in self.sources if s.id == source_id), None)
+
+    @property
+    def epss_date(self) -> date | None:
+        """The day EPSS made the scores the feed carries."""
+        src = self.source(EPSS_SOURCE)
+        return src.on if src is not None else None
+
+    def _packed_of(self, cve_id: str) -> int | None:
+        key = _cve_key(cve_id)
+        if key is None:
+            return None
+        at = bisect_left(self._keys, key)
+        if at < len(self._keys) and self._keys[at] == key:
+            return self._packed[at]
+        return None
+
+    def epss(self, cve_id: str) -> Epss | None:
+        """EPSS's score of one CVE, or None when the feed holds none."""
+        packed = self._packed_of(cve_id)
+        if packed is None or packed & _NO_SCORE == _NO_SCORE:
+            return None
+        return Epss(
+            cve=cve_id.strip().upper(),
+            score=(packed & _NO_SCORE) / _SCALE,
+            percentile=((packed >> 17) & _NO_SCORE) / _SCALE,
+            scored_on=self.epss_date,
+        )
+
+    def epss_of(self, cve_field: str) -> Epss | None:
+        """The highest EPSS score among the CVEs a finding's CVE field names
+        (ids, however joined), or None when the feed scores none of them."""
+        found = [s for c in _CVE_ID.findall(cve_field or "") if (s := self.epss(c)) is not None]
+        return max(found, key=lambda s: (s.score, s.percentile), default=None)
+
+    def kev_added(self, cve_id: str) -> date | None:
+        """The day CISA added a CVE to its catalogue, when the feed says."""
+        packed = self._packed_of(cve_id)
+        if packed is None or not packed >> 34 & 1 or not packed >> 35:
+            return None
+        return _DAY_ZERO + timedelta(days=packed >> 35)
+
+    def listed(self) -> frozenset[str]:
+        """Every CVE id the catalogue lists (upper case)."""
+        if self._listed is None:
+            self._listed = frozenset(
+                f"CVE-{key // 1_000_000_000}-{key % 1_000_000_000:04d}"
+                for key, packed in zip(self._keys, self._packed, strict=True)
+                if packed >> 34 & 1
+            )
+        return self._listed
+
+
+def _iso_date(value: object) -> date | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def _sources_in(directory: str) -> tuple[FeedSource, ...]:
+    """The sources a feed names (``sources.json`` beside its exploitation
+    file); none when it cannot be read."""
+    try:
+        with open(os.path.join(directory, SOURCES_FILE), encoding="utf-8") as fh:
+            doc = json.loads(fh.read(1024 * 1024))
+    except (OSError, ValueError, RecursionError):
+        return ()
+    listed = doc.get("sources") if isinstance(doc, dict) else None
+    out: list[FeedSource] = []
+    for src in listed if isinstance(listed, list) else []:
+        if not isinstance(src, dict) or not isinstance(src.get("id"), str):
+            continue
+        out.append(
+            FeedSource(
+                id=src["id"][:40],
+                name=str(src.get("name") or "")[:200],
+                licence=str(src.get("licence") or "")[:200],
+                on=_iso_date(src.get("date")),
+                version=str(src.get("version") or "")[:100],
+                url=str(src.get("url") or "")[:2000],
+            )
+        )
+    return tuple(out)
+
+
+# A line as the feed writes it (canonical JSON: its keys in order, no spaces),
+# read without the JSON parser: four hundred thousand lines are read in a
+# second this way, and in four through ``json``. Any other line is read by the
+# parser, and judged the same way.
+_CANONICAL_LINE = re.compile(
+    rb'\{"cve":"CVE-([0-9]{4})-([0-9]{4,9})"'
+    rb'(?:,"epss":([0-9]{1,3}(?:\.[0-9]{1,17})?(?:[eE]-?[0-9]{1,3})?))?'
+    rb'(?:,"kev":true,"kev_added":"([0-9]{4}-[0-9]{2}-[0-9]{2})")?'
+    rb'(?:,"percentile":([0-9]{1,3}(?:\.[0-9]{1,17})?(?:[eE]-?[0-9]{1,3})?))?\}\r?\n?'
+)
+
+
+def _fast(line: bytes) -> tuple[int, int] | None:
+    """(key, packed) of a canonical line, as :func:`_line` makes them; None
+    for any other line, which the parser then reads."""
+    m = _CANONICAL_LINE.fullmatch(line)
+    if m is None:
+        return None
+    year, number, score, added, pct = m.groups()
+    if (score is None) != (pct is None):
+        return None
+    packed = _NO_SCORE | _NO_SCORE << 17
+    if score is not None:
+        s, p = float(score), float(pct)
+        if not (0 <= s <= 1 and 0 <= p <= 1):
+            return None
+        packed = round(s * _SCALE) | round(p * _SCALE) << 17
+    elif added is None:
+        return None
+    if added is not None:
+        try:
+            days = (date.fromisoformat(added.decode()) - _DAY_ZERO).days
+        except ValueError:
+            days = 0
+        packed |= 1 << 34 | max(0, min(days, (1 << 16) - 1)) << 35
+    return int(year) * 1_000_000_000 + int(number), packed
+
+
+def _read_exploitation(path: str) -> tuple[list[tuple[int, int]], int]:
+    """The usable lines of an exploitation file, and how many were not.
+    Raises OSError."""
+    rows: list[tuple[int, int]] = []
+    bad = 0
+    with open(path, "rb") as fh:
+        for n, line in enumerate(fh):
+            if n >= MAX_EXPLOITATION_LINES:
+                bad += 1
+                break
+            parsed = _fast(line)
+            if parsed is None:
+                if not line.strip():
+                    continue
+                try:
+                    parsed = _line(json.loads(line))
+                except (ValueError, RecursionError):
+                    parsed = None
+            if parsed is None:
+                bad += 1
+            else:
+                rows.append(parsed)
+    return rows, bad
+
+
+# One table per file, for as long as the file is the same one.
+_exploitation_of: dict[tuple[str, float, int], Exploitation] = {}
+
+
+def exploitation_in(path: str | None) -> Exploitation | None:
+    """The exploitation table of a feed file, or None where there is none or it
+    cannot be read."""
+    if not path:
+        return None
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    key = (path, stat.st_mtime, stat.st_size)
+    known = _exploitation_of.get(key)
+    if known is None:
+        try:
+            rows, bad = _read_exploitation(path)
+        except OSError as e:
+            log.warning("could not read exploitation data %s: %s", path, str(e)[:200])
+            return None
+        if bad:
+            log.warning("exploitation data %s: %d line(s) left out", path, bad)
+        known = Exploitation(rows, _sources_in(os.path.dirname(path)), skipped=bad)
+        _exploitation_of.clear()  # one feed is in use at a time
+        _exploitation_of[key] = known
+    return known
+
+
+def exploitation_path(db) -> str | None:
+    """The exploitation file of the ``cve-db`` package in use, if it has one."""
+    from app.offline import packages
+
+    return packages.file_of(packages.active_one(db, packages.CVE_DB), EXPLOITATION_FILE)
+
+
+def exploitation(db) -> Exploitation | None:
+    """What the feed in use says of exploitation; None when it says nothing."""
+    return exploitation_in(exploitation_path(db))
+
+
+def usable_exploitation_file(path: str) -> tuple[int, int]:
+    """(usable, total) lines of an exploitation file: for the install, which
+    refuses one the engine could make nothing of."""
+    try:
+        rows, bad = _read_exploitation(path)
+    except OSError:
+        return 0, 0
+    return len(rows), len(rows) + bad
+
+
+@dataclass(frozen=True)
+class EpssView:
+    """What a finding shows of EPSS. ``known`` is False when the finding names
+    a CVE and the feed in use scores none of them (or there is no feed):
+    "not known", not zero."""
+
+    known: bool
+    cve: str = ""
+    score: float | None = None
+    percentile: float | None = None
+    scored_on: date | None = None
+    age_days: int | None = None
+    stale: bool = False
+
+
+def epss_view(
+    table: Exploitation | None, cve_field: str, today: date | None = None
+) -> EpssView | None:
+    """EPSS for a finding, by its CVE field: None when it names no CVE."""
+    if not cve_field or not _CVE_ID.search(cve_field):
+        return None
+    found = table.epss_of(cve_field) if table is not None else None
+    if found is None:
+        return EpssView(known=False)
+    age = None
+    if found.scored_on is not None:
+        age = max(0, ((today or date.today()) - found.scored_on).days)
+    return EpssView(
+        known=True,
+        cve=found.cve,
+        score=found.score,
+        percentile=found.percentile,
+        scored_on=found.scored_on,
+        age_days=age,
+        stale=age is not None and age > EPSS_STALE_DAYS,
+    )

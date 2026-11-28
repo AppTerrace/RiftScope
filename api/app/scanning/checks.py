@@ -37,6 +37,7 @@ from app.scanning import (
     session_checks,
     storage_names,
 )
+from app.scanning import products as products_mod
 from app.scanning.actions import action_word, sends_a_message
 from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveFeed, CveHit
@@ -110,6 +111,9 @@ class CheckContext:
     # The imported CVE feed, for the versions of the script libraries a page
     # loads (the built-in list is always consulted).
     cve_feed: CveFeed | None = None
+    # How products and their versions are recognised (app/scanning/products.py):
+    # the installed catalogue, or the built-in table.
+    products: products_mod.Catalogue = products_mod.BUILTIN
     # Script files read in this run, by URL (None: asked for, and not usable).
     # A site's pages share their scripts: each file is fetched once per run.
     scripts: dict[str, ScopedResponse | None] = dc_field(default_factory=dict, compare=False)
@@ -999,7 +1003,11 @@ def check_banner_disclosure(
     if resp is None:
         return
     endpoint = urlsplit(base_url).path or "/"
-    for header in ("server", "x-powered-by", "x-aspnet-version", "x-generator"):
+    # The CVEs reported here by reading banners: the catalogue's reading of
+    # the same answer (below) does not report one again.
+    reported: set[str] = set()
+    # The headers the product catalogue names (app/scanning/products.py).
+    for header in ctx.products.headers or _BANNER_HEADERS:
         # A banner is short. What is matched is its beginning, with a version
         # written in brackets put the way the matchers read one.
         value = resp.headers.get(header, "")[:MAX_BANNER_CHARS]
@@ -1011,6 +1019,7 @@ def check_banner_disclosure(
         hits = _BUILTIN_FEED.match(readable)
         if ctx.cve_matcher is not None:
             hits = hits + ctx.cve_matcher(readable)
+        reported.update(h.cve for h in hits)
         # One finding per product and version, listing what is known of it:
         # a feed with forty CVEs for one nginx release describes one thing to
         # do — upgrade it — not forty.
@@ -1075,6 +1084,72 @@ def check_banner_disclosure(
                 param=header,
                 evidence=f"{header}: {value}",
             )
+    yield from _catalogue_versions(resp, base_url, endpoint, ctx, reported)
+
+
+# What the banner check reads when a catalogue names no header at all.
+_BANNER_HEADERS = ("server", "x-powered-by", "x-aspnet-version", "x-generator")
+
+
+def _catalogue_versions(
+    resp: ScopedResponse, base_url: str, endpoint: str, ctx: CheckContext, reported: set[str]
+) -> Iterator[RawFinding]:
+    """Products the catalogue reads a version of in the same answer — where a
+    banner names none the generic reading can place (``X-AspNet-Version:
+    4.0.30319``), or the page names its generator — matched against the
+    built-in list and the imported feed by the product's own names. A version
+    less precise than a feed's range places nothing; a CVE already reported
+    here is not reported again. No version, or no match, no finding."""
+    body = (resp.text or "")[:MAX_PAGE_BYTES]
+    for seen in products_mod.recognise(ctx.products, resp.headers, body):
+        product = seen.product
+        if not seen.version or not product.cve_names:
+            continue
+        hits = _BUILTIN_FEED.match_component(
+            product.cve_names, seen.version, product.name, whole=False
+        )
+        if ctx.cve_feed is not None:
+            known = {h.cve for h in hits}
+            hits += [
+                h
+                for h in ctx.cve_feed.match_component(
+                    product.cve_names, seen.version, product.name, whole=False
+                )
+                if h.cve not in known
+            ]
+        hits = [h for h in hits if h.cve not in reported]
+        if not hits:
+            continue
+        hits.sort(key=lambda h: -_SEVERITY_ORDER.index(h.severity))
+        top = hits[0]
+        cves = [h.cve for h in hits]
+        if not _site_fact_is_new(ctx, base_url, "banner", ("product", product.id, *cves)):
+            continue
+        reported.update(cves)
+        yield RawFinding(
+            title=f"Known-vulnerable version: {product.name} {seen.version} ({top.cve}"
+            + (f" and {len(cves) - 1} more)" if len(cves) > 1 else ")"),
+            description=(
+                top.summary
+                if len(cves) == 1
+                else f"The site names {product.name} {seen.version}, which {len(cves)} known "
+                f"vulnerabilities affect ({', '.join(cves[:6])}{'…' if len(cves) > 6 else ''}"
+                f"). The most severe: {top.summary}"
+            )
+            + " The version is what the site says of itself: a human confirms it.",
+            severity=top.severity,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-1395",
+            owasp_category="A06:2021",
+            cvss_vector=top.cvss,
+            endpoint=endpoint,
+            param=f"product:{product.key}",
+            evidence=seen.shown
+            + "\n"
+            + "\n".join(f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in hits[:8])
+            + (f"\n… and {len(hits) - 8} more" if len(hits) > 8 else ""),
+            cve=", ".join(cves),
+        )
 
 
 def _error_signature(body: str, ctx: CheckContext, plain: str | None) -> tuple[str, str] | None:
@@ -3189,7 +3264,9 @@ def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptF
         # Cut off before its last line, where the reference would be: ask at
         # the conventional place instead.
         ref = (urlsplit(url).path.rsplit("/", 1)[-1] or "script.js") + ".map"
-    facts = _ScriptFacts(tuple(jslibs.from_banner(text)), tuple(found), (ref or "").strip())
+    facts = _ScriptFacts(
+        tuple(jslibs.from_banner(text, ctx.products.libraries)), tuple(found), (ref or "").strip()
+    )
     ctx.script_facts[url] = facts
     return facts
 
@@ -3197,13 +3274,12 @@ def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptF
 def _vulnerabilities(lib: jslibs.Library, feed: CveFeed | None) -> list[CveHit]:
     """Known CVEs of one library version: the built-in list, then the imported
     feed (a CVE both name is reported once), worst first."""
-    hits = jslibs.BUILTIN_FEED.match_component((lib.name,), lib.version, lib.shown)
+    names = (lib.name, *lib.aliases)
+    hits = jslibs.BUILTIN_FEED.match_component(names, lib.version, lib.shown)
     if feed is not None:
         seen = {h.cve for h in hits}
         hits += [
-            h
-            for h in feed.match_component((lib.name,), lib.version, lib.shown)
-            if h.cve not in seen
+            h for h in feed.match_component(names, lib.version, lib.shown) if h.cve not in seen
         ]
     return sorted(hits, key=lambda h: -_SEVERITY_ORDER.index(h.severity))
 
@@ -3215,8 +3291,12 @@ def check_client_scripts(
     it: the page (already fetched) and the script files it names.
 
     - **Libraries with known vulnerabilities**, by the version in a script's
-      URL (a CDN's too — nothing is requested from another host) or in the
-      banner of a file served by the target.
+      URL (a CDN's too — nothing is requested from another host), in the
+      banner of a file served by the target, or in the source map such a file
+      names (a banner in the original text it carries, a version a package
+      manager wrote into a path): a library bundled into the application's
+      own file is found that way. Matched against the built-in list and the
+      imported feed; a library whose version cannot be read is no finding.
     - **Credentials** written into the page source, a script of the target or
       a source map it serves.
     - **Source maps** a script points to, when the target serves them.
@@ -3291,7 +3371,7 @@ def check_client_scripts(
         # … and one filed under a script, by reading that script.
         # Only a file that is there: the name of one that is gone says nothing
         # (and a retest of its finding must be able to come back clean).
-        named = jslibs.from_url(base_url)
+        named = jslibs.from_url(base_url, ctx.products.libraries)
         if read_script(base_url) is True and named is not None:
             libraries.setdefault((named.name, _stable_path(endpoint)), (named, endpoint))
     else:
@@ -3323,7 +3403,7 @@ def check_client_scripts(
             visited.append(target)
             parts = urlsplit(target)
             own = is_own(parts)
-            named = jslibs.from_url(target)
+            named = jslibs.from_url(target, ctx.products.libraries)
             # A file the target does not serve is not loaded, whatever it is
             # called; one that was not asked for is taken by its name.
             served = read_script(target) if own else None
@@ -3350,54 +3430,64 @@ def check_client_scripts(
                 read_here.append((urlsplit(address).path or "/", script.text or ""))
         yield from storage_names.check(client, landing.url, endpoint, body, doc, read_here, ctx)
 
-    for (_name, where), (lib, address) in sorted(libraries.items()):
-        hits = _vulnerabilities(lib, ctx.cve_feed)
-        if not hits:
-            continue
-        # Filed under the page that loads it (another host's file): the same
-        # library from the same place on a later page is the same fact.
-        if where == loaded_by and not _site_fact_is_new(
-            ctx, base_url, "cdn-library", (lib.name, lib.version, address)
-        ):
-            continue
-        top = hits[0]
-        cves = [h.cve for h in hits]
-        yield RawFinding(
-            title=f"Known-vulnerable JavaScript library: {lib.shown} {lib.version}",
-            description=(
-                f"The site loads {lib.shown} {lib.version}, which "
-                + (
-                    f"{len(hits)} known vulnerabilities affect"
-                    if len(hits) > 1
-                    else "a known vulnerability affects"
-                )
-                + f" ({', '.join(cves[:6])}{'…' if len(cves) > 6 else ''}). "
-                + top.summary.strip()
-                + " Whether the site can be attacked through it depends on whether its own "
-                "code uses the affected part of the library: the version says the flaw is "
-                "present, not that it is reachable — a human must confirm."
-            ),
-            severity=top.severity,
-            confidence=Confidence.HIGH if "banner" in lib.source else Confidence.MEDIUM,
-            cwe="CWE-1395",
-            owasp_category="A06:2021",
-            cvss_vector=top.cvss,
-            endpoint=where,
-            param=f"js-library:{lib.name}",
-            evidence=(
-                f"<script> {address} — {lib.shown} {lib.version}, read from {lib.source}"
-                + (f"; loaded by {loaded_by}" if loaded_by else "")
-                + "\n"
-                + "\n".join(f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in hits[:8])
-            ),
-            cve=", ".join(cves),
-            remediation=(
-                f"Upgrade {lib.shown} to a release none of these affect"
-                + (f" ({top.fixed_in} or later for {top.cve})" if top.fixed_in else "")
-                + ", or remove it if nothing uses it any more. Load the new file with a "
-                "Subresource Integrity attribute when it comes from a CDN."
-            ),
-        )
+    def known_vulnerable(
+        found: dict[tuple[str, str], tuple[jslibs.Library, str]], read_from: str = ""
+    ) -> Iterator[RawFinding]:
+        """A finding for each library a version of which a known vulnerability
+        affects. ``read_from``: the source map the libraries were read from."""
+        for (_name, where), (lib, address) in sorted(found.items()):
+            hits = _vulnerabilities(lib, ctx.cve_feed)
+            if not hits:
+                continue
+            # Filed under the page that loads it (another host's file): the same
+            # library from the same place on a later page is the same fact.
+            if where == loaded_by and not _site_fact_is_new(
+                ctx, base_url, "cdn-library", (lib.name, lib.version, address)
+            ):
+                continue
+            top = hits[0]
+            cves = [h.cve for h in hits]
+            yield RawFinding(
+                title=f"Known-vulnerable JavaScript library: {lib.shown} {lib.version}",
+                description=(
+                    f"The site loads {lib.shown} {lib.version}, which "
+                    + (
+                        f"{len(hits)} known vulnerabilities affect"
+                        if len(hits) > 1
+                        else "a known vulnerability affects"
+                    )
+                    + f" ({', '.join(cves[:6])}{'…' if len(cves) > 6 else ''}). "
+                    + top.summary.strip()
+                    + " Whether the site can be attacked through it depends on whether its own "
+                    "code uses the affected part of the library: the version says the flaw is "
+                    "present, not that it is reachable — a human must confirm."
+                ),
+                severity=top.severity,
+                confidence=Confidence.HIGH if "banner" in lib.source else Confidence.MEDIUM,
+                cwe="CWE-1395",
+                owasp_category="A06:2021",
+                cvss_vector=top.cvss,
+                endpoint=where,
+                param=f"js-library:{lib.name}",
+                evidence=(
+                    f"<script> {address} — {lib.shown} {lib.version}, read from {lib.source}"
+                    + (f" ({read_from})" if read_from else "")
+                    + (f"; loaded by {loaded_by}" if loaded_by else "")
+                    + "\n"
+                    + "\n".join(
+                        f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in hits[:8]
+                    )
+                ),
+                cve=", ".join(cves),
+                remediation=(
+                    f"Upgrade {lib.shown} to a release none of these affect"
+                    + (f" ({top.fixed_in} or later for {top.cve})" if top.fixed_in else "")
+                    + ", or remove it if nothing uses it any more. Load the new file with a "
+                    "Subresource Integrity attribute when it comes from a CDN."
+                ),
+            )
+
+    yield from known_vulnerable(libraries)
 
     # The maps are read before the credentials are reported: a map carries the
     # original source, and what was left in that is found the same way.
@@ -3419,6 +3509,19 @@ def check_client_scripts(
             continue
         path = urlsplit(map_url).path or "/"
         with_source = '"sourcesContent"' in text
+        # The libraries its script was built from, with the versions the map
+        # gives: one bundled into the application's own file, its banner
+        # stripped, is seen this way. Filed under that script, as one read from
+        # the script itself; one the script or its name already gave stands.
+        owner = script_path or path
+        yield from known_vulnerable(
+            {
+                (lib.name, _stable_path(owner)): (lib, owner)
+                for lib in jslibs.from_source_map(text, ctx.products.libraries)
+                if (lib.name, _stable_path(owner)) not in libraries
+            },
+            f"source map {path}",
+        )
         for kind, masked in _credentials_in(text):
             note_credential(kind, masked, path)
             in_maps.add(_stable_path(path))

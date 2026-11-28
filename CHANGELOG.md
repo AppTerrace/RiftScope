@@ -194,6 +194,33 @@ built before versions were released is in `README.md`, *Build phases*.
   unless `RS_SIGN_IN_CODE_WAIT_SECONDS` says otherwise; a Stop, the kill
   switch and the scan's time limit end it sooner. The code is never logged or
   kept.
+- **EPSS beside the known-exploited mark.** A finding that names a CVE shows
+  FIRST's EPSS score of it, its percentile and the day it was made: on the
+  finding (the API's `epss`, the Rating panel) and among the finding's facts
+  in the technical report, in English and Indonesian. The scores come with
+  the `cve-db` package (its `exploitation.jsonl` and `sources.json`, written
+  by the Update Server's vulnerability feed); without them a finding reads
+  "Not known", and a score more than 30 days old says how old it is. EPSS
+  changes neither severity nor priority. A `cve-db` release may now carry
+  exploitation data without CVE records; CISA's catalogue in it is the
+  known-exploited mark for every CVE it lists.
+- **Libraries read from source maps.** The check for known-vulnerable
+  JavaScript libraries also reads the source map of a script it already
+  fetched, when the target serves it: the banners in the original text the
+  map carries, and the versions pnpm and Yarn write into a package's path. A
+  library bundled into the application's own file is found that way, filed
+  under that script, and matched against the built-in list and the CVE feed.
+- **A product catalogue.** How a server, language, framework, CMS or script
+  library and its version are recognised (a header and a pattern, a cookie, a
+  path, a text in the page, a script's name, a banner) is now data:
+  `api/app/scanning/products.yaml` is the built-in table, and a `web-rules`
+  release that carries a `ProductCatalog` replaces it. The script check takes
+  its library table from it; the banner check reads the headers it names and
+  matches the versions a header or a page's generator gives (an ASP.NET
+  version, a WordPress generator) against the CVE feed; the run's notes list
+  the products the target's base page shows. Installing a catalogue needs a
+  RiftScope that reads the kind: an older one refuses the `web-rules` release.
+
 - **Three more things a scan reports**, each read-only: a session token that
   says it is good for more than a day; a session token kept in the page's
   storage, where any script reads it; a page that is refused to another

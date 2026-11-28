@@ -204,6 +204,16 @@ read the finding, a client viewer too, may download its attachments.
 **Rating → CVSS 3.1 by a tester** opens a calculator. The score is printed
 in reports beside the CVSS 4.0 rating, which stays the finding's severity.
 
+**Rating → EPSS**, on a finding that names a CVE: FIRST's estimate that the
+CVE is exploited in the next 30 days, its percentile, and the day it was
+made, beside **Known exploited** when CISA's catalogue lists the CVE. Both
+come with the CVE feed (the `cve-db` definitions package, from the Update
+Server's vulnerability feed), on the feed's schedule: nothing is fetched to
+show them, and an installation without the feed reads "Not known". A score
+more than 30 days old says how old it is. EPSS changes neither the severity
+nor the priority (a CVE on CISA's catalogue proposes a priority one step
+higher, as before). The technical report prints the same beside the CVE.
+
 **More → Remove** takes a finding a person wrote out of the lists and the
 reports. A Lead or an Admin does it, signed in, with a reason that the audit
 log keeps. An engine's finding is not removed: mark it a false positive.

@@ -26,12 +26,13 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { absoluteTime, dateTime, isNetworkFinding } from "@/lib/format";
+import { absoluteTime, calendarDate, dateTime, isNetworkFinding } from "@/lib/format";
 import { CONFIDENCE, PRIORITY, ROLE_LABEL, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
 import { scanPath, targetPath } from "@/lib/nav";
-import type { Finding, Priority, RunRef } from "@/lib/types";
+import type { Finding, FindingEpss, Priority, RunRef } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { Cvss4Builder } from "./Cvss4Builder";
+import { epssSummary } from "./epss";
 import { isAutoRetestable, isRequestParam, runLabel, scoreRating, shownParam } from "./lifecycle";
 import { Cvss31Dialog } from "./PersonPanels";
 import { ProofCard } from "./ProofCard";
@@ -617,10 +618,53 @@ export function RatingPanel({ a }: { a: FindingActions }) {
           </Row>
         )}
         <Row label="Confidence">{CONFIDENCE[f.confidence]}</Row>
+        {f.epss && <EpssRow epss={f.epss} exploited={!!f.known_exploited} />}
       </dl>
       {rating && <RateDialog a={a} onClose={() => setRating(false)} />}
       {rating31 && <Cvss31Dialog finding={f} onClose={() => setRating31(false)} />}
     </Panel>
+  );
+}
+
+/** EPSS beside the known-exploited mark, for a finding that names a CVE: the
+ *  score and the day it was made, or "Not known" where the CVE feed in use
+ *  scores none of its CVEs. */
+function EpssRow({ epss, exploited }: { epss: FindingEpss; exploited: boolean }) {
+  const scored = epss.known && epss.score !== null;
+  return (
+    <Row
+      label={
+        <span className="inline-flex items-center gap-1">
+          EPSS
+          <InfoTip label="About EPSS">
+            <p>
+              FIRST's Exploit Prediction Scoring System: the probability that the CVE is exploited in the next 30 days,
+              and its percentile among all scored CVEs.
+            </p>
+            <p>
+              It comes with the CVE feed this installation has, scored on the day shown, and is never fetched to show
+              it. Without a feed, or for a CVE the feed does not score, it is not known.
+            </p>
+            <p>It does not change the finding's severity or priority.</p>
+          </InfoTip>
+        </span>
+      }
+    >
+      <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+        {exploited && <Badge tone="danger">Known exploited</Badge>}
+        {scored ? (
+          <>
+            <span className="font-medium tabular-nums" title={epss.cve || undefined}>
+              {epssSummary(epss)}
+            </span>
+            {epss.scored_on && <span className="text-fg-muted">· {calendarDate(epss.scored_on)}</span>}
+            {epss.stale && epss.age_days !== null && <Badge tone="outline">{epss.age_days} days old</Badge>}
+          </>
+        ) : (
+          <span className="text-fg-muted">Not known</span>
+        )}
+      </span>
+    </Row>
   );
 }
 

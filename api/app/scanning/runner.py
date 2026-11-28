@@ -130,6 +130,7 @@ from app.scanning import (
     zap,
 )
 from app.scanning import changes as scan_changes
+from app.scanning import products as product_catalogue
 from app.scanning import settings as scan_settings
 from app.scanning import stages as stage
 from app.scanning.access_matrix import Account
@@ -1695,6 +1696,7 @@ def _run_scan(
         cve_matcher=feed.match if feed is not None else None,
         authenticated=auth_session is not None,
         cve_feed=feed,
+        products=product_catalogue.load(db),
         # What every page of a site shows alike is filed for the first page
         # only. A retest builds its own context without this: it asks about
         # one page, and "the same as the base page" must not read as fixed.
@@ -3710,6 +3712,10 @@ def _run_scan(
             said = (base_answer.headers.get(header) or "").strip()
             if said:
                 notes.add(facts.TECHNOLOGY, f"{header}: {said}"[:200], "", "response header")
+        for seen in product_catalogue.recognise(
+            check_ctx.products, base_answer.headers, base_answer.text or ""
+        ):
+            notes.add(facts.TECHNOLOGY, seen.label, "", "product catalogue")
     for rf in found:
         if rf.param.startswith("secret:"):
             # Its kind and where it stands: never the value.
