@@ -42,7 +42,7 @@ import hashlib
 import hmac
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -737,11 +737,14 @@ def check(
             yield default
     # Per logged-in check: whether it tells a session from none.
     tells: dict[str, bool] = {}
+    stopped = False
     if parts & {RENEWAL, LOGOUT}:
-        yield from _renewed_and_ended(
+        stopped = yield from _renewed_and_ended(
             client, base_url, signed, logout_links, said, setup, parts, tells
         )
-    if CODE in parts:
+    # No account to sign in again with, or a second sign-in refused: the
+    # one-time code is left alone too, as a run has always left it.
+    if CODE in parts and not stopped:
         yield from _waits_for_the_code(client, base_url, signed, said, setup, tells)
 
 
@@ -754,16 +757,17 @@ def _renewed_and_ended(
     setup: list[str],
     parts: frozenset[str],
     tells: dict[str, bool],
-) -> Iterator[RawFinding]:
+) -> Generator[RawFinding, None, bool]:
     """With a session of its own for one account: whether signing in renewed
-    it, and whether logging out ends it."""
+    it, and whether logging out ends it. Returns whether it stopped before
+    signing in again (no account to sign in with, or the sign-in refused)."""
     account_or_none = _spare([a for a, _session in signed])
     if account_or_none is None or account_or_none.session is None:
         setup.append(
             "sign-in and logout were not tested: no account of this target signs in "
             "through a form (a pasted cookie, header or key cannot be signed in again)"
         )
-        return
+        return True
     account = account_or_none
     spec = account_or_none.session.spec
     fresh = AuthSession(spec, base_url)
@@ -774,12 +778,12 @@ def _renewed_and_ended(
             f"a second sign-in as '{account.label}' was refused ({str(e)[:120]}): how the "
             "session is renewed and ended was not tested"
         )
-        return
+        return True
     finding = _not_renewed(account, fresh, _path(spec.login_url or base_url))
     if finding is not None and RENEWAL in parts:
         yield finding
     if LOGOUT not in parts:
-        return
+        return False
     logout_url = _logout_address(fresh, base_url, logout_links or [])
     if not spec.logged_in_url:
         setup.append(
@@ -798,6 +802,7 @@ def _renewed_and_ended(
         finding = _after_logout(client, account, fresh, logout_url)
         if finding is not None:
             yield finding
+    return False
 
 
 def _waits_for_the_code(

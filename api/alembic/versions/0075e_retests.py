@@ -4,8 +4,9 @@ Every retest of a finding leaves a row (``finding_retests``): the engine's,
 a plan's (a scan a person approved, aimed at the finding's place) and a
 person's, done by hand with files attached as its evidence
 (``finding_attachments.retest_id``). A retest round (``retest_rounds``) is
-the findings a person chose to have looked at again together, each with
-where its retest stands (``retest_round_items``). See app/retests.py.
+the findings a person chose to have looked at again together (those of a
+project, of a target, of a report, or a hand-picked set), each with where its
+retest stands (``retest_round_items``). See app/retests.py.
 
 Revision ID: 0075e
 Revises: 0074a
@@ -44,6 +45,7 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
         _ref("project_id", "projects", "CASCADE", nullable=False),
         _ref("target_id", "targets", "SET NULL"),
+        _ref("report_id", "reports", "SET NULL"),
         sa.Column("name", sa.String(200), nullable=False, server_default=""),
         sa.Column("scope", sa.String(16), nullable=False, server_default="project"),
         sa.Column("statuses", postgresql.JSONB(), nullable=False, server_default="[]"),

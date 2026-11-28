@@ -198,9 +198,10 @@ def finding_out(finding, viewer=None):
     out.owasp_2025 = filed.get(top10.Y2025, "")
     out.owasp_api = filed.get(top10.API_2023, "")
     # Which of its text a person may change (app/finding_text.py).
-    from app import finding_text
+    from app import finding_text, retests
 
     out.editable_fields = list(finding_text.editable_fields(finding))
+    out.retest_kind, out.retest_reason = retests.how(finding)
     fn = finding.catalog_function
     if fn is not None:
         out.trace = FindingTraceOut(

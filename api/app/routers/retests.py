@@ -18,35 +18,23 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi import status as http
 from sqlalchemy import func, select
 
-from app import attachments, audit, retests, triage
+from app import attachments, audit, retest_view, retests, triage
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import FindingStatus
-from app.models import (
-    Finding,
-    FindingAttachment,
-    FindingRetest,
-    Project,
-    RetestRound,
-    RetestRoundItem,
-    Scan,
-    Target,
-    User,
-)
+from app.models import FindingAttachment, FindingRetest, RetestRound, User
 from app.rbac import Permission
 from app.routers.findings import _get_finding
 from app.scanning import retest_plans
 from app.schemas import (
-    FindingAttachmentOut,
     RetestOptionsOut,
     RetestOut,
     RetestRoundIn,
-    RetestRoundItemOut,
     RetestRoundOut,
     RetestRoundRowOut,
     ScanOut,
 )
-from app.scoping import get_project_or_404, is_restricted
+from app.scoping import get_project_or_404
 from app.serializers import scan_out
 
 router = APIRouter(tags=["retests"])
@@ -58,53 +46,6 @@ Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 
 def _refused(e: retests.Refused | retest_plans.Refused) -> HTTPException:
     return HTTPException(e.status_code, e.detail)
-
-
-def _names(db: DbSession, viewer: User, ids: set[uuid.UUID | None]) -> dict[uuid.UUID, str]:
-    """People by name, for the team: a client viewer is not told who."""
-    people = {i for i in ids if i is not None}
-    if not people or is_restricted(viewer):
-        return {}
-    return {
-        uid: name or "A team member"
-        for uid, name in db.execute(select(User.id, User.name).where(User.id.in_(people)))
-    }
-
-
-def _retests_out(db: DbSession, viewer: User, rows: list[FindingRetest]) -> list[RetestOut]:
-    """Records as they are shown, each with the files that are its evidence."""
-    if not rows:
-        return []
-    files = db.scalars(
-        select(FindingAttachment)
-        .where(FindingAttachment.retest_id.in_([r.id for r in rows]))
-        .order_by(FindingAttachment.created_at, FindingAttachment.id)
-    ).all()
-    names = _names(db, viewer, {r.performed_by for r in rows} | {f.uploaded_by for f in files})
-    of: dict[uuid.UUID, list[FindingAttachmentOut]] = {}
-    for f in files:
-        out = FindingAttachmentOut.model_validate(f)
-        out.uploaded_by_name = names.get(f.uploaded_by, "") if f.uploaded_by else ""
-        if f.retest_id is not None:
-            of.setdefault(f.retest_id, []).append(out)
-    return [
-        RetestOut(
-            id=r.id,
-            finding_id=r.finding_id,
-            kind=r.kind,
-            outcome=r.outcome,
-            note=r.note,
-            performed_by_name=names.get(r.performed_by, "") if r.performed_by else "",
-            round_id=r.round_id,
-            scan_id=r.scan_id,
-            status_before=r.status_before,
-            status_after=r.status_after,
-            created_at=r.created_at,
-            finished_at=r.finished_at,
-            attachments=of.get(r.id, []),
-        )
-        for r in rows
-    ]
 
 
 # ── One finding ──────────────────────────────────────────────────────────────
@@ -145,7 +86,7 @@ def list_retests(finding_id: uuid.UUID, user: Reader, db: DbSession) -> list[Ret
             .limit(200)
         )
     )
-    return _retests_out(db, user, rows)
+    return retest_view.retests_out(db, user, rows)
 
 
 @router.post(
@@ -172,7 +113,7 @@ async def record_retest_by_hand(
     uploads = files or []
     if len(uploads) > retests.MAX_FILES:
         raise HTTPException(
-            http.HTTP_422_UNPROCESSABLE_ENTITY,
+            http.HTTP_422_UNPROCESSABLE_CONTENT,
             f"A retest takes {retests.MAX_FILES} files as its evidence",
         )
     finding = _get_finding(db, actor, finding_id, to_change=True)
@@ -194,7 +135,7 @@ async def record_retest_by_hand(
     except retests.Refused as e:
         raise _refused(e) from e
     db.commit()
-    return _retests_out(db, actor, [record])[0]
+    return retest_view.retests_out(db, actor, [record])[0]
 
 
 @router.post(
@@ -219,104 +160,6 @@ def plan_retest(finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Re
 # ── A round ──────────────────────────────────────────────────────────────────
 
 
-def _round_rows(db: DbSession, viewer: User, rounds: list[RetestRound]) -> list[RetestRoundRowOut]:
-    if not rounds:
-        return []
-    ids = [r.id for r in rounds]
-    items = db.execute(
-        select(RetestRoundItem, Scan)
-        .outerjoin(Scan, Scan.id == RetestRoundItem.scan_id)
-        .where(RetestRoundItem.round_id.in_(ids))
-    ).all()
-    states: dict[uuid.UUID, list[str]] = {}
-    for item, scan in items:
-        states.setdefault(item.round_id, []).append(retests.shown_state(item, scan))
-    names = _names(db, viewer, {r.started_by for r in rounds})
-    labels = _target_labels(db, {r.target_id for r in rounds})
-    out = []
-    for r in rounds:
-        mine = states.get(r.id, [])
-        out.append(
-            RetestRoundRowOut(
-                id=r.id,
-                project_id=r.project_id,
-                target_id=r.target_id,
-                target_label=labels.get(r.target_id, "") if r.target_id else "",
-                name=r.name,
-                scope=r.scope,
-                statuses=list(r.statuses or []),
-                started_by_name=names.get(r.started_by, "") if r.started_by else "",
-                created_at=r.created_at,
-                counts={s: mine.count(s) for s in retests.STATES if s in mine},
-                total=len(mine),
-                over=retests.is_over(mine),
-            )
-        )
-    return out
-
-
-def _target_labels(db: DbSession, ids: set[uuid.UUID | None]) -> dict[uuid.UUID, str]:
-    wanted = {i for i in ids if i is not None}
-    if not wanted:
-        return {}
-    return {
-        tid: label or hostname
-        for tid, label, hostname in db.execute(
-            select(Target.id, Target.label, Target.hostname).where(Target.id.in_(wanted))
-        )
-    }
-
-
-def _round_out(db: DbSession, viewer: User, round_: RetestRound) -> RetestRoundOut:
-    """A round with everything a report of it needs: who started it and
-    when, and per finding what it is, who retests it, where that stands and
-    — once there is one — the record of its retest."""
-    row = _round_rows(db, viewer, [round_])[0]
-    rows = db.execute(
-        select(RetestRoundItem, Finding, Scan)
-        .join(Finding, Finding.id == RetestRoundItem.finding_id)
-        .outerjoin(Scan, Scan.id == RetestRoundItem.scan_id)
-        .where(RetestRoundItem.round_id == round_.id)
-        .order_by(RetestRoundItem.position)
-    ).all()
-    records = {
-        r.id: r
-        for r in db.scalars(
-            select(FindingRetest).where(
-                FindingRetest.id.in_([item.retest_id for item, _f, _s in rows if item.retest_id])
-            )
-        )
-    }
-    shown = {r.id: r for r in _retests_out(db, viewer, list(records.values()))}
-    labels = _target_labels(db, {finding.target_id for _i, finding, _s in rows})
-    project = db.get(Project, round_.project_id)
-    return RetestRoundOut(
-        **row.model_dump(),
-        project_name=project.name if project is not None else "",
-        items=[
-            RetestRoundItemOut(
-                finding_id=finding.id,
-                target_id=finding.target_id,
-                target_label=labels.get(finding.target_id, ""),
-                title=finding.shown_title,
-                severity=finding.severity,
-                cwe=finding.cwe,
-                endpoint=finding.endpoint,
-                param=finding.param,
-                kind=item.kind,
-                state=retests.shown_state(item, scan),
-                reason=item.reason,
-                status_before=item.status_before,
-                status_now=finding.status.value,
-                scan_id=item.scan_id,
-                scan_status=scan.status.value if scan is not None else "",
-                retest=shown.get(item.retest_id) if item.retest_id else None,
-            )
-            for item, finding, scan in rows
-        ],
-    )
-
-
 def _get_round(db: DbSession, user: User, round_id: uuid.UUID) -> RetestRound:
     round_ = db.get(RetestRound, round_id)
     if round_ is None:
@@ -336,16 +179,18 @@ def _get_round(db: DbSession, user: User, round_id: uuid.UUID) -> RetestRound:
 def start_retest_round(
     project_id: uuid.UUID, body: RetestRoundIn, actor: Runner, db: DbSession, request: Request
 ) -> RetestRoundOut:
-    """Start a retest round: the findings named, or those of the project (or
-    of one target) in the states named — by default "fix claimed". The engine
-    retests what it can by itself, one finding after the other; a finding
-    that needs a plan gets its plan made, which waits for approval; one only
-    a person can retest is listed as theirs to do."""
+    """Start a retest round: the findings named, or those of the project (of
+    one target, of one report) in the states named — by default those whose
+    fix is claimed, and over a report every finding of it still open. The
+    engine retests what it can by itself, one finding after the other; a
+    finding that needs a plan gets its plan made, which waits for approval;
+    one only a person can retest is listed as theirs to do."""
     project = get_project_or_404(db, actor, project_id)
-    if any(not triage.is_active(s) for s in body.statuses) and not body.finding_ids:
+    named = body.statuses or []
+    if any(not triage.is_active(s) for s in named) and not body.finding_ids:
         # A closed finding is not looked at again by a round of states.
         raise HTTPException(
-            http.HTTP_422_UNPROCESSABLE_ENTITY,
+            http.HTTP_422_UNPROCESSABLE_CONTENT,
             "A round is of open findings: name states that are still open",
         )
     try:
@@ -355,6 +200,7 @@ def start_retest_round(
             actor,
             name=body.name,
             target_id=body.target_id,
+            report_id=body.report_id,
             finding_ids=body.finding_ids,
             statuses=body.statuses,
             ip=client_ip(request),
@@ -362,7 +208,7 @@ def start_retest_round(
     except retests.Refused as e:
         raise _refused(e) from e
     retests.launch_round(round_.id, get_sessionmaker(), actor.id)
-    return _round_out(db, actor, round_)
+    return retest_view.round_out(db, actor, round_)
 
 
 @router.get("/projects/{project_id}/retest-rounds", response_model=list[RetestRoundRowOut])
@@ -379,23 +225,28 @@ def list_retest_rounds(
             .limit(100)
         )
     )
-    return _round_rows(db, user, rounds)
+    return retest_view.round_rows(db, user, rounds)
 
 
 @router.get("/retest-rounds/{round_id}", response_model=RetestRoundOut)
 def get_retest_round(round_id: uuid.UUID, user: Reader, db: DbSession) -> RetestRoundOut:
-    """One round, with what became of each finding."""
-    return _round_out(db, user, _get_round(db, user, round_id))
+    """One round, with what became of each finding: everything a report of
+    the round needs."""
+    return retest_view.round_out(db, user, _get_round(db, user, round_id))
 
 
 @router.post("/retest-rounds/{round_id}/resume", response_model=RetestRoundOut)
 def resume_retest_round(
     round_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
 ) -> RetestRoundOut:
-    """Take a round up again where the service restarted in the middle of
-    it: what the engine had not got to is retested now."""
+    """Take a round up again where the engine stopped before its end (the
+    service restarted, the kill switch halted it, a scan of a target ran too
+    long): what the engine had not got to is retested now."""
     round_ = _get_round(db, actor, round_id)
-    left = retests.resume_round(db, round_, get_sessionmaker(), actor)
+    try:
+        left = retests.resume_round(db, round_, get_sessionmaker(), actor)
+    except retests.Refused as e:
+        raise _refused(e) from e
     audit.record(
         db,
         actor=actor,
@@ -408,4 +259,4 @@ def resume_retest_round(
         details={"waiting": left},
     )
     db.commit()
-    return _round_out(db, actor, round_)
+    return retest_view.round_out(db, actor, round_)

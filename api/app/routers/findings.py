@@ -1150,7 +1150,7 @@ def _start_retest(
     if why := retest_mod.why_not(finding):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            f"The engine does not retest this finding by itself: {why}",
+            f"The engine has no automated check to retest this finding by itself: {why}",
         )
     if not triage.is_active(finding.status):
         raise HTTPException(status.HTTP_409_CONFLICT, "Only an open finding can be retested")

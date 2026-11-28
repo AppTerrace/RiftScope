@@ -981,8 +981,12 @@ class RetestRound(Base):
     target_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("targets.id", ondelete="SET NULL"), nullable=True
     )
+    # The report a round was started over: its findings are the report's.
+    report_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
+    )
     name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
-    # project | target | findings: how its findings were chosen.
+    # project | target | report | findings: how its findings were chosen.
     scope: Mapped[str] = mapped_column(String(16), nullable=False, default="project")
     # The states its findings were chosen by ([] for a hand-picked set).
     statuses: Mapped[list[str]] = mapped_column(

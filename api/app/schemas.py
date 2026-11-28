@@ -1297,6 +1297,11 @@ class FindingOut(BaseModel):
     retest_reproduced: bool | None
     # What the last retest saw (a Nuclei finding's request and answer), or "".
     retest_evidence: str = ""
+    # Who retests it (app/retests.py ``how``): "engine" at the press of a
+    # button, "plan" a person approves, or "person" by hand — and, for a
+    # person's, why the engine cannot.
+    retest_kind: str = ""
+    retest_reason: str = ""
     risk_accepted_until: date | None
     risk_accepted_by: _uuid.UUID | None
     # Set while a false-positive rule (not a person) holds this finding as
@@ -2943,14 +2948,16 @@ class RetestOut(BaseModel):
 
 class RetestRoundIn(BaseModel):
     """Which findings a round is of: a hand-picked set, or those of the
-    project (or of one target of it) in the states named."""
+    project (of one target of it, of one report of it) in the states named.
+    Named no states, a round takes the findings whose fix is claimed — over a
+    report, every finding of it still open (app/retests.py
+    ``default_statuses``)."""
 
     name: str = Field(default="", max_length=200)
     target_id: _uuid.UUID | None = None
+    report_id: _uuid.UUID | None = None
     finding_ids: list[_uuid.UUID] = Field(default_factory=list, max_length=200)
-    statuses: list[FindingStatus] = Field(
-        default_factory=lambda: [FindingStatus.FIX_CLAIMED], min_length=1, max_length=11
-    )
+    statuses: list[FindingStatus] | None = Field(default=None, min_length=1, max_length=11)
 
 
 class RetestRoundItemOut(BaseModel):
@@ -2977,6 +2984,8 @@ class RetestRoundItemOut(BaseModel):
     scan_status: str = ""
     # The record of its retest, once there is one.
     retest: RetestOut | None = None
+    # When its state last changed.
+    updated_at: datetime | None = None
 
 
 class RetestRoundRowOut(BaseModel):
@@ -2984,8 +2993,12 @@ class RetestRoundRowOut(BaseModel):
     project_id: _uuid.UUID
     target_id: _uuid.UUID | None = None
     target_label: str = ""
+    # The report it was started over, where it was: its title and date.
+    report_id: _uuid.UUID | None = None
+    report_title: str = ""
+    report_created_at: datetime | None = None
     name: str = ""
-    # project | target | findings
+    # project | target | report | findings
     scope: str
     statuses: list[str] = Field(default_factory=list)
     # Who started it, by name ("" for a client viewer), and when.
@@ -2995,6 +3008,8 @@ class RetestRoundRowOut(BaseModel):
     counts: dict[str, int] = Field(default_factory=dict)
     total: int = 0
     over: bool = False
+    # When the last of its findings was settled, once nothing is left to do.
+    ended_at: datetime | None = None
 
 
 class RetestRoundOut(RetestRoundRowOut):

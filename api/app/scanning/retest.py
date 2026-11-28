@@ -571,6 +571,13 @@ def retest_finding(
             "not started: this was found by sending a GraphQL mutation, which a retest "
             "does not send — a round of the pentest that lists the mutation asks again"
         )
+    if is_two_key(finding):
+        # What changes the target is sent only by a scan a person approved
+        # with both keys (app/scanning/retest_plans.py), never from here.
+        raise RetestInconclusive(
+            "not started: this was found by sending what changes the target: its retest "
+            "is a plan a person approves"
+        )
 
     ctx = build_context(target, project)
     # A finding behind the login only reproduces with the session applied.

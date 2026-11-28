@@ -23,7 +23,8 @@ A person retested: an API token records none.
 
 **A retest round** (:func:`start_round`) is the findings a person chose —
 those of a project or of a target in the states named (by default "fix
-claimed"), or a hand-picked set — with who started it and when. The engine
+claimed"), those a report listed that are still open, or a hand-picked set —
+with who started it and when. The engine
 retests each finding it can retest by itself, one after the other, within
 the rules a single retest keeps (one activity a target: it waits while a
 scan runs there). Each finding that needs a plan gets its plan made, which
@@ -42,7 +43,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker as _sessionmaker
 
@@ -53,6 +54,7 @@ from app.models import (
     FindingAttachment,
     FindingRetest,
     Project,
+    Report,
     RetestRound,
     RetestRoundItem,
     Scan,
@@ -258,6 +260,7 @@ def _chosen(
     db: Session,
     project: Project,
     target_id: uuid.UUID | None,
+    report_id: uuid.UUID | None,
     finding_ids: Sequence[uuid.UUID],
     statuses: Sequence[FindingStatus],
 ) -> tuple[str, list[Finding]]:
@@ -271,14 +274,36 @@ def _chosen(
         order = {fid: n for n, fid in enumerate(wanted)}
         return "findings", sorted(found, key=lambda f: order[f.id])
     scope = "project"
+    if report_id is not None:
+        # The findings the report listed (its snapshot), those still on record.
+        report = db.get(Report, report_id)
+        if report is None or report.project_id != project.id:
+            raise Refused(422, "That report is not one of this project's")
+        listed: list[uuid.UUID] = []
+        for key in report.snapshot or {}:
+            try:
+                listed.append(uuid.UUID(str(key)))
+            except ValueError:
+                continue
+        stmt = stmt.where(Finding.id.in_(listed))
+        scope = "report"
     if target_id is not None:
         target = db.get(Target, target_id)
         if target is None or target.project_id != project.id:
             raise Refused(422, "That target is not one of this project's")
         stmt = stmt.where(Finding.target_id == target_id)
-        scope = "target"
+        scope = "target" if scope == "project" else scope
     stmt = stmt.where(Finding.status.in_(list(statuses)))
     return scope, list(db.scalars(stmt.order_by(Finding.created_at, Finding.id)))
+
+
+def default_statuses(report_id: uuid.UUID | None) -> tuple[FindingStatus, ...]:
+    """The states a round takes its findings in where none are named: those
+    whose fix is claimed — or, over a report, every finding of it still
+    open."""
+    if report_id is not None:
+        return tuple(s for s in FindingStatus if triage.is_active(s))
+    return (FindingStatus.FIX_CLAIMED,)
 
 
 def start_round(
@@ -288,22 +313,26 @@ def start_round(
     *,
     name: str = "",
     target_id: uuid.UUID | None = None,
+    report_id: uuid.UUID | None = None,
     finding_ids: Sequence[uuid.UUID] = (),
-    statuses: Sequence[FindingStatus] = (FindingStatus.FIX_CLAIMED,),
+    statuses: Sequence[FindingStatus] | None = None,
     ip: str = "",
 ) -> RetestRound:
     """Make a round of the findings chosen: each sorted by who retests it,
     the plans made for those that need one. Commits. The caller then starts
-    the engine's part (:func:`launch_round`). Raises :class:`Refused`."""
+    the engine's part (:func:`launch_round`). Raises :class:`Refused`.
+
+    ``statuses`` None: :func:`default_statuses`."""
     if killswitch.is_halted():
         raise Refused(409, "Scanning is halted by the kill switch")
-    scope, findings = _chosen(db, project, target_id, finding_ids, statuses)
+    if statuses is None:
+        statuses = default_statuses(report_id)
+    scope, findings = _chosen(db, project, target_id, report_id, finding_ids, statuses)
     if not findings:
+        of = {"target": "target", "report": "report"}.get(scope, "project")
         raise Refused(
             422,
-            "No finding to retest: none of this "
-            + ("target" if scope == "target" else "project")
-            + " is "
+            f"No finding to retest: none of this {of}'s findings is "
             + " or ".join(s.value.replace("_", " ") for s in statuses),
         )
     if len(findings) > MAX_ROUND_FINDINGS:
@@ -314,7 +343,8 @@ def start_round(
         )
     round_ = RetestRound(
         project_id=project.id,
-        target_id=target_id if scope == "target" else None,
+        target_id=target_id if scope in ("target", "report") else None,
+        report_id=report_id if scope == "report" else None,
         name=" ".join(name.split())[:200],
         scope=scope,
         statuses=[] if scope == "findings" else [s.value for s in statuses],
@@ -376,7 +406,13 @@ def start_round(
         project_id=project.id,
         target_id=round_.target_id,
         ip=ip,
-        details={"name": round_.name, "scope": scope, "findings": len(findings), **counts},
+        details={
+            "name": round_.name,
+            "scope": scope,
+            "findings": len(findings),
+            **counts,
+            **({"report_id": str(report_id)} if round_.report_id else {}),
+        },
     )
     db.commit()
     return round_
@@ -572,10 +608,15 @@ def launch_round(
 def resume_round(
     db: Session, round_: RetestRound, sessionmaker: SessionFactory, actor: User
 ) -> int:
-    """Take a round up again after the service restarted in the middle of
-    it: a finding left "running" by a worker that is gone goes back to
-    waiting (and to the state it was in), and the engine's part starts
-    again. Returns how many findings wait. Commits."""
+    """Take a round up again where the engine stopped before its end: the
+    service restarted in the middle of it, the kill switch halted it, or a
+    scan of a target ran too long. A finding left "running" by a worker that
+    is gone goes back to waiting (and to the state it was in), and so does
+    one the engine gave up on before retesting it (no retest on record);
+    then the engine's part starts again. Returns how many findings wait.
+    Commits. Raises :class:`Refused` while scanning is halted."""
+    if killswitch.is_halted():
+        raise Refused(409, "Scanning is halted by the kill switch")
     with _WORKING_LOCK:
         working = round_.id in _WORKING
     if not working:
@@ -584,14 +625,24 @@ def resume_round(
             .where(
                 RetestRoundItem.round_id == round_.id,
                 RetestRoundItem.kind == ENGINE,
-                RetestRoundItem.state == RUNNING,
+                or_(
+                    RetestRoundItem.state == RUNNING,
+                    and_(
+                        RetestRoundItem.state == INCONCLUSIVE,
+                        RetestRoundItem.retest_id.is_(None),
+                    ),
+                ),
             )
             .with_for_update()
         ):
             finding = db.get(Finding, item.finding_id)
-            if finding is not None and finding.status == FindingStatus.RETEST:
+            if (
+                item.state == RUNNING
+                and finding is not None
+                and finding.status == FindingStatus.RETEST
+            ):
                 finding.status = FindingStatus(item.status_before)
-            item.state, item.updated_at = WAITING, datetime.now(UTC)
+            item.state, item.reason, item.updated_at = WAITING, "", datetime.now(UTC)
     left = int(
         db.scalar(
             select(func.count())
