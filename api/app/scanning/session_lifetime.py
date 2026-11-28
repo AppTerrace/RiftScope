@@ -651,10 +651,12 @@ def remember_me(
     plain: AuthSession,
     *,
     said: list[str],
+    ran: set[str] | None = None,
 ) -> Iterator[RawFinding]:
     """Where the login form of ``account`` has a "remember me" box: sign in
     once more with it ticked, and read the cookie that comes of it beside
-    what the sign-in without it (``plain``) set."""
+    what the sign-in without it (``plain``) set. ``ran`` is told
+    ``remember_me`` once a sign-in with the box ticked went through."""
     if account.session is None:
         return
     spec = account.session.spec
@@ -678,6 +680,8 @@ def remember_me(
         return
     except (EgressDenied, RequestFailed):
         return
+    if ran is not None:
+        ran.add("remember_me")
     without = _set_cookies(plain.login_set_cookies)
     ticked = _set_cookies(remembering.login_set_cookies)
     # What ticking the box adds: a cookie the plain sign-in did not set, or

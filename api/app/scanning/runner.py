@@ -3657,10 +3657,18 @@ def _run_scan(
                 for account in check_ctx.accounts
                 if account.session is not None
             )
+            # …and the parts that run only where the sign-in offers them.
+            parts = check_ctx.ran_parts.get(tc.value, set())
             coverage[tc.value]["subtests"] = {
                 "storage": "ran"
                 if read_storage
-                else "not_run: no account was signed in by the scan's browser"
+                else "not_run: no account was signed in by the scan's browser",
+                "remember_me": "ran"
+                if "remember_me" in parts
+                else "not_run: no login of the run offered to remember the visitor",
+                "sign_in_flow": "ran"
+                if "sign_in_flow" in parts
+                else "not_run: no sign-in through an identity provider was traced",
             }
         if tc == TestClass.API_EXPOSURE and check_ctx.found_specs:
             # A specification was served: the scan keeps it, and says where.

@@ -333,6 +333,16 @@ SUBTESTS: dict[str, dict[str, Subtest]] = {
             "a scan of a target whose login the scan's browser goes through",
             strict=True,
         ),
+        "remember_me": Subtest(
+            "the remember-me cookie a login sets when its box is ticked",
+            "a scan of a target whose form login offers to remember the visitor",
+            strict=True,
+        ),
+        "sign_in_flow": Subtest(
+            "the requests of a sign-in through an identity provider, traced in the browser",
+            "a scan of a target whose login the scan's browser goes through an identity provider",
+            strict=True,
+        ),
     },
     T.GRAPHQL.value: {
         "endpoint": Subtest(
@@ -477,8 +487,11 @@ CATALOG: tuple[Item, ...] = (
         cwes=("CWE-942",),
     ),
     _w("CONF-09"),
-    _w("CONF-10"),
-    _w("CONF-11"),
+    # Names under the target's own domain that the pages and scripts lead to,
+    # looked up (scanning/storage_names.py).
+    _w("CONF-10", _c(T.CLIENT_SCRIPTS, PARTLY, "CWE-610"), cwes=("CWE-610",)),
+    # The cloud storage addresses they name: listed, nothing asked of them.
+    _w("CONF-11", _c(T.CLIENT_SCRIPTS, PARTLY, "CWE-200", marks="cloud storage")),
     # ── Identity management ──────────────────────────────────────────────────
     # What a design document says each role may reach, asked as each account
     # (scanning/design_checks.py), and what a higher account is shown, asked
@@ -532,8 +545,29 @@ CATALOG: tuple[Item, ...] = (
         _a(D.BRUTE_FORCE, PARTLY, "CWE-304", sub="code_step"),
         cwes=("CWE-287", "CWE-304", "CWE-306"),
     ),
-    _w("ATHN-05"),
-    _w("ATHN-06", _c(T.PAGE_CONTENT, FULL, "CWE-525"), cwes=("CWE-525",), needs_session=True),
+    # What a remember-me cookie holds, and the flags it lacks beside the
+    # session cookie's (scanning/session_lifetime.py), where the login offers one.
+    _w(
+        "ATHN-05",
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-539", sub="remember_me"),
+        _c(
+            T.SESSION_MANAGEMENT,
+            PARTLY,
+            "CWE-1004",
+            "CWE-614",
+            sub="remember_me",
+            marks="remember-me",
+        ),
+        cwes=("CWE-539",),
+    ),
+    _w(
+        "ATHN-06",
+        _c(T.PAGE_CONTENT, FULL, "CWE-525"),
+        # Cache deception, at the end of the access matrix.
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-524"),
+        cwes=("CWE-525", "CWE-524"),
+        needs_session=True,
+    ),
     _w("ATHN-07", cwes=("CWE-521",)),
     _w("ATHN-08"),
     # A function that sets a password, sent for one account by another
@@ -547,6 +581,13 @@ CATALOG: tuple[Item, ...] = (
             "CWE-639",
             sub="object_writes",
             marks="another account's password",
+        ),
+        _a(
+            D.API_ACCESS_CONTROL,
+            PARTLY,
+            "CWE-613",
+            sub="object_writes",
+            marks="password is changed",
         ),
         cwes=("CWE-640", "CWE-620"),
     ),
@@ -596,7 +637,11 @@ CATALOG: tuple[Item, ...] = (
         _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-347", sub="forged_token"),
         # A token read offline: no signature, or a well-known secret.
         _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-347", "CWE-321"),
-        cwes=("CWE-321", "CWE-347"),
+        # How the identifiers of two sign-ins are made, and a session that an
+        # account's later sign-in leaves standing (scanning/session_lifetime.py).
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-330"),
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-613", marks="after another sign-in"),
+        cwes=("CWE-321", "CWE-347", "CWE-330"),
     ),
     # Four attributes, of the cookies the first pages and the sign-in set.
     _w("SESS-02", _c(T.INSECURE_COOKIES, PARTLY), cwes=("CWE-614", "CWE-1004", "CWE-1275")),
@@ -607,6 +652,9 @@ CATALOG: tuple[Item, ...] = (
         "SESS-05",
         _c(T.PAGE_CONTENT, PARTLY, "CWE-352"),
         *(_i(kind) for kind in input_tests.FORM_TESTS),
+        # An authorization request of the sign-in with neither state nor a code
+        # challenge, where the scan's browser traced the sign-in.
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-352", sub="sign_in_flow"),
         cwes=("CWE-352",),
     ),
     _w(
@@ -622,8 +670,10 @@ CATALOG: tuple[Item, ...] = (
             T.SESSION_MANAGEMENT,
             PARTLY,
             "CWE-613",
-            marks="no expiry|valid for a long time",
+            marks="no expiry|valid for a long time|without a request",
         ),
+        # A token whose expiry is past, taken (scanning/token_attacks.py).
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-613", sub="forged_token", marks="has expired"),
     ),
     _w("SESS-08"),
     _w("SESS-09", _c(T.INSECURE_COOKIES, PARTLY), _c(T.TRANSPORT_SECURITY, PARTLY)),
@@ -872,7 +922,13 @@ CATALOG: tuple[Item, ...] = (
         cwes=("CWE-915",),
     ),
     # Batched queries at a GraphQL endpoint: an API that has none is not asked.
-    _api(4, _c(T.GRAPHQL, PARTLY, "CWE-799", sub="endpoint"), cwes=("CWE-770", "CWE-799")),
+    _api(
+        4,
+        _c(T.GRAPHQL, PARTLY, "CWE-799", "CWE-770", sub="endpoint"),
+        # A list's page-size parameter asked for far more (scanning/resource_limits.py).
+        _c(T.INJECTION_PROBES, PARTLY, "CWE-770"),
+        cwes=("CWE-770", "CWE-799"),
+    ),
     _api(
         5,
         _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306", sub="unauthenticated"),
@@ -1200,7 +1256,26 @@ def _finding_is_of(f: Finding, item: Item) -> bool:
         # One of the case's own sources filed it, under the case's weakness
         # number, as something else: another case's, whatever the number.
         other = True
-    return bool(f.cwe) and f.cwe in item.cwes and not other
+    return bool(f.cwe) and f.cwe in item.cwes and not other and not _claimed_elsewhere(f, item)
+
+
+def _claimed_elsewhere(f: Finding, item: Item) -> bool:
+    """Whether a source of another case files ``f`` as that case's by its
+    marks: then the weakness number alone does not make it ``item``'s (an
+    expired token taken is the timeout case's, not the logout case's, though
+    both are CWE-613)."""
+    held = "\n".join((f.title or "", f.param or "", f.evidence or "")).lower()
+    for other in CATALOG:
+        if other.id == item.id:
+            continue
+        for s in other.sources:
+            if not s.marks or s.kind == INPUT or not _filed_by(f, s):
+                continue
+            if s.cwes and (f.cwe or "") not in s.cwes:
+                continue
+            if any(mark.lower() in held for mark in s.marks):
+                return True
+    return False
 
 
 def _filed_by(f: Finding, s: Source) -> bool:

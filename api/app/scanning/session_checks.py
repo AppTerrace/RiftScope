@@ -721,10 +721,13 @@ def check(
     logout_links: list[str] | None = None,
     gaps: list[str] | None = None,
     limits: list[str] | None = None,
+    ran: set[str] | None = None,
 ) -> Iterator[RawFinding]:
     """The session checks, for the accounts of one run (the scan's own among
-    them). ``logout_links`` are logout links the run's crawl came across and
-    left alone. What could not be tested is said, with why: in ``limits``
+    them). ``ran`` is told the parts that run only where the target offers
+    them: ``remember_me`` and ``sign_in_flow`` (app/methodology.py).
+    ``logout_links`` are logout links the run's crawl came across and left
+    alone. What could not be tested is said, with why: in ``limits``
     where the target as it is set up gives nothing to test with (no account
     that signs in through a form, no logged-in check, no logout address) —
     that is how every run of it will be — and in ``gaps`` where this run was
@@ -742,6 +745,11 @@ def check(
     # own asked again with another return address (signin_flow.py).
     asked_again = False
     for traced, signed_in in signed:
+        if ran is not None and any(
+            signin_flow.is_authorization(entry)
+            for entry in getattr(signed_in, "sign_in_trace", None) or []
+        ):
+            ran.add("sign_in_flow")
         yield from signin_flow.read(traced, base_url)
         if not asked_again and getattr(signed_in, "authorization_requests", None):
             asked_again = True
@@ -823,7 +831,7 @@ def check(
         if finding is not None:
             yield finding
     # A sign-in with "remember me" ticked, where the form has such a box.
-    yield from session_lifetime.remember_me(client, base_url, account, fresh, said=said)
+    yield from session_lifetime.remember_me(client, base_url, account, fresh, said=said, ran=ran)
     yield from session_lifetime.identifiers(held, made_at)
     for candidate, session in signed:
         steps = session.spec

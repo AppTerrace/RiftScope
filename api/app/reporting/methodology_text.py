@@ -384,15 +384,15 @@ LEFT: dict[str, dict[str, str]] = {
         "Memerlukan akses ke server: bukan sesuatu yang dapat ditunjukkan oleh permintaan.",
     ),
     "WSTG-CONF-10": _t(
-        "List the organisation's subdomains and check where each points.",
-        "Daftar subdomain organisasi dan periksa ke mana masing-masing mengarah.",
+        "Whether a name that points at a service nobody holds can be claimed: a scan looks up the names under the target's own domain that its pages and scripts lead to (20 at most) and reports one that does not resolve; it asks no hosting provider.",
+        'Apakah nama yang menunjuk ke layanan yang tidak dimiliki siapa pun dapat diklaim: pemindaian mencari nama di bawah domain target sendiri yang dituju halaman dan skripnya (paling banyak 20) dan melaporkan nama yang tidak dapat diresolusi; pemindaian tidak bertanya kepada penyedia hosting mana pun.',
     ),
+
     "WSTG-CONF-11": _t(
-        "Find the storage buckets the application uses and ask each what it lets anyone read "
-        "or write.",
-        "Temukan bucket penyimpanan yang dipakai aplikasi dan periksa apa yang boleh dibaca "
-        "atau ditulis siapa pun.",
+        'What each storage bucket lets anyone read or write: a scan lists the storage addresses the pages and scripts name, and asks nothing of them.',
+        'Apa yang boleh dibaca atau ditulis siapa pun di setiap bucket penyimpanan: pemindaian mendaftar alamat penyimpanan yang disebut halaman dan skrip, dan tidak menanyakan apa pun kepadanya.',
     ),
+
     "WSTG-IDNT-01": _t(
         "Compare what each role is meant to do with what it can do, for the roles and functions no design rule names and for functions that write: a scan asks the permission rules of an approved design document as each account, with GET, and for a higher account's pages as a lower one.",
         "Bandingkan apa yang semestinya dilakukan setiap peran dengan apa yang dapat dilakukannya, untuk peran dan fungsi yang tidak disebut aturan desain mana pun dan untuk fungsi yang menulis: pemindaian menanyakan aturan izin dari dokumen desain yang disetujui sebagai tiap akun, dengan GET, dan meminta halaman akun lebih tinggi sebagai akun lebih rendah.",
@@ -445,9 +445,10 @@ LEFT: dict[str, dict[str, str]] = {
         "apa yang ditautkan bagi salah satu akunnya.",
     ),
     "WSTG-ATHN-05": _t(
-        "How 'remember me' keeps a visitor signed in, and what it stores.",
-        "Bagaimana 'ingat saya' menjaga pengunjung tetap masuk, dan apa yang disimpannya.",
+        "What someone who takes a remember-me cookie can do with it: where the login form offers the box, a scan signs in once more with it ticked and reads whether the cookie holds the password or the account's name, and whether it lacks a flag the session cookie has.",
+        "Apa yang dapat dilakukan orang yang mengambil cookie 'ingat saya': bila formulir masuk menawarkan kotaknya, pemindaian masuk sekali lagi dengan kotak dicentang dan membaca apakah cookie memuat kata sandi atau nama akun, dan apakah cookie tidak memiliki tanda yang dimiliki cookie sesi.",
     ),
+
     "WSTG-ATHN-07": _t(
         "Try weak passwords where one is set: a scan never sets a password.",
         "Coba kata sandi lemah di tempat kata sandi ditetapkan: pemindaian tidak pernah "
@@ -458,8 +459,8 @@ LEFT: dict[str, dict[str, str]] = {
         "Apakah pertanyaan dapat ditebak atau dicari jawabannya.",
     ),
     "WSTG-ATHN-09": _t(
-        "Walk the change and reset flows: tokens, links, what the old password is asked for. A scan reads no mail: of a reset it sees only whether the form tells an account that exists from one that does not, which is the case of account enumeration. With the destructive authorization and two accounts that sign in through a form, it sends an approved function that sets a password for one account as the other.",
-        "Telusuri alur penggantian dan pengaturan ulang: token, tautan, kapan kata sandi lama diminta. Pemindaian tidak membaca surel: dari pengaturan ulang ia hanya melihat apakah formulir membedakan akun yang ada dari yang tidak ada, yaitu kasus enumerasi akun. Dengan otorisasi destruktif dan dua akun yang masuk melalui formulir, pemindaian mengirim fungsi yang disetujui yang menetapkan kata sandi satu akun sebagai akun lainnya.",
+        "Walk the change and reset flows: tokens, links, what the old password is asked for. A scan reads no mail: of a reset it sees only whether the form tells an account that exists from one that does not, which is the case of account enumeration. With the destructive authorization and two accounts that sign in through a form, it sends an approved function that sets a password for one account as the other, and asks whether a session opened before the change is still signed in.",
+        "Telusuri alur penggantian dan pengaturan ulang: token, tautan, kapan kata sandi lama diminta. Pemindaian tidak membaca surel: dari pengaturan ulang ia hanya melihat apakah formulir membedakan akun yang ada dari yang tidak ada, yaitu kasus enumerasi akun. Dengan otorisasi destruktif dan dua akun yang masuk melalui formulir, pemindaian mengirim fungsi yang disetujui yang menetapkan kata sandi satu akun sebagai akun lainnya, dan menanyakan apakah sesi yang dibuka sebelum penggantian masih masuk.",
     ),
     "WSTG-ATHN-10": _t(
         "Mobile sites, apps, call centres and older interfaces that sign the same users in.",
@@ -489,13 +490,10 @@ LEFT: dict[str, dict[str, str]] = {
         "bawah fungsi API yang disetujui sebagai akun lain dan untuk nomor bertetangga.",
     ),
     "WSTG-SESS-01": _t(
-        "How unpredictable the identifier is, and what it encodes: a scan reads a token's "
-        "algorithm, its expiry and whether a well-known secret signs it, and judges no "
-        "identifier's randomness.",
-        "Seberapa sulit pengenal sesi ditebak, dan apa yang dikodekan di dalamnya: "
-        "pemindaian membaca algoritma token, masa berlakunya, dan apakah token ditandatangani "
-        "dengan rahasia yang umum dikenal, tetapi tidak menilai keacakan pengenal.",
+        "How unpredictable the identifier is beyond what two samples show, and what a holder can change in a token: a scan reads a token's algorithm, its expiry and whether a well-known secret signs it, compares the identifiers of two sign-ins (counting, alike, holding the account's name or the time), and, with the destructive authorization and a bearer token, sends the scan's own token with its key confused, its kid or embedded key replaced and its account claim changed.",
+        'Seberapa sulit pengenal ditebak di luar apa yang ditunjukkan dua sampel, dan apa yang dapat diubah pemegang token: pemindaian membaca algoritma token, masa berlakunya, dan apakah token ditandatangani dengan rahasia yang umum dikenal, membandingkan pengenal dari dua kali masuk (berurutan, mirip, memuat nama akun atau waktu), dan, dengan otorisasi destruktif dan token bearer, mengirim token pemindaian sendiri dengan kunci yang dikacaukan, kid atau kunci tertanam yang diganti, dan klaim akun yang diubah.',
     ),
+
     "WSTG-SESS-02": _t(
         "A cookie's Domain, Path and lifetime, and cookies set anywhere but on the first pages and at sign-in: a scan reads Secure, HttpOnly, SameSite and the __Host- prefix of those.",
         "Domain, Path, dan masa berlaku cookie, serta cookie yang ditetapkan di luar halaman pertama dan proses masuk: pemindaian membaca Secure, HttpOnly, SameSite, dan awalan __Host- dari cookie tersebut.",
@@ -509,12 +507,10 @@ LEFT: dict[str, dict[str, str]] = {
         "Pengenal di alamat, di log, dan pada apa yang disimpan proxy.",
     ),
     "WSTG-SESS-05": _t(
-        "Forms a plan of input tests did not include, and requests a page's script sends: "
-        "a scan sends the planned forms without their token and as another site would.",
-        "Formulir yang tidak termasuk dalam rencana uji masukan, dan permintaan yang dikirim "
-        "skrip halaman: pemindaian mengirim formulir yang direncanakan tanpa tokennya dan "
-        "seperti situs lain mengirimnya.",
+        "Forms a plan of input tests did not include, and requests a page's script sends: a scan sends the planned forms without their token and as another site would, and reads a sign-in through an identity provider, where its browser traced one, for an authorization request with neither state nor a code challenge.",
+        'Formulir yang tidak termasuk dalam rencana uji masukan, dan permintaan yang dikirim skrip halaman: pemindaian mengirim formulir yang direncanakan tanpa tokennya dan seperti situs lain mengirimnya, dan membaca proses masuk melalui penyedia identitas, bila perambannya menelusurinya, untuk permintaan otorisasi tanpa state maupun code challenge.',
     ),
+
     "WSTG-SESS-06": _t(
         "A logout that is a button or a script's request, and every other place the "
         "session lives (a refresh token, a second cookie): a scan follows a logout link "
@@ -524,9 +520,10 @@ LEFT: dict[str, dict[str, str]] = {
         "sendiri lalu mengirim sekali lagi apa yang dipegangnya.",
     ),
     "WSTG-SESS-07": _t(
-        "How long an idle session lasts: it takes waiting. A scan reads whether a token carries an expiry and how long it says it is good for, and leaves no session idle.",
-        "Berapa lama sesi yang diam bertahan: perlu menunggu. Pemindaian membaca apakah token memiliki masa berlaku dan berapa lama token menyatakan dirinya berlaku, dan tidak membiarkan sesi diam.",
+        "How long an idle session lasts beyond what one run waits: a scan reads whether a token carries an expiry and how long it says it is good for; where the target's settings state an idle time (60 minutes at most), it asks a session left unused since the run began when the run ends; with the destructive authorization, it sends a token whose expiry is past.",
+        'Berapa lama sesi yang diam bertahan di luar waktu tunggu satu pemindaian: pemindaian membaca apakah token memiliki masa berlaku dan berapa lama token menyatakan dirinya berlaku; bila pengaturan target menyebut waktu diam (paling lama 60 menit), pemindaian menanyakan sesi yang tidak dipakai sejak pemindaian dimulai saat pemindaian berakhir; dengan otorisasi destruktif, pemindaian mengirim token yang masa berlakunya sudah lewat.',
     ),
+
     "WSTG-SESS-08": _t(
         "Whether one flow's session variable is trusted by another.",
         "Apakah variabel sesi satu alur dipercaya oleh alur lain.",
@@ -793,9 +790,10 @@ LEFT: dict[str, dict[str, str]] = {
         "dari hingga enam fungsi, dan hanya yang dicatat oleh pemindaian sebelumnya.",
     ),
     "API4:2023": _t(
-        "Page sizes, upload sizes and how many calls a caller may make: a scan asks only whether a GraphQL endpoint takes many queries in one request, and an API without one is not asked.",
-        "Ukuran halaman, ukuran unggahan, dan berapa banyak panggilan yang boleh dibuat: pemindaian hanya menanyakan apakah endpoint GraphQL menerima banyak kueri dalam satu permintaan, dan API tanpa endpoint itu tidak ditanya.",
+        "Upload sizes and how many calls a caller may make, which take load to measure: a scan asks a list's page-size parameter for far more items (three GETs), and sends a GraphQL endpoint one deep query, one with many aliases and many queries in one request.",
+        'Ukuran unggahan dan berapa banyak panggilan yang boleh dibuat, yang perlu beban untuk diukur: pemindaian meminta parameter ukuran halaman sebuah daftar untuk jauh lebih banyak item (tiga GET), dan mengirim ke endpoint GraphQL satu kueri dalam, satu dengan banyak alias, dan banyak kueri dalam satu permintaan.',
     ),
+
     "API5:2023": _t(
         "Functions that act rather than serve an object, called as a lower role: a scan "
         "compares a signed-in caller with none, and asks for a higher account's objects "

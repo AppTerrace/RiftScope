@@ -7,6 +7,14 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Changed
+- **The coverage matrix knows the checks added this week.** The session's
+  lifetime and identifiers, tokens that were tampered with, the remember-me
+  cookie, the sign-in flow, cache deception, page sizes, storage addresses
+  and names that lead nowhere count toward their testing-guide cases; a
+  part that runs only where the sign-in offers it (the remember-me box, an
+  identity provider) counts only where the run says it ran. A finding that a
+  case claims by its words is no longer credited to another case through a
+  shared weakness number.
 - **The two SARIF files name a finding the same way.** The findings' own
   export (`/findings.sarif`) and the report's SARIF give a finding the same
   rule (its CWE and the title its check gave it) and the same fingerprint

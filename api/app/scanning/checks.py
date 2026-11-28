@@ -227,6 +227,10 @@ class CheckContext:
     # not complete, and says why — but the run was refused nothing, and is
     # not called cut short for it. (``gaps`` is for what a run was refused.)
     limits: list[str] = dc_field(default_factory=list, compare=False)
+    # The parts of a check that ran in this run, by check: what the coverage
+    # catalog reads for a part that runs only where the target offers it
+    # (app/methodology.py, ``SUBTESTS``).
+    ran_parts: dict[str, set[str]] = dc_field(default_factory=dict, compare=False)
     # The cloud storage addresses the pages and scripts of this run named
     # (app/scanning/storage_names.py): by address, the service and where it
     # was named. Kept as facts of the run.
@@ -4036,6 +4040,7 @@ def check_session_management(
         logout_links=list(ctx.logout_links),
         gaps=ctx.gaps,
         limits=ctx.limits,
+        ran=ctx.ran_parts.setdefault(TestClass.SESSION_MANAGEMENT.value, set()),
     )
 
 

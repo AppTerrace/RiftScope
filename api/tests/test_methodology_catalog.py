@@ -67,6 +67,7 @@ EXPECTED: dict[str, tuple[str, ...]] = {
     "WSTG-IDNT-01": ("design:permission:partly:285,306", "check:access_matrix:partly:862"),
     "WSTG-ATHN-09": (
         "attack:api_access_control/object_writes:partly:639~another account's password",
+        "attack:api_access_control/object_writes:partly:613~password is changed",
     ),
     "WSTG-ATHZ-03": (
         "attack:api_access_control/registration:partly:915",
@@ -74,7 +75,10 @@ EXPECTED: dict[str, tuple[str, ...]] = {
         "check:access_matrix:partly:862",
         "model:property_not_offered:partly:915",
     ),
-    "WSTG-SESS-07": ("check:session_management:partly:613~no expiry|valid for a long time",),
+    "WSTG-SESS-07": (
+        "check:session_management:partly:613~no expiry|valid for a long time|without a request",
+        "attack:api_access_control/forged_token:partly:613~has expired",
+    ),
     "WSTG-INPV-03": (
         "check:access_matrix:partly:650",
         "engine:zap_active/10058:partly:16",
@@ -151,13 +155,27 @@ EXPECTED: dict[str, tuple[str, ...]] = {
         "check:insecure_cookies:partly",
         "attack:api_access_control/forged_token:partly:347",
         "check:session_management:partly:347,321",
+        "check:session_management:partly:330",
+        "check:session_management:partly:613~after another sign-in",
     ),
     "API3:2023": (
         "attack:api_access_control/properties:partly:915",
         "attack:api_access_control/registration:partly:915",
         "model:property_not_offered:partly:915",
     ),
-    "API4:2023": ("check:graphql/endpoint:partly:799",),
+    "API4:2023": (
+        "check:graphql/endpoint:partly:799,770",
+        "check:injection_probes:partly:770",
+    ),
+    # The checks of 28 November: the session's lifetime and identifiers, the
+    # remember-me cookie, the sign-in flow, cache deception, storage and names.
+    "WSTG-ATHN-05": (
+        "check:session_management/remember_me:partly:539",
+        "check:session_management/remember_me:partly:1004,614~remember-me",
+    ),
+    "WSTG-ATHN-06": ("check:page_content:full:525", "check:access_matrix:partly:524"),
+    "WSTG-CONF-10": ("check:client_scripts:partly:610",),
+    "WSTG-CONF-11": ("check:client_scripts:partly:200~cloud storage",),
 }
 
 
@@ -206,12 +224,9 @@ def test_the_cases_nothing_tests_are_a_persons() -> None:
             "INFO-01",
             "INFO-10",
             "CONF-09",
-            "CONF-10",
-            "CONF-11",
             "IDNT-02",
             "IDNT-03",
             "IDNT-05",
-            "ATHN-05",
             "ATHN-07",
             "ATHN-08",
             "ATHN-10",
@@ -688,6 +703,12 @@ _WRITTEN_IN = {
     "after logout": "session_checks.py",
     "no expiry": "session_checks.py",
     "valid for a long time": "session_checks.py",
+    "without a request": "session_lifetime.py",
+    "after another sign-in": "session_lifetime.py",
+    "password is changed": "session_lifetime.py",
+    "has expired": "token_attacks.py",
+    "remember-me": "session_lifetime.py",
+    "cloud storage": "storage_names.py",
     "own script writes": "dom_xss.py",
     "(confirmed in a browser)": "xss_confirm.py",
     "follows as an address": "reflection.py",
@@ -806,6 +827,76 @@ def test_a_long_lived_token_is_the_timeout_cases_and_a_head_bypass_verb_tamperin
     assert rows["WSTG-INPV-03"]["status"] == m.FINDING
     # The methods case holds the same weakness number.
     assert rows["WSTG-CONF-06"]["status"] == m.FINDING
+
+
+def test_one_weakness_number_four_cases_by_what_each_finding_says(db, make_target) -> None:
+    """CWE-613 is the logout case's number; four findings of 28 November carry
+    it and are other cases' by their words — also where they are filed by a
+    check the logout case does not name."""
+    target = make_target()
+    target.type = TargetType.API
+    db.commit()
+    scan = _scan(
+        db,
+        target,
+        {"session_management": _ok(), "api_access_control": _ok()},
+        **_both_keys(D.API_ACCESS_CONTROL),
+    )
+    rows = _rows(db, target)
+    assert rows["WSTG-SESS-06"]["status"] == m.PARTLY_TESTED
+    cases = {
+        "Session is still signed in after a stated time without a request": (
+            "session_management",
+            "idle-session",
+            "WSTG-SESS-07",
+        ),
+        "Earlier session stays signed in after another sign-in, and no page says so": (
+            "session_management",
+            "concurrent-sessions",
+            "WSTG-SESS-01",
+        ),
+        "API accepts a token that says it has expired": (
+            "api_access_control",
+            "exp",
+            "WSTG-SESS-07",
+        ),
+        "Session stays signed in after the account's password is changed": (
+            "api_access_control",
+            "password-change",
+            "WSTG-ATHN-09",
+        ),
+    }
+    for title, (check, param, case) in cases.items():
+        found = _finding(
+            db, target, scan, cwe="CWE-613", test_class=check, title=title, param=param
+        )
+        rows = _rows(db, target)
+        assert rows[case]["status"] == m.FINDING, title
+        assert rows["WSTG-SESS-06"]["status"] == m.PARTLY_TESTED, title
+        db.delete(found)
+        db.commit()
+    # …and a person's finding under the number is still the logout case's.
+    _finding(db, target, None, cwe="CWE-613", test_class="", is_manual=True, title="Logout")
+    assert _rows(db, target)["WSTG-SESS-06"]["status"] == m.FINDING
+
+
+def test_the_parts_of_the_session_checks_a_sign_in_offers(db, make_target) -> None:
+    target = make_target()
+    _scan(db, target, {"session_management": _ok()}, age=3)
+    rows = _rows(db, target)
+    # Not said to have run: not run.
+    assert rows["WSTG-ATHN-05"]["status"] == m.NOT_TESTED
+    assert "remember the visitor" in rows["WSTG-ATHN-05"]["needs"][0]
+    said = {
+        "storage": "not_run: no account was signed in by the scan's browser",
+        "remember_me": "ran",
+        "sign_in_flow": "not_run: no sign-in through an identity provider was traced",
+    }
+    _scan(db, target, {"session_management": _ok(subtests=said)})
+    rows = _rows(db, target)
+    assert rows["WSTG-ATHN-05"]["status"] == m.PARTLY_TESTED
+    states = {s["name"]: s["state"] for s in rows["WSTG-SESS-05"]["sources"]}
+    assert states["session_management (sign_in_flow)"] == m.NOT_RUN
 
 
 # ── Fault 7: an API with no GraphQL endpoint ─────────────────────────────────
