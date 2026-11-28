@@ -373,11 +373,18 @@ def test_a_thorough_plan_freezes_content_discovery_and_counts_it(make_target) ->
     # Below Thorough there is none, and the plan reads as it always has.
     active = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t, crawl=True).as_dict()
     assert "content_discovery" not in active
-    # Nor in a Focus scan: it stays on the functions a person approved.
+    # Nor in a Focus scan: it stays on the functions a person approved — even
+    # one told to run the host-wide checks too, which then holds the directory
+    # check without its recursion.
     scoped = [{"function_id": None, "path": "/api/a", "method": "GET", "name": "a"}]
     focus = build_plan(ScanProfile.FOCUS, ScanIntensity.THOROUGH, t, scoped).as_dict()
-    assert "directory_listing" in focus["test_classes"]
+    assert "directory_listing" not in focus["test_classes"]
     assert "content_discovery" not in focus
+    wide = build_plan(
+        ScanProfile.FOCUS, ScanIntensity.THOROUGH, t, scoped, focus_only=False
+    ).as_dict()
+    assert "directory_listing" in wide["test_classes"]
+    assert "content_discovery" not in wide
     # What a plan carries is held to the engine's own bounds when it runs.
     assert content_discovery.limits_of(
         {"content_discovery": {"dirs": 999, "param_pages": "x"}}
