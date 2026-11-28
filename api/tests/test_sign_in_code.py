@@ -319,6 +319,13 @@ def test_a_session_a_check_opens_beside_the_run_does_not_wait_for_a_person(sms) 
     assert session_checks._spare(accounts) is None
     assert signin_tests._form_accounts(accounts) == []
     assert not account.spec.signs_in_unattended
+    # The session check says why it opened no second session, and asks nobody.
+    limits: list[str] = []
+    before, sent_before = len(sms.asked), len(sms.app.sent)
+    list(session_checks.check(scan, sms.base, accounts, limits=limits))
+    assert any("needs a code a person types" in said for said in limits)
+    assert asked == ["auditor"] and len(sms.app.sent) == sent_before
+    assert not [a for a in sms.asked[before:] if a.method == "POST"]
 
 
 def test_what_a_login_that_asks_a_person_must_say(sms) -> None:
@@ -401,6 +408,40 @@ def test_the_scans_browser_asks_when_a_page_shows_a_code_field(chromium, sms) ->
     code = sms.app.sent[-1]
     assert all(code not in f"{r.url} {r.reasons}" for r in scan.records)
     assert scan.get(f"{base}/home").status == 200
+
+
+def test_a_recorded_login_asks_where_the_recording_typed_a_code(chromium, sms) -> None:
+    base = _local(sms)
+    steps = [
+        {"type": "navigate", "url": f"{base}/login"},
+        {"type": "change", "selector": 'input[name="username"]', "value": "{{username}}"},
+        {"type": "change", "selector": 'input[name="password"]', "value": "{{password}}"},
+        {"type": "click", "selector": "button"},
+        {"type": "waitForElement", "selector": 'input[name="otp"]'},
+        {"type": "change", "selector": 'input[name="otp"]', "value": "{{otp}}"},
+        {"type": "click", "selector": "button"},
+    ]
+    session = _browser_session(base, totp_field="code", code_source="person", steps=steps)
+    scan = client(session, ctx=context("127.0.0.1"), timeout=8.0)
+    asked: list[int] = []
+
+    def person(label: str) -> str:
+        asked.append(len(sms.app.sent))  # the code was out when the scan asked
+        return sms.app.sent[-1]
+
+    scan.code_from_person = person
+    _prepared(scan)
+    assert asked == [1] and session.verified
+    assert sms.app.codes_tried == [sms.app.sent[-1]]
+    # Twin: the same recording, nobody there — the step fails, and says why.
+    alone = client(
+        _browser_session(base, totp_field="code", code_source="person", steps=steps),
+        ctx=context("127.0.0.1"),
+        timeout=8.0,
+    )
+    alone.code_from_person = lambda label: None
+    with pytest.raises(AuthError, match="none was entered in time"):
+        alone.prepare()
 
 
 def test_a_browser_login_that_was_not_told_to_ask_asks_nobody(chromium, sms) -> None:

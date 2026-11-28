@@ -725,8 +725,15 @@ def check(
             yield default
     account_or_none = _spare([a for a, _session in signed])
     if account_or_none is None or account_or_none.session is None:
+        by_person = any(
+            session.spec.signs_in and getattr(session.spec, "code_from_person", False)
+            for _account, session in signed
+        )
         setup.append(
-            "sign-in and logout were not tested: no account of this target signs in "
+            "sign-in and logout were not tested: the sign-in needs a code a person types, "
+            "and a second session is not opened for a check"
+            if by_person
+            else "sign-in and logout were not tested: no account of this target signs in "
             "through a form (a pasted cookie, header or key cannot be signed in again)"
         )
         return

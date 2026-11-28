@@ -629,6 +629,22 @@ approved scan, a schedule) is checked again when it starts.
   under the target's extra request headers, which ride on the login too.
   Credential changes are recorded in the audit log (kind only, never the
   secret).
+- **What a sign-in may carry** *(done)*: beside its method a login — the
+  target's, and each further account's — may have a **client certificate**
+  (mutual TLS; `api/app/scanning/client_cert.py`), presented on every
+  connection to the target's own origin with the pin to the vetted address as
+  it was; a **signing rule** (`signing.py`): an HMAC over parts of the request
+  chosen from a fixed menu, added last to every request; and a **refresh
+  address** that renews a token before a whole sign-in is tried. **HTTP
+  Digest** (`digest.py`, standard library) and a certificate alone are methods
+  of their own. A login whose code is sent by SMS or e-mail can say that **a
+  person types it**: the scan waits at the sign-in, and someone who may run
+  scans types the code on the scan's page (`code_wait.py`; never an API
+  token; the code is not logged or kept). Nuclei and ZAP are not started
+  against a target with a client certificate and run without a signature or
+  a Digest answer; a plan and a result say so. NTLM, Kerberos, passkeys, a
+  CAPTCHA and a proxy per target are not built. `docs/scan-flow.md`, section
+  10.
 
 - **Remediation guidance** *(done)*: every finding says how to fix it, in the app
   (`GET /findings/{id}/remediation`) and in reports, from one engine

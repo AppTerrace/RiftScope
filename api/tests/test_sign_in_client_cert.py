@@ -132,6 +132,32 @@ def test_what_cannot_be_presented_is_refused_when_it_is_saved(authority, mira, o
         build_auth_spec(kind=TargetAuthKind.CERTIFICATE, config={}, secret={})
 
 
+def test_where_no_file_can_be_kept_in_memory_the_key_is_on_disk_for_a_moment_only(
+    mira, monkeypatch, tmp_path
+) -> None:
+    """The TLS library reads a key from a file. Where this host has no file
+    that exists in memory alone, it is one of this user's own, in a directory
+    of its own, and gone when the library has read it."""
+    import ssl
+    import tempfile
+
+    monkeypatch.setattr(client_cert, "_in_memory", lambda texts: None)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    seen: list[tuple[int, int]] = []
+    load = ssl.SSLContext.load_cert_chain
+
+    def watching(self, certfile, keyfile=None, password=None):
+        seen.append(
+            (os.stat(keyfile).st_mode & 0o777, os.stat(os.path.dirname(keyfile)).st_mode & 0o777)
+        )
+        return load(self, certfile, keyfile, password)
+
+    monkeypatch.setattr(ssl.SSLContext, "load_cert_chain", watching)
+    assert client_cert.checked(mira.certificate, mira.key).fingerprint
+    assert seen == [(0o600, 0o700)]
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_the_key_and_its_passphrase_are_masked(authority) -> None:
     locked = authority.issue("locked", passphrase="open-sesame-42")
     spec = build_auth_spec(

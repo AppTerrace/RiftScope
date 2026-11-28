@@ -41,18 +41,34 @@ def _pem_blocks(pattern: re.Pattern[str], text: str) -> list[str]:
     return [m.group(0).strip() for m in pattern.finditer(text or "")]
 
 
+def _in_memory(texts: tuple[str, str]) -> list[int] | None:
+    """Each text in a file that exists in memory only, by its descriptor —
+    or None where this host has no such files (not Linux, no ``/proc``, or
+    the call is not allowed here)."""
+    make = getattr(os, "memfd_create", None)
+    if make is None or not os.path.isdir("/proc/self/fd"):
+        return None
+    fds: list[int] = []
+    try:
+        for name, text in zip(("certificate", "key"), texts, strict=True):
+            fd = make(f"riftscope-client-{name}", getattr(os, "MFD_CLOEXEC", 0))
+            fds.append(fd)
+            os.write(fd, text.encode("ascii"))
+    except OSError:
+        for fd in fds:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        return None
+    return fds
+
+
 @contextlib.contextmanager
 def _as_files(certificate: str, key: str) -> Iterator[tuple[str, str]]:
     """Paths the TLS library can read the certificate and the key from."""
     texts = (certificate + "\n", key + "\n")
-    make = getattr(os, "memfd_create", None)
-    if make is not None and os.path.isdir("/proc/self/fd"):
-        fds: list[int] = []
+    fds = _in_memory(texts)
+    if fds is not None:
         try:
-            for name, text in zip(("certificate", "key"), texts, strict=True):
-                fd = make(f"riftscope-client-{name}", getattr(os, "MFD_CLOEXEC", 0))
-                fds.append(fd)
-                os.write(fd, text.encode("ascii"))
             yield f"/proc/self/fd/{fds[0]}", f"/proc/self/fd/{fds[1]}"
         finally:
             for fd in fds:
