@@ -90,6 +90,11 @@ built before versions were released is in `README.md`, *Build phases*.
   storage, where any script reads it; a page that is refused to another
   account for a GET and answered 200 for a HEAD (a lead: the rule may guard
   one method alone).
+- **The audit log can be taken whole.** `GET /api/audit/export` hands over
+  the log as it is stored, one JSON object a line with each entry's hashes,
+  in lots of 5,000 (`after=` the last id held): for a SIEM or an archive,
+  where the chain can be checked without asking this installation. Asking
+  for it is itself written to the log.
 - `tools/benchmark/defaults.py` measures what a scan finds as most people
   start one — Quick, Full and each *Attack as* recipe, none with the
   destructive authorization — and writes `docs/benchmark/defaults.md`.
