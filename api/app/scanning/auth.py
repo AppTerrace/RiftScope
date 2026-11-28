@@ -16,6 +16,19 @@ shapes are supported, from simplest to most involved:
     page after the username, and a one-time code (TOTP) sent with the
     password or on the page after it. Each step reads the form it is shown
     for its hidden fields, as the first does.
+  * ``BROWSER`` — the scan's own browser signs in, as a person would.
+  * ``DIGEST``  — HTTP Digest: a user name and a password, answered to each
+    challenge of the target's by a hash (app/scanning/digest.py).
+  * ``CERTIFICATE`` — a client certificate and nothing else.
+
+Beside its shape a login may carry four more things. A **client certificate**
+is presented on every connection to the target's own origin
+(app/scanning/client_cert.py). A **signing rule** has every request signed as
+it leaves (app/scanning/signing.py). A **refresh address** renews a token
+that is about to end, or that the target no longer takes, before a whole
+sign-in is tried (:meth:`AuthSession.refresh`). And a login whose code comes
+by SMS or e-mail can say that **a person types the code**: the session then
+asks whoever runs it (``AuthSession.code_from_person``) and waits.
 
 Whatever the shape, a target may name a logged-in check — a URL only a
 signed-in user is served, and text that page then holds. It is asked before a
@@ -37,7 +50,7 @@ import logging
 import re
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
@@ -45,7 +58,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus, unquote, urlencode, urljoin, urlsplit
 
 from app.enums import TargetAuthKind
-from app.scanning import login_steps, totp
+from app.scanning import client_cert, digest, login_steps, signing, totp
 
 log = logging.getLogger("riftscope.auth")
 
@@ -63,6 +76,21 @@ LoginSender = Callable[[str, str, dict[str, str], bytes | None], tuple[int, dict
 # ``cookies``, ``authorization``, ``steps``, ``refused_hosts``, ``error`` — or
 # None when the browser did not get that far (app/scanning/render.py).
 BrowserSignIn = Callable[["AuthSession", str], dict[str, Any] | None]
+
+# Asks a person for the code a sign-in wants (sent to them by SMS or e-mail):
+# given who is signing in, hands back what they typed, or None when nobody
+# typed one in the time a run waits. The scan's client provides it for a run
+# that can be waited on (app/scanning/code_wait.py).
+CodeFromPerson = Callable[[str], str | None]
+# What a person may type as a code: a few letters and digits.
+PERSON_CODE_RE = re.compile(r"^[A-Za-z0-9]{4,12}$")
+
+# A token is renewed when it says it ends within this many seconds.
+REFRESH_AHEAD = 60.0
+# A refresh address that failed this often in a row is not asked again.
+MAX_REFRESH_FAILURES = 2
+# Tokens a refresh replaced that stay masked for the rest of the run.
+_MAX_SPENT_TOKENS = 20
 
 # Default URL fragments that end a session; never requested during a scan.
 _DEFAULT_LOGOUT_MARKERS = ("logout", "signout", "sign-out", "log-out", "/logoff")
@@ -162,6 +190,25 @@ class AuthSpec:
     password: str = ""
     sign_in_hosts: tuple[str, ...] = ()
     recorded_steps: tuple[dict[str, str], ...] = ()
+    # The login's code is not computed from a secret: it reaches a person (by
+    # SMS, by e-mail) who types it where the scan asks for it. ``totp_field``
+    # names the field as for a computed code; a browser finds it by looking.
+    code_from_person: bool = False
+    # Renewing the session without signing in again: where a refresh token
+    # is exchanged for a new access token, how the exchange is sent ("form",
+    # the standard OAuth2 body, or "json"), the name the refresh token goes
+    # under, further fields the address expects (a client id, a scope), and —
+    # for pasted credentials — the refresh token itself. A login that signs
+    # in takes the one its answer holds.
+    refresh_url: str = ""
+    refresh_format: str = "form"
+    refresh_field: str = "refresh_token"
+    refresh_fields: dict[str, str] = field(default_factory=dict)
+    refresh_token: str = ""
+    # A certificate presented on every connection to the target's own origin
+    # (mutual TLS), and a rule every request to it is signed by.
+    client_certificate: client_cert.ClientCertificate | None = None
+    signing: signing.SigningRule | None = None
     # Every plaintext secret value, for scrubbing (never logged or returned).
     secrets: tuple[str, ...] = ()
 
@@ -184,11 +231,27 @@ class AuthSpec:
         return self.kind in (TargetAuthKind.FORM, TargetAuthKind.BROWSER)
 
     @property
+    def is_digest(self) -> bool:
+        return self.kind == TargetAuthKind.DIGEST
+
+    @property
+    def asks_for_a_code(self) -> bool:
+        """Whether the login has a one-time code: computed from a secret, or
+        typed by a person."""
+        return bool(self.totp_secret) or self.code_from_person
+
+    @property
+    def signs_in_unattended(self) -> bool:
+        """Whether the session can be made again with nobody there: a check
+        that opens a second session of an account does so only then."""
+        return self.signs_in and not self.code_from_person
+
+    @property
     def login_steps(self) -> int:
         """How many requests carry credentials: the login itself, and one for
         each of a password and a code that go on a page of their own."""
         steps = 1 + self.two_page
-        return steps + bool(self.totp_secret and self.totp_step == "next")
+        return steps + bool(self.asks_for_a_code and self.totp_step == "next")
 
 
 # A captured cookie shorter than this is a flag or a preference ("consent=true",
@@ -420,6 +483,36 @@ class AuthSession:
         self._code_step: tuple[dict[str, str], str, str, str] | None = None
         # A code to send in place of the one the secret gives (``try_code``).
         self._code_override: str | None = None
+        # Who is asked for a code a person types (None: nobody can be asked
+        # here), and what this account is called when they are.
+        self.code_from_person: CodeFromPerson | None = None
+        self.label = ""
+        # Told when the session was handed a secret it did not hold before (a
+        # code a person typed, a renewed token): whoever masks the run's log
+        # takes it in before the next line is written.
+        self.secrets_changed: Callable[[], None] | None = None
+        # A code a person typed for the login under way: masked while it is.
+        self._typed: list[str] = []
+        # Renewing the token (:meth:`refresh`): the refresh token held — the
+        # pasted one, or the one a login or an earlier refresh answered with —
+        # how often in a row the refresh address has failed, the expiry a
+        # refresh was last tried for, how often one renewed the session, and
+        # what the last one came to.
+        self._refresh_token = spec.refresh_token
+        self._refresh_failures = 0
+        self._refresh_tried_for: float | None = None
+        self.refreshes = 0
+        self.refresh_note = ""
+        # A pasted header's value as a refresh renewed it, by header name.
+        self._renewed_headers: dict[str, str] = {}
+        # Tokens a refresh replaced: no longer sent, masked all the same.
+        self._spent: list[str] = []
+        # HTTP Digest: the account's credentials and the challenge they were
+        # last asked with. The scan's client answers a challenge as it sends
+        # (app/scanning/transport.py); a session used without one sends none.
+        self.digest: digest.DigestAuth | None = (
+            digest.DigestAuth(spec.username, spec.password) if spec.is_digest else None
+        )
 
     # ── request decoration ────────────────────────────────────────────────
     def decorate(self, url: str, headers: dict[str, str]) -> tuple[str, dict[str, str]]:
@@ -428,7 +521,7 @@ class AuthSession:
         h = dict(headers)
         if not self.carries_to(url):
             return url, h
-        for name, value in self.spec.static_headers.items():
+        for name, value in self._static_headers().items():
             h[name] = value
         if self._token:
             h["Authorization"] = f"Bearer {self._token}"
@@ -438,6 +531,14 @@ class AuthSession:
         if self.spec.static_query:
             url = _append_query(url, self.spec.static_query)
         return url, h
+
+    def _static_headers(self) -> dict[str, str]:
+        """The pasted header(s) as they are sent now: as pasted, or as a
+        refresh has renewed them since."""
+        return {
+            name: self._renewed_headers.get(name, value)
+            for name, value in self.spec.static_headers.items()
+        }
 
     def _cookie_header(self) -> str:
         parts = []
@@ -491,17 +592,30 @@ class AuthSession:
         nothing is checked — whether the target takes that for signed in is
         what the caller is asking."""
         self.login_set_cookies = []
+        try:
+            self._login(send, without_code=without_code)
+        finally:
+            # A code a person typed is spent with the login it was for.
+            self._typed = []
+
+    def _login(self, send: LoginSender, *, without_code: bool = False) -> None:
         if self.spec.is_browser:
             self._browser_login(send)
         elif self.spec.is_form:
             self._form_login(send, without_code=without_code)
             if without_code:
                 return
+        elif self.spec.is_digest:
+            self._digest_login(send)
         else:
             # A token that says it has ended is not sent to find out: a scan
             # with it would test as nobody, and "completed" would say nothing
-            # of that. The scan fails here, before anything is tested.
+            # of that. The scan fails here, before anything is tested — unless
+            # the target was given a way to renew it, which is tried first.
             ended = self.expires_at
+            if ended is not None and ended <= time.time() + REFRESH_AHEAD and self.can_refresh:
+                self.refresh(send)
+                ended = self.expires_at
             if ended is not None and ended <= time.time():
                 raise AuthError(
                     f"the token given to this target says it expired on {_when(ended)}: "
@@ -512,6 +626,48 @@ class AuthSession:
             if self.verified:
                 self.login_detail = "credentials applied; the logged-in check passed"
         self._established = True
+
+    def _digest_login(self, send: LoginSender) -> None:
+        """HTTP Digest has nothing to send before the target asks: the
+        logged-in check is asked where there is one, else the target's own
+        address, once. The scan's client answers the challenge either draws,
+        and what came of that is the verdict: an answer that was taken shows
+        the credentials are accepted; one turned down again fails the login;
+        and an address that never asked leaves the session unverified."""
+        held = self.digest
+        if held is None:  # pragma: no cover — the kind and the state go together
+            raise AuthError("no Digest credentials are held for this login")
+        self.verified, self.unverified_reason = False, ""
+        refused = (
+            "the target did not take the Digest user name and password: it asked for them "
+            "again after they were sent. Check both, and the realm they belong to."
+        )
+        if self.spec.logged_in_url:
+            try:
+                self._verify(send)
+            except AuthError as e:
+                if held.asked and not held.accepted:
+                    raise AuthError(refused) from e
+                raise
+        elif self.base_url:
+            status, _headers, _text, _final, _hops = self._send_following(
+                send, "GET", self.base_url, {}, None
+            )
+            if status == 401 and held.asked:
+                raise AuthError(refused)
+            if held.accepted:
+                self.verified = True
+            else:
+                self.unverified_reason = (
+                    "the target's own address did not ask for Digest credentials, and no "
+                    "logged-in check is configured: nothing shows that they are accepted. Set "
+                    "a logged-in check at an address that asks for them"
+                )
+        else:
+            self.unverified_reason = "no logged-in check is configured for this target"
+        self._logged_in = True
+        if self.verified:
+            self.login_detail = "Digest credentials were asked for and accepted"
 
     def _browser_login(self, send: LoginSender) -> None:
         """Sign in with the scan's browser and take the session it is given:
@@ -662,7 +818,7 @@ class AuthSession:
                     spec.password_url,
                 )
             )
-        if spec.totp_secret:
+        if spec.asks_for_a_code:
             if spec.totp_step == "next":
                 later.append(("one-time code", {spec.totp_field: ""}, spec.totp_url))
             else:
@@ -745,6 +901,12 @@ class AuthSession:
         # A body that reports a failure holds no session, whatever else is in it.
         refused_in_body = _json_reports_failure(resp_headers, text)
         self._token = "" if refused_in_body else find_bearer_token(resp_headers, text)
+        if self._token:
+            # A refresh token beside it renews the session later without a
+            # whole sign-in; one the settings name stands where the answer
+            # holds none.
+            self._refresh_token = find_refresh_token(resp_headers, text) or spec.refresh_token
+            self._refresh_failures, self._refresh_tried_for = 0, None
         if without_code:
             self.login_detail = "signed in up to the one-time code; the code was not sent"
             return
@@ -824,10 +986,13 @@ class AuthSession:
         is good once: when the last one sent was this same 30-second step's,
         the next step is waited for."""
         spec = self.spec
-        if not spec.totp_secret or spec.totp_field not in fields:
+        if not spec.asks_for_a_code or spec.totp_field not in fields:
             return
         if self._code_override is not None:
             fields[spec.totp_field] = self._code_override
+            return
+        if spec.code_from_person:
+            fields[spec.totp_field] = self.person_code()
             return
         now = self.clock()
         if totp.counter(now) == self._totp_counter:
@@ -835,6 +1000,33 @@ class AuthSession:
             now = self.clock()
         self._totp_counter = totp.counter(now)
         fields[spec.totp_field] = totp.code(spec.totp_secret, now, spec.totp_digits)
+
+    def person_code(self) -> str:
+        """The code a person types for the login under way: asked of whoever
+        runs this session, and waited for. Raises :class:`AuthError` where
+        nobody can be asked, and where nobody answered in time — the login
+        then fails as any login that was refused. The code is kept nowhere:
+        it is held for the login it was typed for, to be masked, and
+        dropped with it."""
+        if self.code_from_person is None:
+            raise AuthError(
+                "this sign-in needs a code a person types, and nobody can be asked for one "
+                "here: it is asked for on a scan's page while the scan runs"
+            )
+        code = (self.code_from_person(self.label) or "").strip()
+        if not code:
+            raise AuthError(
+                "the sign-in waited for a code a person types, and none was entered in time"
+            )
+        if not PERSON_CODE_RE.match(code):
+            raise AuthError("what was entered for the sign-in is not a code")
+        self._typed.append(code)
+        self._say_secrets_changed()
+        return code
+
+    def _say_secrets_changed(self) -> None:
+        if self.secrets_changed is not None:
+            self.secrets_changed()
 
     def _next_step(
         self,
@@ -1147,7 +1339,8 @@ class AuthSession:
         Only a session that has stood can be lost, and only one that can be
         established again is watched: a form login, or static credentials
         with a logged-in check to ask."""
-        if not self._established or not (self.spec.signs_in or self.spec.logged_in_url):
+        watched = self.spec.signs_in or self.spec.logged_in_url or self.can_refresh
+        if not self._established or not watched:
             return False
         if status in self.spec.logged_out_statuses:
             return True
@@ -1259,13 +1452,121 @@ class AuthSession:
         signed token among what was pasted for the target or what a login
         answered with."""
         sent = [
-            *self.spec.static_headers.values(),
+            *self._static_headers().values(),
             *self.spec.static_query.values(),
             *self._cookies.values(),
         ]
         if self._token:
             sent.append(self._token)
         return token_expiry(sent)
+
+    # ── renewing a token ─────────────────────────────────────────────────
+    @property
+    def can_refresh(self) -> bool:
+        """Whether the session can be renewed through a refresh address: one
+        is set, a refresh token is held, and the address has not failed
+        MAX_REFRESH_FAILURES times in a row."""
+        return bool(
+            self.spec.refresh_url
+            and self._refresh_token
+            and self._refresh_failures < MAX_REFRESH_FAILURES
+        )
+
+    def refresh_due(self) -> bool:
+        """Whether to renew the token before the next request: it says it
+        ends within REFRESH_AHEAD seconds — and a refresh was not already
+        tried for that very expiry, which a refresh that renewed nothing
+        would otherwise be tried for before every request."""
+        if not self._established or not self.can_refresh:
+            return False
+        ended = self.expires_at
+        if ended is None or ended - time.time() > REFRESH_AHEAD:
+            return False
+        return ended != self._refresh_tried_for
+
+    def refresh(self, send: LoginSender) -> bool:
+        """Exchange the refresh token for a new access token at the refresh
+        address: the standard OAuth2 request (``grant_type=refresh_token``
+        as a form), or the same fields as JSON. True when the answer held a
+        token, which is then what the session sends; False — and nothing
+        changed — when it did not, for whatever reason: the caller goes on
+        as it would have without a refresh address.
+
+        One request, not followed anywhere. It carries the refresh token and
+        the fields the settings name, and the session's cookies where the
+        address is the target's own — not the access token it replaces,
+        which an address that checks it would turn away for having ended."""
+        spec = self.spec
+        self._refresh_tried_for = self.expires_at
+        self.refresh_note = ""
+        if not (spec.refresh_url and self._refresh_token):
+            return False
+        fields = {
+            "grant_type": "refresh_token",
+            **spec.refresh_fields,
+            spec.refresh_field: self._refresh_token,
+        }
+        if spec.refresh_format == "json":
+            body = json.dumps(fields).encode("utf-8")
+            headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        else:
+            body = urlencode(fields).encode("utf-8")
+            headers = {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "application/json",
+            }
+        cookie = self._cookie_header()
+        if cookie and self.carries_to(spec.refresh_url):
+            headers["Cookie"] = cookie
+        try:
+            status, resp_headers, text = send("POST", spec.refresh_url, headers, body)
+        except Exception as e:  # network / egress failure
+            # (Imported here: the transport imports this module.)
+            from app.scanning.transport import RequestBudgetExhausted, ScanHalted
+
+            if isinstance(e, ScanHalted | RequestBudgetExhausted):
+                raise
+            self._refresh_failures += 1
+            self.refresh_note = f"the refresh request failed: {str(e)[:160]}"
+            return False
+        resp_headers = {k.lower(): v for k, v in resp_headers.items()}
+        token = find_bearer_token(resp_headers, text) if 200 <= status < 300 else ""
+        if not token:
+            self._refresh_failures += 1
+            self.refresh_note = (
+                f"the refresh address answered HTTP {status} without an access token"
+            )
+            return False
+        if self.carries_to(spec.refresh_url):
+            self._store_cookies(resp_headers)
+        self._spend(self.bearer_token())
+        if spec.kind == TargetAuthKind.HEADER:
+            # The pasted header goes on as it was written, with the new token
+            # where the old one stood ("Bearer <token>", or the token alone).
+            for name, value in spec.static_headers.items():
+                scheme, space, _old = value.strip().rpartition(" ")
+                before = self._renewed_headers.get(name, "")
+                self._spend(before.rpartition(" ")[2])
+                self._renewed_headers[name] = f"{scheme} {token}" if space else token
+        else:
+            self._token = token
+        # A refresh token is often good once: the answer's replaces it.
+        rotated = find_refresh_token(resp_headers, text)
+        if rotated and rotated != self._refresh_token:
+            self._spend(self._refresh_token)
+            self._refresh_token = rotated
+        self._refresh_failures, self._refresh_tried_for = 0, None
+        self.refreshes += 1
+        self._logged_in = True
+        self.refresh_note = "the session was renewed with its refresh token"
+        self._say_secrets_changed()
+        return True
+
+    def _spend(self, value: str) -> None:
+        """A token that is no longer sent stays masked."""
+        if value and value not in self._spent:
+            self._spent.append(value)
+            del self._spent[:-_MAX_SPENT_TOKENS]
 
     def expired(self) -> str:
         """ "" while the credentials stand by what they say of themselves,
@@ -1277,7 +1578,7 @@ class AuthSession:
 
     def engine_headers(self) -> dict[str, str]:
         """Static headers plus the live cookie jar, for Nuclei/ZAP (-H)."""
-        h = dict(self.spec.static_headers)
+        h = self._static_headers()
         if self._token:
             h["Authorization"] = f"Bearer {self._token}"
         cookie = self._cookie_header()
@@ -1290,7 +1591,7 @@ class AuthSession:
         the one a login answered with, else the one of a configured header."""
         if self._token:
             return self._token
-        for name, value in self.spec.static_headers.items():
+        for name, value in self._static_headers().items():
             scheme, _, token = value.strip().partition(" ")
             if name.lower() == "authorization" and scheme.lower() == "bearer" and token.strip():
                 return token.strip()
@@ -1313,16 +1614,45 @@ class AuthSession:
             "nor a header to give them."
         )
 
+    def engines_run_without(self) -> str:
+        """ "" when an external engine (Nuclei, ZAP) can be given all this
+        login is, else one sentence saying what it runs without: a signature
+        computed per request, an answer to a Digest challenge. Neither can be
+        handed over as a header. (A client certificate is another matter: an
+        engine is not started at all without it — app/scanning/runner.py.)"""
+        apart: list[str] = []
+        if self.spec.signing is not None:
+            apart.append("the signature this target's requests are sent with")
+        if self.spec.is_digest:
+            apart.append("this target's Digest credentials")
+        if not apart:
+            return ""
+        return (
+            "The engines run without "
+            + " and without ".join(apart)
+            + ": an engine cannot be given that, so what it reports is what a client "
+            "without it reaches."
+        )
+
+    def _issued(self) -> tuple[str, ...]:
+        """The secrets the session was handed or made since it was set up: a
+        token a login or a refresh answered with, the refresh token held,
+        tokens a refresh replaced, a pasted header as it was renewed, and a
+        code a person typed for the login under way."""
+        issued = [self._token, self._refresh_token, *self._spent, *self._typed]
+        for value in self._renewed_headers.values():
+            issued += [value, *secret_fragments(value)]
+        return tuple(dict.fromkeys(v for v in issued if v))
+
     def secret_values(self) -> tuple[str, ...]:
         """Every secret string to scrub, including captured session cookies and
         a captured bearer token."""
-        token = (self._token,) if self._token else ()
-        return tuple(self.spec.secrets) + tuple(self._cookies.values()) + token
+        return tuple(self.spec.secrets) + tuple(self._cookies.values()) + self._issued()
 
     def secret_parts(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """What to mask, in the two kinds a :class:`Scrubber` takes: what was
         configured or issued as a credential, and the cookies picked up."""
-        token = (self._token,) if self._token else ()
+        token = self._issued()
         stated = tuple(self.spec.secrets)
         # What a browser login left in the page's storage is a session as a
         # cookie is: each value, and each text inside one that is a document.
@@ -1517,6 +1847,34 @@ def find_bearer_token(resp_headers: dict[str, str], text: str) -> str:
         for obj in level:
             named = {str(k).lower(): v for k, v in obj.items()}
             for key in _TOKEN_KEYS:
+                value = named.get(key)
+                if isinstance(value, str) and _TOKEN_VALUE_RE.match(value):
+                    return value
+        level = [
+            v
+            for obj in level
+            for k, v in obj.items()
+            if isinstance(v, dict) and str(k).lower() in _TOKEN_HOLDERS
+        ]
+    return ""
+
+
+# The names a login or a refresh gives the refresh token it answers with.
+_REFRESH_KEYS = ("refresh_token", "refreshtoken", "refresh")
+
+
+def find_refresh_token(resp_headers: dict[str, str], text: str) -> str:
+    """The refresh token a login or a refresh answers with in a JSON body, or
+    "": looked for where a session token is (:func:`find_bearer_token`), under
+    its own names."""
+    doc = _json_object(resp_headers, text)
+    if doc is None or _json_reports_failure(resp_headers, text):
+        return ""
+    level = [doc]
+    for _depth in range(3):
+        for obj in level:
+            named = {str(k).lower(): v for k, v in obj.items()}
+            for key in _REFRESH_KEYS:
                 value = named.get(key)
                 if isinstance(value, str) and _TOKEN_VALUE_RE.match(value):
                     return value
@@ -1889,6 +2247,14 @@ def _secret_header_value(value: str, what: str) -> str:
     return value
 
 
+def _code_from_person(config: dict) -> bool:
+    """Whether a login's settings say its code is typed by a person."""
+    source = str(config.get("code_source") or "totp")
+    if source not in ("totp", "person"):
+        raise ValueError("a login's code comes from an authenticator secret or from a person")
+    return source == "person"
+
+
 MAX_SIGN_IN_HOSTS = 5
 _HOST_NAME = re.compile(
     r"^(?=.{1,253}(?::|$))[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]{1,63})*(?::\d{1,5})?$"
@@ -1933,6 +2299,67 @@ def sign_in_places(hosts: Any) -> tuple[frozenset[str], frozenset[int]]:
     return frozenset(names), frozenset(ports)
 
 
+# The kinds whose access token a refresh address can renew: a login that is
+# answered with one, and a pasted header that carries one.
+_REFRESHABLE = (TargetAuthKind.FORM, TargetAuthKind.HEADER)
+MAX_REFRESH_FIELDS = 10
+
+
+def _refresh_settings(kind: TargetAuthKind, config: dict, secret: dict) -> dict:
+    """What a login's settings say about renewing its token (see
+    :meth:`AuthSession.refresh`), checked. {} where they name no address."""
+    url = str(config.get("refresh_url") or "").strip()
+    if not url:
+        return {}
+    if kind not in _REFRESHABLE:
+        raise ValueError(
+            "a refresh address goes with a form or JSON login, or with a pasted request "
+            "header: there is no token to renew otherwise"
+        )
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("the refresh address is a full URL (https://…)")
+    how = str(config.get("refresh_format") or "form")
+    if how not in ("form", "json"):
+        raise ValueError("a refresh is sent as 'form' or 'json'")
+    name = str(config.get("refresh_field") or "refresh_token").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name):
+        raise ValueError("the refresh token's field name is letters, digits and - _ .")
+    extra = config.get("refresh_fields") or {}
+    if not isinstance(extra, dict) or len(extra) > MAX_REFRESH_FIELDS:
+        raise ValueError(f"a refresh has at most {MAX_REFRESH_FIELDS} further fields")
+    fields = {str(k)[:64]: str(v)[:512] for k, v in extra.items()}
+    token = str(secret.get("refresh_token") or "").strip()
+    if token and not _TOKEN_VALUE_RE.match(token):
+        raise ValueError("a refresh token is one word of printable characters")
+    if kind == TargetAuthKind.HEADER and not token:
+        raise ValueError(
+            "a pasted header is renewed with a refresh token: paste the one that was issued with it"
+        )
+    if token and token in (*fields.values(), url):
+        raise ValueError(
+            "the refresh token stands in the refresh address or in one of its fields, "
+            "which are not kept secret: it goes in its own setting"
+        )
+    return {
+        "refresh_url": url,
+        "refresh_format": how,
+        "refresh_field": name,
+        "refresh_fields": fields,
+        "refresh_token": token,
+    }
+
+
+def _client_certificate(secret: dict) -> client_cert.ClientCertificate | None:
+    """The client certificate among a login's stored secrets, or None."""
+    pem, key = secret.get("client_certificate"), secret.get("client_key")
+    if not pem and not key:
+        return None
+    if not pem or not key:
+        raise ValueError("a client certificate is a certificate and its private key, both")
+    return client_cert.checked(str(pem), str(key), str(secret.get("client_key_passphrase") or ""))
+
+
 def build_auth_spec(
     *,
     kind: TargetAuthKind,
@@ -1940,9 +2367,38 @@ def build_auth_spec(
     secret: dict,
 ) -> AuthSpec:
     """Assemble an :class:`AuthSpec` from a target's stored config + decrypted
-    secret. Raises ``ValueError`` if required fields are missing."""
+    secret. Raises ``ValueError`` if required fields are missing.
+
+    The login's own kind first (:func:`_kind_spec`), then what any kind may
+    carry beside it: a client certificate, a signing rule, a refresh
+    address. Each brings its secrets to the mask."""
     if kind == TargetAuthKind.NONE:
         return AuthSpec(kind=kind)
+    spec = _kind_spec(kind, config, secret)
+    more: dict = {}
+    secrets: list[str] = list(spec.secrets)
+    certificate = _client_certificate(secret)
+    if kind == TargetAuthKind.CERTIFICATE and certificate is None:
+        raise ValueError("a client certificate and its key are required")
+    if certificate is not None:
+        more["client_certificate"] = certificate
+        secrets += certificate.secrets()
+    if config.get("signing"):
+        rule = signing.rule_from(config["signing"], str(secret.get("signing_secret") or ""))
+        more["signing"] = rule
+        secrets.append(str(secret.get("signing_secret") or ""))
+    refresh = _refresh_settings(kind, config, secret)
+    if refresh:
+        more.update(refresh)
+        if refresh["refresh_token"]:
+            secrets.append(refresh["refresh_token"])
+    if spec.sign_in_hosts and not (spec.is_browser or refresh):
+        raise ValueError("sign-in hosts go with a browser login or a refresh address")
+    return replace(spec, secrets=tuple(dict.fromkeys(s for s in secrets if s)), **more)
+
+
+def _kind_spec(kind: TargetAuthKind, config: dict, secret: dict) -> AuthSpec:
+    """The spec of a login's own kind, without what rides beside it."""
 
     logout_markers = (
         tuple(m.lower() for m in config.get("logout_markers", _DEFAULT_LOGOUT_MARKERS) if m)
@@ -1966,7 +2422,33 @@ def build_auth_spec(
         if not value:
             raise ValueError("a header value is required")
         _secret_header_value(value, "a header value")
-        return AuthSpec(kind=kind, static_headers={name: value}, secrets=(value,), **common)
+        return AuthSpec(
+            kind=kind,
+            static_headers={name: value},
+            secrets=(value,),
+            # A refresh address on another host (an identity provider's) is
+            # one of these, named as a browser login's are.
+            sign_in_hosts=sign_in_hosts(config.get("sign_in_hosts")),
+            **common,
+        )
+
+    if kind == TargetAuthKind.CERTIFICATE:
+        # The certificate is the whole credential: there is nothing of the
+        # kind's own to read (:func:`build_auth_spec` adds the certificate).
+        return AuthSpec(kind=kind, **common)
+
+    if kind == TargetAuthKind.DIGEST:
+        username = str(config.get("username") or "")
+        password = secret.get("password", "")
+        if not username:
+            raise ValueError("a Digest user name is required")
+        if not password:
+            raise ValueError("a Digest password is required")
+        if ":" in username:
+            raise ValueError("a Digest user name has no colon in it")
+        return AuthSpec(
+            kind=kind, username=username, password=password, secrets=(password,), **common
+        )
 
     if kind == TargetAuthKind.COOKIE:
         value = normalize_cookie(secret.get("cookie", ""))
@@ -2000,7 +2482,8 @@ def build_auth_spec(
             raise ValueError("a login password is required")
         hosts = sign_in_hosts(config.get("sign_in_hosts"))
         code_secret, digits = "", 6
-        if config.get("totp_field"):
+        by_person = _code_from_person(config)
+        if config.get("totp_field") and not by_person:
             code_secret = totp.normalize_secret(secret.get("totp_secret", ""))
             digits = int(config.get("totp_digits") or 6)
             if digits not in totp.DIGITS:
@@ -2014,6 +2497,7 @@ def build_auth_spec(
             recorded_steps=tuple(login_steps.stored(config)),
             totp_secret=code_secret,
             totp_digits=digits,
+            code_from_person=by_person,
             secrets=tuple(s for s in (password, code_secret) if s),
             **common,
         )
@@ -2053,8 +2537,12 @@ def build_auth_spec(
         totp_field = (config.get("totp_field") or "").strip()
         totp_secret = totp_step = totp_url = ""
         totp_digits = 6
+        by_person = _code_from_person(config)
+        if by_person and not totp_field:
+            raise ValueError("name the field the code a person types goes in")
         if totp_field:
-            totp_secret = totp.normalize_secret(secret.get("totp_secret", ""))
+            if not by_person:
+                totp_secret = totp.normalize_secret(secret.get("totp_secret", ""))
             totp_step = config.get("totp_step") or "next"
             if totp_step not in ("with_password", "next"):
                 raise ValueError(
@@ -2089,6 +2577,8 @@ def build_auth_spec(
             totp_step=totp_step,
             totp_url=totp_url,
             totp_digits=totp_digits,
+            code_from_person=by_person,
+            sign_in_hosts=sign_in_hosts(config.get("sign_in_hosts")),
             # The password is the secret. The username is not: masked wherever
             # it appears, "admin" took every /admin path and "wp-admin" cookie
             # out of the evidence with it. The shared secret of the second

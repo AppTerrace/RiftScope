@@ -13,8 +13,12 @@
 //         {"cmd":"probe","url":"…","fields":["…"],"values":{"…":"…"},"cases":[{"name":"…","value":"…"}]}
 //         {"cmd":"login","url":"…","username":"…","password":"…","code":"…","hosts":["…"],"steps":[…]}
 //         {"answer":<id>,"allow":true,"url":"…","headers":{…}}   or  {"answer":<id>,"allow":false}
+//         {"answer":<id>,"code":"…"}   (to {"ask":<id>,"need":"code"}; "" = none came)
+//         {"certificate":{"certificate":"…","key":"…","passphrase":"…"}}   (first line, when
+//           config.expectCertificate: the client certificate the target is shown)
 //   out:  {"ready":true}   {"fatal":"…"}
 //         {"ask":<id>,"method":"GET","url":"…","type":"fetch","nav":false}
+//         {"ask":<id>,"need":"code","at":"…"}   (a login whose code a person types)
 //         {"done":<id>,"status":200,"ms":12}   or  {"done":<id>,"status":null,"error":"…"}
 //         {"result":{…}}   (for "confirm": {"result":{"ran":true|false,…}})
 //
@@ -52,7 +56,14 @@
 // of the scan first, one at a time, and may go only to the target itself
 // or to a sign-in host the login's settings name (single sign-on). What
 // comes back is the session — the cookies the target set, and the
-// Authorization header its pages then send — never a page.
+// Authorization header its pages then send — never a page. A login whose
+// code a person types ("ask_code") asks for it when a page shows a field
+// for a code, waits for the answer, and types it; it is kept nowhere here.
+//
+// A target that takes no connection without a client certificate is shown
+// one by what sends the admitted requests (the certificate is given to
+// nothing else, and to no other origin). It arrives on standard input,
+// before anything else, so that its key is in no file.
 //
 // The page decides nothing about what is sent, and neither does Chromium.
 //
@@ -1003,6 +1014,17 @@ const CODE_FIELD = [
   'input[name*="code" i]', 'input[id*="otp" i]', 'input[id*="code" i]', 'input[inputmode="numeric"]',
 ].join(", ");
 const KEYS = new Set(["Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "Space", " "]);
+const NO_CODE = "the sign-in asked for a code, and none was entered";
+
+// The code a page of the login asks for: the one the scan computed, else —
+// for a login whose code a person types — whatever the scan answers when
+// asked, which it does once a person has typed one ("" when nobody did).
+async function codeFor(wanted, at) {
+  if (wanted.code) return String(wanted.code);
+  if (!wanted.ask_code) return "";
+  const answer = await ask({ need: "code", at });
+  return String(answer.code || "");
+}
 
 async function firstVisible(tab, selector) {
   const found = tab.locator(selector);
@@ -1089,7 +1111,8 @@ async function signInByLooking(tab, wanted, result) {
   for (let pageNumber = 0; pageNumber < 5; pageNumber += 1) {
     const password = done.password ? null : await firstVisible(tab, 'input[type="password"]');
     const user = done.user ? null : await firstVisible(tab, USER_FIELD);
-    const code = done.code || !wanted.code ? null : await firstVisible(tab, CODE_FIELD);
+    const asksCode = !!(wanted.code || wanted.ask_code);
+    const code = done.code || !asksCode ? null : await firstVisible(tab, CODE_FIELD);
     const at = place(tab);
     if (!password && !user && !code && !done.user && !chose) {
       // Nothing to type into yet: the page may want its way in chosen first.
@@ -1108,14 +1131,24 @@ async function signInByLooking(tab, wanted, result) {
       done.password = true;
       did.push("password");
       if (code && code !== password) {
-        await code.fill(String(wanted.code)).catch(() => {});
+        const value = await codeFor(wanted, at);
+        if (!value) {
+          result.error = NO_CODE;
+          return;
+        }
+        await code.fill(value).catch(() => {});
         done.code = true;
         did.push("one-time code");
       }
       result.steps.push({ did: `typed the ${did.join(", ")} and sent the form`, at });
       await submitted(tab, password);
     } else if (code) {
-      await code.fill(String(wanted.code)).catch(() => {});
+      const value = await codeFor(wanted, at);
+      if (!value) {
+        result.error = NO_CODE;
+        return;
+      }
+      await code.fill(value).catch(() => {});
       done.code = true;
       result.steps.push({ did: "typed the one-time code and sent the form", at });
       await submitted(tab, code);
@@ -1150,6 +1183,12 @@ async function repeat(tab, wanted, result, most) {
         await target.click({ timeout: 8000 });
       } else if (step.type === "change" && target) {
         const value = String(step.value ?? "");
+        if (value === "{{otp}}" && !typed[value] && wanted.ask_code) {
+          // A recorded login whose code a person types: asked for here,
+          // where the recording typed one.
+          typed[value] = await codeFor(wanted, said.at);
+          if (!typed[value]) throw new Error(NO_CODE);
+        }
         await target.fill(Object.hasOwn(typed, value) ? String(typed[value] || "") : value, { timeout: 8000 });
       } else if ((step.type === "keyDown" || step.type === "keyUp") && KEYS.has(String(step.key))) {
         if (step.type === "keyDown") await tab.keyboard.down(String(step.key));
@@ -1629,10 +1668,45 @@ async function render(context, url, wanted = {}) {
     permissions: [],
   });
   await context.addInitScript(LISTENING);
+  // Lines of standard input, from the first: those that come before this
+  // script is ready for commands are kept, in order.
+  const lines = readline.createInterface({ input: process.stdin });
+  const early = [];
+  let onLine = null;
+  lines.on("line", (line) => (onLine ? onLine(line) : early.push(line)));
+  let clientCertificates;
+  if (config.expectCertificate) {
+    const first = await new Promise((resolve) => {
+      if (early.length) resolve(early.shift());
+      else {
+        onLine = (line) => {
+          onLine = null;
+          resolve(line);
+        };
+        lines.once("close", () => resolve(""));
+      }
+    });
+    try {
+      const given = JSON.parse(first).certificate;
+      clientCertificates = [
+        {
+          origin: ORIGIN,
+          cert: Buffer.from(String(given.certificate)),
+          key: Buffer.from(String(given.key)),
+          ...(given.passphrase ? { passphrase: String(given.passphrase) } : {}),
+        },
+      ];
+    } catch {
+      out({ fatal: "the client certificate for the target was not handed over" });
+      await browser.close().catch(() => {});
+      process.exit(2);
+    }
+  }
   api = await apiRequest.newContext({
     proxy: { server: config.proxy, bypass: "<-loopback>" },
     ignoreHTTPSErrors: !!config.ignoreHTTPSErrors,
     userAgent: config.userAgent,
+    ...(clientCertificates ? { clientCertificates } : {}),
   });
   if (config.cookies && config.cookies.length) {
     // The session's cookies, for the page's own scripts to see where they may.
@@ -1647,13 +1721,12 @@ async function render(context, url, wanted = {}) {
   });
 
   let busy = Promise.resolve();
-  const lines = readline.createInterface({ input: process.stdin });
   const finish = async () => {
     await api.dispose().catch(() => {});
     await browser.close().catch(() => {});
     process.exit(0);
   };
-  lines.on("line", (line) => {
+  const handle = (line) => {
     let message;
     try {
       message = JSON.parse(line);
@@ -1698,7 +1771,9 @@ async function render(context, url, wanted = {}) {
       waiting.clear();
       busy.then(finish);
     }
-  });
+  };
+  onLine = handle;
+  for (const line of early.splice(0)) handle(line);
   lines.on("close", finish);
   out({ ready: true });
 })();

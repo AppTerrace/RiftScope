@@ -202,10 +202,17 @@ def login_requests(target: Target) -> int:
         # What the browser may ask for while it signs in (render_page.cjs,
         # ``login``), and the logged-in check the scan's client then makes.
         return rendering.MAX_REQUESTS_PER_PAGE * 4 + MAX_LOGIN_REDIRECTS + 1
+    # A token renewed at a refresh address: one request each time, a few in a
+    # run (app/scanning/auth.py, ``refresh``).
+    renewals = REFRESHES_ALLOWED_FOR if (config.get("refresh_url") or "").strip() else 0
+    if kind == TargetAuthKind.DIGEST:
+        # The address that is asked, the challenge it draws and the answer to
+        # it (app/scanning/digest.py).
+        return MAX_LOGIN_REDIRECTS + 2
     if kind != TargetAuthKind.FORM:
         # Nothing is sent to log in; only a session with a check is watched.
         checked = (config.get("logged_in_url") or "").strip()
-        return MAX_LOGIN_REDIRECTS + 1 if checked else 0
+        return (MAX_LOGIN_REDIRECTS + 1 if checked else 0) + renewals
     legs = 1  # the credentials
     if config.get("prefetch_login", True) and (config.get("login_format") or "form") != "json":
         legs += 1  # the login page, read first
@@ -214,7 +221,11 @@ def login_requests(target: Target) -> int:
     # A password on a page of its own, and a one-time code on one.
     legs += bool(config.get("two_page_login"))
     legs += bool(config.get("totp_field")) and (config.get("totp_step") or "next") == "next"
-    return legs * (MAX_LOGIN_REDIRECTS + 1)
+    return legs * (MAX_LOGIN_REDIRECTS + 1) + renewals
+
+
+# How many renewals of a token a plan's estimate allows for.
+REFRESHES_ALLOWED_FOR = 4
 
 
 def _unwatched_credentials(target: Target) -> bool:
@@ -222,10 +233,105 @@ def _unwatched_credentials(target: Target) -> bool:
     a key) with no logged-in check: a session nothing can verify or watch
     (app/scanning/auth.py, ``is_logged_out``)."""
     kind = getattr(target, "auth_kind", TargetAuthKind.NONE)
-    if kind in (None, TargetAuthKind.NONE, TargetAuthKind.FORM, TargetAuthKind.BROWSER):
+    if kind in (
+        None,
+        TargetAuthKind.NONE,
+        TargetAuthKind.FORM,
+        TargetAuthKind.BROWSER,
+        # Digest credentials are asked for and answered: the login sees
+        # whether they are taken, and says so where the target never asked.
+        TargetAuthKind.DIGEST,
+    ):
         return False
     config = getattr(target, "auth_config", None) or {}
     return not (config.get("logged_in_url") or "").strip()
+
+
+def _carried_notes(target: Target, accounts: Sequence[Any], engines: list[str]) -> list[str]:
+    """What a reviewer should know of what the target's login — and each
+    further account's — carries beside its kind: a client certificate, a
+    signing rule, Digest credentials, a refresh address, a code a person
+    types. Each says where something that sends on the scan's behalf (an
+    engine, the scan's browser) is not given it."""
+    from app.config import get_settings
+
+    notes: list[str] = []
+    holders = [target, *accounts]
+
+    def config_of(holder: Any) -> dict:
+        return getattr(holder, "auth_config", None) or {}
+
+    def kind_of(holder: Any) -> Any:
+        return getattr(holder, "auth_kind", None)
+
+    named = " and ".join(engines)
+    if config_of(target).get("client_certificate"):
+        subject = str(config_of(target)["client_certificate"].get("subject") or "")[:120]
+        notes.append(
+            "Client certificate: every connection of the scan to the target's own origin "
+            f"presents the target's certificate ({subject or 'no subject'}) — its requests, "
+            "its sign-in and its browser alike."
+            + (
+                f" {named.upper()} NOT RUN: an engine makes its own connections and cannot "
+                "be given the certificate; without it it would test something else than "
+                "this scan does. This scan's result will say so, and be partial for it."
+                if engines
+                else ""
+            )
+        )
+    elif any(config_of(a).get("client_certificate") for a in accounts):
+        notes.append(
+            "Client certificate: a further account of this target presents one of its own "
+            "on the requests sent as it."
+        )
+    signs = [h for h in holders if config_of(h).get("signing")]
+    if signs:
+        notes.append(
+            "Signed requests: every request to the target's own origin carries a signature "
+            "computed for that request (HMAC, by the rule in the login's settings). The "
+            "scan's browser sends its reads signed; a write it sends whose body the rule "
+            "signs goes unsigned, and is counted."
+            + (
+                f" {named} run without the signature: what they report is what an unsigned "
+                "client reaches."
+                if engines and config_of(target).get("signing")
+                else ""
+            )
+        )
+    if any(kind_of(h) == TargetAuthKind.DIGEST for h in holders):
+        notes.append(
+            "Digest: the scan answers the target's Digest challenge on each request; the "
+            "password itself is never sent."
+            + (
+                f" {named} run without the Digest credentials: what they report is what a "
+                "visitor reaches."
+                if engines and kind_of(target) == TargetAuthKind.DIGEST
+                else ""
+            )
+        )
+    if any(config_of(h).get("refresh_url") for h in holders):
+        notes.append(
+            "Token renewal: a token that is about to end, or that the target stops taking, "
+            "is renewed at the login's refresh address before a whole sign-in is tried."
+        )
+    by_person = [
+        "the scan's own account" if h is target else f"'{getattr(h, 'label', 'an account')}'"
+        for h in holders
+        if config_of(h).get("code_source") == "person"
+    ]
+    if by_person:
+        minutes = max(1, round(get_settings().sign_in_code_wait_seconds / 60))
+        notes.append(
+            "A PERSON IS NEEDED AT THE SIGN-IN: "
+            + ", ".join(by_person)
+            + " sign(s) in with a code that is sent to a person. The scan waits up to "
+            f"{minutes} minute(s) each time for someone who may run scans to type it on the "
+            "scan's page — when it starts, and again if the session is lost. With nobody "
+            "there the sign-in fails, and the scan with it. A scheduled scan of this target "
+            "needs someone at hand. The checks that open a second session of an account "
+            "leave such an account out."
+        )
+    return notes
 
 
 def estimate_requests(
@@ -639,12 +745,20 @@ def normalize_intensity(intensity: ScanIntensity) -> ScanIntensity:
 _SENDS_ITS_OWN_LOGIN = (TargetAuthKind.FORM,)
 
 
+def _sends_its_own(holder: Any) -> bool:
+    """Whether a class may sign this account in again by itself: a form or
+    JSON login the scan sends — and not one whose code a person types."""
+    config = getattr(holder, "auth_config", None) or {}
+    return (
+        getattr(holder, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN
+        and config.get("code_source") != "person"
+    )
+
+
 def _sign_in_sql_note(target: Target, further: Sequence[Any], signs_in: bool) -> str:
     """What the SQL injection class sends the target's own sign-in
     (``signin_tests.check_sql``)."""
-    sends_its_own = getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN or any(
-        getattr(a, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN for a in further
-    )
+    sends_its_own = _sends_its_own(target) or any(_sends_its_own(a) for a in further)
     if not signs_in or not sends_its_own:
         return ""  # nothing is sent there, and the class's own notes say what is
     return (
@@ -678,16 +792,12 @@ def _sign_in_tests_note(
             "scan does not sign in, so it knows no real account. " + reset
         )
     usable = sorted(
-        (
-            (int(a.rank), str(a.label), a)
-            for a in further
-            if getattr(a, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN
-        ),
+        ((int(a.rank), str(a.label), a) for a in further if _sends_its_own(a)),
         key=lambda t: t[:2],
     )
     if usable:
         who, holder = f"the account '{usable[0][1]}'", usable[0][2]
-    elif getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN:
+    elif _sends_its_own(target):
         who, holder = (
             "THE SCAN'S OWN ACCOUNT (no further account signs in with a form: add one under "
             "Login to spare this one)",
@@ -1429,6 +1539,13 @@ def build_plan(
                 else ". No browser is installed on this host: the scan will not be able to sign in"
             )
         )
+    notes.extend(
+        _carried_notes(
+            target,
+            accounts,
+            [name for name, runs in (("Nuclei", run_nuclei), ("ZAP", run_zap)) if runs],
+        )
+    )
     if flow_plan:
         notes.extend(_flow_notes(flow_plan))
         est += (
@@ -1593,7 +1710,7 @@ def build_plan(
                     + (
                         "Each is signed in once to read who is signed in; nothing else is "
                         "done with it"
-                        if signs_in and getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN
+                        if signs_in and _sends_its_own(target)
                         else "The scan does not send a login of its own, so the new accounts "
                         "are not signed in: only the registration's answer is read"
                     )

@@ -174,6 +174,12 @@ class Settings(BaseSettings):
     # rather than left "running" until the next start. Give the container at
     # least this much to stop (compose: stop_grace_period).
     scan_shutdown_grace_seconds: float = Field(default=20.0, ge=0.0, le=600.0)
+    # A sign-in that needs a code a person types (sent to them by SMS or
+    # e-mail) makes the scan wait for it on the scan's page. It waits this
+    # long each time; with nobody there the sign-in fails, and the scan as a
+    # scan with a refused sign-in does. The scan's own time limit and a stop
+    # end the wait sooner (app/scanning/code_wait.py).
+    sign_in_code_wait_seconds: float = Field(default=600.0, ge=30.0, le=3600.0)
     # An approval is for about now. A scan that has waited longer than this for
     # an executor or a free slot is not started: it is blocked as "approved too
     # long ago" and must be planned and approved again. 0 = wait for ever.

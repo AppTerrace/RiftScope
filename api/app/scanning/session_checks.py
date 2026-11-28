@@ -237,7 +237,15 @@ def _spare(accounts: list[Account]) -> Account | None:
     """The account a session of its own is opened for: one that signs in
     through a form (a pasted cookie or key cannot be signed in again), the
     lowest first, and the scan's own only when there is no other."""
-    forms = [a for a in accounts if a.session is not None and a.session.spec.signs_in]
+    # (Not one whose sign-in needs a code a person types: a session opened
+    # beside the run's own would have the run wait for a person again.)
+    forms = [
+        a
+        for a in accounts
+        if a.session is not None
+        and a.session.spec.signs_in
+        and not getattr(a.session.spec, "code_from_person", False)
+    ]
     if not forms:
         return None
     return min(forms, key=lambda a: (a.own, a.rank))

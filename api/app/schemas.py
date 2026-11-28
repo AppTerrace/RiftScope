@@ -341,6 +341,38 @@ class TargetUpdateIn(BaseModel):
 # ── Authenticated scanning ───────────────────────────────────────────────────
 
 
+class ClientCertificateIn(BaseModel):
+    """A client certificate for a login (mutual TLS): the certificate (PEM,
+    with any intermediates after it), its private key (PEM) and — where the
+    key is encrypted — its passphrase. All three unset keeps the stored one;
+    ``passphrase`` alone replaces the stored passphrase."""
+
+    certificate: str | None = Field(default=None, max_length=65_536)
+    key: str | None = Field(default=None, max_length=65_536)
+    passphrase: str | None = Field(default=None, max_length=1024)
+
+
+class SigningIn(BaseModel):
+    """A signing rule for a login: every request to the target's own origin
+    is signed with it (app/scanning/signing.py holds the menu). ``secret`` is
+    the key; unset on an edit keeps the stored one."""
+
+    algorithm: Literal["hmac-sha256", "hmac-sha512"] = "hmac-sha256"
+    parts: list[Literal["method", "path", "query", "body_hash", "timestamp", "nonce"]] = Field(
+        default_factory=list, max_length=6
+    )
+    separator: Literal["newline", "none", "pipe", "colon", "ampersand", "space"] = "newline"
+    header: str = Field(default="", max_length=128)
+    encoding: Literal["hex", "base64"] = "hex"
+    prefix: str = Field(default="", max_length=200)
+    timestamp_header: str = Field(default="", max_length=128)
+    timestamp_format: Literal["unix", "unix_ms", "iso8601"] = "unix"
+    nonce_header: str = Field(default="", max_length=128)
+    body_hash_header: str = Field(default="", max_length=128)
+    secret_encoding: Literal["text", "hex", "base64"] = "text"  # noqa: S105
+    secret: str | None = Field(default=None, max_length=4096)
+
+
 class TargetAuthIn(BaseModel):
     """Set (or replace) a target's authenticated-scan credentials.
 
@@ -412,6 +444,30 @@ class TargetAuthIn(BaseModel):
     # What the account may do, against the target's other accounts: a higher
     # number is more (app/target_identities.py). Unset keeps what is stored.
     rank: int | None = Field(default=None, ge=0, le=1000)
+    # Where a login's one-time code comes from: computed from the shared
+    # secret ("totp"), or typed by a person on the scan's page while the scan
+    # waits ("person": a code sent by SMS or e-mail). With "person" no
+    # ``totp_secret`` is kept.
+    code_source: Literal["totp", "person"] = "totp"
+    # Renewing the session without signing in again (a form or JSON login, or
+    # a pasted header): where a refresh token is exchanged for a new access
+    # token, how the exchange is sent, the name the refresh token goes under,
+    # further fields the address expects (a client id) — and, for a pasted
+    # header, the refresh token: a secret; unset keeps the stored one, ""
+    # removes it. An address on another host needs that host named in
+    # ``sign_in_hosts``.
+    refresh_url: str | None = Field(default=None, max_length=2048)
+    refresh_format: Literal["form", "json"] = "form"
+    refresh_field: str = Field(default="refresh_token", max_length=64)
+    refresh_fields: dict[str, str] = Field(default_factory=dict)
+    refresh_token: str | None = Field(default=None, max_length=8192)
+    # A client certificate presented on every connection to the target's own
+    # origin. None: the login has none (a stored one is removed). Kind
+    # "certificate" is a login that is this and nothing else.
+    client_certificate: ClientCertificateIn | None = None
+    # A rule every request to the target's own origin is signed by. None: the
+    # login has none.
+    signing: SigningIn | None = None
 
 
 class TargetAuthOut(BaseModel):
@@ -640,6 +696,12 @@ class ScanStartIn(BaseModel):
 
 class ScanDecisionIn(BaseModel):
     note: str = Field(default="", max_length=2000)
+
+
+class ScanSignInCodeIn(BaseModel):
+    """The code a scan waits for at its sign-in, as a person types it."""
+
+    code: str = Field(min_length=1, max_length=24)
 
 
 class KillSwitchIn(BaseModel):

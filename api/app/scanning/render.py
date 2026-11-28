@@ -460,9 +460,21 @@ class Renderer:
         request_timeout: float = 10.0,
         sign_in_hosts: frozenset[str] = frozenset(),
         screenshots: bool = False,
+        certificate: Any = None,
     ) -> None:
         self.client = client
         self.base_url = base_url
+        # The client certificate the browser's requests to the target's own
+        # origin present (mutual TLS): the one named — the account's that is
+        # signing in — else the scan's own. It reaches the browser's process
+        # on its standard input, not in the configuration file: the key is
+        # kept off the disk.
+        own = getattr(client, "own_certificate", None)
+        self.certificate = certificate if certificate is not None else (own() if own else None)
+        # Who is asked for a code a person types while a login is under way
+        # (:meth:`sign_in`), and why none came where none did.
+        self._ask_code: Callable[[], str] | None = None
+        self._code_refused: Exception | None = None
         # Whether the browser hands back a picture of the page with what it
         # witnessed (a page refusing a value, a script that ran): only for a
         # project that keeps screenshots. ``shots`` are those of the last
@@ -561,6 +573,8 @@ class Renderer:
             _url, headers = self.client._decorate(self.base_url, None)
             config = {
                 "origin": self.base_url,
+                # Whether a client certificate follows on standard input.
+                "expectCertificate": self.certificate is not None,
                 "proxy": proxy.proxy_url,
                 "deadProxy": self._dead_end.url,
                 "userAgent": self.user_agent,
@@ -620,6 +634,16 @@ class Renderer:
                 cwd=work,
                 start_new_session=True,
             )
+            if self.certificate is not None:
+                self._send(
+                    {
+                        "certificate": {
+                            "certificate": self.certificate.certificate,
+                            "key": self.certificate.key,
+                            "passphrase": self.certificate.passphrase,
+                        }
+                    }
+                )
         except RenderUnavailable:
             self.close()
             raise
@@ -762,8 +786,26 @@ class Renderer:
             return False
 
     def _answer(self, message: dict) -> None:
-        """Decide one request the page wants to make."""
+        """Decide one request the page wants to make — or, for a login that
+        has come to a code a person types, ask for that code."""
         ident = message.get("ask")
+        if message.get("need") == "code":
+            # Only a login asks, and only one whose settings say a person
+            # types its code. Whoever is asked waits (and gives way to a halt
+            # and to the run's time limit, which end the login as they end
+            # anything). No code: the browser is told so, and the login fails
+            # for the reason kept here.
+            code = ""
+            if self._signing_in and self._ask_code is not None:
+                try:
+                    code = self._ask_code()
+                except auth.AuthError as e:
+                    self._code_refused = e
+                except BaseException:
+                    self._send({"answer": ident, "code": ""})
+                    raise
+            self._send({"answer": ident, "code": code})
+            return
         url, method = str(message.get("url") or ""), str(message.get("method") or "GET")
         signing_in = message.get("login") is True and self._signing_in
         if not signing_in and not self._same_origin(url):
@@ -934,7 +976,9 @@ class Renderer:
             return None
         return result
 
-    def sign_in(self, spec: Any, code: str = "") -> dict[str, Any] | None:
+    def sign_in(
+        self, spec: Any, code: str = "", *, ask_code: Callable[[], str] | None = None
+    ) -> dict[str, Any] | None:
         """Sign in to the login ``spec`` describes (an
         :class:`app.scanning.auth.AuthSpec` of the browser kind) as a person
         would, and hand back what the browser was given: ``cookies`` (the
@@ -947,8 +991,15 @@ class Renderer:
         the login's sign-in hosts, nothing else — and it is the one thing
         this browser does for which a POST is sent.
 
+        ``ask_code`` is for a login whose code a person types: when a page
+        of the login shows a field for a code, the browser asks, and this
+        asks ``ask_code`` — which waits for a person — and has the browser
+        type what comes back. Raises what ``ask_code`` raised where no code
+        came (:class:`app.scanning.auth.AuthError`).
+
         None once the browser has failed."""
         self._signing_in = True
+        self._ask_code, self._code_refused = ask_code, None
         try:
             result = self._ask_browser(
                 {
@@ -957,6 +1008,7 @@ class Renderer:
                     "username": spec.username,
                     "password": spec.password,
                     "code": code,
+                    "ask_code": ask_code is not None and not code,
                     # By name: which port each is served on is the scan's
                     # client's to hold it to.
                     "hosts": sorted({h.partition(":")[0] for h in self.sign_in_hosts}),
@@ -966,6 +1018,10 @@ class Renderer:
             )
         finally:
             self._signing_in = False
+            self._ask_code = None
+        if self._code_refused is not None:
+            refused, self._code_refused = self._code_refused, None
+            raise refused
         if not isinstance(result, dict):
             return None
         self.stats.login_loads += 1
@@ -1075,7 +1131,11 @@ class Renderer:
                     self.close()
                     return None
                 if "ask" in message:
+                    began = time.monotonic()
                     self._answer(message)
+                    if message.get("need") == "code":
+                        # The wait for a person is not the page's time.
+                        deadline += time.monotonic() - began
                 elif "done" in message:
                     self._done(message)
                 elif "result" in message:

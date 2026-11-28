@@ -25,6 +25,14 @@ alike: excluded paths are refused (and logged as refused), extra headers ride
 on every request, and certificate verification is skipped only when the
 target's owner accepted its certificate.
 
+What a login carries beside its session is applied here as well, to the
+target's own origin and nowhere else: a client certificate is presented on the
+connection (the pin to the vetted address holds as before, and a kept
+connection is one certificate's alone); a Digest challenge is answered; and a
+signing rule signs the request last of all, once its address, headers and body
+are settled and it has been vetted — it adds headers and changes nothing that
+was checked.
+
 A TLS handshake made to inspect a certificate or a protocol version
 (:meth:`ScopedHttpClient.tls_probe`) is traffic to the target like any request:
 it passes the same policy, rate limit, kill switch and request budget, is
@@ -58,16 +66,20 @@ from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from app.config import get_settings
+from app.enums import TargetAuthKind
 from app.logquiet import quiet_http_libraries
 from app.scanning import exchanges
+from app.scanning import signing as request_signing
 from app.scanning.actions import action_word
 from app.scanning.auth import (
     MIN_CAPTURED_SECRET_LENGTH,
     AuthError,
     AuthSession,
+    CodeFromPerson,
     Scrubber,
     sign_in_places,
 )
+from app.scanning.client_cert import ClientCertificate
 from app.scanning.exchanges import Exchange
 from app.scanning.policy import EgressContext, evaluate, normalize_host
 from app.scanning.ratelimit import RateLimiter
@@ -220,6 +232,11 @@ class SessionGone(RequestBudgetExhausted):
 # session with the pages it shows anybody (200, no redirect, no login form)
 # gives no other sign that the scan has become a visitor.
 SESSION_CHECK_EVERY = 250
+
+
+# How often a run that waits for a code a person types looks whether one
+# has come (and whether it was halted meanwhile), in seconds.
+CODE_POLL_SECONDS = 0.25
 
 
 class TargetNotAnswering(RequestBudgetExhausted):
@@ -579,19 +596,33 @@ def _ack_at_once(stream) -> None:
             sock.setsockopt(socket.IPPROTO_TCP, quickack, 1)
 
 
+def _ssl_context(verify: bool, certificate: ClientCertificate | None = None) -> ssl.SSLContext:
+    """The TLS context of the scan's own requests: the trust store of any
+    httpx client here (SSL_CERT_FILE included), and — for a target that asks
+    for one — the client certificate it presents."""
+    import httpx
+
+    context = httpx.create_ssl_context(verify=verify)
+    if certificate is not None:
+        certificate.load_into(context)
+    return context
+
+
 def _deadline_transport(
     verify: bool,
     deadline: _Deadline | _DeadlineSlot,
     *,
     keepalive: float | None = None,
     on_connect: Callable[[], None] | None = None,
+    certificate: ClientCertificate | None = None,
 ):
     """An httpx transport whose every socket read and write is held to
     ``deadline`` — the whole request, headers and body, not each wait.
 
     With ``keepalive`` a connection is kept that long after a response for
     the next request to the same address; without, each request opens its
-    own. ``on_connect`` is called whenever a new connection is opened."""
+    own. ``on_connect`` is called whenever a new connection is opened.
+    ``certificate`` is presented in every handshake this transport makes."""
     import httpcore
     import httpx
 
@@ -646,7 +677,7 @@ def _deadline_transport(
     # The same trust store as any httpx client here (SSL_CERT_FILE included).
     # Built once and handed to both: reading the CA bundle is the expensive
     # part of setting a client up.
-    ssl_context = httpx.create_ssl_context(verify=verify)
+    ssl_context = _ssl_context(verify, certificate)
     transport = httpx.HTTPTransport(verify=ssl_context)
     # httpx builds its connection pool itself and offers no way to hand it a
     # network backend; the pool is replaced with one that has ours. (Pinned by
@@ -725,6 +756,10 @@ class KeptConnections:
         certificate or not"), so a connection whose certificate was verified
         for one name never carries a request for another name that happens
         to share its address;
+      - …and per client certificate: a connection on which one account's
+        certificate was presented carries that account's requests only, and
+        one opened without a certificate never carries a request that is to
+        present one;
       - a request is sent down a kept connection only when that connection
         leads to an address vetted *for this request* — the request is still
         addressed to the vetted addresses, in their order, and a host whose
@@ -740,11 +775,16 @@ class KeptConnections:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._hosts: dict[tuple[str, bool], _HostConnections] = {}
+        self._hosts: dict[tuple[str, bool, str], _HostConnections] = {}
         self.reused = 0  # requests answered over a connection that was already open
         self.discarded = 0  # connections closed because the target had sent more than was asked
 
-    def _for(self, key: tuple[str, bool], timeout: float) -> _HostConnections:
+    def _for(
+        self,
+        key: tuple[str, bool, str],
+        timeout: float,
+        certificate: ClientCertificate | None = None,
+    ) -> _HostConnections:
         kept = self._hosts.get(key)
         if kept is None:
             import httpx
@@ -755,7 +795,11 @@ class KeptConnections:
                 kept.opened += 1
 
             transport = _deadline_transport(
-                key[1], kept.slot, keepalive=KEEPALIVE_SECONDS, on_connect=opened
+                key[1],
+                kept.slot,
+                keepalive=KEEPALIVE_SECONDS,
+                on_connect=opened,
+                certificate=certificate,
             )
             kept.pool = transport._pool
             kept.client = httpx.Client(
@@ -771,7 +815,7 @@ class KeptConnections:
             self._hosts[key] = kept
         return kept
 
-    def _drop(self, key: tuple[str, bool]) -> None:
+    def _drop(self, key: tuple[str, bool, str]) -> None:
         kept = self._hosts.pop(key, None)
         if kept is not None and kept.client is not None:
             with contextlib.suppress(Exception):
@@ -784,15 +828,18 @@ class KeptConnections:
         timeout: float,
         deadline: _Deadline,
         run: Callable[[Any, list[bool]], _T],
+        certificate: ClientCertificate | None = None,
     ) -> _T:
-        """``run(client, answered)`` over this host's kept connections;
+        """``run(client, answered)`` over this host's kept connections —
+        those ``certificate`` was presented on, where one is given;
         ``run`` adds to ``answered`` once a response has begun to arrive."""
         import httpx
 
-        key = (host.rstrip(".").lower(), verify)
+        presented = certificate.fingerprint if certificate is not None else ""
+        key = (host.rstrip(".").lower(), verify, presented)
         with self._lock:
             for attempt in (1, 2):
-                kept = self._for(key, timeout)
+                kept = self._for(key, timeout, certificate)
                 opened_before = kept.opened
                 answered: list[bool] = []
                 kept.slot.current = deadline
@@ -993,6 +1040,7 @@ def pinned_send(
     should_abort: Callable[[], bool] | None = None,
     max_body: int = MAX_BODY_BYTES,
     connections: KeptConnections | None = None,
+    certificate: ClientCertificate | None = None,
 ) -> tuple[int, dict[str, str], str]:
     """Send one request, connecting only to addresses the egress policy vetted.
 
@@ -1015,7 +1063,12 @@ def pinned_send(
     a request that changes nothing is then sent down one that is already open
     to the vetted address, when there is one. Without them — and for every
     request with a body or a state-changing method — the request opens its
-    own connection and closes it."""
+    own connection and closes it.
+
+    ``certificate`` is the client certificate to present (mutual TLS). It
+    changes nothing above: the connection still goes to the vetted address
+    with the name in SNI, and the server's certificate is verified as it
+    would be without one."""
     import httpx
 
     # Only encodings the capped reader can undo piece by piece.
@@ -1065,16 +1118,20 @@ def pinned_send(
         raise last
 
     if connections is not None and not proxied and body is None and method.upper() in SAFE_METHODS:
-        return connections.exchange(host, verify, timeout, deadline, exchange)
+        return connections.exchange(host, verify, timeout, deadline, exchange, certificate)
     if proxied:
         # Through the environment's proxy the sockets are the library's own:
         # the limit is then applied between pieces of the body only.
-        client = httpx.Client(timeout=timeout, follow_redirects=False, verify=verify)
+        client = httpx.Client(
+            timeout=timeout,
+            follow_redirects=False,
+            verify=_ssl_context(verify, certificate) if certificate is not None else verify,
+        )
     else:
         client = httpx.Client(
             timeout=timeout,
             follow_redirects=False,
-            transport=_deadline_transport(verify, deadline),
+            transport=_deadline_transport(verify, deadline, certificate=certificate),
             # No proxy applies to this URL (checked above): keep it that way.
             trust_env=False,
         )
@@ -1431,6 +1488,25 @@ class ScopedHttpClient:
         self._others: dict[int, tuple[AuthSession, str]] = {}
         # Who the request being sent is sent as ("" = the scan itself).
         self._sending_as = ""
+        # …and the session that goes with that: another account's while a
+        # request is sent as it or it signs in (None = the scan's own), and
+        # whether the request is sent as nobody. What a login carries beside
+        # its session — a client certificate, a Digest answer, a signature —
+        # is this account's.
+        self._session_now: AuthSession | None = None
+        self._anonymous_now = False
+        # Who is asked for a code a sign-in wants from a person, and waits
+        # for it: set by whoever runs a scan that can be waited on
+        # (app/scanning/code_wait.py). None: nobody is asked, and a sign-in
+        # that needs a person fails saying so.
+        self.code_from_person: CodeFromPerson | None = None
+        # The headers the last request left with, the signature and a Digest
+        # answer included: what its record of proof shows.
+        self._sent_headers: dict[str, str] | None = None
+        # How many requests of the scan's browser left without the signature
+        # the target's rule asks for (their body was not this client's to
+        # hash).
+        self.not_signed = 0
         # Mask any credential (static secrets + captured cookies) out of logged
         # URLs — an API key carried in the query string must not leak to the log.
         # Every account's: a request as another account is logged like any other.
@@ -1666,12 +1742,29 @@ class ScopedHttpClient:
         does not pass, so the scan fails loudly rather than silently running
         unauthenticated."""
         if self.auth is not None:
-            self.auth.browser_sign_in = self._browser_sign_in
+            self._hand(self.auth, "the scan's own account", may_ask=True)
             self.auth.ensure_logged_in(self._login_send)
             # Captured session cookies are secrets too; refresh the scrubber.
             self._rescrub()
 
-    def sign_in(self, session: AuthSession, label: str = "", *, without_code: bool = False) -> None:
+    def _hand(self, session: AuthSession, label: str, *, may_ask: bool) -> None:
+        """Give a session what it needs of this client to sign in: a browser,
+        word of a secret it was handed meanwhile (so that the mask holds it
+        before the next line of the log is written), and — where the run may
+        wait on a person for this account — who to ask for a code."""
+        session.browser_sign_in = self._browser_sign_in
+        session.label = label
+        session.secrets_changed = self._rescrub
+        session.code_from_person = self.code_from_person if may_ask else None
+
+    def sign_in(
+        self,
+        session: AuthSession,
+        label: str = "",
+        *,
+        without_code: bool = False,
+        may_ask: bool = False,
+    ) -> None:
         """Hand this client another account of the target, and sign it in
         (a form login, or the logged-in check of credentials sent as they
         are). Requests are sent as it only where they say so (``session=``).
@@ -1679,18 +1772,41 @@ class ScopedHttpClient:
         Its secrets are masked from here on, before its login is sent.
         ``without_code`` signs in up to the step that asks for a one-time
         code and leaves the code unsent (app/scanning/session_checks.py).
+        ``may_ask`` lets the sign-in wait for a code a person types, where
+        its login needs one: for an account of the run, signed in once — not
+        for a session a check opens beside it, which fails instead.
         Raises :class:`AuthError` when the login is refused."""
         if session is self.auth:
             raise ValueError("the scan's own session is signed in by prepare()")
         self._others[id(session)] = (session, label or "another account")
         self._rescrub()
         self._sending_as = self._others[id(session)][1]
-        session.browser_sign_in = self._browser_sign_in
+        self._session_now = session
+        self._hand(session, self._sending_as, may_ask=may_ask)
         try:
             session.login(self._login_send, without_code=without_code)
         finally:
             self._sending_as = ""
+            self._session_now = None
             self._rescrub()
+
+    def wait_for_code(self, take: Callable[[], str | None], seconds: float) -> str | None:
+        """Wait up to ``seconds`` for ``take`` to hand over a code a person
+        typed (None: none yet). While it waits, nothing is sent — and what
+        ends a run ends the wait: the kill switch and a stop of this scan
+        are asked as before every request, and the run's time limit goes on
+        running. None when nobody typed one in time."""
+        until = time.monotonic() + max(0.0, seconds)
+        while True:
+            self._halt_guard()
+            if self.max_seconds and self._clock() - self._began >= self.max_seconds:
+                raise TimeLimitReached(self.max_seconds)
+            code = take()
+            if code:
+                return code
+            if time.monotonic() >= until:
+                return None
+            time.sleep(CODE_POLL_SECONDS)
 
     def send_code(self, session: AuthSession, code: str | None = None) -> tuple[bool, str]:
         """Send one code at the code step of a session this client signed in
@@ -1698,10 +1814,12 @@ class ScopedHttpClient:
         account's own. A request of the login like any other of it, logged
         under the session's label."""
         self._sending_as = self._label_of(session)
+        self._session_now = session
         try:
             return session.try_code(self._login_send, code)
         finally:
             self._sending_as = ""
+            self._session_now = None
             self._rescrub()
 
     def _label_of(self, session: AuthSession) -> str:
@@ -1768,6 +1886,10 @@ class ScopedHttpClient:
             self._label_of(session)  # ValueError for one this client was not handed
         self._halt_guard()
         self._session_guard()
+        if session is not None and session.refresh_due():
+            # Another account's token that is about to end: renewed as the
+            # scan's own is. (One that is turned away is not followed up.)
+            self._renew(session)
         skip = self.would_skip(url)
         if skip == "logout link":
             # Never follow a logout/session-ending link during a scan.
@@ -1836,6 +1958,30 @@ class ScopedHttpClient:
             self._not_followed_up = True
             return resp
         seen_at = self.request_count
+        # A token that can be renewed is renewed first: one request, where a
+        # whole sign-in is several — and for pasted credentials the only way
+        # there is.
+        renewed = auth.can_refresh and self._renew(auth)
+        if renewed:
+            if body is not None or method in DESTRUCTIVE_METHODS:
+                # (As below: the session is back, this request is not sent
+                # again.)
+                self.not_sent_again += 1
+                self._session_back()
+                return resp
+            again = self._dispatch(method, url, headers, max_body, body)
+            if not self._says_logged_out(auth, url, again):
+                self._session_back()
+                return again
+            resp = again  # the renewed token is turned away as well
+        if not (auth.spec.signs_in or auth.spec.logged_in_url):
+            # Pasted credentials with nothing to ask: without a refresh
+            # address this answer would not have been followed up at all.
+            # With a token just renewed it is the path that answers so.
+            if renewed:
+                self._logged_out_anyway.add(urlsplit(url).path)
+                self._needless_relogins += 1
+            return resp
         auth.invalidate()
         try:
             auth.login(self._login_send)
@@ -1869,12 +2015,41 @@ class ScopedHttpClient:
             self._lost_at = None
         return resp
 
+    def _session_back(self) -> None:
+        """The session stands again: what was lost is a stretch, not the end."""
+        if self._lost_at is not None:
+            self._session_gaps.append((self._lost_at, self._lost_why, self.request_count))
+            self._lost_at = None
+
+    def _renew(self, session: AuthSession) -> bool:
+        """Renew ``session``'s token through its refresh address — a request
+        of the login, vetted and logged like one. True when it was renewed.
+        The mask holds the new token before anything else is written."""
+        mine = session is self.auth
+        if not mine:
+            self._sending_as, self._session_now = self._label_of(session), session
+        try:
+            renewed = session.refresh(self._login_send)
+        finally:
+            if not mine:
+                self._sending_as, self._session_now = "", None
+            self._rescrub()
+        return renewed
+
+    @property
+    def refreshes(self) -> int:
+        """How often a refresh address renewed a session of this run."""
+        sessions = (self.auth, *(s for s, _label in self._others.values()))
+        return sum(s.refreshes for s in sessions if s is not None)
+
     def _session_guard(self) -> None:
         """Before a request of the run: is the scan's own session still to be
         had? Three things are looked at, none of which sends anything unless
-        the logged-in check is due.
+        the logged-in check is due or a token is renewed.
 
-        A token that says it has ended is taken at its word. A session that
+        A token that is about to end is renewed, where the target has a
+        refresh address. A token that says it has ended is taken at its word.
+        A session that
         is lost and cannot be made again — pasted credentials, or a login
         already repeated MAX_RELOGINS times — ends the asking
         (:class:`SessionGone`). And every SESSION_CHECK_EVERY requests the
@@ -1882,6 +2057,8 @@ class ScopedHttpClient:
         auth = self.auth
         if auth is None or not auth.spec.active or not auth.established:
             return
+        if self._lost_at is None and auth.refresh_due():
+            self._renew(auth)
         if self._lost_at is None and not auth.spec.signs_in:
             ended = auth.expired()
             if ended:
@@ -1909,6 +2086,17 @@ class ScopedHttpClient:
             why = str(first)
         except (EgressDenied, RequestFailed):
             return  # not asked, or not answered: that says nothing of the session
+        if auth.can_refresh and self._renew(auth):
+            # Renewed: does the check pass with the new token?
+            try:
+                auth._verify(self._login_send)
+            except (AuthError, EgressDenied, RequestFailed):
+                pass
+            else:
+                self._session_gaps.append(
+                    (seen_at, f"the logged-in check failed: {why}"[:300], self.request_count)
+                )
+                return
         if auth.spec.signs_in and self.relogins < MAX_RELOGINS:
             auth.invalidate()
             self.relogins += 1
@@ -2103,6 +2291,8 @@ class ScopedHttpClient:
             send_url, headers = self._decorate(url, extra, auth)
         who = "anonymous" if anonymous else (self._label_of(session) if session else "")
         self._sending_as = who
+        self._session_now, self._anonymous_now = session, anonymous
+        self._sent_headers = None
         try:
             status, resp_headers, text, elapsed, ips = self._egress_send(
                 method, send_url, headers or None, body, max_body
@@ -2120,6 +2310,9 @@ class ScopedHttpClient:
                 self._paced_by(send_url, status, resp_headers, again=True)
         finally:
             self._sending_as = ""
+            self._session_now, self._anonymous_now = None, False
+        # As it left: with a Digest answer and a signature where it had them.
+        headers = self._sent_headers if self._sent_headers is not None else headers
         # The mask as it stood when this was sent: a session the answer
         # renews is in the request, and is no longer in the mask afterwards.
         sent_with = self._scrub
@@ -2171,10 +2364,34 @@ class ScopedHttpClient:
         authenticating is authorized, not a destructive probe on the target."""
         # The target's extra headers ride on the login too (a WAF allow-list
         # header must reach the login page); what the login itself sets wins.
+        ctx = self._refresh_context(url)
+        extra = self.extra_headers if ctx is None else {}
         status, resp_headers, text, _elapsed, _ips = self._egress_send(
-            method.upper(), url, _merge_headers(self.extra_headers, headers) or None, body
+            method.upper(), url, _merge_headers(extra, headers) or None, body, ctx=ctx
         )
         return status, resp_headers, text
+
+    def _refresh_context(self, url: str) -> EgressContext | None:
+        """The scope a login's request to ``url`` is vetted in when it is not
+        the scan's own: the one address beside the target's own hosts a login
+        of this client's may ask — the refresh address of the account that is
+        signing in, at a sign-in host its settings name, over https (a
+        refresh token is not sent to another host in the clear). None for
+        every other address: the scan's scope decides, as for any request."""
+        session = self._session_now or self.auth
+        host = normalize_host(urlsplit(url).hostname or "")
+        if session is None or host in self.ctx.allowed_hosts:
+            return None
+        spec = session.spec
+        hosts = frozenset(spec.sign_in_hosts)
+        if (
+            not spec.refresh_url
+            or url != spec.refresh_url
+            or urlsplit(url).scheme.lower() != "https"
+            or host not in sign_in_places(hosts)[0]
+        ):
+            return None
+        return self.login_context(hosts)
 
     # ── a login the scan's browser signs in to ───────────────────────────────
 
@@ -2238,13 +2455,17 @@ class ScopedHttpClient:
             halt_check=self.halt_check,
             request_timeout=self.timeout,
             sign_in_hosts=frozenset(spec.sign_in_hosts),
+            # The account that is signing in presents its own certificate.
+            certificate=self._certificate_of(session),
         )
         try:
             browser.start()
         except render.RenderUnavailable as e:
             raise AuthError(f"the browser this login needs did not start ({str(e)[:200]})") from e
         try:
-            return browser.sign_in(spec, code)
+            return browser.sign_in(
+                spec, code, ask_code=session.person_code if spec.code_from_person else None
+            )
         finally:
             browser.close()
 
@@ -2297,6 +2518,94 @@ class ScopedHttpClient:
         self.sent += 1
         return ips, logged_url
 
+    # ── what a login carries beside its session ──────────────────────────────
+
+    def _sender(self) -> AuthSession | None:
+        """The account the request being sent is sent as (None: as nobody)."""
+        if self._anonymous_now:
+            return None
+        return self._session_now or self.auth
+
+    def _certificate_of(self, session: AuthSession | None) -> ClientCertificate | None:
+        """The client certificate ``session``'s connections present: its own,
+        else the target's — which is how a connection to this target is made
+        at all — unless the target's certificate is its whole credential
+        (kind "certificate"): then it is the target's account, and another
+        account, or nobody, is not sent with it."""
+        own = self.auth
+        gate = (
+            own.spec.client_certificate
+            if own is not None and own.spec.kind != TargetAuthKind.CERTIFICATE
+            else None
+        )
+        if session is None:
+            return gate
+        return session.spec.client_certificate or (gate if session is not own else None)
+
+    def own_certificate(self) -> ClientCertificate | None:
+        """The certificate the scan's own connections to the target present
+        (None: it has none). For whatever sends on the scan's behalf — its
+        browser — and must present the same one."""
+        return self._certificate_of(self.auth)
+
+    def _certificate_for(self, url: str) -> ClientCertificate | None:
+        """The certificate to present for the request being sent to ``url``,
+        or None: over https, and to the target's own origin, only."""
+        if urlsplit(url).scheme.lower() != "https":
+            return None
+        session = self._sender()
+        certificate = self._certificate_of(session)
+        holder = session if session is not None else self.auth
+        if certificate is None or holder is None or not holder.carries_to(url):
+            return None
+        return certificate
+
+    def _withholds_certificate(self, url: str) -> bool:
+        """Whether the request being sent leaves the target's certificate
+        off on purpose (sent as nobody, or as an account that has none, to a
+        target whose certificate is its account). One that then gets no
+        answer says nothing about whether the target answers."""
+        own = self.auth
+        return (
+            own is not None
+            and own.spec.client_certificate is not None
+            and own.carries_to(url)
+            and self._certificate_for(url) is None
+        )
+
+    def _as_sent(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str] | None,
+        body: bytes | None,
+        *,
+        body_known: bool = True,
+    ) -> dict[str, str]:
+        """``headers`` as the request leaves with them: with the answer to
+        the Digest challenge the account holds, and — last of all, when
+        everything else of the request is settled — the signature its rule
+        asks for. To the target's own origin only; a request sent as nobody
+        gets neither. ``body_known`` False is for a request something else
+        sends with a body of its own (the scan's browser): a rule that signs
+        the body cannot sign that one, and it is counted."""
+        out = dict(headers or {})
+        session = self._sender()
+        if session is None or not session.carries_to(url):
+            return out
+        if session.digest is not None:
+            answer = session.digest.header(method, url)
+            if answer is not None:
+                out = _merge_headers(out, {"Authorization": answer})
+        own = self.auth
+        rule = session.spec.signing or (own.spec.signing if own is not None else None)
+        if rule is not None:
+            if not body_known and ("body_hash" in rule.parts or rule.body_hash_header):
+                self.not_signed += 1
+            else:
+                out = _merge_headers(out, request_signing.sign(rule, method, url, body))
+        return out
+
     def _egress_send(
         self,
         method: str,
@@ -2304,8 +2613,53 @@ class ScopedHttpClient:
         headers: dict[str, str] | None,
         body: bytes | None,
         max_body: int = MAX_BODY_BYTES,
+        *,
+        ctx: EgressContext | None = None,
     ) -> tuple[int, dict[str, str], str, int, list[str]]:
-        ips, logged_url = self._vet(url, method)
+        """Vet and send one request, and — for an account with Digest
+        credentials — answer the challenge it draws: a 401 that asks for
+        them (or for an answer to a newer nonce) has the same request sent
+        once more, answered. The first was turned away before anything was
+        done with it, so one with a body is sent again as well. A 401 to an
+        answer made with the nonce the target itself just named is the
+        target not taking the credentials, and stands."""
+        session = self._sender()
+        held = session.digest if session is not None and session.carries_to(url) else None
+        answered = held is not None and held.ready
+        out = self._egress_send_once(method, url, headers, body, max_body, ctx=ctx)
+        if held is None:
+            return out
+        if out[0] != 401:
+            if answered:
+                held.taken()
+            return out
+        if not held.take(out[1].get("www-authenticate", ""), answered=answered):
+            return out
+        if self.records and self.records[-1].status == 401:
+            self.records[-1].asked_again = True
+        out = self._egress_send_once(method, url, headers, body, max_body, ctx=ctx)
+        if out[0] != 401:
+            held.taken()
+        else:
+            held.take(out[1].get("www-authenticate", ""), answered=True)
+        return out
+
+    def _egress_send_once(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str] | None,
+        body: bytes | None,
+        max_body: int = MAX_BODY_BYTES,
+        *,
+        ctx: EgressContext | None = None,
+    ) -> tuple[int, dict[str, str], str, int, list[str]]:
+        ips, logged_url = self._vet(url, method, ctx=ctx)
+        # Vetted: now, and only now, the request is given what it leaves
+        # with. Nothing below changes its address, its method or its body.
+        headers = self._as_sent(method, url, headers, body) or None
+        self._sent_headers = headers
+        certificate = self._certificate_for(url)
         t0 = time.monotonic()
         try:
             if self.sender is not None:
@@ -2323,6 +2677,7 @@ class ScopedHttpClient:
                     should_abort=self.halt_check,
                     max_body=max_body,
                     connections=self._connections,
+                    certificate=certificate,
                 )
         except Exception as e:  # network error, timeout, TLS failure
             self._forget_addresses(url)
@@ -2331,7 +2686,7 @@ class ScopedHttpClient:
             # masked like the address itself, wherever it is written.
             why = self._scrub(str(e))
             self._record(RequestRecord(logged_url, method, True, None, [why[:200]], elapsed))
-            if not isinstance(e, ScanHalted):
+            if not isinstance(e, ScanHalted) and not self._withholds_certificate(url):
                 origin = _origin(url)
                 self._unanswered[origin] = self._unanswered.get(origin, 0) + 1
             raise RequestFailed(url, why, shown=logged_url) from e
@@ -2379,7 +2734,7 @@ class ScopedHttpClient:
             raise NonDestructiveViolation(f"{method} is not a request a rendered page may send")
         send_url, headers = self._decorate(url, None)
         _ips, logged_url = self._vet(send_url, method)
-        return send_url, headers, logged_url
+        return send_url, self._as_sent(method, send_url, headers, None), logged_url
 
     def admit_flow(self, method: str, url: str) -> tuple[str, dict[str, str], str]:
         """Vet a request the scan's browser makes while it walks a recorded
@@ -2403,7 +2758,14 @@ class ScopedHttpClient:
             )
         send_url, headers = self._decorate(url, None)
         _ips, logged_url = self._vet(send_url, method)
-        return send_url, headers, logged_url
+        # A write of a flow carries a body the browser made: a rule that
+        # signs the body cannot sign it here.
+        known = method in SAFE_METHODS
+        return (
+            send_url,
+            self._as_sent(method, send_url, headers, None, body_known=known),
+            logged_url,
+        )
 
     def admit_query(
         self, method: str, url: str, body: str, endpoint_path: str
@@ -2439,7 +2801,8 @@ class ScopedHttpClient:
             raise EgressDenied(url, ["logout link, or an address the target's settings exclude"])
         send_url, headers = self._decorate(url, None)
         _ips, logged_url = self._vet(send_url, method)
-        return send_url, headers, logged_url
+        sent = self._as_sent(method, send_url, headers, body.encode("utf-8"))
+        return send_url, sent, logged_url
 
     def request_pair(
         self,
@@ -2467,6 +2830,9 @@ class ScopedHttpClient:
             raise EgressDenied(url, ["not a request a scan sends"])
         send_url, sent_headers = self._decorate(url, headers, self.auth)
         vetted = [self._vet(send_url, method) for _ in range(2)]
+        # Each of the two leaves with a signature of its own (its own nonce).
+        signed = [self._as_sent(method, send_url, sent_headers, body) for _ in vetted]
+        certificate = self._certificate_for(send_url)
         gate = threading.Barrier(2)
         results: list[tuple[int, dict[str, str], str, int] | Exception | None] = [None, None]
 
@@ -2478,19 +2844,20 @@ class ScopedHttpClient:
             try:
                 if self.sender is not None:
                     status, resp_headers, text = self.sender(
-                        method, send_url, self.timeout, sent_headers or None, body
+                        method, send_url, self.timeout, signed[slot] or None, body
                     )
                 else:
                     status, resp_headers, text = pinned_send(
                         method,
                         send_url,
                         self.timeout,
-                        sent_headers or None,
+                        signed[slot] or None,
                         body,
                         ips=ips,
                         user_agent=self.user_agent,
                         verify=self.verify_tls,
                         should_abort=self.halt_check,
+                        certificate=certificate,
                     )
                 results[slot] = (
                     status,
@@ -2510,7 +2877,7 @@ class ScopedHttpClient:
         for thread in threads:
             thread.join(total_timeout(self.timeout) + 15)
         out: list[ScopedResponse | None] = []
-        for (ips, logged_url), result in zip(vetted, results, strict=True):
+        for slot, ((ips, logged_url), result) in enumerate(zip(vetted, results, strict=True)):
             if result is None or isinstance(result, Exception):
                 why = str(result)[:200] if result is not None else "no answer"
                 self._record(RequestRecord(logged_url, method, True, None, [why]))
@@ -2522,7 +2889,7 @@ class ScopedHttpClient:
             exchange = Exchange(
                 method=method,
                 url=send_url,
-                request_headers={"User-Agent": self.user_agent, **(sent_headers or {})},
+                request_headers={"User-Agent": self.user_agent, **(signed[slot] or {})},
                 request_body=body,
                 status=status,
                 response_headers=resp_headers,
