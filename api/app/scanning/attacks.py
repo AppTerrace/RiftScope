@@ -280,6 +280,8 @@ class RunState:
     # Per class: sentences for the stage's detail — files left on the target,
     # forms left alone, a login that began to refuse.
     notes: dict[str, list[str]] = field(default_factory=dict)
+    # The parts of a class that sent what they ask, by class (:meth:`ran`).
+    parts: dict[str, set[str]] = field(default_factory=dict)
     # What the classes write after a value (app/scanning/attack_values.py):
     # the built-in values, unless the run was given a set of its own.
     values: attack_values.AttackValues = field(default_factory=lambda: attack_values.DEFAULT)
@@ -355,6 +357,11 @@ class RunState:
         if text not in said:
             said.append(text)
 
+    def ran(self, test_class: Tested, part: str) -> None:
+        """A part of ``test_class`` sent what it asks: what the coverage
+        catalog reads (app/methodology.py, ``SUBTESTS``)."""
+        self.parts.setdefault(test_class.value, set()).add(part)
+
 
 # A scan has one client, and the client lives as long as the run.
 _RUNS: weakref.WeakKeyDictionary[ScopedHttpClient, RunState] = weakref.WeakKeyDictionary()
@@ -365,6 +372,12 @@ def state_of(client: ScopedHttpClient) -> RunState:
     if state is None:
         state = _RUNS[client] = RunState()
     return state
+
+
+def parts_for(client: ScopedHttpClient, test_class: Tested) -> set[str]:
+    """The parts of ``test_class`` that sent what they ask in this run."""
+    state = _RUNS.get(client)
+    return set(state.parts.get(test_class.value, ())) if state is not None else set()
 
 
 def notes_for(client: ScopedHttpClient, test_class: Tested) -> list[str]:
@@ -1486,6 +1499,7 @@ def _guess(client: ScopedHttpClient, login: _Login) -> Iterator[RawFinding]:
         if resp is None:
             return
         tried += 1
+        state.ran(DestructiveClass.BRUTE_FORCE, "default_passwords")
         got = _answer(resp)
         if got.refusing:
             state.note(

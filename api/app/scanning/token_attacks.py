@@ -383,6 +383,7 @@ class _At:
 
     def served(self, token: str) -> ScopedResponse | None:
         """The answer to ``token`` where it is the answer the real one gets."""
+        attacks.state_of(self.client).ran(_ACCESS, "forged_token")
         resp = _ask(self.client, self.url, token=token)
         if resp is None or not api_attacks._same_answer(resp, self.mine):
             return None

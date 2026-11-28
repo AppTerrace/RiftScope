@@ -14,7 +14,9 @@ built before versions were released is in `README.md`, *Build phases*.
   part that runs only where the sign-in offers it (the remember-me box, an
   identity provider) counts only where the run says it ran. A finding that a
   case claims by its words is no longer credited to another case through a
-  shared weakness number.
+  shared weakness number. The sign-in tests and the API access tests say
+  which of their parts ran, so a case whose part never ran (no code step, no
+  registration function) reads as not tested rather than partly tested.
 - **The two SARIF files name a finding the same way.** The findings' own
   export (`/findings.sarif`) and the report's SARIF give a finding the same
   rule (its CWE and the title its check gave it) and the same fingerprint

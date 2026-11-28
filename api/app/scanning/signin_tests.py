@@ -363,6 +363,7 @@ def _enumeration(client: ScopedHttpClient, base_url: str, account: Account) -> I
                 _say(client, "a wrong sign-in could not be sent: user names were not judged")
                 return
             into.append(answer)
+    attacks.state_of(client).ran(_CLASS, "wrong_passwords")
     # The account that was sent wrong passwords is signed in once, properly.
     still = _signs_in(client, account, base_url)
     locked = ""
@@ -461,6 +462,7 @@ def _password_limit(
             )
             return
         answers.append(answer)
+        attacks.state_of(client).ran(_CLASS, "lockout")
         refusing = answer.status == 429 or bool(attacks._REFUSING.search(answer.said))
         if refusing or not _alike([answers[0], answer]):
             # It answers differently now: a limit, of whatever kind. Whether
@@ -551,6 +553,7 @@ def _code_limit(client: ScopedHttpClient, base_url: str, account: Account) -> It
     if not half.at_code_step:
         _say(client, f"the login of '{account.label}' did not stop at a code step")
         return
+    attacks.state_of(client).ran(_CLASS, "code_step")
     wrong = _wrong_codes(spec.totp_secret, spec.totp_digits, WRONG_CODES)
     for refused, code in enumerate(wrong, start=1):
         try:
@@ -684,6 +687,7 @@ def _reset(client: ScopedHttpClient, base_url: str, test: ResetTest) -> Iterator
     if unknown is None or known is None:
         _say(client, f"the reset form at {path} could not be sent: it was not judged")
         return
+    attacks.state_of(client).ran(_CLASS, "reset_form")
     _say(
         client,
         f"the reset form at {path} was sent once for the account the target's settings "

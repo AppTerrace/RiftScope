@@ -496,6 +496,20 @@ def test_a_scan_with_both_keys_tests_the_sign_in_and_says_so_first(
         # What the class said beside its findings is in its coverage.
         said = scan["engines"]["brute_force"]["said"]
         assert "one mail was asked for" in said
+        # …and which of its parts sent what they ask, for the coverage
+        # catalog: no one-time code step here, so that part did not run.
+        parts = scan["engines"]["brute_force"]["subtests"]
+        assert parts["wrong_passwords"] == "ran"
+        assert parts["lockout"] == "ran"
+        assert parts["reset_form"] == "ran"
+        assert parts["code_step"].startswith("not_run")
+        assert set(parts) == {
+            "default_passwords",
+            "wrong_passwords",
+            "lockout",
+            "code_step",
+            "reset_form",
+        }
 
 
 # ── SQL injection at the sign-in ─────────────────────────────────────────────

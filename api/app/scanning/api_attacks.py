@@ -717,6 +717,7 @@ def check_brute_force(
         if resp is None:
             return
         tried += 1
+        state.ran(brute, "default_passwords")
         got = _SignIn.of(resp)
         if got.refusing:
             state.note(
@@ -924,6 +925,7 @@ def check_access_control(
 
     if not signed_in:
         # A scan with no session is the anonymous asker itself.
+        state.ran(_ACCESS, "unauthenticated")
         yield from _written_by_nobody(client, fn, url, mine)
         if says_guarded or personal:
             finding = _open_function(fn, mine, None, fields, personal, says_guarded)
@@ -934,6 +936,7 @@ def check_access_control(
     anonymous = attacks._send(client, _READS, url, anonymous=True)
     if anonymous is None:
         return
+    state.ran(_ACCESS, "unauthenticated")
     yield from _written_by_nobody(client, fn, url, mine)
     if _same_answer(mine, anonymous):
         if says_guarded or personal or _PERSONAL_PATH.search(fn.path):
@@ -1160,6 +1163,7 @@ def _neighbours(
     name = counted[-1]
     answered: list[tuple[str, dict[str, Any]]] = [("1", dict(fields))]
     shown: list[exchanges.Proof] = []
+    attacks.state_of(client).ran(_ACCESS, "object_numbers")
     for step in range(NEIGHBOURS):
         number = str(2 + step)
         resp = attacks._send(client, _READS, fn.url(base_url, {name: number}))
@@ -1257,6 +1261,7 @@ def _forged_token(
     if parts is None:
         return None
     header, payload, signature = parts
+    attacks.state_of(client).ran(_ACCESS, "forged_token")
     unsigned = _b64url(json.dumps({"alg": "none", "typ": "JWT"}, separators=(",", ":")).encode())
     forgeries = (
         (

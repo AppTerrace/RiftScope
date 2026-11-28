@@ -3311,6 +3311,18 @@ def _run_scan(
                         # what this run asked about again (app/findings_scope.py).
                         "asked": destructive.asked(client, dc),
                     }
+                    # The parts of a class that ask one case's question each:
+                    # which of them sent what they ask (app/methodology.py).
+                    from app import methodology
+
+                    if dc.value in methodology.SUBTESTS:
+                        ran_parts = attacks.parts_for(client, dc)
+                        attack_report[dc.value]["subtests"] = {
+                            name: "ran"
+                            if name in ran_parts
+                            else "not_run: this run had nothing to ask it of"
+                            for name in methodology.SUBTESTS[dc.value]
+                        }
                     checkpoint(dc.value)
 
         # Requests a model writes (ai/composer.py, scanning/composed.py), where

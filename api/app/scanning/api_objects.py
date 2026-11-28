@@ -620,6 +620,7 @@ def check_writes(
     for fn in changing[:MAX_WRITE_FUNCTIONS]:
         if api_attacks._left_alone(client, base_url, fn, _ACCESS):
             continue
+        attacks.state_of(client).ran(_ACCESS, "object_writes")
         finding = _write_as_others(client, base_url, places, fn, parties)
         if finding is not None:
             yield finding
