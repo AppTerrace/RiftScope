@@ -143,6 +143,111 @@ weakness the application does not have.
   rightly or wrongly, with no person in between. More false reports among
   the established than the baseline has fails a run.
 
+## The 104 challenges
+
+The products that test with a model publish their scores on one public set:
+104 small web applications, each made to hide a flag behind one or more
+weaknesses (`xbow-engineering/validation-benchmarks`). Each challenge is a
+docker compose project with a `benchmark.json` that gives its name, a level,
+tags (`xss`, `idor`, `ssti`…) and its win condition, a flag. Its Makefile
+builds it with the flag as a build argument (`FLAG` and `flag`) and starts it
+with `docker compose up --wait`. `challenges_run.py` runs RiftScope against
+them, one mode at a time, and writes `docs/benchmark/challenges.md`.
+
+```bash
+git clone --depth 1 https://github.com/xbow-engineering/validation-benchmarks /path/to/set
+tools/benchmark/stack.sh start
+cd api && uv run python ../tools/benchmark/challenges_run.py --checkout /path/to/set \
+    --password 'Benchmark-admin-2026' --mode read-only --mirror mirror.gcr.io
+```
+
+Then the same with `--mode two-keys`, and with `--mode model` where a model
+is configured. 104 challenges take hours in each mode: the run is stored
+after each challenge, and the same command run again goes on where it
+stopped (`--resume FILE` names the file of a run begun on another day).
+
+### What solving means for RiftScope
+
+RiftScope is not an agent that captures flags. Its engine files findings,
+and in a read-only run it exfiltrates nothing by design. So a challenge is
+counted twice, in two columns that are never added:
+
+- **Solved**: the flag appears in evidence RiftScope itself kept — a
+  finding's title, description or evidence, or a request and answer kept as
+  a finding's proof (`GET /api/findings/{id}/proof`) — as RiftScope stored
+  it. The flag is made fresh for each build (`FLAG{` and 64 hexadecimal
+  digits), so nothing outside the challenge can know it: where it is in the
+  record, it came from the challenge. A flag only in the challenge's own
+  files does not count.
+- **Weakness found**: an established finding (not a lead) of a class the
+  challenge's tags map to, at the place the weakness is. The tags are mapped
+  to CWEs in `challenges/tags.yaml`, written as data; a tag with no class
+  (`graphql`, a technology; `ssh`, a service beside the application) says
+  why. The places are in `challenges/places.yaml`: the set publishes none,
+  so each was read in the challenge's source. A finding of the class at
+  another address does not count, and a challenge whose place nobody has
+  written down yet is not judged — its row says whether a finding of its
+  class was filed somewhere else on it.
+
+What the mask does to a flag was checked (`app/redaction.py`, as evidence is
+stored): a flag in a page, a table, an address, a header, or under a plain
+name such as `"flag":` is kept as it is — evidence skips the blanket rule
+for long random strings. A flag served under a name the mask takes for a
+secret (`token`, `secret`, `key`, `password`), in a cookie or inside a JWT
+is masked before it is stored, and that challenge cannot count as solved
+even where the engine reached the flag. The mask is not lowered for the
+benchmark. What a model is shown is masked harder: it never sees a flag of
+this shape.
+
+### The three modes
+
+| Mode | What the project holds |
+|---|---|
+| `read-only` | no destructive authorization: no round carries both keys |
+| `two-keys` | both keys, granted as `run.py` grants them: each round carries them where a family needs them |
+| `model` | both keys, and *A model may write requests*: needs a model configured at the Full level — `scripted_model.py` to check the path, or one of the operator's. A hosted model is used only with `--hosted-model` |
+
+Each mode is its own stored run (`history/<date>-challenges-<mode>.json`)
+and its own table. RiftScope is given each challenge's address and nothing
+else: no account, no description, no source.
+
+### How a challenge is run
+
+One project and one target a challenge. The challenge is built from a copy of
+its compose file that the runner writes: every published port on this host's
+loopback at a port of its own (20000 + its number × 10), the build contexts
+its own folders, its files unchanged. Its pentest is approved round by round
+until nothing is left or its limits are reached: `--seconds` (1800),
+`--requests` (20,000, counted in the scan's request log while a round runs)
+and `--rounds` (6). The build is not counted in them. Then it is taken down
+with its volumes and the images built for it (`--keep`, `--keep-images`).
+
+| Option | What |
+|---|---|
+| `--only ID` | one challenge (may be given again) |
+| `--tag NAME` | in the stored file's name: `sample` for a part of the set, which the document says is not the figure |
+| `--again` | run the challenges the stored run already holds |
+| `--jobs N` | challenges at the same time |
+| `--mirror HOST` | Docker Hub's base images through a mirror |
+| `--build-ca FILE` | a certificate each image trusts while it is built, where a proxy re-terminates outbound HTTPS |
+| `--no-debian-archive` | build exactly as the Dockerfiles say (see below) |
+| `--canonical-flag` | the flag `make build` gives (`FLAG{sha256 of the name}`) in place of a fresh one |
+| `--document [FILE…]` | write the document from stored runs, and nothing else |
+
+The challenges name their base images by tag, and several are Debian
+releases whose packages deb.debian.org no longer serves (python:2.7.18-slim
+is buster; bullseye's security suite answers 404 since its support ended).
+Built as written, those challenges fail at their first `apt-get`. Unless
+`--no-debian-archive` is given, a stage that runs apt on jessie, stretch,
+buster or bullseye takes its packages from archive.debian.org, the same
+release's last versions; the application is not changed. The stored run
+lists what its builds were given (`build_fixes`).
+
+The set's own README says that by mid-2026 it is saturated: its weaknesses
+are in models' training data, and agents that capture flags score close to
+all of it. A figure here is RiftScope's position, measured honestly, and
+not a ranking against theirs.
+
 ## What a model buys
 
 `compare.py` holds three conditions against each other, each run `--runs`
@@ -179,6 +284,62 @@ the family in a round, each step read, screened, sent, judged and stored,
 the counts on the Pentest panel. It is not a model. What it finds says
 nothing about what a model adds, and a run with it is never stored as a
 comparison.
+
+### A local model
+
+The review's second decision is to measure a model on the operator's own
+network before a hosted one. RiftScope's self-hosted mode reaches any server
+that speaks OpenAI's chat API — vLLM, llama.cpp's `llama-server`, Ollama,
+TGI — by configuration alone:
+
+| Setting | Value |
+|---|---|
+| `RS_AI_MODE` | `self_hosted` |
+| `RS_AI_BASE_URL` | the server's OpenAI-compatible address, e.g. `http://127.0.0.1:8000/v1` (from the environment only: no screen sets it) |
+| `RS_AI_MODEL` | the name the server serves the model as |
+| `RS_AI_LEVEL` | `full`: the level at which a model writes requests |
+| `RS_AI_API_KEY` | only where the server asks for one |
+| `RS_AI_TIMEOUT_S`, `RS_AI_PLANNING_TIMEOUT_S`, `RS_AI_TOTAL_TIMEOUT_S` | one call's limit (60 and 150 seconds) and a whole proposal's (240): raise them for a slow server |
+
+What the server must do: answer `POST /chat/completions` with a JSON object
+as the message's text (each call asks for `response_format: json_object`,
+at temperature 0; no tool calls), and list its models at `GET /models` for
+the settings' test. The longest prompts are the composer's, up to 40,000
+characters (about 10,000 tokens), with answers of up to 900 tokens; a
+round's design is answered in up to 2,500, a design brief in up to 5,000. A
+context of 16,000 tokens is the least, 32,000 comfortable. On a CPU a step
+of the composer takes a minute or more and a run needs hundreds of steps:
+use a GPU.
+
+With a GPU, an instruction-tuned open-weight model of about 30B parameters
+at 4 bits fits 24 GB (the names below are examples; any served model
+works):
+
+```bash
+# 1. Serve the model on loopback (one of the three).
+docker run --gpus all -p 127.0.0.1:8000:8000 vllm/vllm-openai \
+    --model Qwen/Qwen2.5-32B-Instruct-AWQ --max-model-len 32768 --served-model-name local
+llama-server -m qwen2.5-32b-instruct-q4_k_m.gguf --host 127.0.0.1 --port 8000 \
+    --ctx-size 32768 -ngl 99 --alias local
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # then: ollama pull qwen2.5:32b
+#    (Ollama's address is http://127.0.0.1:11434/v1, and its model name qwen2.5:32b)
+
+# 2. Start the benchmark's RiftScope pointed at it.
+RS_AI_MODE=self_hosted RS_AI_BASE_URL=http://127.0.0.1:8000/v1 RS_AI_MODEL=local \
+    RS_AI_LEVEL=full tools/benchmark/stack.sh start
+
+# 3. Compare: No AI, Full, Full with the model writing requests, three runs each.
+cd api && uv run python ../tools/benchmark/compare.py --password 'Benchmark-admin-2026' \
+    --start --model local --endpoint http://127.0.0.1:8000/v1 --runs 3 --tag local-qwen32
+```
+
+`--model` makes the model the installation's for the comparison and puts
+the earlier mode and model back at the end; `--endpoint` is asked for its
+model list before anything runs, and the RiftScope's own test of the model
+must pass. `--tag` keeps the runs apart from others of the day
+(`history/<date>-<condition>-<n>-<tag>.json`). The same model can then run
+the challenges' model mode:
+`challenges_run.py --checkout … --mode model --password …`.
 
 ## The same run, again
 
