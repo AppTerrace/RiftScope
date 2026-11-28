@@ -77,7 +77,7 @@ the list is live in the scan's progress and stored on the scan when it ends
 
 ```mermaid
 flowchart TD
-    claim["Claimed by an executor<br/>status = running"] --> load["Read everything the run needs<br/>target, project, plan settings, probe lists,<br/>header rules, CVE feed, engine templates"]
+    claim["Claimed by an executor<br/>status = running"] --> load["Read everything the run needs<br/>target, project, plan settings, probe lists,<br/>header rules, CVE feed,<br/>product catalogue, engine templates"]
     load --> detach["Release the database connection<br/>(held again only to store findings)"]
     detach --> login{"Target has<br/>credentials?"}
     login -- yes --> auth["Stage: login"]
