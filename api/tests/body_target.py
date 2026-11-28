@@ -36,6 +36,8 @@ from urllib.parse import parse_qs, urlsplit
 
 INDEX = """<!doctype html><html><head><title>Notes</title></head><body>
 <h1>Notes</h1>
+<a href="/search">Search</a> <a href="/sound-search">Search, soundly</a>
+<a href="/avatar">Your picture</a>
 <form action="/comment" method="post">
   <input type="hidden" name="csrf_token" value="t0k3n">
   <input type="text" name="title" value="Hello">

@@ -3315,11 +3315,14 @@ def check_client_scripts(
         # scripts name it: storage addresses, and names of the target's own
         # domain that lead nowhere (scanning/storage_names.py). Read from
         # what this run already holds; nothing is asked of another host.
-        read_here = [
-            (urlsplit(address).path or "/", script.text or "")
-            for address in visited
-            if (script := ctx.scripts.get(address)) is not None
-        ]
+        # A site's pages share their scripts: each file is read through once
+        # a run, at the first page that loads it.
+        read_here: list[tuple[str, str]] = []
+        for address in visited:
+            script = ctx.scripts.get(address)
+            if script is not None and f"storage-read:{address}" not in ctx.once:
+                ctx.once.add(f"storage-read:{address}")
+                read_here.append((urlsplit(address).path or "/", script.text or ""))
         yield from storage_names.check(client, landing.url, endpoint, body, doc, read_here, ctx)
 
     for (_name, where), (lib, address) in sorted(libraries.items()):

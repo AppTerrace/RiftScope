@@ -1861,6 +1861,10 @@ def _run_scan(
     # What a check says of a run beside its findings, by check: for its
     # stage's detail where nothing made it incomplete.
     said_beside: dict[str, str] = {}
+    # The places the state-changing tactics of the injection probes wrote to
+    # in this run (scanning/write_tactics.py): [path, what a finding there is
+    # filed under], for the check's coverage.
+    written_at: list[list[str]] = []
 
     def prototype_of(page_url: str) -> None:
         """Where the crawl rendered pages, its browser loads a page with a
@@ -2015,10 +2019,24 @@ def _run_scan(
                 covered.say(tc.value, place, ledger.NOT_SENT, why)
             covered.expect(tc.value, written.places)
             try:
+                sent_before = client.request_count
                 for place, found_there in write_tactics.run(tactic_run, written):
                     for rf in found_there:
                         keep(rf, uuid.UUID(place.function_id) if place.function_id else None)
-                    covered.say(tc.value, place, ledger.FINDING if found_there else ledger.CLEAN)
+                    covered.say(
+                        tc.value,
+                        place,
+                        ledger.FINDING
+                        if found_there
+                        else ledger.CLEAN
+                        if client.request_count > sent_before
+                        else ledger.CUT_SHORT,
+                    )
+                    if client.request_count > sent_before:
+                        # Written to: what a later reading of this run's
+                        # coverage takes for "asked about again".
+                        written_at.append([place.path, write_tactics.param_of(place)])
+                    sent_before = client.request_count
                 for rf in write_tactics.finish(tactic_run, written):
                     keep(rf)
             finally:
@@ -3134,6 +3152,11 @@ def _run_scan(
         }
         if tc.value in check_failed:
             coverage[tc.value]["failed"] = True
+        if tc == write_tactics.FAMILY and written_at:
+            # The bodies and fields its state-changing tactics wrote to: a
+            # finding of theirs was asked about again only by a run that
+            # wrote to the same place (app/findings_scope.py).
+            coverage[tc.value]["written"] = written_at[: write_tactics.MAX_WRITTEN]
         if tc == TestClass.INPUT_VALIDATION:
             # Each test and how the server answered it, for the scan's view;
             # and, per field ("path name"), the tests that were sent and

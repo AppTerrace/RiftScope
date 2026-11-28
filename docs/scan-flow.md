@@ -17,6 +17,7 @@ the code; each section names the file it is drawn from.
 - [9. The browser as a witness: script rules and script-sent forms](#9-the-browser-as-a-witness-script-rules-and-script-sent-forms)
 - [10. Signing in with the scan's browser](#10-signing-in-with-the-scans-browser)
 - [11. ZAP, attacking](#11-zap-attacking)
+- [11a. What an application does with input, and what it serves](#11a-what-an-application-does-with-input-and-what-it-serves)
 - [12. What a finding keeps as proof](#12-what-a-finding-keeps-as-proof)
 
 ## 1. Lifecycle: the states of a scan
@@ -239,6 +240,14 @@ and then one per stated rule with that rule broken, and the injection classes
 write into its free-text fields. Each such request does what the function
 does; where the path can also be read, what it showed is sent back afterwards.
 A DELETE is never sent.
+
+A scan with both keys that attacks also runs the **state-changing tactics**
+of the injection probes, in that check's own stage
+(`api/app/scanning/write_tactics.py`): what the read-only probes ask of a
+query parameter is asked of the fields of bodies that write, and a body is
+tested as a whole (section 11a). The upload class sends where a page's
+script sends an upload, and says so when an upload is taken and not found
+served again.
 
 Three rules hold the sequence together:
 
@@ -987,6 +996,32 @@ and no claim that the page is safe: a value read from the fragment (the
 route of a single-page application) and a sink that fires on a click are not
 asked.
 
+A third question is asked the same way
+(`api/app/scanning/prototype_pollution.py`): **does the page's script let its
+address set a property of every object?** Up to eight pages a run (each kind
+of page once) are loaded twice — with `__proto__[rs…]=1`, then with
+`constructor[prototype][rs…]=1`, in the query and after the `#`, each under a
+made-up name of its own — and the browser says which of those names
+`Object.prototype` holds afterwards. A name that is there is a finding with
+high confidence (prototype pollution in the page); which script of the page
+reads the property is a person's to find. The property is set in the
+scanner's own browser, in a tab that is closed when it has been read.
+
+### An upload a page's script sends
+
+`api/app/scanning/attacks.py` (`_script_upload`), `api/app/scanning/render.py` (`capture`)
+
+An upload form with no address of its own is one its page's script sends. The
+upload class (both keys) asks the scan's browser once, as the input tests do
+for a form: the browser chooses a small file of the scan's own in the form
+and submits it, and hands back the request the script made — stopped in the
+browser, like every request that is not a GET. The engine then sends its own
+files through the scan's client to where the script would have sent one,
+under the part names the script used and with the headers the script added
+(never the browser's cookie). A script that sends the file to another site,
+or not as `multipart/form-data`, is said in the stage's detail and not
+tested.
+
 ### The calls a page's script makes, kept for the catalog
 
 `api/app/scanning/seen_api.py`, `api/app/scanning/crawl.py` (`_add_rendered`),
@@ -1132,6 +1167,96 @@ sequenceDiagram
 | The host, the port, the window, the kill switch | the scope proxy's, as for a passive run. Inside HTTPS it sees the host, not the path: the list of what to attack and the excluded paths bind ZAP through its own plan |
 | A finding | per address and parameter, under the parameter's own name: the same fingerprint as a built-in class's finding of the same weakness there |
 | The session | asked about again when ZAP is done; lost, the run is partial and says why |
+
+## 11a. What an application does with input, and what it serves
+
+`api/app/scanning/write_tactics.py`, `xml_entities.py`,
+`prototype_pollution.py`, `prompt_canary.py`, `resource_limits.py`,
+`serialized.py`, `storage_names.py`, `attack_values.py` (`lint_fixed`)
+
+Three kinds of test, by what it takes to run one. None is a class of its
+own: each belongs to the check or the class it extends.
+
+```mermaid
+flowchart TD
+    plan["A plan that includes<br/>the injection probes"] --> keys{"Both keys,<br/>and a plan that attacks?"}
+    keys -- no --> read["Read-only: a list's page size<br/>(three GETs a parameter)"]
+    keys -- yes --> choose["Choose the places that take a write:<br/>POST forms of the pages attacked,<br/>bodies the pages' scripts sent,<br/>approved functions that write"]
+    choose --> left["Left alone, each with its reason:<br/>a login, an upload, a token, a password,<br/>an address named for what it does,<br/>an excluded path, past the bound"]
+    choose --> prompt["A function marked<br/>'takes a prompt': four requests"]
+    choose --> whole["A body as a whole:<br/>XML — one external entity<br/>JSON — one prototype member"]
+    choose --> field["A text field of a body:<br/>template arithmetic;<br/>a path, where it names a file"]
+    prompt --> back["Functions that were written to<br/>are sent back what they held"]
+    whole --> back
+    field --> back
+    back --> heard["Callbacks are given their time<br/>and reported"]
+```
+
+**With both keys** (the state-changing tier of the injection probes; only in
+a plan that holds an attack class, so a plan with both keys for its input
+tests or a listed mutation alone sends none of it):
+
+| Tactic | Where | Sent | What counts as shown |
+|---|---|---|---|
+| `template.body` | a text field of a form, a JSON or a multipart body | one multiplication in four template syntaxes; once more with other numbers | the product of two numbers the engine chose, and another product for the others (the arithmetic oracle) |
+| `traversal.body` | such a field, where it names a file | a path that climbs to `/etc/passwd`, then to `win.ini` | the file's own first lines, and not in the answer to the field's own value (the proof-file oracle) |
+| `xml.entity_file` | a body that is XML: a function whose specification states one, a request a page's script sent with one | the document with one external entity that names a proof file, referred to where its first text stood | the file's first lines in the answer |
+| `xml.entity_callback` | the same | the document with one external entity that names the callback listener | a request at the listener for the engine's own token |
+| `prototype.property` | a JSON body | the body with one member added — `__proto__`, then `constructor.prototype` — holding a made-up property, then the body again without it | the property, with its marker, on an object of the second answer. Answers indented by the number of spaces the member asked for are a **lead**, and are set back |
+| `prompt.canary` | the field a prompt goes in, of a function a person marked *Takes a prompt* | a plain question, then three fixed instructions (plainly, behind "ignore previous instructions", inside a document to summarize) that ask for two made-up words joined into one | the joined word in an answer, which is in none of the texts sent. Followed inside the document: a finding. Followed only when asked: a lead |
+
+Each request does what the form or the function does. A function is sent a
+valid body first (once a run, for every class), and what its path showed
+before is sent back when the tactics are done. Where a server takes the
+prototype member, the made-up property stays on its objects until the
+process restarts: the plan says so in capitals to whoever approves it.
+
+**The upload class** (both keys) asks three more things of an upload form: an
+SVG image and a small XML document whose one external entity names the
+callback listener, where the form's file field takes such a file and a
+listener is configured (a request at the listener means something opens
+uploads with a parser that resolves entities); a form its page's script sends
+(section 9); and, where files were taken and none was found served again, a
+lead that says so — *taken; where it went was not found* — in place of
+nothing.
+
+**Read-only, measured and never loaded**:
+
+| What | Where | Asked | Reported |
+|---|---|---|---|
+| A list's page size (`limit.page_size`) | a query parameter named `limit`, `per_page`, `size`, `page_size`, `count`, `top` or `first` | as it is, with ten times that size, and once with 100,000: three GETs, one answer each, cut by the client at its usual limit for a body | far more items than its usual page (1,000 or more, or more than is read of an answer): a finding. Ten times the page and all the list has: a lead |
+| GraphQL depth | an endpoint whose schema is known, along a field that leads back to its own type | a shallow query, then one nested 12 deep | answered without an error, as the shallow one: a finding (a lead where the data ended before the depth) |
+| GraphQL aliases | the same endpoint | `__typename` under 100 aliases, once | all 100 answered: a finding |
+
+Nothing is repeated to look for a missing rate limit: that is found by
+sending requests, and that is load. The GraphQL queries go by GET where the
+endpoint answers one, by POST only with both keys, as that check's other
+queries do.
+
+**Read off what the target already served** — nothing is sent for these:
+
+| What | Read from | Reported |
+|---|---|---|
+| A serialized object handed to the visitor | the cookies a page sets, its hidden fields, the parameters of its address and of its links | a lead that names the place and the format — a Java serialized object, a PHP serialized value, a Python pickle, an ASP.NET ViewState with nothing after its object (a ViewState is read to its end as the format defines; 20 or 32 bytes after it are its MAC) — never the value, and never by sending a changed one |
+| Storage addresses | the page and the target's own scripts: Amazon S3, Google Cloud Storage and Azure Blob Storage, by the shape of their hosts | once, as information, and kept as facts of the run (`storage`). Nothing is asked of a bucket: that is another party's server |
+| A name that leads nowhere | the hosts under the target's own registered domain that a page links to or loads a script from | a lead for each that does not resolve (possible subdomain takeover), with the command that tells an alias of something gone from a record that is gone |
+
+A name is *looked up*, by the resolver the scan asks before every request;
+no request is sent to it. The egress policy decides connections, and the
+client looks a name up before it asks the policy at all: a lookup is within
+the rules as written. It is still held to less: names under the target's own
+registered domain only, each once, twenty a run.
+
+**The values are the engine's.** The entity declarations, the two prototype
+members and the instructions are constants of the code, each held to a rule
+that admits its one shape (`attack_values.lint_fixed`): one external entity
+that names one of the two proof files or the listener; a member that holds
+one made-up property and the indentation; an instruction written with a
+fixed list of words that asks for the joined word and nothing else. Nobody
+adds to them — not an administrator, a definition package or a model — and a
+plan's fingerprint is the same for all of them, as for every constant of the
+code. The paths the traversal tactic writes are the set's `traversal.file`
+values, which the fingerprint does carry.
 
 ## 12. What a finding keeps as proof
 

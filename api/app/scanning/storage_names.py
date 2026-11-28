@@ -292,13 +292,14 @@ def check(
             "(possible subdomain takeover)",
             description=(
                 f"The page at {endpoint} links to or loads from {host}, a name under the "
-                "target's own domain, and that name does not resolve. Either its record is "
-                "gone, and the page has a dead reference — or the name is an alias (CNAME) "
+                "target's own domain, and that name does not resolve from where the scan "
+                "runs. Either its record is gone, and the page has a dead reference; or it "
+                "is a name of an internal network only — or the name is an alias (CNAME) "
                 "of something that no longer exists: a site at a hosting provider, a "
                 "bucket, a storage account. Whoever registers that something again then "
                 "serves this name, with the target's domain in the address bar, its "
                 "cookies in reach and — where the page loads a script from it — its code "
-                "in the target's pages. This is a lead: which of the two it is cannot be "
+                "in the target's pages. This is a lead: which of these it is cannot be "
                 "told by resolving the name, and nothing was asked of any other host. A "
                 f"person should look at the record itself (dig CNAME {host})."
             ),

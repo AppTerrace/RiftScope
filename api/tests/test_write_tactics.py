@@ -400,6 +400,7 @@ def test_the_places_of_a_run_are_chosen_as_the_attack_classes_choose_theirs() ->
             ("POST", target.url + "/api/xml", "application/xml", "<a>b</a>", target.url + "/"),
             ("POST", target.url + "/api/profile", "application/json", '{"n":"a"}', ""),
             ("POST", target.url + "/api/login", "application/json", '{"user":"a"}', ""),
+            ("POST", target.url + "/api/reset", "application/json", '{"password":"x"}', ""),
         ]
         fields = places.of_body(
             "POST", target.url + "/api/profile", "application/json", '{"n":"a"}'
@@ -429,6 +430,8 @@ def test_the_places_of_a_run_are_chosen_as_the_attack_classes_choose_theirs() ->
         left = {(p.path, p.name): why for p, why in chosen.left}
         assert left[("/api/reset", "password")] == write_tactics.NOT_WRITTEN_INTO
         assert left[("/api/login", "application/json")] == write_tactics.SIGNS_IN
+        # …and a body a script sent that carries a password is not sent again whole.
+        assert left[("/api/reset", "application/json")] == write_tactics.NOT_WRITTEN_INTO
         # The page was read once, and nothing was written yet.
         assert [m for m, _u in target.requests] == ["GET"]
 
@@ -487,7 +490,8 @@ def test_a_function_marked_as_taking_a_prompt_is_asked_in_the_field_a_prompt_goe
                 "bodies": {
                     "POST": [
                         {"name": "session", "in": "body", "type": "string", "required": True},
-                        {"name": "message", "in": "body", "type": "string", "required": True},
+                        # Optional in the specification: sent all the same.
+                        {"name": "message", "in": "body", "type": "string", "required": False},
                     ]
                 },
             },
@@ -497,12 +501,17 @@ def test_a_function_marked_as_taking_a_prompt_is_asked_in_the_field_a_prompt_goe
                 "takes_prompt": ["GET"],
                 "params": [{"name": "lang", "in": "query"}, {"name": "q", "in": "query"}],
             },
+            # Marked, and nothing of its body is known: said, not passed over.
+            {"path": "/api/bot", "methods": ["POST"], "takes_prompt": ["POST"]},
         ]
         functions = api_attacks.functions_of(scoped)
-        assert [f.takes_prompt for f in functions] == [True, True]
+        assert [f.takes_prompt for f in functions] == [True, True, True]
         chosen = write_tactics.choose(client, target.url, functions=functions)
         prompts = [(p.path, p.kind, p.name) for p in chosen.places if p.purpose == "prompt"]
         assert prompts == [("/api/chat", "json", "message"), ("/api/ask", "query", "q")]
+        assert "POST /api/bot is marked as taking a prompt and was not asked" in write_tactics.said(
+            client
+        )
         run = tactics.Run(client, CheckContext(), both_keys=True)
         found = [f for _place, there in write_tactics.run(run, chosen) for f in there]
         assert sorted((f.endpoint, f.param) for f in found if f.cwe == "CWE-1427") == [

@@ -353,6 +353,21 @@ function Catalog({
     },
     onError: (e) => toast("Couldn't update", { tone: "error", description: (e as ApiError).message }),
   });
+  // …and that a function hands what it is sent to a language model.
+  const markPrompt = useMutation({
+    mutationFn: (fn: CatalogFunction) =>
+      api.patch<CatalogFunction>(`/functions/${fn.id}`, { takes_prompt: !fn.takes_prompt }),
+    onSuccess: (updated) => {
+      void qc.invalidateQueries({ queryKey: ["spec", spec.id] });
+      toast(
+        updated.takes_prompt
+          ? `${updated.path} is marked as taking a prompt`
+          : `${updated.path} is no longer marked as taking a prompt`,
+        { tone: "success" },
+      );
+    },
+    onError: (e) => toast("Couldn't update", { tone: "error", description: (e as ApiError).message }),
+  });
 
   const all = spec.functions.length;
   const headState = checked.size === 0 ? false : checked.size === all ? true : "indeterminate";
@@ -404,6 +419,15 @@ function Catalog({
                     It is your word that sending it changes nothing: mark only what you know.
                   </InfoTip>
                 )}
+                {canRun && spec.functions.some((f) => PROMPT_METHODS.has(f.method)) && (
+                  <InfoTip label="About functions that take a prompt">
+                    Mark a function <em>Takes a prompt</em> when it hands what it is sent to a language
+                    model: a chat, an assistant, a summary. A scan with both keys then sends it a plain
+                    question and three fixed instructions that ask for two made-up words joined into one,
+                    and nothing else. The joined word in an answer means the instruction was followed.
+                    Each request is a call of the feature, and may cost what a call costs.
+                  </InfoTip>
+                )}
               </span>
             </Th>
             <Th>Role</Th>
@@ -420,7 +444,8 @@ function Catalog({
               checked={checked.has(fn.id)}
               onToggle={() => toggle(fn.id)}
               onMark={() => mark.mutate(fn)}
-              marking={mark.isPending}
+              onMarkPrompt={() => markPrompt.mutate(fn)}
+              marking={mark.isPending || markPrompt.isPending}
             />
           ))}
         </Tbody>
@@ -446,12 +471,21 @@ function Catalog({
   );
 }
 
+// The methods a function that takes a prompt may be sent by: the ones a scan
+// sends an instruction with. (A DELETE is never sent.)
+const PROMPT_METHODS = new Set(["GET", "POST", "PUT", "PATCH"]);
+const MARK_ON =
+  "rounded-[var(--radius-sm)] border border-accent-line px-1.5 py-px text-2xs text-accent-text";
+const MARK_OFF =
+  "rounded-[var(--radius-sm)] border border-border px-1.5 py-px text-2xs text-fg-subtle hover:text-fg";
+
 function FunctionRow({
   fn,
   canRun,
   checked,
   onToggle,
   onMark,
+  onMarkPrompt,
   marking,
 }: {
   fn: CatalogFunction;
@@ -459,6 +493,7 @@ function FunctionRow({
   checked: boolean;
   onToggle: () => void;
   onMark: () => void;
+  onMarkPrompt: () => void;
   marking: boolean;
 }) {
   const st = CATALOG_STATUS[fn.status];
@@ -478,16 +513,26 @@ function FunctionRow({
                 aria-pressed={!!fn.reads_only}
                 disabled={marking}
                 onClick={onMark}
-                className={
-                  fn.reads_only
-                    ? "rounded-[var(--radius-sm)] border border-accent-line px-1.5 py-px text-2xs text-accent-text"
-                    : "rounded-[var(--radius-sm)] border border-border px-1.5 py-px text-2xs text-fg-subtle hover:text-fg"
-                }
+                className={fn.reads_only ? MARK_ON : MARK_OFF}
               >
                 Only reads
               </button>
             ) : (
               fn.reads_only && <Badge tone="outline">Only reads</Badge>
+            ))}
+          {PROMPT_METHODS.has(fn.method) &&
+            (canRun ? (
+              <button
+                type="button"
+                aria-pressed={!!fn.takes_prompt}
+                disabled={marking}
+                onClick={onMarkPrompt}
+                className={fn.takes_prompt ? MARK_ON : MARK_OFF}
+              >
+                Takes a prompt
+              </button>
+            ) : (
+              fn.takes_prompt && <Badge tone="outline">Takes a prompt</Badge>
             ))}
         </div>
         <div className="mt-0.5 max-w-[24rem] truncate text-xs text-fg-subtle" title={`${fn.source_section} — ${fn.business_rules}`}>

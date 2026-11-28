@@ -953,6 +953,8 @@ export interface CatalogFunction {
   status: CatalogFunctionStatus;
   /** A person said this function, sent by POST, only reads. */
   reads_only?: boolean;
+  /** A person said this function hands what it is sent to a language model. */
+  takes_prompt?: boolean;
   created_at: string;
 }
 

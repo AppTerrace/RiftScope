@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 from app.apk.scope import ApkScope
 from app.enums import DestructiveClass, LatestRun, ScanEngine, ScanStatus, Severity, TestClass
 from app.models import Finding, Scan
-from app.scanning import graphql_mutations, input_tests, netscan, zap
+from app.scanning import graphql_mutations, input_tests, netscan, write_tactics, zap
 from app.urls import endpoint_identity
 
 _SEVERITY_RANK = {
@@ -260,6 +260,20 @@ def _attacked_there(entry: dict, f: Finding) -> bool:
     return False
 
 
+def _marked_as_reading(scan: Scan, where: str) -> bool:
+    """Whether ``scan`` was scoped to a function at ``where`` that a person
+    marked as only reading: the one body a scan's read-only probes write."""
+    for ep in (scan.plan or {}).get("scoped_endpoints", []) or []:
+        if (
+            isinstance(ep, dict)
+            and ep.get("reads_only")
+            and ep.get("path")
+            and _path("/" + str(ep["path"]).lstrip("/")) == where
+        ):
+            return True
+    return False
+
+
 def could_reobserve(scan: Scan, f: Finding) -> bool:
     """Would ``scan`` have reported ``f`` again if the issue were still there?"""
     tc = f.test_class
@@ -342,6 +356,24 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         written = (f.param or "")[len(graphql_mutations.PARAM_PREFIX) :]
         sent = entry.get(graphql_mutations.SENT_UNDER)
         return isinstance(sent, list) and f"{test} {written}" in sent
+    if tc == write_tactics.FAMILY.value and write_tactics.WRITTEN_PARAM.search(f.param or ""):
+        # Found in a body: by a request that changes something, which a run
+        # sends only with both keys (app/scanning/write_tactics.py) — or in
+        # the body of a function a person marked as only reading. Only a run
+        # that wrote to the same place asked again; one that read the page
+        # did not.
+        where = _path(f.endpoint or "/")
+        wrote = entry.get("written")
+        if isinstance(wrote, list) and any(
+            isinstance(at, list)
+            and len(at) == 2
+            and _path(str(at[0])) == where
+            and at[1] == f.param
+            for at in wrote
+        ):
+            return True
+        if not _marked_as_reading(scan, where):
+            return False
     if tc in _HOST_LEVEL:
         return True
     if tc == TestClass.ZAP.value and not _zap_looked(scan, entry, f):

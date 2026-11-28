@@ -286,6 +286,49 @@ def test_a_plan_with_these_tactics_goes_stale_when_the_attack_values_change(
     assert plan_basis.changed_parts(before, after) == ["attack_values"]
 
 
+def test_a_later_scan_that_only_read_did_not_look_again_at_what_a_write_found() -> None:
+    """A finding in a body was found by a request that changes something. A
+    later scan that ran the injection probes without both keys asked nothing
+    of that body: the finding is not checked by it — never "no longer
+    observed"."""
+    from types import SimpleNamespace as NS
+
+    from app.enums import Severity
+    from app.findings_scope import could_reobserve
+
+    def scan(entry: dict, scoped: list | None = None):
+        return NS(
+            test_classes=["injection_probes"],
+            engines={"injection_probes": {"available": True, "complete": True, **entry}},
+            severity_floor=Severity.INFO,
+            plan={"scoped_endpoints": scoped or []},
+            target=NS(base_url="http://t.example"),
+            destructive=False,
+        )
+
+    def finding(endpoint: str, param: str):
+        return NS(
+            test_class="injection_probes", severity=Severity.HIGH, endpoint=endpoint, param=param
+        )
+
+    in_body = finding("/", "body (form field)")
+    whole = finding("/api/xml", "XML body")
+    prompt = finding("/api/chat", "message (prompt)")
+    read_only = scan({})
+    assert not any(could_reobserve(read_only, f) for f in (in_body, whole, prompt))
+    wrote = scan(
+        {"written": [["/", "body (form field)"], ["/api/xml", "XML body"], ["/api/other", "x"]]}
+    )
+    assert could_reobserve(wrote, in_body) and could_reobserve(wrote, whole)
+    assert not could_reobserve(wrote, prompt)  # that run did not get to it
+    # What the read-only probes of the same check ask stays theirs to see again:
+    # a parameter of a page, and the body of a function marked as only reading.
+    assert could_reobserve(read_only, finding("/", "limit"))
+    marked = scan({}, [{"path": "/api/search", "methods": ["POST"], "reads_only": ["POST"]}])
+    assert could_reobserve(marked, finding("/api/search", "q (JSON field)"))
+    assert not could_reobserve(read_only, finding("/api/search", "q (JSON field)"))
+
+
 # ── a whole scan ─────────────────────────────────────────────────────────────
 
 
@@ -356,8 +399,15 @@ def test_a_scan_with_both_keys_asks_the_functions_and_a_read_only_one_does_not(
         # What the tactics say beside their findings is in the stage's detail.
         # — beside what it could not ask as this deployment is set up.
         stage = next(s for s in scan.timeline if s["key"] == "injection_probes")
-        assert "could not be read" in stage["detail"]
+        assert "was written to" in stage["detail"]
         assert "no callback address is configured" in stage["detail"]
+        # …and the check's coverage names the places that were written to:
+        # what "a later run asked about this again" is read from.
+        written = scan.engines["injection_probes"]["written"]
+        assert ["/api/chat", "message (prompt)"] in written
+        assert ["/api/xml", "XML body"] in written
+        assert ["/api/import", "source.file (JSON field)"] in written
+        assert ["/api/import", "JSON body"] in written
 
 
 def test_a_scan_with_both_keys_writes_into_the_forms_of_a_page(db, make_project) -> None:

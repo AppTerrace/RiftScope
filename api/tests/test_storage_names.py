@@ -192,3 +192,40 @@ def test_the_names_looked_up_in_one_run_are_bounded() -> None:
     before = len(looked_up)
     assert storage_names._lookups(client, f"{BASE}/", many[:5], ctx) == ([], [])
     assert len(looked_up) == before
+
+
+def test_a_name_that_is_an_alias_of_a_bucket_is_listed_with_the_storage(monkeypatch) -> None:
+    """What the system's resolver says a name is an alias of is read for a
+    storage address: asked of the resolver, and of no other server."""
+    import socket
+
+    from app.scanning import transport
+
+    asked: list[tuple[str, int]] = []
+
+    def getaddrinfo(host, port, *args, flags=0, **kwargs):
+        asked.append((host, flags))
+        if host == "media.example.test":
+            name = "acme-media.s3.eu-west-1.amazonaws.com." if flags else ""
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, name, ("93.184.216.34", 0))]
+        if host == HOST:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        raise socket.gaierror("no such name")
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    client = _client(SITE, [], [])
+    client.resolver = transport._resolve  # the system's own, as in a real scan
+    ctx = CheckContext()
+    names = ["media.example.test", "gone.example.test"]
+    dangling, aliases = storage_names._lookups(client, f"{BASE}/", names, ctx)
+    assert dangling == ["gone.example.test"]
+    assert aliases == [
+        (
+            "Amazon S3",
+            "acme-media.s3.amazonaws.com (what media.example.test is an alias of)",
+        )
+    ]
+    # Only names of the target's own domain were ever put to the resolver.
+    assert {host for host, _flags in asked} == {HOST, "media.example.test", "gone.example.test"}
+    # With a stand-in resolver nothing is asked of the system's.
+    assert storage_names._canonical(_client(SITE, [], []), "media.example.test") == ""

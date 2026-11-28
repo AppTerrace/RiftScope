@@ -51,6 +51,7 @@ from app.scanning import (
     prototype_pollution,
     resource_limits,
     session_checks,
+    storage_names,
     target_settings,
     write_tactics,
     xss_confirm,
@@ -1153,6 +1154,14 @@ def build_plan(
             f"type, and one that asks __typename under {resource_limits.ALIASES} aliases, "
             "are each sent once and held against a shallow query — to see whether the "
             "endpoint sets a limit. Queries only; nothing is repeated"
+        )
+    if TestClass.CLIENT_SCRIPTS in checks:
+        notes.append(
+            "Storage and names: the pages and the target's own scripts are read for the "
+            "addresses of cloud storage, which are listed — nothing is asked of a storage "
+            f"service — and for host names of the target's own domain, up to "
+            f"{storage_names.MAX_LOOKUPS} of which are looked up (a question to the "
+            "resolver, not a request to the name) to report one that no longer resolves"
         )
     if TestClass.INJECTION_PROBES in checks:
         notes.append(

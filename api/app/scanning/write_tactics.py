@@ -50,6 +50,7 @@ above. Everything is bounded (:func:`request_bound`), and the plan says it.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
@@ -311,26 +312,32 @@ def _of_function(client: ScopedHttpClient, base_url: str, fn: Any, chosen: Chose
     ]
     asked_of = prompt_field(texts) if fn.takes_prompt else ""
     wanted = [n for n in texts if n != asked_of][: api_attacks.MAX_BODY_POINTS]
+    # The body the function took, with the fields under test in it: one the
+    # specification calls optional was left out of the valid body, and is
+    # sent here with a word in it.
+    valid = dict(write.valid)
+    for name in (*wanted, asked_of):
+        if name and name not in valid:
+            valid[name] = "RiftScope test"
     if fn.body[0].place == IN_FORM:
-        fields = tuple((name, str(value)) for name, value in write.valid.items())
+        fields = tuple((name, str(value)) for name, value in valid.items())
         for name in (*wanted, *([asked_of] if asked_of else [])):
-            if name in write.valid:
-                found.append(
-                    places.Place(
-                        fn.method,
-                        write.url,
-                        places.FORM,
-                        name,
-                        str(write.valid[name]),
-                        fields,
-                        source=places.FUNCTION,
-                        changes_state=True,
-                        function_id=fn.function_id,
-                        purpose=PROMPT if name == asked_of else "",
-                    )
+            found.append(
+                places.Place(
+                    fn.method,
+                    write.url,
+                    places.FORM,
+                    name,
+                    str(valid[name]),
+                    fields,
+                    source=places.FUNCTION,
+                    changes_state=True,
+                    function_id=fn.function_id,
+                    purpose=PROMPT if name == asked_of else "",
                 )
+            )
     else:
-        _headers, body = api_attacks._encoded(fn, write.valid)
+        _headers, body = api_attacks._encoded(fn, valid)
         text = body.decode("utf-8", "replace")
         leaves = places.of_json(
             fn.method,
@@ -380,16 +387,29 @@ def choose(
     functions (``api_attacks.ApiFunction``). ``seen_bodies``: what the
     pages' scripts tried to send, as the crawl kept it for this run;
     ``seen_fields``: the fields of those bodies, as the run's places have
-    them."""
+    them. ``note``: told of each form that is left alone for what it is
+    named — where none is given, it is kept with what these tactics say of
+    the run (:func:`said`)."""
     from app.scanning import api_attacks, attacks
     from app.specs.parsers import SECRET_FIELD
 
+    state = attacks.state_of(client)
+    told = note or (lambda text: state.note(FAMILY, text))
     chosen = Chosen()
     found: list[Place] = []
     for fn in functions:
-        found += _of_function(client, base_url, fn, chosen)
+        of_function = _of_function(client, base_url, fn, chosen)
+        if fn.takes_prompt and not any(p.purpose == PROMPT for p in of_function):
+            # Marked, and nowhere to put a prompt: said, not passed over.
+            state.note(
+                FAMILY,
+                f"{fn.method} {fn.path} is marked as taking a prompt and was not asked: the "
+                "catalog holds no text field or parameter of it to put a prompt in, its path "
+                "names an object, or it did not take a body made to its specification",
+            )
+        found += of_function
     for page in pages:
-        for point in attacks.points_of(client, page, note):
+        for point in attacks.points_of(client, page, told):
             if point.method == "POST":
                 found.append(places.of_point(point))
     found += [p for p in seen_fields if p.kind in _FIELDS and p.changes_state]
@@ -419,6 +439,10 @@ def choose(
             SECRET_FIELD.search(leaf_name(place)) or attacks._TOKEN_NAME.search(leaf_name(place))
         ):
             chosen.left.append((place, NOT_WRITTEN_INTO))
+        elif place.source != places.FUNCTION and _body_holds_a_secret(place, SECRET_FIELD):
+            # A body a script sent that carries a password or a token is not
+            # sent again, whole, by a test that is not about it.
+            chosen.left.append((place, NOT_WRITTEN_INTO))
         elif place.purpose == PROMPT:
             prompts.append(place)
         elif place.kind == places.BODY:
@@ -434,6 +458,24 @@ def choose(
         chosen.places += group[:most]
         chosen.left += [(place, BEYOND) for place in group[most:]]
     return chosen
+
+
+def _body_holds_a_secret(place: Place, secret: Any) -> bool:
+    """Whether a JSON body, taken as a whole, has a member named for a
+    password or a token (at its top, or one level below)."""
+    if place.kind != places.BODY or not places.is_json(place.name):
+        return False
+    try:
+        document = json.loads(place.sample or "{}")
+    except ValueError:
+        return False
+    if not isinstance(document, dict):
+        return False
+    names = list(document)
+    for held in document.values():
+        if isinstance(held, dict):
+            names += list(held)
+    return any(secret.search(str(name)) for name in names)
 
 
 def run(of_run: Run, chosen: Chosen) -> Iterator[tuple[Place, list[RawFinding]]]:
@@ -479,6 +521,28 @@ def said(client: ScopedHttpClient) -> str:
     from app.scanning import attacks
 
     return "; ".join(attacks.notes_for(client, FAMILY))
+
+
+# What a finding of these tactics is filed under: a field of a body, a body
+# as a whole, the field a prompt goes in. A later scan asked about such a
+# finding again only if it wrote to the same place (app/findings_scope.py):
+# the read-only probes of the same check never do.
+WRITTEN_PARAM = re.compile(
+    r" \((?:form field|JSON field|multipart field|prompt)\)$|^(?:XML body|JSON body)$"
+)
+# How many places one run's coverage names.
+MAX_WRITTEN = 100
+
+
+def param_of(place: Place) -> str:
+    """What a finding of these tactics at ``place`` is filed under."""
+    from app.scanning import place_probes, prompt_canary
+
+    if place.purpose == PROMPT:
+        return f"{prompt_canary._field(place)} (prompt)"
+    if place.kind == places.BODY:
+        return "XML body" if places.is_xml(place.name) else "JSON body"
+    return place_probes.param_of(place)
 
 
 # ── what it costs, and what a plan says of it ────────────────────────────────

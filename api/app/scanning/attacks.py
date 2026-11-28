@@ -1638,6 +1638,8 @@ def check_file_upload_abuse(client: ScopedHttpClient, base_url: str) -> Iterator
                 file_fields[0],
                 charset=forms.page_charset(page),
             )
+        elif len(state.done.get(DestructiveClass.FILE_UPLOAD_ABUSE.value, ())) >= MAX_UPLOAD_FORMS:
+            continue  # the run's allowance of upload forms is spent: no page is loaded for it
         else:
             # No address of its own to post to: a form its page's script
             # sends. The scan's browser is asked what that script sends.
@@ -1776,8 +1778,9 @@ def _script_upload(
     if browser is None or not getattr(browser, "alive", False):
         state.note(
             tested,
-            f"an upload form on {path} is sent by its page's script and was not tested: "
-            "no browser in this run to see what the script sends",
+            f"an upload form on {path} names no address a browser posts it to — a script of "
+            "its page sends it, where anything does — and was not tested: no browser in "
+            "this run to see what the script sends",
         )
         return None
     names = [name for name, _kind, _value in form.inputs if name]

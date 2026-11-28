@@ -130,3 +130,48 @@ def test_the_browser_says_whether_a_pages_script_let_its_address_set_the_prototy
         assert all(r.method == "GET" for r in client.records)
         # A name that is not the engine's own is never put to the page.
         assert browser.holds(target.url + "/search?__proto__[isAdmin]=1", ["isAdmin"]) == []
+
+
+def test_a_scan_that_renders_asks_its_browser_about_each_kind_of_page(
+    db, make_project, monkeypatch
+) -> None:
+    """A whole scan, read-only: the crawl renders the pages, and the browser
+    is asked about each kind of page once."""
+    from app.config import get_settings
+    from app.enums import ScanIntensity, ScanProfile, ScanStatus
+    from app.models import Finding, ScanRequest
+    from app.scanning import render, runner
+    from app.scanning import settings as scan_settings
+    from app.scanning.planner import build_plan
+
+    from .test_scan_engine import _approved_scan
+    from .test_scans import _ready_scannable_target
+
+    if not render.available():
+        pytest.skip("Node is not installed: the browser is not tested here")
+    if os.geteuid() == 0:
+        monkeypatch.setattr(get_settings(), "render_no_sandbox", True)
+    with serving() as app:
+        target = _ready_scannable_target(db, make_project, app.port)
+        plan = build_plan(
+            ScanProfile.FULL,
+            ScanIntensity.ACTIVE,
+            target,
+            crawl=True,
+            render=True,
+            render_available=True,
+            settings=scan_settings.ScanSettings(rate_active=50, crawl_max_pages=6),
+            only_checks=[TestClass.INPUT_REFLECTION],
+        )
+        assert any(n.startswith("Prototype pollution in the page") for n in plan.notes)
+        scan = _approved_scan(db, target, plan)
+        runner.execute(db, scan, detach=False)
+        assert scan.status == ScanStatus.COMPLETED, scan.error
+        if "not rendered" in (scan.partial_reason or ""):
+            pytest.skip("no browser here")
+        found = db.query(Finding).filter(Finding.target_id == target.id, Finding.cwe == "CWE-1321")
+        assert [(f.endpoint, f.param) for f in found] == [("/search", "__proto__ (address)")]
+        # Read-only: not one request of the scan was anything but a GET.
+        methods = {r.method for r in db.query(ScanRequest).filter(ScanRequest.scan_id == scan.id)}
+        assert methods <= {"GET", "HEAD", "OPTIONS"}
+        assert not [m for m, _u in app.requests if m != "GET"]
