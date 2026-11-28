@@ -192,6 +192,10 @@ class Inventory:
         # The inputs of forms that name no address and that a browser saw a
         # script of their page listen to: that script's to send.
         self._handled: set[str] = set()
+        # Per form (its method and address), the controls without a name the
+        # browser named by their handles, as (tag, kind): what the page's
+        # HTML says of such a control without a name is said by those.
+        self._named: dict[tuple[str, str], set[tuple[str, str]]] = {}
         self.truncated = False
 
     # ── results ──────────────────────────────────────────────────────────────
@@ -265,10 +269,14 @@ class Inventory:
                     fields["name"] = fields["handle"]
                 else:
                     fields["handle"] = ""
+                # A box of controls the browser reads as a form is, in the
+                # page's HTML, controls in no form.
+                twin = _form_of("", "", page_url) if form.get("group") is True else None
             else:
                 handled = False
                 fields["handle"] = ""
-            self._add(page_url, fields, method, action, "browser", sendable, handled)
+                twin = None
+            self._add(page_url, fields, method, action, "browser", sendable, handled, twin)
 
     def _add(
         self,
@@ -279,20 +287,40 @@ class Inventory:
         source: str,
         sendable: bool,
         handled: bool = False,
+        twin: tuple[str, str] | None = None,
     ) -> None:
         name = fields["name"]
         key = input_key(
             method, action, name, page_url, fields["tag"], fields["kind"], fields.get("id", "")
         )
-        if handled:
-            self._handled.add(key)
         page_path = urlsplit(page_url).path or "/"
         known = self._entries.get(key)
+        shape = (fields["tag"], fields["kind"])
+        # The form the control is of, as its page's HTML has it.
+        where = twin or _form_of(method, action, page_url)
+        if known is None and not name and source == "html" and shape in self._named.get(where, ()):
+            # A control without a name, in the HTML of a form whose controls
+            # the browser has named one by one: it is one of those, listed.
+            return
+        if handled:
+            self._handled.add(key)
+        shown_on: set[str] = set()
+        spot: int | None = None
+        if fields.get("handle"):
+            # The browser's name for a control without one. What the page's
+            # HTML listed of that form's controls without a name is now
+            # known control by control: those entries give way.
+            self._named.setdefault(where, set()).add(shape)
+            shown_on, spot = self._give_way(where, shape, key)
         if known is not None:
             pages = self._pages[key]
-            if page_path not in pages:
-                pages.add(page_path)
+            if page_path not in pages or not shown_on <= pages:
+                pages.update({page_path, *shown_on})
                 known.pages = len(pages)
+            if fields.get("handle") and not known.name:
+                # The same control, read in the HTML first (by its id): it
+                # is called what the browser calls it.
+                known.name, known.handle = name, fields["handle"]
             if source not in known.source.split("+"):
                 known.source = f"{known.source}+{source}"
             # What one reading lacks, the other may have: a browser knows
@@ -319,13 +347,54 @@ class Inventory:
             form_method=method,
             form_action=action,
             submit=_submit(self._origin, action, name, sendable and key not in self._handled),
-            source=source,
+            # (The HTML showed it too, where an entry of the HTML gave way.)
+            source=f"html+{source}" if shown_on and source != "html" else source,
             **fields,
         )
         if entry.kind == "hidden":
             entry.visible = False
-        self._entries[key] = entry
-        self._pages[key] = {page_path}
+        if spot is None:
+            self._entries[key] = entry
+        else:
+            # Where the entry it stands in for was: in the page's order.
+            items = list(self._entries.items())
+            items.insert(spot, (key, entry))
+            self._entries = dict(items)
+        self._pages[key] = {page_path, *shown_on}
+        entry.pages = len(self._pages[key])
+
+    def _give_way(
+        self, where: tuple[str, str], shape: tuple[str, str], keep: str
+    ) -> tuple[set[str], int | None]:
+        """Drop what the page's HTML listed of a form's controls without a
+        name of this tag and kind — the browser has named that form's
+        controls one by one. (The HTML lists every such control of one tag
+        and kind as one.) Returns the pages those entries were on, and where
+        the first of them stood in the list."""
+        shown_on: set[str] = set()
+        spot: int | None = None
+        for at, (key, entry) in enumerate(list(self._entries.items())):
+            if (
+                key != keep
+                and not entry.name
+                and entry.source == "html"
+                and _form_of(entry.form_method, entry.form_action, entry.page) == where
+                and (entry.tag, entry.kind) == shape
+            ):
+                spot = at if spot is None else spot
+                del self._entries[key]
+                shown_on |= self._pages.pop(key, set())
+                self._handled.discard(key)
+        return shown_on, spot
+
+
+def _form_of(method: str, action: str, page_url: str) -> tuple[str, str]:
+    """Which form a control is of, as the browser's names for controls
+    without one are matched to what the page's HTML listed: its method and
+    address — or, for a control in no form, the page it is on."""
+    if action:
+        return method, action
+    return "", urlsplit(page_url).path or "/"
 
 
 def _submit(origin: tuple[str, str, int] | None, action: str, name: str, sendable: bool) -> str:

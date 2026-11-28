@@ -46,6 +46,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from app.scanning.actions import action_word
+
 # Methods a captured request may have: what a form's script sends to change
 # something. (A GET is a link, and is the crawl's.)
 METHODS = frozenset({"POST", "PUT", "PATCH"})
@@ -91,6 +93,17 @@ class Captured:
         return "application/json" if self.encoding == JSON else "application/x-www-form-urlencoded"
 
 
+def _named(url: str) -> str:
+    """Why a captured request is left alone where its address is named for
+    what sending it does (app/scanning/actions.py) — "" where it is not. A
+    script's request is held to what a form's address is held to."""
+    try:
+        word = action_word(url)
+    except ValueError:
+        return "its script sends it to an address that cannot be read"
+    return f'its script sends it to an address named for what it does ("{word}")' if word else ""
+
+
 def read(request: Any, origin: str) -> tuple[Captured | None, str]:
     """A captured request as the engine will send it again, or None and why
     it cannot. ``request`` is what the browser handed back (a dict: method,
@@ -105,6 +118,9 @@ def read(request: Any, origin: str) -> tuple[Captured | None, str]:
     parts = urlsplit(url)
     if f"{parts.scheme}://{parts.netloc}".lower() != origin.lower():
         return None, "its script sends it to another site"
+    named = _named(url)
+    if named:
+        return None, named
     body = request.get("body")
     if not isinstance(body, str) or not body.strip():
         return None, "its script sent a request without a body"
@@ -311,6 +327,9 @@ def read_upload(request: Any, origin: str) -> tuple[Upload | None, str]:
     parts = urlsplit(url)
     if f"{parts.scheme}://{parts.netloc}".lower() != origin.lower():
         return None, "its script sends it to another site"
+    named = _named(url)
+    if named:
+        return None, named
     body = request.get("body")
     if not isinstance(body, str) or not body.strip():
         return None, "its script sent a request without a body"
@@ -383,11 +402,8 @@ def upload_body(
 
     out: list[bytes] = []
     for name, value in upload.fields if fields is None else fields:
-        out.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{quoted(name)}"\r\n\r\n'.encode()
-            + value.encode("utf-8", "replace")
-            + b"\r\n"
-        )
+        head = f'--{boundary}\r\nContent-Disposition: form-data; name="{quoted(name)}"'
+        out.append(f"{head}\r\n\r\n".encode() + value.encode("utf-8", "replace") + b"\r\n")
     kind = "".join(c for c in content_type if 32 < ord(c) < 127) or "application/octet-stream"
     out.append(
         (

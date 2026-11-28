@@ -80,10 +80,12 @@ LISTS_READ_BY: dict[TestClass, tuple[str, ...]] = {
     TestClass.DIRECTORY_LISTING: ("dirs",),
     TestClass.SENSITIVE_FILES: ("sensitive_files",),
     TestClass.API_EXPOSURE: ("api_docs",),
-    TestClass.OPEN_REDIRECT: ("redirect_params",),
-    # …and the names a Thorough scan's crawl asks its pages about: one a
-    # page is seen to read is probed by this check.
+    # …and the names a Thorough scan's crawl asks its pages about
+    # (app/scanning/content_discovery.py): one a page is seen to read is
+    # probed by these three checks.
+    TestClass.OPEN_REDIRECT: ("redirect_params", "param_names"),
     TestClass.INPUT_REFLECTION: ("reflection_params", "param_names"),
+    TestClass.INJECTION_PROBES: ("param_names",),
     TestClass.VERBOSE_ERRORS: ("error_signatures",),
     TestClass.INPUT_VALIDATION: ("error_signatures",),
 }
@@ -179,7 +181,12 @@ class Basis:
             return None
         if self._lists is None:
             self._lists = wordlists.load(self.db)
-        return _digest({f: getattr(self._lists, f) for f in fields})
+        lists = {f: getattr(self._lists, f) for f in fields}
+        if lists.get("param_names") == wordlists.DEFAULT_PARAM_NAMES:
+            # Only where the list is not the built-in one: a plan made before
+            # there was this list keeps the fingerprint it was given.
+            del lists["param_names"]
+        return _digest(lists) if lists else None
 
     def _header_rules(self) -> str:
         if self._rules is None:

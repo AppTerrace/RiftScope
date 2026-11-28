@@ -113,7 +113,8 @@ APP = """<!doctype html><html><head><title>App</title></head><body>
 function draw() {
   const view = document.getElementById("view");
   if (location.hash === "#/register") {
-    view.innerHTML = '<form id="reg"><input id="who" maxlength="12"><button type="submit">Go</button></form>';
+    view.innerHTML =
+      '<form id="reg"><input id="who" maxlength="12"><button type="submit">Go</button></form>';
     document.getElementById("reg").addEventListener("submit", (event) => {
       event.preventDefault();
       fetch("/api/register", {
@@ -245,7 +246,9 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                 return self._json(400, {"message": "Invalid request"})
             if path in ("/api/join", "/api/sound"):
                 email = doc.get("email")
-                if not isinstance(email, str) or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                if not isinstance(email, str) or not re.fullmatch(
+                    r"[^@\s]+@[^@\s]+\.[^@\s]+", email
+                ):
                     return self._json(422, {"message": "Invalid e-mail address"})
                 if doc.get("plan") not in PLANS:
                     return self._json(422, {"message": "Invalid plan: choose one that is offered"})

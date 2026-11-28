@@ -139,11 +139,12 @@ MAX_BODY_POINTS = 2
 WRITE_REQUESTS_PER_FUNCTION = 1 + 2 + MAX_WRITE_TESTS + 1
 # Functions that write where their path names an object, which one run sends
 # for an object of the scan's own account (app/scanning/api_object_validation.py):
-# the lists that say whose an object is (the scan's own and up to three other
-# accounts'), the object read, sent back as read, each test, sent back once
-# more and read again.
+# the lists that say whose an object is (the scan's own and those of up to
+# three other accounts, each read once a run), the object read, sent back as
+# read, each test, sent back once more and read again.
 MAX_OBJECT_VALIDATIONS = 6
-OBJECT_VALIDATION_REQUESTS = 4 + 1 + 1 + MAX_WRITE_TESTS + 1 + 1
+OBJECT_VALIDATION_LISTS = 1 + 3
+OBJECT_VALIDATION_REQUESTS = OBJECT_VALIDATION_LISTS + 1 + 1 + MAX_WRITE_TESTS + 1 + 1
 
 # Classes that have nothing to attack without a list of functions: they are
 # planned and run only in a scan that is scoped to some.
@@ -1430,12 +1431,14 @@ def _writable(
     if left:
         # (A function whose path names an object is this class's all the
         # same, for an object of the scan's own: api_object_validation.py
-        # says there what became of it.)
+        # says there what became of it. Imported here: it reads this module.)
+        from app.scanning import api_object_validation
+
+        signs_in = _SIGNS_IN.search(fn.path) is not None and _NOT_A_SIGN_IN.search(fn.path) is None
         its_own = (
             test_class is _VALIDATION
-            and fn.method in _SENDABLE_WRITES
-            and bool(fn.body)
-            and bool(fn.placeholders)
+            and not signs_in
+            and bool(api_object_validation.candidates([fn]))
         )
         if not its_own:
             _note_writes(client, fn, test_class)

@@ -34,7 +34,7 @@ scope, rate, budget, excluded paths and logout links are held.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -51,19 +51,19 @@ UPLOAD = "form not submitted: it sends a file"
 SIGNS_OUT = "form not submitted: it signs the visitor out"
 NOTHING_TYPED = "form not submitted: nothing in it is a visitor's to fill in"
 NOT_READ = "form not submitted: its page was not read to its end"
-UNKNOWN_VALUES = "form not submitted: it has fields whose values only its page knows"
 OVER = "form not submitted: the crawl's allowance of forms is used up"
 
 _TYPED_INTO = frozenset({"hidden", "submit", "button", "reset", "image", "file", "password"})
 
 
-def _button_acts(value: str) -> bool:
+def _button_acts(value: str, words: Iterable[str] = ()) -> bool:
     """Whether the button a form is sent with is named for what it does: its
     value is read as the one parameter whose value names an action."""
     if not value:
         return False
     try:
-        return action_word("http://form.invalid/?" + urlencode({"action": value})) is not None
+        url = "http://form.invalid/?" + urlencode({"action": value})
+        return action_word(url, words) is not None
     except ValueError:
         return False
 
@@ -75,6 +75,7 @@ def submission(
     *,
     charset: str = "utf-8",
     skip: Callable[[str], str | None] | None = None,
+    words: Iterable[str] = (),
 ) -> tuple[str | None, str]:
     """The address a browser asks for when a visitor fills ``form`` in and
     sends it to ``target`` (where its action leads, absolute), or None and
@@ -82,7 +83,9 @@ def submission(
 
     Each field holds what its page wrote into it; one the page leaves empty
     holds a value of the kind it asks for. ``skip`` is the scan's own say on
-    an address (``ScopedHttpClient.would_skip``)."""
+    an address (``ScopedHttpClient.would_skip``); ``words``, the words the
+    target's own settings add to those that name what is done — held here
+    with or without the destructive authorization."""
     if form.method != "GET":
         return None, ""
     if form.cut:
@@ -110,19 +113,22 @@ def submission(
     # A form sent by GET replaces what its address carries after the "?".
     url = urlunsplit((parts.scheme, parts.netloc, parts.path, forms.encoded(fields, charset), ""))
     try:
-        named = action_word(url)
+        named = action_word(url, words)
     except ValueError:
         return None, ""
     button = form.submitter[1] if form.submitter else ""
-    if named is not None or _button_acts(button):
+    if named is not None or _button_acts(button, words):
         return None, ACTION
     # A form that signs its visitor out is never sent, session or none.
     from app.scanning.crawl import _LOGOUT_MARKERS
 
     if any(marker in parts.path.lower() for marker in _LOGOUT_MARKERS):
         return None, SIGNS_OUT
-    if skip is not None and skip(url) is not None:
-        return None, ACTION
+    # What the scan leaves alone — an excluded path, a value named for what
+    # it does — is left alone filled in too.
+    reason = skip(url) if skip is not None else None
+    if reason is not None:
+        return None, f"form not submitted: {reason}"
     return url, ""
 
 
@@ -169,7 +175,9 @@ def rendered_forms(controls: list[dict[str, Any]]) -> list[tuple[str, markup.For
             if fields["kind"] in ("checkbox", "radio"):
                 continue  # whether the page ticks it was not read
             control = markup.Control(
-                **{k: v for k, v in fields.items() if k not in ("visible", "value_shape")},
+                **{
+                    k: v for k, v in fields.items() if k not in ("visible", "value_shape", "handle")
+                },
                 concealed=fields.get("visible") is False,
             )
             made.controls.append(control)

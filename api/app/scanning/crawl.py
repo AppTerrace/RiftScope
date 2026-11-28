@@ -64,7 +64,7 @@ import hashlib
 import html
 import re
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
@@ -236,6 +236,7 @@ class Crawler:
         scripts: ReadScript | None = None,
         max_others: int | None = None,
         submit_forms: int = 0,
+        action_words: Iterable[str] = (),
     ) -> None:
         parts = urlsplit(base_url)
         self.base_url = base_url
@@ -252,8 +253,11 @@ class Crawler:
         self._render = render
         self._scripts = scripts
         # Forms sent by GET this crawl may submit, one submission each
-        # (0: none — a crawl that reads addresses and types nothing).
+        # (0: none — a crawl that reads addresses and types nothing) — and
+        # the words the target's own settings add to those that name what a
+        # form does, which leave such a form alone whatever the scan may.
         self._submit_forms = max(0, submit_forms)
+        self._action_words = frozenset(action_words)
         self.forms_submitted = 0
         self._forms_seen: set[tuple[str, tuple[str, ...]]] = set()
         try:
@@ -329,12 +333,17 @@ class Crawler:
                 # that page is checked, with the form's fields among its
                 # parameters. Only where it is no page is this one.
                 own = self.pages.get(p.path)
-                if own is not None and (
-                    own.answered_ok or (own.key or own.path) == self._base_key
-                ):
+                if own is not None and (own.answered_ok or (own.key or own.path) == self._base_key):
                     continue
             out.append(p)
         return out
+
+    def taking_parameters(self) -> list[DiscoveredPage]:
+        """The pages whose parameters the checks ask about and that take
+        some: the base URL's, and those of :meth:`checkable`."""
+        base = self.pages.get(self._base_key)
+        first = [base] if base is not None and base.answered_ok else []
+        return [p for p in (*first, *self.checkable()) if p.params]
 
     def params_for(self, key: str) -> tuple[str, ...]:
         """The parameter names seen on the page of this key (its path, as a
@@ -534,7 +543,7 @@ class Crawler:
         from app.scanning import discovery_forms
 
         url, why = discovery_forms.submission(
-            form, sent_to, page.url, charset=charset, skip=self._skip
+            form, sent_to, page.url, charset=charset, skip=self._skip, words=self._action_words
         )
         if url is None:
             if why:
@@ -583,9 +592,12 @@ class Crawler:
         if not isinstance(control, dict):
             return page_url
         frame = control.get("frame")
-        if isinstance(frame, str) and frame.startswith(("http://", "https://")):
-            if self._same_origin(frame):
-                return frame.split("#", 1)[0]
+        if (
+            isinstance(frame, str)
+            and frame.startswith(("http://", "https://"))
+            and self._same_origin(frame)
+        ):
+            return frame.split("#", 1)[0]
         view = control.get("view")
         if isinstance(view, str) and _VIEW.fullmatch(view):
             return page_url.split("#", 1)[0] + view

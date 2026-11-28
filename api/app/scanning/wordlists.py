@@ -207,7 +207,12 @@ def _names_file(filename: str) -> tuple[str, ...]:
         with open(path, encoding="utf-8") as fh:
             for line in fh:
                 name = line.strip()
-                if name and not name.startswith("#") and len(name) <= 100 and set(name) <= _PARAM_OK:
+                if (
+                    name
+                    and not name.startswith("#")
+                    and len(name) <= 100
+                    and set(name) <= _PARAM_OK
+                ):
                     names.append(name)
     except OSError:
         return ()

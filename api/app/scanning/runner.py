@@ -101,6 +101,7 @@ from app.scanning import (
     cve_feed,
     cvss4,
     destructive,
+    discovery_forms,
     dom_xss,
     engines,
     exchanges,
@@ -1784,8 +1785,13 @@ def _run_scan(
             on_page=crawl_progress,
             render=rendered if renderer is not None else None,
             scripts=script_text,
-            # Forms sent by GET it submits once each: what the plan froze.
-            submit_forms=int(scan.plan.get("crawl_forms", 0)),
+            # Forms sent by GET it submits once each: what the plan froze,
+            # held to the engine's own bound — and never one named for what
+            # it does in the target's own words.
+            submit_forms=min(
+                int(scan.plan.get("crawl_forms", 0) or 0), discovery_forms.MAX_FORMS_SUBMITTED
+            ),
+            action_words=client.action_words,
         )
     # Per-page contexts: the scan's own, plus the parameter names the crawl saw
     # on that page added to its reflection and redirect probes.
@@ -2259,11 +2265,7 @@ def _run_scan(
                     # they read: a name found joins that page's parameters,
                     # before any check asks about them.
                     found_parameters = content_discovery.find_parameters(
-                        [
-                            page
-                            for page in crawler.pages.values()
-                            if page.fetched and page.status == 200 and not page.shell
-                        ],
+                        crawler.taking_parameters(),
                         lambda url: checks._safe_get(client, url),
                         check_ctx.wordlists.param_names,
                         check_ctx.discovery,

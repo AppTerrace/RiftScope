@@ -4,20 +4,23 @@ what it answers is read like any page — and the forms that are left alone: a
 login, a form that sends a message, one named for what it does, one sent by
 POST."""
 
+import http.server
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import timedelta
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
-from app.enums import ScanIntensity, ScanProfile
-from app.scanning import checks, discovery_forms, markup
-from app.scanning import settings as scan_settings
+from app.enums import ScanIntensity, ScanProfile, ScanStatus, TestClass
+from app.scanning import checks, discovery_forms, input_tests, inputs, markup
 from app.scanning.checks import CheckContext
 from app.scanning.crawl import Crawler
 from app.scanning.planner import build_plan
-
-from datetime import timedelta
-
 from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import ScopedHttpClient
+from app.scanning.wordlists import DEFAULT_ERROR_SIGNATURES
 
 from .test_crawl import BASE, _client, _requested, _site, page
 from .test_scan_checks import HOST, NOW
@@ -110,7 +113,10 @@ def test_a_search_form_is_submitted_once_and_what_it_answers_is_read() -> None:
     assert [u for u in _requested(client) if u.startswith("/search")] == [
         "/search?" + urlsplit(crawler.pages["/search"].url).query
     ]
-    assert crawler.pages["/search"].submitted and crawler.pages["/search"].params[:2] == ["q", "per"]
+    assert crawler.pages["/search"].submitted and crawler.pages["/search"].params[:2] == [
+        "q",
+        "per",
+    ]
     assert {r.method for r in client.records} == {"GET"}
 
 
@@ -290,7 +296,7 @@ def test_what_is_submitted_is_what_a_browser_would_send() -> None:
     assert sent == {"a": ["kept"], "on": ["on"], "d": ["2021-01-01"]}
 
 
-def test_the_plan_freezes_how_many_forms_a_crawl_submits(make_target) -> None:
+def test_the_plan_freezes_how_many_forms_a_crawl_submits(make_target, monkeypatch) -> None:
     t = make_target(ready=True)
     plain = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t, crawl=True).as_dict()
     assert plain["crawl_forms"] == discovery_forms.MAX_FORMS_SUBMITTED
@@ -299,11 +305,284 @@ def test_the_plan_freezes_how_many_forms_a_crawl_submits(make_target) -> None:
     passive = build_plan(ScanProfile.FULL, ScanIntensity.PASSIVE, t, crawl=True).as_dict()
     assert "crawl_forms" not in passive
     assert "crawl_forms" not in build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t).as_dict()
-    # The estimate is the same: a submission is one of the crawl's pages.
-    assert plain["estimated_requests"] == build_plan(
-        ScanProfile.FULL,
-        ScanIntensity.ACTIVE,
-        t,
-        crawl=True,
-        settings=scan_settings.DEFAULTS,
-    ).estimated_requests
+    # A submission is one of the crawl's pages: the estimate is what it is
+    # for a crawl that submits nothing.
+    monkeypatch.setattr(discovery_forms, "MAX_FORMS_SUBMITTED", 0)
+    none = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t, crawl=True).as_dict()
+    assert "crawl_forms" not in none
+    assert plain["estimated_requests"] == none["estimated_requests"]
+
+
+def test_a_targets_own_word_for_what_a_form_does_holds_with_both_keys_too() -> None:
+    site = {
+        "": page('<form action="/records/shelve"><input name="q"></form>'),
+        "/records/shelve": page("<p>shelved</p>"),
+    }
+    for both_keys in (False, True):
+        client = _both_keys(_site(site)) if both_keys else _client(_site(site))
+        ctx = CheckContext()
+        crawler = Crawler(
+            BASE,
+            lambda url, client=client, ctx=ctx: checks._page(client, url, ctx),
+            max_pages=10,
+            max_depth=2,
+            skip=client.would_skip,
+            submit_forms=10,
+            action_words={"shelve"},
+        )
+        crawler.run()
+        assert crawler.forms_submitted == 0, both_keys
+        assert not any("?" in u for u in _requested(client))
+    # Without the word, the same form is a search like any other.
+    crawler, client = _crawl(site)
+    assert crawler.forms_submitted == 1
+
+
+def test_a_form_sent_where_the_scan_does_not_go_is_not_submitted_and_says_why() -> None:
+    site = {"": page('<form action="/private/find"><input name="q"></form>')}
+    client = _client(_site(site), excluded_paths=("/private",))
+    ctx = CheckContext()
+    crawler = Crawler(
+        BASE,
+        lambda url: checks._page(client, url, ctx),
+        max_pages=10,
+        max_depth=2,
+        skip=client.would_skip,
+        submit_forms=10,
+    )
+    crawler.run()
+    assert crawler.forms_submitted == 0
+    assert crawler.skipped["form not submitted: excluded path"] == 1
+    assert not any(u.startswith("/private") for u in _requested(client))
+
+
+# ── A real scan against a local site ─────────────────────────────────────────
+
+
+def _execute(db, target, plan, intensity: ScanIntensity, *, destructive: bool = False):
+    from app.models import Scan, User
+    from app.scanning.runner import execute
+
+    scan = Scan(
+        project_id=target.project_id,
+        target_id=target.id,
+        requested_by=db.query(User).first().id,
+        status=ScanStatus.APPROVED,
+        profile=ScanProfile.FULL,
+        intensity=intensity,
+        destructive=destructive,
+        severity_floor=plan.severity_floor,
+        test_classes=[t.value for t in plan.test_classes],
+        plan=plan.as_dict(),
+    )
+    db.add(scan)
+    db.commit()
+    execute(db, scan)
+    db.commit()
+    return scan
+
+
+def _sent(db, scan) -> list:
+    from app.models import ScanRequest
+
+    return db.query(ScanRequest).filter_by(scan_id=scan.id).order_by(ScanRequest.seq).all()
+
+
+def _found(db, target) -> set[tuple[str, str, str]]:
+    from app.models import Finding
+
+    return {(f.cwe, f.endpoint, f.param) for f in db.query(Finding).filter_by(target_id=target.id)}
+
+
+def test_a_scan_reads_what_a_search_answers_and_leaves_the_other_forms_alone(
+    db, make_project
+) -> None:
+    from tests.discovery_site import serving
+    from tests.test_scans import _ready_scannable_target
+
+    for sound in (False, True):
+        with serving(sound=sound) as site:
+            target = _ready_scannable_target(db, make_project, site.port)
+            plan = build_plan(
+                ScanProfile.FULL,
+                ScanIntensity.ACTIVE,
+                target,
+                crawl=True,
+                only_checks=[TestClass.INPUT_REFLECTION],
+                rate_per_second=50,
+            )
+            assert plan.as_dict()["crawl_forms"] == discovery_forms.MAX_FORMS_SUBMITTED
+            scan = _execute(db, target, plan, ScanIntensity.ACTIVE)
+            assert scan.status == ScanStatus.COMPLETED, scan.partial_reason
+            crawl = scan.engines["crawl"]
+            # The search was submitted once, filled in as a visitor would…
+            assert crawl["forms_submitted"] == 1
+            searched = [
+                r
+                for r in _sent(db, scan)
+                if r.check == "crawl" and urlsplit(r.url).path == "/search"
+            ]
+            assert len(searched) == 1
+            sent = parse_qs(urlsplit(searched[0].url).query)
+            assert sent["q"][0].startswith("RiftScope test ") and sent["shelf"] == ["s-17"]
+            assert 10 <= int(sent["per"][0]) <= 50
+            # …and the page only its answer names was read and checked.
+            assert "/catalog/behind" in crawl["pages"]
+            assert site.asked("/catalog/behind")
+            written_back = ("CWE-79", "/catalog/behind", "ref") in _found(db, target)
+            assert written_back is not sound
+            # The forms a discovery leaves alone were not submitted — not the
+            # sign-in, which the crawl asks for as a page and fills nothing
+            # into, and not the others at all.
+            for path in ("/items/delete", "/newsletter", "/order", "/logout"):
+                assert site.asked(path) == [], path
+            crawled = [r for r in _sent(db, scan) if r.check == "crawl"]
+            assert not [r for r in crawled if urlsplit(r.url).path == "/signin" and "?" in r.url]
+            assert {m for m, _p, _q in site.seen} <= {"GET", "HEAD", "OPTIONS"}
+            assert crawl["skipped"][discovery_forms.LOGIN] == 1
+            assert scan.requests_made <= plan.estimated_requests
+
+
+# ── Where a form sent by POST leads ──────────────────────────────────────────
+
+WIZARD = """<html><body>
+<form action="/wizard/start" method="post">
+  <input name="name" maxlength="20" required><input name="size" type="number" min="1" max="9">
+  <button>Next</button>
+</form>
+<form action="/find"><input name="q" maxlength="30"></form>
+</body></html>"""
+STEP_TWO = """<html><body><h1>Step two</h1>
+<form action="/wizard/finish" method="post"><input name="coupon" pattern="[A-Z]{4}">
+<button>Finish</button></form></body></html>"""
+
+
+@contextmanager
+def _wizard() -> Iterator[SimpleNamespace]:
+    """A wizard: its first step is a form sent by POST that leads to a second
+    step no link names; beside it, a search sent by GET."""
+    state = SimpleNamespace(port=0, posted=[])
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args) -> None:
+            pass
+
+        def _send(self, status: int, body: str = "", location: str = "") -> None:
+            data = body.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            if location:
+                self.send_header("Location", location)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:
+            path = urlsplit(self.path).path
+            if path in ("/", "/wizard"):
+                return self._send(200, WIZARD)
+            if path == "/wizard/step2":
+                return self._send(200, STEP_TWO)
+            if path == "/find":
+                return self._send(200, "<html><body><p>No results.</p></body></html>")
+            return self._send(404, "<html><body>not found</body></html>")
+
+        def do_POST(self) -> None:
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            state.posted.append((urlsplit(self.path).path, raw))
+            if urlsplit(self.path).path == "/wizard/start" and parse_qs(raw).get("name"):
+                return self._send(303, location="/wizard/step2")
+            return self._send(200, WIZARD)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    state.port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield state
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _wizard_plan(url: str) -> dict:
+    from tests.test_input_tests import _plan
+
+    client = _local_client()
+    inv = inputs.Inventory(url + "/")
+    inv.add_document(url + "/wizard", markup.parse(client.get(url + "/wizard").text))
+    return _plan(inv.entries, only={"too_long", "above_max"})
+
+
+def _local_client(*, allow_destructive: bool = True) -> ScopedHttpClient:
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    return ScopedHttpClient(
+        EgressContext(
+            allowed_hosts=frozenset({"127.0.0.1", "localhost"}),
+            window_start=now - timedelta(hours=1),
+            window_end=now + timedelta(hours=1),
+            allow_private_ips=True,
+            allow_destructive=allow_destructive,
+        ),
+        rate_limiter=RateLimiter(1000.0),
+    )
+
+
+def test_the_page_a_post_forms_valid_submission_leads_to_is_kept() -> None:
+    with _wizard() as wizard:
+        url = f"http://127.0.0.1:{wizard.port}"
+        plan = _wizard_plan(url)
+        assert {f["method"] for f in plan["forms"]} == {"POST", "GET"}
+        led: list[dict[str, str]] = []
+        list(
+            input_tests.check_input_validation(
+                _local_client(), url + "/", plan, DEFAULT_ERROR_SIGNATURES, [], {}, [], [],
+                None, None, led,
+            )
+        )  # fmt: skip
+        # The second step: where the form's one valid submission led. The
+        # search's answer is not kept here: a form sent by GET is the crawl's.
+        assert [(p["url"], p["form"]) for p in led] == [
+            (f"{url}/wizard/step2", f"{url}/wizard/start")
+        ]
+        assert 'name="coupon"' in led[0]["html"]
+        # No request was added for it: it is the answer the tests read anyway.
+        assert not [p for p, _raw in wizard.posted if p == "/wizard/finish"]
+        # Without both keys the form is not sent, and nothing is kept.
+        before = len(wizard.posted)
+        led = []
+        list(
+            input_tests.check_input_validation(
+                _local_client(allow_destructive=False), url + "/", plan,
+                DEFAULT_ERROR_SIGNATURES, [], {}, [], [], None, None, led,
+            )
+        )  # fmt: skip
+        assert led == [] and len(wizard.posted) == before
+
+
+def test_a_scan_adds_the_forms_behind_a_post_form_to_its_inventory(db, make_project) -> None:
+    from tests.test_destructive import _destructive_target
+
+    with _wizard() as wizard:
+        target = _destructive_target(db, make_project, wizard.port, granted=True)
+        plan = build_plan(
+            ScanProfile.FULL,
+            ScanIntensity.ACTIVE,
+            target,
+            crawl=True,
+            only_checks=[],
+            input_test_plan=_wizard_plan(target.base_url),
+            destructive=True,
+            attack_classes=False,
+            rate_per_second=50,
+        )
+        assert TestClass.INPUT_VALIDATION in plan.test_classes
+        scan = _execute(db, target, plan, ScanIntensity.ACTIVE, destructive=True)
+        assert scan.status == ScanStatus.COMPLETED, scan.partial_reason
+        assert scan.engines["input_validation"]["led_to"] == ["/wizard/step2"]
+        # The crawl never sends a form by POST: the step it leads to is known
+        # from the tests' own submission, and its form is in the inventory.
+        assert "/wizard/step2" not in scan.engines["crawl"]["pages"]
+        names = {e["name"] for e in scan.inputs["entries"]}
+        assert {"name", "size", "q", "coupon"} <= names

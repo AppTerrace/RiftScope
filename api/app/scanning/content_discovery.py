@@ -10,7 +10,8 @@ Three parts, each run where its neighbour already runs:
     once more, beneath it, and for the folders its own listing names:
     ``/static/`` answered, so ``/static/backup/`` is asked. One level, for
     :data:`MAX_RECURSED_DIRS` directories. What is reported is what that
-    check reports: an automatic index.
+    check reports: an automatic index — not where the directory answers a
+    made-up name beneath it the same way, and not its own listing again.
   - **Copies left beside a file** (:func:`backup_copies`, at the end of the
     sensitive-files check). For files the run actually read — a page whose
     address ends in a file name — the names an editor or a careless deploy
@@ -110,12 +111,15 @@ class Limits:
 OFF = Limits()
 
 
-def planned(intensity: ScanIntensity, checks: Iterable[TestClass], crawl: bool) -> dict[str, int]:
+def planned(
+    intensity: ScanIntensity, checks: Iterable[TestClass], crawl: bool, focus: bool = False
+) -> dict[str, int]:
     """What a plan of this intensity freezes (``content_discovery``): empty
-    below Thorough. Each part goes with the check it runs beside — and the
+    below Thorough, and for a Focus scan, which stays on the functions a
+    person approved. Each part goes with the check it runs beside — and the
     copies of files and the parameter names with a crawl, which is what
     reads the files and finds the pages."""
-    if intensity != ScanIntensity.THOROUGH:
+    if intensity != ScanIntensity.THOROUGH or focus:
         return {}
     present = set(checks)
     out: dict[str, int] = {}
@@ -160,9 +164,9 @@ def request_bound(frozen: dict[str, int], dir_names: int, param_names: int) -> i
     directory names and ``param_names`` parameter names are on the lists."""
     total = 0
     if frozen.get("dirs"):
-        # A made-up directory once; then each name, and each folder a listing
-        # names, beneath each directory.
-        total += 1 + frozen["dirs"] * (dir_names + MAX_LISTED_SUBDIRS)
+        # A made-up directory once; then, beneath each directory, a made-up
+        # name, each name of the list and each folder its listing names.
+        total += 1 + frozen["dirs"] * (1 + dir_names + MAX_LISTED_SUBDIRS)
     if frozen.get("backup_files") or frozen.get("backup_dirs"):
         total += frozen.get("backup_files", 0) * len(_FILE_COPIES)
         total += frozen.get("backup_dirs", 0) + MAX_BACKUP_CATCH_ALLS
@@ -261,7 +265,20 @@ def directories_below(
     real.sort(key=lambda found: not listed(found[1]))
     names = _child_names(ctx.wordlists.dirs)
     asked: set[str] = {d.rstrip("/") for d, _resp in answered}
+    token = secrets.token_hex(4)
     for d, resp in real[: limits.dirs]:
+        # A made-up name beneath it first: a directory that answers any name
+        # beneath it with a listing — its own, or one it makes up — has
+        # nothing beneath it to tell apart.
+        absent = _at(parts, f"{d.rstrip('/')}/riftscope-absent-{token}/")
+        if client.would_skip(absent) is None:
+            miss = checks._safe_get(client, absent)
+            if (
+                miss is not None
+                and miss.status == 200
+                and (listed(miss) or checks._same_page(miss.text or "", resp.text or ""))
+            ):
+                continue
         below = [*(_listed_folders(resp.text or "") if listed(resp) else []), *names]
         for name in dict.fromkeys(below):
             child = f"{d.rstrip('/')}/{name}/"
@@ -271,6 +288,8 @@ def directories_below(
             got = checks._safe_get(client, _at(parts, child))
             if got is None or got.status != 200 or not listed(got):
                 continue
+            if checks._same_page(got.text or "", resp.text or ""):
+                continue  # the directory's own listing again, under another name
             yield RawFinding(
                 title=f"Directory listing enabled at {child}",
                 description=f"The server returns an automatic index of files at {child}.",
@@ -312,13 +331,13 @@ def _read_files(ctx: Any, base_url: str) -> tuple[list[str], list[str]]:
         leaf = path.rsplit("/", 1)[-1]
         if leaf.lower() in _EVERY_SITES:
             continue
-        if _FILE_LEAF.match(leaf) and leaf.rsplit(".", 1)[-1].lower() not in _STATIC:
-            if path not in files:
-                files.append(path)
+        is_file = _FILE_LEAF.match(leaf) and leaf.rsplit(".", 1)[-1].lower() not in _STATIC
+        if is_file and path not in files:
+            files.append(path)
         folder = path if path.endswith("/") else path.rsplit("/", 1)[0] + "/"
-        if folder.strip("/") and "." not in folder.strip("/").rsplit("/", 1)[-1]:
-            if folder not in dirs:
-                dirs.append(folder)
+        named = folder.strip("/")
+        if named and "." not in named.rsplit("/", 1)[-1] and folder not in dirs:
+            dirs.append(folder)
     return files, dirs
 
 
@@ -559,7 +578,9 @@ def _ask_page(
     def control(count: int) -> list[tuple[str, str]]:
         return [(_made_up(), _marker()) for _ in range(count)]
 
-    def same(a: tuple[ScopedResponse, str], b: tuple[ScopedResponse, str], words: list[str]) -> bool:
+    def same(
+        a: tuple[ScopedResponse, str], b: tuple[ScopedResponse, str], words: list[str]
+    ) -> bool:
         return a[0].status == b[0].status and _stripped(a[1], words) == _stripped(b[1], words)
 
     # The page asked twice with names nobody reads: does it answer the same?

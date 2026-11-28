@@ -89,7 +89,11 @@ def check(
         )
         return
     places = api_objects._by_place(functions)
-    others = [a for a in api_objects._parties(accounts) if a is not own]
+    # Whose an object is, told by the lists of up to three other accounts —
+    # what the class's bound counts.
+    others = [a for a in api_objects._parties(accounts) if a is not own][
+        : api_attacks.OBJECT_VALIDATION_LISTS - 1
+    ]
     sent_to = 0
     for fn in wanted:
         if sent_to >= MAX_OBJECT_VALIDATIONS:

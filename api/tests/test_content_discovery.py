@@ -6,7 +6,7 @@ a twin that must not report, and each within what the plan froze."""
 import secrets
 from urllib.parse import parse_qsl, urlsplit
 
-from app.enums import ScanIntensity, ScanProfile, Severity, TestClass
+from app.enums import ScanIntensity, ScanProfile, ScanStatus, Severity, TestClass
 from app.scanning import checks, content_discovery, wordlists
 from app.scanning.actions import action_word
 from app.scanning.checks import CheckContext
@@ -16,7 +16,10 @@ from app.scanning.planner import build_plan
 
 from .test_crawl import BASE, HTML, TEXT, _client, _requested, _site, page
 
-INDEX = "<html><head><title>Index of /{d}</title></head><body><h1>Index of /{d}</h1>{links}</body></html>"
+INDEX = (
+    "<html><head><title>Index of /{d}</title></head>"
+    "<body><h1>Index of /{d}</h1>{links}</body></html>"
+)
 
 
 def _index(d: str, *names: str) -> tuple[int, dict[str, str], str]:
@@ -66,8 +69,31 @@ def test_without_it_in_the_plan_nothing_is_asked_beneath() -> None:
     found, client = _dirs(LISTS, Limits(dirs=1))
     assert {f.endpoint for f in found} == {"/static/", "/static/backup/", "/static/old/"}
     assert "/admin/logs/" not in _requested(client)
-    names = len(content_discovery._child_names(wordlists.DEFAULT_DIRS))
-    assert len(client.records) - plain <= names + content_discovery.MAX_LISTED_SUBDIRS
+    most = content_discovery.request_bound({"dirs": 1}, len(wordlists.DEFAULT_DIRS), 0)
+    assert len(client.records) - plain <= most
+
+
+def test_a_directory_that_answers_any_name_beneath_it_has_nothing_beneath_to_report() -> None:
+    def lists_everything(method, url, headers):
+        path = urlsplit(url).path
+        if path == "/files/" or path.startswith("/files/"):
+            # Whatever is asked beneath it, its own listing.
+            return _index("files/", "report.pdf", "old/")
+        if path.startswith("/uploads/"):
+            # Whatever is asked beneath it, a listing of its making.
+            return _index(path.lstrip("/"), "a.png")
+        return 404, HTML, "<html>nope</html>"
+
+    client = _client(lists_everything)
+    ctx = CheckContext(discovery=Limits(dirs=5))
+    found = list(checks.check_directory_listing(client, BASE, ctx))
+    # The directories themselves list their files; beneath them, nothing is
+    # told apart from what any made-up name is given.
+    assert {f.endpoint for f in found} == {"/files/", "/uploads/"}
+    asked = _requested(client)
+    for d in ("/files/", "/uploads/"):
+        assert len([u for u in asked if u.startswith(d + "riftscope-absent-")]) == 1
+        assert d + "old/" not in asked and d + "backup/" not in asked
 
 
 def test_a_site_that_answers_every_path_has_no_directory_to_go_beneath() -> None:
@@ -104,11 +130,7 @@ def _copies(pages, limits: Limits | None, read=("/", "/setup.php", "/about.html"
     for path in read:  # what the crawl read
         checks._page(client, BASE + path, ctx)
     before = len(client.records)
-    found = [
-        f
-        for f in checks.check_sensitive_files(client, BASE, ctx)
-        if f.cwe == "CWE-530"
-    ]
+    found = [f for f in checks.check_sensitive_files(client, BASE, ctx) if f.cwe == "CWE-530"]
     return found, client, before
 
 
@@ -149,9 +171,7 @@ def test_what_is_no_copy_is_not_reported() -> None:
 def test_the_copies_asked_for_are_bounded() -> None:
     many = {f"/unit{n}.php": page(f"<p>{n}</p>") for n in range(30)}
     site = {"/": page("<p>home</p>"), **many}
-    found, client, before = _copies(
-        site, Limits(backup_files=3, backup_dirs=0), read=("/", *many)
-    )
+    found, client, before = _copies(site, Limits(backup_files=3, backup_dirs=0), read=("/", *many))
     asked = [u for u in _requested(client)[before:] if u.startswith(("/unit", "/.unit"))]
     assert len(asked) == 3 * len(content_discovery.copies_of("/x.php")) and found == []
     assert content_discovery.copies_of("/a/name.ext") == [
@@ -268,7 +288,8 @@ def test_a_page_that_writes_its_whole_address_back_singles_out_no_name() -> None
         table = "".join(f"<tr><td>{n}</td><td>{v}</td></tr>" for n, v in pairs)
         return page(
             f'<link rel="canonical" href="/list?{parts.query}">'
-            f'<form action="/list?{parts.query.replace("&", "&amp;")}"></form><table>{table}</table>'
+            f'<form action="/list?{parts.query.replace("&", "&amp;")}"></form>'
+            f"<table>{table}</table>"
         )
 
     report, crawler, _client_, _ = _discover(echoing)
@@ -352,10 +373,15 @@ def test_a_thorough_plan_freezes_content_discovery_and_counts_it(make_target) ->
     # Below Thorough there is none, and the plan reads as it always has.
     active = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t, crawl=True).as_dict()
     assert "content_discovery" not in active
+    # Nor in a Focus scan: it stays on the functions a person approved.
+    scoped = [{"function_id": None, "path": "/api/a", "method": "GET", "name": "a"}]
+    focus = build_plan(ScanProfile.FOCUS, ScanIntensity.THOROUGH, t, scoped).as_dict()
+    assert "directory_listing" in focus["test_classes"]
+    assert "content_discovery" not in focus
     # What a plan carries is held to the engine's own bounds when it runs.
-    assert content_discovery.limits_of({"content_discovery": {"dirs": 999, "param_pages": "x"}}) == (
-        Limits(dirs=content_discovery.MAX_RECURSED_DIRS)
-    )
+    assert content_discovery.limits_of(
+        {"content_discovery": {"dirs": 999, "param_pages": "x"}}
+    ) == (Limits(dirs=content_discovery.MAX_RECURSED_DIRS))
     assert content_discovery.limits_of({}) == content_discovery.OFF
     only = build_plan(
         ScanProfile.FULL,
@@ -365,3 +391,90 @@ def test_a_thorough_plan_freezes_content_discovery_and_counts_it(make_target) ->
         only_checks=[TestClass.SECURITY_HEADERS],
     ).as_dict()
     assert "content_discovery" not in only
+
+
+def test_the_names_list_enters_a_fingerprint_only_once_it_is_not_the_built_in_one(
+    db, make_user, make_target
+) -> None:
+    """A plan made before there was a list of parameter names keeps its
+    fingerprint; one made with the list, and then the list changed, is
+    planned again."""
+    from app.models import ScanWordlistEntry
+    from app.rbac import Role
+    from app.scanning import plan_basis
+
+    admin = make_user(Role.ADMIN)
+    t = make_target(ready=True)
+    for classes, before in (
+        (["input_reflection"], {"reflection_params"}),
+        (["open_redirect"], {"redirect_params"}),
+        (["injection_probes"], set()),
+    ):
+        lists = wordlists.load(db)
+        then = (
+            plan_basis._digest({f: getattr(lists, f) for f in sorted(before)}) if before else None
+        )
+        assert plan_basis.fingerprint(db, t, classes).get("probe_lists") == then, classes
+    asked = plan_basis.fingerprint(db, t, ["injection_probes", "input_reflection"])
+    db.add(ScanWordlistEntry(category="param_name", value="tenantKey", created_by=admin.id))
+    db.flush()
+    after = plan_basis.fingerprint(db, t, ["injection_probes", "input_reflection"])
+    assert after["probe_lists"] != asked["probe_lists"]
+    assert "probe_lists" in plan_basis.fingerprint(db, t, ["injection_probes"])
+
+
+# ── A real scan against a local site ─────────────────────────────────────────
+
+
+def test_a_thorough_scan_finds_what_no_link_names_and_its_sound_twin_nothing(
+    db, make_project
+) -> None:
+    from tests.discovery_site import serving
+    from tests.test_discovery_forms import _execute, _found
+    from tests.test_scans import _ready_scannable_target
+
+    for sound in (False, True):
+        with serving(sound=sound) as site:
+            target = _ready_scannable_target(db, make_project, site.port)
+            plan = build_plan(
+                ScanProfile.FULL,
+                ScanIntensity.THOROUGH,
+                target,
+                crawl=True,
+                only_checks=[
+                    TestClass.DIRECTORY_LISTING,
+                    TestClass.SENSITIVE_FILES,
+                    TestClass.INPUT_REFLECTION,
+                ],
+                rate_per_second=50,
+            )
+            assert set(plan.as_dict()["content_discovery"]) == {
+                "dirs",
+                "backup_files",
+                "backup_dirs",
+                "param_pages",
+                "param_names",
+            }
+            scan = _execute(db, target, plan, ScanIntensity.THOROUGH)
+            assert scan.status == ScanStatus.COMPLETED, scan.partial_reason
+            found = _found(db, target)
+            listings = {endpoint for cwe, endpoint, _p in found if cwe == "CWE-548"}
+            copies = {endpoint for cwe, endpoint, _p in found if cwe == "CWE-530"}
+            named = scan.engines["crawl"].get("param_names", {})
+            # Beneath the directory that answered, asked in both: the folder
+            # its listing names, and the names of the list.
+            assert site.asked("/static/logs/") and site.asked("/static/old/")
+            # The copies beside the file the crawl read, asked in both.
+            assert site.asked("/setup.php.bak") and site.asked("/docs.zip")
+            if not sound:
+                assert listings == {"/static/", "/static/old/", "/static/logs/"}
+                assert copies == {"/setup.php.bak", "/docs.zip"}
+                assert named["found"] == {"/report": {"lang": content_discovery.REFLECTED}}
+                # …and the name found is probed like the page's own.
+                assert ("CWE-79", "/report", "lang") in found
+            else:
+                assert listings == set() and copies == set()
+                assert named.get("found", {}) == {}
+                assert not [f for f in found if f[0] == "CWE-79"]
+            assert {m for m, _p, _q in site.seen} <= {"GET", "HEAD", "OPTIONS"}
+            assert scan.requests_made <= plan.estimated_requests

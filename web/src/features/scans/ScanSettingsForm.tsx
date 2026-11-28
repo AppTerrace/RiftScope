@@ -62,6 +62,7 @@ export function ScanSettingsForm({ form, refusal }: { form: ScanForm; refusal?: 
   const f = form;
   const t = f.target;
   const pic = f.project?.pic;
+  const reach = f.settings ? crawlLimits(f.settings.settings, f.intensity) : null;
   if (f.range) return <RangeScanForm form={f}>{refusal}</RangeScanForm>;
   return (
     <div className="space-y-4">
@@ -240,11 +241,12 @@ export function ScanSettingsForm({ form, refusal }: { form: ScanForm; refusal?: 
               <Network className="size-3.5 text-fg-muted" /> Crawl the site first
               <InfoTip label="About Crawl the site first">
                 Follows links, GET forms, robots.txt and sitemap.xml on this origin
-                {f.settings
-                  ? ` — up to ${crawlLimits(f.settings.settings, f.intensity).pages} pages, ${crawlLimits(f.settings.settings, f.intensity).depth} links deep at this intensity`
-                  : ""}
-                . The per-page checks then run on every page found, not just the base URL. GET only; excluded paths
-                and logout links are left alone.
+                {reach ? ` — up to ${reach.pages} pages, ${reach.depth} links deep at this intensity` : ""}.
+                {f.intensity === "passive"
+                  ? ""
+                  : " It fills in a search or a filter sent by GET once and reads what it answers."}{" "}
+                The per-page checks then run on every page found, not just the base URL. GET only; excluded paths,
+                logout links, sign-ins and forms named for what they do are left alone.
               </InfoTip>
             </span>
           </div>

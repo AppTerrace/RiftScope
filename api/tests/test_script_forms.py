@@ -52,6 +52,11 @@ def test_what_cannot_be_sent_again_says_why() -> None:
 
     assert "sent nothing" in script_forms.read(None, ORIGIN)[1]
     assert "another site" in why(url="https://elsewhere.example/api/signup")
+    # Held to what a form's address is held to: one named for what it does
+    # is left alone, wherever the page's script sends it.
+    said = why(url=f"{ORIGIN}/api/cart/add")
+    assert said == 'its script sends it to an address named for what it does ("add")'
+    assert "named for what it does" in why(url=f"{ORIGIN}/api/items?delete=1")
     assert "by DELETE" in why(method="DELETE")
     assert "without a body" in why(body="")
     assert "not the JSON it says" in why(body="{not json")

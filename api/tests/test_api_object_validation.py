@@ -126,7 +126,9 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
             if not isinstance(title, str) or not title or len(title) > 40:
                 return self._json(422, {"error": "a title of 1 to 40 characters"})
             if kind == "bookings" and (
-                not isinstance(priority, int) or isinstance(priority, bool) or not 1 <= priority <= 5
+                not isinstance(priority, int)
+                or isinstance(priority, bool)
+                or not 1 <= priority <= 5
             ):
                 return self._json(422, {"error": "a priority of 1 to 5"})
             if api.sticky and found.get("priority") not in (1, 2, 3, 4, 5):
@@ -176,6 +178,7 @@ def _client(*, destructive: bool = True) -> ScopedHttpClient:
 
 
 MIRA = Account("primary", 50, None, own=True, name="mira")
+VALIDATION = DestructiveClass.API_INPUT_VALIDATION
 
 
 def _check(api: Api, *kinds: str, client: ScopedHttpClient | None = None, accounts=(MIRA,)):
@@ -188,7 +191,7 @@ def _check(api: Api, *kinds: str, client: ScopedHttpClient | None = None, accoun
 
 
 def test_a_write_to_the_scans_own_object_is_tested_and_the_object_put_back(api) -> None:
-    found, notes, _client_ = _check(api, "tickets")
+    found, notes, client = _check(api, "tickets")
     assert [(f.endpoint, f.param, f.cwe) for f in found] == [
         ("/tickets/{id}", "priority", "CWE-1284")
     ]
@@ -213,6 +216,8 @@ def test_a_write_to_the_scans_own_object_is_tested_and_the_object_put_back(api) 
     assert api.held["tickets"] == START["tickets"]
     assert any("sent back as it was read" in n for n in notes)
     assert len(writes) <= api_attacks.OBJECT_VALIDATION_REQUESTS
+    # …and everything it asked, the reads included, is within the class's bound.
+    assert len(client.records) <= api_attacks.OBJECT_VALIDATION_REQUESTS
 
 
 def test_a_function_that_checks_its_body_has_no_finding(api) -> None:
@@ -274,8 +279,47 @@ def test_the_class_counts_it_and_leaves_the_rest_as_it_was(api) -> None:
     # object, and no longer says that such a function was simply left.
     client = _client()
     fn = next(f for f in functions if (f.method, f.path) == ("PUT", "/tickets/{id}"))
-    assert list(destructive.run_api_check(
-        DestructiveClass.API_INPUT_VALIDATION, client, api.url, fn
-    )) == []
+    assert (
+        list(destructive.run_api_check(DestructiveClass.API_INPUT_VALIDATION, client, api.url, fn))
+        == []
+    )
     assert api.writes() == []
     assert attacks.state_of(client).notes.get(DestructiveClass.API_INPUT_VALIDATION.value, []) == []
+
+
+def test_what_neither_sends_is_still_said(api) -> None:
+    """A function whose path names an object in the middle of a segment, or
+    that signs in, is not this module's: the class says it left it, as it
+    says of every function that writes and is not sent."""
+    functions = functions_of(
+        [
+            {"path": "/exports/{id}.json", "methods": ["PUT"], "bodies": {"PUT": [TITLE]}},
+            {"path": "/tenants/{id}/login", "methods": ["POST"], "bodies": {"POST": [TITLE]}},
+        ]
+    )
+    # The first names no object a segment of its own; the second is a
+    # sign-in, which this module leaves to the class.
+    assert [f.path for f in api_object_validation.candidates(functions)] == ["/tenants/{id}/login"]
+    for fn in functions:
+        client = _client()
+        assert list(destructive.run_api_check(VALIDATION, client, api.url, fn)) == []
+        said = attacks.state_of(client).notes.get(VALIDATION.value, [])
+        assert said and said[-1].endswith(api_attacks._WRITES_NOTE), (fn.path, said)
+        assert list(api_object_validation.check(client, api.url, [fn], (MIRA,))) == []
+    assert api.writes() == []
+
+
+def test_whose_an_object_is_is_told_by_three_other_accounts_at_most(api, monkeypatch) -> None:
+    from app.scanning import api_objects
+
+    handed: list[int] = []
+
+    def objects_of(client, base_url, places, path, owner, others):
+        handed.append(len(others))
+        return []
+
+    monkeypatch.setattr(api_objects, "_objects_of", objects_of)
+    five = [Account(f"customer-{n}", 50, object(), name=f"customer-{n}") for n in range(5)]
+    found, notes, _client_ = _check(api, "tickets", accounts=(MIRA, *five))
+    assert found == [] and api.writes() == []
+    assert handed == [api_attacks.OBJECT_VALIDATION_LISTS - 1] == [3]

@@ -213,12 +213,19 @@ def changed_values(settings: ScanSettings) -> dict:
     base = DEFAULTS.model_dump(mode="json")
     changed = {k: v for k, v in current.items() if v != base[k]}
     # A crawl limit that is stored alone is read as the limit of every
-    # intensity (``_one_setting_for_all``): where it is stored, the
-    # intensities' own are stored beside it, also where they are the default.
+    # intensity (``_one_setting_for_all``). Where it is stored, an
+    # intensity's own is stored beside it wherever it says something else —
+    # also where that is the default — and left out where it says the same:
+    # what an installation stored before there were these is stored as it
+    # was.
     for single in ("crawl_max_pages", "crawl_max_depth"):
         if single in changed:
             for intensity in ("passive", "thorough"):
-                changed[f"{single}_{intensity}"] = current[f"{single}_{intensity}"]
+                own = f"{single}_{intensity}"
+                if current[own] == current[single]:
+                    changed.pop(own, None)
+                else:
+                    changed[own] = current[own]
     return changed
 
 

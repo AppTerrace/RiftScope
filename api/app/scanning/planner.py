@@ -857,8 +857,11 @@ def build_plan(
     )
     # Content discovery beyond the lists, at Thorough: one level beneath
     # the directories that answered, copies beside the files the crawl read,
-    # and the parameter names its pages are asked about.
-    discovery = content_discovery.planned(normalize_intensity(intensity), checks, run_crawl)
+    # and the parameter names its pages are asked about. Not for a Focus
+    # scan: it stays on its functions.
+    discovery = content_discovery.planned(
+        normalize_intensity(intensity), checks, run_crawl, focus=profile == ScanProfile.FOCUS
+    )
     est += content_discovery.request_bound(discovery, len(wl.dirs), len(wl.param_names))
     # The query parameters a specification names for a scoped function join
     # that function's reflection and redirect probes, as a crawl's do a page's.
@@ -1410,11 +1413,7 @@ def build_plan(
             attacked = (
                 1
                 + len(scoped)
-                + (
-                    crawl_pages + crawling.others_cap(crawl_pages)
-                    if run_crawl
-                    else 0
-                )
+                + (crawl_pages + crawling.others_cap(crawl_pages) if run_crawl else 0)
                 + len(given_pages)
             )
             signed_in = getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE)

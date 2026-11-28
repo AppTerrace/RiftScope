@@ -62,9 +62,15 @@ Start one from **Scans** or from the target's page.
 | Choice | Meaning |
 |---|---|
 | **Profile** | *Quick* reports High and Critical findings only. *Full* reports every severity. *Focus* tests the API functions you approved from a specification. |
-| **Intensity** | *Passive* reads the base page: a handful of requests. *Active* (the default) adds error and reflection probes. *Thorough* adds directory enumeration at a higher rate. |
+| **Intensity** | *Passive* reads the base page: a handful of requests. *Active* (the default) adds error and reflection probes. *Thorough* adds directory enumeration at a higher rate, crawls further, and looks for what no page links to: folders beneath the ones found, copies left beside the files read, and parameter names a page reads without showing them. |
 | **Engines** | Nuclei and ZAP beside the built-in checks, where the license and the installation have them. |
 | **Sign-in** | Set on the target: none, a header, a cookie, an API key, a form login, or a sign-in in a browser. Further accounts let the scan test what one user can see of another's. |
+
+A crawl reads up to a number of pages and links deep that Scan configuration
+sets for each intensity (Thorough reads the most). In an Active or Thorough
+scan it also fills in a search or a filter sent by GET once and reads what
+it answers. It never submits a sign-in, a form that sends a message, one
+named for what it does, or a form sent by POST.
 
 RiftScope then shows the **plan**: the checks it will run, an estimate of the
 requests it will send, and anything it will leave out and why. Nothing has

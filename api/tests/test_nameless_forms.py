@@ -164,6 +164,66 @@ def test_the_inventory_lists_a_field_without_a_name_by_its_handle() -> None:
     assert len({e.key for e in inventory.entries}) == len(inventory.entries)
 
 
+def _shown(page: str, *, group: bool = False) -> list[dict]:
+    """The controls the scan's browser shows of the form on /join — or of the
+    box on /box (``group``) — as render_page.cjs hands them back."""
+    if group:
+        form = {"method": "GET", "action": page, "has_action": False, "handled": True}
+        return [
+            {"tag": "input", "kind": "text", "id": "title", "handle": "#title",
+             "maxlength": 30, "form": {**form, "group": True}},
+            {"tag": "input", "kind": "number", "label": "Count", "handle": "@label:Count",
+             "min": "1", "max": "9", "form": {**form, "group": True}},
+        ]  # fmt: skip
+    form = {"method": "GET", "action": page, "has_action": False, "handled": True}
+    return [
+        {"tag": "input", "kind": "email", "id": "mail", "handle": "#mail", "required": True,
+         "form": form},
+        {"tag": "input", "kind": "text", "label": "Display name", "handle": "@label:Display name",
+         "maxlength": 20, "form": form},
+        {"tag": "input", "kind": "number", "placeholder": "Age", "handle": "@placeholder:Age",
+         "min": "18", "max": "120", "required": True, "form": form},
+        {"tag": "select", "kind": "select", "handle": "@nth:4", "options": ["basic", "plus"],
+         "form": form},
+    ]  # fmt: skip
+
+
+def test_what_the_html_lists_without_names_gives_way_to_the_browsers_names() -> None:
+    from app.scanning import markup
+    from tests.nameless_shop import BOX, PAGES
+
+    page = "http://shop.test/join"
+    html_first = Inventory("http://shop.test/")
+    html_first.add_document(page, markup.parse(PAGES["/join"]))
+    # Read from the HTML alone, they have no name: nothing could be tested.
+    assert [e.name for e in html_first.entries] == ["", "", "", ""]
+    html_first.add_rendered(page, _shown(page))
+    browser_first = Inventory("http://shop.test/")
+    browser_first.add_rendered(page, _shown(page))
+    browser_first.add_document(page, markup.parse(PAGES["/join"]))
+    for inventory in (html_first, browser_first):
+        # One entry a control, called what the browser calls it, in the page's
+        # order — the HTML's entries without a name gave way to them.
+        assert [e.name for e in inventory.entries] == JOIN_HANDLES
+        assert [e.handle for e in inventory.entries] == JOIN_HANDLES
+        assert all("browser" in e.source and e.pages == 1 for e in inventory.entries)
+        assert all(input_tests.sent_by_script(e) for e in inventory.entries)
+    assert {e.source for e in html_first.entries} == {"html+browser"}
+    age = next(e for e in html_first.entries if e.name == "@placeholder:Age")
+    assert (age.min, age.max, age.required) == ("18", "120", True)
+    # A box of controls in no form: the page's HTML lists loose controls,
+    # the browser one form; the browser's names stand for them.
+    box = Inventory("http://shop.test/")
+    box.add_document("http://shop.test/box", markup.parse(BOX))
+    box.add_rendered("http://shop.test/box", _shown("http://shop.test/box", group=True))
+    assert [e.name for e in box.entries] == ["#title", "@label:Count"]
+    # A form the browser names nothing of keeps what its HTML said.
+    plain = Inventory("http://shop.test/")
+    plain.add_document(page, markup.parse(PAGES["/join"]))
+    plain.add_rendered("http://shop.test/elsewhere", _shown("http://shop.test/elsewhere"))
+    assert [e.name for e in plain.entries][:4] == ["", "", "", ""]
+
+
 def test_the_forms_of_two_views_are_two() -> None:
     form = {"method": "GET", "action": "http://shop.test/app", "has_action": False, "handled": True}
     inventory = Inventory("http://shop.test/")
@@ -250,15 +310,14 @@ def test_what_is_no_upload_says_why() -> None:
 
     assert "sent nothing" in script_forms.read_upload(None, ORIGIN)[1]
     assert "another site" in why(url="https://elsewhere.example/api/upload")
+    assert "named for what it does" in why(url=f"{ORIGIN}/api/upload/purge")
     assert "by DELETE" in why(method="DELETE")
     assert "application/json" in why(headers={"content-type": "application/json"})
     no_file = _multipart()
-    no_file["body"] = no_file["body"].split("--", 2)[0] + "--" + "--".join(
-        no_file["body"].split("--")[1:6]
+    no_file["body"] = (
+        no_file["body"].split("--", 2)[0] + "--" + "--".join(no_file["body"].split("--")[1:6])
     )
-    plain = (
-        '------x\r\nContent-Disposition: form-data; name="note"\r\n\r\nhello\r\n------x--\r\n'
-    )
+    plain = '------x\r\nContent-Disposition: form-data; name="note"\r\n\r\nhello\r\n------x--\r\n'
     assert "no file" in why(
         headers={"content-type": "multipart/form-data; boundary=----x"}, body=plain
     )
@@ -379,11 +438,42 @@ def test_the_input_tests_run_for_fields_without_names(real_browser) -> None:
         assert not any("@" in key or "#" in key for doc in sent for key in doc)
 
 
+def test_a_rendering_crawl_lists_them_by_handle_and_their_tests_run(real_browser) -> None:
+    """The whole way: the crawl reads the page's HTML, then the browser draws
+    it; the inventory has each field once, by its handle; a test planned
+    from it is sent."""
+    with serving() as shop:
+        client = _client()
+        browser = real_browser(shop, client)
+        ctx = CheckContext()
+        crawler = Crawler(
+            shop.url + "/join",
+            lambda url: checks._page(client, url, ctx),
+            max_pages=1,
+            max_depth=1,
+            render=browser.render,
+        )
+        crawler.run()
+        entries = crawler.inputs.entries
+        assert [e.name for e in entries] == JOIN_HANDLES
+        assert all(input_tests.sent_by_script(e) for e in entries)
+        found, results, gaps = _run(
+            shop, _plan(entries, {"@placeholder:Age": ["above_max"]}), browser
+        )
+        assert gaps == [] and [f.param for f in found] == ["@placeholder:Age"]
+        assert [(r["name"], r["outcome"]) for r in results] == [
+            ("@placeholder:Age", input_tests.ACCEPTED)
+        ]
+
+
 def test_the_sound_twin_has_no_finding_and_nothing_is_sent_without_both_keys(real_browser) -> None:
     with serving() as shop:
         browser = real_browser(shop)
         entries = _inventory(browser, shop, "/sound")
-        tests = {"@placeholder:Age": ["below_min", "above_max"], "@label:Display name": ["too_long"]}
+        tests = {
+            "@placeholder:Age": ["below_min", "above_max"],
+            "@label:Display name": ["too_long"],
+        }
         plan = _plan(entries, tests)
         found, results, gaps = _run(shop, plan, browser)
         assert found == [] and gaps == []
