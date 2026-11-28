@@ -52,8 +52,9 @@ def test_file_routes_are_all_known_to_the_limiter() -> None:
             takes_file.add("/api" + route.path)
     assert takes_file, "the walk found no file routes"
     small = {p for p in takes_file if limit_for(p.replace("{", "").replace("}", "")) <= 2 * MB}
-    # The licence is a small signed file; everything else is large.
-    assert small == {"/api/system/license"}
+    # The licence is a small signed file and a report's logo a small picture
+    # (512 KB at most, app/report_identity.py); everything else is large.
+    assert small == {"/api/system/license", "/api/system/report-identity/logo"}
 
 
 def test_an_oversized_request_is_refused_before_it_is_read(client, monkeypatch) -> None:

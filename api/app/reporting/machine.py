@@ -38,10 +38,27 @@ def _without_pictures(findings: list[dict]) -> list[dict]:
 
 
 def json_bytes(dataset: dict) -> bytes:
+    """The whole dataset as one JSON document, for a tool that reads it.
+
+    Its top-level keys: ``meta`` (the tool, the language, when and by whom it
+    was generated, the report's version and the one it replaces), ``project``,
+    ``scope`` and ``targets``; ``stats``; ``findings`` (the report's body, in
+    its order, each with its ``ref``, rating, location, evidence, kept
+    requests and remediation), ``not_observed`` and ``leads``; ``coverage``
+    and ``methodology`` (what was tested); ``identity`` (the testing firm),
+    ``writing`` (what a person wrote, with who and when), ``testers``,
+    ``timeline``, ``totality`` (per target, whether its tests ran to the end)
+    and ``acceptances`` (who accepted which risk). Pictures are left out: a
+    screenshot and the firm's logo are said to exist, with their type and
+    size, and are in the PDF and Word reports."""
     lean = dict(dataset)
     for key in ("findings", "not_observed", "leads"):
         if isinstance(lean.get(key), list):
             lean[key] = _without_pictures(lean[key])
+    identity = lean.get("identity")
+    if isinstance(identity, dict) and identity.get("logo"):
+        logo = {k: v for k, v in identity["logo"].items() if k != "data"}
+        lean["identity"] = {**identity, "logo": logo}
     return json.dumps(lean, indent=2, ensure_ascii=False).encode("utf-8")
 
 

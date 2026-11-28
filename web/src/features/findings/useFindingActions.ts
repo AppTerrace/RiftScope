@@ -163,7 +163,8 @@ export function useFindingActions(f: Finding) {
     onError: failed("Couldn't re-run the check"),
   });
   const riskAccept = useMutation({
-    mutationFn: (v: { until: string; reason: string }) => api.post<Finding>(`/findings/${f.id}/risk-accept`, v),
+    mutationFn: (v: { until: string; reason: string; on_behalf_of?: string }) =>
+      api.post<Finding>(`/findings/${f.id}/risk-accept`, v),
     onSuccess: () => {
       done();
       toast("Risk accepted", { tone: "success" });

@@ -1227,7 +1227,12 @@ def _start_retest(
 def risk_accept(
     finding_id: uuid.UUID, body: RiskAcceptIn, actor: RiskAccepter, db: DbSession, request: Request
 ) -> FindingOut:
-    """Accept the risk with a required expiry and the approver on record."""
+    """Accept the risk with a required expiry and the approver on record.
+
+    ``on_behalf_of`` names the client's person the risk is accepted for, as
+    stated to the approver: with it a letter may say the client accepted, and
+    quotes it; without it the record, and every report, says only that the
+    approver did (app/reporting/firm.py)."""
     finding = _get_finding(db, actor, finding_id, to_change=True)
     if body.until <= date.today():
         raise HTTPException(
@@ -1241,8 +1246,14 @@ def risk_accept(
     finding.status = FindingStatus.RISK_ACCEPTED
     finding.risk_accepted_until = body.until
     finding.risk_accepted_by = actor.id
+    # Written with every acceptance, so one made without it never keeps the
+    # name of an earlier one.
+    finding.risk_accepted_on_behalf_of = body.on_behalf_of
     finding.triage_note = body.reason or finding.triage_note
     finding.triaged_by = actor.id
+    details = {"until": body.until.isoformat(), "reason": body.reason}
+    if body.on_behalf_of:
+        details["on_behalf_of"] = body.on_behalf_of
     audit.record(
         db,
         actor=actor,
@@ -1252,7 +1263,7 @@ def risk_accept(
         project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
-        details={"until": body.until.isoformat(), "reason": body.reason},
+        details=details,
     )
     db.commit()
     return finding_out(finding)

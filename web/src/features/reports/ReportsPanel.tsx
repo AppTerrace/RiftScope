@@ -34,6 +34,9 @@ import { ExecutiveSummaryProposal } from "./ExecutiveSummaryProposal";
 import { GenerateReportMenu } from "./GenerateReportDialog";
 import { REPORT_LANGS, REPORT_LANGUAGE } from "./language";
 import { useRegenerateReport } from "./regenerate";
+import { reportLabel } from "./release";
+import { ReleaseButton, ReleaseState } from "./ReleaseControls";
+import { ReportContent } from "./ReportContent";
 import { reportScope } from "./scope";
 
 function fmtBytes(n: number): string {
@@ -109,7 +112,7 @@ function ReportName({ report: r }: { report: Report }) {
       <FormatTag format={r.format} />
       <span className="min-w-0">
         <span className="block font-medium whitespace-nowrap text-fg" title={r.filename}>
-          {REPORT_KIND[r.kind].label}
+          {reportLabel(r)}
           {r.lang !== "en" && <span className="ml-1.5 font-normal text-fg-muted">{REPORT_LANGUAGE[r.lang]}</span>}
         </span>
         {scope && <span className="block font-mono text-2xs text-fg-subtle @5xl:hidden">{scope}</span>}
@@ -225,7 +228,7 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
       <PanelHeader
         eyebrow="Deliverables"
         title="Reports"
-        info="An executive summary, a technical report, a tracker export, a delta or a closure letter — all built from the stored findings. The audit pack is one zip for an auditor: the authorization, who decided each step, what was tested and found; making one is recorded in the audit log."
+        info="An executive summary, a technical report, a tracker export, a delta or a closure letter — all built from the stored findings. The audit pack is one zip for an auditor: the authorization, who decided each step, what was tested and found; making one is recorded in the audit log. A generated report is a draft: its pages are marked Draft and client viewers do not see it until a person releases it. Generating it again makes the next version, which says what it replaces."
         actions={
           <span className="flex items-center gap-3">
             {newest && (
@@ -330,7 +333,10 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
                     <Td className="font-mono text-xs text-fg-muted">{reportScope(r) ?? "All targets"}</Td>
                     <Td className="text-right font-mono text-xs tabular-nums">{r.finding_count}</Td>
                     <Td>
-                      <Freshness report={r} />
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <ReleaseState report={r} />
+                        <Freshness report={r} />
+                      </span>
                     </Td>
                     <Td
                       className="font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums"
@@ -353,7 +359,9 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
                           </>
                         ) : (
                           <>
-                            <DownloadLink report={r} label />
+                            {/* An up-to-date draft the reader may release: that is its next step. */}
+                            {r.releasable && <ReleaseButton report={r} />}
+                            <DownloadLink report={r} label={!r.releasable} />
                             {canGenerate && (
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
@@ -414,7 +422,10 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
                       {timeOf(r.created_at)}
                     </Td>
                     <Td>
-                      <ReportName report={r} />
+                      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <ReportName report={r} />
+                        <ReleaseState report={r} />
+                      </span>
                     </Td>
                     <Td className="font-mono text-xs text-fg-muted">{reportScope(r) ?? "All targets"}</Td>
                     <Td className="text-right font-mono text-xs tabular-nums">{r.finding_count}</Td>
@@ -432,6 +443,7 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
           <Pagination {...historyPaging} />
         </section>
       )}
+      {canGenerate && <ReportContent projectId={projectId} />}
       <ExecutiveSummaryProposal projectId={projectId} />
     </Panel>
   );

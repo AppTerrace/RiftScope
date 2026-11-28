@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
+  Stamp,
   Stethoscope,
   UsersRound,
 } from "lucide-react";
@@ -107,6 +108,9 @@ export const ADMIN_NAV: NavItem[] = [
   { id: "notifications", label: "Notifications", to: "/admin/notifications", icon: Bell,
     group: "Admin", section: "Scanning", key: "m", permission: "system:manage",
     description: "Webhook and email channels, and the delivery log" },
+  { id: "report-identity", label: "Report identity", to: "/admin/report-identity", icon: Stamp,
+    group: "Admin", section: "Installation", key: "b", permission: "system:manage",
+    description: "The testing firm's name, logo and signatories on every report" },
   { id: "licensing", label: "Licensing & offline", to: "/admin/licensing", icon: KeyRound,
     group: "Admin", section: "Installation", key: "e", permission: "system:manage",
     description: "Signed licenses and offline content bundles" },

@@ -168,7 +168,10 @@ The `/gallery` page renders every token and component.
 - User creation, role and organization changes, activation, deactivation and
   password changes are written to the audit log. The recorded client address
   comes from the reverse proxy's `X-Real-IP`.
-- Generating a report needs `reports:generate` (Admin, Lead, Tester).
+- Generating a report needs `reports:generate` (Admin, Lead, Tester). A
+  generated report is a draft; releasing it needs `reports:release` (the same
+  roles) and a signed-in person. A client viewer, and anybody pinned to a
+  client's organization who cannot generate, sees released reports only.
 - **API tokens** (`Authorization: Bearer rs_…`) act as their owner but can
   never approve or grant — see below.
 

@@ -7,6 +7,7 @@ import { Route, Routes, useLocation } from "react-router-dom";
 import { toastStore } from "@/lib/toast";
 import type { Report } from "@/lib/types";
 import { renderApp, stubApi } from "@/test/harness";
+import { DRAFT, RELEASED } from "@/test/reports";
 import { ReportsPage } from "./ReportsPage";
 
 const base: Report = {
@@ -26,6 +27,7 @@ const base: Report = {
   generated_by_name: "Dana Lead",
   created_at: "2026-11-20T10:00:00Z",
   up_to_date: true,
+  ...RELEASED,
 };
 
 const REPORTS: Report[] = [
@@ -91,6 +93,15 @@ describe("ReportsPage", () => {
     expect(exec.queryByText("Out of date")).not.toBeInTheDocument();
     // Never the language's code.
     expect(screen.queryByText("ID")).not.toBeInTheDocument();
+  });
+
+  it("says of each report whether it is a draft or released, and its version", async () => {
+    page([base, { ...base, id: "r9", title: "Technical report", kind: "technical", ...DRAFT, version: 3 }]);
+    const released = within((await screen.findByText("Executive Summary")).closest("tr")!);
+    expect(released.getByText("Released")).toBeInTheDocument();
+    const draft = within(screen.getByText("Technical report", { selector: "span.font-medium" }).closest("tr")!);
+    expect(draft.getByText("Draft")).toBeInTheDocument();
+    expect(draft.getByText("v3")).toBeInTheDocument();
   });
 
   it("filters by project, by kind, and by what is typed", async () => {

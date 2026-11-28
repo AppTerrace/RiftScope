@@ -78,6 +78,27 @@ built before versions were released is in `README.md`, *Build phases*.
   how many findings a person confirmed, which engines ran, whether a model
   drafted anything. It no longer states that "a human reviewer … confirmed
   each finding" whatever happened.
+- **A report is the testing firm's, and a draft until it is released.**
+  Reports and letters no longer carry RiftScope as their author, letterhead
+  or signature: they carry the firm's name, logo, contact line,
+  confidentiality marking, cover text and signatories, set in **Admin →
+  Report identity** (the name falls back to the license's), and one line
+  "Produced with RiftScope". A generated report is now a **draft**: its PDF
+  and Word pages are marked Draft and client viewers neither see nor download
+  it until a person releases it (never an API token; `reports:release`,
+  held by Admin, Lead and Tester). Reports that existed before this version
+  count as released. Generating a report again makes the next **version**,
+  which says what it replaces. An administrator may require that another
+  person than the generator releases; off by default.
+- **The closure letter says what it is.** While findings remain open it is
+  headed "Status letter" and says it is not a closure; it is a "Closure
+  letter" only when none is open. It counts what is open, fixed and
+  verified, and accepted, and says "non-destructive" only where no scan
+  changed a target.
+- **Who accepted a risk.** Reports and letters name the account that accepted
+  a risk and its role. "By the client" is said only where the acceptance was
+  recorded as made on behalf of a named person of the client's — a new,
+  optional field when accepting a risk — and then that name is quoted.
 - The model for reading findings is now the **reading** seat (Admin → AI
   settings → *A model for each kind of work*); `RS_AI_BULK_MODEL` still
   works. Triage of a finding rated High or Critical, or of an unconfirmed
@@ -164,6 +185,19 @@ built before versions were released is in `README.md`, *Build phases*.
   imported finding says which tool it came from and who imported it, counts
   as a tester's own entry, and keeps Burp's request and answer as its proof,
   masked like the engine's. Nothing is sent to the target.
+- **What a person writes for a report.** A project's executive summary,
+  conclusion and limitations can be written by a person, per report
+  language, and are kept with the project; a report prints each under the
+  name of whoever saved it, and otherwise reads as before. The technical
+  report always has a limitations section — the person's text, then what the
+  scans' own records say was not tested — and gains a statement of what was
+  covered for each target, a list of the project's testers with their
+  qualifications, and a timeline of activity from the audit log. The AI
+  reporter's approved draft can be taken as the start of an executive
+  summary; nothing a model wrote is in a report until a person saves it.
+- **SysReptor export.** A technical report can be generated as a JSON file
+  that SysReptor's own client imports (`cat file | reptor finding`), for a
+  team that writes its report there.
 - **The application's design document.** A target takes its design document
   (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
   may do what, whose an object is, what a field may hold — each with the

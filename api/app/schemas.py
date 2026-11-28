@@ -1299,6 +1299,9 @@ class FindingOut(BaseModel):
     retest_evidence: str = ""
     risk_accepted_until: date | None
     risk_accepted_by: _uuid.UUID | None
+    # The client's person the risk was accepted on behalf of, as stated to
+    # whoever recorded it; "" where none was named.
+    risk_accepted_on_behalf_of: str = ""
     # Set while a false-positive rule (not a person) holds this finding as
     # false positive; see app/suppressions.py.
     suppressed_by_rule_id: _uuid.UUID | None = None
@@ -1505,6 +1508,10 @@ class RiskAcceptIn(BaseModel):
     until: date
     # Why the risk is accepted, on record with the approver: never left blank.
     reason: str = Field(min_length=1, max_length=2000)
+    # The client's person on whose behalf the risk is accepted — their name
+    # and position, as stated to whoever records it. Optional: left out, the
+    # record says only who accepted here, and no letter says "the client".
+    on_behalf_of: str = Field(default="", max_length=200)
 
     @field_validator("reason")
     @classmethod
@@ -1513,6 +1520,11 @@ class RiskAcceptIn(BaseModel):
         if not v:
             raise ValueError("Say why the risk is accepted")
         return v
+
+    @field_validator("on_behalf_of")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
 
 
 class ManualFindingIn(BaseModel):
@@ -1928,6 +1940,160 @@ class ReportOut(BaseModel):
     # The findings it lists, and their status, severity and priority, are still
     # what a report of the same scope would list now (app/reporting/freshness.py).
     up_to_date: bool = True
+    # Which issue of its deliverable it is, and the one it replaces
+    # (app/reporting/release.py). ``superseded``: a later version exists.
+    version: int = 1
+    replaces_report_id: _uuid.UUID | None = None
+    superseded: bool = False
+    # "draft" until a person releases it, then "released" with who and when.
+    # ``released_by_name`` is empty on a report from before releases were
+    # recorded. ``releasable``: the reader may release it now.
+    status: Literal["draft", "released"] = "draft"
+    released_at: datetime | None = None
+    released_by_name: str = ""
+    releasable: bool = False
+
+
+class SignatoryIO(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    title: str = Field(default="", max_length=120)
+
+    @field_validator("name", "title")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+    @field_validator("name")
+    @classmethod
+    def _named(cls, v: str) -> str:
+        if not v:
+            raise ValueError("A signatory has a name")
+        return v
+
+
+class PerLanguage(BaseModel):
+    """A text the firm writes in each language its reports come in."""
+
+    en: str = Field(default="", max_length=400)
+    id: str = Field(default="", max_length=400)
+
+    @field_validator("en", "id")
+    @classmethod
+    def _trimmed(cls, v: str) -> str:
+        return v.strip()
+
+
+class ReportIdentityIn(BaseModel):
+    """Whose reports these are (app/report_identity.py)."""
+
+    # Empty follows the name the license was issued to.
+    firm_name: str = Field(default="", max_length=200)
+    contact_line: str = Field(default="", max_length=400)
+    # Empty in a language keeps the built-in word (CONFIDENTIAL / RAHASIA).
+    confidentiality: PerLanguage = Field(default_factory=PerLanguage)
+    cover_text: PerLanguage = Field(default_factory=PerLanguage)
+    signatories: list[SignatoryIO] = Field(default_factory=list, max_length=4)
+    require_separate_releaser: bool = False
+
+    @field_validator("firm_name", "contact_line")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+    @field_validator("confidentiality")
+    @classmethod
+    def _short_marking(cls, v: PerLanguage) -> PerLanguage:
+        if len(v.en) > 60 or len(v.id) > 60:
+            raise ValueError("A confidentiality marking is at most 60 characters")
+        return v
+
+
+class ReportIdentityOut(BaseModel):
+    firm_name: str
+    # What the name falls back to: the organization of the installed license.
+    license_name: str
+    contact_line: str
+    confidentiality: PerLanguage
+    cover_text: PerLanguage
+    signatories: list[SignatoryIO]
+    has_logo: bool
+    logo_content_type: str
+    require_separate_releaser: bool
+    updated_at: datetime | None
+    updated_by_name: str
+
+
+class ReportTextIn(BaseModel):
+    # Empty removes the text: the generated one, where there is one, stands again.
+    text: str = Field(default="", max_length=20000)
+    # The approved AI draft the text was started from, where it was.
+    from_proposal_id: _uuid.UUID | None = None
+
+
+class ReportTextOut(BaseModel):
+    section: str
+    lang: ReportLang
+    text: str
+    written_by_name: str
+    updated_at: datetime
+    from_proposal_id: _uuid.UUID | None = None
+
+
+class ReportDraftOut(BaseModel):
+    """The reporter agent's approved draft, as a text to start from."""
+
+    proposal_id: _uuid.UUID
+    text: str
+    approved_by_name: str
+    approved_at: datetime | None
+    # "heuristic" where the built-in form wrote it, else the model's mode.
+    mode: str
+
+
+class ProjectTesterIn(BaseModel):
+    user_id: _uuid.UUID
+    role_in_test: str = Field(default="", max_length=120)
+    qualifications: str = Field(default="", max_length=1000)
+
+    @field_validator("role_in_test")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+    @field_validator("qualifications")
+    @classmethod
+    def _trimmed(cls, v: str) -> str:
+        return v.strip()
+
+
+class ProjectTesterUpdate(BaseModel):
+    role_in_test: str = Field(default="", max_length=120)
+    qualifications: str = Field(default="", max_length=1000)
+
+    @field_validator("role_in_test")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+    @field_validator("qualifications")
+    @classmethod
+    def _trimmed(cls, v: str) -> str:
+        return v.strip()
+
+
+class ProjectTesterOut(BaseModel):
+    id: _uuid.UUID
+    user_id: _uuid.UUID
+    name: str
+    account_role: str
+    role_in_test: str
+    qualifications: str
+
+
+class TesterCandidateOut(BaseModel):
+    id: _uuid.UUID
+    name: str
+    role: str
 
 
 # ── Phase 7: on-prem & offline ───────────────────────────────────────────────

@@ -9,6 +9,7 @@ import type { FindingRow, Project, Report, ScanRow } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 import { entitlements } from "@/test/entitlements";
 import { apiError, renderApp, stubApi } from "@/test/harness";
+import { RELEASED } from "@/test/reports";
 import { ProjectDetailPage } from "./ProjectDetailPage";
 
 const project = (over: Partial<Project> = {}): Project => ({
@@ -97,6 +98,7 @@ const REPORT: Report = {
   generated_by_name: "Admin",
   created_at: "2026-01-03T00:00:00Z",
   up_to_date: true,
+  ...RELEASED,
 };
 
 const scan = (over: Partial<ScanRow>): ScanRow => ({

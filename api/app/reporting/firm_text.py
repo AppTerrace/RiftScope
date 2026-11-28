@@ -1,0 +1,524 @@
+"""The words of the firm's parts of a report, in English and Indonesian.
+
+The strings of what reporting/firm.py puts in the dataset — the letterhead
+and signature, a person's texts, the testers, the timeline, the statement of
+what was covered, the limitations and who accepted which risk — and the
+sentences made from them. Both renderers (html.py, docx_report.py) ask here,
+so a PDF and a Word report say the same thing.
+
+Every sentence is made from a figure the dataset already holds. Nothing is
+counted here.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+STRINGS: dict[str, dict[str, str]] = {
+    # Whose document it is.
+    "common.produced_with": {"en": "Produced with RiftScope", "id": "Dibuat dengan RiftScope"},
+    "common.version": {"en": "Version", "id": "Versi"},
+    "version.replaces": {
+        "en": "replaces version {n} of {date}",
+        "id": "menggantikan versi {n} tertanggal {date}",
+    },
+    "draft.mark": {"en": "Draft", "id": "Draf"},
+    "draft.header": {
+        "en": "Draft — not released",
+        "id": "Draf — belum dirilis",
+    },
+    # The letter that is a closure only when nothing is open.
+    "title.status_letter": {"en": "Assessment Status Letter", "id": "Surat Status Penilaian"},
+    "status.subject": {
+        "en": "Subject: Status of the security assessment — {eng}",
+        "id": "Perihal: Status penilaian keamanan — {eng}",
+    },
+    "closure.body1_firm": {
+        "en": "This letter confirms that {firm} has completed the authorized security "
+        "assessment of {org}, conducted under the project “{eng}” during {window}.",
+        "id": "Surat ini mengonfirmasi bahwa {firm} telah menyelesaikan penilaian keamanan "
+        "yang terotorisasi atas {org}, yang dilaksanakan dalam proyek “{eng}” selama {window}.",
+    },
+    "status.body1": {
+        "en": "This letter states where the authorized security assessment of {org}, "
+        "conducted under the project “{eng}” during {window}, stands at its date. It is not "
+        "a closure: findings remain open.",
+        "id": "Surat ini menyatakan posisi penilaian keamanan yang terotorisasi atas {org}, "
+        "yang dilaksanakan dalam proyek “{eng}” selama {window}, pada tanggal surat ini. Surat "
+        "ini bukan penutupan: masih ada temuan yang terbuka.",
+    },
+    "status.body1_firm": {
+        "en": "This letter states where the authorized security assessment of {org} stands "
+        "at its date. {firm} conducted it under the project “{eng}” during {window}. It is "
+        "not a closure: findings remain open.",
+        "id": "Surat ini menyatakan posisi penilaian keamanan yang terotorisasi atas {org} "
+        "pada tanggal surat ini. {firm} melaksanakannya dalam proyek “{eng}” selama {window}. "
+        "Surat ini bukan penutupan: masih ada temuan yang terbuka.",
+    },
+    "closure.body3_destructive": {
+        "en": "All testing was conducted against ownership-verified targets within the "
+        "authorized window and was scope-enforced throughout. Tests that change state on a "
+        "target ran only where the Rules of Engagement authorize destructive testing and a "
+        "person approved the scan for it.",
+        "id": "Seluruh pengujian dilakukan terhadap target yang kepemilikannya terverifikasi "
+        "dalam jendela yang diotorisasi dan dibatasi ruang lingkupnya sepanjang waktu. "
+        "Pengujian yang mengubah keadaan target hanya dijalankan jika Rules of Engagement "
+        "mengizinkan pengujian destruktif dan seseorang menyetujui pemindaian untuk itu.",
+    },
+    "closure.open": {"en": "Open", "id": "Terbuka"},
+    "closure.signed_for": {"en": "For {firm}", "id": "Untuk dan atas nama {firm}"},
+    # Who accepted which risk.
+    "sec.acceptances": {"en": "Accepted risks", "id": "Risiko yang diterima"},
+    "accept.text": {
+        "en": "Each of these findings is formally risk-accepted. The table names who "
+        "accepted it and in what capacity, as recorded in the product, and, where one was "
+        "recorded, the person it was accepted on behalf of.",
+        "id": "Setiap temuan berikut diterima sebagai risiko secara formal. Tabel menyebutkan "
+        "siapa yang menerimanya dan dalam kapasitas apa, sebagaimana tercatat dalam produk, "
+        "serta pihak yang diwakili, bila ada yang dicatat.",
+    },
+    "accept.col.by": {"en": "Accepted by", "id": "Diterima oleh"},
+    "accept.col.behalf": {"en": "On behalf of", "id": "Atas nama"},
+    "accept.col.until": {"en": "Until", "id": "Hingga"},
+    "accept.lead": {"en": "Of the risk acceptances:", "id": "Dari penerimaan risiko tersebut:"},
+    "accept.by": {
+        "en": "{n} accepted by {name} ({role}).",
+        "id": "{n} diterima oleh {name} ({role}).",
+    },
+    "accept.client": {
+        "en": "{n} accepted by the client, in the person of {client}, as stated to {name} "
+        "({role}), who recorded it.",
+        "id": "{n} diterima oleh klien, melalui {client}, sebagaimana disampaikan kepada "
+        "{name} ({role}) yang mencatatnya.",
+    },
+    "accept.client_only": {
+        "en": "{n} accepted by the client, in the person of {client}.",
+        "id": "{n} diterima oleh klien, melalui {client}.",
+    },
+    "accept.unknown": {
+        "en": "{n} with no accepting person on record.",
+        "id": "{n} tanpa catatan siapa yang menerimanya.",
+    },
+    # What a person wrote.
+    "sec.exec_summary": {"en": "Executive summary", "id": "Ringkasan eksekutif"},
+    "sec.conclusion": {"en": "Conclusion", "id": "Kesimpulan"},
+    "sec.limitations": {"en": "Limitations", "id": "Keterbatasan"},
+    "written.by": {"en": "Written by {name}, {date}", "id": "Ditulis oleh {name}, {date}"},
+    # Limitations, from the engine's records.
+    "lim.engine": {
+        "en": "From the engine's records",
+        "id": "Dari catatan mesin pemindai",
+    },
+    "lim.engine_text": {
+        "en": "What the engine's own records say was not tested. Each figure is the one the "
+        "method paragraph, the coverage table or the test coverage appendix of this report "
+        "states.",
+        "id": "Apa yang menurut catatan mesin pemindai sendiri tidak diuji. Setiap angka "
+        "adalah angka yang dinyatakan paragraf metode, tabel cakupan, atau lampiran cakupan "
+        "pengujian laporan ini.",
+    },
+    "lim.scope": {
+        "en": "The report covers {n} of the {m} targets registered in the project; the "
+        "others are not part of it.",
+        "id": "Laporan ini mencakup {n} dari {m} target yang terdaftar dalam proyek; target "
+        "lainnya tidak termasuk.",
+    },
+    "lim.none_scanned": {
+        "en": "No scan completed for {n} target(s) of the report: {hosts}.",
+        "id": "Tidak ada pemindaian yang selesai untuk {n} target laporan ini: {hosts}.",
+    },
+    "lim.incomplete": {
+        "en": "The tests of {n} target(s) did not run to the end: {hosts}.",
+        "id": "Pengujian atas {n} target tidak berjalan sampai selesai: {hosts}.",
+    },
+    "lim.places": {
+        "en": "Of {known} place(s) a value can be put in, {n} were not tested.",
+        "id": "Dari {known} tempat yang dapat diisi nilai, {n} tidak diuji.",
+    },
+    "lim.cases": {
+        "en": "Of the method's test cases across the targets, {not_tested} were not tested, "
+        "{incomplete} did not finish and {person} are left to a person.",
+        "id": "Dari kasus uji metode pada seluruh target, {not_tested} tidak diuji, "
+        "{incomplete} tidak selesai, dan {person} menjadi tugas orang.",
+    },
+    "lim.design": {
+        "en": "Of the rules the design documents state, {n} were not tested and {person} are "
+        "left to a person.",
+        "id": "Dari aturan yang dinyatakan dokumen desain, {n} tidak diuji dan {person} "
+        "menjadi tugas orang.",
+    },
+    "lim.leads": {
+        "en": "{n} lead(s) an engine reported without being sure were not reviewed by a person.",
+        "id": "{n} petunjuk yang dilaporkan mesin pemindai tanpa keyakinan penuh belum "
+        "ditinjau oleh seseorang.",
+    },
+    "lim.not_observed": {
+        "en": "{n} finding(s) reported earlier were not seen by the latest scan and have not "
+        "been verified as fixed.",
+        "id": "{n} temuan yang dilaporkan sebelumnya tidak terlihat pada pemindaian terakhir "
+        "dan belum diverifikasi telah diperbaiki.",
+    },
+    "lim.nothing": {
+        "en": "The engine's records hold nothing that was planned and not tested. That is a "
+        "statement about the scans, not about what no scan tests.",
+        "id": "Catatan mesin pemindai tidak memuat hal yang direncanakan tetapi tidak diuji. "
+        "Ini pernyataan tentang pemindaian, bukan tentang hal yang tidak diuji pemindaian "
+        "mana pun.",
+    },
+    # The statement of what was covered against the scope.
+    "sec.totality": {"en": "Statement of coverage", "id": "Pernyataan cakupan"},
+    "tot.all": {
+        "en": "This report covers every target registered in the project ({m}).",
+        "id": "Laporan ini mencakup setiap target yang terdaftar dalam proyek ({m}).",
+    },
+    "tot.some": {
+        "en": "This report covers {n} of the {m} targets registered in the project.",
+        "id": "Laporan ini mencakup {n} dari {m} target yang terdaftar dalam proyek.",
+    },
+    "tot.text": {
+        "en": "For each target: whether the tests of its latest run ran to the end, and how "
+        "the test cases of the method stand. A case left to a person is one no scan tests; "
+        "the test coverage appendix names each.",
+        "id": "Untuk setiap target: apakah pengujian pada putaran terakhirnya berjalan sampai "
+        "selesai, dan posisi kasus uji metode. Kasus yang menjadi tugas orang adalah kasus "
+        "yang tidak diuji pemindaian mana pun; lampiran cakupan pengujian menyebutkannya "
+        "satu per satu.",
+    },
+    "tot.col.tests": {"en": "Tests", "id": "Pengujian"},
+    "tot.col.tested": {"en": "Tested", "id": "Diuji"},
+    "tot.col.found": {"en": "Found", "id": "Temuan"},
+    "tot.col.unfinished": {"en": "Not finished", "id": "Tidak selesai"},
+    "tot.col.not_tested": {"en": "Not tested", "id": "Tidak diuji"},
+    "tot.col.person": {"en": "Left to a person", "id": "Tugas orang"},
+    "tot.state.complete": {"en": "Ran to the end", "id": "Berjalan sampai selesai"},
+    "tot.state.incomplete": {"en": "Did not run to the end", "id": "Tidak sampai selesai"},
+    "tot.state.none": {"en": "No completed scan", "id": "Belum ada pemindaian selesai"},
+    # Testers.
+    "sec.testers": {"en": "Testers", "id": "Penguji"},
+    "testers.name": {"en": "Name", "id": "Nama"},
+    "testers.role": {"en": "Role in the test", "id": "Peran dalam pengujian"},
+    "testers.qualifications": {"en": "Qualifications", "id": "Kualifikasi"},
+    "n.tester.one": {"en": "{n} tester", "id": "{n} penguji"},
+    "n.tester.many": {"en": "{n} testers", "id": "{n} penguji"},
+    # Timeline.
+    "sec.timeline": {"en": "Timeline of activity", "id": "Linimasa kegiatan"},
+    "n.entry.one": {"en": "{n} entry", "id": "{n} entri"},
+    "n.entry.many": {"en": "{n} entries", "id": "{n} entri"},
+    "tl.text": {
+        "en": "From the audit log: what was done, when (UTC) and by whom. One line an event.",
+        "id": "Dari log audit: apa yang dilakukan, kapan (UTC), dan oleh siapa. Satu baris "
+        "untuk satu peristiwa.",
+    },
+    "tl.left_out": {
+        "en": "{n} earlier entries are not listed here; the audit log holds them.",
+        "id": "{n} entri yang lebih lama tidak dicantumkan di sini; log audit menyimpannya.",
+    },
+    "tl.when": {"en": "When (UTC)", "id": "Waktu (UTC)"},
+    "tl.what": {"en": "Event", "id": "Peristiwa"},
+    "tl.who": {"en": "By", "id": "Oleh"},
+    "tl.project.roe_upload": {
+        "en": "Rules of Engagement uploaded",
+        "id": "Rules of Engagement diunggah",
+    },
+    "tl.project.activate": {"en": "Project activated", "id": "Proyek diaktifkan"},
+    "tl.project.close": {"en": "Project closed", "id": "Proyek ditutup"},
+    "tl.project.destructive_authorize": {
+        "en": "Destructive testing authorized",
+        "id": "Pengujian destruktif diotorisasi",
+    },
+    "tl.project.destructive_revoke": {
+        "en": "Authorization of destructive testing withdrawn",
+        "id": "Otorisasi pengujian destruktif dicabut",
+    },
+    "tl.verified": {
+        "en": "Ownership verified ({method})",
+        "id": "Kepemilikan terverifikasi ({method})",
+    },
+    "tl.method.dns_txt": {"en": "DNS record", "id": "catatan DNS"},
+    "tl.method.well_known": {"en": "file on the site", "id": "berkas pada situs"},
+    "tl.target.verify.letter_approve": {
+        "en": "Ownership verified (signed letter approved)",
+        "id": "Kepemilikan terverifikasi (surat bertanda tangan disetujui)",
+    },
+    "tl.target.verification_revoke": {
+        "en": "Ownership verification revoked",
+        "id": "Verifikasi kepemilikan dicabut",
+    },
+    "tl.pentest.start": {"en": "Pentest started", "id": "Pentest dimulai"},
+    "tl.pentest.close": {"en": "Pentest closed", "id": "Pentest ditutup"},
+    "tl.engagement.approve": {
+        "en": "Engagement approved: its rounds may start within its limits",
+        "id": "Engagement disetujui: putarannya boleh dimulai dalam batasnya",
+    },
+    "tl.scan.plan": {"en": "Scan planned ({profile})", "id": "Pemindaian direncanakan ({profile})"},
+    "tl.scan.plan_destructive": {
+        "en": "Scan planned ({profile}), with tests that change the target",
+        "id": "Pemindaian direncanakan ({profile}), dengan pengujian yang mengubah target",
+    },
+    "tl.scan.approve": {"en": "Scan approved", "id": "Pemindaian disetujui"},
+    "tl.scan.reject": {"en": "Scan plan rejected", "id": "Rencana pemindaian ditolak"},
+    "tl.scan.scheduled": {
+        "en": "Scan started by its schedule",
+        "id": "Pemindaian dimulai oleh jadwalnya",
+    },
+    "tl.scan.completed": {
+        "en": "Scan run to the end ({requests} requests)",
+        "id": "Pemindaian berjalan sampai selesai ({requests} permintaan)",
+    },
+    "tl.scan.partial": {
+        "en": "Scan ended before all of its tests finished ({requests} requests)",
+        "id": "Pemindaian berakhir sebelum semua pengujiannya selesai ({requests} permintaan)",
+    },
+    "tl.scan.failed": {"en": "Scan failed", "id": "Pemindaian gagal"},
+    "tl.scan.killed": {
+        "en": "Scan stopped ({requests} requests)",
+        "id": "Pemindaian dihentikan ({requests} permintaan)",
+    },
+    "tl.scan.cancelled": {"en": "Scan cancelled", "id": "Pemindaian dibatalkan"},
+    "tl.scan.ended": {"en": "Scan ended", "id": "Pemindaian berakhir"},
+    "tl.scan.stop": {"en": "Stop of the scan asked for", "id": "Penghentian pemindaian diminta"},
+    "tl.scan.interrupted": {
+        "en": "Scan interrupted: its executor was lost",
+        "id": "Pemindaian terputus: pelaksananya hilang",
+    },
+    "tl.finding.retest_start": {
+        "en": "Retest of a finding started",
+        "id": "Uji ulang sebuah temuan dimulai",
+    },
+    "tl.retest.reproduced": {
+        "en": "Retest ended: the finding was seen again",
+        "id": "Uji ulang selesai: temuan terlihat lagi",
+    },
+    "tl.retest.not_reproduced": {
+        "en": "Retest ended: the finding was not seen again",
+        "id": "Uji ulang selesai: temuan tidak terlihat lagi",
+    },
+    "tl.retest.undecided": {
+        "en": "Retest ended without deciding",
+        "id": "Uji ulang selesai tanpa keputusan",
+    },
+}
+
+
+def _t(lang: str, key: str, **fmt: object) -> str:
+    from app.reporting.i18n import t
+
+    return t(lang, key, **fmt)
+
+
+def firm_name(dataset: dict) -> str:
+    """The testing firm's name as the report carries it, or ""."""
+    return str((dataset.get("identity") or {}).get("firm_name") or "")
+
+
+def marking(dataset: dict, lang: str) -> str:
+    """The confidentiality marking: the firm's own, or the built-in word."""
+    own = str((dataset.get("identity") or {}).get("confidentiality") or "").strip()
+    return own or _t(lang, "common.confidential")
+
+
+def footer(dataset: dict, lang: str) -> str:
+    """The running footer: the firm's name before the standing sentence."""
+    firm = firm_name(dataset)
+    line = _t(lang, "common.footer")
+    return f"{firm} · {line}" if firm else line
+
+
+def is_closure(stats: dict) -> bool:
+    """Whether a letter about these findings is a closure: none is open."""
+    return int(stats.get("open", 0)) == 0
+
+
+def title_for(lang: str, kind: str, stats: dict) -> str:
+    """A report's title. The letter is headed for what it is: a closure
+    letter only when no finding remains open, a status letter otherwise."""
+    if kind == "closure" and not is_closure(stats):
+        return _t(lang, "title.status_letter")
+    return _t(lang, f"title.{kind}")
+
+
+def letter_subject(lang: str, stats: dict, project_name: str) -> str:
+    key = "closure.subject" if is_closure(stats) else "status.subject"
+    return _t(lang, key, eng=project_name)
+
+
+def letter_opening(dataset: dict, lang: str, window: str) -> str:
+    """The letter's first paragraph: who assessed what, and — while findings
+    are open — that this is not a closure. With no firm named, nobody is said
+    to have conducted the assessment."""
+    eng = dataset["project"]
+    firm = firm_name(dataset)
+    key = "closure.body1" if is_closure(dataset["stats"]) else "status.body1"
+    if firm:
+        key += "_firm"
+    return _t(lang, key, firm=firm, org=eng["organization"], eng=eng["name"], window=window)
+
+
+def letter_method(dataset: dict, lang: str) -> str:
+    """The letter's sentence about how the testing was held to its limits.
+    "Non-destructive" is said only where no scan carried the destructive
+    authorization, as in the method paragraph."""
+    destructive = (dataset.get("coverage") or {}).get("destructive")
+    return _t(lang, "closure.body3_destructive" if destructive else "closure.body3")
+
+
+def capacity(entry: dict, firm: str = "") -> str:
+    """In what capacity a risk was accepted: the accepting account's role,
+    and whose it is where the firm is named."""
+    role = entry.get("capacity") or ""
+    return f"{role}, {firm}" if role and firm else role
+
+
+def acceptance_text(lang: str, acceptances: list[dict] | None, firm: str = "") -> str:
+    """Who accepted the accepted risks, in sentences. "By the client" is said
+    only of an acceptance recorded as made on behalf of a person of the
+    client's; every other one names the account that accepted and its role."""
+    if not acceptances:
+        return ""
+    groups: dict[tuple[str, str, str], int] = {}
+    for a in acceptances:
+        key = (a.get("accepted_by") or "", capacity(a, firm), a.get("on_behalf_of") or "")
+        groups[key] = groups.get(key, 0) + 1
+    parts = [_t(lang, "accept.lead")]
+    for (name, role, client), n in groups.items():
+        if client and name:
+            parts.append(_t(lang, "accept.client", n=n, client=client, name=name, role=role))
+        elif client:
+            parts.append(_t(lang, "accept.client_only", n=n, client=client))
+        elif name:
+            parts.append(_t(lang, "accept.by", n=n, name=name, role=role))
+        else:
+            parts.append(_t(lang, "accept.unknown", n=n))
+    return " ".join(parts)
+
+
+def version_line(dataset: dict, lang: str, fmt_date) -> str:
+    """ "2 · replaces version 1 of 12 Nov 2026", or "" before versions."""
+    meta = dataset.get("meta") or {}
+    version = meta.get("report_version")
+    if not version:
+        return ""
+    line = str(version)
+    replaced = meta.get("replaces")
+    if replaced:
+        line += " · " + _t(
+            lang,
+            "version.replaces",
+            n=replaced.get("version"),
+            date=fmt_date(replaced.get("generated_at")),
+        )
+    return line
+
+
+def written_mark(lang: str, piece: dict, fmt_date) -> str:
+    """The line under a text a person wrote: who, and when it was saved."""
+    return _t(lang, "written.by", name=piece.get("by") or "—", date=fmt_date(piece.get("at")))
+
+
+def paragraphs(text: str) -> list[str]:
+    """A person's text as paragraphs: split at empty lines; a single line
+    break stays inside its paragraph."""
+    return [p.strip() for p in text.replace("\r\n", "\n").split("\n\n") if p.strip()]
+
+
+def totality_line(dataset: dict, lang: str) -> str:
+    scope = dataset.get("scope") or {}
+    n, m = scope.get("targets_in_report", 0), scope.get("targets_in_project", 0)
+    return _t(lang, "tot.all" if scope.get("all_targets", True) else "tot.some", n=n, m=m)
+
+
+def case_counts(cases: dict | None) -> dict[str, int] | None:
+    """The method's cases of one target in the five figures the statement
+    prints, from the coverage matrix's own summary."""
+    if not cases:
+        return None
+    return {
+        "tested": cases.get("tested", 0) + cases.get("by_hand", 0) + cases.get("partly", 0),
+        "found": cases.get("finding", 0),
+        "unfinished": cases.get("incomplete", 0),
+        "not_tested": cases.get("not_tested", 0),
+        "person": cases.get("person", 0),
+    }
+
+
+def limitation_lines(dataset: dict, lang: str) -> list[str]:
+    """What the engine's records say was not tested, one sentence a kind.
+    Every figure is one another part of the report states: the scope, the
+    statement of coverage, the method paragraph's places and design rules,
+    the coverage matrix's summaries, and the counts of leads and of findings
+    the latest scan did not see."""
+    lines: list[str] = []
+    scope = dataset.get("scope") or {}
+    if scope and not scope.get("all_targets", True):
+        lines.append(
+            _t(
+                lang,
+                "lim.scope",
+                n=scope.get("targets_in_report", 0),
+                m=scope.get("targets_in_project", 0),
+            )
+        )
+    rows = dataset.get("totality") or []
+    for state, key in (("none", "lim.none_scanned"), ("incomplete", "lim.incomplete")):
+        hosts = [r["hostname"] for r in rows if r["state"] == state]
+        if hosts:
+            shown = ", ".join(hosts[:8]) + (f" +{len(hosts) - 8}" if len(hosts) > 8 else "")
+            lines.append(_t(lang, key, n=len(hosts), hosts=shown))
+    coverage = dataset.get("coverage") or {}
+    if coverage.get("places_not_tested"):
+        lines.append(
+            _t(
+                lang,
+                "lim.places",
+                known=coverage.get("places_known", 0),
+                n=coverage["places_not_tested"],
+            )
+        )
+    summaries = [m["summary"] for m in dataset.get("methodology") or []]
+    not_tested = sum(s.get("not_tested", 0) for s in summaries)
+    incomplete = sum(s.get("incomplete", 0) for s in summaries)
+    person = sum(s.get("person", 0) for s in summaries)
+    if not_tested or incomplete or person:
+        lines.append(
+            _t(lang, "lim.cases", not_tested=not_tested, incomplete=incomplete, person=person)
+        )
+    if coverage.get("design_not_tested") or coverage.get("design_for_person"):
+        lines.append(
+            _t(
+                lang,
+                "lim.design",
+                n=coverage.get("design_not_tested", 0),
+                person=coverage.get("design_for_person", 0),
+            )
+        )
+    stats = dataset.get("stats") or {}
+    if stats.get("leads"):
+        lines.append(_t(lang, "lim.leads", n=stats["leads"]))
+    if stats.get("not_observed"):
+        lines.append(_t(lang, "lim.not_observed", n=stats["not_observed"]))
+    return lines or [_t(lang, "lim.nothing")]
+
+
+def timeline_when(iso: str | None) -> str:
+    """A moment as the timeline writes it: the day and the minute, in UTC."""
+    if not iso:
+        return "—"
+    try:
+        from datetime import UTC
+
+        return datetime.fromisoformat(iso).astimezone(UTC).strftime("%d %b %Y %H:%M")
+    except ValueError:
+        return iso
+
+
+def timeline_what(lang: str, entry: dict) -> str:
+    """One event of the timeline as a line, with its target where it has one."""
+    fill = dict(entry.get("fill") or {})
+    if "method" in fill:
+        fill["method"] = _t(lang, f"tl.method.{fill['method']}")
+    if "profile" in fill:
+        fill["profile"] = _t(lang, f"profile.{fill['profile']}") if fill["profile"] else "—"
+    if "requests" in fill:
+        fill["requests"] = f"{int(fill['requests']):,}"
+    line = _t(lang, entry["key"], **fill)
+    return f"{line} — {entry['target']}" if entry.get("target") else line

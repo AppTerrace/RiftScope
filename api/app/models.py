@@ -862,6 +862,13 @@ class Finding(TimestampMixin, Base):
     risk_accepted_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
+    # The client's person on whose behalf the risk was accepted, as stated to
+    # whoever recorded it; "" where none was named. Written with each
+    # acceptance and read only while the finding stands accepted: it is what a
+    # letter quotes when it says who accepted (app/reporting/firm.py).
+    risk_accepted_on_behalf_of: Mapped[str] = mapped_column(
+        String(200), nullable=False, default="", server_default=""
+    )
     # The acceptance date the "expiring soon" notice was last sent for, so the
     # hourly sweep announces each acceptance once (app/risk_acceptance.py).
     risk_expiry_notified_until: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -1428,8 +1435,110 @@ class Report(TimestampMixin, Base):
         ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
     )
     generated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    # Which issue of its deliverable this is (app/reporting/release.py): the
+    # same kind, format, language and targets, generated again, is the next
+    # version, and names the one it replaces.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    replaces_report_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
+    )
+    # A report is a draft until a person releases it. ``released_by`` is empty
+    # on a report from before releases were recorded.
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    released_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # The same document with "Draft" across every page: what a download gets
+    # until the report is released. Empty for a data export, which is never
+    # marked, and dropped at release.
+    draft_data: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
 
     generator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[generated_by])
+    releaser: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[released_by])
+
+
+class ReportSettingsRow(Base):
+    """Single-row store for whose reports these are: the testing firm's name,
+    logo, contact line, confidentiality marking, signatories and cover text,
+    set by an administrator (app/report_identity.py). One installation is one
+    testing firm. An empty name follows the license's; a report made with
+    nothing set names no author at all."""
+
+    __tablename__ = "report_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    firm_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    contact_line: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    # {"en": …, "id": …}: the words are the firm's, in each language it writes in.
+    confidentiality: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    cover_text: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    # [{"name": …, "title": …}], in the order they sign.
+    signatories: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    logo: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    logo_content_type: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    # Whether the person who releases a report must be another than the one
+    # who generated it. Off unless an administrator turns it on.
+    require_separate_releaser: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class ProjectReportText(TimestampMixin, Base):
+    """What a person wrote for a project's reports: its executive summary,
+    conclusion or limitations, in one language. Kept with the project, so a
+    report generated again carries it. One row per (project, section,
+    language); the last person to save it is the one the report names."""
+
+    __tablename__ = "project_report_texts"
+    __table_args__ = (
+        UniqueConstraint("project_id", "section", "lang", name="uq_project_report_text"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    section: Mapped[str] = mapped_column(String(32), nullable=False)
+    lang: Mapped[str] = mapped_column(String(8), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    written_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    # The approved AI draft the text was started from, where it was: a record
+    # of where the words began, not of who answers for them.
+    from_proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ai_proposals.id", ondelete="SET NULL"), nullable=True
+    )
+
+    writer: Mapped["User"] = relationship(lazy="joined", foreign_keys=[written_by])
+
+
+class ProjectTester(TimestampMixin, Base):
+    """A person who tested in a project: an account of the installation, what
+    they did in the test, and their qualifications as the firm states them.
+    The technical report's "Testers" section is this list."""
+
+    __tablename__ = "project_testers"
+    __table_args__ = (UniqueConstraint("project_id", "user_id", name="uq_project_tester"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    role_in_test: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    qualifications: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    added_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+    user: Mapped["User"] = relationship(lazy="joined", foreign_keys=[user_id])
 
 
 class OfflineBundle(TimestampMixin, Base):

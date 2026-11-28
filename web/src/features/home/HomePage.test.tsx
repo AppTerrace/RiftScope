@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FindingRow, FindingSummary, FindingViewCounts, Report, Role } from "@/lib/types";
 import { renderApp, stubApi } from "@/test/harness";
+import { RELEASED } from "@/test/reports";
 import {
   ACTIVE,
   API,
@@ -109,6 +110,7 @@ const REPORT: Report = {
   generated_by_name: "Dana Lead",
   created_at: at(-1),
   up_to_date: true,
+  ...RELEASED,
 };
 
 /** The API as the sample workspace answers it. */

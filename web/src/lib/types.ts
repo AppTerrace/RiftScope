@@ -751,6 +751,9 @@ export interface Finding {
   retest_evidence?: string;
   risk_accepted_until: string | null;
   risk_accepted_by: string | null;
+  /** The client's person the risk was accepted on behalf of, as stated to
+   *  whoever recorded it; "" where none was named. */
+  risk_accepted_on_behalf_of?: string;
   /** Set while a false-positive rule (not a person) holds this as false positive. */
   suppressed_by_rule_id?: string | null;
   /** A lead, not yet a finding (see FindingRow.lead). */
@@ -929,7 +932,7 @@ export interface FindingRemediation {
 // ── Phase 6: reporting ─────────────────────────────────────────────────────
 
 export type ReportKind = "executive" | "technical" | "tracker" | "delta" | "closure";
-export type ReportFormat = "pdf" | "docx" | "sarif" | "json" | "csv" | "xlsx" | "jira";
+export type ReportFormat = "pdf" | "docx" | "sarif" | "json" | "csv" | "xlsx" | "jira" | "sysreptor";
 export type ReportLang = "en" | "id";
 
 export interface Report {
@@ -953,6 +956,19 @@ export interface Report {
   up_to_date: boolean;
   /** Set where reports of several projects are listed together (GET /reports). */
   project_name?: string;
+  /** Which issue of its deliverable it is, and the one it replaces. */
+  version: number;
+  replaces_report_id: string | null;
+  /** A later version of the same deliverable exists. */
+  superseded: boolean;
+  /** A draft until a person releases it; a client viewer is shown released
+   *  reports only. `released_by_name` is empty on a report from before
+   *  releases were recorded. */
+  status: "draft" | "released";
+  released_at: string | null;
+  released_by_name: string;
+  /** The reader may release it now. */
+  releasable: boolean;
 }
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────

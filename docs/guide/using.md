@@ -23,10 +23,10 @@ Four things hold whatever you do:
 | Role | Can |
 |---|---|
 | **Admin** | Everything, including users, licensing and the installation. |
-| **Lead** | Manage projects and targets, verify ownership, run and approve scans, triage findings, accept risk, remove a finding a person wrote, generate reports, resume after a halt. |
-| **Tester** | Run and approve scans, triage findings, add findings by hand, edit and add to findings, attach files, import other tools' results, generate reports. |
+| **Lead** | Manage projects and targets, verify ownership, run and approve scans, triage findings, accept risk, remove a finding a person wrote, generate and release reports, resume after a halt. |
+| **Tester** | Run and approve scans, triage findings, add findings by hand, edit and add to findings, attach files, import other tools' results, generate and release reports. |
 | **Developer** | Read findings and reports; work on the findings assigned to them (start fixing, claim the fix). |
-| **Client viewer** | Read the projects, findings and reports of their own organization. Nothing else. |
+| **Client viewer** | Read the projects, findings and released reports of their own organization. Nothing else. |
 
 Admin, Lead and Tester accounts are the tester seats a license counts.
 
@@ -121,7 +121,7 @@ A finding moves through these states:
 | Retesting | It is being checked again. |
 | Closed | Checked, and gone. |
 | Reopened | It came back, or the fix did not hold. |
-| Risk accepted | A Lead accepted the risk, with a reason and a date. |
+| Risk accepted | A Lead accepted the risk, with a reason and a date — and, where the client's person it is accepted for was named, that name. |
 | False positive | Judged not to be a weakness. |
 
 Each finding keeps the request and the answer that showed it, so that it can
@@ -202,7 +202,7 @@ target: an import reads the file.
 | Technical | The full findings, with evidence and remediation. |
 | Tracker | A spreadsheet or issue-tracker export. |
 | Delta | What changed since an earlier report. |
-| Closure | The formal closure letter. |
+| Closure | The formal closure letter — headed a **status letter**, and saying so, while findings remain open. |
 
 Reports are available in English and Bahasa Indonesia.
 
@@ -222,6 +222,46 @@ Frameworks**):
 
 A mapping aids judgement. It is not an assessor's opinion, and not legal
 advice.
+
+**Whose report it is.** A report is the testing firm's. An administrator sets
+the firm's name, logo (PNG or JPEG), contact line, confidentiality marking,
+cover text and the signatories of a letter in **Admin → Report identity**.
+With no name set, reports carry the name the license was issued to; with no
+license either, they name no author. RiftScope is named once, as what
+produced the document.
+
+**What a person writes.** On a project's Reports panel, whoever generates
+reports can write its **executive summary**, **conclusion** and
+**limitations**, in each report language. A written text stands in the
+report under the name of whoever saved it; where none is written, the
+sentences made from counts stand as before. The limitations section is always
+in the technical report: the person's text first, then what the scans' own
+records say was not tested. The AI reporter's approved draft can be taken as
+the start of an executive summary; it is in no report until a person saves
+it. The same panel lists the project's **testers** — accounts of the
+installation, with their part in the test and their qualifications — and the
+technical report prints them, a statement of what was covered for each
+target, and a timeline of activity taken from the audit log.
+
+**Draft and release.** A generated report is a **draft**: its pages are
+marked Draft, and client viewers (and anybody pinned to a client's
+organization who cannot generate reports) neither see nor download it.
+**Release** makes it what the client reads; it is a person's act, recorded
+with who and when, and an API token cannot do it. Generating the same report
+again makes the next **version**, which says what it replaces; only the
+newest version can be released, and a released report never changes. An
+administrator can require that another person than the one who generated a
+report releases it (Admin → Report identity); that is off unless turned on.
+
+**Who accepted a risk.** Reports and letters say a risk was formally
+accepted and name the account that accepted it and its role. They say the
+client accepted only where the acceptance was recorded as made on behalf of a
+named person of the client's ("Accepted on behalf of", when accepting a
+risk), and then quote that name.
+
+**Writing up elsewhere.** A technical report can be exported as **SysReptor
+JSON**: `cat file.sysreptor.json | reptor finding` creates each finding in
+the SysReptor project the client is pointed at.
 
 ## Repeating a scan
 

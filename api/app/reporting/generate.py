@@ -16,7 +16,7 @@ from app.enums import REPORT_FORMATS, ReportFormat, ReportKind, ReportLang
 from app.models import Finding, Project, Report, Target, User
 from app.reporting import dataset as ds
 from app.reporting import delta as delta_mod
-from app.reporting import docx_report, machine, tracker
+from app.reporting import docx_report, firm_text, machine, sysreptor, tracker
 from app.reporting import html as html_r
 from app.reporting.i18n import t
 from app.reporting.pdf import html_to_pdf
@@ -30,6 +30,7 @@ _CONTENT_TYPE = {
     ReportFormat.CSV: "text/csv",
     ReportFormat.XLSX: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ReportFormat.JIRA: "application/json",
+    ReportFormat.SYSREPTOR: "application/json",
 }
 _EXT = {
     ReportFormat.PDF: "pdf",
@@ -39,6 +40,7 @@ _EXT = {
     ReportFormat.CSV: "csv",
     ReportFormat.XLSX: "xlsx",
     ReportFormat.JIRA: "jira.json",
+    ReportFormat.SYSREPTOR: "sysreptor.json",
 }
 
 
@@ -54,6 +56,9 @@ class Rendered:
     snapshot: dict
     title: str
     finding_count: int
+    # The same document with "Draft" across every page: what is handed out
+    # until a person releases the report. ``None`` for a data export.
+    draft_body: bytes | None = None
 
 
 def _slug(s: str) -> str:
@@ -103,7 +108,7 @@ def watermark_html(html: str, text: str) -> str:
     return html[:at] + mark + html[at:] if at != -1 else html + mark
 
 
-def watermark_docx(body: bytes, text: str) -> bytes:
+def watermark_docx(body: bytes, text: str, *, size: float = 8) -> bytes:
     """Put the mark in every section's page header."""
     from docx import Document
     from docx.shared import Pt, RGBColor
@@ -116,11 +121,31 @@ def watermark_docx(body: bytes, text: str) -> bytes:
         for header in headers:
             run = header.add_paragraph().add_run(text.upper())
             run.bold = True
-            run.font.size = Pt(8)
+            run.font.size = Pt(size)
             run.font.color.rgb = RGBColor(0x80, 0x80, 0x80)
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue()
+
+
+def draft_html(html: str, text: str) -> str:
+    """Mark every printed page of a report that is not released: the word
+    across the page, above where a license's mark stands, so both read."""
+    mark = (
+        '<div class="rs-draft" aria-hidden="true">'
+        f"{escape(text)}</div>"
+        "<style>.rs-draft{position:fixed;top:27%;left:50%;"
+        "transform:translate(-50%,-50%) rotate(-30deg);white-space:nowrap;"
+        "font:800 120px/1 sans-serif;letter-spacing:.08em;text-transform:uppercase;"
+        "color:rgba(200,60,60,.2);z-index:2147483646;pointer-events:none}</style>"
+    )
+    at = html.rfind("</body>")
+    return html[:at] + mark + html[at:] if at != -1 else html + mark
+
+
+def draft_docx(body: bytes, text: str) -> bytes:
+    """The same for a Word report: the words at the head of every page."""
+    return watermark_docx(body, text, size=14)
 
 
 def generate(
@@ -133,10 +158,17 @@ def generate(
     base_report: Report | None = None,
     targets: list[Target] | None = None,
     watermark: str | None = None,
+    version: int = 1,
+    replaces: Report | None = None,
 ) -> Rendered:
     """``targets`` narrows the report to those targets; ``None`` is the whole project.
     ``watermark`` marks every page of a PDF or Word report (Community edition and
-    trial licenses); data exports are never marked."""
+    trial licenses); data exports are never marked.
+
+    ``version`` is which issue of its deliverable this is and ``replaces`` the
+    one before it: the document says both. A PDF or Word report is rendered
+    twice from the same content — as it will stand once released, and with
+    "Draft" on every page, which is what is handed out until then."""
     if fmt not in REPORT_FORMATS[kind]:
         allowed = ", ".join(f.value for f in REPORT_FORMATS[kind])
         raise ReportFormatError(f"{kind.value} reports support: {allowed}")
@@ -155,7 +187,19 @@ def generate(
             with_proof=kind == ReportKind.TECHNICAL,
         )
     )
+    data["meta"]["report_version"] = version
+    data["meta"]["replaces"] = (
+        {
+            "version": replaces.version,
+            "generated_at": replaces.created_at.isoformat(),
+            "released": replaces.released_at is not None,
+        }
+        if replaces is not None
+        else None
+    )
 
+    draft_body: bytes | None = None
+    draft_text = t(lang.value, "draft.mark")
     delta_result = None
     base_meta = None
     if kind == ReportKind.DELTA:
@@ -182,27 +226,36 @@ def generate(
         body = tracker.xlsx_bytes(data, lang.value)
     elif fmt == ReportFormat.JIRA:
         body = tracker.jira_bytes(data)
+    elif fmt == ReportFormat.SYSREPTOR:
+        body = sysreptor.sysreptor_bytes(data)
     elif fmt == ReportFormat.DOCX:
         body = docx_report.render_docx(data, kind.value, lang.value, delta_result, base_meta)
         if watermark:
             body = watermark_docx(body, watermark)
+        draft_body = draft_docx(body, t(lang.value, "draft.header"))
     elif fmt == ReportFormat.PDF:
         html = html_r.render_html(data, kind.value, lang.value, delta_result, base_meta)
         if watermark:
             html = watermark_html(html, watermark)
         body = html_to_pdf(html)
+        draft_body = html_to_pdf(draft_html(html, draft_text))
     else:  # pragma: no cover - guarded above
         raise ReportFormatError(fmt.value)
 
+    # The file is named for the testing firm where one is set: it is the
+    # firm's deliverable. A later version says so in its name.
+    owner = _slug(firm_text.firm_name(data))[:40] if firm_text.firm_name(data) else "riftscope"
+    issue = f"-v{version}" if version > 1 else ""
     filename = (
-        f"riftscope-{_slug(project.name)}{_scope_slug(targets)}"
-        f"-{kind.value}-{lang.value}.{_EXT[fmt]}"
+        f"{owner}-{_slug(project.name)}{_scope_slug(targets)}"
+        f"-{kind.value}-{lang.value}{issue}.{_EXT[fmt]}"
     )
     return Rendered(
         filename=filename,
         content_type=_CONTENT_TYPE[fmt],
         body=body,
         snapshot=delta_mod.build_snapshot(data),
-        title=t(lang.value, f"title.{kind.value}"),
+        title=firm_text.title_for(lang.value, kind.value, data["stats"]),
         finding_count=data["stats"]["total"],
+        draft_body=draft_body,
     )

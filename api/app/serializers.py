@@ -386,11 +386,37 @@ def _generated_by(gen, viewer) -> str:
     return gen.name or gen.email
 
 
-def report_out(report, up_to_date: bool = True, viewer=None):
+def report_out(
+    report,
+    up_to_date: bool = True,
+    viewer=None,
+    *,
+    superseded: bool = False,
+    separate_releaser: bool = False,
+):
+    """``superseded``: a later version of the same deliverable exists.
+    ``separate_releaser``: the installation asks that another person than the
+    one who generated a report releases it."""
+    from app.rbac import Permission, has_permission
     from app.schemas import ReportOut
 
     gen = report.generator
+    released = report.released_at is not None
+    releasable = bool(
+        viewer is not None
+        and not released
+        and not superseded
+        and has_permission(viewer.role, Permission.REPORTS_RELEASE)
+        and not (separate_releaser and report.generated_by == viewer.id)
+    )
     return ReportOut(
+        version=report.version,
+        replaces_report_id=report.replaces_report_id,
+        superseded=superseded,
+        status="released" if released else "draft",
+        released_at=report.released_at,
+        released_by_name=_generated_by(report.releaser, viewer),
+        releasable=releasable,
         id=report.id,
         project_id=report.project_id,
         kind=report.kind,

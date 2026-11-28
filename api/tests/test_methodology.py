@@ -782,4 +782,4 @@ def test_the_report_says_non_destructive_only_of_scans_that_were(
     page = html_r.render_html(data, "technical", "en")
     assert "non-destructive testing" not in page
     assert "Tests that change state on a target" in page
-    assert t("id", "method.text_destructive").startswith("RiftScope melakukan pengujian")
+    assert t("id", "method.text_destructive").startswith("Penilaian dilakukan dengan RiftScope")

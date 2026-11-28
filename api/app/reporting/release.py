@@ -1,0 +1,147 @@
+"""Draft, release and versions of a report.
+
+A generated report is a draft. Releasing it is a person's act, recorded with
+who and when; until then every download of a PDF or Word report carries
+"Draft" on each page, and the client's side (a client viewer, or anybody
+pinned to a client's organization who does not generate reports) neither sees
+nor downloads it. A released report is what it was when it was generated:
+nothing in it changes at release but which of its two stored renditions is
+handed out.
+
+A deliverable is one kind of report in one format and language for one set of
+targets. Generating it again makes the next version, which names the one it
+replaces. Only the newest version of a deliverable can be released: an older
+draft was replaced by what came after it.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable
+from datetime import UTC, datetime
+
+from sqlalchemy import Select, select
+from sqlalchemy.orm import Session
+
+from app import report_identity
+from app.enums import ReportFormat, ReportKind, ReportLang
+from app.models import Report, Target, User
+from app.rbac import Permission, has_permission
+from app.scoping import is_restricted
+
+
+class ReleaseRefused(Exception):
+    """Why a report cannot be released, as the API says it."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+def sees_drafts(user: User) -> bool:
+    """Whether ``user`` is shown reports that are not released: whoever may
+    generate them, and anybody else of the testing firm. The client's side —
+    a client viewer, or an account pinned to a client's organization that
+    cannot generate — is shown released reports only."""
+    return has_permission(user.role, Permission.REPORTS_GENERATE) or not is_restricted(user)
+
+
+def visible(stmt: Select, user: User) -> Select:
+    """``stmt`` over reports, cut down to the ones ``user`` is shown."""
+    return stmt if sees_drafts(user) else stmt.where(Report.released_at.is_not(None))
+
+
+def is_visible(report: Report, user: User) -> bool:
+    return report.released_at is not None or sees_drafts(user)
+
+
+def _scope_key(scope_targets: Iterable[dict] | None) -> str:
+    return ",".join(sorted(str(t.get("id")) for t in scope_targets or []))
+
+
+def deliverable(report: Report) -> tuple:
+    """What a report is a version of."""
+    return (
+        report.project_id,
+        report.kind,
+        report.format,
+        report.lang,
+        _scope_key(report.scope_targets),
+    )
+
+
+def newest_version(
+    db: Session,
+    project_id: uuid.UUID,
+    kind: ReportKind,
+    fmt: ReportFormat,
+    lang: ReportLang,
+    targets: list[Target] | None,
+) -> Report | None:
+    """The newest report of the deliverable a report about to be generated
+    belongs to, or ``None`` for its first version."""
+    wanted = _scope_key([{"id": str(t.id)} for t in targets or []])
+    rows = db.scalars(
+        select(Report)
+        .where(
+            Report.project_id == project_id,
+            Report.kind == kind,
+            Report.format == fmt,
+            Report.lang == lang,
+        )
+        .order_by(Report.version.desc(), Report.created_at.desc())
+    )
+    return next((r for r in rows if _scope_key(r.scope_targets) == wanted), None)
+
+
+def superseded_ids(reports: Iterable[Report]) -> set[uuid.UUID]:
+    """Of ``reports`` — every report of the projects concerned — the ones a
+    later version of the same deliverable replaced."""
+    newest: dict[tuple, Report] = {}
+    rows = list(reports)
+    for report in rows:
+        held = newest.get(deliverable(report))
+        if held is None or (report.version, report.created_at) > (held.version, held.created_at):
+            newest[deliverable(report)] = report
+    keep = {r.id for r in newest.values()}
+    return {r.id for r in rows if r.id not in keep}
+
+
+def is_superseded(db: Session, report: Report) -> bool:
+    rows = db.scalars(
+        select(Report).where(
+            Report.project_id == report.project_id,
+            Report.kind == report.kind,
+            Report.format == report.format,
+            Report.lang == report.lang,
+            Report.version > report.version,
+        )
+    )
+    mine = _scope_key(report.scope_targets)
+    return any(_scope_key(r.scope_targets) == mine for r in rows)
+
+
+def refusal(db: Session, report: Report, actor: User) -> str | None:
+    """Why ``actor`` cannot release ``report`` now, or ``None`` if they can."""
+    if report.released_at is not None:
+        return "This report is already released"
+    if is_superseded(db, report):
+        return "A newer version of this report exists: release that one"
+    if report_identity.requires_separate_releaser(db) and report.generated_by == actor.id:
+        return (
+            "This installation requires a report to be released by another person "
+            "than the one who generated it"
+        )
+    return None
+
+
+def release(db: Session, report: Report, actor: User) -> None:
+    """Release ``report`` as ``actor``. The caller records it in the audit
+    log and commits. From here on a download is the document without the
+    draft mark, and the marked rendition is dropped."""
+    why = refusal(db, report, actor)
+    if why:
+        raise ReleaseRefused(why)
+    report.released_at = datetime.now(UTC)
+    report.released_by = actor.id
+    report.draft_data = None

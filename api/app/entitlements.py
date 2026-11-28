@@ -676,6 +676,17 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         # An engagement's limits, and ending one. Approving one is below.
         ("PUT", "/pentests/{pentest_id}/engagement"),
         ("POST", "/pentests/{pentest_id}/engagement/cancel"),
+        # Whose reports these are, what a person writes for a project's
+        # reports, who tested, and releasing a report that exists: settings
+        # and bookkeeping. Generating a report asks for the feature itself.
+        ("PUT", "/system/report-identity"),
+        ("PUT", "/system/report-identity/logo"),
+        ("DELETE", "/system/report-identity/logo"),
+        ("PUT", "/projects/{project_id}/report-texts/{section}/{lang}"),
+        ("POST", "/projects/{project_id}/testers"),
+        ("PATCH", "/projects/{project_id}/testers/{tester_id}"),
+        ("DELETE", "/projects/{project_id}/testers/{tester_id}"),
+        ("POST", "/reports/{report_id}/release"),
     }
 )
 

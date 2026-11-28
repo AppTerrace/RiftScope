@@ -233,7 +233,7 @@ export const REPORT_KIND: Record<ReportKind, { label: string; hint: string }> = 
   technical: { label: "Technical report", hint: "Every finding, in full" },
   tracker: { label: "Tracker export", hint: "Spreadsheet or issue tracker" },
   delta: { label: "Delta report", hint: "Change since a prior report" },
-  closure: { label: "Closure letter", hint: "Formal end-of-assessment letter" },
+  closure: { label: "Closure letter", hint: "A status letter while findings are open" },
 };
 
 export const REPORT_FORMAT: Record<ReportFormat, string> = {
@@ -244,6 +244,7 @@ export const REPORT_FORMAT: Record<ReportFormat, string> = {
   csv: "CSV",
   xlsx: "Excel (XLSX)",
   jira: "Jira JSON",
+  sysreptor: "SysReptor JSON",
 };
 
 export const REPORT_LANG: Record<ReportLang, string> = {
@@ -254,7 +255,7 @@ export const REPORT_LANG: Record<ReportLang, string> = {
 // Mirrors the backend REPORT_FORMATS matrix.
 export const REPORT_FORMATS: Record<ReportKind, ReportFormat[]> = {
   executive: ["pdf", "docx", "json"],
-  technical: ["pdf", "docx", "sarif", "json"],
+  technical: ["pdf", "docx", "sarif", "json", "sysreptor"],
   tracker: ["csv", "xlsx", "jira", "json"],
   delta: ["pdf", "docx", "json"],
   closure: ["pdf", "docx"],

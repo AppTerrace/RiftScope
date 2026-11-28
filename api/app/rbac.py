@@ -43,6 +43,10 @@ class Permission(StrEnum):
     FINDINGS_DELETE = "findings:delete"
     REPORTS_READ = "reports:read"
     REPORTS_GENERATE = "reports:generate"  # create a report (stored and audited)
+    # Release a report: a draft becomes what a client may read. A person's
+    # act, never an API token's; whoever generates may also release, unless
+    # the installation asks for another person (app/report_identity.py).
+    REPORTS_RELEASE = "reports:release"
     AUDIT_READ = "audit:read"
     SYSTEM_MANAGE = "system:manage"  # licenses, offline bundles (Admin only)
     AI_PROPOSE = "ai:propose"  # request an AI proposal (read + model call)
@@ -70,6 +74,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FINDINGS_DELETE,
             Permission.REPORTS_READ,
             Permission.REPORTS_GENERATE,
+            Permission.REPORTS_RELEASE,
             Permission.AUDIT_READ,
             Permission.AI_PROPOSE,
             Permission.AI_APPROVE,
@@ -85,6 +90,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FINDINGS_TRIAGE,
             Permission.REPORTS_READ,
             Permission.REPORTS_GENERATE,
+            Permission.REPORTS_RELEASE,
             Permission.AI_PROPOSE,
         }
     ),
