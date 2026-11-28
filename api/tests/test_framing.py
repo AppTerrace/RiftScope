@@ -269,14 +269,17 @@ def test_a_rendering_scan_writes_what_its_browser_saw_into_the_finding_of_the_mi
         findings = client.get(f"/api/targets/{target.id}/findings").json()
         about_framing = [f for f in findings if f["param"] == "x-frame-options"]
         by_path = {f["endpoint"]: f for f in about_framing}
-        # One finding a page, and each says what the browser saw.
-        assert len(about_framing) == len(by_path)
-        assert set(by_path) == {"/", "/open", "/plain"}
+        # The same fact of three answers is one finding, kept at the shortest
+        # address and naming the others (runner._grouped); it says what the
+        # browser saw.
+        assert len(about_framing) == len(by_path) == 1
+        assert set(by_path) == {"/"}
         for f in about_framing:
             assert f["title"].startswith("Page is drawn inside a frame of another site")
             assert f["confidence"] == "high"
         home = client.get(f"/api/findings/{by_path['/']['id']}").json()
         assert home["test_class"] == "security_headers"
+        assert sorted(home["affected"]) == ["/open", "/plain"]
         # What the headers check read is kept under what the browser saw.
         assert "the frame drew" in home["evidence"]
         assert "Response headers present" in home["evidence"]
