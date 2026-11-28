@@ -12,8 +12,44 @@ built before versions were released is in `README.md`, *Build phases*.
   works. Triage of a finding rated High or Critical, or of an unconfirmed
   one, is now answered by the run seat's model — the planning model where
   the run seat is empty — and no longer by the smaller one.
+- **The Coverage tab and a report's coverage section say less, and it is
+  true.** Every test case was held against what a scan does. Eleven cases
+  that read "tested, nothing found" for a test that asks a small part of
+  them now read "partly tested" (HTTP methods, session fixation, the Host
+  header, template injection, unexpected file types, client-side redirects,
+  the server's banner, cookie attributes, error handling). Four cases are
+  tested in full. A case no longer counts as tested because a class ran when
+  the part of it that asks the case's question did not: with no one-time
+  code, no reset form, no bearer token or no second account, the cases that
+  rest on them say "not tested" and what a scan would need. The cases only
+  ZAP's attack reaches no longer count when ZAP only read. An API with no
+  GraphQL endpoint is no longer "partly tested" for resource consumption.
+- **Coverage shows work that was done and not shown.** Eighteen cases name
+  what tests them now: administration interfaces, role definitions,
+  privilege escalation, a password set for another account, a token with no
+  expiry or a weak signature, integrity checks, process timing, a page's own
+  script (where the scan opened pages in a browser), and the seven cases
+  ZAP's attack reaches. Requests a model wrote and the rules of a design
+  document count for the cases they asked about.
+- **What is left to a person** was rewritten where it said a scan does not
+  do something it does, in English and Bahasa Indonesia.
+- A finding of ZAP or Nuclei that names a weakness and no OWASP category is
+  filed under the category of its weakness, as a built-in check's is.
 
 ### Added
+- **OWASP Top 10:2025 beside 2021.** A finding shows its category of both
+  lists (the 2025 one from its weakness, by OWASP's own mapping), and of the
+  API Security Top 10 on a target that is an API. The technical report has a
+  table of findings by category, in English and Bahasa Indonesia; a project
+  chooses the edition (Settings → Frameworks). A new project counts by 2025;
+  a project that was there before keeps 2021 until you change it.
+- **OWASP ASVS 5.0** as a framework beside 4.0.3. A new project starts with
+  5.0; an existing one keeps 4.0.3 until you change it, and can hold both.
+- **Peraturan BSSN 4/2021** (security of government electronic systems) as a
+  framework: the thirteen security functions of its standard for web
+  applications, and the periodic security test of Pasal 25. The mapping was
+  made by reading the regulation and has not been read by anyone who
+  administers it.
 - **The application's design document.** A target takes its design document
   (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
   may do what, whose an object is, what a field may hold — each with the

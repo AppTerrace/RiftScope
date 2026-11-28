@@ -213,6 +213,12 @@ class Project(TimestampMixin, Base):
     compliance_frameworks: Mapped[list[Any]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
+    # The edition of the OWASP Top 10 this project's reports count findings
+    # by (app/top10.py): "2021" for the projects there were before it could
+    # be chosen, "2025" for one created since.
+    owasp_top10: Mapped[str] = mapped_column(
+        String(4), nullable=False, default="2021", server_default="2021"
+    )
     roe_document_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("documents.id"), nullable=True
     )

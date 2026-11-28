@@ -799,6 +799,17 @@ describe("ProjectDetailPage · the frameworks a project is held to", () => {
     await userEvent.click(await screen.findByRole("switch", { name: "ISO/IEC 27001:2022 Annex A" }));
     expect(sent).toHaveLength(0);
   });
+
+  it("says which edition of the OWASP Top 10 its reports count by, and changes it with a PATCH", async () => {
+    // A project from before the choice says nothing: it counts by 2021.
+    const { sent } = serve(project());
+    renderPage(["projects:read", "projects:manage"], "settings");
+    expect(await screen.findByRole("radio", { name: "2021" })).toHaveAttribute("data-state", "on");
+    expect(screen.getByLabelText("OWASP Top 10 edition")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: "2025" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ method: "PATCH", path: "/projects/p1", body: { owasp_top10: "2025" } });
+  });
 });
 
 describe("ProjectDetailPage · the Rules of Engagement", () => {

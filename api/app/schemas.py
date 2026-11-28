@@ -196,6 +196,8 @@ class ProjectOut(BaseModel):
     # The compliance frameworks this project is held to, in the catalog's
     # order (the default four where it chose none), and every one there is.
     compliance_frameworks: list[str] = Field(default_factory=list)
+    # The edition of the OWASP Top 10 its reports count findings by.
+    owasp_top10: Literal["2021", "2025"] = "2021"
     allow_destructive: bool
     destructive_authorized_by: _uuid.UUID | None
     destructive_authorized_at: datetime | None
@@ -247,6 +249,9 @@ class ProjectUpdateIn(BaseModel):
     # (GET /api/compliance/frameworks). A bank is not a payment provider: a
     # mapping to rules that do not bind the client is noise.
     compliance_frameworks: list[str] | None = Field(default=None, max_length=12)
+    # The edition of the OWASP Top 10 its reports count findings by. A
+    # finding shows its category of both whichever is chosen.
+    owasp_top10: Literal["2021", "2025"] | None = None
 
     # Leaving a field out keeps its value. An explicit null is only meaningful
     # for the one column that can be empty; for the rest it is a client error,
@@ -1213,6 +1218,12 @@ class FindingOut(BaseModel):
     cvss_vector: str
     cvss_score: float
     owasp_category: str
+    # Its category of the Top 10 of 2021 and of 2025, and — on a target that
+    # is an API — of the API Security Top 10 of 2023 (app/top10.py): worked
+    # out from what it stores and from its weakness. "" where none applies.
+    owasp_2021: str = ""
+    owasp_2025: str = ""
+    owasp_api: str = ""
     cwe: str
     cve: str
     endpoint: str
@@ -1358,6 +1369,8 @@ class FindingRowOut(BaseModel):
     cwe: str
     cve: str
     owasp_category: str
+    # Its category of the 2025 list, from its weakness (app/top10.py).
+    owasp_2025: str = ""
     endpoint: str
     param: str
     engine: ScanEngine

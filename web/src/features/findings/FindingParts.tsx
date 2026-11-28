@@ -70,8 +70,18 @@ function useMethod(f: Finding): string {
   return f.trace?.method || (kept.find((x) => x.role === "proof") ?? kept[0])?.method || "";
 }
 
-/** "Shop web · GET /search?q= · parameter q · CWE-89 · A03": where the finding
- *  is, in one line. */
+/** "A03:2021 / A05:2025": a finding's category of both editions of the OWASP
+ *  Top 10, and of the API list on an API. One filed under another list is
+ *  shown as it was filed. */
+function owaspCategories(
+  f: Pick<Finding, "owasp_category" | "owasp_2021" | "owasp_2025" | "owasp_api">,
+): string {
+  const shown = [f.owasp_2021, f.owasp_2025, f.owasp_api].filter(Boolean);
+  return shown.length ? shown.join(" / ") : f.owasp_category;
+}
+
+/** "Shop web · GET /search?q= · parameter q · CWE-89 · A03:2021 / A05:2025":
+ *  where the finding is, in one line. */
 export function WhereLine({ finding: f }: { finding: Finding }) {
   const method = useMethod(f);
   const param = shownParam(f);
@@ -100,7 +110,8 @@ export function WhereLine({ finding: f }: { finding: Finding }) {
   for (const id of [f.cwe, ...(f.cve ? f.cve.split(", ") : [])].filter(Boolean)) {
     parts.push(<span key={id}>{id}</span>);
   }
-  if (f.owasp_category) parts.push(<span key="o">OWASP {f.owasp_category}</span>);
+  const owasp = owaspCategories(f);
+  if (owasp) parts.push(<span key="o">OWASP {owasp}</span>);
   return (
     <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-sm text-fg-muted">
       {parts.map((p, i) => (

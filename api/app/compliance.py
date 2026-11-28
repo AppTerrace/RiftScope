@@ -28,6 +28,44 @@ reproductions of the standards, whose official texts are not freely readable.
 Before relying on it for an assessment, have someone who holds the standards
 read ``CONTROLS`` against them.
 
+OWASP ASVS 5.0.0 stands beside 4.0.3 (28 November 2026). Its chapter and
+section identifiers and names were checked against OWASP's own published
+list of the 345 requirements (app/standards/owasp_asvs_5.0.0.json, fetched
+from the project's repository at its v5.0.0 tag; a test holds every
+identifier here to it). Version 5.0 publishes no CWE for a requirement, as
+4.0.3 did, so there was nothing of the standard's own to check the mapping
+against: each weakness class was placed by reading the requirements of the
+section named — SQL injection under V1.2 because V1.2.4 asks for
+parameterized queries, a session not renewed at sign-in under V7.2 because
+V7.2.4 asks for a new token. A section is cited, not a requirement, as for
+4.0.3: which requirement a finding fails is the assessor's to say. The two
+versions number their chapters differently (V5 is validation in 4.0.3 and
+file handling in 5.0), so they are two frameworks here and a project is held
+to either, or both: one that chose nothing keeps 4.0.3, and a new project
+starts with 5.0.
+
+Peraturan BSSN 4/2021 is in the catalog for an Indonesian government system
+(Sistem Pemerintahan Berbasis Elektronik). It was read on 27 and 28 November
+2026 in a copy of the regulation as promulgated (Berita Negara 2021 No. 541;
+app/standards/bssn_4_2021.json says where, with the file's hash): the state
+gazette's own address and BSSN's did not answer. What is catalogued is its
+technical standard for web applications: the thirteen security functions of
+Pasal 26, whose procedures are in Pasal 27, and the periodic security test
+of Pasal 25 ayat (4). The functions are, one for one and in the same order,
+the subjects of chapters V2 to V14 of ASVS 4.0 — authentication, session
+management, access control, input validation, stored cryptography, errors
+and logging, data protection, communications, malicious code, business
+logic, files, APIs, configuration. That is our observation from the two
+texts, not something the regulation says, and the mapping does not rest on
+it: each weakness class was placed by reading the procedures of Pasal 27
+(``_BSSN_OF`` names the one it was placed by) — SQL injection under function
+(d) because Ps. 27(4)h asks for protection against database injection, a
+login that does not limit wrong passwords under (a) because Ps. 27(1)d asks
+for a maximum number of them. A function is cited, not one of its
+procedures: several are worded too briefly to tell which weakness they mean.
+Nobody who administers the regulation has read the mapping. Its standard for
+mobile applications (Pasal 28 and 29) is not catalogued.
+
 Indonesian regulators' rules are in the catalog too: OJK's for commercial
 banks, Bank Indonesia's for those it supervises in the payment system (with
 the national open payment API standard, SNAP), and the personal data
@@ -89,11 +127,18 @@ class Framework:
 
 
 PCI, ISO, ASVS, MASVS = "pci_dss", "iso_27001", "owasp_asvs", "owasp_masvs"
+ASVS5 = "owasp_asvs_5"
 OJK, BI, PDP = "ojk_bank", "bi_payment", "uu_pdp"
+BSSN = "bssn_spbe"
 
 # What a project is held to that chose nothing: the four standards the
 # catalog has always carried.
 DEFAULT_FRAMEWORKS: tuple[str, ...] = (PCI, ISO, ASVS, MASVS)
+# What a new project is held to until somebody chooses: the same, with the
+# current version of ASVS in the place of 4.0.3.
+NEW_PROJECT_FRAMEWORKS: tuple[str, ...] = (PCI, ISO, ASVS5, MASVS)
+# Written for web applications and services: not suggested for a mobile app.
+WEB_ONLY: frozenset[str] = frozenset({ASVS, ASVS5, BSSN})
 
 _OJK = "https://ojk.go.id/id/regulasi/Documents/Pages"
 _BI = "https://www.bi.go.id/id/publikasi/peraturan/Documents"
@@ -102,6 +147,7 @@ FRAMEWORKS: dict[str, Framework] = {
     PCI: Framework(PCI, "PCI DSS v4.0.1", "PCI DSS"),
     ISO: Framework(ISO, "ISO/IEC 27001:2022 Annex A", "ISO 27001"),
     ASVS: Framework(ASVS, "OWASP ASVS 4.0.3", "ASVS"),
+    ASVS5: Framework(ASVS5, "OWASP ASVS 5.0.0", "ASVS 5.0"),
     MASVS: Framework(MASVS, "OWASP MASVS 2.1", "MASVS", mobile=True),
     OJK: Framework(
         OJK,
@@ -188,6 +234,21 @@ FRAMEWORKS: dict[str, Framework] = {
             ),
         ),
     ),
+    BSSN: Framework(
+        BSSN,
+        "BSSN — government electronic systems (Peraturan BSSN 4/2021, web applications)",
+        "BSSN",
+        citation=(
+            (
+                "Peraturan BSSN Nomor 4 Tahun 2021 — Pedoman Manajemen Keamanan Informasi SPBE "
+                "dan Standar Teknis dan Prosedur Keamanan SPBE (Berita Negara 2021 No. 541; "
+                "read in a copy of the promulgated text)",
+                "https://wiki.pekalongankota.go.id/files/peraturan/"
+                "salinan-peraturan-bssn-nomor-4-tahun-2021_bookmarked.pdf",
+            ),
+        ),
+        testing=("Ps. 25(4)",),
+    ),
 }
 
 CONTROLS: dict[str, dict[str, str]] = {
@@ -271,6 +332,48 @@ CONTROLS: dict[str, dict[str, str]] = {
         "V14.3": "Unintended security disclosure",
         "V14.4": "HTTP security headers",
         "V14.5": "HTTP request header validation",
+    },
+    # Sections by OWASP's own names (and one chapter, as for 4.0.3).
+    ASVS5: {
+        "V1.2": "Injection prevention",
+        "V1.3": "Sanitization",
+        "V1.4": "Memory, string, and unmanaged code",
+        "V1.5": "Safe deserialization",
+        "V2.2": "Input validation",
+        "V2.3": "Business logic security",
+        "V2.4": "Anti-automation",
+        "V3.2": "Unintended content interpretation",
+        "V3.3": "Cookie setup",
+        "V3.4": "Browser security mechanism headers",
+        "V3.5": "Browser origin separation",
+        "V3.6": "External resource integrity",
+        "V3.7": "Other browser security considerations",
+        "V4.1": "Generic web service security",
+        "V5.2": "File upload and content",
+        "V5.3": "File storage",
+        "V6": "Authentication",
+        "V6.2": "Password security",
+        "V6.3": "General authentication security",
+        "V7.2": "Fundamental session management security",
+        "V7.3": "Session timeout",
+        "V7.4": "Session termination",
+        "V8.2": "General authorization design",
+        "V8.3": "Operation level authorization",
+        "V9.1": "Token source and integrity",
+        "V11.3": "Encryption algorithms",
+        "V11.4": "Hashing and hash-based functions",
+        "V11.5": "Random values",
+        "V12.1": "General TLS security guidance",
+        "V12.2": "HTTPS communication with external facing services",
+        "V12.3": "General service to service communication security",
+        "V13.3": "Secret management",
+        "V13.4": "Unintended information leakage",
+        "V14.2": "General data protection",
+        "V14.3": "Client-side data protection",
+        "V15.2": "Security architecture and dependencies",
+        "V16.2": "General logging",
+        "V16.3": "Security events",
+        "V16.5": "Error handling",
     },
     MASVS: {
         "MASVS-STORAGE-1": "The app securely stores sensitive data",
@@ -363,6 +466,51 @@ CONTROLS: dict[str, dict[str, str]] = {
         "Ps. 39": "The controller prevents personal data from being accessed unlawfully, "
         "with a reliable, secure security system",
     },
+    # Peraturan BSSN 4/2021: the security test of an application (Ps. 25),
+    # and the thirteen functions of its standard for web applications
+    # (Ps. 26), each with where its procedures are (Ps. 27).
+    BSSN: {
+        "Ps. 25(4)": "An application of a government electronic system is security-tested "
+        "at set intervals: unmet minimum requirements identified, the code checked for "
+        "weaknesses, an automated scan or a penetration test, vulnerabilities analysed",
+        "Ps. 26(a)": "Authentication: passwords managed and verified on the server, their "
+        "length, composition and age set, wrong attempts limited, recovery, stored "
+        "passwords kept secret, a secured channel (procedures: Ps. 27(1))",
+        "Ps. 26(b)": "Session management: a session handler, tokens generated at random, "
+        "when a session ends, where a token is kept and how it is sent (procedures: "
+        "Ps. 27(2))",
+        "Ps. 26(c)": "Access control: users authorized so that access is restricted, the "
+        "administrator's interface, tokens verified for information that is not public "
+        "(procedures: Ps. 27(3))",
+        "Ps. 26(d)": "Input validation: on the server, invalid input refused, untrusted "
+        "data filtered, protection against script content and database injection "
+        "(procedures: Ps. 27(4))",
+        "Ps. 26(e)": "Cryptography: algorithms, modules, protocols and keys as the law "
+        "requires, encrypted data authenticated, keys managed, random numbers from a "
+        "cryptographic generator (procedures: Ps. 27(5))",
+        "Ps. 26(f)": "Error handling and logging: what an error message shows, exceptions "
+        "handled, nothing that is not public in the logs, what is logged and how logs are "
+        "protected (procedures: Ps. 27(6))",
+        "Ps. 26(g)": "Data protection: information that is not public identified, kept "
+        "from unauthorized access and stored securely (procedures: Ps. 27(7))",
+        "Ps. 26(h)": "Communication security: encrypted communication, the algorithms "
+        "used, electronic certificates from a certification provider (procedures: "
+        "Ps. 27(8))",
+        "Ps. 26(i)": "Malicious code control: code analysed, source and libraries free of "
+        "unwanted functions, integrity protected, the update mechanism (procedures: "
+        "Ps. 27(9))",
+        "Ps. 26(j)": "Business logic: steps in a realistic order and time, limits and "
+        "validation, unusual activity monitored, anti-automation (procedures: Ps. 27(10))",
+        "Ps. 26(k)": "Files: quotas on uploads, a file validated against the content type "
+        "expected, file metadata protected, untrusted files scanned, downloads by "
+        "extension (procedures: Ps. 27(11))",
+        "Ps. 26(l)": "API and web service security: the service configured, addresses that "
+        "give nothing away, authorization decided, input validated against a schema, "
+        "anti-automation (procedures: Ps. 27(12))",
+        "Ps. 26(m)": "Configuration security: the server configured as recommended, "
+        "unneeded features, documentation and samples removed, the integrity of assets, "
+        "secure responses and content (procedures: Ps. 27(13))",
+    },
 }
 
 # The most controls one finding is mapped to. A mapping that names half the
@@ -381,6 +529,7 @@ class Topic:
     pci: tuple[str, ...] = ()
     iso: tuple[str, ...] = ()
     asvs: tuple[str, ...] = ()
+    asvs5: tuple[str, ...] = ()
     masvs: tuple[str, ...] = ()
     # CWEs that are this class on a mobile app, where the same CWE is another
     # class on the web: an app's analysis reports what it was built without
@@ -400,7 +549,9 @@ class Topic:
             # applications and services.
             MASVS: self.masvs if mobile else (),
             ASVS: () if mobile else self.asvs,
+            ASVS5: () if mobile else self.asvs5,
             **REGULATORS.get(self.key, {}),
+            BSSN: () if mobile else tuple(f"Ps. 26({x})" for x in _BSSN_OF.get(self.key, "")),
         }
         return [(f, c) for f in FRAMEWORKS if f in chosen for c in by_framework.get(f, ())]
 
@@ -418,6 +569,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V5.3",),
+        asvs5=("V1.2",),
         masvs=("MASVS-CODE-4",),
     ),
     Topic(
@@ -427,6 +579,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V5.2", "V5.3"),
+        asvs5=("V1.3",),
         masvs=("MASVS-CODE-4",),
     ),
     Topic(
@@ -436,6 +589,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V5.3",),
+        asvs5=("V1.2", "V3.2"),
         masvs=("MASVS-CODE-4",),
     ),
     Topic(
@@ -445,6 +599,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V5.1",),
+        asvs5=("V2.2",),
         masvs=("MASVS-CODE-4",),
     ),
     Topic(
@@ -454,6 +609,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V5.1",),
+        asvs5=("V3.7",),
         masvs=("MASVS-CODE-4",),
     ),
     Topic(
@@ -463,6 +619,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V5.4",),
+        asvs5=("V1.4",),
         masvs=("MASVS-CODE-4",),
     ),
     Topic(
@@ -472,6 +629,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V5.5",),
+        asvs5=("V1.5",),
         masvs=("MASVS-CODE-4",),
     ),
     Topic(
@@ -481,6 +639,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V12.6",),
+        asvs5=("V1.3",),
     ),
     Topic(
         "path_traversal",
@@ -489,6 +648,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V12.3",),
+        asvs5=("V5.3",),
         masvs=("MASVS-CODE-4",),
     ),
     Topic(
@@ -498,6 +658,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V12.2", "V12.5"),
+        asvs5=("V5.2", "V5.3"),
     ),
     # Algorithmic complexity and missing limits: the input is valid, there is
     # just too much work in it.
@@ -508,6 +669,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.28",),
         asvs=("V11.1",),
+        asvs5=("V2.4", "V15.2"),
     ),
     Topic(
         "csrf",
@@ -516,6 +678,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.26", "A.8.28"),
         asvs=("V4.2",),
+        asvs5=("V3.5",),
     ),
     Topic(
         "access_control",
@@ -524,6 +687,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4", "7.3.1"),
         iso=("A.5.15", "A.8.3"),
         asvs=("V4.1", "V4.2"),
+        asvs5=("V8.2", "V8.3"),
         masvs=("MASVS-AUTH-1",),
     ),
     Topic(
@@ -533,6 +697,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4", "8.3.1"),
         iso=("A.8.5",),
         asvs=("V2",),
+        asvs5=("V6",),
         masvs=("MASVS-AUTH-1",),
     ),
     Topic(
@@ -542,6 +707,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("8.3.4",),
         iso=("A.8.5",),
         asvs=("V2.2",),
+        asvs5=("V6.3",),
         masvs=("MASVS-AUTH-1",),
     ),
     Topic(
@@ -551,6 +717,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("8.3.6",),
         iso=("A.5.17",),
         asvs=("V2.1",),
+        asvs5=("V6.2",),
     ),
     Topic(
         "default_credentials",
@@ -559,6 +726,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("2.2.2",),
         iso=("A.5.17",),
         asvs=("V2",),
+        asvs5=("V6.3",),
     ),
     Topic(
         "hardcoded_credentials",
@@ -567,6 +735,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("8.6.2",),
         iso=("A.5.17", "A.8.28"),
         asvs=("V2.10", "V6.4"),
+        asvs5=("V13.3",),
         masvs=("MASVS-STORAGE-1",),
     ),
     # Not PCI 8.6.2, which is about account passwords: a key in the code is a
@@ -578,6 +747,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.24", "A.8.28"),
         asvs=("V6.4",),
+        asvs5=("V13.3",),
         masvs=("MASVS-STORAGE-1", "MASVS-CRYPTO-2"),
     ),
     Topic(
@@ -587,6 +757,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("8.3.2",),
         iso=("A.5.17", "A.8.24"),
         asvs=("V2.4",),
+        asvs5=("V11.4",),
         masvs=("MASVS-STORAGE-1",),
     ),
     Topic(
@@ -596,6 +767,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("8.3.2",),
         iso=("A.5.17", "A.8.24"),
         asvs=("V9.1",),
+        asvs5=("V12.2",),
         masvs=("MASVS-NETWORK-1",),
     ),
     Topic(
@@ -605,6 +777,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.5",),
         asvs=("V3.2",),
+        asvs5=("V7.2",),
     ),
     Topic(
         "session_expiry",
@@ -613,6 +786,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("8.2.8",),
         iso=("A.8.5",),
         asvs=("V3.3",),
+        asvs5=("V7.3", "V7.4"),
     ),
     Topic(
         "cookie_attributes",
@@ -621,6 +795,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.26",),
         asvs=("V3.4",),
+        asvs5=("V3.3",),
     ),
     Topic(
         "cleartext_transport",
@@ -629,6 +804,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("4.2.1",),
         iso=("A.8.20", "A.8.24"),
         asvs=("V9.1",),
+        asvs5=("V12.2",),
         masvs=("MASVS-NETWORK-1",),
     ),
     # CWE-324 is a key past its expiry date in general; the TLS check reports
@@ -640,6 +816,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("4.2.1",),
         iso=("A.8.24",),
         asvs=("V9.1", "V9.2"),
+        asvs5=("V12.2", "V12.3"),
         masvs=("MASVS-NETWORK-1",),
     ),
     Topic(
@@ -649,6 +826,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("4.2.1", "6.2.4"),
         iso=("A.8.24",),
         asvs=("V6.2", "V9.1"),
+        asvs5=("V11.3", "V12.1"),
         masvs=("MASVS-CRYPTO-1",),
     ),
     # A weak hash is not a matter of protecting data in transit (4.2.1).
@@ -659,6 +837,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.24",),
         asvs=("V6.2",),
+        asvs5=("V11.4",),
         masvs=("MASVS-CRYPTO-1",),
     ),
     Topic(
@@ -668,6 +847,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.24",),
         asvs=("V6.3",),
+        asvs5=("V11.5",),
         masvs=("MASVS-CRYPTO-1",),
     ),
     Topic(
@@ -677,6 +857,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.24",),
         asvs=("V3.5",),
+        asvs5=("V9.1",),
         masvs=("MASVS-CRYPTO-1",),
     ),
     Topic(
@@ -686,6 +867,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.24",),
         asvs=("V10.3",),
+        asvs5=("V15.2",),
         masvs=("MASVS-CODE-4",),
     ),
     # 6.4.3 is about scripts on payment pages; its title says so.
@@ -696,6 +878,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.4.3",),
         iso=("A.8.26",),
         asvs=("V10.3", "V14.2"),
+        asvs5=("V3.6",),
     ),
     Topic(
         "security_headers",
@@ -704,6 +887,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("2.2.6",),
         iso=("A.8.9", "A.8.26"),
         asvs=("V14.4",),
+        asvs5=("V3.4",),
     ),
     # On a mobile app CWE-693 is what the app's analyses file a missing build
     # protection under: native libraries or an executable without NX, PIE,
@@ -729,6 +913,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("2.2.6",),
         iso=("A.8.9", "A.8.26"),
         asvs=("V14.5",),
+        asvs5=("V3.4", "V4.1"),
     ),
     Topic(
         "misconfiguration",
@@ -737,6 +922,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("2.2.6",),
         iso=("A.8.9",),
         asvs=("V14.1",),
+        asvs5=("V15.2",),
     ),
     Topic(
         "debug_features",
@@ -745,6 +931,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("2.2.4",),
         iso=("A.8.9",),
         asvs=("V14.3",),
+        asvs5=("V13.4",),
         masvs=("MASVS-RESILIENCE-4",),
     ),
     Topic(
@@ -754,6 +941,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.9", "A.8.28"),
         asvs=("V7.4",),
+        asvs5=("V16.5",),
         masvs=("MASVS-STORAGE-2",),
     ),
     Topic(
@@ -762,6 +950,7 @@ TOPICS: tuple[Topic, ...] = (
         (200, 201, 497, 668),
         iso=("A.8.26",),
         asvs=("V14.3",),
+        asvs5=("V13.4",),
         masvs=("MASVS-STORAGE-2",),
     ),
     Topic(
@@ -771,6 +960,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("2.2.6",),
         iso=("A.8.9",),
         asvs=("V4.3",),
+        asvs5=("V13.4",),
     ),
     Topic(
         "exposed_files",
@@ -779,6 +969,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("2.2.6",),
         iso=("A.8.9",),
         asvs=("V12.5",),
+        asvs5=("V13.4",),
         masvs=("MASVS-STORAGE-2",),
     ),
     Topic(
@@ -788,6 +979,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("2.2.6",),
         iso=("A.8.4", "A.8.9"),
         asvs=("V4.3", "V12.5", "V14.3"),
+        asvs5=("V13.4",),
         masvs=("MASVS-STORAGE-2",),
     ),
     Topic(
@@ -796,6 +988,7 @@ TOPICS: tuple[Topic, ...] = (
         (311, 312, 313, 315, 598),
         iso=("A.8.12", "A.8.24"),
         asvs=("V8.3",),
+        asvs5=("V14.2",),
         masvs=("MASVS-STORAGE-1",),
     ),
     Topic(
@@ -804,6 +997,7 @@ TOPICS: tuple[Topic, ...] = (
         (359,),
         iso=("A.5.34", "A.8.12"),
         asvs=("V8.3",),
+        asvs5=("V14.2",),
         masvs=("MASVS-STORAGE-2",),
     ),
     Topic(
@@ -812,6 +1006,7 @@ TOPICS: tuple[Topic, ...] = (
         (524, 525),
         iso=("A.8.26",),
         asvs=("V8.1", "V8.2"),
+        asvs5=("V14.2", "V14.3"),
     ),
     Topic(
         "log_content",
@@ -819,6 +1014,7 @@ TOPICS: tuple[Topic, ...] = (
         (532,),
         iso=("A.8.15",),
         asvs=("V7.1",),
+        asvs5=("V16.2",),
         masvs=("MASVS-STORAGE-2",),
     ),
     Topic(
@@ -828,6 +1024,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("10.2.1",),
         iso=("A.8.15",),
         asvs=("V7.1", "V7.2"),
+        asvs5=("V16.3",),
     ),
     Topic(
         "components",
@@ -836,6 +1033,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.3.2", "6.3.3"),
         iso=("A.8.8",),
         asvs=("V14.2",),
+        asvs5=("V15.2",),
         masvs=("MASVS-CODE-3",),
     ),
     Topic(
@@ -845,6 +1043,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.26",),
         asvs=("V11.1",),
+        asvs5=("V2.3",),
     ),
     Topic(
         "ipc",
@@ -863,6 +1062,7 @@ TOPICS: tuple[Topic, ...] = (
         pci=("6.2.4",),
         iso=("A.8.26",),
         asvs=("V14.5",),
+        asvs5=("V4.1",),
         masvs=("MASVS-PLATFORM-2",),
     ),
     Topic(
@@ -871,6 +1071,7 @@ TOPICS: tuple[Topic, ...] = (
         (250,),
         iso=("A.5.15",),
         asvs=("V4.1",),
+        asvs5=("V8.2",),
         masvs=("MASVS-PRIVACY-1",),
     ),
     Topic(
@@ -879,6 +1080,7 @@ TOPICS: tuple[Topic, ...] = (
         (276, 732),
         iso=("A.8.3",),
         asvs=("V4.1",),
+        asvs5=("V8.2",),
         masvs=("MASVS-STORAGE-2",),
     ),
 )
@@ -998,6 +1200,63 @@ REGULATORS: dict[str, dict[str, tuple[str, ...]]] = {
     "components": {OJK: ("SEOJK 29/2022 IV.3.j",), BI: ("PADG 24/2024 Ps. 23(d)",)},
 }
 
+# What a weakness class bears on in BSSN's standard for web applications: the
+# letters of the functions of Pasal 26, each placed by a procedure of Pasal 27
+# (named beside it: paragraph and letter).
+_BSSN_OF: dict[str, str] = {
+    "injection": "d",  # (4)h database injection; (4)e untrusted data filtered
+    "code_injection": "d",  # (4)c the runtime; (4)e
+    "xss": "d",  # (4)g script content
+    "input_validation": "d",  # (4)a on the server; (4)d positive validation
+    "open_redirect": "d",  # (4)d
+    "memory_safety": "d",  # (4)c
+    "deserialization": "d",  # (4)e
+    "ssrf": "d",  # (4)e
+    "path_traversal": "dk",  # (4)e; (11)c the metadata of input and of files
+    "file_upload": "k",  # (11)b the content type expected
+    "resource_exhaustion": "j",  # (10)b limits; (10)d anti-automation
+    "csrf": "b",  # (2)g the user's approval
+    "access_control": "c",  # (3)a users authorized
+    "excess_privilege": "c",  # (3)a
+    "file_permissions": "c",  # (3)a
+    "authentication": "a",  # (1)a, (1)b
+    "brute_force": "a",  # (1)d a maximum of wrong passwords
+    "password_policy": "a",  # (1)c length, composition, age
+    "default_credentials": "a",  # (1)a passwords managed
+    "hardcoded_credentials": "a",  # (1)f stored passwords kept secret
+    "credential_storage": "a",  # (1)f
+    "credential_transport": "ah",  # (1)g a secured channel; (8)a
+    "hardcoded_key": "e",  # (5)c keys managed
+    "session_fixation": "b",  # (2)c tokens generated; (2)e the session id validated
+    "session_expiry": "b",  # (2)d when a session ends
+    "cookie_attributes": "b",  # (2)f where a token is kept and how it is sent
+    "cleartext_transport": "h",  # (8)a encrypted communication
+    "certificate_validation": "h",  # (8)d electronic certificates
+    "weak_cryptography": "eh",  # (5)a algorithms and protocols; (8)c
+    "weak_hash": "e",  # (5)a
+    "weak_randomness": "e",  # (5)d a cryptographic generator
+    "signature_verification": "ce",  # (3)d a token verified; (5)b
+    "code_integrity": "i",  # (9)d integrity; (9)e the update mechanism
+    "script_integrity": "m",  # (13)d the integrity of assets reached from outside
+    "security_headers": "m",  # (13)e secure responses and content
+    "request_handling": "m",  # (13)a the server as recommended; (13)e
+    "misconfiguration": "m",  # (13)a
+    "debug_features": "m",  # (13)c unneeded features removed
+    "information_disclosure": "m",  # (13)c; (13)e
+    "directory_listing": "m",  # (13)a
+    "exposed_files": "km",  # (11)e downloads by extension; (13)c
+    "source_exposure": "m",  # (13)c
+    "components": "m",  # (13)b the configuration and all dependencies on record
+    "exposed_function": "m",  # (13)c
+    "error_disclosure": "f",  # (6)a what an error message shows
+    "log_content": "f",  # (6)c nothing that is not public in the logs
+    "logging": "f",  # (6)d what is logged
+    "sensitive_data": "g",  # (7)b, (7)e stored securely
+    "personal_data": "g",  # (7)b
+    "caching": "g",  # (7)b what the application keeps for a while
+    "business_logic": "j",  # (10)a steps in order; (10)b
+}
+
 # Controls the catalog holds and no weakness class leads to: for a person, or
 # the agent, to choose where they apply — because that depends on what the
 # application is, which a weakness class does not say.
@@ -1008,6 +1267,7 @@ BY_CHOICE: frozenset[tuple[str, str]] = frozenset(
         (BI, "SNAP 1.0.2 §2.1.5"),
         (BI, "SNAP 1.0.2 §2.1.6"),
         (PDP, "Ps. 38"),  # processing, not access
+        (BSSN, "Ps. 26(l)"),  # an API or a web service
     }
 )
 
@@ -1038,6 +1298,7 @@ _BASELINE: tuple[tuple[str, str], ...] = (
     (ISO, "A.8.8"),
     (OJK, "POJK 11/2022 Ps. 21"),
     (BI, "PBI 2/2024 Ps. 30"),
+    (BSSN, "Ps. 25(4)"),
 )
 _BASELINE_WHY = "every identified vulnerability has to be ranked and treated"
 
@@ -1097,7 +1358,7 @@ def normalize(
             continue
         if frameworks is not None and framework not in frameworks:
             continue
-        wrong_kind = framework in (ASVS, MASVS) and FRAMEWORKS[framework].mobile != mobile
+        wrong_kind = mobile if framework in WEB_ONLY else framework == MASVS and not mobile
         if mobile is not None and wrong_kind:
             continue
         reason = ref.get("reason")
@@ -1255,7 +1516,7 @@ def catalog_text(*, mobile: bool, frameworks: tuple[str, ...] | None = None) -> 
     for key, fw in FRAMEWORKS.items():
         if key not in (DEFAULT_FRAMEWORKS if frameworks is None else frameworks):
             continue
-        if key in (ASVS, MASVS) and fw.mobile != mobile:
+        if (key in WEB_ONLY and mobile) or (key == MASVS and not mobile):
             continue
         lines.append(f"[{key}] {fw.label}")
         lines += [f"  {control}: {title}" for control, title in CONTROLS[key].items()]

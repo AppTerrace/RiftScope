@@ -258,8 +258,8 @@ class Subtest:
 
 # What a coverage entry says of them: ``subtests: {name: "ran"}`` or
 # ``{name: "not_run: <why>"}``, written by the class with every name of its
-# row here. Three rows are read from what an entry already holds instead
-# (:data:`_DERIVED`): the GraphQL check's and the header check's.
+# row here. Two rows are read from what an entry already holds instead
+# (:func:`_derived`): the GraphQL check's and the header check's.
 _FOCUS = "a Focus scan of approved functions with the destructive authorization"
 SUBTESTS: dict[str, dict[str, Subtest]] = {
     # scanning/attacks.py, api_attacks.py and signin_tests.py.
@@ -1136,9 +1136,10 @@ def read(scans: list[Scan], source: Source, needs_session: bool = False) -> Read
 
 
 def _finding_is_of(f: Finding, item: Item) -> bool:
-    """Whether ``f`` is a finding of ``item``: one of its weaknesses, or
-    filed by one of its sources (as far as that source's own weaknesses
-    go)."""
+    """Whether ``f`` is a finding of ``item``: filed by one of its sources
+    (as far as that source's own weaknesses and marks go), or one of its
+    weaknesses whoever filed it — unless a source of the case filed it under
+    that number as something its marks say is another case's."""
     other = False
     for s in item.sources:
         if s.kind == INPUT:

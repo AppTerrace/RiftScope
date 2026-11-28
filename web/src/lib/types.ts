@@ -101,6 +101,8 @@ export interface Project {
   ai_level?: "none" | "less" | "half" | "full" | null;
   /** The compliance frameworks this project is held to (catalog keys). */
   compliance_frameworks: string[];
+  /** The edition of the OWASP Top 10 its reports count findings by. */
+  owasp_top10?: "2021" | "2025";
   window_open: boolean;
   created_at: string;
 }
@@ -711,6 +713,11 @@ export interface Finding {
   cvss_vector: string;
   cvss_score: number;
   owasp_category: string;
+  /** Its category of the Top 10 of 2021 and of 2025, and of the API Security
+   *  Top 10 of 2023 on a target that is an API; "" where none applies. */
+  owasp_2021?: string;
+  owasp_2025?: string;
+  owasp_api?: string;
   cwe: string;
   /** CVE ids, ", "-separated ("CVE-2021-41773, CVE-2021-42013"); "" when none. */
   cve: string;
@@ -789,6 +796,8 @@ export interface FindingRow {
   cwe: string;
   cve: string;
   owasp_category: string;
+  /** Its category of the 2025 list, from its weakness; "" where none applies. */
+  owasp_2025?: string;
   endpoint: string;
   param: string;
   engine: ScanEngine;

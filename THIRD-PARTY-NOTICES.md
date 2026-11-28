@@ -185,6 +185,7 @@ Definition bundles carry data from third parties, under these terms:
 | Advisories | OSV, GitHub Advisory Database | CC-BY-4.0: attribution required |
 | Nuclei templates | ProjectDiscovery nuclei-templates | MIT |
 | CWE, OWASP Top 10, MASVS names and mappings | MITRE; OWASP | CWE Terms of Use; CC-BY-SA-4.0 for OWASP material (attribution; share-alike applies to adapted text) |
+| Lists shipped with the application (`api/app/standards/`, each file with its source and the day it was fetched): the categories of the OWASP Top 10 of 2021 and 2025 with the CWEs mapped to each; the entries of the OWASP API Security Top 10 2023 with the CWEs each cites; the chapter, section and requirement identifiers of OWASP ASVS 5.0.0 with their names (no requirement text) | OWASP Top 10 Team; OWASP API Security Project; OWASP ASVS Project | CC-BY-3.0 (Top 10); CC-BY-SA-4.0 (API Security Top 10, ASVS) |
 
 The attribution these ask for belongs in the product's About page and in each
 bundle's manifest. The requirements list this as decision D13: have it reviewed

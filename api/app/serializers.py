@@ -1,4 +1,6 @@
-from app.enums import LatestRun
+from sqlalchemy.orm import object_session
+
+from app.enums import LatestRun, TargetType
 from app.models import User
 from app.rbac import permissions_for
 from app.schemas import MeOut, UserOut
@@ -31,7 +33,7 @@ def me_out(user: User) -> MeOut:
 
 from datetime import UTC, datetime  # noqa: E402
 
-from app import compliance  # noqa: E402
+from app import compliance, top10  # noqa: E402
 from app.models import AuditLog, Document, Organization, Project, Target, VerificationAttempt  # noqa: E402
 from app.schemas import (  # noqa: E402
     AuditLogOut,
@@ -77,6 +79,7 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         keep_screenshots=eng.keep_screenshots,
         ai_level=_ai_level(eng.ai_level),
         compliance_frameworks=list(compliance.chosen(eng.compliance_frameworks)),
+        owasp_top10=top10.edition_of(eng.owasp_top10),
         allow_destructive=eng.allow_destructive,
         destructive_authorized_by=eng.destructive_authorized_by,
         destructive_authorized_at=eng.destructive_authorized_at,
@@ -183,6 +186,17 @@ def finding_out(finding, viewer=None):
         triage.ALLOWED_TRANSITIONS.get(finding.status, set()), key=lambda s: order[s]
     )
     out.lead = triage.is_lead(finding.status, finding.confidence, finding.is_manual)
+    # Both editions of the Top 10, and the API list where the target is an API.
+    session = object_session(finding)
+    target = session.get(Target, finding.target_id) if session is not None else None
+    filed = top10.shown(
+        finding.cwe,
+        finding.owasp_category,
+        api=target is not None and target.type == TargetType.API,
+    )
+    out.owasp_2021 = filed.get(top10.Y2021, "")
+    out.owasp_2025 = filed.get(top10.Y2025, "")
+    out.owasp_api = filed.get(top10.API_2023, "")
     fn = finding.catalog_function
     if fn is not None:
         out.trace = FindingTraceOut(
@@ -327,6 +341,7 @@ def finding_row_out(
         cwe=finding.cwe,
         cve=finding.cve,
         owasp_category=finding.owasp_category,
+        owasp_2025=top10.shown(finding.cwe, finding.owasp_category).get(top10.Y2025, ""),
         endpoint=finding.endpoint,
         param=finding.param,
         engine=finding.engine,

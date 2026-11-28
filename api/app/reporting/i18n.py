@@ -871,6 +871,33 @@ _STRINGS: dict[str, dict[str, str]] = {
         "id": "{pct}% diperbaiki atau risiko diterima",
     },
     "chart.categories": {"en": "Top weaknesses", "id": "Kelemahan teratas"},
+    # The findings by category of the OWASP Top 10 (app/top10.py).
+    "top10.title": {"en": "Findings by {list}", "id": "Temuan menurut {list}"},
+    "top10.text": {
+        "en": (
+            "Each finding is counted in the category OWASP's own list puts its weakness "
+            "(CWE) in. False positives are left out. A finding's detail names its category "
+            "of both editions of the list."
+        ),
+        "id": (
+            "Setiap temuan dihitung pada kategori tempat daftar OWASP sendiri menempatkan "
+            "kelemahannya (CWE). Positif palsu tidak dihitung. Rincian temuan menyebut "
+            "kategorinya pada kedua edisi daftar."
+        ),
+    },
+    "top10.category": {"en": "Category", "id": "Kategori"},
+    "top10.findings": {"en": "Findings", "id": "Temuan"},
+    "top10.open": {"en": "Open", "id": "Terbuka"},
+    "top10.worst": {"en": "Worst", "id": "Terparah"},
+    "top10.refs": {"en": "References", "id": "Referensi"},
+    "top10.unfiled.one": {
+        "en": "{n} finding is in no category of this list.",
+        "id": "{n} temuan tidak termasuk kategori mana pun pada daftar ini.",
+    },
+    "top10.unfiled.many": {
+        "en": "{n} findings are in no category of this list.",
+        "id": "{n} temuan tidak termasuk kategori mana pun pada daftar ini.",
+    },
     "chart.categories_cap": {"en": "Open findings per CWE.", "id": "Temuan terbuka per CWE."},
     "chart.none_open": {"en": "No open findings.", "id": "Tidak ada temuan terbuka."},
     "chart.matrix": {"en": "Risk matrix", "id": "Matriks risiko"},

@@ -831,6 +831,41 @@ def _definitions(lang: str, num: str) -> str:
     )
 
 
+def _top10(dataset: dict, lang: str) -> str:
+    """The findings by category of the OWASP Top 10, in the edition the
+    project counts by: every category, also one with nothing under it.
+    Absent from a report that has no finding to count."""
+    table = dataset.get("owasp_top10") or {}
+    if not table.get("filed") and not table.get("unfiled"):
+        return ""
+    head = "".join(
+        f"<th>{_e(t(lang, key))}</th>"
+        for key in ("top10.category", "top10.findings", "top10.open", "top10.worst", "top10.refs")
+    )
+    body = ""
+    for row in table["rows"]:
+        edge = SEV_COLOR[row["worst"]] if row["worst"] else "transparent"
+        body += (
+            f'<tr><td class="edge" style="border-left-color:{edge}">'
+            f'<span class="ref">{_e(row["code"])}</span> {_e(row["name"])}</td>'
+            f"<td>{row['total']}</td><td>{row['open']}</td>"
+            f"<td>{_chip(lang, row['worst']) if row['worst'] else '—'}</td>"
+            f'<td class="loc">{_e(", ".join(row["refs"]) or "—")}</td></tr>'
+        )
+    unfiled = (
+        f'<p class="small">{_e(_plural(lang, table["unfiled"], "top10.unfiled"))}</p>'
+        if table["unfiled"]
+        else ""
+    )
+    return (
+        f'<div class="card cmp"><div class="card-h">'
+        f"<h3>{_e(t(lang, 'top10.title', list=table['label']))}</h3></div>"
+        f'<p class="note">{_e(t(lang, "top10.text"))}</p>'
+        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>{unfiled}</div>"
+    )
+
+
 def _compliance(dataset: dict, lang: str, num: str) -> str:
     """The controls the report's findings were mapped to, by framework. Absent
     when no finding in the report has a mapping."""
@@ -1407,6 +1442,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + _sec("03", t(lang, "sec.index"), n_findings)
         + _summary_cards(dataset, lang)
         + (_findings_index(dataset["findings"], lang) if dataset["findings"] else "")
+        + _top10(dataset, lang)
         + _attack_paths(dataset, lang)
         + '</section><section class="sec">'
         + _sec("04", t(lang, "sec.details"), n_findings)

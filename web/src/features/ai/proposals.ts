@@ -63,10 +63,12 @@ const FRAMEWORK_SHORT: Record<string, string> = {
   pci_dss: "PCI DSS",
   iso_27001: "ISO 27001",
   owasp_asvs: "ASVS",
+  owasp_asvs_5: "ASVS 5.0",
   owasp_masvs: "MASVS",
   ojk_bank: "OJK",
   bi_payment: "BI",
   uu_pdp: "UU PDP",
+  bssn_spbe: "BSSN",
 };
 
 /** A framework's label without the list of instruments a report cites in
