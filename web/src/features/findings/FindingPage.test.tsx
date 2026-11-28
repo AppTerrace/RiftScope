@@ -136,6 +136,7 @@ function serve(initial: Finding, { history = [], refuse = [], list, proposals = 
     if (path.startsWith("/findings/f1/remediation")) return ADVICE;
     if (path === "/findings/f1/issue") return { tracker: null, link: null };
     if (path === "/findings/f1/history") return history;
+    if (path === "/findings/f1/attachments") return [];
     if (path === "/assignees") return [{ id: "u-sam", name: "Sam Developer", email: "sam@acme.test", role: "Developer" }];
     if (path === "/targets/t1") return { id: "t1", auth_kind: "none" };
     if (path.startsWith("/findings?")) {

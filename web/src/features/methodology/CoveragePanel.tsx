@@ -328,7 +328,12 @@ function MarkDialog({ target, item, onClose }: { target: TargetRow; item: Method
                 {findingId ? "A finding is recorded with this mark." : "Found something? Record it as a finding."}
               </p>
               <ManualFindingDialog
-                preset={{ target_id: target.id, description: `${item.id} — ${item.title}. ` }}
+                preset={{
+                  target_id: target.id,
+                  description: `${item.id} — ${item.title}. `,
+                  // The finding belongs to the case it was recorded from.
+                  test_case_id: item.id,
+                }}
                 trigger={
                   <Button size="sm" variant="secondary">
                     <Plus /> Record a finding

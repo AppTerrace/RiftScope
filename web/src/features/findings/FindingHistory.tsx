@@ -9,6 +9,7 @@ import type { Finding, RunRef } from "@/lib/types";
 import { describe, statusName } from "./history";
 import { runLabel } from "./lifecycle";
 import { useFindingHistory } from "./useFindingActions";
+import { toolName } from "./work";
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -71,7 +72,13 @@ export function FindingHistory({ finding: f }: { finding: Finding }) {
         <dl className="divide-y divide-border px-3.5 text-sm">
           {/* A scan's finding was added when its run reported it: First found says when. */}
           {(f.is_manual || !f.found_by) && (
-            <Fact label={f.is_manual ? "Recorded by hand" : "Added"}>{dateTime(f.created_at)}</Fact>
+            <Fact
+              label={
+                f.source_tool ? `Imported from ${toolName(f.source_tool)}` : f.is_manual ? "Recorded by hand" : "Added"
+              }
+            >
+              {dateTime(f.created_at)}
+            </Fact>
           )}
           {f.found_by && (
             <Fact label="First found">

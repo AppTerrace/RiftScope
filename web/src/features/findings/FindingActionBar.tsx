@@ -15,9 +15,11 @@ import {
   Field,
   Input,
 } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
 import { toast } from "@/lib/toast";
 import type { FindingStatus } from "@/lib/types";
 import { AssignDialog } from "./AssignDialog";
+import { EditFindingDialog, RemoveFindingDialog } from "./EditFindingDialog";
 import { FalsePositiveDialog } from "./FalsePositiveDialog";
 import { TextArea } from "./fields";
 import {
@@ -69,6 +71,13 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
   const [assigning, setAssigning] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [marking, setMarking] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const { can } = useAuth();
+  // Its text is changed by those who may write findings. Only a finding a
+  // person wrote is removed, and by a Lead or an Admin.
+  const canEdit = can("findings:write") && (f.editable_fields ?? []).length > 0;
+  const canRemove = f.is_manual && can("findings:delete");
   const others = otherMoves(a, step);
   // Not started yet: the person fixing it may claim the fix in one go.
   const claimToo =
@@ -124,8 +133,15 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
             <DropdownMenuItem onSelect={() => setMarking(true)}>Apply to matching findings…</DropdownMenuItem>
           )}
           {(others.length > 0 || (a.canTriage && f.status === "false_positive")) && <DropdownMenuSeparator />}
+          {canEdit && <DropdownMenuItem onSelect={() => setEditing(true)}>Edit…</DropdownMenuItem>}
           <DropdownMenuItem onSelect={() => void ticket()}>Copy as ticket</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void copyLink()}>Copy link</DropdownMenuItem>
+          {canRemove && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setRemoving(true)}>Remove…</DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {a.rerunKind && step?.kind !== "retest" && (
@@ -161,6 +177,8 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
       {marking && (
         <FalsePositiveDialog finding={f} remember={f.status === "false_positive"} onClose={() => setMarking(false)} />
       )}
+      {editing && <EditFindingDialog finding={f} onClose={() => setEditing(false)} />}
+      {removing && <RemoveFindingDialog finding={f} onClose={() => setRemoving(false)} />}
     </div>
   );
 }

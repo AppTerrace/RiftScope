@@ -28,6 +28,7 @@ import { FindingMarkers, FindingStatusDot, PriorityBadge } from "./FindingMarker
 import type { FindingSortKey } from "./findingSort";
 import { findingPath, foundByLabel, shortDate, shownParam } from "./lifecycle";
 import { useClientView } from "./useFindingActions";
+import { shownTitle } from "./work";
 
 /** The rows a list has ticked, and how to tick them. */
 export interface Selection {
@@ -225,7 +226,7 @@ export function FindingsTable({
           return (
             <Tr
               key={f.id}
-              aria-label={`Open finding: ${f.title}`}
+              aria-label={`Open finding: ${shownTitle(f)}`}
               aria-selected={selection ? on : undefined}
               className={cn("cursor-pointer [&>td]:align-top", on && "bg-accent-weak/50")}
               onClick={() => navigate(path)}
@@ -233,7 +234,7 @@ export function FindingsTable({
               {selection && (
                 <Td className="w-9 pr-0" onClick={stop}>
                   <Checkbox
-                    aria-label={`Select ${f.title}`}
+                    aria-label={`Select ${shownTitle(f)}`}
                     checked={on}
                     onCheckedChange={() => selection.toggle(f.id)}
                     className="mt-0.5"
@@ -251,7 +252,7 @@ export function FindingsTable({
                     onClick={stop}
                     className="font-medium text-fg hover:underline focus-visible:underline"
                   >
-                    {f.title}
+                    {shownTitle(f)}
                   </Link>
                   <FindingMarkers finding={f} />
                 </div>

@@ -3,6 +3,7 @@
 import { dayDate, isNetworkFinding } from "@/lib/format";
 import { FINDING_STATUS, RETESTABLE_TEST_CLASSES } from "@/lib/labels";
 import type { Finding, FindingRow, FindingStatus, LatestRun, RunRef, ScanProfile } from "@/lib/types";
+import { toolName } from "./work";
 
 /** The lifecycle the API enforces (api/app/triage.py, ALLOWED_TRANSITIONS).
  *  A finding's page reads its own `allowed_transitions`; a list row carries
@@ -266,7 +267,11 @@ export function runLabel(run: RunRef): string {
 
 /** What reported a finding first: its run, "Manual" for one written down by
  *  hand, "App analysis" for an app's build; null when its run is gone. */
-export function foundByLabel(f: Pick<FindingRow, "is_manual" | "engine" | "found_by">): string | null {
+export function foundByLabel(
+  f: Pick<FindingRow, "is_manual" | "engine" | "found_by" | "source_tool">,
+): string | null {
+  // An imported finding names the tool it came from.
+  if (f.source_tool) return toolName(f.source_tool);
   if (f.is_manual) return "Manual";
   if (f.found_by) return runLabel(f.found_by);
   if (f.engine === "apk") return "App analysis";

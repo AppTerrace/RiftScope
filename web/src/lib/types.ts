@@ -758,6 +758,33 @@ export interface Finding {
   latest_run?: LatestRun | null;
   /** The compliance controls a person mapped it to. Absent from older servers. */
   compliance?: ComplianceControl[];
+  /** What a person added (PATCH /findings/{id}/text). `title` stays the title
+   *  it was filed under; `title_override` is shown in its place where set. */
+  title_override?: string;
+  steps_to_reproduce?: string;
+  impact?: string;
+  tester_remediation?: string;
+  tester_references?: FindingReference[];
+  /** The testing-guide case it belongs to ("WSTG-INPV-05"), or "". */
+  test_case_id?: string;
+  /** A CVSS 3.1 rating a person gave it; `cvss_vector` is the engine's own. */
+  person_cvss3_vector?: string;
+  person_cvss3_score?: number;
+  /** An imported finding: the tool it came from ("burp", "zap", "nuclei",
+   *  "nessus") and who imported it ("" for a client viewer). */
+  source_tool?: string;
+  imported_by_name?: string;
+  /** Other tools whose imported results named this finding too. */
+  also_reported_by?: { tool: string; at: string }[];
+  /** Which of its text may be changed: everything a person wrote, or only
+   *  what a person adds to an engine's finding. */
+  editable_fields?: string[];
+}
+
+/** A reference a person names for a finding. */
+export interface FindingReference {
+  title: string;
+  url: string;
 }
 
 export interface Assignee {
@@ -816,6 +843,10 @@ export interface FindingRow {
   found_by?: RunRef | null;
   /** The latest run that reported it. */
   last_seen_by?: RunRef | null;
+  /** A title a person gave an engine's finding ("" shows `title`), and the
+   *  tool an imported finding came from ("" = not imported). */
+  title_override?: string;
+  source_tool?: string;
 }
 
 /** A scan a finding points to (GET /findings, GET /findings/{id}): the run
@@ -867,7 +898,8 @@ export interface FindingSummary {
 
 /** Remediation advice tailored to one finding (GET /findings/{id}/remediation). */
 export interface FindingRemediation {
-  source: "header" | "component" | "playbook" | "library" | "engine" | "informational" | "generic";
+  /** "tester": a fix a tester wrote for this finding, in place of the generated advice. */
+  source: "header" | "component" | "playbook" | "library" | "engine" | "informational" | "generic" | "tester";
   source_label: string;
   title: string;
   summary: string;
