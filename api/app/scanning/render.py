@@ -33,8 +33,15 @@ What is sent is decided here, not in the page:
     The requests that were admitted are made by the script that drives it,
     through the scope proxy, and their answers handed to the page.
 
-What it does not do: click. A view that only appears after a button is
-pressed is not found. Scripts a page loads from another host are not fetched
+What it does beyond loading a page, and no more: it opens a few things a page
+keeps folded shut (:data:`MAX_OPENS`), scrolls a page that draws more of
+itself as it is scrolled to its end a few times (:data:`MAX_SCROLLS`), and
+reads a frame of the target's own where it stands (:data:`MAX_FRAMES`) —
+each asking for nothing that a browser showing the page would not ask for,
+and each request asked of the scan first.
+
+What it does not do: press a button that submits. A view that only appears
+after one is pressed is not found. Scripts a page loads from another host are not fetched
 (that host is out of scope), so a page that needs one does not come up; how
 many were held back is in the crawl's account of itself.
 
@@ -104,6 +111,13 @@ MAX_ROUTE_REQUESTS = 450
 # How many things a page keeps folded shut (a menu, a tab, a section) the
 # browser opens on it, to see what they hold.
 MAX_OPENS = 8
+# How often one rendered page — its document and the views kept in its
+# fragment together — is scrolled to its end for what it draws only then (a
+# list that loads on), and how many frames of the target's own are read
+# where they stand. What a page asks for while it is scrolled counts against
+# its allowance of requests like everything else it asks for.
+MAX_SCROLLS = 6
+MAX_FRAMES = 5
 # Times, in seconds: for the document to load, for its requests to die down,
 # for a route's, and — the outer bound — for one page start to finish.
 PAGE_TIMEOUT = 20.0
@@ -121,6 +135,7 @@ PAGE_DEADLINE = (
     + SETTLE
     + (MAX_HASH_ROUTES + MAX_OPENS) * (ROUTE_SETTLE + 0.5)
     + MAX_HASH_ROUTES * ROUTE_BUSY
+    + MAX_SCROLLS * (ROUTE_SETTLE + ROUTE_BUSY + 0.5)
     + 15.0
 )
 START_TIMEOUT = 40.0
@@ -262,6 +277,10 @@ class RenderStats:
     routes: int = 0
     # Menus, tabs and folded sections the browser opened on the pages.
     opened: int = 0
+    # Times a page was scrolled to its end and showed more for it, and
+    # frames of the target's own that were read where they stand.
+    scrolled: int = 0
+    frames: int = 0
     # What Chromium tried to fetch by itself, past the interception: none of
     # it was sent.
     unasked: int = 0
@@ -296,6 +315,10 @@ class RenderStats:
             held.append(f"{self.unasked} the browser tried by itself (a favicon, a socket)")
         if held:
             parts.append("requests the pages wanted and were not sent: " + ", ".join(held))
+        if self.scrolled:
+            parts.append(f"{self.scrolled} time(s) a page showed more when scrolled to its end")
+        if self.frames:
+            parts.append(f"{self.frames} frame(s) of the target's own read where they stand")
         if self.failed:
             parts.append(f"{self.failed} page(s) did not render")
         if self.error:
@@ -460,9 +483,21 @@ class Renderer:
         request_timeout: float = 10.0,
         sign_in_hosts: frozenset[str] = frozenset(),
         screenshots: bool = False,
+        certificate: Any = None,
     ) -> None:
         self.client = client
         self.base_url = base_url
+        # The client certificate the browser's requests to the target's own
+        # origin present (mutual TLS): the one named — the account's that is
+        # signing in — else the scan's own. It reaches the browser's process
+        # on its standard input, not in the configuration file: the key is
+        # kept off the disk.
+        own = getattr(client, "own_certificate", None)
+        self.certificate = certificate if certificate is not None else (own() if own else None)
+        # Who is asked for a code a person types while a login is under way
+        # (:meth:`sign_in`), and why none came where none did.
+        self._ask_code: Callable[[bool], str] | None = None
+        self._code_refused: Exception | None = None
         # Whether the browser hands back a picture of the page with what it
         # witnessed (a page refusing a value, a script that ran): only for a
         # project that keeps screenshots. ``shots`` are those of the last
@@ -494,6 +529,11 @@ class Renderer:
         # Whether a login is under way: only then is a request of the
         # browser's vetted as a login's (any method, the sign-in hosts).
         self._signing_in = False
+        # What the sign-in under way has asked: a trace of where and with
+        # which parameter names (app/scanning/signin_flow.py), and the
+        # authorization requests it made of the target's own host.
+        self._login_trace: list[dict[str, Any]] = []
+        self._login_authorizations: list[str] = []
         # …and whether a recorded flow is being walked: only then is a
         # request of the browser's vetted as a flow's (a method that changes
         # something, for a scan that holds the destructive authorization).
@@ -561,6 +601,8 @@ class Renderer:
             _url, headers = self.client._decorate(self.base_url, None)
             config = {
                 "origin": self.base_url,
+                # Whether a client certificate follows on standard input.
+                "expectCertificate": self.certificate is not None,
                 "proxy": proxy.proxy_url,
                 "deadProxy": self._dead_end.url,
                 "userAgent": self.user_agent,
@@ -596,6 +638,8 @@ class Renderer:
                 "confirmWaitMs": int(CONFIRM_WAIT * 1000),
                 "maxHashRoutes": MAX_HASH_ROUTES,
                 "maxOpens": MAX_OPENS,
+                "maxScrolls": MAX_SCROLLS,
+                "maxFrames": MAX_FRAMES,
                 "screenshots": bool(self.screenshots),
                 "maxScreenshotBytes": exchanges.MAX_SCREENSHOT,
                 # What a picture must not show: the run's secrets, blanked in
@@ -620,6 +664,16 @@ class Renderer:
                 cwd=work,
                 start_new_session=True,
             )
+            if self.certificate is not None:
+                self._send(
+                    {
+                        "certificate": {
+                            "certificate": self.certificate.certificate,
+                            "key": self.certificate.key,
+                            "passphrase": self.certificate.passphrase,
+                        }
+                    }
+                )
         except RenderUnavailable:
             self.close()
             raise
@@ -762,8 +816,27 @@ class Renderer:
             return False
 
     def _answer(self, message: dict) -> None:
-        """Decide one request the page wants to make."""
+        """Decide one request the page wants to make — or, for a login that
+        has come to a code a person types, ask for that code."""
         ident = message.get("ask")
+        if message.get("need") == "code":
+            # Only a login asks, and only one whose settings say a person
+            # types its code. Whoever is asked waits (and gives way to a halt
+            # and to the run's time limit, which end the login as they end
+            # anything). No code: the browser is told so, and the login fails
+            # for the reason kept here.
+            code = ""
+            if self._signing_in and self._ask_code is not None:
+                try:
+                    # ("again": the page shows the field again after a code.)
+                    code = self._ask_code(message.get("again") is True)
+                except auth.AuthError as e:
+                    self._code_refused = e
+                except BaseException:
+                    self._send({"answer": ident, "code": ""})
+                    raise
+            self._send({"answer": ident, "code": code})
+            return
         url, method = str(message.get("url") or ""), str(message.get("method") or "GET")
         signing_in = message.get("login") is True and self._signing_in
         if not signing_in and not self._same_origin(url):
@@ -790,8 +863,32 @@ class Renderer:
             raise
         if isinstance(ident, int):
             self._open[ident] = (logged, method, time.monotonic())
+        if signing_in:
+            self._trace_login(method, url, message)
         self.stats.requests += 1
         self._send({"answer": ident, "allow": True, "url": send_url, "headers": headers})
+
+    def _trace_login(self, method: str, url: str, message: dict) -> None:
+        """Keep one admitted request of a sign-in for its trace: where it
+        went and the names of its parameters (app/scanning/signin_flow.py).
+        Admitted means the target's own host or a sign-in host its login
+        names — nothing else is ever in a trace. An authorization request of
+        the target's own host is also kept whole, in memory, for the one
+        test that asks it again."""
+        from app.scanning import signin_flow
+
+        entry = signin_flow.traced(
+            method, url, str(message.get("type") or ""), message.get("nav") is True
+        )
+        if entry is None or len(self._login_trace) >= signin_flow.MAX_TRACE:
+            return
+        self._login_trace.append(entry)
+        if (
+            signin_flow.is_authorization(entry)
+            and self._same_origin(url)
+            and len(self._login_authorizations) < signin_flow.MAX_KEPT_REQUESTS
+        ):
+            self._login_authorizations.append(url)
 
     def _done(self, message: dict) -> None:
         opened = self._open.pop(message.get("done"), None)  # type: ignore[arg-type]
@@ -853,6 +950,50 @@ class Renderer:
         self.last_shot = _picture(result.get("shot"))
         return bool(result.get("ran"))
 
+    def framed(self, url: str) -> dict[str, Any] | None:
+        """Load ``url`` inside a frame of a page of another origin and say
+        whether the browser drew it there: ``drew``, the address the frame
+        ended on without its query (``at``), how many form controls the
+        framed document holds (``controls``) and the origin of the page
+        around it (``parent``: "null", no site's). None when the browser
+        could not be asked.
+
+        The page around the frame is written into an empty tab by the
+        browser's driver: nothing is fetched for it and nothing is sent
+        anywhere for it. Only the frame's document is fetched, through the
+        scan's client like any other request of a page
+        (app/scanning/framing.py)."""
+        result = self._ask_browser({"cmd": "framed", "url": url})
+        if not isinstance(result, dict) or result.get("error"):
+            return None
+        self.stats.confirm_loads += 1
+        return {
+            "drew": result.get("drew") is True,
+            "at": str(result.get("at") or "")[:300],
+            "controls": int(result.get("controls") or 0),
+            "parent": str(result.get("parent") or "")[:80],
+        }
+
+    def holds(self, url: str, names: list[str]) -> list[str] | None:
+        """Load ``url`` and say which of ``names`` the prototype of every
+        object holds once the page's scripts have run: the scan put each in
+        the address as ``__proto__[name]=1`` (app/scanning/
+        prototype_pollution.py). None when the browser could not load the
+        page. Loaded as :meth:`confirm` loads a page: only the document and
+        its own scripts are fetched, each asked of the scan's client. The
+        property is set in the scan's own browser, in a tab that is closed
+        when it has been read."""
+        wanted = [str(n) for n in names if re.fullmatch(r"rs[a-z][0-9a-f]{8}", str(n))][:8]
+        if not wanted:
+            return []
+        result = self._ask_browser({"cmd": "confirm", "url": url, "token": 0, "holds": wanted})
+        self.last_shot = None
+        if not isinstance(result, dict) or result.get("error"):
+            return None
+        self.stats.confirm_loads += 1
+        held = result.get("held")
+        return [name for name in wanted if isinstance(held, list) and name in held]
+
     def shown(self, url: str, markers: list[str], endpoint_path: str) -> dict[str, str] | None:
         """Draw ``url`` as a visitor's browser does and say which of
         ``markers`` — marked values the scan stored through a mutation
@@ -902,11 +1043,32 @@ class Renderer:
         values: dict[str, str] | None = None,
         *,
         submit: bool = False,
+        file: dict[str, str] | None = None,
+        files: dict[str, dict[str, str]] | None = None,
     ) -> dict[str, Any] | None:
         """Load ``url``, find the form that holds ``fields``, type ``values``
         into it and — with ``submit`` — submit it; hand back the form as it
         then stands (``html``, and what each field holds: ``typed``) and the
         request its script made (``request``: method, url, headers, body).
+
+        ``file``: for a form that sends a file — a small file of the scan's
+        own (``name``, ``mime``, ``text``) is chosen in the form's file field
+        before it is submitted, as a visitor chooses one; ``file_field`` then
+        says what that field is called. The file goes nowhere from the
+        browser: the request that would carry it is stopped like any other.
+
+        A field is named by its name — or, where it has none, by the handle
+        the browser gave it when the page was rendered (``#id``,
+        ``@label:…``, ``@placeholder:…``, ``@nth:3``: render_page.cjs,
+        ``HANDLES``). The form written out carries such a field under its
+        handle, so that what reads it reads a form whose fields all have
+        names. A box of controls with a button that is in no form at all is
+        read, and submitted, as one.
+
+        ``files``: for a field that takes a file, a small file to hand it
+        (``{"name", "type", "content"}``, text of at most 4,096 bytes) — so
+        that the request an upload's script makes can be read
+        (app/scanning/script_forms.py, ``read_upload``). It goes nowhere.
 
         That request is not sent. The browser sends nothing that is not a
         GET, and this is no exception: it is stopped where every other is,
@@ -917,15 +1079,29 @@ class Renderer:
 
         None once the browser has failed, or when the page could not be
         loaded or shows no such form."""
-        result = self._ask_browser(
-            {
-                "cmd": "capture",
-                "url": url,
-                "fields": [str(f) for f in fields][:60],
-                "values": {str(k): str(v) for k, v in (values or {}).items()},
-                "submit": bool(submit),
+        command: dict[str, Any] = {
+            "cmd": "capture",
+            "url": url,
+            "fields": [str(f) for f in fields][:60],
+            "values": {str(k): str(v) for k, v in (values or {}).items()},
+            "submit": bool(submit),
+            "files": {
+                str(name): {
+                    "name": str(given.get("name") or "")[:80],
+                    "type": str(given.get("type") or "")[:80],
+                    "content": str(given.get("content") or "")[:4096],
+                }
+                for name, given in list((files or {}).items())[:4]
+                if isinstance(given, dict)
+            },
+        }
+        if file is not None:
+            command["file"] = {
+                "name": str(file.get("name") or "rs.txt")[:120],
+                "mime": str(file.get("mime") or "text/plain")[:120],
+                "text": str(file.get("text") or "")[:4000],
             }
-        )
+        result = self._ask_browser(command)
         if not isinstance(result, dict):
             return None
         self.stats.capture_loads += 1
@@ -934,7 +1110,9 @@ class Renderer:
             return None
         return result
 
-    def sign_in(self, spec: Any, code: str = "") -> dict[str, Any] | None:
+    def sign_in(
+        self, spec: Any, code: str = "", *, ask_code: Callable[[bool], str] | None = None
+    ) -> dict[str, Any] | None:
         """Sign in to the login ``spec`` describes (an
         :class:`app.scanning.auth.AuthSpec` of the browser kind) as a person
         would, and hand back what the browser was given: ``cookies`` (the
@@ -947,8 +1125,18 @@ class Renderer:
         the login's sign-in hosts, nothing else — and it is the one thing
         this browser does for which a POST is sent.
 
+        ``ask_code`` is for a login whose code a person types: when a page
+        of the login shows a field for a code, the browser asks, and this
+        asks ``ask_code`` — which waits for a person — and has the browser
+        type what comes back. It is told (True) when the page shows the
+        field again after a code was typed: that one was not taken. Raises
+        what ``ask_code`` raised where no code came
+        (:class:`app.scanning.auth.AuthError`).
+
         None once the browser has failed."""
         self._signing_in = True
+        self._ask_code, self._code_refused = ask_code, None
+        self._login_trace, self._login_authorizations = [], []
         try:
             result = self._ask_browser(
                 {
@@ -957,6 +1145,7 @@ class Renderer:
                     "username": spec.username,
                     "password": spec.password,
                     "code": code,
+                    "ask_code": ask_code is not None and not code,
                     # By name: which port each is served on is the scan's
                     # client's to hold it to.
                     "hosts": sorted({h.partition(":")[0] for h in self.sign_in_hosts}),
@@ -966,9 +1155,17 @@ class Renderer:
             )
         finally:
             self._signing_in = False
+            self._ask_code = None
+        if self._code_refused is not None:
+            refused, self._code_refused = self._code_refused, None
+            raise refused
         if not isinstance(result, dict):
             return None
         self.stats.login_loads += 1
+        # What the login asked, as the scan's client saw it: written here,
+        # where each request was vetted, not by the page or the browser.
+        result["trace"] = list(self._login_trace)
+        result["authorization_requests"] = list(self._login_authorizations)
         return result
 
     def walk(self, steps: list[dict[str, str]], spec: Any = None) -> dict[str, Any] | None:
@@ -1075,7 +1272,11 @@ class Renderer:
                     self.close()
                     return None
                 if "ask" in message:
+                    began = time.monotonic()
                     self._answer(message)
+                    if message.get("need") == "code":
+                        # The wait for a person is not the page's time.
+                        deadline += time.monotonic() - began
                 elif "done" in message:
                     self._done(message)
                 elif "result" in message:
@@ -1133,6 +1334,8 @@ class Renderer:
         self.stats.failed += bool(out.error)
         self.stats.routes += int(result.get("routes") or 0)
         self.stats.opened += int(result.get("opened") or 0)
+        self.stats.scrolled += int(result.get("scrolled") or 0)
+        self.stats.frames += int(result.get("frames") or 0)
         self.stats.writes += int(result.get("writes_total") or 0)
         self.stats.off_origin += int(result.get("off_origin") or 0)
         self.stats.off_origin_scripts += int(result.get("off_origin_scripts") or 0)

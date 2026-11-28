@@ -13,6 +13,7 @@ from app.design import rules as design_rules
 from app.entitlements import Feature
 from app.enums import (
     TERMINAL_SCAN_STATUSES,
+    CatalogFunctionStatus,
     ScanProfile,
     ScanStatus,
     TargetAuthKind,
@@ -20,13 +21,14 @@ from app.enums import (
     TestClass,
 )
 from app.gate import TargetNotActionable, assert_actionable
-from app.models import Scan, ScanRequest, Target, TargetFlow, User
+from app.models import CatalogFunction, Scan, ScanRequest, Target, TargetFlow, User
 from app.oast import tokens as oast_tokens
 from app.rbac import Permission
 from app.scan_schemas import ScanCompareOut
 from app.scanning import (
     api_properties,
     approval,
+    code_wait,
     dispatch,
     engines,
     input_tests,
@@ -57,6 +59,7 @@ from app.schemas import (
     ScanPlanPreviewOut,
     ScanRequestOut,
     ScanRowOut,
+    ScanSignInCodeIn,
     ScanStartIn,
 )
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
@@ -140,6 +143,26 @@ def _gate_refusal(e: TargetNotActionable) -> HTTPException:
         status.HTTP_409_CONFLICT,
         {"message": "Target is not actionable; scan refused", "reasons": e.reasons},
     )
+
+
+def _crawls(body: ScanStartIn) -> bool:
+    """Whether the plan crawls: what the request says, and where it says
+    nothing, what its profile does by itself — a Full scan crawls, so that a
+    scan started with nothing chosen covers the application and not its
+    first page alone."""
+    if body.crawl is not None:
+        return body.crawl
+    return get_settings().scan_full_crawls and body.profile == ScanProfile.FULL
+
+
+def _renders(body: ScanStartIn) -> bool:
+    """Whether the crawl's pages are drawn in a browser too: as asked. Left
+    unsaid, a scan that crawls because its profile does also renders (the
+    planner drops it where no browser is installed); one a person asked to
+    crawl, saying nothing of a browser, crawls without one, as it always has."""
+    if body.render is not None:
+        return body.render
+    return body.crawl is None and _crawls(body)
 
 
 @router.post(
@@ -309,14 +332,15 @@ def _build(db: DbSession, target: Target, body: ScanStartIn) -> ScanPlan:
         settings=scan_settings.load(db),
         only_checks=[] if again else body.checks,
         rate_per_second=body.rate_per_second,
-        crawl=body.crawl and not again,
+        crawl=_crawls(body) and not again,
+        focus_only=body.focus_only,
         use_zap=body.use_zap and not again,
         zap_available=engines.zap_available(),
         zap_active=body.zap_active and not again,
         port_scan=body.port_scan and not again,
         ports=netscan.parse_ports(body.ports),
         oob_available=bool(oast_tokens.public_url()),
-        render=body.render and not again,
+        render=_renders(body) and not again,
         render_available=render.available(),
         input_test_plan=input_plan,
         # The destructive authorization of a run of input tests is for their
@@ -348,10 +372,42 @@ def _build(db: DbSession, target: Target, body: ScanStartIn) -> ScanPlan:
 
 
 def _scoped_endpoints(db: DbSession, target, body: ScanStartIn) -> list[dict]:
-    """Resolve approved spec-function endpoints for a Focus scan (Phase 4)."""
+    """Resolve approved spec-function endpoints for a Focus scan (Phase 4).
+
+    A Focus scan is a scan of functions: one that names none a scan may use
+    is refused, and says which of the ids it was given are not approved
+    functions of this target. It used to be planned all the same — as a scan
+    of the base address that called itself a Focus scan."""
+    scoped = focus_scope_endpoints(db, target, body.function_ids) if body.function_ids else []
+    if body.profile != ScanProfile.FOCUS:
+        return scoped
     if not body.function_ids:
-        return []
-    return focus_scope_endpoints(db, target, body.function_ids)
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "A Focus scan is of approved functions: choose at least one from the target's "
+            "Function Catalog",
+        )
+    usable = {
+        str(fid)
+        for fid in db.scalars(
+            select(CatalogFunction.id).where(
+                CatalogFunction.id.in_(body.function_ids),
+                CatalogFunction.target_id == target.id,
+                CatalogFunction.status == CatalogFunctionStatus.APPROVED,
+            )
+        )
+    }
+    dropped = [str(fid) for fid in body.function_ids if str(fid) not in usable]
+    if not scoped:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            {
+                "message": "None of the functions named is an approved function of this "
+                "target: nothing would be tested",
+                "not_usable": dropped[:50],
+            },
+        )
+    return scoped
 
 
 def _get_scan(db: DbSession, user: User, scan_id: uuid.UUID) -> Scan:
@@ -421,6 +477,12 @@ def reject_scan(
         ip=client_ip(request),
         details={"note": body.note},
     )
+    if (scan.plan or {}).get("retest_of"):
+        # The retest of a finding, not run: said on the finding now.
+        from app.scanning import retest_plans
+
+        db.flush()
+        retest_plans.settle(db, scan)
     db.commit()
     return scan_out(scan)
 
@@ -480,6 +542,54 @@ def stop_scan(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
     )
     db.commit()
     return scan_out(scan)
+
+
+@router.post(
+    "/scans/{scan_id}/sign-in-code",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[HumanOnly],
+)
+def enter_sign_in_code(
+    scan_id: uuid.UUID, body: ScanSignInCodeIn, actor: Runner, db: DbSession, request: Request
+) -> Response:
+    """Type the code a running scan waits for at its sign-in (one sent to a
+    person by SMS or e-mail). A person's to do, with the right to run scans:
+    never an API token's. Only for a scan that says it is waiting.
+
+    The code goes to the run and nowhere else. It is handed over in memory
+    where this process runs the scan; for a scan a worker runs it is left,
+    encrypted, for that worker's next poll, which deletes it as it reads it
+    (app/scanning/code_wait.py). The audit entry says that a code was
+    entered, by whom and for which account — not the code."""
+    scan = _get_scan(db, actor, scan_id)
+    if scan.status != ScanStatus.RUNNING:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not running")
+    live = runner.progress(scan.id) or runner.stored_progress(db, scan.id)
+    if not code_wait.is_waiting(live):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not waiting for a code")
+    # As people type them: "123 456", "123-456".
+    code = "".join(c for c in body.code if not c.isspace() and c != "-")
+    if not code_wait.valid(code):
+        # (Said without repeating what was typed.)
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "A code is 4 to 12 letters and digits"
+        )
+    in_this_process = code_wait.offer(scan.id, code)
+    if not in_this_process:
+        code_wait.leave(db, scan.id, code)
+    audit.record(
+        db,
+        actor=actor,
+        action="scan.sign_in_code",
+        entity_type="scan",
+        entity_id=scan.id,
+        project_id=scan.project_id,
+        target_id=scan.target_id,
+        ip=client_ip(request),
+        details={"account": str((live or {}).get("waiting_as") or "")[:80]},
+    )
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ── Lists ────────────────────────────────────────────────────────────────────

@@ -312,6 +312,15 @@ BUILT_IN = [
         severity="low",
         test_class="page_content",
     ),
+    # Seen in the scan's browser (app/scanning/framing.py): filed where the
+    # missing header is, and told what the missing header is told.
+    _finding(
+        "Page is drawn inside a frame of another site (seen in the scan's browser)",
+        param="x-frame-options",
+        endpoint="/transfer",
+        cwe="CWE-1021",
+        test_class="security_headers",
+    ),
 ]
 
 
@@ -535,7 +544,252 @@ ACCOUNT_CHECKS = [
         severity="low",
         test_class="session_management",
     ),
+    # A token the server did not sign (app/scanning/token_attacks.py).
+    _finding(
+        "API accepts a token re-signed with its own public key (algorithm confusion)",
+        param="alg",
+        endpoint="/api/me",
+        cwe="CWE-347",
+        severity="critical",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API reads a token's signing key from a path the token names (kid)",
+        param="kid",
+        endpoint="/api/me",
+        cwe="CWE-347",
+        severity="critical",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API accepts a token signed with a key the token itself carries (jwk)",
+        param="jwk",
+        endpoint="/api/me",
+        cwe="CWE-347",
+        severity="critical",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API fetches a token's signing keys from an address the token names",
+        param="jku",
+        endpoint="/api/me",
+        cwe="CWE-347",
+        severity="high",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API accepts a token that says it has expired",
+        param="exp",
+        endpoint="/api/me",
+        cwe="CWE-613",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "Token with a changed account claim is served another account's data",
+        param="claims",
+        endpoint="/api/me",
+        cwe="CWE-347",
+        severity="critical",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API accepts a token with any signature once its header is changed",
+        param="alg (any signature)",
+        endpoint="/api/me",
+        cwe="CWE-347",
+        severity="critical",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API accepts a token signed with an empty secret",
+        param="alg (empty secret)",
+        endpoint="/api/me",
+        cwe="CWE-347",
+        severity="critical",
+        test_class="api_access_control",
+    ),
+    # How long a session lasts and what names it (app/scanning/session_lifetime.py).
+    _finding(
+        "Earlier session stays signed in after another sign-in, and no page says so",
+        param="concurrent-sessions",
+        endpoint="/dashboard",
+        cwe="CWE-613",
+        severity="info",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session is still signed in after a stated time without a request",
+        param="idle-session",
+        endpoint="/dashboard",
+        cwe="CWE-613",
+        severity="low",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session stays signed in after the account's password is changed",
+        param="password-change",
+        endpoint="/me",
+        cwe="CWE-613",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "Session identifier counts upwards from one sign-in to the next",
+        param="sid (counts)",
+        endpoint="/login",
+        cwe="CWE-330",
+        severity="high",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session identifier differs in only a few characters between sign-ins",
+        param="sid (alike)",
+        endpoint="/login",
+        cwe="CWE-330",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session identifier holds the account's name",
+        param="sid (names the account)",
+        endpoint="/login",
+        cwe="CWE-330",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session identifier holds the time it was made",
+        param="sid (holds a time)",
+        endpoint="/login",
+        cwe="CWE-330",
+        severity="low",
+        test_class="session_management",
+    ),
+    _finding(
+        "Remember-me cookie holds the account's password",
+        param="remember (password)",
+        endpoint="/login",
+        cwe="CWE-539",
+        severity="high",
+        test_class="session_management",
+    ),
+    _finding(
+        "Remember-me cookie holds the account's name in a readable form",
+        param="remember (user name)",
+        endpoint="/login",
+        cwe="CWE-539",
+        severity="low",
+        test_class="session_management",
+    ),
+    _finding(
+        "Remember-me cookie is set without a flag the session cookie has",
+        param="remember (flags)",
+        endpoint="/login",
+        cwe="CWE-1004",
+        severity="low",
+        test_class="session_management",
+    ),
+    # The sign-in's authorization request (app/scanning/signin_flow.py).
+    _finding(
+        "Sign-in's authorization request carries neither state nor a code challenge",
+        param="state",
+        endpoint="https://id.example.test/authorize",
+        cwe="CWE-352",
+        severity="low",
+        test_class="session_management",
+    ),
+    _finding(
+        "Sign-in uses the implicit flow: the access token comes back in the address",
+        param="response_type",
+        endpoint="https://id.example.test/authorize",
+        cwe="CWE-522",
+        severity="low",
+        test_class="session_management",
+    ),
+    _finding(
+        "Sign-in redeems its code in the browser without a code challenge (PKCE)",
+        param="code_challenge",
+        endpoint="/oauth/authorize",
+        cwe="CWE-294",
+        test_class="session_management",
+    ),
+    _finding(
+        "Authorization endpoint redirects to an address that is not the client's",
+        param="redirect_uri",
+        endpoint="/oauth/authorize",
+        cwe="CWE-601",
+        severity="high",
+        test_class="session_management",
+    ),
+    _finding(
+        "Authorization endpoint redirects to a path beside the client's own",
+        param="redirect_uri (path)",
+        endpoint="/oauth/authorize",
+        cwe="CWE-601",
+        test_class="session_management",
+    ),
+    # A page under a name a cache keeps (app/scanning/cache_deception.py).
+    _finding(
+        "Page of an account is served to a visitor under a name a cache keeps",
+        param="cache-deception",
+        endpoint="/account",
+        cwe="CWE-524",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Page of an account is served under a name a cache keeps, with headers that allow it",
+        param="cache-deception",
+        endpoint="/account",
+        cwe="CWE-524",
+        severity="low",
+        test_class="access_matrix",
+    ),
 ]
+
+
+def test_the_advice_for_the_session_token_and_sign_in_findings_is_each_its_own() -> None:
+    by_title = {f["title"]: mitigation_for(f, None, "en") for f in ACCOUNT_CHECKS}
+    assert all(m["source"] == "playbook" for m in by_title.values())
+    # One token playbook, a first step for each way a forged token was taken.
+    forged = [
+        by_title[t]
+        for t in by_title
+        if t.startswith(("API accepts a token", "API reads a token", "API fetches a token"))
+        or t.startswith("Token with a changed")
+    ]
+    assert len(forged) == 8 and len({m["short_term"] for m in forged}) == 8
+    assert len({m["permanent_fix"] for m in forged}) == 1
+    assert "the forged token of the finding" in forged[0]["verify"][0]["run"]
+    # A session that outlives its time, and one that outlives its password.
+    idle = by_title["Session is still signed in after a stated time without a request"]
+    changed = by_title["Session stays signed in after the account's password is changed"]
+    assert idle["short_term"] != changed["short_term"]
+    assert "left unused for the time" in idle["verify"][0]["run"]
+    assert "opened before the change" in changed["verify"][0]["run"]
+    # The cookie is named, without what the finding adds to tell its kinds apart.
+    counts = by_title["Session identifier counts upwards from one sign-in to the next"]
+    assert "'sid'" in counts["action"] and "(counts)" not in counts["action"]
+    kept = by_title["Remember-me cookie holds the account's password"]
+    assert "'remember'" in kept["action"] and "change its password" in kept["short_term"]
+    flags = by_title["Remember-me cookie is set without a flag the session cookie has"]
+    assert flags["short_term"] != kept["short_term"]
+    # A sign-in's request: three leads, three first steps and three checks.
+    ours = ("Sign-in's auth", "Sign-in uses", "Sign-in redeems")
+    flow = [by_title[t] for t in by_title if t.startswith(ours)]
+    assert len({m["short_term"] for m in flow}) == 3
+    assert len({m["verify"][0]["expect"] for m in flow}) == 3
+    there = by_title["Authorization endpoint redirects to an address that is not the client's"]
+    assert "/oauth/authorize" in there["title"]
+    assert "redirect_uri=https://example.org/" in there["verify"][0]["run"]
+    served = by_title["Page of an account is served to a visitor under a name a cache keeps"]
+    lead = by_title[
+        "Page of an account is served under a name a cache keeps, with headers that allow it"
+    ]
+    assert "/account" in served["title"] and "/account/check.css" in served["verify"][0]["run"]
+    assert served["short_term"] != lead["short_term"] and "Confirm it first" in lead["short_term"]
+    # In Indonesian too, and information is told that it is information.
+    two = by_title["Earlier session stays signed in after another sign-in, and no page says so"]
+    assert "this is information" in two["short_term"]
+    for f in ACCOUNT_CHECKS:
+        m = mitigation_for(f, None, "id")
+        assert m["title"] != mitigation_for(f, None, "en")["title"], f["title"]
 
 
 # What the test of an API function's body files (app/scanning/api_attacks.py).

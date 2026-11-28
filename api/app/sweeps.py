@@ -14,7 +14,13 @@ Once a minute (``MINUTE_JOBS``), because it is cheap and worth doing promptly:
   - scans left "running" by an executor that is gone are closed out as
     interrupted (``app/scanning/monitor.py``). Every executor does this for the
     others; the API does it too, because the executor that is gone may be the
-    only one there was.
+    only one there was;
+  - a callback that arrived for a probe after its scan had ended is filed
+    with the place the probe went to (``app/oast/late.py``);
+  - the audit log's new entries are pushed to the operator's collector, where
+    one is configured (``app/audit_forward.py``);
+  - a retest that is a plan whose scan has ended has its outcome written to
+    its finding (``app/scanning/retest_plans.py``).
 
 A daemon thread does this, started only from the app's startup hook (the test
 client never runs startup, so no thread leaks into tests). Each job is an
@@ -70,15 +76,76 @@ def _scan_watch(db: Session) -> int:
     return len(dispatch.reap(get_sessionmaker()))
 
 
+def _retest_plans(db: Session) -> int:
+    """The retests that are plans (app/scanning/retest_plans.py) whose scan
+    ended without this process having run it — rejected, stopped before it
+    started, run by the worker, closed out by the reaper: what each came to
+    is written to its finding."""
+    from app.scanning import retest_plans
+
+    return retest_plans.settle_ended(db)
+
+
+# Rows of the request log removed in one pass, so that a first run on an old
+# installation does not hold a lock for minutes.
+_PRUNE_ROWS = 50_000
+
+
+def _request_log_retention(db: Session) -> dict[str, int]:
+    """Remove the request log of scans that ended more than
+    ``RS_SCAN_REQUEST_LOG_DAYS`` ago. The scan, its coverage, its timeline
+    and its findings' proof stay: only the row a request is gone."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import delete, select
+
+    from app.config import get_settings
+    from app.models import Scan, ScanRequest
+
+    days = get_settings().scan_request_log_days
+    if days <= 0:
+        return {"removed": 0}
+    before = datetime.now(UTC) - timedelta(days=days)
+    old = (
+        select(ScanRequest.id)
+        .join(Scan, Scan.id == ScanRequest.scan_id)
+        .where(Scan.finished_at.is_not(None), Scan.finished_at < before)
+        .limit(_PRUNE_ROWS)
+    )
+    ids = list(db.scalars(old))
+    if ids:
+        db.execute(delete(ScanRequest).where(ScanRequest.id.in_(ids)))
+    db.commit()
+    return {"removed": len(ids)}
+
+
+def _late_callbacks(db: Session) -> dict[str, int]:
+    from app.oast import late
+
+    return late.sweep(db)
+
+
 Job = Callable[[Session], Any]
 JOBS: dict[str, Job] = {
+    "request_log_retention": _request_log_retention,
     "risk_acceptance": _risk_acceptance,
     "suppression_expiry": _suppression_expiry,
     "tracker_sync": _tracker_sync,
 }
+
+
+def _audit_forward(db: Session) -> dict[str, Any]:
+    from app import audit_forward
+
+    return audit_forward.forward(db)
+
+
 MINUTE_JOBS: dict[str, Job] = {
     "tracker_close_comments": _tracker_close_comments,
     "scan_watch": _scan_watch,
+    "late_callbacks": _late_callbacks,
+    "audit_forward": _audit_forward,
+    "retest_plans": _retest_plans,
 }
 
 

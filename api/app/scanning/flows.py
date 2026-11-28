@@ -1273,7 +1273,7 @@ def _left_out(
             "server, that the ones before it were completed for this same order or session. "
             "What this run made on the target stays."
         ),
-        severity=Severity.HIGH,
+        severity=Severity.MEDIUM,
         confidence=Confidence.MEDIUM,
         cwe="CWE-841",
         owasp_category="A04:2021",
@@ -1356,7 +1356,7 @@ def _value(
             "such a value on the server from the step that settled it, and refuse a request "
             "that states another. What these runs made on the target stays."
         ),
-        severity=Severity.HIGH,
+        severity=Severity.MEDIUM,
         confidence=Confidence.MEDIUM if compared else Confidence.LOW,
         cwe="CWE-472",
         owasp_category="A04:2021",
@@ -1398,7 +1398,7 @@ def _both(
         confidence=Confidence.LOW,
         cwe="CWE-362",
         owasp_category="A04:2021",
-        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:L/A:N",
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:H/A:N",
         endpoint=shown_path(link),
         param=f"{link['method']} step",
         evidence=(

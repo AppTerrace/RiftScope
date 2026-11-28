@@ -197,7 +197,17 @@ def considered(
             kept.append(place)
     if family and places.QUERY in fits:
         asked = 0
-        for place in ranking.ordered(family, found.of_kind(places.QUERY), hints):
+        # A tactic that is for some query parameters only (one that sets a
+        # page's size) has few places: those come first, so that the bound
+        # does not leave out the one place it was written for.
+        narrow = [
+            t
+            for t in tactics.of_family(family, tactics.READ_ONLY)
+            if t.wants is not None and places.QUERY in t.kinds
+        ]
+        in_order = ranking.ordered(family, found.of_kind(places.QUERY), hints)
+        in_order.sort(key=lambda p: not any(t.fits(p) for t in narrow))
+        for place in in_order:
             if place.method != "GET" or not place.sample:
                 continue
             if client.would_skip(place.url) is not None:

@@ -243,6 +243,13 @@ def test_a_scan_asks_as_each_account_and_as_nobody(
         scan = _finished(c, planned["id"])
         assert scan["status"] == "completed", scan
         assert scan["partial_reason"] == "", scan["partial_reason"]
+        # Every account signed in by its form: the page's storage was not read,
+        # and the run says so for the case that rests on it (app/methodology.py).
+        assert scan["engines"]["session_management"]["subtests"] == {
+            "storage": "not_run: no account was signed in by the scan's browser",
+            "remember_me": "not_run: no login of the run offered to remember the visitor",
+            "sign_in_flow": "not_run: no sign-in through an identity provider was traced",
+        }
 
         db.expire_all()
         found = db.query(Finding).filter(Finding.target_id == target.id).all()
@@ -268,8 +275,9 @@ def test_a_scan_asks_as_each_account_and_as_nobody(
             cwe="CWE-862",
         )
         assert could_reobserve(row, elsewhere) is False
-        # One finding's retest has neither the accounts nor what each is shown.
-        assert retest.is_retestable(by[("/admin/users", "CWE-862")]) is False
+        # One finding's retest signs in the accounts it names and asks what it
+        # was filed for again (tests/test_retest_accounts.py).
+        assert retest.is_retestable(by[("/admin/users", "CWE-862")]) is True
 
         # The request log shows nobody's session, password or user's cookie.
         logged = " ".join(r.url for r in db.query(ScanRequest).filter_by(scan_id=row.id))

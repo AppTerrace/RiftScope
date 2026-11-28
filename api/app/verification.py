@@ -19,9 +19,11 @@ import ipaddress
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
+from app.enums import VerificationMethod
+from app.scanning.policy import _denied_here as denied_here
 from app.scanning.policy import ip_category
 
 TOKEN_PREFIX = "riftscope-site-verification="  # noqa: S105  (public challenge marker, not a secret)
@@ -114,6 +116,8 @@ def address_allowed(ip: str, policy: FetchPolicy) -> bool:
     mapped = getattr(addr, "ipv4_mapped", None)
     if mapped is not None:
         addr = mapped
+    if denied_here(str(addr)):
+        return False  # the installation's own list, above a project's switches
     category = ip_category(str(addr))
     if category is None and not addr.is_global:
         # Not publicly routable though no named range matched (e.g. the
@@ -193,3 +197,31 @@ def check_well_known(
 # Default implementations; tests swap these out.
 default_resolver: DnsResolver = DnspythonResolver()
 default_fetcher: HttpFetcher = HttpxFetcher()
+
+
+def proven_again(target: Any) -> CheckResult | None:
+    """Ask once more for the proof a target was verified by, where it is one
+    that can be asked for again: its DNS record, or its challenge file. None
+    for a target verified by a signed letter (a person reviewed it, and it
+    covers the project's window), and for one never verified by a check.
+
+    Ownership was proven once, when the target was verified, and scans then
+    followed the name wherever it led for as long as the project ran. A name
+    changes hands and a record is taken down: whoever approves a scan now
+    learns of it (app/scanning/approval.py)."""
+    method = getattr(target, "verification_method", None)
+    token = getattr(target, "verification_token", "") or ""
+    if not token or method not in (VerificationMethod.DNS_TXT, VerificationMethod.WELL_KNOWN):
+        return None
+    if method == VerificationMethod.DNS_TXT:
+        return check_dns_txt(target.hostname, token, default_resolver)
+    project = target.project
+    return check_well_known(
+        target.base_url,
+        token,
+        default_fetcher,
+        FetchPolicy(
+            allow_private_ips=bool(getattr(project, "allow_private_ips", False)),
+            allow_metadata_ip=bool(getattr(project, "allow_metadata_ip", False)),
+        ),
+    )

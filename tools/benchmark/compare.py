@@ -24,7 +24,15 @@ Three things to know before reading a number it prints:
   Here the target is a container on this host. The provider's own terms for
   security work apply to whoever holds the key.
 
-The installation's AI level is put back to what it was when the script ends.
+``--model NAME`` makes the comparison's model the installation's for the run:
+a model served at an OpenAI-compatible address (``--endpoint``, the one the
+RiftScope was started with as ``RS_AI_BASE_URL`` — an installation takes that
+address from its environment only), or with ``--hosted`` a hosted one. The
+endpoint is asked for its list of models before anything is run, and the
+RiftScope's own test of the model must pass.
+
+The installation's AI level, mode and model are put back to what they were
+when the script ends.
 """
 
 from __future__ import annotations
@@ -36,6 +44,8 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from typing import Any
+
+import httpx
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -136,6 +146,59 @@ def verdict(rows: dict[str, dict[str, Any]]) -> str:
     return "A model that writes requests did not earn its place here: " + "; ".join(reasons) + "."
 
 
+def served(endpoint: str, model: str, http: httpx.Client | None = None) -> str:
+    """Why ``endpoint`` cannot answer as ``model`` ("" = it lists it, or
+    lists nothing to look the name up in): what an OpenAI-compatible server
+    answers at ``GET /models``."""
+    client = http or httpx.Client(timeout=15.0, trust_env=False)
+    try:
+        r = client.get(endpoint.rstrip("/") + "/models")
+    except httpx.HTTPError as e:
+        return f"{endpoint} could not be reached ({type(e).__name__})"
+    finally:
+        if http is None:
+            client.close()
+    if r.status_code == 404:
+        return ""
+    if r.status_code >= 400:
+        return f"{endpoint} answered its model list with HTTP {r.status_code}"
+    try:
+        names = {m.get("id") for m in r.json().get("data") or () if isinstance(m, dict)}
+    except (ValueError, AttributeError):
+        names = set()
+    if names and model not in names:
+        return f"{endpoint} serves no model named {model} (it serves {', '.join(sorted(names))})"
+    return ""
+
+
+def use_model(admin: riftscope.Api, args: argparse.Namespace, settings: dict) -> dict | None:
+    """Make ``--model`` the installation's model for the run. What to put
+    back afterwards (None: nothing was changed)."""
+    if not args.model:
+        return None
+    mode = "anthropic" if args.hosted else "self_hosted"
+    if mode == "self_hosted":
+        if not (settings.get("environment") or {}).get("base_url_set"):
+            raise SystemExit(
+                "the RiftScope was started without RS_AI_BASE_URL: an installation takes the "
+                "address of a model on its network from its environment only. Start it with "
+                "RS_AI_BASE_URL set to the endpoint (tools/benchmark/stack.sh passes it on)."
+            )
+        if args.endpoint and (why := served(args.endpoint, args.model)):
+            raise SystemExit(why)
+    back = (
+        {"mode": settings.get("mode"), "model": settings.get("model")}
+        if settings.get("mode_source") == "saved"
+        else {"mode": None}  # the mode and the model follow the environment again
+    )
+    admin.put("/api/ai/settings", json={"mode": mode, "model": args.model})
+    tried = admin.post("/api/ai/settings/test")
+    if not tried.get("ok"):
+        admin.put("/api/ai/settings", json=back)
+        raise SystemExit(f"the RiftScope's test of {args.model} failed: {tried.get('message')}")
+    return back
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--api", default="http://127.0.0.1:8088")
@@ -145,6 +208,14 @@ def main() -> int:
     ap.add_argument("--runs", type=int, default=3, help="runs of each condition")
     ap.add_argument("--start", action="store_true", help="start the targets' containers here")
     ap.add_argument("--mirror", default="")
+    ap.add_argument("--model", default="", help="the model to compare, by the name it is served as")
+    ap.add_argument(
+        "--endpoint",
+        default="",
+        help="the OpenAI-compatible address of --model (the RiftScope's RS_AI_BASE_URL)",
+    )
+    ap.add_argument("--hosted", action="store_true", help="--model is a hosted model")
+    ap.add_argument("--tag", default="", help="kept in the stored files' names (local-qwen)")
     ap.add_argument("--without-a-model", action="store_true", help="run where no model is set")
     ap.add_argument("--summarize-only", action="store_true", help="read the stored runs of today")
     args = ap.parse_args()
@@ -152,9 +223,10 @@ def main() -> int:
         raise SystemExit("give the administrator's password (--password or RS_ADMIN_PASSWORD)")
     only = args.only or ["standin", "standin-hardened"]
     when = f"{datetime.now(UTC):%Y-%m-%d}"
+    suffix = f"-{args.tag}" if args.tag else ""
     stored: dict[str, list[str]] = {
         name: [
-            os.path.join(HERE, "history", f"{when}-{name}-{n}.json")
+            os.path.join(HERE, "history", f"{when}-{name}-{n}{suffix}.json")
             for n in range(1, args.runs + 1)
         ]
         for name, _level, _writes in CONDITIONS
@@ -162,6 +234,9 @@ def main() -> int:
     if not args.summarize_only:
         admin = riftscope.Api(args.api, args.email, args.password)
         settings = admin.get("/api/ai/settings")
+        put_back = use_model(admin, args, settings)
+        if put_back is not None:
+            settings = admin.get("/api/ai/settings")
         if settings.get("mode") not in MODEL_MODES and not args.without_a_model:
             raise SystemExit(
                 "no model is configured (Admin → AI settings): the three conditions would be "
@@ -177,7 +252,7 @@ def main() -> int:
                         sys.executable,
                         os.path.join(HERE, "run.py"),
                         "--api", args.api, "--email", args.email, "--password", args.password,
-                        "--tag", f"{name}-{n}", "--no-scorecard",
+                        "--tag", f"{name}-{n}{suffix}", "--no-scorecard",
                     ]  # fmt: skip
                     for target in only:
                         command += ["--only", target]
@@ -194,6 +269,8 @@ def main() -> int:
                         raise SystemExit(f"{name}, run {n}: nothing was stored")
         finally:
             admin.put("/api/ai/settings/level", json={"level": was})
+            if put_back is not None:
+                admin.put("/api/ai/settings", json=put_back)
     rows = {
         name: summarize([p for p in paths if os.path.exists(p)])
         for name, paths in stored.items()

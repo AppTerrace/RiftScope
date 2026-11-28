@@ -73,7 +73,10 @@ def test_a_target_s_findings_as_sarif(client, db, make_target, make_user, login)
     results = run["results"]
     assert [x["level"] for x in results] == ["error", "note"]
     first = results[0]
-    assert first["ruleId"] == "injection_probes/CWE-22"
+    # A rule is the weakness and the title the check gave it; the check that
+    # filed the finding is among the result's properties.
+    assert first["ruleId"] == sarif.rule_id("CWE-22", high.title) and "CWE-22/" in first["ruleId"]
+    assert first["properties"]["check"] == "injection_probes"
     assert first["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == (
         "https://api.example.test/api/file"
     )
@@ -83,13 +86,15 @@ def test_a_target_s_findings_as_sarif(client, db, make_target, make_user, login)
     # Evidence is what a target answered: it is not in a file made to travel.
     assert "root:x:0:0" not in r.text
     rules = {rule["id"]: rule for rule in run["tool"]["driver"]["rules"]}
-    assert rules["injection_probes/CWE-22"]["helpUri"].endswith("/22.html")
+    assert rules[first["ruleId"]]["helpUri"].endswith("/22.html")
     # No CVSS score of its own: the middle of the Low band.
-    assert rules["security_headers/CWE-1021"]["properties"]["security-severity"] == "2.5"
+    header = sarif.rule_id("CWE-1021", "Missing security header: X-Frame-Options")
+    assert header == "CWE-1021/missing-security-header-x-frame-options"
+    assert rules[header]["properties"]["security-severity"] == "2.5"
 
     # A floor, for a job that fails on High and above.
     only_high = client.get(f"/api/targets/{target.id}/findings.sarif?min_severity=high").json()
-    assert [x["ruleId"] for x in only_high["runs"][0]["results"]] == ["injection_probes/CWE-22"]
+    assert [x["ruleId"] for x in only_high["runs"][0]["results"]] == [first["ruleId"]]
 
     # Everything, with what was decided marked as such rather than missing.
     everything = client.get(f"/api/targets/{target.id}/findings.sarif?unresolved=false").json()

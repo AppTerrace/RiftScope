@@ -1,9 +1,9 @@
 /* What an AI proposal is about and what it would change, in words, for the
    AI agents page: the object named and linked, now → proposed, and what
    approving does. */
-import { FINDING_STATUS, PRIORITY, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
+import { PRIORITY, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
 import { scanPath, targetPath } from "@/lib/nav";
-import type { FindingStatus, Priority, ScanIntensity, ScanProfile } from "@/lib/types";
+import type { Priority, ScanIntensity, ScanProfile } from "@/lib/types";
 import type { AgentKind, NamedProposal, ProposalSubjectNow } from "@/lib/types_ext";
 
 /** What a dismissal records: nothing would change, so there is nothing to approve. */
@@ -63,10 +63,12 @@ const FRAMEWORK_SHORT: Record<string, string> = {
   pci_dss: "PCI DSS",
   iso_27001: "ISO 27001",
   owasp_asvs: "ASVS",
+  owasp_asvs_5: "ASVS 5.0",
   owasp_masvs: "MASVS",
   ojk_bank: "OJK",
   bi_payment: "BI",
   uu_pdp: "UU PDP",
+  bssn_spbe: "BSSN",
 };
 
 /** A framework's label without the list of instruments a report cites in
@@ -110,8 +112,9 @@ function changeOf(p: NamedProposal): Change {
   const plain = (what: string, to: string): Change => ({ what, from: null, to, same: false });
   switch (p.agent as AgentKind) {
     case "triage": {
-      if (v.false_positive) {
-        return { what: "Status", from: FINDING_STATUS[was.status as FindingStatus]?.label ?? null, to: "False positive", same: false };
+      // A model's doubt asks for a second look; it never dismisses a finding.
+      if (v.retest_suggested || v.false_positive) {
+        return plain("Triage note", "Doubted: check it again");
       }
       if (p.no_change) {
         return { what: "Rating", from: null, to: [priority(v.priority), score(v.cvss4_score)].filter(Boolean).join(" · "), same: true };
@@ -229,7 +232,10 @@ export function consequence(p: NamedProposal): { text: string; tip?: string; not
   switch (p.agent as AgentKind) {
     case "triage":
       return {
-        text: v.false_positive ? "Approving marks the finding a false positive." : "Approving sets the finding's rating.",
+        text:
+          v.retest_suggested || v.false_positive
+            ? "Approving notes the doubt on the finding. Its state and rating stay as they are."
+            : "Approving sets the finding's rating.",
       };
     case "remediation":
       return {

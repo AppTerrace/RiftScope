@@ -26,7 +26,9 @@ one advisory lock, so two executors cannot both take the last slot), per-scan
 stop requests (``scans.stop_requested``) and the kill switch
 (``system_state``). :class:`ExecutorLoop` polls the last two every few seconds
 and mirrors them into the in-process flags the scan transport checks before
-each request.
+each request. The same poll carries a code a person typed for a scan that
+waits for one at its sign-in to the run (``scan_code_offers``,
+app/scanning/code_wait.py).
 
 The executor also keeps itself checkable (app/scanning/monitor.py). On every
 poll it writes a heartbeat; on a slower beat (:meth:`ExecutorLoop.watch`) it
@@ -59,7 +61,7 @@ from app.enums import ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
 from app.scanning import changes as scan_changes
-from app.scanning import killswitch, monitor, plan_basis, retest, runner
+from app.scanning import code_wait, killswitch, monitor, plan_basis, retest, runner
 from app.scanning import settings as scan_settings
 from app.scanning import stages as stage
 
@@ -103,7 +105,16 @@ def _notify_finished(db: Session, scan: Scan) -> None:
     notify.scan_finished(db, scan)
 
 
-FINISH_HOOKS: list[Callable[[Session, Scan], None]] = [_notify_finished]
+def _settle_retest(db: Session, scan: Scan) -> None:
+    """Where the run was the retest of a finding (a plan a person approved,
+    app/scanning/retest_plans.py): write what it came to on the finding."""
+    if (scan.plan or {}).get("retest_of"):
+        from app.scanning import retest_plans
+
+        retest_plans.settle(db, scan)
+
+
+FINISH_HOOKS: list[Callable[[Session, Scan], None]] = [_settle_retest, _notify_finished]
 
 SessionFactory = sessionmaker[Session]
 
@@ -498,16 +509,13 @@ def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
             if scan.stop_requested:
                 # Asked to stop between the claim and this thread's first line.
                 runner._STOP_REQUESTED.add(scan_id)
-            write, close = runner.live_request_writer(sm)
-
-            def write_and_note(row: ScanRequest) -> None:
-                note_stages()
-                write(row)
-
+            # The writer itself goes to the run, which has it write what it
+            # holds as each stage ends; the live stages are kept as rows come.
+            write, close = runner.live_request_writer(sm, before=note_stages)
             try:
                 # Detached: the run holds no transaction, and no pooled
                 # connection, while it is out on the network.
-                runner.execute(db, scan, write_and_note, detach=True)
+                runner.execute(db, scan, write, detach=True)
             finally:
                 close()
             db.commit()
@@ -524,6 +532,8 @@ def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
         try:
             with sm() as db:
                 runner.forget_progress(db, scan_id)
+                # A code typed for it that no wait took goes with the run.
+                code_wait.forget(db, scan_id)
                 db.commit()
         except Exception:
             log.exception("could not clear the progress of scan %s", scan_id)
@@ -741,6 +751,14 @@ def sync_signals(sm: SessionFactory, *, follow_resume: bool = True) -> None:
         # the API (or by another process) reaches the run within one poll.
         enforce_gate(db)
         db.commit()
+        # A code a person typed for a scan of ours that waits for one at its
+        # sign-in: handed to the run, and gone from the database with that.
+        try:
+            code_wait.collect(db, active)
+            db.commit()
+        except Exception:
+            db.rollback()
+            log.exception("could not read the codes typed for waiting scans")
         # The other way: what the running scans are doing, for an API that runs
         # in another process. Never at the cost of the signals above.
         try:

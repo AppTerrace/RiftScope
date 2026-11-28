@@ -250,7 +250,7 @@ function GenerateReport({
           label="Report"
           tip={
             kind === "closure"
-              ? "A formal letter stating the assessment is complete. Best generated once findings are resolved or risk-accepted."
+              ? "A closure letter only when no finding is open: it then states the assessment is complete. While findings remain open it is headed a status letter and says so. Either way it counts what is open, fixed and verified, and accepted."
               : undefined
           }
         >
@@ -321,7 +321,15 @@ function GenerateReport({
           </Field>
         )}
         <div className="grid grid-cols-2 gap-3">
-          <Field id="r-format" label="Format">
+          <Field
+            id="r-format"
+            label="Format"
+            tip={
+              format === "sysreptor"
+                ? "The findings as a file SysReptor's own client reads: `cat file | reptor finding` creates each one in the SysReptor project it points at, as in progress. For a team that writes its report there."
+                : undefined
+            }
+          >
             <Select value={format} onValueChange={(v) => setFormat(v as ReportFormat)}>
               <SelectTrigger id="r-format">
                 <SelectValue />

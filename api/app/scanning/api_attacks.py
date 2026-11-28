@@ -21,7 +21,9 @@ Per class, on each approved function:
   - API access control (a class of its own, :data:`API_ONLY`): a function
     that is read is asked for with the scan's session and without it, and for
     the object numbers next to the first; and the scan's own token is sent
-    once with its signature replaced and once with none.
+    once with its signature replaced and once with none — and, where it is
+    a signed token, signed in the ways a backend can be made to accept
+    without checking nothing at all (``token_attacks.py``).
 
 They run only behind the two-key authorization (``destructive.py``), through
 the scan's own client: every request passes the scope, the window, the request
@@ -101,6 +103,9 @@ NEIGHBOURS = 2
 ACCESS_REQUESTS_PER_FUNCTION = 2 + NEIGHBOURS
 # The scan's token with its signature replaced, and with none.
 FORGED_TOKENS = 2
+# …and signed in the ways a tester tries on a JSON Web Token
+# (app/scanning/token_attacks.py, which holds the sum to this figure).
+TOKEN_ATTACK_REQUESTS = 40
 # Objects one run sends back as they were read, as someone who is not
 # signed in, where the address says it takes a write: the question (OPTIONS),
 # the object as it is, the object with a marker in one text, the object read,
@@ -114,7 +119,9 @@ ANONYMOUS_WRITE_REQUESTS = 6
 # whether it still holds. A DELETE is sent for an object the run made: the
 # POST that makes it, the DELETE as each asker, and the one that cleans up.
 MAX_OBJECT_WRITES = 6
-OBJECT_WRITE_REQUESTS = 24
+# (…and, where a password was changed, the logged-in check asked with no
+# session and with the session the account held before: session_lifetime.py.)
+OBJECT_WRITE_REQUESTS = 26
 OBJECT_REMOVE_REQUESTS = 6
 # Properties an object shows and its write's specification does not offer,
 # sent back changed (app/scanning/api_properties.py): the functions of one
@@ -137,6 +144,14 @@ MAX_BODY_POINTS = 2
 # One function: read where it can be, a valid body (twice where the first is
 # refused), each test, and the body put back.
 WRITE_REQUESTS_PER_FUNCTION = 1 + 2 + MAX_WRITE_TESTS + 1
+# Functions that write where their path names an object, which one run sends
+# for an object of the scan's own account (app/scanning/api_object_validation.py):
+# the lists that say whose an object is (the scan's own and those of up to
+# three other accounts, each read once a run), the object read, sent back as
+# read, each test, sent back once more and read again.
+MAX_OBJECT_VALIDATIONS = 6
+OBJECT_VALIDATION_LISTS = 1 + 3
+OBJECT_VALIDATION_REQUESTS = OBJECT_VALIDATION_LISTS + 1 + 1 + MAX_WRITE_TESTS + 1 + 1
 
 # Classes that have nothing to attack without a list of functions: they are
 # planned and run only in a scan that is scoped to some.
@@ -153,12 +168,16 @@ RUN_BOUND: dict[DestructiveClass, int] = {
     DestructiveClass.API_ACCESS_CONTROL: (
         MAX_ACCESS_FUNCTIONS * ACCESS_REQUESTS_PER_FUNCTION
         + FORGED_TOKENS
+        + TOKEN_ATTACK_REQUESTS
         + MAX_ANONYMOUS_WRITES * ANONYMOUS_WRITE_REQUESTS
         + MAX_OBJECT_WRITES * (OBJECT_WRITE_REQUESTS + OBJECT_REMOVE_REQUESTS)
         + MAX_PROPERTY_FUNCTIONS * PROPERTY_REQUESTS
         + REGISTRATION_REQUESTS
     ),
-    DestructiveClass.API_INPUT_VALIDATION: MAX_WRITE_FUNCTIONS * WRITE_REQUESTS_PER_FUNCTION,
+    DestructiveClass.API_INPUT_VALIDATION: (
+        MAX_WRITE_FUNCTIONS * WRITE_REQUESTS_PER_FUNCTION
+        + MAX_OBJECT_VALIDATIONS * OBJECT_VALIDATION_REQUESTS
+    ),
 }
 
 # What a class does to the target beside showing a weakness, for the plan.
@@ -168,6 +187,13 @@ EFFECTS: dict[DestructiveClass, str] = {
         "— with the scan's session, without it, and for the object numbers after the first "
         "— and the scan's own token is sent with a forged signature; an answer that holds "
         "another account's object is compared and not kept, a finding names its fields only. "
+        "Where the scan's session is a signed token (a JSON Web Token), that token is also "
+        "sent to one function signed in ways the target should refuse — with the target's "
+        "published public key as a shared secret, with a kid that names an empty file, with "
+        "a key the token carries, with a key address at the callback listener — and, where "
+        "one is taken or the token's secret is a well-known one, once saying it has expired "
+        "and once saying it is a further account of the target: THE ANSWER MEANT FOR ANOTHER "
+        "ACCOUNT IS THEN READ ONCE, compared and not kept. Every one of these is a GET. "
         f"Up to {MAX_ANONYMOUS_WRITES} objects whose address says it takes a write (PUT, "
         "PATCH) are sent back as they were read by someone who is not signed in — which "
         "changes nothing; where that is taken, a marker is added to one text of the object "
@@ -180,7 +206,9 @@ EFFECTS: dict[DestructiveClass, str] = {
         "back what it held, as its owner. A function that sets a password is sent the other "
         "account's own password the same way: if the first account can then no longer sign "
         "in, its password is set back — AN ACCOUNT MAY BE LEFT WITH ANOTHER'S PASSWORD if "
-        "that fails, and the run says so. A DELETE is sent as another account only for an "
+        "that fails, and the run says so. Between that change and its restore, the session "
+        "the account had opened before is asked once whether it is still signed in. "
+        "A DELETE is sent as another account only for an "
         "object this run made itself (a POST of its collection), never for one that was "
         "there. Where an earlier run noted properties an object shows and its write's "
         f"specification does not offer: up to {MAX_PROPERTIES_PER_FUNCTION} of them a "
@@ -202,8 +230,13 @@ EFFECTS: dict[DestructiveClass, str] = {
         f"{MAX_WRITE_TESTS} more with one stated rule broken — each does what the function "
         "does: one that creates something creates one each time, and that stays; one "
         "whose path can also be read is sent back what was read when the tests are done. "
-        "A function whose path names an object, a DELETE, and — on a scan that signs in — "
-        "one that takes a password are not sent"
+        "A function whose path names an object (PUT /orders/{id}; up to "
+        f"{MAX_OBJECT_VALIDATIONS}) is sent only for an object of the scan's own account "
+        "that the run could read: the object as it was read — which changes nothing — then "
+        f"up to {MAX_WRITE_TESTS} times with one stated rule broken, and then as it was "
+        "read once more: FOR A MOMENT THE SCAN'S OWN OBJECT HOLDS A VALUE ITS SPECIFICATION "
+        "FORBIDS, and the run says so if it could not be put back. A DELETE, and — on a "
+        "scan that signs in — a function that takes a password are not sent"
     ),
 }
 
@@ -296,6 +329,13 @@ class ApiFunction:
     # A person said this function, sent by POST, only reads: the read-only
     # probes may send it a body without the destructive authorization.
     reads_only: bool = False
+    # The media type its specification states for a body whose fields the
+    # catalog does not hold ("" = none stated, or one whose fields it holds):
+    # an XML body is sent whole (app/scanning/xml_entities.py).
+    media: str = ""
+    # A person said this function hands what it is sent to a language model
+    # (app/scanning/prompt_canary.py).
+    takes_prompt: bool = False
 
     @property
     def placeholders(self) -> tuple[str, ...]:
@@ -343,6 +383,8 @@ def functions_of(scoped: Sequence[Any]) -> list[ApiFunction]:
         )
         bodies = ep.get("bodies")
         bodies = bodies if isinstance(bodies, Mapping) else {}
+        media = ep.get("media")
+        media = media if isinstance(media, Mapping) else {}
         for method in methods:
             if method not in _METHODS or (method, path) in seen:
                 continue
@@ -365,6 +407,8 @@ def functions_of(scoped: Sequence[Any]) -> list[ApiFunction]:
                     tuple(fields) if method in _SENDABLE_WRITES else (),
                     readable=_READS in methods,
                     reads_only=method == "POST" and "POST" in (ep.get("reads_only") or ()),
+                    media=str(media.get(method) or "")[:100] if method in _SENDABLE_WRITES else "",
+                    takes_prompt=method != "DELETE" and method in (ep.get("takes_prompt") or ()),
                 )
             )
     return out
@@ -448,7 +492,7 @@ def sample(name: str) -> str:
 
 
 def _left_alone(
-    client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: DestructiveClass
+    client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: attacks.Tested
 ) -> bool:
     """Whether ``fn`` is not to be asked for at all: under an excluded path,
     or named for what asking for it does."""
@@ -465,7 +509,7 @@ def _left_alone(
     return False
 
 
-def _note_writes(client: ScopedHttpClient, fn: ApiFunction, test_class: DestructiveClass) -> None:
+def _note_writes(client: ScopedHttpClient, fn: ApiFunction, test_class: attacks.Tested) -> None:
     """Says once per run and class that the functions that write were left."""
     state = attacks.state_of(client)
     left = state.done.setdefault(f"{test_class.value} left", set())
@@ -673,6 +717,7 @@ def check_brute_force(
         if resp is None:
             return
         tried += 1
+        state.ran(brute, "default_passwords")
         got = _SignIn.of(resp)
         if got.refusing:
             state.note(
@@ -880,6 +925,7 @@ def check_access_control(
 
     if not signed_in:
         # A scan with no session is the anonymous asker itself.
+        state.ran(_ACCESS, "unauthenticated")
         yield from _written_by_nobody(client, fn, url, mine)
         if says_guarded or personal:
             finding = _open_function(fn, mine, None, fields, personal, says_guarded)
@@ -890,6 +936,7 @@ def check_access_control(
     anonymous = attacks._send(client, _READS, url, anonymous=True)
     if anonymous is None:
         return
+    state.ran(_ACCESS, "unauthenticated")
     yield from _written_by_nobody(client, fn, url, mine)
     if _same_answer(mine, anonymous):
         if says_guarded or personal or _PERSONAL_PATH.search(fn.path):
@@ -1116,6 +1163,7 @@ def _neighbours(
     name = counted[-1]
     answered: list[tuple[str, dict[str, Any]]] = [("1", dict(fields))]
     shown: list[exchanges.Proof] = []
+    attacks.state_of(client).ran(_ACCESS, "object_numbers")
     for step in range(NEIGHBOURS):
         number = str(2 + step)
         resp = attacks._send(client, _READS, fn.url(base_url, {name: number}))
@@ -1159,7 +1207,7 @@ def _neighbours(
             + " Whoever has any account can then read every account's, one number at a time. "
             "What the neighbouring objects held was compared and not kept."
         ),
-        severity=Severity.HIGH,
+        severity=Severity.MEDIUM,
         confidence=Confidence.HIGH if owners else Confidence.LOW,
         cwe="CWE-639",
         owasp_category="A01:2021",
@@ -1213,6 +1261,7 @@ def _forged_token(
     if parts is None:
         return None
     header, payload, signature = parts
+    attacks.state_of(client).ran(_ACCESS, "forged_token")
     unsigned = _b64url(json.dumps({"alg": "none", "typ": "JWT"}, separators=(",", ":")).encode())
     forgeries = (
         (
@@ -1398,7 +1447,7 @@ def _held(client: ScopedHttpClient, fn: ApiFunction, url: str) -> dict[str, Any]
 
 
 def _writable(
-    client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: DestructiveClass
+    client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: attacks.Tested
 ) -> _Write | None:
     """``fn`` ready to be written to, or None when it is not sent: a DELETE,
     a body the specification does not state, a path that names an object, a
@@ -1413,7 +1462,19 @@ def _writable(
         or (getattr(client, "auth", None) is not None and any(f.secret for f in fn.body))
     )
     if left:
-        _note_writes(client, fn, test_class)
+        # (A function whose path names an object is this class's all the
+        # same, for an object of the scan's own: api_object_validation.py
+        # says there what became of it. Imported here: it reads this module.)
+        from app.scanning import api_object_validation
+
+        signs_in = _SIGNS_IN.search(fn.path) is not None and _NOT_A_SIGN_IN.search(fn.path) is None
+        its_own = (
+            test_class is _VALIDATION
+            and not signs_in
+            and bool(api_object_validation.candidates([fn]))
+        )
+        if not its_own:
+            _note_writes(client, fn, test_class)
         return None
     if _left_alone(client, base_url, fn, test_class):
         return None
@@ -1454,7 +1515,7 @@ def _writable(
     return write
 
 
-def _put_back(client: ScopedHttpClient, write: _Write, test_class: DestructiveClass) -> None:
+def _put_back(client: ScopedHttpClient, write: _Write, test_class: attacks.Tested) -> None:
     """Send the function the body its path first showed, where a test may
     have changed it and the path could be read."""
     if not write.changed:

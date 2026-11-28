@@ -1,4 +1,7 @@
-from app.enums import LatestRun
+from sqlalchemy.orm import object_session
+
+from app import second_factor
+from app.enums import LatestRun, TargetType
 from app.models import User
 from app.rbac import permissions_for
 from app.schemas import MeOut, UserOut
@@ -12,18 +15,25 @@ def user_out(user: User) -> UserOut:
         role=user.role,
         is_active=user.is_active,
         has_password=user.password_hash is not None,
-        sso_linked=user.oidc_subject is not None,
+        sso_linked=user.oidc_subject is not None or user.saml_subject is not None,
         last_login_at=user.last_login_at,
         created_at=user.created_at,
         organization_id=user.organization_id,
         organization_name=user.organization.name if user.organization else None,
+        second_factor=second_factor.enrolled(user),
     )
 
 
 def me_out(user: User) -> MeOut:
+    db = object_session(user)
+    enrolled = second_factor.enrolled(user)
     return MeOut(
         **user_out(user).model_dump(),
         permissions=sorted(permissions_for(user.role)),
+        must_enrol_second_factor=second_factor.must_enrol(user),
+        recovery_codes_left=(
+            second_factor.recovery_codes_left(db, user) if enrolled and db is not None else 0
+        ),
     )
 
 
@@ -31,7 +41,7 @@ def me_out(user: User) -> MeOut:
 
 from datetime import UTC, datetime  # noqa: E402
 
-from app import compliance  # noqa: E402
+from app import compliance, top10  # noqa: E402
 from app.models import AuditLog, Document, Organization, Project, Target, VerificationAttempt  # noqa: E402
 from app.schemas import (  # noqa: E402
     AuditLogOut,
@@ -77,6 +87,7 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         keep_screenshots=eng.keep_screenshots,
         ai_level=_ai_level(eng.ai_level),
         compliance_frameworks=list(compliance.chosen(eng.compliance_frameworks)),
+        owasp_top10=top10.edition_of(eng.owasp_top10),
         allow_destructive=eng.allow_destructive,
         destructive_authorized_by=eng.destructive_authorized_by,
         destructive_authorized_at=eng.destructive_authorized_at,
@@ -161,6 +172,32 @@ def scan_row_out(scan, positions=None):
     return ScanRowOut(**row, target_hostname=scan.target.hostname)
 
 
+def finding_epss_out(cve: str, session, table=None):
+    """EPSS for a finding's CVE field, from the vulnerability feed in use, or
+    None when the field names no CVE. ``table`` is the feed's exploitation
+    data, when the caller has it already (a list of findings)."""
+    from app.scanning import cve_feed
+    from app.schemas import FindingEpssOut
+
+    if not cve:
+        return None
+    if table is None and session is not None:
+        table = cve_feed.exploitation(session)
+    view = cve_feed.epss_view(table, cve)
+    if view is None:
+        return None
+    return FindingEpssOut(
+        known=view.known,
+        cve=view.cve,
+        score=view.score,
+        percentile=view.percentile,
+        scored_on=view.scored_on,
+        age_days=view.age_days,
+        stale=view.stale,
+        stale_after_days=cve_feed.EPSS_STALE_DAYS,
+    )
+
+
 def finding_out(finding, viewer=None):
     """``viewer`` is who the finding is shown to. A client viewer gets the
     assignee's name only (the staff roster is withheld from them, see
@@ -183,6 +220,23 @@ def finding_out(finding, viewer=None):
         triage.ALLOWED_TRANSITIONS.get(finding.status, set()), key=lambda s: order[s]
     )
     out.lead = triage.is_lead(finding.status, finding.confidence, finding.is_manual)
+    # Both editions of the Top 10, and the API list where the target is an API.
+    session = object_session(finding)
+    target = session.get(Target, finding.target_id) if session is not None else None
+    filed = top10.shown(
+        finding.cwe,
+        finding.owasp_category,
+        api=target is not None and target.type == TargetType.API,
+    )
+    out.owasp_2021 = filed.get(top10.Y2021, "")
+    out.owasp_2025 = filed.get(top10.Y2025, "")
+    out.owasp_api = filed.get(top10.API_2023, "")
+    out.epss = finding_epss_out(finding.cve, session)
+    # Which of its text a person may change (app/finding_text.py).
+    from app import finding_text, retests
+
+    out.editable_fields = list(finding_text.editable_fields(finding))
+    out.retest_kind, out.retest_reason = retests.how(finding)
     fn = finding.catalog_function
     if fn is not None:
         out.trace = FindingTraceOut(
@@ -208,6 +262,13 @@ def spec_document_out(spec):
     from app.schemas import SpecDocumentOut
 
     fns = spec.functions
+    ingest = spec.ingest if isinstance(spec.ingest, dict) else {}
+
+    def count(key: str) -> int | None:
+        value = ingest.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    warnings = ingest.get("warnings")
     return SpecDocumentOut(
         id=spec.id,
         project_id=spec.project_id,
@@ -220,6 +281,11 @@ def spec_document_out(spec):
         approved_count=sum(1 for f in fns if f.status == CatalogFunctionStatus.APPROVED),
         approved_at=spec.approved_at,
         created_at=spec.created_at,
+        parsed_count=count("parsed"),
+        kept_count=count("kept"),
+        dropped_count=count("dropped"),
+        warnings=[str(w) for w in (warnings if isinstance(warnings, list) else [])[:20]],
+        not_sent_count=sum(1 for f in fns if (f.transport or "http") != "http"),
     )
 
 
@@ -327,6 +393,7 @@ def finding_row_out(
         cwe=finding.cwe,
         cve=finding.cve,
         owasp_category=finding.owasp_category,
+        owasp_2025=top10.shown(finding.cwe, finding.owasp_category).get(top10.Y2025, ""),
         endpoint=finding.endpoint,
         param=finding.param,
         engine=finding.engine,
@@ -344,6 +411,8 @@ def finding_row_out(
         last_seen_by=run_ref_out(last_seen_by),
         last_retest_at=finding.last_retest_at,
         retest_reproduced=finding.retest_reproduced,
+        title_override=finding.title_override or "",
+        source_tool=finding.source_tool or "",
     )
 
 
@@ -365,11 +434,37 @@ def _generated_by(gen, viewer) -> str:
     return gen.name or gen.email
 
 
-def report_out(report, up_to_date: bool = True, viewer=None):
+def report_out(
+    report,
+    up_to_date: bool = True,
+    viewer=None,
+    *,
+    superseded: bool = False,
+    separate_releaser: bool = False,
+):
+    """``superseded``: a later version of the same deliverable exists.
+    ``separate_releaser``: the installation asks that another person than the
+    one who generated a report releases it."""
+    from app.rbac import Permission, has_permission
     from app.schemas import ReportOut
 
     gen = report.generator
+    released = report.released_at is not None
+    releasable = bool(
+        viewer is not None
+        and not released
+        and not superseded
+        and has_permission(viewer.role, Permission.REPORTS_RELEASE)
+        and not (separate_releaser and report.generated_by == viewer.id)
+    )
     return ReportOut(
+        version=report.version,
+        replaces_report_id=report.replaces_report_id,
+        superseded=superseded,
+        status="released" if released else "draft",
+        released_at=report.released_at,
+        released_by_name=_generated_by(report.releaser, viewer),
+        releasable=releasable,
         id=report.id,
         project_id=report.project_id,
         kind=report.kind,

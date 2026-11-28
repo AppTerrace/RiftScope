@@ -393,10 +393,19 @@ class Composer:
     def summary(self, session: composed.Session | None) -> dict[str, Any]:
         """States and counts, for the run's coverage."""
         ends: dict[str, int] = {}
+        # Per claim, the requests an oracle judged: what the coverage matrix
+        # counts as asked (app/methodology.py). A request that was refused,
+        # or got no answer, asked nothing.
+        judged: dict[str, int] = {}
         for record in self.records:
             if record.end:
                 ends[record.end] = ends.get(record.end, 0) + 1
+            oracle = oracles.BY_KEY.get(record.oracle)
+            if oracle is not None and record.end in composed.JUDGED:
+                claim = oracle.claim(str(record.asked.get("claim") or "")).key
+                judged[claim] = judged.get(claim, 0) + 1
         return {
+            "judged": judged,
             "cases": len({r.case for r in self.records}),
             "steps": sum(1 for r in self.records if r.end),
             "by_end": ends,

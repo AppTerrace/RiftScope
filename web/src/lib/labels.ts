@@ -70,6 +70,14 @@ export const TARGET_AUTH_KIND: Record<
     label: "Sign in with a browser",
     hint: "For a login a request cannot replay — a page built by script, single sign-on: the scanner's own browser signs in, and the scan carries the session it is given",
   },
+  digest: {
+    label: "HTTP Digest",
+    hint: "A user name and a password the server asks for with a Digest challenge: each request answers it with a hash, never the password",
+  },
+  certificate: {
+    label: "Client certificate only",
+    hint: "Mutual TLS and nothing beside it: every connection presents the certificate. A certificate can also be added to any other method",
+  },
 };
 
 /** One-line summary of an audit entry's details, e.g. `profile=full  intensity=active`. */
@@ -233,7 +241,7 @@ export const REPORT_KIND: Record<ReportKind, { label: string; hint: string }> = 
   technical: { label: "Technical report", hint: "Every finding, in full" },
   tracker: { label: "Tracker export", hint: "Spreadsheet or issue tracker" },
   delta: { label: "Delta report", hint: "Change since a prior report" },
-  closure: { label: "Closure letter", hint: "Formal end-of-assessment letter" },
+  closure: { label: "Closure letter", hint: "A status letter while findings are open" },
 };
 
 export const REPORT_FORMAT: Record<ReportFormat, string> = {
@@ -244,6 +252,7 @@ export const REPORT_FORMAT: Record<ReportFormat, string> = {
   csv: "CSV",
   xlsx: "Excel (XLSX)",
   jira: "Jira JSON",
+  sysreptor: "SysReptor JSON",
 };
 
 export const REPORT_LANG: Record<ReportLang, string> = {
@@ -254,7 +263,7 @@ export const REPORT_LANG: Record<ReportLang, string> = {
 // Mirrors the backend REPORT_FORMATS matrix.
 export const REPORT_FORMATS: Record<ReportKind, ReportFormat[]> = {
   executive: ["pdf", "docx", "json"],
-  technical: ["pdf", "docx", "sarif", "json"],
+  technical: ["pdf", "docx", "sarif", "json", "sysreptor"],
   tracker: ["csv", "xlsx", "jira", "json"],
   delta: ["pdf", "docx", "json"],
   closure: ["pdf", "docx"],
@@ -497,6 +506,9 @@ export const SPEC_FORMAT: Record<SpecFormat, string> = {
   docx: "DOCX",
   pdf: "PDF",
   har: "Recording (HAR)",
+  wsdl: "WSDL (SOAP)",
+  graphql: "GraphQL schema",
+  grpc: "gRPC (.proto)",
 };
 
 

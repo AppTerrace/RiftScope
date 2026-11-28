@@ -66,10 +66,11 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
-from app.enums import Confidence, DestructiveClass, Severity
+from app.enums import Confidence, DestructiveClass, Severity, TestClass
 from app.scanning import attack_values, filters, forms, markup, proof, reflection
 from app.scanning.actions import NOWHERE, action_word
 from app.scanning.answers import Usual as _Usual
+from app.scanning.crawl import path_template
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
     EgressDenied,
@@ -78,6 +79,12 @@ from app.scanning.transport import (
     ScopedHttpClient,
     ScopedResponse,
 )
+from app.urls import endpoint_identity
+
+# Whose turn it is in what a run remembers: an attack class — or the check
+# whose state-changing tactics write to the same forms and functions
+# (app/scanning/write_tactics.py), and are held to the same allowances.
+Tested = DestructiveClass | TestClass
 
 # ── Bounds ───────────────────────────────────────────────────────────────────
 
@@ -155,9 +162,12 @@ DEFAULT_CREDENTIALS: tuple[tuple[str, str], ...] = (
 # password first and last, each guess, and the wrong password again after a
 # guess that looked accepted.
 LOGIN_REQUESTS_PER_FORM = 2 * (len(DEFAULT_CREDENTIALS) + 3)
-# One form: each file sent, and looked for.
+# One form: each file sent, and looked for — and two more files that are
+# only sent: an SVG image and an XML document with an external entity that
+# names the callback listener (app/scanning/xml_entities.py).
 UPLOAD_KINDS = 5
-UPLOAD_REQUESTS_PER_FORM = UPLOAD_KINDS * (1 + MAX_UPLOAD_LOOKUPS)
+UPLOAD_ENTITY_KINDS = 2
+UPLOAD_REQUESTS_PER_FORM = UPLOAD_KINDS * (1 + MAX_UPLOAD_LOOKUPS) + UPLOAD_ENTITY_KINDS
 
 # What the tests of the target's own sign-in send at most in one run
 # (app/scanning/signin_tests.py, ``REQUEST_BOUND``; a test holds the two equal):
@@ -229,8 +239,13 @@ EFFECTS: dict[DestructiveClass, str] = {
         f"account is sent up to {SIGN_IN_WRONG_CODES} wrong codes and then the right one"
     ),
     DestructiveClass.FILE_UPLOAD_ABUSE: (
-        f"up to {UPLOAD_KINDS} small files per upload form are left on the target, named "
-        "in the scan's timeline"
+        f"up to {UPLOAD_KINDS + UPLOAD_ENTITY_KINDS} small files per upload form are left on "
+        "the target, named in the scan's timeline: a page of markup, scripts that hold one "
+        "multiplication, and — where the form takes such a file and a callback listener is "
+        "configured — an SVG image and an XML document whose one external entity names the "
+        "listener. An upload form its page's script sends is sent the same files, to "
+        "where the scan's browser saw the script send one (the browser itself sends "
+        "nothing)"
     ),
 }
 
@@ -265,6 +280,8 @@ class RunState:
     # Per class: sentences for the stage's detail — files left on the target,
     # forms left alone, a login that began to refuse.
     notes: dict[str, list[str]] = field(default_factory=dict)
+    # The parts of a class that sent what they ask, by class (:meth:`ran`).
+    parts: dict[str, set[str]] = field(default_factory=dict)
     # What the classes write after a value (app/scanning/attack_values.py):
     # the built-in values, unless the run was given a set of its own.
     values: attack_values.AttackValues = field(default_factory=lambda: attack_values.DEFAULT)
@@ -282,31 +299,68 @@ class RunState:
     # What the classes learned on the way (app/scanning/facts.py): (kind,
     # value, where), for the run's notes.
     learned: list[tuple[str, str, str]] = field(default_factory=list)
+    # The run's out-of-band session (app/oast/session.py), where a callback
+    # address is configured: the upload class hands the target files whose
+    # external entity names it. And the run's browser, while the upload
+    # class runs, where there is one: it says what a page's script sends of
+    # an upload form (it sends none of it).
+    oob: Any = None
+    browser: Any = None
+    # The upload forms a page's script sends that the browser was asked
+    # about in this run, by kind of page and file field: each once, and no
+    # more of them than the plan counts loads of a page for.
+    script_reads: set[tuple[str, str]] = field(default_factory=set)
+    # The one place a run is aimed at — the retest of one finding
+    # (app/scanning/retest_plans.py): its path, and the parameter or place
+    # there ("" for a form or a function taken as a whole). None: a run
+    # attacks whatever it comes across, as it always has.
+    aim: tuple[str, str] | None = None
 
-    def claim(
-        self, test_class: DestructiveClass, key: tuple[str, ...], limit: int, kind: str = ""
-    ) -> bool:
+    def aimed_at(self, key: tuple[str, ...]) -> bool:
+        """Whether ``key`` — what a class is about to claim: (method, path),
+        (method, path, parameter), (method, path, kind, name) or (path,) — is
+        the place the run is aimed at. A run aimed at nothing attacks all."""
+        if self.aim is None:
+            return True
+        path, name = self.aim
+        parts = [str(part) for part in key]
+        if path not in {endpoint_identity(part, keep_query=False) for part in parts[:2]}:
+            return False
+        return not name or len(parts) <= 2 or name in parts[2:]
+
+    def claim(self, test_class: Tested, key: tuple[str, ...], limit: int, kind: str = "") -> bool:
         """Whether ``key`` is this class's to attack now: not attacked before
         in this run, and the run's allowance for the class not yet spent.
         ``kind`` names an allowance of its own beside the class's first (a
-        sign-in function of an API beside a login form)."""
+        sign-in function of an API beside a login form). In a run aimed at
+        one place, nothing else is anybody's to attack."""
+        if not self.aimed_at(key):
+            return False
         seen = self.done.setdefault(f"{test_class.value} {kind}".strip(), set())
         if key in seen:
             return False
         if len(seen) >= limit:
-            self.note(
-                test_class,
-                f"more than the {limit} this class attacks in one run were found: the "
-                "rest were left",
-            )
+            self.left_beyond(test_class, limit)
             return False
         seen.add(key)
         return True
 
-    def note(self, test_class: DestructiveClass, text: str) -> None:
+    def left_beyond(self, test_class: Tested, limit: int) -> None:
+        """Say that more was found than the class attacks in one run."""
+        self.note(
+            test_class,
+            f"more than the {limit} this class attacks in one run were found: the rest were left",
+        )
+
+    def note(self, test_class: Tested, text: str) -> None:
         said = self.notes.setdefault(test_class.value, [])
         if text not in said:
             said.append(text)
+
+    def ran(self, test_class: Tested, part: str) -> None:
+        """A part of ``test_class`` sent what it asks: what the coverage
+        catalog reads (app/methodology.py, ``SUBTESTS``)."""
+        self.parts.setdefault(test_class.value, set()).add(part)
 
 
 # A scan has one client, and the client lives as long as the run.
@@ -320,7 +374,13 @@ def state_of(client: ScopedHttpClient) -> RunState:
     return state
 
 
-def notes_for(client: ScopedHttpClient, test_class: DestructiveClass) -> list[str]:
+def parts_for(client: ScopedHttpClient, test_class: Tested) -> set[str]:
+    """The parts of ``test_class`` that sent what they ask in this run."""
+    state = _RUNS.get(client)
+    return set(state.parts.get(test_class.value, ())) if state is not None else set()
+
+
+def notes_for(client: ScopedHttpClient, test_class: Tested) -> list[str]:
     """What ``test_class`` has to say of this run beside its findings."""
     state = _RUNS.get(client)
     return list(state.notes.get(test_class.value, ())) if state is not None else []
@@ -1439,6 +1499,7 @@ def _guess(client: ScopedHttpClient, login: _Login) -> Iterator[RawFinding]:
         if resp is None:
             return
         tried += 1
+        state.ran(DestructiveClass.BRUTE_FORCE, "default_passwords")
         got = _answer(resp)
         if got.refusing:
             state.note(
@@ -1593,7 +1654,15 @@ def check_file_upload_abuse(client: ScopedHttpClient, base_url: str) -> Iterator
     ASP.NET; PHP once more named as a picture), each holding a marker and one
     multiplication, and each is asked for again: is it served, and does the
     server run it? The files stay where the application put them; the stage
-    says which were sent."""
+    says which were sent.
+
+    A form with no address of its own is one its page's script sends: where
+    the run has a browser, the script's request is read there (never sent
+    from there) and the files go where it would have sent one. Where the
+    form takes such a file, an SVG image and an XML document with an
+    external entity that names the callback listener are sent as well. And a
+    form that takes the files without any of them being found again is
+    reported as a lead, not left unsaid."""
     state = state_of(client)
     page = _read(client, base_url)
     doc = _document(page)
@@ -1601,39 +1670,57 @@ def check_file_upload_abuse(client: ScopedHttpClient, base_url: str) -> Iterator
         return
     for form in doc.forms:
         file_fields = [name for name, kind, _ in form.inputs if kind == "file"]
+        if not file_fields:
+            continue
         action = _resolve(base_url, doc, form.action)
-        if not file_fields or action is None or form.method != "POST":
+        if action is not None and form.method == "POST":
+            to: _UploadTo | None = _UploadTo(
+                "POST",
+                action.split("#", 1)[0],
+                _form_fields(form),
+                file_fields[0],
+                charset=forms.page_charset(page),
+            )
+        else:
+            # No address of its own to post to: a form its page's script
+            # sends. The scan's browser is asked what that script sends —
+            # once for each kind of page and form, and no more often in a
+            # run than the class attacks forms: the loads the plan counts.
+            read = (path_template(urlsplit(base_url).path or "/"), file_fields[0])
+            if read in state.script_reads:
+                continue
+            attacked = state.done.get(DestructiveClass.FILE_UPLOAD_ABUSE.value, ())
+            if len(state.script_reads) >= MAX_UPLOAD_FORMS or len(attacked) >= MAX_UPLOAD_FORMS:
+                state.left_beyond(DestructiveClass.FILE_UPLOAD_ABUSE, MAX_UPLOAD_FORMS)
+                continue
+            state.script_reads.add(read)
+            to = _script_upload(client, state, base_url, form, file_fields[0])
+        if to is None or client.would_skip(to.action) is not None:
             continue
-        action = action.split("#", 1)[0]
-        if client.would_skip(action) is not None:
+        if not state.claim(
+            DestructiveClass.FILE_UPLOAD_ABUSE, (to.method, to.path), MAX_UPLOAD_FORMS
+        ):
             continue
-        path = urlsplit(action).path or "/"
-        if not state.claim(DestructiveClass.FILE_UPLOAD_ABUSE, ("POST", path), MAX_UPLOAD_FORMS):
-            continue
+        if cookie := _cookies(page):
+            to.headers["Cookie"] = cookie
+        to.headers.update(forms.sent_from(base_url, post=True))
+        path, field_name = to.path, to.file_field
         worst: RawFinding | None = None
         sent_names: list[str] = []
+        taken: list[str] = []
         for upload in _UPLOADS:
             state.uploaded += 1
             tag = f"riftscope-upload-{state.tag}-{state.uploaded}"
             a, b = _number(), _number()
             filename = f"{tag}{upload.suffix}"
-            headers, body = _multipart(
-                _form_fields(form),
-                file_fields[0],
-                filename,
-                upload.mime,
-                upload.text.format(tag=tag, a=a, b=b),
-                forms.page_charset(page),
-            )
-            if cookie := _cookies(page):
-                headers["Cookie"] = cookie
-            headers.update(forms.sent_from(base_url, post=True))
-            resp = _send(client, "POST", action, headers, body)
+            resp = to.send(client, filename, upload.mime, upload.text.format(tag=tag, a=a, b=b))
             if resp is None or resp.status >= 400:
                 continue
             sent_names.append(filename)
+            if not _says_no(resp):
+                taken.append(filename)
             finding = _served(
-                client, upload, resp, action, path, file_fields[0], filename, tag, a, b
+                client, upload, resp, to.action, path, field_name, filename, tag, a, b
             )
             if finding is not None and (
                 worst is None or _RANK[finding.severity] > _RANK[worst.severity]
@@ -1641,14 +1728,257 @@ def check_file_upload_abuse(client: ScopedHttpClient, base_url: str) -> Iterator
                 worst = finding
                 if finding.severity == Severity.CRITICAL:
                     break  # it runs what it is sent: nothing more to show
+        # …and, where the form takes such a file, an SVG image and a small
+        # XML document whose one external entity names the callback listener.
+        fetched = list(
+            _entity_uploads(client, state, to, _accept_of(page.text if page else "", field_name))
+        )
+        sent_names += [name for name in to.sent if name not in sent_names]
         if sent_names:
             state.note(
                 DestructiveClass.FILE_UPLOAD_ABUSE,
                 f"{len(sent_names)} file(s) named riftscope-upload-{state.tag}-* were sent "
                 f"to {path} and are still there (" + ", ".join(sent_names) + ")",
             )
+        yield from fetched
         if worst is not None:
             yield worst
+        elif taken:
+            # Taken, and nowhere to be found: not nothing. A person who can
+            # see where uploads are kept can say whether one is served.
+            yield _taken_finding(to, taken)
+
+
+@dataclass
+class _UploadTo:
+    """Where one upload form's file is sent, and what goes with it."""
+
+    method: str
+    action: str
+    fields: list[tuple[str, str]]
+    file_field: str
+    headers: dict[str, str] = field(default_factory=dict)
+    charset: str = "utf-8"
+    # Its page's script sends it: the request was read in the scan's browser.
+    by_script: bool = False
+    # The files that were sent and not refused outright, by name.
+    sent: list[str] = field(default_factory=list)
+
+    @property
+    def path(self) -> str:
+        return urlsplit(self.action).path or "/"
+
+    def send(
+        self, client: ScopedHttpClient, filename: str, mime: str, content: str
+    ) -> ScopedResponse | None:
+        headers, body = _multipart(
+            self.fields, self.file_field, filename, mime, content, self.charset
+        )
+        resp = _send(client, self.method, self.action, {**self.headers, **headers}, body)
+        if resp is not None and resp.status < 400:
+            self.sent.append(filename)
+        return resp
+
+
+# What an upload's answer says when it does not take the file, though it
+# answers 200: read before a file is called "taken".
+_UPLOAD_REFUSED = re.compile(
+    r"not allowed|not permitted|not supported|unsupported|not accepted|rejected|refused|"
+    r"invalid|forbidden|too large|only [\w ,./*]{1,60} (?:files?|images?|types?)|\berror\b|"
+    r"\bfailed\b|tidak diizinkan|tidak didukung|ditolak|gagal",
+    re.I,
+)
+_FILE_INPUT = re.compile(r"<input\b[^>]*>", re.I)
+_ATTRIBUTE = r"""\b{name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"""
+_PART_NAME = re.compile(r'name="([^"\r\n]*)"(?:; filename="([^"\r\n]*)")?')
+
+
+def _says_no(resp: ScopedResponse) -> bool:
+    """Whether an answer that is not an error still reads as a refusal."""
+    return _UPLOAD_REFUSED.search((resp.text or "")[:8000]) is not None
+
+
+def _attribute(tag: str, name: str) -> str:
+    found = re.search(_ATTRIBUTE.format(name=name), tag, re.I)
+    return next((g for g in found.groups() if g is not None), "") if found else ""
+
+
+def _accept_of(page_text: str, field_name: str) -> str:
+    """What a page says its file field accepts ("" = it does not say)."""
+    for found in _FILE_INPUT.finditer(page_text or ""):
+        tag = found.group(0)
+        if _attribute(tag, "type").lower() == "file" and _attribute(tag, "name") == field_name:
+            return html.unescape(_attribute(tag, "accept"))
+    return ""
+
+
+def _script_upload(
+    client: ScopedHttpClient, state: RunState, page_url: str, form: markup.Form, file_field: str
+) -> _UploadTo | None:
+    """An upload form its page's script sends, as the script sends it: the
+    scan's browser chooses a small file of the scan's own in the form and
+    submits it, and hands back the request the script made — which is
+    stopped in the browser and never sent (app/scanning/render.py,
+    ``capture``). None, with the reason noted, where there is no browser to
+    ask, or the script sends the file in a way this class does not send."""
+    from app.scanning import script_forms
+
+    tested = DestructiveClass.FILE_UPLOAD_ABUSE
+    path = urlsplit(page_url).path or "/"
+    browser = state.browser
+    if browser is None or not getattr(browser, "alive", False):
+        state.note(
+            tested,
+            f"an upload form on {path} names no address a browser posts it to — a script of "
+            "its page sends it, where anything does — and was not tested: no browser in "
+            "this run to see what the script sends",
+        )
+        return None
+    names = [name for name, _kind, _value in form.inputs if name]
+    seen = browser.capture(
+        page_url,
+        names,
+        {},
+        submit=True,
+        file={"name": f"riftscope-upload-{state.tag}.txt", "mime": "text/plain", "text": "rs"},
+    )
+    request = seen.get("request") if isinstance(seen, dict) else None
+    if not isinstance(request, dict):
+        state.note(
+            tested,
+            f"an upload form on {path} is sent by its page's script, and the script sent "
+            "nothing when the form was submitted with a file: not tested",
+        )
+        return None
+    method, url = str(request.get("method") or "").upper(), str(request.get("url") or "")
+    headers = {
+        str(k).lower(): str(v)
+        for k, v in (request.get("headers") or {}).items()
+        if isinstance(k, str) and isinstance(v, str)
+    }
+    kind = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if method not in ("POST", "PUT") or _origin(url) != _origin(page_url):
+        state.note(
+            tested,
+            f"an upload form on {path} is sent by its page's script "
+            + ("to another site" if method in ("POST", "PUT") else f"by {method or 'no method'}")
+            + ": not tested",
+        )
+        return None
+    if kind != "multipart/form-data":
+        state.note(
+            tested,
+            f"an upload form on {path} is sent by its page's script as "
+            f"{kind[:60] or 'a body of no stated kind'}, which this class does not send: not "
+            "tested",
+        )
+        return None
+    # What the script called each part: the file's, and the fields beside it.
+    body = str(request.get("body") or "")
+    parts = _PART_NAME.findall(body)
+    named = next((name for name, filename in parts if filename), "")
+    typed = seen.get("typed") if isinstance(seen.get("typed"), dict) else {}
+    beside = [(name, str(typed.get(name, ""))) for name, filename in parts if not filename and name]
+    return _UploadTo(
+        method,
+        url.split("#", 1)[0],
+        beside if parts else _form_fields(form),
+        named or str(seen.get("file_field") or "") or file_field,
+        # What the page's own script added to its request, and the
+        # application may ask for. Never its cookie: the session is the scan's.
+        headers={
+            k: v
+            for k, v in headers.items()
+            if k in script_forms._KEPT_HEADERS and k != "content-type"
+        },
+        by_script=True,
+    )
+
+
+def _entity_uploads(
+    client: ScopedHttpClient, state: RunState, to: _UploadTo, accept: str
+) -> Iterator[RawFinding]:
+    """An SVG image and a small XML document, each with one external entity
+    that names an address of the callback listener, sent to an upload form
+    that takes such a file. A request arriving at the listener means
+    something on the server opens uploaded files with a parser that resolves
+    external entities (app/scanning/xml_entities.py)."""
+    from app.scanning import xml_entities
+
+    tested = DestructiveClass.FILE_UPLOAD_ABUSE
+    kinds = xml_entities.accepts(accept)
+    oob = state.oob
+    if not kinds or oob is None:
+        return  # not a form for such a file, or no callback address is configured
+    if not oob.listening():
+        state.note(
+            tested,
+            "no file with an external entity was sent: the callback listener is not "
+            "running (python -m app.oast), and nobody would have heard it fetched",
+        )
+        return
+    planted_as: dict[str, str] = {}
+    # The addresses the target answered from: a callback from one of them is
+    # the target's own doing.
+    answered_from: set[str] = set()
+    for kind, suffix, mime in xml_entities.UPLOAD_FILES:
+        if kind not in kinds:
+            continue
+        state.uploaded += 1
+        tag = f"riftscope-upload-{state.tag}-{state.uploaded}"
+        filename = f"{tag}{suffix}"
+        planted = oob.plant(
+            to.path,
+            to.file_field,
+            f"{to.method} {to.path} with the file {filename} in '{to.file_field}', whose "
+            "external entity names {url}",
+            owner=xml_entities.UPLOAD_OWNER,
+        )
+        resp = to.send(client, filename, mime, xml_entities.upload_file(kind, planted.url, tag))
+        if resp is not None and resp.status < 400:
+            planted_as[planted.token] = kind
+            answered_from.update(resp.resolved_ips or ())
+    if not planted_as:
+        return
+    if oob.unanswered_of(xml_entities.UPLOAD_OWNER):
+        oob.wait()
+    for planted, hits in oob.heard(xml_entities.UPLOAD_OWNER):
+        if planted.token in planted_as:
+            yield xml_entities.uploaded_finding(
+                planted, hits, answered_from, planted_as[planted.token]
+            )
+
+
+def _taken_finding(to: _UploadTo, taken: list[str]) -> RawFinding:
+    scripts = [name for name in taken if not name.endswith(".html")]
+    return RawFinding(
+        title="Upload takes files with a script's name; where they went was not found",
+        description=(
+            f"The upload at {to.path}"
+            + (" — a form its page's script sends —" if to.by_script else "")
+            + " was sent small files named as scripts and as a page of markup, and "
+            f"answered {len(taken)} of them as taken — no error, no word of refusal. None of "
+            "them was found again where the answer pointed or where uploads are commonly "
+            "served, so whether one is served, or run, is not known: this is a lead. An "
+            "upload that takes a file by any name stores what a visitor chooses; if the "
+            "folder is ever served, or another function reads from it, that is stored "
+            "script. A person who can see where uploads are kept must say where these "
+            "went and whether they can be reached. The files are still on the server."
+        ),
+        severity=Severity.LOW,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-434",
+        owasp_category="A04:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N",
+        endpoint=to.path,
+        param=to.file_field,
+        evidence=(
+            f"{to.method} {to.path} with a file in '{to.file_field}' was answered as taken "
+            f"for: {', '.join(taken)}"
+            + (f" ({len(scripts)} of them named as a script)" if scripts else "")
+            + ". Asked for again, none was found; where it went was not found."
+        ),
+    )
 
 
 def _served(

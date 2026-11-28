@@ -32,7 +32,7 @@ from app.reporting import html as html_r
 from app.reporting import methodology_text as words
 from app.reporting.dataset import build_dataset
 from app.reporting.i18n import t
-from app.scanning import input_tests
+from app.scanning import input_tests, oracles, zap_rules
 from tests.test_reports import _gen
 
 # ── The catalog ──────────────────────────────────────────────────────────────
@@ -78,8 +78,18 @@ def test_every_source_is_something_a_scan_does() -> None:
             if s.kind == m.CHECK:
                 assert s.key in checks, (item.id, s.key)
                 assert s.key not in (TestClass.NUCLEI.value, TestClass.ZAP.value)
+            elif s.kind == m.ENGINE and s.key == m.ZAP_ATTACK:
+                # One rule of ZAP's attack: on the vetted list, and narrowed
+                # to the weakness ZAP files it under.
+                assert int(s.subtest) in {r.id for r in zap_rules.VETTED}, (item.id, s.subtest)
+                assert s.cwes, item.id
             elif s.kind == m.ENGINE:
                 assert s.key in (TestClass.NUCLEI.value, TestClass.ZAP.value)
+            elif s.kind == m.MODEL:
+                claims = {c.key: c.cwe for o in oracles.ORACLES for c in o.claims}
+                assert s.cwes == (claims[s.key],), (item.id, s.key)
+            elif s.kind == m.DESIGN:
+                assert s.key in (m.PERMISSION, m.OWNERSHIP) and s.cwes, (item.id, s.key)
             elif s.kind == m.ATTACK:
                 assert s.key in attacks, (item.id, s.key)
             elif s.kind == m.INPUT:
@@ -89,6 +99,10 @@ def test_every_source_is_something_a_scan_does() -> None:
                 assert (s.kind, s.key) == (m.CRAWL, "crawl")
             assert s.depth in (m.FULL, m.PARTLY)
             assert all(c.startswith("CWE-") for c in s.cwes)
+            if s.subtest and s.key != m.ZAP_ATTACK:
+                # A part of a class is one the table names.
+                assert s.kind in (m.CHECK, m.ATTACK), (item.id, s.key)
+                assert s.subtest in m.SUBTESTS[s.key], (item.id, s.key, s.subtest)
 
 
 def test_everything_a_scan_does_is_named_by_a_case() -> None:
@@ -104,6 +118,16 @@ def test_everything_a_scan_does_is_named_by_a_case() -> None:
         assert (m.ATTACK, dc.value) in named, dc.value
     for kind in (*input_tests.TESTS, *input_tests.FORM_TESTS):
         assert (m.INPUT, kind) in named, kind
+    # …and so has a claim a model's request can make.
+    for oracle in oracles.ORACLES:
+        for claim in oracle.claims:
+            assert (m.MODEL, claim.key) in named, claim.key
+    # Every part the table names is some case's, and says what it asks.
+    parts = {(s.key, s.subtest) for item in m.CATALOG for s in item.sources if s.subtest}
+    for key, row in m.SUBTESTS.items():
+        for name, part in row.items():
+            assert (key, name) in parts, (key, name)
+            assert part.what.strip(), (key, name)
 
 
 def test_every_case_is_titled_in_both_languages_and_says_what_is_left() -> None:
@@ -146,7 +170,13 @@ def test_what_it_takes_to_run_a_source_follows_the_planner() -> None:
     assert of("WSTG-INFO-02") == ["a scan at Passive intensity or above"]
     assert of("WSTG-INPV-17") == ["a scan at Active intensity or above"]
     assert "a scan at Thorough intensity" in of("WSTG-CONF-04")
-    assert of("WSTG-INPV-12") == ["a scan with the destructive authorization"]
+    assert of("WSTG-INPV-12")[0] == "a scan with the destructive authorization"
+    # A part of a class says what it takes for that part to run.
+    assert "one-time code" in of("WSTG-ATHN-03")[1]
+    assert "ZAP attacks" in of("WSTG-INPV-06")[0]
+    assert "renders pages in a browser" in of("WSTG-CLNT-01")[0]
+    assert "a model writes requests" in of("WSTG-INPV-18")[1]
+    assert "design rules" in of("WSTG-IDNT-01")[0]
     assert "an approved plan of input tests" in of("WSTG-BUSL-01")
     assert of("WSTG-INFO-06") == ["a scan that crawls"]
     assert "callback listener" in of("WSTG-INPV-19")[0]
@@ -228,6 +258,7 @@ def test_a_check_that_ran_to_the_end_tests_its_case_and_only_as_far_as_it_covers
         db,
         target,
         {
+            "well_known_files": _ok(),
             "banner_disclosure": _ok(),
             "input_reflection": _ok(),
             "http_methods": _ok(),
@@ -236,14 +267,16 @@ def test_a_check_that_ran_to_the_end_tests_its_case_and_only_as_far_as_it_covers
     )
     rows = _rows(db, target)
     # Covered in full by a check that ran clean.
-    assert rows["WSTG-INFO-02"]["status"] == m.TESTED
-    assert rows["WSTG-CONF-06"]["status"] == m.TESTED
-    [source] = rows["WSTG-INFO-02"]["sources"]
+    assert rows["WSTG-INFO-03"]["status"] == m.TESTED
+    [source] = rows["WSTG-INFO-03"]["sources"]
     assert source["state"] == m.RAN and source["scan_id"] == str(scan.id)
+    # A check that asks a sliver of its case covers part of it, however clean.
+    assert rows["WSTG-INFO-02"]["status"] == m.PARTLY_TESTED
+    assert rows["WSTG-CONF-06"]["status"] == m.PARTLY_TESTED
     # Reflected XSS: the check covers GET parameters, not every input — partly.
     assert rows["WSTG-INPV-01"]["status"] == m.PARTLY_TESTED
     # …and what is still needed for the sources that did not run is said.
-    assert rows["WSTG-INPV-01"]["needs"] == ["an approved plan of input tests"]
+    assert rows["WSTG-INPV-01"]["needs"][0] == "an approved plan of input tests"
     # SQL injection: the reflection check ran, the destructive class did not.
     assert rows["WSTG-INPV-05"]["status"] == m.PARTLY_TESTED
     assert "a scan with the destructive authorization" in rows["WSTG-INPV-05"]["needs"]
@@ -284,16 +317,16 @@ def test_each_source_is_read_from_the_newest_scan_that_ran_it_to_the_end(db, mak
     nothing of the checks it left out, and a later run that was cut short
     does not take back what an earlier one finished."""
     target = make_target()
-    full = _scan(db, target, {"banner_disclosure": _ok(), "cors_misconfig": _ok()}, age=5)
+    full = _scan(db, target, {"well_known_files": _ok(), "cors_misconfig": _ok()}, age=5)
     _scan(
         db,
         target,
-        {"banner_disclosure": {"available": True, "complete": False, "detail": "stopped"}},
+        {"well_known_files": {"available": True, "complete": False, "detail": "stopped"}},
         age=1,
     )
     rows = _rows(db, target)
-    assert rows["WSTG-INFO-02"]["status"] == m.TESTED
-    assert rows["WSTG-INFO-02"]["sources"][0]["scan_id"] == str(full.id)
+    assert rows["WSTG-INFO-03"]["status"] == m.TESTED
+    assert rows["WSTG-INFO-03"]["sources"][0]["scan_id"] == str(full.id)
     assert rows["WSTG-CLNT-07"]["status"] == m.TESTED
 
 
@@ -346,7 +379,7 @@ def test_a_destructive_run_from_before_coverage_entries_is_read_off_its_timeline
         ],
     )
     rows = _rows(db, target)
-    assert rows["WSTG-BUSL-08"]["status"] == m.TESTED
+    assert rows["WSTG-BUSL-08"]["status"] == m.PARTLY_TESTED
     assert rows["WSTG-ATHN-02"]["status"] == m.INCOMPLETE
 
 
@@ -489,7 +522,7 @@ def test_an_attack_finding_is_not_checked_by_a_run_that_could_not_have_seen_it()
 
 def test_reading_the_matrix(client, make_user, login, make_target, db) -> None:
     target = make_target()
-    _scan(db, target, {"banner_disclosure": _ok()})
+    _scan(db, target, {"well_known_files": _ok()})
     login(make_user(Role.CLIENT_VIEWER, organization_id=target.project.organization_id))
     # A client viewer reads findings and reports, not targets.
     assert client.get(f"/api/targets/{target.id}/methodology").status_code == 403
@@ -541,7 +574,7 @@ def test_a_mark_does_not_outrank_what_the_scans_say(
     client, make_user, login, make_target, db
 ) -> None:
     target = make_target()
-    scan = _scan(db, target, {"banner_disclosure": _ok(), "input_reflection": _ok(findings=1)})
+    scan = _scan(db, target, {"well_known_files": _ok(), "input_reflection": _ok(findings=1)})
     _finding(db, target, scan)
     login(make_user(Role.TESTER))
 
@@ -554,7 +587,7 @@ def test_a_mark_does_not_outrank_what_the_scans_say(
     assert mark("WSTG-INPV-01", "not_applicable")["status"] == m.FINDING
     assert mark("WSTG-INPV-01", "tested")["status"] == m.FINDING
     # Tested in full by a scan stays "tested"; the mark is kept beside it.
-    row = mark("WSTG-INFO-02", "tested")
+    row = mark("WSTG-INFO-03", "tested")
     assert row["status"] == m.TESTED and row["mark"]["status"] == "tested"
     # Partly tested by a scan, and finished by hand.
     assert mark("WSTG-INPV-05", "tested")["status"] == m.BY_HAND
@@ -649,7 +682,15 @@ def test_marks_go_with_their_target(client, make_user, login, make_target, db) -
 def test_the_report_carries_the_matrix(client, make_user, login, make_target, db) -> None:
     target = make_target()
     lead = make_user(Role.LEAD)
-    scan = _scan(db, target, {"banner_disclosure": _ok(), "input_reflection": _ok(findings=1)})
+    scan = _scan(
+        db,
+        target,
+        {
+            "banner_disclosure": _ok(),
+            "well_known_files": _ok(),
+            "input_reflection": _ok(findings=1),
+        },
+    )
     _finding(db, target, scan, title="Unescaped reflection of parameter 'q'")
     db.add(
         MethodologyMark(
@@ -741,4 +782,4 @@ def test_the_report_says_non_destructive_only_of_scans_that_were(
     page = html_r.render_html(data, "technical", "en")
     assert "non-destructive testing" not in page
     assert "Tests that change state on a target" in page
-    assert t("id", "method.text_destructive").startswith("RiftScope melakukan pengujian")
+    assert t("id", "method.text_destructive").startswith("Penilaian dilakukan dengan RiftScope")

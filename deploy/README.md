@@ -562,6 +562,69 @@ Operational notes:
 
 ---
 
+## Sign-in: single sign-on and a second factor
+
+People sign in with a password, through OpenID Connect, or through SAML 2.0.
+These are set in the environment; *Admin → Sign-in* shows them, and is where
+an administrator gives roles by the provider's groups.
+
+**A second factor.** Each person with a password can add a code from an
+authenticator app from the account menu (*Second factor*); ten recovery
+codes stand in for a lost phone, each used once. Wrong codes count towards
+the same lock as wrong passwords (`RS_MAX_FAILED_LOGINS`,
+`RS_LOCKOUT_MINUTES`). An account that has a factor is asked for its code
+after single sign-on too.
+
+- **`RS_REQUIRE_SECOND_FACTOR=true`** — every account that has a password
+  must set one up before it can do anything else. Accounts that sign in only
+  through the identity provider are left to that provider's second factor.
+  API tokens keep working; a new one is refused until the factor is set up.
+- **A lost phone and lost recovery codes**: *Admin → Users* → *Reset second
+  factor*. A new password does not take the factor away. For the last
+  administrator, whom nobody else can reset, from the server's shell:
+  `docker compose exec api python -m app.second_factor reset <email>`
+  (written to the audit log too).
+- The factor's secret is encrypted with `RS_SECRET_KEY`. Changing the key
+  leaves recovery codes working and every app's codes refused until the
+  factor is reset.
+
+**SAML.** RiftScope is the service provider: it sends the browser to the
+provider (HTTP-Redirect) and takes the provider's signed answer posted back
+(HTTP-POST). It is on when the first three are set:
+
+- **`RS_SAML_IDP_ENTITY_ID`** — the provider's entity id.
+- **`RS_SAML_IDP_SSO_URL`** — its sign-in address for the HTTP-Redirect
+  binding.
+- **`RS_SAML_IDP_CERTIFICATE`** — its signing certificate, PEM, in double
+  quotes in `.env`. Two PEM blocks while the provider changes certificates:
+  an answer signed by either is taken. An expired certificate is refused.
+- `RS_SAML_SP_ENTITY_ID` — RiftScope's entity id (default: the metadata
+  address below); `RS_SAML_PROVIDER_NAME` — the button's label.
+- `RS_SAML_EMAIL_ATTRIBUTES`, `RS_SAML_NAME_ATTRIBUTES` — the attributes read
+  for the address and the name, comma-separated (default: the usual ones,
+  `email`, `mail`, the `urn:oid` and Microsoft names); without one, a NameID
+  that is an address.
+- `RS_SAML_AUTO_PROVISION`, `RS_SAML_DEFAULT_ROLE` — as their OpenID Connect
+  namesakes.
+
+Give the provider `<RS_PUBLIC_URL>/api/auth/saml/metadata` (or its entity id
+and the answer address, `<RS_PUBLIC_URL>/api/auth/saml/acs`, both shown on
+*Admin → Sign-in*). The provider must sign the assertion or the whole
+response with SHA-256 or newer, must not encrypt the assertion, and must
+send a persistent NameID or the address (a transient one is refused). SAML
+needs RiftScope on **https**: the answer is posted from the provider's site,
+and browsers send RiftScope's request cookie with it only when it is marked
+`SameSite=None`, which they accept only over https.
+
+**Roles from groups** (*Admin → Sign-in*, for both providers): the claim or
+attribute that lists a person's groups, and an ordered list of group → role
+(and organization, for a client viewer or a pinned developer). At each
+sign-in through the provider the first matching row decides; in none of the
+groups, the person is refused. The last active administrator keeps the role.
+The provider must put the groups in the ID token or the assertion: some send
+the claim only for a scope of its own (`RS_OIDC_SCOPES="openid email profile
+groups"`), and Entra ID only once its application is set to emit them.
+
 ## Backup, restore and upgrade
 
 What an installation holds is in two places: the **database** (everything
@@ -569,7 +632,8 @@ RiftScope records) and the **content volume** (uploaded Nuclei templates,
 content bundles, uploaded apps waiting for analysis). A third thing is not
 data and matters as much: **`RS_SECRET_KEY`**. It encrypts the stored
 credentials of targets, so a backup restored under another key has every
-target's login unreadable. Keep the key with the backups, and not in the same
+target's login unreadable, and every second factor's codes refused (recovery
+codes still work). Keep the key with the backups, and not in the same
 place.
 
 ### Back up
@@ -675,12 +739,23 @@ The two processes share only the database:
 |---------|---------|---------|
 | `RS_SCAN_WORKER` | `embedded` | `embedded`: the api runs scans. `external`: only a worker does. |
 | `RS_SCAN_WORKER_ID` | `worker` | The name a worker claims scans under. Give each worker its own if you run more than one, so a restarting worker only closes out its own scans. |
+| `RS_SCAN_FULL_CRAWLS` | `true` | Whether a Full scan crawls (and renders, where a browser is installed) when whoever plans it says neither yes nor no. `false` keeps such a scan to the base address, as before. A Quick scan and a Focus scan never crawl unless asked to. |
+| `RS_SCAN_REQUEST_LOG_DAYS` | `180` | How long the request log of a finished scan is kept. Every request a scan sends is a row; the hourly housekeeping removes the rows of scans that ended longer ago than this. `0` keeps them for good. A finding's kept request and answer are not part of the log and stay. |
+| `RS_AUDIT_FORWARD_URL` | *(empty)* | A collector's HTTP input (a SIEM) to which the audit log is pushed once a minute, as lines of JSON with their hashes, oldest first; an entry is sent again until the collector answers 2xx. Empty: nothing is pushed. `docs/guide/install.md`, *Send the audit log to a SIEM*. |
+| `RS_AUDIT_FORWARD_AUTHORIZATION` | *(empty)* | The value of the header that carries the collector's key (`Bearer …`, `Splunk …`). Kept out of every log, answer and record. |
+| `RS_AUDIT_FORWARD_HEADER` | `Authorization` | The header that value goes in. |
+| `RS_AUDIT_FORWARD_BATCH` | `500` | Entries a request carries. One run of the minute's housekeeping sends at most twenty requests. |
+| `RS_AUDIT_FORWARD_ALLOW_HTTP` | `false` | Allow a collector over plain HTTP (one inside the network). |
+| `RS_AUDIT_FORWARD_CA_FILE` | *(empty)* | A CA bundle for a collector whose certificate a private CA signed. |
+| `RS_AUDIT_FORWARD_START` | `beginning` | Where a collector named for the first time (or a changed address) starts: `beginning`, the whole log, or `now`. |
+| `RS_SCAN_DENIED_NETWORKS` | *(empty)* | Networks no scan of this installation may reach, whatever a project's Rules of Engagement switches say: CIDR blocks separated by commas, e.g. `10.0.0.0/8, 192.168.50.0/24, fd00::/8`. The ownership check obeys it too. Set it to the installation's own networks when it tests other people's systems. A list that cannot be read refuses every address. |
 | `RS_SCAN_ALLOW_ENV_PROXY` | `false` | Whether a scan may go through an outbound proxy named in the environment of the process that scans (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`). Through one, a scan cannot hold its connection to the address it vetted — the proxy looks the name up again — so by default such a request is refused and the scan says so. Prefer `NO_PROXY` for the targets. |
 | `RS_SCAN_POLL_SECONDS` | `2` | How often the executor looks for queued scans, stop requests and the kill switch. This is the worst-case delay before a Stop or the kill switch reaches a scan run by the worker. |
 | `RS_SCHEDULE_TICK_SECONDS` | `30` | How often due schedules are checked. |
 | `RS_SCAN_SIGNAL_GRACE_SECONDS` | `60` | When the executor has not managed to read the kill switch and stop requests for this long (the database is unreachable, its loop is stuck), it ends the scans it is running itself; what they found is kept. `0` switches this off. |
 | `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` | `90` | An executor that has not reported for this long is taken for lost: the scans it had claimed are closed out as *failed — interrupted*, with what their finished stages had found, and their slots and targets are free again. Must stay above `RS_SCAN_SIGNAL_GRACE_SECONDS`. |
 | `RS_SCAN_SHUTDOWN_GRACE_SECONDS` | `20` | On `SIGTERM` the executor asks its running scans to end and waits this long for them to store what they found. Give the container at least this much to stop (`stop_grace_period`). |
+| `RS_SIGN_IN_CODE_WAIT_SECONDS` | `600` | How long a scan waits each time its sign-in asks for a code a person types on the scan's page (a code sent by SMS or e-mail). With no code by then the sign-in fails, and the scan with it. Between 30 and 3600. The scan's own time limit and a Stop end the wait sooner. |
 | `RS_SCAN_APPROVAL_MAX_AGE_HOURS` | `24` | An approved scan that has waited in the queue longer than this is not started: it is *blocked* as approved too long ago, and is planned again. `0` switches this off. |
 | `RS_SCHEDULE_MISFIRE_GRACE_HOURS` | `6` | A scheduled run found later than this (the executor was down) is recorded as missed and not started; the schedule moves to its next time. A schedule with a shorter interval uses its interval. `0` switches this off. |
 
@@ -873,6 +948,10 @@ docker compose --profile callback up -d
 | `RS_OAST_PORT` | `8787` | The port the listener is published on. |
 | `RS_OAST_BIND_HOST` | `0.0.0.0` | Where the listener binds, when it is run outside compose. |
 | `RS_OAST_GRACE_SECONDS` | `6` | How long a scan waits after its last probe for a callback. |
+| `RS_OAST_DNS_ZONE` | *(unset)* | A zone delegated to the listener, e.g. `oast.example.com`. Set it (with the answer below) for the api, the worker and the listener: the listener then answers DNS for the zone, and a probe hands the target a name under it. Unset, callbacks are HTTP only. |
+| `RS_OAST_DNS_ANSWER` | *(unset)* | The IPv4 address every name under the zone resolves to: the listener's, as the targets reach it. |
+| `RS_OAST_DNS_PORT` | `53` | The port the DNS responder listens on (UDP and TCP). In compose it listens on 5353 inside the container, published as `RS_OAST_DNS_PUBLISH` (8053 unless set; 53 for a delegation). |
+| `RS_OAST_DNS_BIND_HOST` | `0.0.0.0` | Where the DNS responder binds. |
 
 - **It must be reachable from the targets**, not from the testers: put it on
   the network the targets are on, and open that one port to them. It needs the
@@ -883,11 +962,42 @@ docker compose --profile callback up -d
   (time, source address, method, path, User-Agent); anything else is answered
   and forgotten. It reads no body and serves no file. A token keeps five hits,
   hits are kept a week, and at most 600 are written a minute.
-- **What it does not hear.** HTTP only. A server that resolves the name it was
-  handed but is kept from connecting out is not heard: that takes a DNS
-  listener on a delegated domain, which this is not.
+- **Callbacks by DNS.** A server that resolves the name it was handed but is
+  kept from connecting out is heard only by DNS. Delegate a zone to the
+  listener — at the parent zone, an `NS` record for `oast.example.com`
+  pointing at a name whose `A` record is the listener's address — set
+  `RS_OAST_DNS_ZONE` and `RS_OAST_DNS_ANSWER`, and publish port 53 (UDP and
+  TCP) of the `callback` service (`RS_OAST_DNS_PUBLISH=53` in compose, where
+  it is otherwise published on 8053). A probe then carries
+  `http://<token>.oast.example.com:8787/c/<token>`: whoever fetches it looks
+  the name up first, and the lookup is written down as a callback of its
+  own. Where `RS_OAST_PUBLIC_URL` is an `https` address, the certificate in
+  front of the listener has to cover the names under the zone
+  (`*.oast.example.com`), or only the lookup will be heard.
+- **What the DNS responder does.** It answers for its zone and nothing else:
+  every name under the zone resolves to `RS_OAST_DNS_ANSWER`, a question for
+  any other name is refused, and it never asks anybody else (no recursion).
+  A question over 512 bytes, or anything that is not one well-formed
+  question, is dropped; no answer is more than about a hundred bytes larger
+  than its question. One source address is answered twenty times a second.
+  Only a name that carries a token this installation made is written down.
+- **What a lookup is worth.** It shows that the value reached something that
+  resolves names: the application's server as a rule, sometimes a mail
+  filter or a log pipeline that reads what the application was sent, and the
+  lookup comes from a resolver, not from the target. So a probe that was only
+  looked up is filed as a **lead** (low confidence) for a person to confirm;
+  one that was also fetched is the finding it always was.
+- **Late callbacks.** What each address was for (the scan, the target, the
+  place it was handed over at — no value, and masked as the request log is)
+  is kept as long as the hits are. A callback that arrives after its scan
+  has ended is filed by the API's housekeeping within a minute: a new
+  finding at that place, or the lead already there raised, with evidence
+  that says it came after the run, when, and from what address. A callback
+  for a token nobody has a record of is counted and files nothing.
 - A scan plants an address only while the listener has reported in the last
-  75 seconds; otherwise the check says it did not run, and why.
+  75 seconds; otherwise the check says it did not run, and why. A name under
+  the zone is handed over only while the listener reports that it answers
+  DNS; otherwise the listener's own address is, as before.
 
 ## APK deep analysis: MobSF, jadx, apktool
 

@@ -309,7 +309,10 @@ def _summary_sheet(ws: Any, dataset: dict, lang: str) -> None:
         under = ws.cell(row=2, column=col)
         under.fill = _fill(INK)
         under.border = Border(bottom=_side(LIME, "medium"))
-    title = _put(ws, 1, 1, "RiftScope · " + t(lang, "title.tracker"))
+    # Headed with the testing firm's name where one is set; the product's
+    # otherwise, as before: a tracker is an export of the tool, not a letter.
+    firm = str((dataset.get("identity") or {}).get("firm_name") or "")
+    title = _put(ws, 1, 1, f"{firm or 'RiftScope'} · " + t(lang, "title.tracker"))
     title.font = _font("#ffffff", bold=True, size=14)
     title.alignment = _align()
     names = [str(project.get(k)) for k in ("organization", "name") if project.get(k)]

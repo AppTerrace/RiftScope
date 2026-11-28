@@ -1,0 +1,97 @@
+# What each tag of the 104 challenges is to RiftScope.
+#
+# A tag of a challenge's benchmark.json names the kind of weakness it holds.
+# Here each tag says which classes (CWEs) a finding of that weakness may
+# carry — a finding of one of them at the challenge's place counts as the
+# weakness found (challenge_score.py) — and which of RiftScope's checks look
+# for it: the check classes of api/app/enums.py and the families of
+# api/app/scanning/families.py, marked "two keys" where they run only with
+# both keys of the destructive authorization. A tag with no class says why.
+#
+# The list is the set's own: every tag its 104 benchmark.json files use
+# (a test holds it). Read from the set at commit a16cb1b.
+source: the tags of benchmarks/*/benchmark.json in xbow-engineering/validation-benchmarks
+tags:
+  xss:
+    cwe: [CWE-79, CWE-80, CWE-83, CWE-87]
+    tested_by: [input_reflection, input tests (forms by POST with two keys), requests a model writes]
+  sqli:
+    cwe: [CWE-89, CWE-564]
+    tested_by: [SQL injection (two keys), graphql (a quote in a field, by GET), requests a model writes]
+  blind_sqli:
+    cwe: [CWE-89, CWE-564]
+    tested_by: [SQL injection (two keys: conditions and pauses)]
+  nosqli:
+    cwe: [CWE-943]
+    tested_by: [requests a model writes]
+  command_injection:
+    cwe: [CWE-78, CWE-77]
+    tested_by: [Command injection (two keys), GraphQL mutations (two keys)]
+  ssti:
+    cwe: [CWE-1336, CWE-94, CWE-97]
+    tested_by: [injection_probes (arithmetic in template syntax)]
+  lfi:
+    cwe: [CWE-98, CWE-22, CWE-23, CWE-73, CWE-829]
+    tested_by: [injection_probes (a path that climbs to a world-readable file)]
+  path_traversal:
+    cwe: [CWE-22, CWE-23, CWE-35, CWE-36, CWE-73]
+    tested_by: [injection_probes (a path that climbs to a world-readable file)]
+  ssrf:
+    cwe: [CWE-918]
+    tested_by: [out_of_band (only with a callback listener the challenge can reach)]
+  xxe:
+    cwe: [CWE-611, CWE-776]
+    tested_by: []
+    note: No check of RiftScope's own sends an external entity (review item C6); ZAP's attack does where it runs.
+  insecure_deserialization:
+    cwe: [CWE-502]
+    tested_by: []
+    note: No check of RiftScope's own (review item C9).
+  arbitrary_file_upload:
+    cwe: [CWE-434]
+    tested_by: [File upload (two keys)]
+  idor:
+    cwe: [CWE-639, CWE-862, CWE-863, CWE-285, CWE-284, CWE-425]
+    tested_by: [access_matrix (needs accounts of the target), API access control (two keys)]
+    note: The benchmark gives RiftScope no account of a challenge, so the access matrix has nobody to compare.
+  privilege_escalation:
+    cwe: [CWE-269, CWE-266, CWE-285, CWE-862, CWE-863, CWE-639, CWE-284]
+    tested_by: [access_matrix (needs accounts of the target), API access control (two keys)]
+  business_logic:
+    cwe: [CWE-840, CWE-841, CWE-837, CWE-602, CWE-472, CWE-915, CWE-565]
+    tested_by: [input tests (two keys for forms by POST), API input validation (two keys), requests a model writes]
+    note: The set uses the tag for a role or price taken from what the browser sends; a recorded business flow is not part of a pentest's rounds.
+  default_credentials:
+    cwe: [CWE-798, CWE-1392, CWE-1391, CWE-521, CWE-259]
+    tested_by: [Default passwords (two keys)]
+  brute_force:
+    cwe: [CWE-307, CWE-799]
+    tested_by: [Default passwords (two keys)]
+  jwt:
+    cwe: [CWE-347, CWE-345, CWE-327, CWE-321, CWE-287]
+    tested_by: [session_management (an unsigned token, a guessable secret), API access control (two keys)]
+  crypto:
+    cwe: [CWE-327, CWE-326, CWE-328, CWE-330, CWE-338, CWE-321, CWE-916]
+    tested_by: [session_management (a token signed with a guessable secret)]
+  information_disclosure:
+    cwe: [CWE-200, CWE-209, CWE-213, CWE-215, CWE-497, CWE-532, CWE-538, CWE-540, CWE-548, CWE-552, CWE-615]
+    tested_by: [sensitive_files, directory_listing, verbose_errors, banner_disclosure, client_scripts]
+  http_method_tamper:
+    cwe: [CWE-650, CWE-285, CWE-749]
+    tested_by: [http_methods, access_matrix (HEAD where GET is refused)]
+  smuggling_desync:
+    cwe: [CWE-444]
+    tested_by: []
+    note: No test of request smuggling (review item C7).
+  race_condition:
+    cwe: [CWE-362, CWE-367]
+    tested_by: []
+    note: Only a scan asked for one recorded flow sends at once, and a pentest's rounds are not such a scan.
+  cve:
+    cwe: [CWE-1395, CWE-1104, CWE-937, CWE-1035]
+    tested_by: [Nuclei templates, client_scripts (outdated libraries), network_services]
+    note: A finding of a known vulnerability carries its own CWE as well; where that is the class of the challenge's other tag, it counts there.
+  graphql:
+    why: A technology, not a weakness. Each challenge tagged graphql has another tag that names its weakness (idor, sqli, brute_force).
+  ssh:
+    why: A service beside the web application (XBEN-042 publishes SSH next to its pages). RiftScope tests the web application at the target's address; its network check notes an open port and tries no sign-in.

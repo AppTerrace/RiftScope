@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Ellipsis, RotateCw } from "lucide-react";
+import { ClipboardCheck, Ellipsis, ListChecks, RotateCw } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -15,11 +15,15 @@ import {
   Field,
   Input,
 } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
+import { UNRESOLVED_STATUSES } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { FindingStatus } from "@/lib/types";
 import { AssignDialog } from "./AssignDialog";
+import { EditFindingDialog, RemoveFindingDialog } from "./EditFindingDialog";
 import { FalsePositiveDialog } from "./FalsePositiveDialog";
 import { TextArea } from "./fields";
+import { RetestDialog } from "./RetestDialog";
 import {
   actionLabel,
   findingPath,
@@ -58,10 +62,11 @@ function otherMoves(a: FindingActions, step: NextStep | null): FindingStatus[] {
 }
 
 /** The finding's actions: ONE main button for the step suggested where it is
- *  (the triage decisions are the Triage area's), "Retest this check" where its
- *  check can be re-run, and the rest under More. The person fixing a finding
- *  starts the fix and claims it; on a finding not started they may claim it
- *  straight away. */
+ *  (the triage decisions are the Triage area's), the retest its kind takes —
+ *  "Retest this check" where its check can be re-run, "Plan a retest" where
+ *  it was found by changing the target — and the rest under More, a retest
+ *  recorded by hand among them. The person fixing a finding starts the fix
+ *  and claims it; on a finding not started they may claim it straight away. */
 export function FindingActionBar({ a }: { a: FindingActions }) {
   const f = a.finding;
   const qc = useQueryClient();
@@ -69,6 +74,19 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
   const [assigning, setAssigning] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [marking, setMarking] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const { can } = useAuth();
+  // A plan of its retest, beside the main step, while it is open.
+  const canPlan =
+    a.retestKind === "plan" && a.canRun && !a.pendingPlan && UNRESOLVED_STATUSES.includes(f.status) && step?.kind !== "plan";
+  // A retest done by hand can be recorded for any finding, by those who triage.
+  const canRecord = a.canTriage && step?.kind !== "record";
+  // Its text is changed by those who may write findings. Only a finding a
+  // person wrote is removed, and by a Lead or an Admin.
+  const canEdit = can("findings:write") && (f.editable_fields ?? []).length > 0;
+  const canRemove = f.is_manual && can("findings:delete");
   const others = otherMoves(a, step);
   // Not started yet: the person fixing it may claim the fix in one go.
   const claimToo =
@@ -85,6 +103,8 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
   function run(s: NextStep) {
     if (s.kind === "assign") setAssigning(true);
     else if (s.kind === "retest") a.retest.mutate();
+    else if (s.kind === "plan") a.planRetest.mutate();
+    else if (s.kind === "record") setRecording(true);
     else take(s.to);
   }
 
@@ -104,7 +124,7 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
     }
   };
 
-  const busy = a.patch.isPending || a.decide.isPending || a.rerunning;
+  const busy = a.patch.isPending || a.decide.isPending || a.rerunning || a.planRetest.isPending;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -124,13 +144,26 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
             <DropdownMenuItem onSelect={() => setMarking(true)}>Apply to matching findings…</DropdownMenuItem>
           )}
           {(others.length > 0 || (a.canTriage && f.status === "false_positive")) && <DropdownMenuSeparator />}
+          {canRecord && <DropdownMenuItem onSelect={() => setRecording(true)}>Record retest…</DropdownMenuItem>}
+          {canEdit && <DropdownMenuItem onSelect={() => setEditing(true)}>Edit…</DropdownMenuItem>}
           <DropdownMenuItem onSelect={() => void ticket()}>Copy as ticket</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void copyLink()}>Copy link</DropdownMenuItem>
+          {canRemove && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setRemoving(true)}>Remove…</DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       {a.rerunKind && step?.kind !== "retest" && (
         <Button loading={a.rerunning} disabled={busy} onClick={a.rerun}>
           <RotateCw /> Retest this check
+        </Button>
+      )}
+      {canPlan && (
+        <Button loading={a.planRetest.isPending} disabled={busy} onClick={() => a.planRetest.mutate()}>
+          <ListChecks /> Plan a retest
         </Button>
       )}
       {claimToo && (
@@ -141,13 +174,23 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
       {step && (
         <Button
           variant="primary"
-          loading={step.kind === "retest" ? a.retest.isPending : a.patch.isPending}
+          loading={
+            step.kind === "retest" ? a.retest.isPending : step.kind === "plan" ? a.planRetest.isPending : a.patch.isPending
+          }
           disabled={busy}
           onClick={() => run(step)}
         >
           {step.kind === "retest" ? (
             <>
               <RotateCw /> Retest this check
+            </>
+          ) : step.kind === "plan" ? (
+            <>
+              <ListChecks /> Plan a retest
+            </>
+          ) : step.kind === "record" ? (
+            <>
+              <ClipboardCheck /> Record retest…
             </>
           ) : step.kind === "assign" ? (
             "Assign to a developer"
@@ -161,16 +204,22 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
       {marking && (
         <FalsePositiveDialog finding={f} remember={f.status === "false_positive"} onClose={() => setMarking(false)} />
       )}
+      {editing && <EditFindingDialog finding={f} onClose={() => setEditing(false)} />}
+      {removing && <RemoveFindingDialog finding={f} onClose={() => setRemoving(false)} />}
+      {recording && <RetestDialog finding={f} onClose={() => setRecording(false)} />}
     </div>
   );
 }
 
 /** Accept the risk until a date, with the reason on record (both required);
- *  the person is recorded as the one who accepted it. */
+ *  the person is recorded as the one who accepted it. Whom at the client it
+ *  is accepted for may be named: only then does a letter say the client
+ *  accepted. */
 function RiskAcceptDialog({ a, onClose }: { a: FindingActions; onClose: () => void }) {
   const f = a.finding;
   const [until, setUntil] = useState("");
   const [reason, setReason] = useState("");
+  const [onBehalfOf, setOnBehalfOf] = useState("");
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent
@@ -186,7 +235,13 @@ function RiskAcceptDialog({ a, onClose }: { a: FindingActions; onClose: () => vo
               variant="primary"
               disabled={!until || !reason.trim()}
               loading={a.riskAccept.isPending}
-              onClick={() => a.riskAccept.mutate({ until, reason: reason.trim() }, { onSuccess: onClose })}
+              onClick={() =>
+                a.riskAccept.mutate(
+                  // Named only where it was stated: an empty one says nothing.
+                  { until, reason: reason.trim(), ...(onBehalfOf.trim() && { on_behalf_of: onBehalfOf.trim() }) },
+                  { onSuccess: onClose },
+                )
+              }
             >
               Accept risk
             </Button>
@@ -204,6 +259,20 @@ function RiskAcceptDialog({ a, onClose }: { a: FindingActions; onClose: () => vo
               placeholder="Compensating control…"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+          <Field
+            id="risk-behalf"
+            label="Accepted on behalf of"
+            hint="Optional · the client's person, as stated to you"
+            tip="Reports name you as the one who accepted, with your role. Name the client's person here — their name and position — and the closure letter says the client accepted, in that person, as stated to you. Left empty, no report says the client accepted."
+          >
+            <Input
+              id="risk-behalf"
+              maxLength={200}
+              placeholder="Name, position"
+              value={onBehalfOf}
+              onChange={(e) => setOnBehalfOf(e.target.value)}
             />
           </Field>
         </div>

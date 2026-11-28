@@ -70,9 +70,14 @@ PATH = "path"  # a segment of the address's path, named by its position
 HEADER = "header"
 COOKIE = "cookie"
 MULTIPART = "multipart"  # a text field of a multipart/form-data body
+# A body as a whole, sent under the media type it was seen or stated with: a
+# document whose fields are not known one by one (an XML body). The value put
+# there is the whole document.
+BODY = "body"
 
-KINDS = (QUERY, FORM, JSON, PATH, HEADER, COOKIE, MULTIPART)
+KINDS = (QUERY, FORM, JSON, PATH, HEADER, COOKIE, MULTIPART, BODY)
 LABEL = {
+    BODY: "request body",
     QUERY: "query parameter",
     FORM: "form field",
     JSON: "JSON field",
@@ -175,6 +180,9 @@ class Place:
     changes_state: bool = False
     # The approved function it belongs to, where it does.
     function_id: str = ""
+    # What a person said the place is for, where one did ("prompt": the text
+    # a function that takes a prompt reads it from). Not stored.
+    purpose: str = ""
 
     # ── what the injection routines ask of a point ───────────────────────────
 
@@ -235,6 +243,14 @@ class Place:
                 self.url,
                 {"Content-Type": f"multipart/form-data; boundary={_BOUNDARY}", **headers},
                 _multipart([(n, value if n == self.name else v) for n, v in self.fields]),
+            )
+        if self.kind == BODY:
+            # The whole document, under the media type the place is named by.
+            return Request(
+                self.method,
+                self.url,
+                {"Content-Type": self.name, **headers},
+                value.encode("utf-8", "replace"),
             )
         if self.kind == PATH:
             return Request(self.method, _with_segment(self.url, int(self.name[1:]), value), headers)
@@ -570,6 +586,58 @@ def of_body(method: str, url: str, content_type: str, body: str, *, page: str = 
             for name, value in dict(fields).items()
         ][:12]
     return []
+
+
+# The media types a body is sent whole under.
+_XML_MEDIA = re.compile(r"^(?:application|text)/(?:[\w.+-]*\+)?xml$")
+_JSON_MEDIA = re.compile(r"^application/(?:[\w.+-]*\+)?json$")
+
+
+def is_xml(content_type: str) -> bool:
+    """Whether a content type says the body is an XML document."""
+    return bool(_XML_MEDIA.match(content_type.split(";", 1)[0].strip().lower()))
+
+
+def is_json(content_type: str) -> bool:
+    return bool(_JSON_MEDIA.match(content_type.split(";", 1)[0].strip().lower()))
+
+
+def of_whole_body(
+    method: str,
+    url: str,
+    content_type: str,
+    body: str = "",
+    *,
+    source: str = BROWSER,
+    page: str = "",
+    function_id: str = "",
+) -> list[Place]:
+    """A body as one place: an XML document, or a JSON object — what a test
+    that changes the document itself is sent to, not one of its fields.
+    Sending it does what the request does: never a read-only scan's. None for
+    any other kind of body, and none for a method that sends no body."""
+    kind = content_type.split(";", 1)[0].strip().lower()
+    if method.upper() not in ("POST", "PUT", "PATCH") or not (is_xml(kind) or is_json(kind)):
+        return []
+    if is_json(kind):
+        try:
+            if not isinstance(json.loads(body), dict):
+                return []
+        except ValueError:
+            return []
+    return [
+        Place(
+            method.upper(),
+            _plain(url),
+            BODY,
+            kind,
+            body,
+            source=source,
+            page=page,
+            changes_state=True,
+            function_id=function_id,
+        )
+    ]
 
 
 def of_point(point: Any, *, source: str = CRAWL) -> Place:

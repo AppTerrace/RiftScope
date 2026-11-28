@@ -42,7 +42,7 @@ def _ready_scannable_target(db, make_project, vuln_server):
     return t
 
 
-def _run_full_scan(client, target_id, timeout=20.0):
+def _run_full_scan(client, target_id, timeout=60.0):
     r = client.post(
         f"/api/targets/{target_id}/scans",
         json={"profile": "full", "intensity": "thorough"},

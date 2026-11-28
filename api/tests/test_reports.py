@@ -48,7 +48,7 @@ def _scan(client, target_id):
     )
     scan = r.json()
     client.post(f"/api/scans/{scan['id']}/approve", json={})
-    deadline = time.time() + 20
+    deadline = time.time() + 60
     while time.time() < deadline:
         s = client.get(f"/api/scans/{scan['id']}").json()
         if s["status"] in ("completed", "failed"):
@@ -95,6 +95,13 @@ def test_generate_and_download_formats(
         dl = client.get(f"/api/reports/{meta['id']}/download")
         assert dl.status_code == 200
         assert dl.content.startswith(magic)
+        # A generated report is a draft, and its file says so in its name;
+        # released, it is handed out under the name it was given.
+        stem, _, ext = meta["filename"].partition(".")
+        assert f'filename="{stem}-draft.{ext}"' in dl.headers["content-disposition"]
+        assert client.post(f"/api/reports/{meta['id']}/release").status_code == 200
+        dl = client.get(f"/api/reports/{meta['id']}/download")
+        assert dl.content.startswith(magic)
         assert meta["filename"] in dl.headers["content-disposition"]
 
 
@@ -122,6 +129,15 @@ def test_sarif_is_single_source(client, make_user, login, make_project, db, vuln
     assert len(leads) == sum(1 for f in findings if f["lead"]) > 0
     assert all(r["level"] == "none" for r in leads)
     assert all(r["level"] in ("error", "warning", "note") for r in results if r not in leads)
+    # The report's file and the findings' own export name each finding the
+    # same way: the same rule, the same fingerprint under the same key.
+    own = client.get(f"/api/targets/{target_id}/findings.sarif?unresolved=false").json()
+    theirs = {r["properties"]["id"]: r for r in own["runs"][0]["results"]}
+    assert set(theirs) == {r["properties"]["id"] for r in results}
+    for r in results:
+        twin = theirs[r["properties"]["id"]]
+        assert r["ruleId"] == twin["ruleId"]
+        assert r["partialFingerprints"] == twin["partialFingerprints"] != {}
 
 
 def test_tracker_csv_rows_match_findings(

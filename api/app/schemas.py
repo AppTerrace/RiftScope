@@ -8,6 +8,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -64,15 +65,62 @@ class UserOut(BaseModel):
     # The one organization a client viewer may see; null for staff roles.
     organization_id: uuid.UUID | None = None
     organization_name: str | None = None
+    # A code from an authenticator app is asked after the password.
+    second_factor: bool = False
 
 
 class MeOut(UserOut):
     permissions: list[Permission]
+    # The installation requires a second factor and this account has not set
+    # one up: it can do nothing else until it has (app/second_factor.py).
+    must_enrol_second_factor: bool = False
+    recovery_codes_left: int = 0
 
 
 class LoginIn(BaseModel):
     email: Email
     password: str = Field(min_length=1, max_length=1024)
+
+
+class SecondStepOut(BaseModel):
+    """The password was right and the account has a second factor: no session
+    yet. Send a code to POST /api/auth/login/second-factor within a few
+    minutes."""
+
+    second_step: Literal["code"] = "code"
+
+
+class CodeIn(BaseModel):
+    # Six digits from the authenticator app, or a recovery code.
+    code: str = Field(min_length=1, max_length=64)
+
+
+class SecondFactorStartIn(BaseModel):
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class SecondFactorStartOut(BaseModel):
+    """The shared secret of an enrolment, shown this once: as the address an
+    authenticator app takes, and as text to type. It counts once a code from
+    the app is confirmed."""
+
+    secret: str
+    secret_grouped: str
+    uri: str
+
+
+class RecoveryCodesOut(BaseModel):
+    """Ten single-use recovery codes, shown this once; only their hashes are kept."""
+
+    recovery_codes: list[str]
+
+
+class SecondFactorChangeIn(BaseModel):
+    """Turning the factor off or making new recovery codes: the password and
+    a code (from the app, or a recovery code)."""
+
+    password: str = Field(min_length=1, max_length=1024)
+    code: str = Field(min_length=1, max_length=64)
 
 
 class PasswordChangeIn(BaseModel):
@@ -105,6 +153,8 @@ class AuthConfigOut(BaseModel):
     password_login_enabled: bool
     oidc_enabled: bool
     oidc_provider_name: str
+    saml_enabled: bool = False
+    saml_provider_name: str = "SAML"
 
 
 class RoleOut(BaseModel):
@@ -196,6 +246,8 @@ class ProjectOut(BaseModel):
     # The compliance frameworks this project is held to, in the catalog's
     # order (the default four where it chose none), and every one there is.
     compliance_frameworks: list[str] = Field(default_factory=list)
+    # The edition of the OWASP Top 10 its reports count findings by.
+    owasp_top10: Literal["2021", "2025"] = "2021"
     allow_destructive: bool
     destructive_authorized_by: _uuid.UUID | None
     destructive_authorized_at: datetime | None
@@ -247,6 +299,9 @@ class ProjectUpdateIn(BaseModel):
     # (GET /api/compliance/frameworks). A bank is not a payment provider: a
     # mapping to rules that do not bind the client is noise.
     compliance_frameworks: list[str] | None = Field(default=None, max_length=12)
+    # The edition of the OWASP Top 10 its reports count findings by. A
+    # finding shows its category of both whichever is chosen.
+    owasp_top10: Literal["2021", "2025"] | None = None
 
     # Leaving a field out keeps its value. An explicit null is only meaningful
     # for the one column that can be empty; for the rest it is a client error,
@@ -341,6 +396,38 @@ class TargetUpdateIn(BaseModel):
 # ── Authenticated scanning ───────────────────────────────────────────────────
 
 
+class ClientCertificateIn(BaseModel):
+    """A client certificate for a login (mutual TLS): the certificate (PEM,
+    with any intermediates after it), its private key (PEM) and — where the
+    key is encrypted — its passphrase. All three unset keeps the stored one;
+    ``passphrase`` alone replaces the stored passphrase."""
+
+    certificate: str | None = Field(default=None, max_length=65_536)
+    key: str | None = Field(default=None, max_length=65_536)
+    passphrase: str | None = Field(default=None, max_length=1024)
+
+
+class SigningIn(BaseModel):
+    """A signing rule for a login: every request to the target's own origin
+    is signed with it (app/scanning/signing.py holds the menu). ``secret`` is
+    the key; unset on an edit keeps the stored one."""
+
+    algorithm: Literal["hmac-sha256", "hmac-sha512"] = "hmac-sha256"
+    parts: list[Literal["method", "path", "query", "body_hash", "timestamp", "nonce"]] = Field(
+        default_factory=list, max_length=6
+    )
+    separator: Literal["newline", "none", "pipe", "colon", "ampersand", "space"] = "newline"
+    header: str = Field(default="", max_length=128)
+    encoding: Literal["hex", "base64"] = "hex"
+    prefix: str = Field(default="", max_length=200)
+    timestamp_header: str = Field(default="", max_length=128)
+    timestamp_format: Literal["unix", "unix_ms", "iso8601"] = "unix"
+    nonce_header: str = Field(default="", max_length=128)
+    body_hash_header: str = Field(default="", max_length=128)
+    secret_encoding: Literal["text", "hex", "base64"] = "text"  # noqa: S105
+    secret: str | None = Field(default=None, max_length=4096)
+
+
 class TargetAuthIn(BaseModel):
     """Set (or replace) a target's authenticated-scan credentials.
 
@@ -412,6 +499,30 @@ class TargetAuthIn(BaseModel):
     # What the account may do, against the target's other accounts: a higher
     # number is more (app/target_identities.py). Unset keeps what is stored.
     rank: int | None = Field(default=None, ge=0, le=1000)
+    # Where a login's one-time code comes from: computed from the shared
+    # secret ("totp"), or typed by a person on the scan's page while the scan
+    # waits ("person": a code sent by SMS or e-mail). With "person" no
+    # ``totp_secret`` is kept.
+    code_source: Literal["totp", "person"] = "totp"
+    # Renewing the session without signing in again (a form or JSON login, or
+    # a pasted header): where a refresh token is exchanged for a new access
+    # token, how the exchange is sent, the name the refresh token goes under,
+    # further fields the address expects (a client id) — and, for a pasted
+    # header, the refresh token: a secret; unset keeps the stored one, ""
+    # removes it. An address on another host needs that host named in
+    # ``sign_in_hosts``.
+    refresh_url: str | None = Field(default=None, max_length=2048)
+    refresh_format: Literal["form", "json"] = "form"
+    refresh_field: str = Field(default="refresh_token", max_length=64)
+    refresh_fields: dict[str, str] = Field(default_factory=dict)
+    refresh_token: str | None = Field(default=None, max_length=8192)
+    # A client certificate presented on every connection to the target's own
+    # origin. None: the login has none (a stored one is removed). Kind
+    # "certificate" is a login that is this and nothing else.
+    client_certificate: ClientCertificateIn | None = None
+    # A rule every request to the target's own origin is signed by. None: the
+    # login has none.
+    signing: SigningIn | None = None
 
 
 class TargetAuthOut(BaseModel):
@@ -579,14 +690,22 @@ class ScanStartIn(BaseModel):
     checks: list[TestClass] | None = None
     # Requests per second for this scan, instead of the intensity's configured rate.
     rate_per_second: float | None = Field(default=None, ge=0.1, le=50.0)
-    # Opt in to a bounded, same-origin crawl (GET only) before the checks: the
-    # per-page checks then run on every page it discovers. Not for Focus scans,
+    # A Focus scan stays on its approved functions: the base address is not
+    # checked, the checks that ask addresses of their own choosing are left
+    # out, and nothing is taken from the forms and links of a page. False
+    # lets it look around them as it did (ignored for the other profiles).
+    focus_only: bool = True
+    # A bounded, same-origin crawl (GET only) before the checks: the per-page
+    # checks then run on every page it discovers. Left unsaid, a Full scan
+    # crawls and a Quick scan does not (``RS_SCAN_FULL_CRAWLS``); true and
+    # false are a person's own choice either way. Never for a Focus scan,
     # whose scope is the approved functions.
-    crawl: bool = False
+    crawl: bool | None = None
     # With a crawl: also render each page in a browser, so that links and
     # requests a page only makes from its scripts are found (a single-page
-    # app). Honored only when a browser is installed; ignored without a crawl.
-    render: bool = False
+    # app). Left unsaid, a scan that crawls renders. Honored only when a
+    # browser is installed; ignored without a crawl.
+    render: bool | None = None
     # Opt in to a port scan of the target's host (its network services).
     # Honored only when the project's Rules of Engagement authorize one;
     # rejected otherwise at scan creation. A target that is a network range
@@ -632,6 +751,12 @@ class ScanStartIn(BaseModel):
 
 class ScanDecisionIn(BaseModel):
     note: str = Field(default="", max_length=2000)
+
+
+class ScanSignInCodeIn(BaseModel):
+    """The code a scan waits for at its sign-in, as a person types it."""
+
+    code: str = Field(min_length=1, max_length=24)
 
 
 class KillSwitchIn(BaseModel):
@@ -1199,6 +1324,57 @@ class RunRefOut(BaseModel):
     finished_at: datetime | None = None
 
 
+def _http_url(value: str) -> str:
+    value = value.strip()
+    if not value.lower().startswith(("http://", "https://")) or any(c.isspace() for c in value):
+        raise ValueError("A reference's address starts with http:// or https://")
+    return value
+
+
+class FindingReference(BaseModel):
+    """A reference a person names for a finding: a title and an address."""
+
+    title: str = Field(default="", max_length=200)
+    url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("url")
+    @classmethod
+    def _address(cls, v: str) -> str:
+        return _http_url(v)
+
+    @field_validator("title")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+
+class AlsoReportedOut(BaseModel):
+    """Another tool whose imported result named a finding the target had."""
+
+    tool: str
+    at: str = ""
+
+
+class FindingEpssOut(BaseModel):
+    """EPSS (FIRST) for a finding that names a CVE, as the vulnerability feed in
+    use carries it (app/scanning/cve_feed.py). ``known`` is False when the feed
+    scores none of its CVEs, or there is no feed: "not known", not zero."""
+
+    known: bool
+    # The CVE scored: the highest of those the finding names.
+    cve: str = ""
+    # The probability of exploitation activity in the next 30 days, 0 to 1.
+    score: float | None = None
+    # The share of all scored CVEs at or below it, 0 to 1.
+    percentile: float | None = None
+    # The day EPSS made the score, and how many days ago that was.
+    scored_on: date | None = None
+    age_days: int | None = None
+    # Older than EPSS_STALE_DAYS: the feed in use has not been updated since.
+    stale: bool = False
+    stale_after_days: int = 30
+
+
 class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -1213,6 +1389,12 @@ class FindingOut(BaseModel):
     cvss_vector: str
     cvss_score: float
     owasp_category: str
+    # Its category of the Top 10 of 2021 and of 2025, and — on a target that
+    # is an API — of the API Security Top 10 of 2023 (app/top10.py): worked
+    # out from what it stores and from its weakness. "" where none applies.
+    owasp_2021: str = ""
+    owasp_2025: str = ""
+    owasp_api: str = ""
     cwe: str
     cve: str
     endpoint: str
@@ -1221,6 +1403,9 @@ class FindingOut(BaseModel):
     engine: ScanEngine
     status: FindingStatus
     times_seen: int
+    # The other addresses this finding stands for (paths): the same property
+    # of an answer, read at each of them by the scan that last reported it.
+    affected: list[str] = Field(default_factory=list)
     last_seen_at: datetime
     triage_note: str
     created_at: datetime
@@ -1235,6 +1420,9 @@ class FindingOut(BaseModel):
     priority: Priority | None
     # One of its CVEs is known to be exploited: why the priority is a band higher.
     known_exploited: bool = False
+    # EPSS for a finding that names a CVE, from the CVE feed in use; None when
+    # it names none. It changes neither severity nor priority.
+    epss: FindingEpssOut | None = None
     assignee: AssigneeOut | None
     fix_note: str
     test_class: str
@@ -1243,8 +1431,16 @@ class FindingOut(BaseModel):
     retest_reproduced: bool | None
     # What the last retest saw (a Nuclei finding's request and answer), or "".
     retest_evidence: str = ""
+    # Who retests it (app/retests.py ``how``): "engine" at the press of a
+    # button, "plan" a person approves, or "person" by hand — and, for a
+    # person's, why the engine cannot.
+    retest_kind: str = ""
+    retest_reason: str = ""
     risk_accepted_until: date | None
     risk_accepted_by: _uuid.UUID | None
+    # The client's person the risk was accepted on behalf of, as stated to
+    # whoever recorded it; "" where none was named.
+    risk_accepted_on_behalf_of: str = ""
     # Set while a false-positive rule (not a person) holds this finding as
     # false positive; see app/suppressions.py.
     suppressed_by_rule_id: _uuid.UUID | None = None
@@ -1260,6 +1456,29 @@ class FindingOut(BaseModel):
     # The compliance controls a person mapped this finding to (empty until
     # someone has), resolved against the catalog.
     compliance: list[ComplianceControlOut] = Field(default_factory=list)
+    # What a person added (app/routers/finding_work.py). ``title`` stays the
+    # title the finding was filed under; ``title_override`` is the one a
+    # person gave an engine's finding, shown in its place where set.
+    title_override: str = ""
+    steps_to_reproduce: str = ""
+    impact: str = ""
+    tester_remediation: str = ""
+    tester_references: list[FindingReference] = Field(default_factory=list)
+    # The testing-guide case it belongs to (app/methodology.py), or "".
+    test_case_id: str = ""
+    # A CVSS 3.1 rating a person gave it; ``cvss_vector`` is the engine's own.
+    person_cvss3_vector: str = ""
+    person_cvss3_score: float = 0.0
+    # An imported finding: the tool whose result it is, and who imported it
+    # (a name; "" for a client viewer).
+    source_tool: str = ""
+    imported_by_name: str = ""
+    # Other tools whose imported results named this finding too.
+    also_reported_by: list[AlsoReportedOut] = Field(default_factory=list)
+    # Which of its text a person with the right to may change
+    # (PATCH /findings/{id}/text): everything a person wrote, or only what a
+    # person adds to an engine's finding.
+    editable_fields: list[str] = Field(default_factory=list)
 
     @field_validator("compliance", mode="before")
     @classmethod
@@ -1358,6 +1577,8 @@ class FindingRowOut(BaseModel):
     cwe: str
     cve: str
     owasp_category: str
+    # Its category of the 2025 list, from its weakness (app/top10.py).
+    owasp_2025: str = ""
     endpoint: str
     param: str
     engine: ScanEngine
@@ -1387,6 +1608,10 @@ class FindingRowOut(BaseModel):
     # issue (null: never retested, or no verdict).
     last_retest_at: datetime | None = None
     retest_reproduced: bool | None = None
+    # A title a person gave an engine's finding ("" shows ``title``), and the
+    # tool an imported finding came from ("" = not imported).
+    title_override: str = ""
+    source_tool: str = ""
 
 
 class FindingViewsOut(BaseModel):
@@ -1422,6 +1647,10 @@ class RiskAcceptIn(BaseModel):
     until: date
     # Why the risk is accepted, on record with the approver: never left blank.
     reason: str = Field(min_length=1, max_length=2000)
+    # The client's person on whose behalf the risk is accepted — their name
+    # and position, as stated to whoever records it. Optional: left out, the
+    # record says only who accepted here, and no letter says "the client".
+    on_behalf_of: str = Field(default="", max_length=200)
 
     @field_validator("reason")
     @classmethod
@@ -1430,6 +1659,11 @@ class RiskAcceptIn(BaseModel):
         if not v:
             raise ValueError("Say why the risk is accepted")
         return v
+
+    @field_validator("on_behalf_of")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
 
 
 class ManualFindingIn(BaseModel):
@@ -1445,13 +1679,136 @@ class ManualFindingIn(BaseModel):
     param: str = Field(default="", max_length=200)
     evidence: str = Field(default="", max_length=5000)
     cvss4_vector: str = Field(default="", max_length=120)
+    # What a person writes beside the description (optional at creation; the
+    # same fields as FindingEditIn).
+    steps_to_reproduce: str = Field(default="", max_length=10000)
+    impact: str = Field(default="", max_length=5000)
+    tester_remediation: str = Field(default="", max_length=5000)
+    tester_references: list[FindingReference] = Field(default_factory=list, max_length=20)
+    test_case_id: str = Field(default="", max_length=32)
+
+
+class FindingEditIn(BaseModel):
+    """A change to a finding's text (PATCH /findings/{id}/text). Only the
+    fields sent are changed.
+
+    The first group is what a person wrote and may rewrite: accepted for a
+    finding a person entered by hand or imported, refused for one an engine
+    filed. The second group is what a person adds to any finding."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    description: str | None = Field(default=None, max_length=5000)
+    evidence: str | None = Field(default=None, max_length=5000)
+    cwe: str | None = Field(default=None, max_length=32)
+    cve: str | None = Field(default=None, max_length=200)
+    owasp_category: str | None = Field(default=None, max_length=32)
+    endpoint: str | None = Field(default=None, max_length=2048)
+    param: str | None = Field(default=None, max_length=200)
+    severity: Severity | None = None
+
+    # An engine's finding only: a title shown in place of the engine's.
+    title_override: str | None = Field(default=None, max_length=300)
+    steps_to_reproduce: str | None = Field(default=None, max_length=10000)
+    impact: str | None = Field(default=None, max_length=5000)
+    tester_remediation: str | None = Field(default=None, max_length=5000)
+    tester_references: list[FindingReference] | None = Field(default=None, max_length=20)
+    test_case_id: str | None = Field(default=None, max_length=32)
+
+    @field_validator("title", "title_override")
+    @classmethod
+    def _title_is_one_line(cls, v: str | None, info: ValidationInfo) -> str | None:
+        if v is None:
+            return None
+        v = " ".join(v.split())
+        if not v and info.field_name == "title":
+            raise ValueError("A finding has a title")
+        return v
+
+
+class FindingRemoveIn(BaseModel):
+    # Why the finding is removed, on record: never left blank.
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_said(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Say why the finding is removed")
+        return v
+
+
+class Cvss31In(BaseModel):
+    """A CVSS 3.1 base vector a person rates a finding with; "" takes the
+    rating back."""
+
+    vector: str = Field(default="", max_length=100)
+
+
+class Cvss31Out(BaseModel):
+    """What a CVSS 3.1 base vector scores (POST /cvss31/score)."""
+
+    vector: str
+    score: float
+    severity: Severity
+
+
+class FindingAttachmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    finding_id: _uuid.UUID
+    filename: str
+    content_type: str
+    size: int
+    sha256: str
+    caption: str
+    created_at: datetime
+    # Who attached it, by name ("" for a client viewer).
+    uploaded_by_name: str = ""
+    # The retest by hand this file is evidence of (null: the finding's own).
+    retest_id: _uuid.UUID | None = None
+
+
+class ImportExampleOut(BaseModel):
+    """One result of an imported file, named: its title, where it is and, for
+    one that was not imported, why."""
+
+    title: str
+    where: str = ""
+    why: str = ""
+    finding_id: _uuid.UUID | None = None
+
+
+class FindingImportOut(BaseModel):
+    """What an import did (POST /targets/{id}/findings/import): how many
+    results the file held and where each went, with up to twenty examples of
+    each kind."""
+
+    tool: str
+    filename: str
+    sha256: str
+    parsed: int
+    imported: int
+    already_known: int
+    not_this_target: int
+    refused: int
+    imported_examples: list[ImportExampleOut] = Field(default_factory=list)
+    already_known_examples: list[ImportExampleOut] = Field(default_factory=list)
+    not_this_target_examples: list[ImportExampleOut] = Field(default_factory=list)
+    refused_examples: list[ImportExampleOut] = Field(default_factory=list)
+    # The hosts the file named that are not this target's, most frequent first.
+    other_hosts: list[str] = Field(default_factory=list)
 
 
 # ── Phase 4: Focus Scan — spec ingest & Function Catalog ─────────────────────
 
 
 class SpecTextIn(BaseModel):
-    """Ingest a pasted Markdown/OpenAPI/Postman spec without a file upload."""
+    """Ingest a pasted description (Markdown, OpenAPI, Postman, a WSDL, a
+    GraphQL schema, a ``.proto``) without a file upload."""
 
     filename: str = Field(min_length=1, max_length=255)
     content: str = Field(min_length=1, max_length=5_000_000)
@@ -1474,6 +1831,16 @@ class CatalogFunctionOut(BaseModel):
     status: CatalogFunctionStatus
     # A person said this function, sent by POST, only reads.
     reads_only: bool = False
+    # How it is spoken to: "http", or "grpc" / "graphql" for a function that
+    # is listed and that the engine does not send as a function.
+    transport: str = "http"
+    # The security schemes its description asks for: [{"name", "kind"}].
+    security: list[dict] = Field(default_factory=list)
+    # What its request is made of beside its parameters (an XML body's
+    # template, a SOAPAction).
+    request: dict = Field(default_factory=dict)
+    # A person said this function hands what it is sent to a language model.
+    takes_prompt: bool = False
     created_at: datetime
 
 
@@ -1491,6 +1858,16 @@ class SpecDocumentOut(BaseModel):
     approved_count: int
     approved_at: datetime | None
     created_at: datetime
+    # What reading the description came to: how many functions it holds, how
+    # many the catalog kept and dropped, and what a person should know (a
+    # host that is not the target's, a base path that does not fit). None of
+    # the counts is known for a description read before they were kept.
+    parsed_count: int | None = None
+    kept_count: int | None = None
+    dropped_count: int | None = None
+    warnings: list[str] = Field(default_factory=list)
+    # Functions the catalog lists and the engine does not send (gRPC, GraphQL).
+    not_sent_count: int = 0
 
 
 class SpecDocumentDetailOut(SpecDocumentOut):
@@ -1617,6 +1994,9 @@ class CatalogFunctionUpdateIn(BaseModel):
     # A person's word that a function sent by POST only reads: the read-only
     # probes may then send it a body without the destructive authorization.
     reads_only: bool | None = None
+    # A person's word that a function takes a prompt: a scan with both keys
+    # then sends it the fixed instructions of app/scanning/prompt_canary.py.
+    takes_prompt: bool | None = None
 
 
 class CatalogApproveIn(BaseModel):
@@ -1725,6 +2105,160 @@ class ReportOut(BaseModel):
     # The findings it lists, and their status, severity and priority, are still
     # what a report of the same scope would list now (app/reporting/freshness.py).
     up_to_date: bool = True
+    # Which issue of its deliverable it is, and the one it replaces
+    # (app/reporting/release.py). ``superseded``: a later version exists.
+    version: int = 1
+    replaces_report_id: _uuid.UUID | None = None
+    superseded: bool = False
+    # "draft" until a person releases it, then "released" with who and when.
+    # ``released_by_name`` is empty on a report from before releases were
+    # recorded. ``releasable``: the reader may release it now.
+    status: Literal["draft", "released"] = "draft"
+    released_at: datetime | None = None
+    released_by_name: str = ""
+    releasable: bool = False
+
+
+class SignatoryIO(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    title: str = Field(default="", max_length=120)
+
+    @field_validator("name", "title")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+    @field_validator("name")
+    @classmethod
+    def _named(cls, v: str) -> str:
+        if not v:
+            raise ValueError("A signatory has a name")
+        return v
+
+
+class PerLanguage(BaseModel):
+    """A text the firm writes in each language its reports come in."""
+
+    en: str = Field(default="", max_length=400)
+    id: str = Field(default="", max_length=400)
+
+    @field_validator("en", "id")
+    @classmethod
+    def _trimmed(cls, v: str) -> str:
+        return v.strip()
+
+
+class ReportIdentityIn(BaseModel):
+    """Whose reports these are (app/report_identity.py)."""
+
+    # Empty follows the name the license was issued to.
+    firm_name: str = Field(default="", max_length=200)
+    contact_line: str = Field(default="", max_length=400)
+    # Empty in a language keeps the built-in word (CONFIDENTIAL / RAHASIA).
+    confidentiality: PerLanguage = Field(default_factory=PerLanguage)
+    cover_text: PerLanguage = Field(default_factory=PerLanguage)
+    signatories: list[SignatoryIO] = Field(default_factory=list, max_length=4)
+    require_separate_releaser: bool = False
+
+    @field_validator("firm_name", "contact_line")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+    @field_validator("confidentiality")
+    @classmethod
+    def _short_marking(cls, v: PerLanguage) -> PerLanguage:
+        if len(v.en) > 60 or len(v.id) > 60:
+            raise ValueError("A confidentiality marking is at most 60 characters")
+        return v
+
+
+class ReportIdentityOut(BaseModel):
+    firm_name: str
+    # What the name falls back to: the organization of the installed license.
+    license_name: str
+    contact_line: str
+    confidentiality: PerLanguage
+    cover_text: PerLanguage
+    signatories: list[SignatoryIO]
+    has_logo: bool
+    logo_content_type: str
+    require_separate_releaser: bool
+    updated_at: datetime | None
+    updated_by_name: str
+
+
+class ReportTextIn(BaseModel):
+    # Empty removes the text: the generated one, where there is one, stands again.
+    text: str = Field(default="", max_length=20000)
+    # The approved AI draft the text was started from, where it was.
+    from_proposal_id: _uuid.UUID | None = None
+
+
+class ReportTextOut(BaseModel):
+    section: str
+    lang: ReportLang
+    text: str
+    written_by_name: str
+    updated_at: datetime
+    from_proposal_id: _uuid.UUID | None = None
+
+
+class ReportDraftOut(BaseModel):
+    """The reporter agent's approved draft, as a text to start from."""
+
+    proposal_id: _uuid.UUID
+    text: str
+    approved_by_name: str
+    approved_at: datetime | None
+    # "heuristic" where the built-in form wrote it, else the model's mode.
+    mode: str
+
+
+class ProjectTesterIn(BaseModel):
+    user_id: _uuid.UUID
+    role_in_test: str = Field(default="", max_length=120)
+    qualifications: str = Field(default="", max_length=1000)
+
+    @field_validator("role_in_test")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+    @field_validator("qualifications")
+    @classmethod
+    def _trimmed(cls, v: str) -> str:
+        return v.strip()
+
+
+class ProjectTesterUpdate(BaseModel):
+    role_in_test: str = Field(default="", max_length=120)
+    qualifications: str = Field(default="", max_length=1000)
+
+    @field_validator("role_in_test")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+    @field_validator("qualifications")
+    @classmethod
+    def _trimmed(cls, v: str) -> str:
+        return v.strip()
+
+
+class ProjectTesterOut(BaseModel):
+    id: _uuid.UUID
+    user_id: _uuid.UUID
+    name: str
+    account_role: str
+    role_in_test: str
+    qualifications: str
+
+
+class TesterCandidateOut(BaseModel):
+    id: _uuid.UUID
+    name: str
+    role: str
 
 
 # ── Phase 7: on-prem & offline ───────────────────────────────────────────────
@@ -2694,3 +3228,116 @@ class DesignCompareOut(BaseModel):
     # the rules that cannot be tested without one.
     roles_without_account: list[dict[str, Any]] = Field(default_factory=list)
     scanned: bool = False
+
+
+# ── Retests on record, and retest rounds (app/retests.py) ────────────────────
+
+
+class RetestOptionsOut(BaseModel):
+    """How one finding is retested: by the engine at the press of a button,
+    by a plan a person approves, or by a person."""
+
+    # engine | plan | person
+    kind: str
+    # Why the engine cannot, where it is a person's ("" otherwise).
+    reason: str = ""
+    # The finding's retest plan that has not ended, where it has one.
+    pending_scan_id: _uuid.UUID | None = None
+    # Whether a retest by hand may close it, and reopen it, from where it is.
+    can_close: bool = False
+    can_reopen: bool = False
+
+
+class RetestOut(BaseModel):
+    """One retest of one finding, as it is on record."""
+
+    id: _uuid.UUID
+    finding_id: _uuid.UUID
+    # engine | plan | person
+    kind: str
+    # "" (a plan whose scan has not ended) | fixed | still_there | inconclusive
+    outcome: str
+    # A person's: what was done. Otherwise: why there was no verdict.
+    note: str = ""
+    # Who retested, or started it, by name ("" for a client viewer).
+    performed_by_name: str = ""
+    round_id: _uuid.UUID | None = None
+    scan_id: _uuid.UUID | None = None
+    status_before: str = ""
+    status_after: str = ""
+    created_at: datetime
+    finished_at: datetime | None = None
+    attachments: list[FindingAttachmentOut] = Field(default_factory=list)
+
+
+class RetestRoundIn(BaseModel):
+    """Which findings a round is of: a hand-picked set, or those of the
+    project (of one target of it, of one report of it) in the states named.
+    Named no states, a round takes the findings whose fix is claimed — over a
+    report, every finding of it still open (app/retests.py
+    ``default_statuses``)."""
+
+    name: str = Field(default="", max_length=200)
+    target_id: _uuid.UUID | None = None
+    report_id: _uuid.UUID | None = None
+    finding_ids: list[_uuid.UUID] = Field(default_factory=list, max_length=200)
+    statuses: list[FindingStatus] | None = Field(default=None, min_length=1, max_length=11)
+
+
+class RetestRoundItemOut(BaseModel):
+    finding_id: _uuid.UUID
+    target_id: _uuid.UUID
+    target_label: str = ""
+    title: str
+    severity: Severity
+    cwe: str = ""
+    endpoint: str = ""
+    param: str = ""
+    # engine | plan | person
+    kind: str
+    # waiting | running | fixed | still_there | inconclusive | needs_plan |
+    # needs_person
+    state: str
+    # Why it needs a person, or why its retest gave no verdict.
+    reason: str = ""
+    # The finding's state when the round began, and now.
+    status_before: str = ""
+    status_now: str = ""
+    # The plan made for it, where it needs one.
+    scan_id: _uuid.UUID | None = None
+    scan_status: str = ""
+    # The record of its retest, once there is one.
+    retest: RetestOut | None = None
+    # When its state last changed.
+    updated_at: datetime | None = None
+
+
+class RetestRoundRowOut(BaseModel):
+    id: _uuid.UUID
+    project_id: _uuid.UUID
+    target_id: _uuid.UUID | None = None
+    target_label: str = ""
+    # The report it was started over, where it was: its title and date.
+    report_id: _uuid.UUID | None = None
+    report_title: str = ""
+    report_created_at: datetime | None = None
+    name: str = ""
+    # project | target | report | findings
+    scope: str
+    statuses: list[str] = Field(default_factory=list)
+    # Who started it, by name ("" for a client viewer), and when.
+    started_by_name: str = ""
+    created_at: datetime
+    # How many findings stand in each state, and whether nothing is left to do.
+    counts: dict[str, int] = Field(default_factory=dict)
+    total: int = 0
+    over: bool = False
+    # When the last of its findings was settled, once nothing is left to do.
+    ended_at: datetime | None = None
+
+
+class RetestRoundOut(RetestRoundRowOut):
+    """A round with everything a report of it needs."""
+
+    project_name: str = ""
+    items: list[RetestRoundItemOut] = Field(default_factory=list)

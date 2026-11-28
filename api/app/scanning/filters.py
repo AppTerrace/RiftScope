@@ -165,7 +165,7 @@ def can_be_passed(where: str, name: str, refused_status: int, spelling: str) -> 
         confidence=Confidence.HIGH,
         cwe="CWE-693",
         owasp_category="A05:2021",
-        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N",
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N",
         endpoint=where.split(" ", 1)[-1].split(" (", 1)[0],
         param=name,
         evidence=(

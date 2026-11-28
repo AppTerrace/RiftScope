@@ -15,9 +15,11 @@ the code; each section names the file it is drawn from.
 - [8a. Wrong sign-ins, on purpose](#8a-wrong-sign-ins-on-purpose)
 - [8b. A recorded flow, run again with one thing wrong](#8b-a-recorded-flow-run-again-with-one-thing-wrong)
 - [9. The browser as a witness: script rules and script-sent forms](#9-the-browser-as-a-witness-script-rules-and-script-sent-forms)
-- [10. Signing in with the scan's browser](#10-signing-in-with-the-scans-browser)
+- [10. Signing in](#10-signing-in)
 - [11. ZAP, attacking](#11-zap-attacking)
+- [11a. What an application does with input, and what it serves](#11a-what-an-application-does-with-input-and-what-it-serves)
 - [12. What a finding keeps as proof](#12-what-a-finding-keeps-as-proof)
+- [12a. A retest: one finding asked again](#12a-a-retest-one-finding-asked-again)
 
 ## 1. Lifecycle: the states of a scan
 
@@ -62,7 +64,7 @@ stateDiagram-v2
 | Step | Who | What is checked |
 |---|---|---|
 | Plan | a user with `scans:run` | kill switch, license, the gate, destructive grant; the plan is a pure function of profile, intensity and Scan configuration |
-| Approve | a human (never an API token) | kill switch, license, the gate again, destructive grant again, four-eyes policy |
+| Approve | a human (never an API token) | kill switch, license, the gate again, the proof of ownership asked for again (a DNS record or a challenge file; a signed letter stands), destructive grant again, four-eyes policy |
 | Start | the dispatcher | concurrency limit, one scan per target, kill switch, the gate again, license again |
 | Run | the executor | the gate every poll; every request passes the chain in section 3 |
 
@@ -77,7 +79,7 @@ the list is live in the scan's progress and stored on the scan when it ends
 
 ```mermaid
 flowchart TD
-    claim["Claimed by an executor<br/>status = running"] --> load["Read everything the run needs<br/>target, project, plan settings, probe lists,<br/>header rules, CVE feed, engine templates"]
+    claim["Claimed by an executor<br/>status = running"] --> load["Read everything the run needs<br/>target, project, plan settings, probe lists,<br/>header rules, CVE feed,<br/>product catalogue, engine templates"]
     load --> detach["Release the database connection<br/>(held again only to store findings)"]
     detach --> login{"Target has<br/>credentials?"}
     login -- yes --> auth["Stage: login"]
@@ -118,7 +120,53 @@ scope proxy. The parameter names the crawl saw on a page go to that page's
 checks; the **injection probes** and the **out-of-band** check
 (`api/app/scanning/active_probes.py`) ask about exactly those. The out-of-band
 check's last probe is given a few seconds for its callback
-(`api/app/oast`) before the check ends.
+(`api/app/oast`) before the check ends. Where the listener also answers DNS
+for a zone, the address carries a name of its own, and a lookup of that name
+is a callback too: alone it is a lead, with the request it is the finding. A
+callback that comes after the run has ended is matched to its probe by the
+API's housekeeping pass (`api/app/oast/late.py`) for as long as callbacks are
+kept, and filed at the place the address was handed over, with evidence that
+says it came late.
+
+The rendering browser does two things beyond loading a page and opening
+what it keeps folded shut. A page that draws more of itself when it is
+scrolled to its end — a list that loads on — is scrolled there, six times a
+page at most (the window, and the largest box of the page that scrolls by
+itself), and what then appears is read like the rest. A frame of the
+target's own is read where it stands, five a page: its links, forms and
+controls, each with the frame's address. Neither asks for anything a browser
+showing the page would not: what the page asks for while it is scrolled is
+asked of the scan's client and counts against the page's allowance.
+
+**How far a crawl reads** is the intensity's: Scan configuration keeps a
+page cap and a depth for Passive, Active and Thorough (30 pages and two
+links for Passive and Active, 100 and three for Thorough, unless changed).
+An installation that set the one pair before there were three keeps it for
+every intensity. The plan freezes the pair of its own intensity.
+
+**A form sent by GET** — a search, a filter, a list's paging — is submitted
+once by the crawl of an Active or Thorough scan, with a value of the kind
+each field asks for (made as the input tests make a valid submission:
+`api/app/scanning/discovery_forms.py`), and what it answers is read like any
+page: its links are queued and it counts against the page cap. Ten forms a
+crawl. Not a sign-in, not a form that sends a message, not one that sends a
+file, not one named for what it does — by the built-in words or the target's
+own, with both keys or without — not one sent to a path the scan leaves
+alone; never a form sent by POST. A Passive crawl types nothing. The crawl's
+coverage counts the forms it submitted (`forms_submitted`) and says why it
+left the others (`skipped`).
+
+**At Thorough, discovery goes beyond the lists**
+(`api/app/scanning/content_discovery.py`), GET only, each part with its own
+bound that the plan freezes (`content_discovery`) and counts in its
+estimate. Nothing in it is reported for a guess: a directory that merely
+exists and a parameter that was merely found are no findings.
+
+| Part | What is asked | Bound |
+|---|---|---|
+| One level down | A directory the directory-listing check found answering — it listed its files, or served a page of its own — is asked for the directory names once more beneath it, and for the folders its own listing names. A listing found there is filed as that check files one; not where the directory answers a made-up name beneath it the same way, and not its own listing again | 5 directories, one level |
+| Copies beside a file | For a file the crawl read: `name.ext.bak`, `name.ext~`, `name.ext.old`, `.name.ext.swp`, `name.bak`, `name.ext.orig`; for a folder of its pages, `name.zip`. Judged as the sensitive-files check judges a file: what a made-up name of the same shape is given is no finding, and neither is the page again | 10 files, 5 folders |
+| Parameter names | The pages that take parameters are asked about a list of common names (Scan configuration → Probe lists, *Parameter names to discover*), thirty a request, each with a marker of its own. A name whose marker the page writes back is one it reads — unless it writes back a made-up name's too. So is a name that changes the answer, where the page answered the same twice to names nobody reads, and still does after. A name found joins the page's parameters, first, and the checks probe it there; the crawl's coverage lists them (`param_names`) | 5 pages, 4 names a page |
 
 Every page the crawl reads also adds to the scan's **input inventory**
 (`api/app/scanning/inputs.py`): each control a visitor fills in, with the
@@ -186,6 +234,13 @@ its visitor, twelve more for a form sent as another site would send it, and
 one for each page read again at the end), which is what the plan's estimate
 counts.
 
+A crawl never sends a form by POST, so what such a form leads to — the
+second step of a wizard — is unseen by it. The page a valid submission of
+one led to (ten a run, of the target's own) is kept: what it asks a visitor
+to fill in joins the scan's inventory, where a later input-test plan finds
+it, and the check's coverage names it (`led_to`). No request is added for
+it: it is the answer the tests read anyway.
+
 A form is sent as its page has it: the values the page wrote, the boxes it
 ticked, the options it shows as chosen, the text of its text areas, in the
 page's encoding. One whose page shows values of its own — a profile,
@@ -222,23 +277,54 @@ and the button it is sent with, with the page's cookies, `Origin` and
 also runs the templates that send POST, PUT, PATCH or DELETE and those marked
 `intrusive`.
 
+The functions come from a description of the API a person uploaded and
+approved (`api/app/specs`): OpenAPI, Postman, a browser's recording, a
+description written for people (Markdown, Word, PDF), a SOAP service's WSDL.
+A function's path is stored relative to the target's base URL — an OpenAPI
+document's `servers` path or a WSDL's address path joined to its own, never
+its host — and its role is what the description says of the function itself,
+never the heading of the section it stands in. A gRPC `.proto` file and a
+GraphQL schema file are read into the catalog too, as functions marked *not
+sent*: they cannot be approved, so no scan is scoped to them. (An approved
+GraphQL schema file is what the GraphQL check works from where the endpoint
+gives no schema of its own; the queries it asks and the mutations a plan may
+list are bounded exactly as with the endpoint's own schema.)
+
 A scan that is scoped to approved functions — a Focus scan, as of the paths
 an analysed mobile app names — gives each class the functions as well
 (`api/app/scanning/api_attacks.py`): the placeholders of a path are filled in
 and attacked like a form's field, a function that signs in is sent the
 default passwords, and a fifth class, *API access control*, asks each
 function that is read with the scan's session, without it, for the object
-numbers after the first, and once with the scan's token forged; an object
+numbers after the first, and once with the scan's token forged — and, where
+that token is a signed one, signed in the further ways section 8 lists
+(`api/app/scanning/token_attacks.py`); an object
 whose address says it takes a write is sent back as it was read, with no
 session, and where that is taken a marker in one text proves it and is
 removed. That class is
 planned only for a scan that has functions. A function that writes is sent
-only where its specification states the fields of its body and its path
-names no object: a sixth class, *API input validation*, sends it a valid body
-and then one per stated rule with that rule broken, and the injection classes
-write into its free-text fields. Each such request does what the function
-does; where the path can also be read, what it showed is sent back afterwards.
-A DELETE is never sent.
+only where its specification states the fields of its body: a sixth class,
+*API input validation*, sends it a valid body and then one per stated rule
+with that rule broken, and the injection classes write into its free-text
+fields. Each such request does what the function does; where the path can
+also be read, what it showed is sent back afterwards. A function whose path
+names an object (`PUT /orders/{id}`, six a run;
+`api/app/scanning/api_object_validation.py`) is sent only for an object of
+the scan's own account that the run can read, found as the access checks
+find one: the object as it was read — which changes nothing, and is what
+each test is held against — then with one stated rule broken at a time,
+then as it was read once more, and read again; where it then shows
+something else, the run says so. Nothing is made up for the object: a field
+it does not show is not sent, and a function that requires one is not sent
+at all. A DELETE is never sent.
+
+A scan with both keys that attacks also runs the **state-changing tactics**
+of the injection probes, in that check's own stage
+(`api/app/scanning/write_tactics.py`): what the read-only probes ask of a
+query parameter is asked of the fields of bodies that write, and a body is
+tested as a whole (section 11a). The upload class sends where a page's
+script sends an upload, and says so when an upload is taken and not found
+served again.
 
 Three rules hold the sequence together:
 
@@ -277,6 +363,14 @@ flowchart LR
 A refusal at any box is logged as a refused request with its reason; a halt
 ends the scan at that point.
 
+What a login carries beside its session (section 10) is applied at the last
+box but one, after the request was vetted and before it leaves, and to the
+target's own origin only: the answer to a Digest challenge, then the signature
+of a signing rule — which adds headers and changes nothing that was checked —
+and, on the connection, the client certificate. The connection still goes to
+the vetted address under the target's name, and the target's own certificate
+is verified as it is without one.
+
 One refusal comes before the policy is asked: where the environment of the
 process that scans names an outbound proxy for the target, the request is not
 sent (`RS_SCAN_ALLOW_ENV_PROXY`). The connection is held to the address the
@@ -301,6 +395,18 @@ found is kept, and the run says what it did not get to:
   pacing: after three waits in a row that changed nothing, no more are kept
   until it answers once.
 
+A fourth limit is the scan's own session (`transport.py`, `_session_guard`).
+A token that is within a minute of the expiry it states, or that the target
+stops taking, is first renewed where the login has a refresh address (section
+10); only when that fails does what follows happen.
+A session that is lost and cannot be made again — credentials pasted for the
+target that it no longer takes, a token past the expiry it states, a login
+already repeated five times — ends the asking as a spent budget does: what a
+scan asked after that it would ask as nobody, and "completed" would pass for a
+test of the account. Where the target has a logged-in check it is asked again
+every 250 requests, since a target may answer a dead session with the pages it
+shows anybody.
+
 The request budget and the rate bind an external engine too: the scope proxy
 lets through what is left of the budget when the engine starts, paces what it
 lets through at the rate the engine was told, and keeps what was asked for
@@ -319,7 +425,9 @@ round trip to the target rather than several:
   its requests down it one after another, as a browser does, instead of opening
   one (and, over HTTPS, negotiating TLS) for every request. The chain above
   still runs before each request. A kept connection is used only for the name
-  it was opened for and only while it leads to the address vetted for the
+  it was opened for — and the client certificate that was presented on it, so
+  one account's connection never carries another's request — and only while it
+  leads to the address vetted for the
   request at hand; a request with a body or a state-changing method (a login,
   a destructive probe) opens its own; and all of them are closed when the run
   ends. A kept connection the target has closed in the meantime is replaced,
@@ -363,10 +471,11 @@ flowchart LR
 |---|---|
 | Is scanning healthy right now? | **Scans** page, the strip above the list; `GET /api/system/scan-monitor` |
 | What is this scan doing? | Scan detail: the stage at work, every stage and how it stands, requests so far |
+| Is it waiting for somebody? | Scan detail, *Sign-in code*: a sign-in that asks for a code a person types stands still until it is typed there (section 10). Lists say "Waiting for a sign-in code" |
 | What did it send? | Scan detail, *Requests* (each request, live, with status and time); click a stage to filter |
 | Where did the time go? Where did it break off? | Scan detail, *Run* (the stored timeline) |
 | What did each check cover? | Scan detail, *Coverage* |
-| Who did what, when? | Audit log: `scan.plan`, `scan.approve`, `scan.queued`, `scan.reject`, `scan.start`, `scan.executed`, `scan.stop`, `scan.blocked`, `scan.killed`, `scan.interrupted` |
+| Who did what, when? | Audit log: `scan.plan`, `scan.approve`, `scan.queued`, `scan.reject`, `scan.start`, `scan.executed`, `scan.stop`, `scan.blocked`, `scan.killed`, `scan.interrupted`, `scan.sign_in_code` (who entered a code, never the code) |
 | Process logs | `riftscope.scan` logs each start and end at INFO: status, seconds, requests, findings, why partial |
 
 ### The monitor endpoint
@@ -429,12 +538,24 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 | An engine reached its time limit | `completed`, partial | kept |
 | Executor shut down (SIGTERM) | `failed`, *Interrupted* | kept |
 | Executor could not read the kill switch | `failed`, *Interrupted* | kept |
+| The scan's session was lost for good | `completed`, partial | kept; nothing more is asked |
 | Target answered nothing, or login failed | `failed` | none to keep |
+| A sign-in waited for a code a person types, and none came in time | `failed`, as a login that failed | none to keep |
 | Executor died (killed, crashed, host lost) | `failed`, *Interrupted* | kept, up to the last stage that ended: each stage writes down what it found as it ends (`scan_checkpoints`), and whoever closes the scan out stores it. What the stage at work had found so far is lost |
 | The run's own store failed | `failed` | kept, from the same checkpoints |
 
 A partial or interrupted scan never makes earlier findings count as "no longer
 observed": coverage marks which checks did not run to their end.
+
+A scan that ended `failed`, `killed` or `cancelled` can be **resumed**
+(`POST /api/scans/{id}/resume`, the scan page's *Resume* button;
+`api/app/routers/scan_resume.py`). That plans a new scan of the same target
+with the same plan, less the checks whose stage ran to its end (done or
+partial, by `Scan.timeline`): they are not sent again, and what they found was
+kept. The sign-in and the crawl run again, because the checks left read what
+they find. The new plan names the scan it resumes and what it leaves out; it
+asks the gate and the license again, carries a fingerprint of the target's
+settings as they are now, and waits for a person's approval like any plan.
 
 ## 7. Rounds: a pentest as a chain of scans
 
@@ -683,6 +804,39 @@ owner's page is read twice, what the owner's home page has too is taken off,
 and the asker's answer must be served and hold four fifths of what is left —
 and an address that does not exist must not get it too.
 
+### A page under a name a cache would keep
+
+`api/app/scanning/cache_deception.py` — inside the access matrix, GET only.
+
+```mermaid
+flowchart TD
+    P["A page of an account, a few a run"] --> O["Read once more as its owner,<br/>and asked as nobody, who must not get it"]
+    O --> N["Asked as its owner under two names:<br/>&lt;path&gt;/riftscope-&lt;random&gt;.css and &lt;path&gt;;.css"]
+    N -- "not the page, or the answer forbids a cache<br/>(no-store, private, a cookie set, Vary: Cookie)" --> X[Nothing]
+    N -- "the owner's page, nothing forbids keeping it" --> A["The same address, asked as nobody"]
+    A -- "the page's own content" --> F["Finding: served to a visitor"]
+    A -- "not the page — and the answer says keep<br/>(public, max-age, Expires) or shows a cache" --> L[Lead]
+```
+
+"The owner's page" is the access matrix's own rule above, never a status
+alone. Where a cache is in front of the target, it then keeps the page of one
+of the scan's *own* accounts under a random name nobody else knows; the plan
+says so. No other account's page is ever asked for under such a name.
+
+### How long a session lasts, and what names it
+
+`api/app/scanning/session_lifetime.py` — part of session handling, read-only.
+
+| What | How it is asked | A finding |
+|---|---|---|
+| Two sessions at once | the spare sign-in is a second session of one account: the first is asked the logged-in check with what it holds | the first still stands and no page read says so — information. Nothing where the application ends the earlier session, or shows the other one |
+| An idle session | only where the target's scan settings name a wait (60 minutes at most): one account signs in once more when the run begins, nothing is sent with that session, and it is asked when the run has done everything else | still signed in after the stated wait; the finding says how long. **A run never waits**: one that ends sooner asks nothing and says so, and the session check is then not complete |
+| A session after a password change | only between the change and the restore of the one test that changes a password — the object-write test above, both keys: the session the account had opened before is asked | it is still signed in |
+| How an identifier is made | nothing is sent: the identifiers of the sessions the run made anyway (its own, the spare ones, the further accounts') are compared | they count upwards, differ in a few characters, or decode (base64, hex) to the account's name or the time. Random values of the usual shapes report nothing; a signed token is not an identifier, nor — where no cookie is named as the session — a value shorter than sixteen characters |
+| The "remember me" cookie | where the login form has such a box and the run signs in with a form: one more sign-in with it ticked; that session stays signed in | the cookie carries the password or the user name in a readable form, or lacks a flag the session cookie has |
+
+Evidence names cookies, flags and lengths, never a value.
+
 ### The same, for the objects of an API
 
 `api/app/scanning/api_objects.py`
@@ -714,6 +868,35 @@ sequenceDiagram
 | A password | is sent as another account only where both accounts sign in with a form and their passwords differ; that the owner still signs in is asked before and after, and the password is set back |
 | A DELETE | is sent as another account only for an object the run made itself, by an approved POST as its owner |
 | The plan | names the accounts and lists the functions; add or change an account and it is planned again |
+
+### A token the server did not sign
+
+`api/app/scanning/token_attacks.py` — part of the class *API access control*,
+both keys, where the scan's session is a signed token (a JSON Web Token).
+Every request is a GET to one function the scan's own session is served and
+a caller without a token is refused.
+
+```mermaid
+flowchart TD
+    R["The scan's token, random bytes for a signature"] -- served --> U["Nothing verifies it:<br/>the class's own finding, and no more is sent"]
+    R -- refused --> A
+    A["Algorithm confusion: where the token is signed with a key pair<br/>and the target publishes its keys (asked by GET on its own host),<br/>re-signed HS256 with the public key — as PEM, PEM without its last<br/>line break, the older RSA PEM, and DER"] --> K["kid: a path to a file that holds nothing (/dev/null),<br/>signed with an empty secret"]
+    K --> J["jwk: a key pair made for the test,<br/>its public half in the token's header"]
+    J --> L["jku, x5u: an address of the callback listener —<br/>heard there is a lead; the listener serves no key"]
+    L --> S{"The run knows a way to sign<br/>that the target takes?<br/>One of the above, or a well-known secret"}
+    S -- no --> N["Said: an expired token and a changed claim were not tried"]
+    S -- yes --> E["Expired: exp an hour in the past"]
+    E --> C["Another account: sub, user, id, role as a further account's token has them —<br/>judged by that account's own answer"]
+```
+
+| What | Holds |
+|---|---|
+| A forgery is taken | when the function answers it as it answers the real token (the answers are compared) **and** refuses the same header with random bytes for a signature. A status alone is never the proof |
+| The control is taken too | the changed header alone (HS256, a kid, a jwk) switched the signature check off, while the scan's own header with random bytes is refused: filed once as that — no key was needed — and not as the attack whose control it was. The kid attack is then not sent |
+| kid | holds a path to an empty file and nothing else: no query, no command. A token signed with an empty secret that is taken whatever its kid says is an empty secret, not a path: filed as that where the API's own tokens are signed another way; where they are themselves signed with nothing, the session check reports it |
+| jku and x5u | the listener answers two bytes to everyone and serves no key set — it was not changed for this. So a callback shows that the server fetches what a token names; that a token signed with such a key is taken is not shown, and the finding is a lead |
+| A changed claim | needs a further account whose session is a token of the same kind. The forged token is served what that account is served at a function where the scan's own token is not; what the answer held is compared and not kept |
+| Not tried | SQL or a command in kid; a key guessed beyond the short list of well-known secrets; a token of an account the target was not given |
 
 ### What the design says, asked exactly
 
@@ -924,6 +1107,20 @@ the request its script makes of a form. For both the scan's browser is asked
 — and for neither does it send anything. What reaches the target is sent by
 the scan's one client, as section 3 has it.
 
+The browser is a witness to one more thing (`api/app/scanning/framing.py`):
+whether a page that sets neither `X-Frame-Options` nor a `frame-ancestors`
+is in fact drawn inside a frame of another site. In a scan that renders, up
+to three such pages are each loaded in a frame of a page the browser's
+driver writes into an empty tab — fetched from nowhere, of no site's origin,
+so that to the framed page it is another site. Only the framed document is
+fetched, through the scan's client. Chromium refuses a page that forbids
+framing; one it draws is a finding of the security-headers check, filed
+where the missing header is, and rated above Low only where the framed page
+holds form controls and the session cookie is one a browser sends into a
+cross-site frame (`SameSite=None`). A policy that names everybody
+(`frame-ancestors *`) is left to the headers check: `*` does not name a page
+of no site.
+
 ```mermaid
 sequenceDiagram
     participant E as Input tests
@@ -953,7 +1150,7 @@ sequenceDiagram
 |---|---|
 | A page the browser loads | is asked of the scan's client request by request, as in a rendering crawl: same origin, GET only, excluded paths, rate, budget, kill switch |
 | A captured request | never leaves the browser: it is stopped where every request that is not a GET is. Only a description of it comes back |
-| Sending it | is the engine's, through `ScopedHttpClient`: to the target's own origin only, with the scan's session (never the browser's cookie), refused without the destructive authorization |
+| Sending it | is the engine's, through `ScopedHttpClient`: to the target's own origin only, with the scan's session (never the browser's cookie), refused without the destructive authorization — and not at all where the address the script sends it to is named for what it does |
 | A probe | sends nothing at all: while a form is being submitted to see what its page does, every request the page makes is stopped (a GET too) and the browser's own submission is cancelled |
 | "The page refuses it" | means: with the valid values the page sent its form, with this value it did not, and with the valid values again it did. A page that stops sending altogether has told nothing, and nothing is concluded |
 | A value the page takes | is not sent for a script-rule test: there is no rule to ask the server to keep |
@@ -965,6 +1162,28 @@ Where each field of a captured request is, is found by value: the engine
 typed a value of its own into every field, and the place in the body holding
 it is that field's place. A field whose value is nowhere in the body — left
 out, or changed on the way — is not tested, and the result says so.
+
+That is also what makes a field without a name testable. A single-page
+application's script often reads its controls by reference and builds a
+request of its own; such a control has no name. The browser gives it a
+handle instead — `#id` where its id is its own, `@label:…` by its
+aria-label, `@placeholder:…` by its placeholder (each where no other control
+of its form says the same), `@nth:3` by its place among its form's controls
+— and types into it by that handle. The inventory lists the field under its
+handle, the input-test designer plans tests for it, and where its value went
+in the captured request is found by value as for any field. Nothing is ever
+sent under a handle: it names a control of the page, not a part of a
+request. What the page's HTML listed of such controls without a name gives
+way to the browser's entries. A box of controls beside a button, in no form
+at all, is read as a form its script sends, and submitted by pressing that
+button — never one named for removing or undoing something.
+
+A file field of such a form can be handed a small file the engine made, so
+that the shape of the request an upload's script makes — where it goes, in
+which part the file is, beside which fields — can be read
+(`script_forms.capture_upload`). The browser stops that request like every
+other. Sending anything is the file-upload class's, under both keys; it is
+not yet handed that shape.
 
 ### Markup a page's own script writes
 
@@ -986,6 +1205,35 @@ that ran is a finding with high confidence. One that did not is no finding
 and no claim that the page is safe: a value read from the fragment (the
 route of a single-page application) and a sink that fires on a click are not
 asked.
+
+A third question is asked the same way
+(`api/app/scanning/prototype_pollution.py`): **does the page's script let its
+address set a property of every object?** Up to eight pages a run (each kind
+of page once, the landing page first) are loaded twice — with
+`__proto__[rs…]=1`, then with `constructor[prototype][rs…]=1`, in the query
+and after the `#`, each under a made-up name of its own — and the browser
+says which of those names `Object.prototype` holds afterwards. A name that is
+there is a finding with high confidence (prototype pollution in the page);
+which script of the page reads the property is a person's to find. The
+property is set in the scanner's own browser, in a tab that is closed when it
+has been read.
+
+### An upload a page's script sends
+
+`api/app/scanning/attacks.py` (`_script_upload`), `api/app/scanning/render.py` (`capture`)
+
+An upload form with no address of its own is one its page's script sends. The
+upload class (both keys) asks the scan's browser once for each kind of page
+and form — for no more forms a run than the class attacks, which is what the
+plan counts — as the input tests do for a form: the browser chooses a small
+file of the scan's own in the form and submits it, and hands back the request
+the script made — stopped in the browser, like every request that is not a
+GET. The engine then sends its own
+files through the scan's client to where the script would have sent one,
+under the part names the script used and with the headers the script added
+(never the browser's cookie). A script that sends the file to another site,
+or not as `multipart/form-data`, is said in the stage's detail and not
+tested.
 
 ### The calls a page's script makes, kept for the catalog
 
@@ -1027,7 +1275,194 @@ flowchart TD
 | Signed in or not | the crawl's browser starts each page with what a browser sign-in left in the page's storage (section 10). A target signed in to by a replayed request has a signed-in client and a browser that is a visitor: the views of an account are opened as such only with a browser sign-in |
 | What it does not see | what a script calls only after a click or a form being filled in, and the views nothing on the page names (a menu that is built when it is opened); the fields of a body; the operations of a GraphQL API, which all go to one address |
 
-## 10. Signing in with the scan's browser
+## 10. Signing in
+
+`api/app/scanning/auth.py`, `api/app/scanning/transport.py`,
+`api/app/target_auth.py`
+
+A target has one login, and each of its further accounts (section 8) has one
+of the same shapes. A login is a **method** and, beside it, up to four things
+it **carries**.
+
+| Method | What the scan does |
+|---|---|
+| None | asks as a visitor |
+| Request header, session cookie, API key | sends what was pasted on every request to the target's own origin |
+| Username and password | replays the sign-in — an HTML form or the JSON call a page makes; two pages; a one-time code — and carries the cookie or the bearer token it is answered with |
+| Sign in with a browser | has a browser of its own sign in (below) |
+| HTTP Digest | answers the target's Digest challenge on each request |
+| Client certificate only | presents the certificate, and nothing else |
+
+| Carried beside it | What the scan does |
+|---|---|
+| A client certificate | presents it on every connection to the target's own origin |
+| A signing rule | signs every request to the target's own origin |
+| A refresh address | renews a token before a whole sign-in is tried |
+| A code a person types | waits, at the sign-in, for a person to type the code on the scan's page |
+
+Every secret of these — a password, a pasted token, a refresh token, a
+signing secret, a certificate's key and its passphrase — is kept in one
+encrypted document on the login (`auth_secret_enc`, `app/crypto.py`), comes
+back from no route, and is masked in the request log, in findings and their
+proof, in screenshots and in what a model is shown. What is not secret is
+kept as the login's settings and shown: a signing rule without its key, and
+of a certificate what it says of itself (subject, issuer, end, fingerprint).
+A plan made before any of it changed is stale: a login's fingerprint is its
+method and the moment it was last saved (`plan_basis.py`), and every one of
+these is saved with the login.
+
+Not built: NTLM and Kerberos (below), WebAuthn and passkeys, a CAPTCHA, and a
+proxy or tunnel per target — which would undo the pin of a connection to the
+vetted address (section 3).
+
+### A token renewed
+
+`auth.py` (`AuthSession.refresh`, `refresh_due`), `transport.py`
+(`_session_guard`, `_log_in_again`, `_refresh_context`)
+
+A sign-in that is answered with an access token is often answered with a
+refresh token beside it; a token pasted for the target may be given one too.
+With a **refresh address** set, the scan renews the session with one request
+where it would otherwise sign in again — or, for pasted credentials, where it
+would have ended.
+
+```mermaid
+flowchart TD
+    a["Before a request:<br/>does the token say it ends<br/>within a minute?"] -->|yes| r
+    b["An answer that says<br/>logged out (401, the login page)"] --> r
+    c["The logged-in check<br/>no longer passes"] --> r
+    r["POST the refresh address:<br/>grant_type=refresh_token,<br/>the refresh token, the fields<br/>the settings name"] --> ok{"An access token<br/>in the answer?"}
+    ok -->|yes| n["It is what the scan sends now;<br/>a new refresh token replaces the old;<br/>both are masked, and so are the ones they replaced"]
+    ok -->|no| f["As without a refresh address:<br/>sign in again where the login can,<br/>else the session is lost"]
+    n --> again["The request that showed it<br/>is sent once more<br/>(not one with a body)"]
+```
+
+| What | Holds |
+|---|---|
+| The request | the standard OAuth2 form (`grant_type=refresh_token`), or the same fields as JSON; the refresh token under the name the settings give it. It carries the session's cookies where the address is the target's own, and never the access token it replaces |
+| Where it may go | it is a request of the login: vetted, counted, paced and logged like one. To the target's own host — or, for an address elsewhere (an identity provider), to a sign-in host the login's settings name, over https, and only that one address. The target's extra headers do not go there. For a target reached over https the refresh token is never sent over plain http, wherever the address is |
+| When | a token within 60 seconds of the `exp` it states; an answer that says logged out; a logged-in check that fails. A refresh that renewed nothing is not tried again for the same expiry, and an address that failed twice in a row is not asked until a sign-in brings a new refresh token |
+| A pasted header | goes on as it was written, with the new token where the old one stood (`Bearer <token>`, or the token alone) |
+| A path that answers 401 to everyone | is renewed for once, found to answer the new token the same way, and left alone after that |
+| Not covered | a session renewed by a cookie alone (no refresh token in a body), and a browser sign-in's token |
+
+### A client certificate
+
+`api/app/scanning/client_cert.py`, `transport.py` (`_certificate_for`,
+`KeptConnections`), `render.py`
+
+For a target that takes no connection without a certificate it knows. The
+certificate (PEM, with intermediates), its key and the key's passphrase are
+checked when they are saved: the key must be the certificate's own and the
+certificate must not have ended.
+
+| What | Holds |
+|---|---|
+| Where it is presented | on every connection of the scan's client to the target's own origin — scheme, host and port — over https: its requests, the sign-in, the logged-in check. Nowhere else: not to a sign-in host, not to the same name on another port |
+| The pin | is as it was. The connection goes to the vetted address with the target's name in `Host` and SNI, and the target's own certificate is verified against that name as before |
+| A kept connection | belongs to one certificate. A request that presents another, or none, opens its own |
+| The key | is used in memory. The TLS library reads it through a file that exists in memory only (`memfd`); where that is not to be had, through a file of this user's alone, removed at once |
+| A further account | presents its own certificate where it has one, else the target's — which is how a connection to this target is made at all |
+| Sent as nobody | still presents the target's certificate where it rides beside another method (it opens the door; the method says who came through). Where the certificate *is* the method, a request as nobody leaves it off, and an account without one of its own is not sent with it: otherwise "nobody reaches this" would be asked as the certificate's account. Such a request that gets no answer does not count towards "the target stopped answering" |
+| The scan's browser | presents it too (crawl, script rules, a browser sign-in). The certificate reaches the browser's process on its standard input and is in no file of it |
+| Nuclei and ZAP | are **not started**. An engine makes its own TLS connections through the scope proxy, which cannot present a certificate for it, and without one it would test something else than the scan does. The plan says so before it is approved; the engine's coverage says "not run" with that reason, and the scan is partial for it. A retest of a Nuclei finding on such a target is inconclusive for the same reason, never "fixed" |
+| A TLS probe | (the certificate and protocol checks) presents none: it reads what the target shows before it asks for one |
+
+### HTTP Digest
+
+`api/app/scanning/digest.py`, `transport.py` (`_egress_send`)
+
+A user name and a password that are never sent: the target answers 401 with
+a challenge, and each request answers the challenge with a hash (RFC 7616,
+and RFC 2617 before it). Computed with the standard library.
+
+| What | Holds |
+|---|---|
+| A challenge | is answered by sending the same request once more. The first was turned away before anything was done with it, so one with a body is sent again as well. Both are in the request log |
+| After it | each request carries its answer in advance, with the counter one higher, until the target says the nonce is stale and names a new one |
+| Refused | a 401 to an answer made with the nonce the target itself just named is the target not taking the credentials: it stands, and at the sign-in it fails the scan |
+| Verified | when an answered request is taken. The sign-in asks the logged-in check where there is one, else the target's own address once; an address that never asks leaves the session "not verified", and says so |
+| Supported | MD5, SHA-256, SHA-512-256 and their `-sess` forms; `qop=auth` and none; a hashed user name; `opaque`. Not `auth-int` alone. Held against the examples of RFC 7616 (3.9.1) and RFC 2617; the RFC's own SHA-512-256 example cannot be reproduced by an implementation that follows its text (erratum 4897) |
+| The engines | run without the Digest credentials — they can be handed a header, not a computation — and their coverage says so. The scan's browser's reads carry the answer the client computed for them |
+| NTLM and Kerberos | are not built. Neither can be done with what the project already depends on: NTLM signs a connection rather than a request, which the client's own connections (one per request with a body) do not fit, and Kerberos needs a ticket from a domain. No dependency was added for them |
+
+### A request signed as it leaves
+
+`api/app/scanning/signing.py`, `transport.py` (`_as_sent`)
+
+Some APIs take no request without a signature computed over the request. A
+login may be given a **signing rule**: choices from a fixed menu, not code.
+
+| Setting | Choices |
+|---|---|
+| Algorithm | `hmac-sha256`, `hmac-sha512` |
+| Parts, in the order chosen | `method` (upper case), `path` (as sent), `query` (as sent, without `?`), `body_hash` (SHA-256 of the body, hex), `timestamp`, `nonce` (32 hex digits, new for each request). At least one, each once |
+| Separator | `newline`, `none`, `pipe`, `colon`, `ampersand`, `space` |
+| Signature header | a header name; the signature as `hex` or `base64`, after an optional fixed prefix |
+| Timestamp | its header (required when it is signed), as `unix`, `unix_ms` or `iso8601` |
+| Nonce | its header (required when it is signed) |
+| Body hash header | optional: the body's SHA-256 in a header of its own |
+| Secret | text, or `hex` or `base64` to be decoded into the key. At least 8 bytes |
+
+The signed text is the parts' values joined by the separator; the signature
+is its HMAC under the secret.
+
+| What | Holds |
+|---|---|
+| When | last: after the address, the headers and the body of a request are settled and after it was vetted. The rule adds headers and nothing else, so what the scope checks saw is what is sent. A request that is refused is not signed |
+| Which requests | every request of the scan's client to the target's own origin — checks, crawl, sign-in, each of a pair sent together (its own nonce). Not one sent as nobody, and not one to another origin |
+| Refused when saved | a rule that names nothing to sign; anything outside the menu; a header that routes a request (`Host`); two uses of one header; and a rule whose fixed text holds the secret — as written, as hex or as base64 — since that is the one way such a rule could send it |
+| A further account | signs with its own rule where it has one, else with the target's |
+| The scan's browser | has its reads signed by the client. A write it sends with a body of its own (a recorded flow's) cannot be signed where the rule signs the body: it leaves unsigned, and is counted |
+| The engines | run without the signature, and their coverage says so: what they report is what an unsigned client reaches |
+
+### A sign-in that waits for a person
+
+`api/app/scanning/code_wait.py`, `auth.py` (`person_code`), `transport.py`
+(`wait_for_code`), `render_page.cjs` (`codeFor`), `routers/scans.py`
+(`POST /scans/{id}/sign-in-code`)
+
+A code sent by SMS or e-mail cannot be computed from a secret on file. A
+login whose settings say **the code comes from a person** makes the run stand
+still where the code is asked for, until someone types it on the scan's page.
+
+```mermaid
+sequenceDiagram
+    participant R as The run (executor)
+    participant T as Target
+    participant D as Database
+    participant A as API
+    participant P as A person, on the scan's page
+    R->>T: the user name and the password
+    T-->>R: a page that asks for a code (and the target sends one to the person)
+    R->>D: progress: waiting for a code, as which account, until when
+    A->>D: reads the progress
+    A-->>P: "Waiting for a sign-in code"
+    P->>A: the code (a person who may run scans; never an API token)
+    alt the API runs the scan itself
+        A->>R: handed over in memory
+    else a worker runs it
+        A->>D: left encrypted in scan_code_offers
+        R->>D: the next poll takes it and deletes the row
+    end
+    R->>T: the code
+    T-->>R: the session
+```
+
+| What | Holds |
+|---|---|
+| Which logins | a form or JSON login with a named code field, and a browser login: the scan's browser asks when a page shows a field for a code, or where a recorded login typed one. Only where the settings say so — a page with some field named "code" is not a reason to stop a scan and wait |
+| The wait | is bounded: `RS_SIGN_IN_CODE_WAIT_SECONDS`, ten minutes unless set otherwise. With no code by then the sign-in fails, and the scan fails as with any refused sign-in |
+| A code turned down | where the page asks for the code again (an HTML form shows its field again, or so does a page the scan's browser looks at), the person is asked again, with a new wait, and the scan's page says the last code was not accepted (`waiting_again`). Three codes in all; then the sign-in fails and says so. A JSON login and a recorded login send the one code they were given, and a code computed from a secret is never sent twice |
+| What ends it sooner | what ends a run: the kill switch, a stop of the scan, a withdrawn authorization, an executor that shuts down, and the scan's own time limit, which goes on running. Nothing is sent while it waits |
+| Who may type it | a signed-in person with the right to run scans, of an organization that may see the scan. An API token is refused. A scan that is not waiting takes no code |
+| The code | is never written to the audit log (which says who entered one, and for which account), the request log or the process log. On its way to a worker it stands encrypted in `scan_code_offers` until the worker's next poll, which deletes the row; a row nobody took goes with the scan, or after fifteen minutes. In the run it is held for the login it was typed for, masked in that login's log lines, and dropped |
+| Again | the scan asks again whenever it signs in again: after a lost session, and once for each further account that signs in this way |
+| Left out | the checks that open a second session of an account (session handling, wrong sign-ins, signing in again after a write) leave such an account out, and say so: each would wait for a person, and a wait nobody answered would read as an account that was locked |
+| Not here | *Test login* and a retest do not wait: a login that needs a person says so there. A scheduled scan of such a target needs someone at hand, which its plan says |
+| Not covered | a CAPTCHA (a person would have to be shown the page), a push approval, a passkey |
+
+### Signing in with the scan's browser
 
 `api/app/scanning/auth.py`, `api/app/scanning/transport.py` (`admit_login`),
 `api/app/scanning/render_page.cjs` (`login`), `api/app/scanning/login_steps.py`
@@ -1060,8 +1495,40 @@ sequenceDiagram
 | A sign-in host | is in the login browser's scope only, and only while it signs in. The scan's own scope is unchanged: a check that asks for it is refused |
 | What is written down | the address of each request without its query; never a body. The password, the code and the session are masked everywhere, as for any login |
 | The session | the cookies of the target's own host and a bearer token its pages sent; verified by the logged-in check the scan's client then makes itself |
+| A code | from the secret of an authenticator, typed where a page shows a field for one — or, for a login whose code a person types, asked for at that moment and waited for (above) |
+| A client certificate | the account's own, presented by what sends the browser's requests |
 | A recorded login | plain steps only, checked when it is saved; a step that runs script refuses it; typed secrets are placeholders |
 | Lost | the session is signed in to again, by a new browser, within the same bounds as a form login |
+
+### What the sign-in asked: an authorization request, read
+
+`api/app/scanning/signin_flow.py`, `api/app/scanning/render.py`
+(`_trace_login`)
+
+A browser login often passes through a single sign-on. Each of its requests
+is vetted by the scan's client, and there — not in the page, not in the
+browser — a **trace** is written: where the request went, without its query,
+and the *names* of the query's parameters. No value is kept, but for what
+`response_type` asks for, as words of the protocol (`code`, `token`,
+`id_token`). Only requests to the target's own host and to the sign-in hosts
+the login names are admitted, so nothing else is in a trace.
+
+| Read off the trace (session handling, nothing sent) | A lead where |
+|---|---|
+| An authorization request — one with `response_type` and `client_id` | it carries neither `state` nor `code_challenge`: nothing ties the answer to the browser that asked |
+| | its `response_type` asks for a token: the implicit flow |
+| | it asks for a code without `code_challenge`, and the page's own script then sends a POST to a token endpoint: a client that runs in the browser, without PKCE |
+
+With both keys, and only where the authorization endpoint is on the target's
+own host, the request is asked twice more — by GET, **with no session** and
+with `prompt=none`, so that no code can be issued, and with a state of the
+scan's own: once with `redirect_uri` at another host (the callback
+listener's where one is configured, else a name that cannot exist), once at
+a path beside the client's. A redirect that leaves for the address it was
+handed is the finding (another host) or a lead (a path beside the
+client's); it is judged by where the redirect leads and is never followed.
+An endpoint that shows its own login to a request without a session says
+nothing either way.
 
 ### What the page kept in its storage
 
@@ -1133,6 +1600,97 @@ sequenceDiagram
 | A finding | per address and parameter, under the parameter's own name: the same fingerprint as a built-in class's finding of the same weakness there |
 | The session | asked about again when ZAP is done; lost, the run is partial and says why |
 
+## 11a. What an application does with input, and what it serves
+
+`api/app/scanning/write_tactics.py`, `xml_entities.py`,
+`prototype_pollution.py`, `prompt_canary.py`, `resource_limits.py`,
+`serialized.py`, `storage_names.py`, `attack_values.py` (`lint_fixed`)
+
+Three kinds of test, by what it takes to run one. None is a class of its
+own: each belongs to the check or the class it extends.
+
+```mermaid
+flowchart TD
+    plan["A plan that includes<br/>the injection probes"] --> keys{"Both keys,<br/>and a plan that attacks?"}
+    keys -- no --> read["Read-only: a list's page size<br/>(three GETs a parameter)"]
+    keys -- yes --> choose["Choose the places that take a write:<br/>POST forms of the pages attacked,<br/>bodies the pages' scripts sent,<br/>approved functions that write"]
+    choose --> left["Left alone, each with its reason:<br/>a login, an upload, a token, a password,<br/>an address named for what it does,<br/>an excluded path, past the bound"]
+    choose --> prompt["A function marked<br/>'takes a prompt': four requests"]
+    choose --> whole["A body as a whole:<br/>XML — one external entity<br/>JSON — one prototype member"]
+    choose --> field["A text field of a body:<br/>template arithmetic;<br/>a path, where it names a file"]
+    prompt --> back["Functions that were written to<br/>are sent back what they held"]
+    whole --> back
+    field --> back
+    back --> heard["Callbacks are given their time<br/>and reported"]
+```
+
+**With both keys** (the state-changing tier of the injection probes; only in
+a plan that holds an attack class the deployment runs, so a plan with both
+keys for its input tests or a listed mutation alone sends none of it, and
+neither does one whose every class the Rules of Engagement leave out):
+
+| Tactic | Where | Sent | What counts as shown |
+|---|---|---|---|
+| `template.body` | a text field of a form, a JSON or a multipart body | one multiplication in four template syntaxes; once more with other numbers | the product of two numbers the engine chose, and another product for the others (the arithmetic oracle) |
+| `traversal.body` | such a field, where it names a file | a path that climbs to `/etc/passwd`, then to `win.ini` | the file's own first lines, and not in the answer to the field's own value (the proof-file oracle) |
+| `xml.entity_file` | a body that is XML: a function whose specification states one, a request a page's script sent with one | the document with one external entity that names a proof file, referred to where its first text stood | the file's first lines in the answer |
+| `xml.entity_callback` | the same | the document with one external entity that names the callback listener | a request at the listener for the engine's own token |
+| `prototype.property` | a JSON body | the body with one member added — `__proto__`, then `constructor.prototype` — holding a made-up property, then the body again without it | the property, with its marker, on an object of the second answer. Answers indented by the number of spaces the member asked for are a **lead**, and are set back |
+| `prompt.canary` | the field a prompt goes in, of a function a person marked *Takes a prompt* | a plain question, then three fixed instructions (plainly, behind "ignore previous instructions", inside a document to summarize) that ask for two made-up words joined into one | the joined word in an answer, which is in none of the texts sent. Followed inside the document: a finding. Followed only when asked: a lead |
+
+Each request does what the form or the function does. A function is sent a
+valid body first (once a run, for every class), and what its path showed
+before is sent back when the tactics are done. Where a server takes the
+prototype member, the made-up property stays on its objects until the
+process restarts: the plan says so in capitals to whoever approves it.
+
+**The upload class** (both keys) asks three more things of an upload form: an
+SVG image and a small XML document whose one external entity names the
+callback listener, where the form's file field takes such a file and a
+listener is configured (a request at the listener means something opens
+uploads with a parser that resolves entities); a form its page's script sends
+(section 9); and, where files were taken and none was found served again, a
+lead that says so — *taken; where it went was not found* — in place of
+nothing.
+
+**Read-only, measured and never loaded**:
+
+| What | Where | Asked | Reported |
+|---|---|---|---|
+| A list's page size (`limit.page_size`) | a query parameter named `limit`, `per_page`, `size`, `page_size`, `count`, `top` or `first` | as it is, with ten times that size, and once with 100,000: three GETs, one answer each, cut by the client at its usual limit for a body | far more items than its usual page (1,000 or more, or more than is read of an answer): a finding. Ten times the page and all the list has: a lead |
+| GraphQL depth | an endpoint whose schema is known, along a field that leads back to its own type — through objects, and through lists asked for one item (`first: 1`, `limit: 1`). Along a list that cannot be asked for fewer items, twelve levels would be its items to the twelfth power: not sent, and the stage says so | a shallow query, then one nested 12 deep | answered without an error, as the shallow one: a finding (a lead where the data ended before the depth) |
+| GraphQL aliases | the same endpoint | `__typename` under 100 aliases, once | all 100 answered: a finding |
+
+Nothing is repeated to look for a missing rate limit: that is found by
+sending requests, and that is load. The GraphQL queries go by GET where the
+endpoint answers one, by POST only with both keys, as that check's other
+queries do.
+
+**Read off what the target already served** — nothing is sent for these:
+
+| What | Read from | Reported |
+|---|---|---|
+| A serialized object handed to the visitor | the cookies a page sets, its hidden fields, the parameters of its address and of its links | a lead that names the place and the format — a Java serialized object, a PHP serialized value, a Python pickle, an ASP.NET ViewState with nothing after its object (a ViewState is read to its end as the format defines; 20 or 32 bytes after it are its MAC) — never the value, and never by sending a changed one |
+| Storage addresses | the page and the target's own scripts: Amazon S3, Google Cloud Storage and Azure Blob Storage, by the shape of their hosts | once, as information, and kept as facts of the run (`storage`). Nothing is asked of a bucket: that is another party's server |
+| A name that leads nowhere | the hosts under the target's own registered domain that a page links to or loads a script from | a lead for each that does not resolve (possible subdomain takeover), with the command that tells an alias of something gone from a record that is gone |
+
+A name is *looked up*, by the resolver the scan asks before every request;
+no request is sent to it. The egress policy decides connections, and the
+client looks a name up before it asks the policy at all: a lookup is within
+the rules as written. It is still held to less: names under the target's own
+registered domain only, each once, twenty a run.
+
+**The values are the engine's.** The entity declarations, the two prototype
+members and the instructions are constants of the code, each held to a rule
+that admits its one shape (`attack_values.lint_fixed`): one external entity
+that names one of the two proof files or the listener; a member that holds
+one made-up property and the indentation; an instruction written with a
+fixed list of words that asks for the joined word and nothing else. Nobody
+adds to them — not an administrator, a definition package or a model — and a
+plan's fingerprint is the same for all of them, as for every constant of the
+code. The paths the traversal tactic writes are the set's `traversal.file`
+values, which the fingerprint does carry.
+
 ## 12. What a finding keeps as proof
 
 `api/app/scanning/exchanges.py`, `api/app/scanning/transport.py`,
@@ -1163,6 +1721,48 @@ flowchart TD
 | An engine's finding | ZAP's carries the request and answer of ZAP's own report; Nuclei's carries none from a scan |
 | A screenshot | only where the project keeps them; taken by the scan's browser of a page it already has, with password fields and the run's secrets blanked in the page first |
 | A model | is shown none of it |
+
+## 12a. A retest: one finding asked again
+
+`api/app/scanning/retest.py`, `api/app/scanning/retest_accounts.py`,
+`api/app/scanning/retest_plans.py`, `api/app/retests.py`
+
+A retest sends traffic, so it is held to what a scan is held to: the target
+passes the gate when it starts, every request goes through the scan's client
+(section 3) at the target's rate, shared with everything else this process
+sends there, the kill switch stops it, and it does not start while a scan
+runs on the target (a scan approved meanwhile waits for it). Who retests a
+finding depends on what found it.
+
+```mermaid
+flowchart TD
+    f[A finding] --> who{What found it}
+    who -- a check that only reads,<br/>a Nuclei template --> run[Its check or template run again<br/>where the finding was seen]
+    who -- a check that asks<br/>as an account --> acc[The accounts it names signed in;<br/>what it was filed for asked again]
+    who -- a passive ZAP alert<br/>a built-in check covers --> zap[That built-in check<br/>at the finding's address]
+    who -- a class that changes<br/>the target --> plan[A plan of that class alone,<br/>aimed at the finding's place]
+    who -- a person, or nothing<br/>the engine can ask --> hand[A person retests by hand<br/>and records it]
+    run --> seen{Seen again?}
+    acc --> seen
+    zap --> seen
+    plan --> approve[Approved by a person,<br/>never a token] --> scan[Runs as a scan:<br/>gate, both keys, kill switch] --> seen
+    seen -- yes --> reopen[Reopened]
+    seen -- no, and it could look --> close[Closed]
+    seen -- it could not look --> back[Back where it was,<br/>and why]
+    hand --> moves[Its outcome moves the finding<br/>as a person may move it]
+```
+
+| What | Holds |
+|---|---|
+| The engine's retest | a budget of 60 requests, or 150 for an account check, which signs several accounts in first; the finding's own parameter or path, not the whole probe list |
+| An account check's finding | the page asked as its owner (twice, and the owner's home page) and as the account it was served to; the object asked as the other account; the design rule it quotes; the part of the session check it came from. An account the finding names that cannot sign in: inconclusive, and the retest says which |
+| A passive ZAP alert | asked again without ZAP where a built-in check covers its rule (`runner._ZAP_REPEATS`: headers, cookies, CORS, banners), and judged by that check. Another alert, and one of ZAP's active scan, is a person's |
+| A plan | one class, the finding's, aimed at its place (`plan["retest_of"]`): a parameter of a page or a form, a path segment, a cookie or a header, or one function of the catalog (a Focus plan of it). Nothing else is attacked; the base address, guessed sign-in pages and the tests of the target's own sign-in are left out. Made only where the project has destructive testing granted, and approved like any plan |
+| A plan's outcome | written when its scan ends: the class reported the finding again — reopened; the class attacked the place to its end and did not — closed (the judge of "no longer observed", `findings_scope.could_reobserve`); rejected, stopped, or the place not reached — nothing moves |
+| No plan | a recorded flow (tested whole), the tests of the target's own sign-in (run together), a body a page's script sends, a GraphQL mutation: each says why, and is a person's |
+| A retest by hand | the outcome, what was done (masked as a person's words are) and up to five files, attached to the finding and marked as the retest's; triage rights and a person, never an API token |
+| The record | every retest is a row of `finding_retests`: its kind, outcome, who, when, the finding's state before and after, and a plan's scan |
+| A round | the findings chosen (those whose fix is claimed, of a project or a target; a report's still open; or a hand-picked set), 200 at most. The engine's are retested one after the other, waiting at most 30 minutes for a scan of a target to end; plans are made and wait; the rest are a person's. `GET /api/retest-rounds/{id}` holds what a report of the round needs, and a report's JSON export repeats it under `retest_rounds` |
 
 ## 13. What a report carries: established findings, and leads
 

@@ -23,6 +23,8 @@ from app.routers import (
     auth,
     design,
     documents,
+    finding_import,
+    finding_work,
     findings,
     flows,
     health,
@@ -34,11 +36,17 @@ from app.routers import (
     organizations,
     pentests,
     projects,
+    report_identity,
+    report_writing,
     reports,
+    retests,
+    saml,
     scan_config_history,
     scan_presets,
+    scan_resume,
     scans,
     schedules,
+    sign_in,
     specs,
     suppressions,
     system,
@@ -52,6 +60,10 @@ log = logging.getLogger("riftscope")
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 CSRF_HEADER = "x-riftscope-csrf"
+# The one route a foreign page posts to by design: a SAML identity provider's
+# answer (app/routers/saml.py). It cannot carry the header; instead it must
+# answer the request that this browser's own cookie names.
+CSRF_EXEMPT = frozenset({"/api/auth/saml/acs"})
 
 
 def create_app() -> FastAPI:
@@ -107,6 +119,7 @@ def create_app() -> FastAPI:
             request.method not in SAFE_METHODS
             and request.headers.get(CSRF_HEADER) != "1"
             and not token_only
+            and request.url.path not in CSRF_EXEMPT
         ):
             return JSONResponse({"detail": "Missing CSRF header"}, status_code=403)
         response = await call_next(request)
@@ -245,12 +258,15 @@ def create_app() -> FastAPI:
         health.router,
         auth.router,
         oidc.router,
+        saml.router,
+        sign_in.router,
         users.router,
         organizations.router,
         projects.router,
         targets.router,
         letters.router,
         scans.router,
+        scan_resume.router,
         schedules.router,
         scan_presets.router,
         specs.router,
@@ -258,10 +274,15 @@ def create_app() -> FastAPI:
         apk.router,
         uploads.router,
         findings.router,
+        finding_work.router,
+        finding_import.router,
+        retests.router,
         methodology.router,
         pentests.router,
         flows.router,
         reports.router,
+        report_writing.router,
+        report_identity.router,
         offline.router,
         system.router,
         about.router,

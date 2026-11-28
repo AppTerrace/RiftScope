@@ -104,6 +104,12 @@ class TargetAuthKind(StrEnum):
     # Sign in with the scan's own browser (a page built by script, single
     # sign-on), then carry the session it was given.
     BROWSER = "browser"
+    # HTTP Digest: a user name and a password, answered to each challenge of
+    # the target's by a hash (app/scanning/digest.py).
+    DIGEST = "digest"
+    # A client certificate (mutual TLS) and nothing beside it. A certificate
+    # may also ride beside any of the kinds above (app/scanning/client_cert.py).
+    CERTIFICATE = "certificate"
 
 
 class TestClass(StrEnum):
@@ -287,6 +293,8 @@ class ReportFormat(StrEnum):
     CSV = "csv"
     XLSX = "xlsx"
     JIRA = "jira"  # Jira REST bulk-create JSON
+    # Findings as SysReptor's `reptor finding` reads them (reporting/sysreptor.py).
+    SYSREPTOR = "sysreptor"
 
 
 class ReportLang(StrEnum):
@@ -302,6 +310,7 @@ REPORT_FORMATS: dict[ReportKind, tuple[ReportFormat, ...]] = {
         ReportFormat.DOCX,
         ReportFormat.SARIF,
         ReportFormat.JSON,
+        ReportFormat.SYSREPTOR,
     ),
     ReportKind.TRACKER: (ReportFormat.CSV, ReportFormat.XLSX, ReportFormat.JIRA, ReportFormat.JSON),
     ReportKind.DELTA: (ReportFormat.PDF, ReportFormat.DOCX, ReportFormat.JSON),
@@ -359,6 +368,11 @@ class SpecFormat(StrEnum):
     PDF = "pdf"
     # A browser's recording of the target's traffic: its shape, not its content.
     HAR = "har"
+    # A SOAP service's description (WSDL 1.1), a GraphQL schema as a file
+    # (SDL), and a gRPC service's definitions (.proto).
+    WSDL = "wsdl"
+    GRAPHQL = "graphql"
+    GRPC = "grpc"
 
 
 # How sensitive the data a function touches is — drives review priority, not color

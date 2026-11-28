@@ -41,6 +41,7 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { DeleteProjectDialog } from "@/features/projects/DeleteProjectDialog";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
+import { RetestRoundsPanel } from "@/features/retests/RetestRoundsPanel";
 import { scanPollInterval } from "@/features/scans/queue";
 import { total } from "@/features/targets/severity";
 import { api, ApiError } from "@/lib/api";
@@ -65,9 +66,9 @@ import {
 import { NETWORK_GRANTS, roeMissingWords, roeParts, windowLine, windowState, type NetworkGrant } from "./readiness";
 
 // The page's tabs: what the project is and what it waits for (Overview), its
-// own targets, findings, runs and reports, and how it is set up. The open one
-// is in the URL.
-type Tab = "overview" | "targets" | "findings" | "runs" | "reports" | "settings";
+// own targets, findings, retest rounds, runs and reports, and how it is set
+// up. The open one is in the URL.
+type Tab = "overview" | "targets" | "findings" | "retests" | "runs" | "reports" | "settings";
 
 /** Where the project belongs and when, in the header: a fact per chip. */
 function HeaderChip({ icon: Icon, title, children }: { icon: LucideIcon; title?: string; children: ReactNode }) {
@@ -145,7 +146,7 @@ export function ProjectDetailPage() {
   const shown: Tab[] = [
     "overview",
     ...(canTargets ? (["targets"] as const) : []),
-    ...(canFindings ? (["findings"] as const) : []),
+    ...(canFindings ? (["findings", "retests"] as const) : []),
     ...(canTargets ? (["runs"] as const) : []),
     ...(canReports ? (["reports"] as const) : []),
     "settings",
@@ -226,6 +227,7 @@ export function ProjectDetailPage() {
               Findings
             </TabsTrigger>
           )}
+          {shown.includes("retests") && <TabsTrigger value="retests">Retests</TabsTrigger>}
           {shown.includes("runs") && (
             <TabsTrigger
               value="runs"
@@ -282,6 +284,13 @@ export function ProjectDetailPage() {
         <TabsContent value="findings">
           <PageBody>
             <ProjectFindingsPanel projectId={e.id} />
+          </PageBody>
+        </TabsContent>
+      )}
+      {shown.includes("retests") && (
+        <TabsContent value="retests">
+          <PageBody>
+            <RetestRoundsPanel projectId={e.id} />
           </PageBody>
         </TabsContent>
       )}

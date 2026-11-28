@@ -99,6 +99,30 @@ def focus_scope_endpoints(db: Session, target: Target, function_ids: list[uuid.U
         ][:MAX_BODY_FIELDS]
         if fields and fn.method in ("POST", "PUT", "PATCH"):
             entry["bodies"][fn.method] = fields
+        elif fn.method in ("POST", "PUT", "PATCH"):
+            # A body whose fields the specification does not state, of a kind
+            # it does: an XML document is sent whole (scanning/xml_entities.py).
+            stated = next(
+                (
+                    str(p["media"])[:100]
+                    for p in fn.params or []
+                    if isinstance(p, dict) and p.get("in") == "body" and p.get("media")
+                ),
+                "",
+            )
+            # …or an XML body whose fields the description states: the
+            # catalog keeps what its request is made of (specs/parsers.py).
+            request = fn.request if isinstance(fn.request, dict) else {}
+            if not stated and request.get("kind") == "xml":
+                stated = str(request.get("media") or "")[:100]
+            if stated:
+                entry.setdefault("media", {})[fn.method] = stated
+        if fn.takes_prompt and fn.method != "DELETE":
+            # The methods a person said take a prompt
+            # (scanning/prompt_canary.py). Absent where nobody said so.
+            entry.setdefault("takes_prompt", [])
+            if fn.method not in entry["takes_prompt"]:
+                entry["takes_prompt"].append(fn.method)
         for p in fn.params or []:
             if not isinstance(p, dict) or not p.get("name"):
                 continue

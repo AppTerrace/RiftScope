@@ -274,6 +274,7 @@ def check(
             )
             return
         made.append(first)
+        attacks.state_of(client).ran(_ACCESS, "registration")
         for name, value in _candidates(fn, first):
             account = _register(client, base_url, fn, spec, (name, value))
             if account is None:

@@ -1,14 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react";
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { Wordmark } from "@/components/brand/Logo";
-import { Button, Field, Input, Skeleton } from "@/components/ui";
+import { Button, Field, InfoTip, Input, Skeleton } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import type { AuthConfig, Me } from "@/lib/types";
+import type { AuthConfig, Me, SecondStep } from "@/lib/types";
 import { useDocumentTitle } from "@/lib/useDocumentTitle";
-import { returnPath, stashSsoReturn } from "@/lib/nav";
+import { returnPath, stashSsoReturn, takeSsoReturn } from "@/lib/nav";
 import { useAuth } from "./useAuth";
 
 const SSO_ERRORS: Record<string, string> = {
@@ -16,9 +16,12 @@ const SSO_ERRORS: Record<string, string> = {
   sso_email_unverified: "Your identity provider hasn't verified your email address.",
   sso_account_conflict: "This email is already linked to another SSO identity.",
   sso_seat_limit: "Every tester seat of this RiftScope license is taken. Ask an administrator to free one or add seats.",
+  sso_license: "This RiftScope license does not allow the role your groups give. Ask an administrator.",
+  sso_no_group: "None of your groups gives access to RiftScope. Ask an administrator.",
   account_disabled: "This account has been disabled.",
   sso_failed: "Single sign-on didn't complete. Try again.",
   sso_invalid_token: "Single sign-on returned an invalid token.",
+  saml_failed: "Single sign-on didn't complete. Try again.",
 };
 
 const CHAIN = [
@@ -28,6 +31,13 @@ const CHAIN = [
   { n: "04", title: "Egress scoped", body: "The proxy only lets in-scope traffic leave." },
   { n: "05", title: "Human approves, engine acts", body: "AI may propose. It never sends traffic." },
 ];
+
+/** The code a refusal of the second step carries, if any. */
+function refusalCode(err: unknown): string {
+  if (!(err instanceof ApiError) || !err.detail || typeof err.detail !== "object") return "";
+  const code = (err.detail as { code?: unknown }).code;
+  return typeof code === "string" ? code : "";
+}
 
 export function LoginPage() {
   const { refetch } = useAuth();
@@ -47,18 +57,34 @@ export function LoginPage() {
   const [capsLock, setCapsLock] = useState(false);
   const [error, setError] = useState<string | null>(SSO_ERRORS[params.get("error") ?? ""] ?? null);
   const [submitting, setSubmitting] = useState(false);
+  // The second step: after a password, or after the identity provider sent the
+  // browser back here with ?step=code. No session exists until it passes.
+  const [step, setStep] = useState<"password" | "code">(params.get("step") === "code" ? "code" : "password");
+  const [code, setCode] = useState("");
+  // Sent back here by the identity provider: the page kept before leaving is
+  // where to go once the code is right (useSsoReturn reads it only at "/").
+  const [fromProvider] = useState(() => params.get("step") === "code");
+
+  async function signedIn(kept: string | null = null) {
+    // Whatever an earlier session cached (it may have been someone else's, ended
+    // by expiry rather than sign-out) must not show under this account.
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" && q.queryKey[0] !== "auth-config" });
+    await refetch();
+    navigate(kept ?? returnPath(location.state), { replace: true });
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
     try {
-      await api.post<Me>("/auth/login", { email, password });
-      // Whatever an earlier session cached (it may have been someone else's, ended
-      // by expiry rather than sign-out) must not show under this account.
-      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" && q.queryKey[0] !== "auth-config" });
-      await refetch();
-      navigate(returnPath(location.state), { replace: true });
+      const answer = await api.post<Me | SecondStep>("/auth/login", { email, password });
+      setPassword("");
+      if ("second_step" in answer) {
+        setStep("code");
+        return;
+      }
+      await signedIn();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Sign-in failed. Check your connection.");
       setPassword("");
@@ -67,7 +93,47 @@ export function LoginPage() {
     }
   }
 
+  async function onCode(e: FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.post<Me>("/auth/login/second-factor", { code });
+      // Taken before the session is read again, which would otherwise spend it.
+      await signedIn(fromProvider ? takeSsoReturn() : null);
+    } catch (err) {
+      const refused = refusalCode(err);
+      if (refused === "second_step_expired" || SSO_ERRORS[refused]) {
+        // Nothing to retry here: back to the first step, saying why.
+        setStep("password");
+        setError(SSO_ERRORS[refused] ?? (err as ApiError).message);
+      } else {
+        setError(err instanceof ApiError ? err.message : "Sign-in failed. Check your connection.");
+      }
+      setCode("");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function startAgain() {
+    setStep("password");
+    setCode("");
+    setError(null);
+  }
+
   const trackCaps = (e: KeyboardEvent<HTMLInputElement>) => setCapsLock(e.getModifierState("CapsLock"));
+  const providers = [
+    config.data?.oidc_enabled && {
+      href: "/api/auth/oidc/login",
+      name: config.data.oidc_provider_name,
+    },
+    config.data?.saml_enabled && {
+      href: "/api/auth/saml/login",
+      name: config.data.saml_provider_name ?? "SAML",
+    },
+  ].filter((p): p is { href: string; name: string } => !!p);
+  const sso = providers.length > 0;
 
   return (
     <div className="grid min-h-full bg-bg lg:grid-cols-[minmax(440px,1fr)_minmax(0,1.15fr)]">
@@ -78,7 +144,9 @@ export function LoginPage() {
         <div className="flex flex-1 items-center">
           <div className="w-full max-w-[360px] py-12">
             <div className="label-mono">Restricted access</div>
-            <h1 className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-fg">Sign in to RiftScope</h1>
+            <h1 className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-fg">
+              {step === "code" ? "Enter your code" : "Sign in to RiftScope"}
+            </h1>
 
             {error && (
               <div
@@ -89,7 +157,41 @@ export function LoginPage() {
               </div>
             )}
 
-            {config.isPending ? (
+            {step === "code" ? (
+              <form onSubmit={onCode} className="mt-6 space-y-4">
+                <Field
+                  id="code"
+                  label="Code"
+                  hint="From your authenticator app, or a recovery code"
+                  tip="Your account has a second factor. Open the authenticator app you set up for RiftScope and type the six digits it shows now. Without your phone, type one of your recovery codes instead: each works once. Wrong codes count towards the same lock as wrong passwords."
+                >
+                  <Input
+                    id="code"
+                    autoComplete="one-time-code"
+                    // The only thing this step asks for.
+                    // eslint-disable-next-line jsx-a11y/no-autofocus
+                    autoFocus
+                    required
+                    spellCheck={false}
+                    className="h-9 font-mono tracking-[0.2em]"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                  />
+                </Field>
+                <Button type="submit" variant="primary" className="h-9 w-full" loading={submitting}>
+                  Verify
+                  {!submitting && <ShieldCheck />}
+                </Button>
+                <button
+                  type="button"
+                  onClick={startAgain}
+                  className="flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg"
+                >
+                  <ArrowLeft className="size-3.5" aria-hidden />
+                  Start again
+                </button>
+              </form>
+            ) : config.isPending ? (
               <div className="mt-6 space-y-3" aria-hidden>
                 <Skeleton className="h-8" />
                 <Skeleton className="h-8" />
@@ -97,17 +199,17 @@ export function LoginPage() {
               </div>
             ) : (
               <>
-                {config.data?.oidc_enabled && (
-                  <Button asChild size="md" className="mt-6 h-9 w-full">
+                {providers.map((p, i) => (
+                  <Button key={p.href} asChild size="md" className={i === 0 ? "mt-6 h-9 w-full" : "mt-2 h-9 w-full"}>
                     {/* The identity provider returns to "/": keep the page that asked for the sign-in. */}
-                    <a href="/api/auth/oidc/login" onClick={() => stashSsoReturn(location.state)}>
+                    <a href={p.href} onClick={() => stashSsoReturn(location.state)}>
                       <KeyRound />
-                      Continue with {config.data.oidc_provider_name}
+                      Continue with {p.name}
                     </a>
                   </Button>
-                )}
+                ))}
 
-                {config.data?.oidc_enabled && config.data.password_login_enabled && (
+                {sso && config.data?.password_login_enabled && (
                   <div className="my-5 flex items-center gap-3">
                     <span className="h-px flex-1 bg-border" />
                     <span className="label-mono">or with email</span>
@@ -116,7 +218,7 @@ export function LoginPage() {
                 )}
 
                 {config.data?.password_login_enabled !== false ? (
-                  <form onSubmit={onSubmit} className={config.data?.oidc_enabled ? "space-y-4" : "mt-6 space-y-4"}>
+                  <form onSubmit={onSubmit} className={sso ? "space-y-4" : "mt-6 space-y-4"}>
                     <Field id="email" label="Work email">
                       <Input
                         id="email"
@@ -164,7 +266,7 @@ export function LoginPage() {
                     </Field>
                     <Button
                       type="submit"
-                      variant={config.data?.oidc_enabled ? "secondary" : "primary"}
+                      variant={sso ? "secondary" : "primary"}
                       className="h-9 w-full"
                       loading={submitting}
                     >
@@ -172,10 +274,17 @@ export function LoginPage() {
                       {!submitting && <ArrowRight />}
                     </Button>
                     {/* No self-service reset: an administrator sets a new password (Admin › Users). */}
-                    <p className="text-xs text-fg-muted">Forgot your password? Ask your administrator.</p>
+                    <p className="flex items-center gap-1 text-xs text-fg-muted">
+                      Forgot your password? Ask your administrator.
+                      <InfoTip label="About a lost password or phone">
+                        An administrator gives you a new password from Admin › Users. A lost phone is the same:
+                        use a recovery code, or ask an administrator to reset your second factor. A new password
+                        alone does not take the second factor away.
+                      </InfoTip>
+                    </p>
                   </form>
                 ) : (
-                  !config.data?.oidc_enabled && (
+                  !sso && (
                     <p className="mt-6 text-sm text-fg-muted">No sign-in method is enabled. Contact an administrator.</p>
                   )
                 )}

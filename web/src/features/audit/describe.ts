@@ -86,24 +86,63 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
 
   switch (action) {
     // Signing in and out.
-    case "auth.login":
-      return did(d.method === "sso" ? "signed in with single sign-on" : "signed in");
+    case "auth.login": {
+      const factor =
+        d.second_factor === "totp" ? " and a code" : d.second_factor === "recovery_code" ? " and a recovery code" : "";
+      const how =
+        d.method === "sso"
+          ? "signed in with single sign-on"
+          : d.method === "saml"
+            ? "signed in with SAML"
+            : factor
+              ? "signed in with a password"
+              : "signed in";
+      return did(how + factor);
+    }
     case "auth.logout":
       return did("signed out");
     case "auth.login_failed":
       return { who: str(d.email) || who, did: ["could not sign in: wrong password"] };
+    case "auth.second_factor_failed":
+      return { who: str(d.email) || who, did: ["entered a wrong second-factor code"] };
     case "auth.lockout":
       return { who: str(d.email) || who, did: ["was locked out after too many failed sign-ins"] };
+    case "auth.login_refused":
+      return {
+        who: str(d.email) || who,
+        did: [
+          d.reason === "sso_no_group"
+            ? "was refused at sign-in: in none of the mapped groups"
+            : "was refused at sign-in: the license does not allow the role their groups give",
+        ],
+      };
     case "user.password_change":
       return did("changed their password");
     case "user.sso_link":
-      return did("linked their account to single sign-on");
+      return did(d.via === "saml" ? "linked their account to SAML sign-in" : "linked their account to single sign-on");
+    case "user.second_factor_enrol":
+      return did("set up a second factor");
+    case "user.second_factor_disable":
+      return did("turned their second factor off");
+    case "user.recovery_codes_renew":
+      return did("made new recovery codes");
+    case "user.second_factor_reset":
+      return did("reset the second factor of ", thing, d.unlocked ? " and lifted its lock" : "");
+    case "sign_in.group_mapping_change":
+      return did("changed which groups give which role");
 
     // People.
     case "user.create":
       return did("added ", thing, ` as ${ROLE_LABEL[str(d.role)] ?? str(d.role)}`);
     case "user.role_change":
-      return did("made ", thing, ` ${ROLE_LABEL[str(d.to)] ?? str(d.to)} (was ${ROLE_LABEL[str(d.from)] ?? str(d.from)})`);
+      return did(
+        "made ",
+        thing,
+        ` ${ROLE_LABEL[str(d.to)] ?? str(d.to)} (was ${ROLE_LABEL[str(d.from)] ?? str(d.from)})`,
+        d.via === "group_mapping" ? ` by the group ${str(d.group)}` : "",
+      );
+    case "user.role_kept":
+      return did("kept ", thing, " an administrator: the last active one, whatever the groups say");
     case "user.organization_change":
       return did(d.to ? "changed the organization " : "unpinned ", thing, d.to ? " sees" : " from an organization");
     case "user.activate":
@@ -254,6 +293,16 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return did("started a retest of ", thing);
     case "finding.retest_done":
       return { who: "A retest", did: [d.reproduced ? "found " : "no longer found ", ...thing] };
+    case "finding.retest_by_hand": {
+      const came = str(d.outcome) === "fixed" ? "fixed" : str(d.outcome) === "still_there" ? "still there" : "could not tell";
+      return did("retested ", thing, ` by hand: ${came}`);
+    }
+    case "finding.retest_plan":
+      return did("planned a retest of ", thing);
+    case "retest_round.start":
+      return did(`started a retest round of ${plural(num(d.findings), "finding")} in `, project(e) ?? thing);
+    case "retest_round.resume":
+      return did("took up a retest round again in ", project(e) ?? thing);
     case "finding.issue_create":
       return did("created an issue for ", thing);
     case "finding.issue_unlink":

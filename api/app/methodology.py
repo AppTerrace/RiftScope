@@ -44,6 +44,30 @@ them; the ten entries of the API Security Top 10 against the 2023 edition.
 What each source covers is our own reading of our own checks: "in full" means
 the check asks what the case asks, of the places a scan reaches — not that a
 person could find nothing more.
+
+The sources were held against the engine again on 27 and 28 November 2026,
+case by case (tests/test_methodology_catalog.py pins the outcome). Four cases
+are covered in full: the metafiles, the transport-security header, the
+browser cache and cross-origin sharing. Every other source covers part.
+
+A source can be narrower than the class it names, in three ways:
+
+- ``subtest``: the part of the class that asks this case's question — the
+  one-time-code step of the sign-in tests, the forged token of the API
+  access tests, one rule of ZAP's attack. A class that ran while that part
+  did not has not tested the case (:data:`SUBTESTS` names them, and says
+  where each is read).
+- ``cwes``: the weaknesses of the class that are this case's.
+- ``marks``: words a finding of the class holds when it is this case's,
+  where one weakness number stands for two things (a session with no expiry
+  and a session that outlives its logout are both CWE-613).
+
+Three kinds of source are read from what a run records beside its coverage
+entries: ZAP's attack (the plan's ``zap_active`` and the entry's
+``attacked``), the requests a model wrote (the tally of the claims an oracle
+judged) and the rules of a design document (``Scan.rules``). A follow-up
+(app/scanning/followups.py) has no kind of its own: it aims a class the plan
+already holds at a place, and what it finds is filed by that class.
 """
 
 from __future__ import annotations
@@ -62,12 +86,30 @@ from app.enums import DestructiveClass, ScanEngine, ScanIntensity, TargetType, T
 from app.findings_scope import in_latest_scan, latest_scans, ran_class
 from app.models import CatalogFunction, Finding, MethodologyMark, Scan, Target
 from app.reporting import methodology_text as words
-from app.scanning import input_tests
+from app.scanning import (
+    composed,
+    design_checks,
+    families,
+    input_tests,
+    oracles,
+    zap,
+    zap_rules,
+)
 
 # ── What a case is made of ───────────────────────────────────────────────────
 
 CHECK, ATTACK, INPUT, ENGINE, CRAWL = "check", "attack", "input", "engine", "crawl"
+# Requests a model wrote and an oracle judged (app/scanning/composed.py), and
+# the rules of a design document asked of the target
+# (app/scanning/design_checks.py).
+MODEL, DESIGN = "model", "design"
 FULL, PARTLY = "full", "partly"
+
+# ZAP's attack, as a source: one engine does one of two things in a run, and
+# a run in which it only read attacked nothing (app/scanning/families.py).
+ZAP_ATTACK = families.ZAP_ACTIVE
+# The two kinds of design rule a scan can ask without changing anything.
+PERMISSION, OWNERSHIP = "permission", "ownership"
 
 WSTG, API_TOP10 = "wstg", "api_top10"
 FRAMEWORKS: dict[str, str] = {
@@ -104,14 +146,33 @@ MAX_FINDINGS_NAMED = 10
 class Source:
     """Something a scan does that tests a case: a built-in check (``key`` a
     ``TestClass`` value), a destructive class (a ``DestructiveClass`` value),
-    one test of the input-test catalog (its kind), an external engine, or the
-    crawl. ``cwes`` narrows a check that files several weaknesses to those
-    that are this case's: its other findings belong to other cases."""
+    one test of the input-test catalog (its kind), an external engine
+    (``zap_active`` for ZAP's attack), the crawl, a claim an oracle judged
+    for a model (its key), or a kind of design rule. ``cwes`` narrows a check
+    that files several weaknesses to those that are this case's: its other
+    findings belong to other cases. ``subtest`` names the part of a class
+    that asks this case's question (:data:`SUBTESTS`; for ZAP's attack, the
+    rule's number). ``marks`` are words a finding of the class holds —
+    in its title, its parameter or its evidence — when it is this case's:
+    any one of them."""
 
     kind: str
     key: str
     depth: str = FULL
     cwes: tuple[str, ...] = ()
+    subtest: str = ""
+    marks: tuple[str, ...] = ()
+
+    @property
+    def name(self) -> str:
+        """As a row names it: the class, and the part of it where one is
+        named."""
+        if not self.subtest:
+            return self.key
+        if self.key == ZAP_ATTACK:
+            rule = _ZAP_RULES.get(self.subtest)
+            return f"{self.key} ({rule.name if rule else self.subtest})"
+        return f"{self.key} ({self.subtest})"
 
 
 @dataclass(frozen=True)
@@ -128,12 +189,19 @@ class Item:
     needs_session: bool = False
 
 
-def _c(key: TestClass, depth: str = FULL, *cwes: str) -> Source:
-    return Source(CHECK, key.value, depth, tuple(cwes))
+def _c(key: TestClass, depth: str = FULL, *cwes: str, sub: str = "", marks: str = "") -> Source:
+    return Source(CHECK, key.value, depth, tuple(cwes), sub, _marks(marks))
 
 
-def _a(key: DestructiveClass, depth: str = FULL, *cwes: str) -> Source:
-    return Source(ATTACK, key.value, depth, tuple(cwes))
+def _a(
+    key: DestructiveClass, depth: str = FULL, *cwes: str, sub: str = "", marks: str = ""
+) -> Source:
+    return Source(ATTACK, key.value, depth, tuple(cwes), sub, _marks(marks))
+
+
+def _marks(written: str) -> tuple[str, ...]:
+    """Alternatives are written with a bar between them."""
+    return tuple(part.strip() for part in written.split("|") if part.strip())
 
 
 def _i(kind: str, depth: str = PARTLY) -> Source:
@@ -144,8 +212,191 @@ def _e(key: TestClass, depth: str = PARTLY) -> Source:
     return Source(ENGINE, key.value, depth)
 
 
+_ZAP_RULES = {str(rule.id): rule for rule in zap_rules.VETTED}
+
+
+def _za(rule: int, *cwes: str) -> Source:
+    """One rule of ZAP's attack, with the weakness ZAP files its alerts
+    under (https://www.zaproxy.org/docs/alerts/, read on 28 November 2026)."""
+    return Source(ENGINE, ZAP_ATTACK, PARTLY, tuple(cwes), str(rule))
+
+
+_CLAIMS = {claim.key: claim for oracle in oracles.ORACLES for claim in oracle.claims}
+
+
+def _m(claim: str) -> Source:
+    """A claim a model's request can make and an oracle judges
+    (app/scanning/oracles.py): its findings are filed under its weakness."""
+    return Source(MODEL, claim, PARTLY, (_CLAIMS[claim].cwe,))
+
+
+def _d(kind: str, *cwes: str) -> Source:
+    """The rules of one kind that a design document states, asked exactly."""
+    return Source(DESIGN, kind, PARTLY, tuple(cwes))
+
+
 _CRAWL = Source(CRAWL, "crawl", PARTLY)
 T, D = TestClass, DestructiveClass
+
+
+# ── The parts of a class ─────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Subtest:
+    """One part of a class that can run, or not, by itself. ``what`` is what
+    it asks; ``needs`` what a scan or a target has to have for it to run.
+    ``strict``: an entry that does not say it ran reads as one in which it
+    did not — for a part no run recorded before, and without which the case
+    was never tested (a browser). Otherwise an entry with no ``subtests`` is
+    read as it always was: the class ran, and so did its parts."""
+
+    what: str
+    needs: str = ""
+    strict: bool = False
+
+
+# What a coverage entry says of them: ``subtests: {name: "ran"}`` or
+# ``{name: "not_run: <why>"}``, written by the class with every name of its
+# row here. Two rows are read from what an entry already holds instead
+# (:func:`_derived`): the GraphQL check's and the header check's.
+_FOCUS = "a Focus scan of approved functions with the destructive authorization"
+SUBTESTS: dict[str, dict[str, Subtest]] = {
+    # scanning/attacks.py, api_attacks.py and signin_tests.py.
+    D.BRUTE_FORCE.value: {
+        "default_passwords": Subtest(
+            "the dozen default sign-ins, sent to a sign-in form or function the run found",
+            "a scan with the destructive authorization that finds a sign-in form or an "
+            "approved function that signs in",
+        ),
+        "wrong_passwords": Subtest(
+            "a wrong password for a user name that exists and for one that does not",
+            "a scan with the destructive authorization of a target with a form login",
+        ),
+        "lockout": Subtest(
+            "wrong passwords for one account, until the sign-in limits them or does not",
+            "a scan with the destructive authorization of a target with a further account "
+            "that signs in through a form",
+        ),
+        "code_step": Subtest(
+            "a made-up one-time code, and codes without limit, at the code's own step",
+            "a scan with the destructive authorization of a target whose login asks for a "
+            "one-time code on a step of its own",
+        ),
+        "reset_form": Subtest(
+            "the reset form, for an account that exists and one that does not",
+            "a scan with the destructive authorization of a target whose settings name its "
+            "password-reset form",
+        ),
+    },
+    # scanning/api_attacks.py, api_objects.py, api_properties.py and
+    # api_registration.py.
+    D.API_ACCESS_CONTROL.value: {
+        "unauthenticated": Subtest(
+            "a function asked for with the scan's session and without it",
+            f"{_FOCUS}, of a target the scan signs in to",
+        ),
+        "object_numbers": Subtest(
+            "the object numbers next to the scan's own",
+            f"{_FOCUS}, among them one whose path names an object",
+        ),
+        "forged_token": Subtest(
+            "the scan's own token, with its signature replaced and with none",
+            f"{_FOCUS}, of a target the scan signs in to with a bearer token",
+        ),
+        "object_writes": Subtest(
+            "a function that writes to an object, sent as another account",
+            f"{_FOCUS}, of a target with a second account",
+        ),
+        "properties": Subtest(
+            "a property an object shows and its write does not offer, sent changed",
+            f"{_FOCUS}, after a scan whose access check noted such properties",
+        ),
+        "registration": Subtest(
+            "a function that registers an account, sent a property it does not offer",
+            f"{_FOCUS}, among them one that registers an account",
+        ),
+    },
+    T.INPUT_REFLECTION.value: {
+        "browser": Subtest(
+            "the scan's browser, asked whether a page's own script writes a parameter into "
+            "the page and whether a reflected script runs",
+            "a scan at Active intensity or above whose crawl renders pages in a browser",
+            strict=True,
+        ),
+    },
+    # scanning/session_checks.py: what the page's storage holds is read only
+    # where the scan's browser signed an account in.
+    T.SESSION_MANAGEMENT.value: {
+        "storage": Subtest(
+            "the page's local and session storage, read after the scan's browser signed in",
+            "a scan of a target whose login the scan's browser goes through",
+            strict=True,
+        ),
+        "remember_me": Subtest(
+            "the remember-me cookie a login sets when its box is ticked",
+            "a scan of a target whose form login offers to remember the visitor",
+            strict=True,
+        ),
+        "sign_in_flow": Subtest(
+            "the requests of a sign-in through an identity provider, traced in the browser",
+            "a scan of a target whose login the scan's browser goes through an identity provider",
+            strict=True,
+        ),
+    },
+    T.GRAPHQL.value: {
+        "endpoint": Subtest(
+            "the fields and limits of a GraphQL endpoint",
+            "a scan at Active intensity or above of a target with a GraphQL endpoint",
+        ),
+        "mutations": Subtest(
+            "the mutations a plan lists, written into",
+            "a scan with the destructive authorization whose plan lists GraphQL mutations",
+        ),
+    },
+    T.SECURITY_HEADERS.value: {
+        "hsts": Subtest("the Strict-Transport-Security header", ""),
+        "frame_options": Subtest("who may frame the page", ""),
+    },
+}
+
+_HEADER_OF = {"hsts": "strict-transport-security", "frame_options": "x-frame-options"}
+
+
+def _derived(source: Source, entry: dict) -> tuple[bool, str] | None:
+    """(ran, why not) of a part that is read from what its entry already
+    holds; None for one the class has to say itself."""
+    if source.key == T.GRAPHQL.value and source.subtest == "endpoint":
+        # The check ends complete where it finds no endpoint: it asked nothing.
+        return bool(str(entry.get("endpoint") or "")), "no GraphQL endpoint was found"
+    if source.key == T.GRAPHQL.value and source.subtest == "mutations":
+        sent = isinstance(entry.get("mutations_sent"), list)
+        return sent, "the plan listed no mutation to write into"
+    if source.key == T.SECURITY_HEADERS.value and source.subtest in _HEADER_OF:
+        rules = entry.get("rules")
+        header = _HEADER_OF[source.subtest]
+        # A rule an Admin switched off reports nothing, whatever the site sends.
+        return not isinstance(rules, list) or header in rules, f"the rule for {header} is off"
+    return None
+
+
+def subtest_ran(source: Source, entry: dict) -> tuple[bool, str]:
+    """Whether the part of its class that ``source`` names ran, by the
+    class's coverage entry, and why not where it did not."""
+    said = entry.get("subtests")
+    if isinstance(said, dict) and source.subtest in said:
+        value = str(said[source.subtest])
+        if value == "ran":
+            return True, ""
+        return False, value.split(":", 1)[1].strip() if ":" in value else value
+    derived = _derived(source, entry)
+    if derived is not None:
+        return derived
+    if isinstance(said, dict):
+        # The class says which of its parts ran, and does not name this one.
+        return False, "the run does not say that it ran"
+    spec = SUBTESTS.get(source.key, {}).get(source.subtest)
+    return (spec is None or not spec.strict), "the run does not say that it ran"
 
 
 def _w(
@@ -183,7 +434,8 @@ _BY_PURPOSE = (
 CATALOG: tuple[Item, ...] = (
     # ── Information gathering ────────────────────────────────────────────────
     _w("INFO-01"),
-    _w("INFO-02", _c(T.BANNER_DISCLOSURE)),
+    # Four headers of one page: a server that names itself nowhere reads clean.
+    _w("INFO-02", _c(T.BANNER_DISCLOSURE, PARTLY)),
     _w("INFO-03", _c(T.WELL_KNOWN_FILES)),
     _w("INFO-04", _c(T.NETWORK_SERVICES, PARTLY), _c(T.HOST_DISCOVERY, PARTLY)),
     _w(
@@ -214,15 +466,41 @@ CATALOG: tuple[Item, ...] = (
         _c(T.DIRECTORY_LISTING, PARTLY),
         cwes=("CWE-538", "CWE-548", "CWE-530"),
     ),
-    _w("CONF-05", _e(T.NUCLEI)),
-    _w("CONF-06", _c(T.HTTP_METHODS), cwes=("CWE-650",)),
-    _w("CONF-07", _c(T.TRANSPORT_SECURITY), _c(T.SECURITY_HEADERS)),
-    _w("CONF-08"),
+    # The paths a page's scripts name (the crawl reads them, an administration
+    # first), and the pages of a higher account asked for as a lower one.
+    _w("CONF-05", _e(T.NUCLEI), _CRAWL, _c(T.ACCESS_MATRIX, PARTLY, "CWE-862")),
+    # One OPTIONS request and the Allow header: no other method is sent.
+    _w("CONF-06", _c(T.HTTP_METHODS, PARTLY), cwes=("CWE-650",)),
+    # The header is read by the header check; the transport check asks only
+    # whether the site answers in cleartext.
+    _w(
+        "CONF-07",
+        _c(T.TRANSPORT_SECURITY, PARTLY),
+        _c(T.SECURITY_HEADERS, FULL, sub="hsts", marks="strict-transport-security"),
+    ),
+    # Both policy files read, and one that lets any domain read reported; ZAP's
+    # attack asks for them as well.
+    _w(
+        "CONF-08",
+        _c(T.WELL_KNOWN_FILES, PARTLY, "CWE-942"),
+        _za(20016, "CWE-264"),
+        cwes=("CWE-942",),
+    ),
     _w("CONF-09"),
-    _w("CONF-10"),
-    _w("CONF-11"),
+    # Names under the target's own domain that the pages and scripts lead to,
+    # looked up (scanning/storage_names.py).
+    _w("CONF-10", _c(T.CLIENT_SCRIPTS, PARTLY, "CWE-610"), cwes=("CWE-610",)),
+    # The cloud storage addresses they name: listed, nothing asked of them.
+    _w("CONF-11", _c(T.CLIENT_SCRIPTS, PARTLY, "CWE-200", marks="cloud storage")),
     # ── Identity management ──────────────────────────────────────────────────
-    _w("IDNT-01"),
+    # What a design document says each role may reach, asked as each account
+    # (scanning/design_checks.py), and what a higher account is shown, asked
+    # for as a lower one.
+    _w(
+        "IDNT-01",
+        _d(PERMISSION, "CWE-285", "CWE-306"),
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
+    ),
     _w("IDNT-02"),
     _w("IDNT-03"),
     # The target's own sign-in, sent wrong passwords for a name that exists
@@ -230,7 +508,8 @@ CATALOG: tuple[Item, ...] = (
     # (scanning/signin_tests.py).
     _w(
         "IDNT-04",
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-204", "CWE-208"),
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-204", "CWE-208", sub="wrong_passwords"),
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-204", sub="reset_form"),
         cwes=("CWE-203", "CWE-204", "CWE-208"),
     ),
     _w("IDNT-05"),
@@ -241,62 +520,161 @@ CATALOG: tuple[Item, ...] = (
         _c(T.PAGE_CONTENT, PARTLY, "CWE-319"),
         cwes=("CWE-523",),
     ),
-    _w("ATHN-02", _a(D.BRUTE_FORCE, PARTLY, "CWE-1392"), cwes=("CWE-1392", "CWE-798")),
-    _w("ATHN-03", _a(D.BRUTE_FORCE, PARTLY, "CWE-307"), cwes=("CWE-307",)),
+    _w(
+        "ATHN-02",
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-1392", sub="default_passwords"),
+        # …and the login the scan itself was given, read offline.
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-1392"),
+        cwes=("CWE-1392", "CWE-798"),
+    ),
+    _w(
+        "ATHN-03",
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-307", sub="lockout"),
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-307", sub="code_step"),
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-307", sub="default_passwords"),
+        cwes=("CWE-307",),
+    ),
     _w(
         "ATHN-04",
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306", sub="unauthenticated"),
         # Pages behind the login asked for with no session, and the
         # signed-in page asked for before the one-time code.
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-306"),
         _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-304"),
         # …and a one-time code that was made up, sent to the code step.
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-304"),
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-304", sub="code_step"),
         cwes=("CWE-287", "CWE-304", "CWE-306"),
     ),
-    _w("ATHN-05"),
-    _w("ATHN-06", _c(T.PAGE_CONTENT, FULL, "CWE-525"), cwes=("CWE-525",), needs_session=True),
+    # What a remember-me cookie holds, and the flags it lacks beside the
+    # session cookie's (scanning/session_lifetime.py), where the login offers one.
+    _w(
+        "ATHN-05",
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-539", sub="remember_me"),
+        _c(
+            T.SESSION_MANAGEMENT,
+            PARTLY,
+            "CWE-1004",
+            "CWE-614",
+            sub="remember_me",
+            marks="remember-me",
+        ),
+        cwes=("CWE-539",),
+    ),
+    _w(
+        "ATHN-06",
+        _c(T.PAGE_CONTENT, FULL, "CWE-525"),
+        # Cache deception, at the end of the access matrix.
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-524"),
+        cwes=("CWE-525", "CWE-524"),
+        needs_session=True,
+    ),
     _w("ATHN-07", cwes=("CWE-521",)),
     _w("ATHN-08"),
-    _w("ATHN-09", cwes=("CWE-640",)),
+    # A function that sets a password, sent for one account by another
+    # (scanning/api_objects.py). Of the class's findings only that one is
+    # this case's.
+    _w(
+        "ATHN-09",
+        _a(
+            D.API_ACCESS_CONTROL,
+            PARTLY,
+            "CWE-639",
+            sub="object_writes",
+            marks="another account's password",
+        ),
+        _a(
+            D.API_ACCESS_CONTROL,
+            PARTLY,
+            "CWE-613",
+            sub="object_writes",
+            marks="password is changed",
+        ),
+        cwes=("CWE-640", "CWE-620"),
+    ),
     _w("ATHN-10"),
     # ── Authorization ────────────────────────────────────────────────────────
-    _w("ATHZ-01", _c(T.INJECTION_PROBES, PARTLY, "CWE-22"), cwes=("CWE-22",)),
+    _w(
+        "ATHZ-01",
+        _c(T.INJECTION_PROBES, PARTLY, "CWE-22"),
+        _m("traversal"),
+        cwes=("CWE-22",),
+    ),
     _w(
         "ATHZ-02",
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306", sub="unauthenticated"),
+        # A function that writes to a higher account's object, sent as a lower one.
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-862", sub="object_writes"),
         # What a higher account is shown, asked for as a lower one.
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
+        _d(PERMISSION, "CWE-285", "CWE-306"),
         cwes=("CWE-285", "CWE-862", "CWE-863"),
     ),
-    _w("ATHZ-03", cwes=("CWE-269",)),
+    # A property an account should not set: at registration, and one an
+    # object shows and its write does not offer.
+    _w(
+        "ATHZ-03",
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="registration"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="properties"),
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
+        _m("property_not_offered"),
+        cwes=("CWE-269", "CWE-915"),
+    ),
     _w(
         "ATHZ-04",
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639", sub="object_numbers"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639", sub="object_writes"),
         # What one account is shown, asked for as another of the same rank.
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-639"),
+        _d(OWNERSHIP, "CWE-639", "CWE-862"),
+        _m("object_of_another"),
+        _m("write_of_another"),
         cwes=("CWE-639",),
     ),
     # ── Session management ───────────────────────────────────────────────────
     _w(
         "SESS-01",
         _c(T.INSECURE_COOKIES, PARTLY),
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-347"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-347", sub="forged_token"),
         # A token read offline: no signature, or a well-known secret.
         _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-347", "CWE-321"),
-        cwes=("CWE-321", "CWE-347"),
+        # How the identifiers of two sign-ins are made, and a session that an
+        # account's later sign-in leaves standing (scanning/session_lifetime.py).
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-330"),
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-613", marks="after another sign-in"),
+        cwes=("CWE-321", "CWE-347", "CWE-330"),
     ),
-    _w("SESS-02", _c(T.INSECURE_COOKIES), cwes=("CWE-614", "CWE-1004", "CWE-1275")),
-    _w("SESS-03", _c(T.SESSION_MANAGEMENT, FULL, "CWE-384"), cwes=("CWE-384",)),
+    # Four attributes, of the cookies the first pages and the sign-in set.
+    _w("SESS-02", _c(T.INSECURE_COOKIES, PARTLY), cwes=("CWE-614", "CWE-1004", "CWE-1275")),
+    # Whether signing in issues anything new: no identifier is planted.
+    _w("SESS-03", _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-384"), cwes=("CWE-384",)),
     _w("SESS-04", _c(T.PAGE_CONTENT, PARTLY, "CWE-525"), needs_session=True),
     _w(
         "SESS-05",
         _c(T.PAGE_CONTENT, PARTLY, "CWE-352"),
         *(_i(kind) for kind in input_tests.FORM_TESTS),
+        # An authorization request of the sign-in with neither state nor a code
+        # challenge, where the scan's browser traced the sign-in.
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-352", sub="sign_in_flow"),
         cwes=("CWE-352",),
     ),
-    _w("SESS-06", _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-613"), cwes=("CWE-613",)),
-    _w("SESS-07"),
+    _w(
+        "SESS-06",
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-613", marks="after logout"),
+        cwes=("CWE-613",),
+    ),
+    # A token that carries no expiry, or one good for longer than a day, read
+    # offline: no session is left idle.
+    _w(
+        "SESS-07",
+        _c(
+            T.SESSION_MANAGEMENT,
+            PARTLY,
+            "CWE-613",
+            marks="no expiry|valid for a long time|without a request",
+        ),
+        # A token whose expiry is past, taken (scanning/token_attacks.py).
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-613", sub="forged_token", marks="has expired"),
+    ),
     _w("SESS-08"),
     _w("SESS-09", _c(T.INSECURE_COOKIES, PARTLY), _c(T.TRANSPORT_SECURITY, PARTLY)),
     # ── Input validation ─────────────────────────────────────────────────────
@@ -304,37 +682,84 @@ CATALOG: tuple[Item, ...] = (
         "INPV-01",
         _c(T.INPUT_REFLECTION, PARTLY, "CWE-79"),
         _i("special_characters"),
+        _m("script"),
+        _m("reflection"),
         cwes=("CWE-79",),
     ),
-    _w("INPV-02", _i("special_characters")),
-    _w("INPV-03"),
+    _w(
+        "INPV-02",
+        _i("special_characters"),
+        # Markup written through a mutation and read back where it is shown.
+        _c(T.GRAPHQL, PARTLY, "CWE-79", sub="mutations"),
+    ),
+    # A page refused to one account asked again by HEAD (the access matrix,
+    # with two accounts), and ZAP's attack.
+    _w(
+        "INPV-03",
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-650"),
+        _za(10058, "CWE-16"),
+        _za(40038, "CWE-348"),
+    ),
     _w("INPV-04", _i("duplicate_parameter"), cwes=("CWE-235",)),
     _w(
         "INPV-05",
         _a(D.ACTIVE_SQL_INJECTION, PARTLY),
         _c(T.INPUT_REFLECTION, PARTLY, "CWE-89"),
-        _c(T.GRAPHQL, PARTLY, "CWE-89"),
+        _c(T.GRAPHQL, PARTLY, "CWE-89", sub="endpoint"),
+        # An operator of a document database, sent in a query parameter.
+        _c(T.INJECTION_PROBES, PARTLY, "CWE-943"),
         _i("special_characters"),
-        cwes=("CWE-89",),
+        _m("sql"),
+        _m("query_operator"),
+        cwes=("CWE-89", "CWE-943"),
     ),
-    _w("INPV-06", cwes=("CWE-90",)),
-    _w("INPV-07", cwes=("CWE-611", "CWE-91")),
-    _w("INPV-08", cwes=("CWE-97",)),
-    _w("INPV-09", cwes=("CWE-643",)),
+    _w("INPV-06", _za(40015, "CWE-90"), cwes=("CWE-90",)),
+    _w("INPV-07", _za(90023, "CWE-611"), _za(90017, "CWE-91"), cwes=("CWE-611", "CWE-91")),
+    _w("INPV-08", _za(40009, "CWE-97"), cwes=("CWE-97",)),
+    _w("INPV-09", _za(90021, "CWE-643"), cwes=("CWE-643",)),
     _w("INPV-10"),
-    _w("INPV-11", _c(T.INJECTION_PROBES, PARTLY, "CWE-22"), cwes=("CWE-94", "CWE-98")),
-    _w("INPV-12", _a(D.COMMAND_INJECTION, PARTLY), cwes=("CWE-78",)),
+    _w(
+        "INPV-11",
+        _c(T.INJECTION_PROBES, PARTLY, "CWE-22"),
+        _m("traversal"),
+        cwes=("CWE-94", "CWE-98"),
+    ),
+    _w(
+        "INPV-12",
+        _a(D.COMMAND_INJECTION, PARTLY),
+        _c(T.GRAPHQL, PARTLY, "CWE-78", sub="mutations"),
+        _m("command"),
+        cwes=("CWE-78",),
+    ),
     _w("INPV-13", cwes=("CWE-134",)),
     _w("INPV-14", _a(D.FILE_UPLOAD_ABUSE, PARTLY)),
+    # CWE-444 (smuggling) is here for a finding a person or an engine files:
+    # no check of ours files it.
     _w("INPV-15", _c(T.INJECTION_PROBES, PARTLY, "CWE-113"), cwes=("CWE-113", "CWE-444")),
     _w("INPV-16"),
-    _w("INPV-17", _c(T.HOST_HEADER), cwes=("CWE-644",)),
-    _w("INPV-18", _c(T.INJECTION_PROBES, FULL, "CWE-1336"), cwes=("CWE-1336",)),
-    _w("INPV-19", _c(T.OUT_OF_BAND, PARTLY), cwes=("CWE-918",)),
+    # Forwarding headers on one GET: the Host header itself is never changed.
+    _w("INPV-17", _c(T.HOST_HEADER, PARTLY), cwes=("CWE-644",)),
+    # By GET: query parameters, the path, a few headers, cookies. A body's
+    # fields only for a function a person marked as one that reads.
+    _w(
+        "INPV-18",
+        _c(T.INJECTION_PROBES, PARTLY, "CWE-1336"),
+        _m("template"),
+        cwes=("CWE-1336",),
+    ),
+    _w(
+        "INPV-19",
+        _c(T.OUT_OF_BAND, PARTLY),
+        # An address handed to a mutation, and fetched.
+        _c(T.GRAPHQL, PARTLY, "CWE-918", sub="mutations"),
+        _m("fetch"),
+        cwes=("CWE-918",),
+    ),
     # ── Error handling ───────────────────────────────────────────────────────
+    # One request for a path that is not there, and what other tests provoke.
     _w(
         "ERRH-01",
-        _c(T.VERBOSE_ERRORS),
+        _c(T.VERBOSE_ERRORS, PARTLY),
         _c(T.INPUT_REFLECTION, PARTLY, "CWE-209", "CWE-20"),
         _i("oversized"),
         _i("unicode_text"),
@@ -342,21 +767,28 @@ CATALOG: tuple[Item, ...] = (
         _i("array_parameter"),
         cwes=("CWE-209",),
     ),
-    _w("ERRH-02", _c(T.VERBOSE_ERRORS), _c(T.GRAPHQL, PARTLY, "CWE-209"), cwes=("CWE-209",)),
+    _w(
+        "ERRH-02",
+        _c(T.VERBOSE_ERRORS, PARTLY),
+        _c(T.GRAPHQL, PARTLY, "CWE-209", sub="endpoint"),
+        cwes=("CWE-209",),
+    ),
     # ── Cryptography ─────────────────────────────────────────────────────────
     _w(
         "CRYP-01",
         _c(T.TLS_CERTIFICATE, PARTLY),
         cwes=("CWE-295", "CWE-297", "CWE-324", "CWE-326", "CWE-327", "CWE-328"),
     ),
-    _w("CRYP-02"),
+    # ZAP files its padding-oracle alert as an error message that says too much.
+    _w("CRYP-02", _za(90024, "CWE-209")),
     _w(
         "CRYP-03",
         _c(T.TRANSPORT_SECURITY, PARTLY),
         _c(T.PAGE_CONTENT, PARTLY, "CWE-319"),
         cwes=("CWE-319",),
     ),
-    _w("CRYP-04"),
+    # A token with no signature, or signed with a secret from a public list.
+    _w("CRYP-04", _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-347", "CWE-321")),
     # ── Business logic ───────────────────────────────────────────────────────
     _w(
         "BUSL-01",
@@ -364,6 +796,7 @@ CATALOG: tuple[Item, ...] = (
         *(_i(kind) for kind in (*_STATED_RULES, *_BY_PURPOSE, *input_tests.ASKED_TESTS)),
         # …and what an API's specification states of a body, asked of the function.
         _a(D.API_INPUT_VALIDATION, PARTLY, "CWE-1284", "CWE-1287"),
+        _m("value_out_of_range"),
         cwes=("CWE-602", "CWE-1284", "CWE-1287"),
     ),
     # A recorded flow, run again with one thing wrong each time
@@ -375,56 +808,142 @@ CATALOG: tuple[Item, ...] = (
         _a(D.BUSINESS_FLOW, PARTLY, "CWE-472"),
         cwes=("CWE-472",),
     ),
-    _w("BUSL-03"),
-    _w("BUSL-04"),
+    # What the application relies on and a visitor is not meant to change: a
+    # hidden, read-only or disabled field, a value an earlier step settled,
+    # a property a write does not offer.
+    _w(
+        "BUSL-03",
+        *(_i(kind) for kind in input_tests.KEPT_TESTS),
+        _a(D.BUSINESS_FLOW, PARTLY, "CWE-472"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="properties"),
+    ),
+    # A sign-in that answers later for a name that exists, and a step sent
+    # twice at the same instant.
+    _w(
+        "BUSL-04",
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-208", sub="wrong_passwords"),
+        _a(D.BUSINESS_FLOW, PARTLY, "CWE-362"),
+    ),
     _w("BUSL-05", _a(D.BUSINESS_FLOW, PARTLY, "CWE-837", "CWE-362"), cwes=("CWE-837",)),
     _w("BUSL-06", _a(D.BUSINESS_FLOW, PARTLY, "CWE-841"), cwes=("CWE-841",)),
-    _w("BUSL-07", _a(D.BRUTE_FORCE, PARTLY, "CWE-307")),
-    _w("BUSL-08", _a(D.FILE_UPLOAD_ABUSE), cwes=("CWE-434",)),
+    _w(
+        "BUSL-07",
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-307", sub="lockout"),
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-307", sub="default_passwords"),
+    ),
+    # Two upload forms, five files, and a finding only for a file served again.
+    _w("BUSL-08", _a(D.FILE_UPLOAD_ABUSE, PARTLY), cwes=("CWE-434",)),
     _w("BUSL-09", _a(D.FILE_UPLOAD_ABUSE, PARTLY)),
     # ── Client side ──────────────────────────────────────────────────────────
-    _w("CLNT-01"),
-    _w("CLNT-02"),
+    # The scan's browser, asked whether a page's own script writes a
+    # parameter into the page (scanning/dom_xss.py): only where one ran.
+    _w(
+        "CLNT-01",
+        _c(T.INPUT_REFLECTION, PARTLY, "CWE-79", sub="browser", marks="own script writes"),
+    ),
+    # …and whether a script placed in a reflecting parameter runs there. A
+    # reflection no browser confirmed is the reflection case's, not this one's.
+    _w(
+        "CLNT-02",
+        _c(
+            T.INPUT_REFLECTION,
+            PARTLY,
+            "CWE-79",
+            sub="browser",
+            marks="(confirmed in a browser)|own script writes",
+        ),
+    ),
     _w("CLNT-03", _c(T.INPUT_REFLECTION, PARTLY, "CWE-79")),
-    _w("CLNT-04", _c(T.OPEN_REDIRECT), cwes=("CWE-601",)),
+    # What the server writes: a page's script that reads the address and
+    # navigates is not loaded.
+    _w("CLNT-04", _c(T.OPEN_REDIRECT, PARTLY), _m("redirect"), cwes=("CWE-601",)),
     _w("CLNT-05"),
-    _w("CLNT-06"),
+    # A value at the start of the address a script, a frame or a link loads.
+    _w(
+        "CLNT-06",
+        _c(T.INPUT_REFLECTION, PARTLY, "CWE-79", marks="follows as an address"),
+    ),
     _w("CLNT-07", _c(T.CORS_MISCONFIG), cwes=("CWE-942", "CWE-346")),
     _w("CLNT-08"),
-    _w("CLNT-09", _c(T.SECURITY_HEADERS, PARTLY, "CWE-1021"), cwes=("CWE-1021",)),
+    # Of the headers filed under CWE-1021, the one that says who may frame
+    # the page: a missing content policy or opener policy is another case's.
+    _w(
+        "CLNT-09",
+        _c(
+            T.SECURITY_HEADERS,
+            PARTLY,
+            "CWE-1021",
+            sub="frame_options",
+            marks="x-frame-options",
+        ),
+        cwes=("CWE-1021",),
+    ),
     _w("CLNT-10"),
     _w("CLNT-11"),
-    _w("CLNT-12"),
+    # Whether the session's token is kept in the page's storage, read where
+    # the scan's browser signed in.
+    _w(
+        "CLNT-12",
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-922", sub="storage"),
+        cwes=("CWE-922",),
+    ),
     _w("CLNT-13"),
     # ── API testing ──────────────────────────────────────────────────────────
     _w("APIT-01", _c(T.GRAPHQL, PARTLY), _c(T.API_EXPOSURE, PARTLY)),
     # ── OWASP API Security Top 10 (2023) ─────────────────────────────────────
     _api(
         1,
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639", sub="object_numbers"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639", "CWE-862", "CWE-306", sub="object_writes"),
         # An object of one account under an approved function, asked for as
         # another account and as nobody (scanning/api_objects.py).
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-639"),
+        _d(OWNERSHIP, "CWE-639", "CWE-862"),
+        _m("object_of_another"),
+        _m("write_of_another"),
         cwes=("CWE-639",),
     ),
     _api(
         2,
         _a(D.BRUTE_FORCE, PARTLY),
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-347"),
-        cwes=("CWE-287", "CWE-347", "CWE-1392", "CWE-307"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-347", sub="forged_token"),
+        # The token the scan holds, read offline: its signature, its secret,
+        # its expiry.
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-347", "CWE-321", "CWE-613"),
+        cwes=("CWE-287", "CWE-347", "CWE-1392", "CWE-307", "CWE-321", "CWE-613"),
     ),
     # A property an object shows and its write does not offer, noted by one
     # run and sent back changed by a later one (scanning/api_properties.py).
-    _api(3, _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915"), cwes=("CWE-915",)),
-    _api(4, _c(T.GRAPHQL, PARTLY, "CWE-799"), cwes=("CWE-770", "CWE-799")),
+    _api(
+        3,
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="properties"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="registration"),
+        _m("property_not_offered"),
+        cwes=("CWE-915",),
+    ),
+    # Batched queries at a GraphQL endpoint: an API that has none is not asked.
+    _api(
+        4,
+        _c(T.GRAPHQL, PARTLY, "CWE-799", "CWE-770", sub="endpoint"),
+        # A list's page-size parameter asked for far more (scanning/resource_limits.py).
+        _c(T.INJECTION_PROBES, PARTLY, "CWE-770"),
+        cwes=("CWE-770", "CWE-799"),
+    ),
     _api(
         5,
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306"),
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306", sub="unauthenticated"),
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
+        _d(PERMISSION, "CWE-285", "CWE-306"),
         cwes=("CWE-285", "CWE-306", "CWE-862"),
     ),
     _api(6, _a(D.BUSINESS_FLOW, PARTLY, "CWE-841", "CWE-837", "CWE-362")),
-    _api(7, _c(T.OUT_OF_BAND, PARTLY), cwes=("CWE-918",)),
+    _api(
+        7,
+        _c(T.OUT_OF_BAND, PARTLY),
+        _c(T.GRAPHQL, PARTLY, "CWE-918", sub="mutations"),
+        _m("fetch"),
+        cwes=("CWE-918",),
+    ),
     _api(
         8,
         _c(T.SECURITY_HEADERS, PARTLY),
@@ -484,6 +1003,7 @@ _NEEDS_BY_KEY = {
     ),
     TestClass.NUCLEI.value: "a scan that includes Nuclei",
     TestClass.ZAP.value: "a scan that includes ZAP",
+    ZAP_ATTACK: "a scan with the destructive authorization in which ZAP attacks",
     DestructiveClass.API_ACCESS_CONTROL.value: (
         "a Focus scan of approved functions with the destructive authorization"
     ),
@@ -496,6 +1016,19 @@ _NEEDS_BY_KEY = {
 
 def needs(source: Source) -> str:
     """What a scan has to be for ``source`` to run in it, in a few words."""
+    part = SUBTESTS.get(source.key, {}).get(source.subtest)
+    if part is not None and part.needs:
+        return part.needs
+    if source.kind == MODEL:
+        return (
+            "a scan in which a model writes requests (the project's switch, approved for "
+            "the engagement) and asks this of the target"
+        )
+    if source.kind == DESIGN:
+        return (
+            "a scan at Active intensity or above of a target with approved design rules of "
+            "this kind, and accounts for the roles they name"
+        )
     if source.key in _NEEDS_BY_KEY:
         return _NEEDS_BY_KEY[source.key]
     if source.kind == ATTACK:
@@ -520,6 +1053,8 @@ _LABELS = {
     ENGINE: "engine",
     CRAWL: "crawl",
     CHECK: "check",
+    MODEL: "requests a model wrote",
+    DESIGN: "design rules",
 }
 
 
@@ -600,7 +1135,37 @@ def _read_one(scan: Scan, source: Source, needs_session: bool) -> tuple[str, str
         if entry.get("truncated"):
             return CUT_SHORT, "the crawl stopped at its page limit with links unvisited"
         return RAN, ""
-    entry = engines.get(source.key)
+    if source.kind == DESIGN:
+        return _read_rules(scan, source)
+    if source.kind == MODEL:
+        wrote = engines.get(composed.FAMILY)
+        tally = wrote.get("model") if isinstance(wrote, dict) else None
+        claimed = tally.get("judged") if isinstance(tally, dict) else None
+        # What a model asked is its own choice: a run tested a weakness this
+        # way only where an oracle judged a request that claimed it.
+        if not isinstance(wrote, dict) or not isinstance(claimed, dict):
+            return NOT_RUN, ""
+        if int(claimed.get(source.key) or 0) <= 0:
+            return NOT_RUN, ""
+        if not _complete(wrote):
+            return CUT_SHORT, str(wrote.get("detail") or "it did not run to the end")
+        return RAN, ""
+    if source.key == ZAP_ATTACK:
+        # ZAP reads, or it attacks: the plan says which, and the entry where
+        # it was sent (scanning/runner.py, ``_after_zap_attack``).
+        plan = scan.plan or {}
+        entry = engines.get(TestClass.ZAP.value)
+        if not isinstance(entry, dict) or not plan.get("zap_active"):
+            return NOT_RUN, ""
+        if not isinstance(entry.get("attacked"), list):
+            return NOT_RUN, ""
+        listed = plan.get("zap_active_rules")
+        if isinstance(listed, list) and source.subtest not in {str(r) for r in listed}:
+            return NOT_RUN, ""  # the plan's policy did not hold this rule
+        if not entry["attacked"]:
+            return CUT_SHORT, "ZAP was handed no request to attack"
+    else:
+        entry = engines.get(source.key)
     if not isinstance(entry, dict):
         if source.kind == ATTACK and ran_class(scan, source.key):
             # A run from before the classes kept a coverage entry: how its
@@ -610,6 +1175,9 @@ def _read_one(scan: Scan, source: Source, needs_session: bool) -> tuple[str, str
                 return RAN, ""
             if stage is not None and stage.get("state") not in (None, "pending", "skipped"):
                 return CUT_SHORT, str(stage.get("detail") or "the class did not finish")
+        return NOT_RUN, ""
+    if source.subtest and source.key != ZAP_ATTACK and not subtest_ran(source, entry)[0]:
+        # The class ran; the part of it that asks this case's question did not.
         return NOT_RUN, ""
     if not _complete(entry):
         return CUT_SHORT, str(entry.get("detail") or "it did not run to the end")
@@ -622,6 +1190,25 @@ def _read_one(scan: Scan, source: Source, needs_session: bool) -> tuple[str, str
             "this check's",
         )
     return RAN, ""
+
+
+_ASKED = ("held", "broken", "partly")
+
+
+def _read_rules(scan: Scan, source: Source) -> tuple[str, str]:
+    """The design rules of one kind, by what the run said of each
+    (``Scan.rules``): asked where one was held or broken, cut short where
+    there were some and none could be asked."""
+    said = [
+        v
+        for v in (scan.rules or {}).values()
+        if isinstance(v, dict) and v.get("kind") == source.key
+    ]
+    if not said:
+        return NOT_RUN, ""
+    if any(v.get("verdict") in _ASKED for v in said):
+        return RAN, ""
+    return CUT_SHORT, str(said[0].get("why") or "no rule of this kind could be asked")
 
 
 def read(scans: list[Scan], source: Source, needs_session: bool = False) -> Reading:
@@ -643,11 +1230,14 @@ def read(scans: list[Scan], source: Source, needs_session: bool = False) -> Read
 
 
 def _finding_is_of(f: Finding, item: Item) -> bool:
-    """Whether ``f`` is a finding of ``item``: one of its weaknesses, or
-    filed by one of its sources (as far as that source's own weaknesses
-    go)."""
-    if f.cwe and f.cwe in item.cwes:
+    """Whether ``f`` is a finding of ``item``: filed by one of its sources
+    (as far as that source's own weaknesses and marks go), or one of its
+    weaknesses whoever filed it — unless a source of the case filed it under
+    that number as something its marks say is another case's."""
+    # The case a person said it belongs to (app/routers/finding_work.py).
+    if f.test_case_id and f.test_case_id == item.id:
         return True
+    other = False
     for s in item.sources:
         if s.kind == INPUT:
             # An input-test finding names the tests behind it in its evidence.
@@ -656,9 +1246,50 @@ def _finding_is_of(f: Finding, item: Item) -> bool:
             ):
                 return True
             continue
-        if f.test_class == s.key and (not s.cwes or (f.cwe or "") in s.cwes):
+        if not _filed_by(f, s) or (s.cwes and (f.cwe or "") not in s.cwes):
+            continue
+        if not s.marks:
             return True
+        held = "\n".join((f.title or "", f.param or "", f.evidence or "")).lower()
+        if any(mark.lower() in held for mark in s.marks):
+            return True
+        # One of the case's own sources filed it, under the case's weakness
+        # number, as something else: another case's, whatever the number.
+        other = True
+    return bool(f.cwe) and f.cwe in item.cwes and not other and not _claimed_elsewhere(f, item)
+
+
+def _claimed_elsewhere(f: Finding, item: Item) -> bool:
+    """Whether a source of another case files ``f`` as that case's by its
+    marks: then the weakness number alone does not make it ``item``'s (an
+    expired token taken is the timeout case's, not the logout case's, though
+    both are CWE-613)."""
+    held = "\n".join((f.title or "", f.param or "", f.evidence or "")).lower()
+    for other in CATALOG:
+        if other.id == item.id:
+            continue
+        for s in other.sources:
+            if not s.marks or s.kind == INPUT or not _filed_by(f, s):
+                continue
+            if s.cwes and (f.cwe or "") not in s.cwes:
+                continue
+            if any(mark.lower() in held for mark in s.marks):
+                return True
     return False
+
+
+def _filed_by(f: Finding, s: Source) -> bool:
+    """Whether ``s`` is what filed ``f``, as far as a finding says."""
+    if s.kind == MODEL:
+        return f.test_class == composed.FAMILY
+    if s.kind == DESIGN:
+        # The design check files under the access matrix, and quotes its rule.
+        return f.test_class == TestClass.ACCESS_MATRIX.value and (f.evidence or "").startswith(
+            design_checks.QUOTES
+        )
+    if s.key == ZAP_ATTACK:
+        return f.test_class == TestClass.ZAP.value and zap.was_attack(f.param or "")
+    return f.test_class == s.key
 
 
 def _status(item: Item, readings: list[tuple[Source, Reading]], mark: str, found: bool) -> str:
@@ -752,6 +1383,10 @@ def status_for(
                         "kind": s.kind,
                         "label": _LABELS[s.kind],
                         "key": s.key,
+                        # The part of the class that is this case's, and the
+                        # two as one name.
+                        "subtest": s.subtest,
+                        "name": s.name,
                         "depth": s.depth,
                         "state": r.state,
                         "scan_id": str(r.scan_id) if r.scan_id else None,

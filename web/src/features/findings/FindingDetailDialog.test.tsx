@@ -49,8 +49,10 @@ const finding = (over: Partial<Finding>): Finding =>
     ...over,
   }) as Finding;
 
-/** Serves one finding; a PATCH moves it to the requested status. */
-function serve(initial: Finding) {
+/** Serves one finding; a PATCH moves it to the requested status, and a
+ *  retest recorded by hand to where its outcome takes it. `forms` keeps what
+ *  each retest by hand sent. */
+function serve(initial: Finding, forms: FormData[] = []) {
   let current = initial;
   const calls = stubApi((method, path, body) => {
     if (path === "/findings/f1" && method === "GET") return current;
@@ -61,6 +63,32 @@ function serve(initial: Finding) {
     if (path === "/findings/f1/retest" && method === "POST") {
       current = { ...current, status: "retest" };
       return current;
+    }
+    if (path === "/findings/f1/retest-options") {
+      const claimed = current.status === "fix_claimed" || current.status === "retest";
+      return { kind: "person", reason: "", pending_scan_id: null, can_close: claimed, can_reopen: claimed };
+    }
+    if (path === "/findings/f1/retests" && method === "POST") {
+      const form = body as FormData;
+      forms.push(form);
+      const before = current.status;
+      const outcome = form.get("outcome");
+      if (outcome !== "inconclusive") current = { ...current, status: outcome === "fixed" ? "closed" : "reopened" };
+      return {
+        id: "r1",
+        finding_id: "f1",
+        kind: "person",
+        outcome,
+        note: form.get("note"),
+        performed_by_name: "Priya Raman",
+        round_id: null,
+        scan_id: null,
+        status_before: before,
+        status_after: current.status,
+        created_at: "2026-11-28T09:00:00Z",
+        finished_at: "2026-11-28T09:00:00Z",
+        attachments: [],
+      };
     }
     return undefined;
   });
@@ -90,40 +118,82 @@ const currentStep = () =>
 describe("FindingDetailDialog lifecycle", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("sends a manual finding to a manual retest, since no check can be re-run", async () => {
-    const calls = serve(finding({}));
+  it("records the retest of a manual finding by hand, with what was done, since no check can be re-run", async () => {
+    const forms: FormData[] = [];
+    const calls = serve(finding({}), forms);
     open([...TRIAGE, "scans:run"]);
-    await userEvent.click(await screen.findByRole("button", { name: "Send to manual retest" }));
-    await vi.waitFor(() => expect(calls).toContain("PATCH /findings/f1"));
-    expect(calls).not.toContain("POST /findings/f1/retest");
     expect(screen.queryByRole("button", { name: /Retest this check/ })).not.toBeInTheDocument();
+    // Sending it to a manual retest without a record stays under More.
+    expect(await moreActions()).toEqual(expect.arrayContaining(["Send to manual retest"]));
+    await userEvent.click(await screen.findByRole("button", { name: /Record retest/ }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Record a retest" }));
+    expect(await dialog.findByText("Closes the finding.")).toBeInTheDocument();
+    // Words are asked for before it can be recorded.
+    expect(dialog.getByRole("button", { name: "Record retest" })).toBeDisabled();
+    await userEvent.type(dialog.getByLabelText("What was done"), "Asked for invoice 8 as the other customer: 403.");
+    await userEvent.click(dialog.getByRole("button", { name: "Record retest" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /findings/f1/retests"));
+    expect(forms[0]?.get("outcome")).toBe("fixed");
+    expect(forms[0]?.get("note")).toBe("Asked for invoice 8 as the other customer: 403.");
+    expect(calls).not.toContain("PATCH /findings/f1");
+    expect(calls).not.toContain("POST /findings/f1/retest");
+    await vi.waitFor(() => expect(currentStep()).toBe("Closed"));
   });
 
-  it("lets a manual retest be closed or reopened by hand, without a spinner or polling", async () => {
+  it("refuses an outcome a person may not record from where the finding is", async () => {
+    serve(finding({ status: "in_progress", allowed_transitions: ["fix_claimed", "assigned"] }));
+    open(TRIAGE);
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Record retest…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Record a retest" }));
+    await userEvent.type(dialog.getByLabelText("What was done"), "Asked for invoice 8 again by hand.");
+    // Nobody has claimed a fix: fixed does not close it.
+    expect(await dialog.findByText(/a fix is claimed first/)).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Record retest" })).toBeDisabled();
+    await userEvent.click(dialog.getByRole("radio", { name: "Still there" }));
+    expect(dialog.getByText("It stays in progress.")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Record retest" })).toBeEnabled();
+  });
+
+  it("asks a finding sent to a manual retest for that retest's record, without a spinner or polling", async () => {
     const calls = serve(
       finding({ status: "retest", allowed_transitions: ["closed", "in_progress", "reopened"] }),
     );
     open(TRIAGE);
     expect(await screen.findByText(/Waiting for a manual retest/)).toBeInTheDocument();
     expect(screen.queryByText(/re-running the check/)).not.toBeInTheDocument();
-    // Closing is the step suggested; reopening is the other outcome, under More.
-    expect(await moreActions()).toEqual(expect.arrayContaining(["Reopen", "Back to in progress"]));
+    // Recording the retest is the step suggested; closing or reopening without
+    // a record is under More.
+    expect(await moreActions()).toEqual(
+      expect.arrayContaining(["Close as fixed", "Reopen", "Back to in progress"]),
+    );
+    expect(screen.getByRole("button", { name: /Record retest/ })).toBeInTheDocument();
 
     // Longer than the 1.2s interval an automated retest is polled at.
     await new Promise((r) => setTimeout(r, 1500));
     expect(calls.filter((c) => c === "GET /findings/f1")).toHaveLength(1);
 
     expect(currentStep()).toBe("Fix to verify");
-    await userEvent.click(screen.getByRole("button", { name: "Close as fixed" }));
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Close as fixed" }));
     await vi.waitFor(() => expect(calls).toContain("PATCH /findings/f1"));
     await vi.waitFor(() => expect(currentStep()).toBe("Closed"));
   });
 
-  it("treats a ZAP finding as manual: the server has no one check to re-run for it", async () => {
-    serve(finding({ is_manual: false, engine: "zap", test_class: "zap", param: "10020" }));
-    open([...TRIAGE, "scans:run"]);
-    expect(await screen.findByRole("button", { name: "Send to manual retest" })).toBeInTheDocument();
+  it("goes by who the server says retests a finding: a person, or the engine", async () => {
+    const zap = { is_manual: false, engine: "zap" as const, test_class: "zap" };
+    // No built-in check covers this alert: a person retests it.
+    serve(finding({ ...zap, param: "zap-10020", retest_kind: "person", retest_reason: "no check of RiftScope's own" }));
+    const first = open([...TRIAGE, "scans:run"]);
+    expect(await screen.findByRole("button", { name: /Record retest/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Retest this check/ })).not.toBeInTheDocument();
+    first.unmount();
+    vi.unstubAllGlobals();
+    // One a built-in check covers (a missing header): the engine retests it.
+    const calls = serve(finding({ ...zap, param: "zap-10038", retest_kind: "engine" }));
+    open([...TRIAGE, "scans:run"]);
+    await userEvent.click(await screen.findByRole("button", { name: /Retest this check/ }));
+    await vi.waitFor(() => expect(calls).toContain("POST /findings/f1/retest"));
   });
 
   it("retests a Nuclei finding by its template", async () => {
@@ -217,8 +287,9 @@ describe("FindingDetailDialog lifecycle", () => {
     expect(await screen.findByText(/Waiting for someone who can run scans to retest it/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Retest this check/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send to manual retest" })).not.toBeInTheDocument();
-    // Nor is the hand-over to a manual retest under More: the check can be re-run.
-    expect(await moreActions()).toEqual(["Back to in progress", "Copy as ticket", "Copy link"]);
+    // Nor is the hand-over to a manual retest under More: the check can be
+    // re-run. A retest done by hand can be recorded for any finding.
+    expect(await moreActions()).toEqual(["Back to in progress", "Record retest…", "Copy as ticket", "Copy link"]);
   });
 });
 
@@ -253,11 +324,17 @@ describe("FindingDetailDialog · the fix note", () => {
     await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Save note" })).not.toBeInTheDocument());
   });
 
+  /** Takes the step of that name from the More menu. */
+  async function fromMore(name: string) {
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name }));
+  }
+
   it("sends an edited note with the next step, whichever it is", async () => {
     const patches = serveNote(finding({ status: "fix_claimed", fix_note: "Patched the export" }));
     open(TRIAGE);
     await userEvent.type(await screen.findByLabelText("Fix note"), " in 4.2.1");
-    await userEvent.click(screen.getByRole("button", { name: "Send to manual retest" }));
+    await fromMore("Send to manual retest");
     await vi.waitFor(() =>
       expect(patches).toEqual([{ status: "retest", fix_note: "Patched the export in 4.2.1" }]),
     );
@@ -266,7 +343,7 @@ describe("FindingDetailDialog · the fix note", () => {
   it("leaves the note out of a step when it was not edited", async () => {
     const patches = serveNote(finding({ status: "fix_claimed", fix_note: "Patched the export" }));
     open(TRIAGE);
-    await userEvent.click(await screen.findByRole("button", { name: "Send to manual retest" }));
+    await fromMore("Send to manual retest");
     await vi.waitFor(() => expect(patches).toEqual([{ status: "retest" }]));
   });
 });

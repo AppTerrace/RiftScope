@@ -23,12 +23,22 @@ Four things hold whatever you do:
 | Role | Can |
 |---|---|
 | **Admin** | Everything, including users, licensing and the installation. |
-| **Lead** | Manage projects and targets, verify ownership, run and approve scans, triage findings, accept risk, generate reports, resume after a halt. |
-| **Tester** | Run and approve scans, triage findings, add findings by hand, generate reports. |
+| **Lead** | Manage projects and targets, verify ownership, run and approve scans, triage findings, accept risk, remove a finding a person wrote, generate and release reports, resume after a halt. |
+| **Tester** | Run and approve scans, triage findings, add findings by hand, edit and add to findings, attach files, import other tools' results, generate and release reports. |
 | **Developer** | Read findings and reports; work on the findings assigned to them (start fixing, claim the fix). |
-| **Client viewer** | Read the projects, findings and reports of their own organization. Nothing else. |
+| **Client viewer** | Read the projects, findings and released reports of their own organization. Nothing else. |
 
 Admin, Lead and Tester accounts are the tester seats a license counts.
+
+### Signing in
+
+With a password, or through the firm's identity provider. Anyone with a
+password can add a second factor, a code from an authenticator app, from the
+account menu (*Second factor*): keep the ten recovery codes it shows once.
+With a lost phone, sign in with a recovery code, or ask an administrator to
+reset the factor (**Admin → Users**); a new password alone does not. Where
+the provider's groups give roles (**Admin → Sign-in**), your role is the one
+your groups give at each sign-in.
 
 ## 1. Set up the work
 
@@ -62,13 +72,41 @@ Start one from **Scans** or from the target's page.
 | Choice | Meaning |
 |---|---|
 | **Profile** | *Quick* reports High and Critical findings only. *Full* reports every severity. *Focus* tests the API functions you approved from a specification. |
-| **Intensity** | *Passive* reads the base page: a handful of requests. *Active* (the default) adds error and reflection probes. *Thorough* adds directory enumeration at a higher rate. |
+| **Intensity** | *Passive* reads the base page: a handful of requests. *Active* (the default) adds error and reflection probes. *Thorough* adds directory enumeration at a higher rate, crawls further, and looks for what no page links to: folders beneath the ones found, copies left beside the files read, and parameter names a page reads without showing them. |
 | **Engines** | Nuclei and ZAP beside the built-in checks, where the license and the installation have them. |
-| **Sign-in** | Set on the target: none, a header, a cookie, an API key, a form login, or a sign-in in a browser. Further accounts let the scan test what one user can see of another's. |
+| **Sign-in** | Set on the target: none, a header, a cookie, an API key, a form login, a sign-in in a browser, HTTP Digest, or a client certificate. Further accounts let the scan test what one user can see of another's. |
+| **Idle session** | Set on the target, under *Scan settings*: after how many minutes a session nobody uses should have ended (60 at most; empty = not tested). The scan signs one account in once more when it begins, sends nothing with that session, and asks it when everything else is done. It never waits: a scan that ends sooner says that the idle session was not asked. |
+
+A *Focus* scan needs a description of the API: on the target's page, open
+the **Function catalog** and paste or upload one. OpenAPI, Postman, a
+browser's recording (HAR), Markdown, Word, PDF, a SOAP service's WSDL, a
+GraphQL schema and a gRPC `.proto` file are read; what a file is, is told by
+what it holds. The catalog shows what was read, with any warning (a host that
+is not the target's, a description cut at 1,000 functions) — approve the
+functions a scan may ask. gRPC methods and the fields of a GraphQL schema are
+listed as *Not sent*: the engine does not test them as functions.
+
+A crawl reads up to a number of pages and links deep that Scan configuration
+sets for each intensity (Thorough reads the most). In an Active or Thorough
+scan it also fills in a search or a filter sent by GET once and reads what
+it answers. It never submits a sign-in, a form that sends a message, one
+named for what it does, or a form sent by POST.
 
 RiftScope then shows the **plan**: the checks it will run, an estimate of the
 requests it will send, and anything it will leave out and why. Nothing has
 been sent at this point.
+
+A sign-in can carry more than its method. Each is a switch under the
+target's **Login**, and each says what it does behind its ⓘ.
+
+| Setting | For |
+|---|---|
+| **Client certificate (mutual TLS)** | A target that takes no connection without a certificate. Choose the certificate and its key as PEM files. Nuclei and ZAP cannot be given a certificate: a scan of such a target does not start them, and its plan and its result say so. |
+| **Sign every request** | An API that checks a signature on each request. Choose what is signed, in which order, and the header it goes in; the secret is never sent. Nuclei and ZAP run without the signature. |
+| **Renew the token with a refresh token** | A token that ends during a scan. The scan renews it at the refresh address before it signs in again. |
+| **The code comes from: a person** | A sign-in that sends a code by SMS or e-mail. See *A scan that waits for a code* below. |
+
+A stored secret is never shown again. Leave its field empty to keep it.
 
 ## 4. Approve it
 
@@ -82,6 +120,28 @@ checked again at the moment it starts.
 **The kill switch** (on the Scans page) halts all scanning at once. What the
 scans had found is kept. Resuming is for a Lead or an Admin, or whoever
 halted it.
+
+### A scan that waits for a code
+
+A target whose sign-in sends a code to a person makes the scan stop at the
+sign-in and wait. Its page then shows **Sign-in code**, the account it signs
+in as, and the time that is left.
+
+1. Read the code where it was sent (the phone or the mailbox of that
+   account).
+2. Type it under **Sign-in code** and choose **Send code**. This is for a
+   signed-in person who may run scans; an API token cannot do it.
+3. The scan signs in and goes on.
+
+If the target turns the code down, the page asks for the code again and says
+*The last code was not accepted*. Three codes can be tried; then the sign-in
+fails.
+
+The scan waits ten minutes unless your administrator set another time. With
+no code by then the sign-in fails, and the scan with it; **Stop** ends it
+sooner. The code is passed to the scan and is not kept. A scan asks again if
+it has to sign in again, and once for each further account that signs in
+this way — so a scheduled scan of such a target needs someone at hand.
 
 ## 5. Read the result
 
@@ -121,13 +181,132 @@ A finding moves through these states:
 | Retesting | It is being checked again. |
 | Closed | Checked, and gone. |
 | Reopened | It came back, or the fix did not hold. |
-| Risk accepted | A Lead accepted the risk, with a reason and a date. |
+| Risk accepted | A Lead accepted the risk, with a reason and a date — and, where the client's person it is accepted for was named, that name. |
 | False positive | Judged not to be a weakness. |
 
 Each finding keeps the request and the answer that showed it, so that it can
 be shown to the person who has to fix it. A later scan says of each earlier
 finding whether it was **reported again**, is **no longer observed**, or was
 **not checked** this time.
+
+### Retesting a fix
+
+Every finding can be retested. How depends on what found it, and the
+finding's page offers the right action:
+
+| What found it | Retest |
+|---|---|
+| A built-in check that only reads, a Nuclei template, a check that asks as an account (the access matrix, the session check), or a passive ZAP alert that one of RiftScope's own checks also covers (headers, cookies, CORS, banners) | **Retest this check**: the engine asks again, at once, for that finding alone. |
+| A class that changes the target (SQL injection, command injection, file upload, brute force, API access control, API input validation) | **Plan a retest**: a plan of that class alone, aimed at where the finding was found. It waits for approval like any plan, and is made only where the project has destructive testing granted. |
+| A person (written by hand or imported), or anything the engine cannot ask again: the page says why | **Record retest**: you retest by hand and record what you found. |
+
+- The engine's retest of an account check's finding signs in the accounts the
+  finding names. Where one of them can no longer sign in, the retest says so
+  and moves nothing.
+- A plan's scan that ends closes the finding where the class attacked the
+  finding's place and no longer found it, and reopens it where it did. A
+  rejected plan, or one that could not reach the place, moves nothing.
+- **Record retest** (under More where it is not the main button) takes the
+  outcome — *Fixed*, *Still there* or *Could not tell* — what you did, and up
+  to five files as evidence. The files are attached to the finding, marked
+  as the retest's. A Tester, a Lead or an Admin records it, signed in: an API
+  token cannot.
+- The outcome moves the finding as a person may move it: *Fixed* closes a
+  finding whose fix is claimed, *Still there* reopens a closed one and leaves
+  an open one open, *Could not tell* moves nothing.
+- Every retest, the engine's, a plan's and yours, is listed under
+  **History → Retests** with its outcome, who and when.
+
+### A retest round
+
+The project's **Retests** tab → **Start a round** looks at several findings
+again together: those whose fix is claimed (of every target, or of one),
+every finding of a report that is still open, or the findings you choose.
+
+- The engine retests what it can by itself, one finding after the other. It
+  waits while a scan runs on a finding's target.
+- Each finding that needs a plan gets one, which waits for approval.
+- Each finding only a person can retest is listed as theirs, with **Record
+  retest** beside it.
+
+The round shows each finding as *Waiting*, *Running*, *Fixed*, *Still there*,
+*Could not tell*, *Needs a plan* or *Needs a person*, and keeps who started it
+and when. A round the kill switch or a restart stopped is resumed with **Take
+up again**. A report's JSON export carries the project's rounds
+(`retest_rounds`), each as the round's page shows it.
+
+### Writing on a finding
+
+**More → Edit** on a finding's page.
+
+- A finding **a person wrote** (by hand, or imported) can be rewritten: its
+  title, description, evidence, CWE, CVE, OWASP category, address, parameter
+  and severity. A severity that comes from a confirmed CVSS 4.0 vector is
+  changed by confirming another vector.
+- A finding **an engine filed** keeps what the engine observed. You add to
+  it, and may give it a title of your own; the engine's title stays on the
+  finding and in the report.
+- To any finding you add **steps to reproduce**, the **impact**, a
+  **remediation** (reports then print yours in place of the generated advice
+  and say a tester wrote it), **references**, and the **testing-guide case**
+  it belongs to (`WSTG-INPV-05`); the coverage matrix counts the finding for
+  that case.
+
+Every change is listed under **History** with what was changed, and kept in
+the audit log with what each field was and became. Secrets typed into the
+evidence or the steps are masked when they are saved.
+
+**Attachments** on the Details tab takes PNG and JPEG pictures, PDFs, text
+files and HAR recordings, 15 MB each and 20 a finding, each with a caption.
+The technical report prints the pictures as evidence figures. A file is kept
+as it was uploaded, with its SHA-256: nothing inside it is masked, so take
+sessions and passwords out of a recording before you attach it. Whoever may
+read the finding, a client viewer too, may download its attachments.
+
+**Rating → CVSS 3.1 by a tester** opens a calculator. The score is printed
+in reports beside the CVSS 4.0 rating, which stays the finding's severity.
+
+**Rating → EPSS**, on a finding that names a CVE: FIRST's estimate that the
+CVE is exploited in the next 30 days, its percentile, and the day it was
+made, beside **Known exploited** when CISA's catalogue lists the CVE. Both
+come with the CVE feed (the `cve-db` definitions package, from the Update
+Server's vulnerability feed), on the feed's schedule: nothing is fetched to
+show them, and an installation without the feed reads "Not known". A score
+more than 30 days old says how old it is. EPSS changes neither the severity
+nor the priority (a CVE on CISA's catalogue proposes a priority one step
+higher, as before). The technical report prints the same beside the CVE.
+
+**More → Remove** takes a finding a person wrote out of the lists and the
+reports. A Lead or an Admin does it, signed in, with a reason that the audit
+log keeps. An engine's finding is not removed: mark it a false positive.
+
+### Importing other tools' results
+
+**Import** on a target's **Findings** panel takes one file:
+
+| Tool | File |
+|---|---|
+| Burp Suite | The issues export (XML), with requests and responses in base64. |
+| ZAP | The JSON or the XML report. |
+| Nuclei | JSON lines (`-jsonl`), or the array of `-json-export`. |
+| Nessus | The `.nessus` export. |
+
+The answer counts every result of the file:
+
+- **Imported**: a new finding. It says which tool it came from and who
+  imported it, and counts as a tester's own entry: established, not a lead.
+  A person retests it (**Record retest**).
+- **Already known**: the target has a finding at the same address, for the
+  same parameter and weakness. Nothing is added; the finding notes that the
+  tool reported it too.
+- **Not this target's**: the result is on another host. It is not imported,
+  and the hosts are named.
+- **Refused**: the result could not be read as a finding, with the reason.
+  Nessus results rated *None* are the scanner's notes about the host and
+  are refused.
+
+A file over 30 MB or 5,000 results is refused whole. Nothing is sent to the
+target: an import reads the file.
 
 ## 7. Report
 
@@ -139,9 +318,66 @@ finding whether it was **reported again**, is **no longer observed**, or was
 | Technical | The full findings, with evidence and remediation. |
 | Tracker | A spreadsheet or issue-tracker export. |
 | Delta | What changed since an earlier report. |
-| Closure | The formal closure letter. |
+| Closure | The formal closure letter — headed a **status letter**, and saying so, while findings remain open. |
 
 Reports are available in English and Bahasa Indonesia.
+
+**The standards a report is held to** are the project's choice (**Settings →
+Frameworks**):
+
+- **OWASP Top 10.** A finding shows its category of both lists, 2021 and
+  2025. The technical report's table *Findings by OWASP Top 10* is of one of
+  them: 2025 for a new project, and 2021 for a project that was there before
+  the choice, until you change it.
+- **Compliance frameworks.** PCI DSS, ISO/IEC 27001, OWASP ASVS 4.0.3 and
+  5.0, MASVS for a mobile app, OJK, Bank Indonesia, the personal data
+  protection law, and BSSN's regulation 4/2021 for a government system. A
+  new project starts with ASVS 5.0; an older one keeps 4.0.3 until you
+  change it. The two versions number their chapters differently, so a
+  control always says which version it is of.
+
+A mapping aids judgement. It is not an assessor's opinion, and not legal
+advice.
+
+**Whose report it is.** A report is the testing firm's. An administrator sets
+the firm's name, logo (PNG or JPEG), contact line, confidentiality marking,
+cover text and the signatories of a letter in **Admin → Report identity**.
+With no name set, reports carry the name the license was issued to; with no
+license either, they name no author. RiftScope is named once, as what
+produced the document.
+
+**What a person writes.** On a project's Reports panel, whoever generates
+reports can write its **executive summary**, **conclusion** and
+**limitations**, in each report language. A written text stands in the
+report under the name of whoever saved it; where none is written, the
+sentences made from counts stand as before. The limitations section is always
+in the technical report: the person's text first, then what the scans' own
+records say was not tested. The AI reporter's approved draft can be taken as
+the start of an executive summary; it is in no report until a person saves
+it. The same panel lists the project's **testers** — accounts of the
+installation, with their part in the test and their qualifications — and the
+technical report prints them, a statement of what was covered for each
+target, and a timeline of activity taken from the audit log.
+
+**Draft and release.** A generated report is a **draft**: its pages are
+marked Draft, and client viewers (and anybody pinned to a client's
+organization who cannot generate reports) neither see nor download it.
+**Release** makes it what the client reads; it is a person's act, recorded
+with who and when, and an API token cannot do it. Generating the same report
+again makes the next **version**, which says what it replaces; only the
+newest version can be released, and a released report never changes. An
+administrator can require that another person than the one who generated a
+report releases it (Admin → Report identity); that is off unless turned on.
+
+**Who accepted a risk.** Reports and letters say a risk was formally
+accepted and name the account that accepted it and its role. They say the
+client accepted only where the acceptance was recorded as made on behalf of a
+named person of the client's ("Accepted on behalf of", when accepting a
+risk), and then quote that name.
+
+**Writing up elsewhere.** A technical report can be exported as **SysReptor
+JSON**: `cat file.sysreptor.json | reptor finding` creates each finding in
+the SysReptor project the client is pointed at.
 
 ## Repeating a scan
 
@@ -218,9 +454,76 @@ customer's: it goes to a model outside your installation only where the
 project's switch **Design documents may go to a model** is on. Switch it on
 only where the customer agreed.
 
+## How this stands against a standard for autonomous testing
+
+OWASP has a draft *Autonomous Penetration Testing Standard*, built on three
+things: a scope that is enforced, a person's oversight, and a record that
+can be audited. RiftScope was built on the same three before the draft
+existed, and where a customer or an auditor asks how a test that used
+automation was governed, this is the answer to give — each line names where
+to see it.
+
+| The draft asks for | In RiftScope | Where to see it |
+|---|---|---|
+| Authorization before anything is sent | Ownership verified, a signed Rules of Engagement on file, inside the window: asked when a scan is planned, approved, started, and every few seconds while it runs | The target's page says which part is missing; `docs/scan-flow.md` section 1 |
+| A scope the automation cannot leave | Every request of the built-in checks is held to the target's host, ports and resolved address before it is sent; the external engines send through a proxy that applies the same rules; an installation's own deny list stands above every project | `docs/scan-flow.md` section 3 |
+| A person's oversight | A person approves each plan, or once the limits of an engagement; never an API token. A person turns on anything that widens a project's scope | **Approvals**; the audit log |
+| No destructive action without consent | Tests that change the target need two separate authorizations, the project's and the scan's own; a plan says in capitals what it will leave behind | The plan's notes |
+| A way to stop | The kill switch halts all scanning within seconds; Stop ends one scan; a withdrawn authorization ends a running scan | **Scans** |
+| A model that cannot act alone | A model proposes; where a project allows it, a model may write a request, which the engine holds to its rules, sends and judges. Nothing a model says is a finding, and a model's doubt about a finding asks for a second look and dismisses nothing | *A model that writes requests*, above |
+| Findings that rest on evidence | Code decides what an answer showed; each finding keeps the request and the answer; what the engine was not sure of is listed apart as a lead | A finding's page; `docs/scan-flow.md` sections 12 and 13 |
+| A record that can be audited | An append-only log chained by hashes, with every plan, approval, start, stop and decision; every request a scan sent; every prompt and answer of a model | **Audit**; `GET /api/audit/export` |
+| Saying what was not tested | Coverage per check, a ledger per place, the cases left to a person | A scan's **Coverage**; a target's **Coverage** tab |
+
+The draft is not final, and RiftScope claims no conformance to it. The table
+is what to point at.
+
+## What a scan asks of bodies, of limits, and of an AI feature
+
+A scan that may not change anything also **measures and reads**: a list's
+page-size parameter is asked with a larger size to see whether the list has
+a ceiling, a GraphQL endpoint is sent one deep query and one with many
+aliases, and what a page hands out is read for serialized objects, for the
+addresses of cloud storage, and for names of the target's own domain that no
+longer resolve. Each of these is a request or two, or none: nothing is
+repeated, and nothing is asked of a storage service.
+
+A scan with **both keys** that attacks goes on to the bodies of requests
+that change something — the POST forms of the pages it attacks, what the
+pages' scripts send, and the approved functions that write. It writes a
+template expression and, where a field names a file, a path into their text
+fields; sends an XML body with an external entity and a JSON body with a
+prototype member; and sends an upload form's files also where the page's
+script sends them. Each request does what the form or the function does, and
+the plan says so before you approve it.
+
+**A target's own AI feature.** In the Function Catalog, mark a function
+**Takes a prompt** where it hands what it is sent to a language model — a
+chat, an assistant, a summary. A scan with both keys then sends it a plain
+question and three fixed instructions that ask for two made-up words joined
+into one, and nothing else. A finding means the feature followed an
+instruction hidden in a document it was asked to summarize; a lead means it
+followed one when asked, which only you can judge for what the feature is
+for. Each request is a call of the feature. Only a signed-in person can set
+the mark.
+
 ## What RiftScope leaves to you
 
 Business logic, a flow of several steps that depends on what the application
 is for, and anything that needs outside knowledge are listed for a person to
 test, not passed over. The **Coverage** tab of a target shows, area by area,
 what was tested, what was found, and what still needs a person.
+
+Read a status as what was asked, not as a verdict on the application:
+
+- **Tested, nothing found** is said of four cases only, where a scan asks
+  what the case asks: the files for crawlers, the transport-security
+  header, the browser cache and cross-origin sharing.
+- **Partly tested** is every other case a scan reaches. The line under it
+  says what a scan did, and *For a person* says what is left.
+- A case rests on the part of a test that asks its question. A scan that
+  attacked the sign-in and found no one-time-code step has not tested
+  whether a code can be skipped; a scan in which ZAP only read has tested
+  none of the cases only ZAP's attack reaches; a page's own script is tested
+  only where the scan opened pages in a browser. *To test it* says what a
+  scan would have to be.

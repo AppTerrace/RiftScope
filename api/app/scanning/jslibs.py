@@ -1,13 +1,18 @@
 """JavaScript libraries a page loads, by the version they announce, and the
 known vulnerabilities of that version.
 
-A library is identified two ways, neither of which runs it:
+A library is identified three ways, none of which runs it:
 
   - by the URL it is loaded from (``/jquery-1.12.4.min.js``,
     ``/ajax/libs/lodash.js/4.17.15/lodash.min.js``, ``jquery@3.4.1``) — which
     also works for a CDN the scan may not request;
   - by the banner comment the library's build writes into the file, when the
-    file is on the target itself and was fetched (a bundle may hold several).
+    file is on the target itself and was fetched (a bundle may hold several);
+  - by the source map such a file names, when the target serves it: the
+    banners in the original text it carries, and the versions a package
+    manager writes into its paths (:func:`from_source_map`). A library
+    bundled into the application's own file, its banner stripped, is found
+    this way.
 
 The versions are matched against :data:`BUILTIN_FEED`, a short list of
 long-standing flaws in the libraries most often left behind, in the shape of
@@ -20,6 +25,7 @@ page reaches it: a human confirms.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
@@ -305,6 +311,8 @@ class Library:
     shown: str  # as written in a report: "jQuery", "AngularJS" …
     version: str
     source: str  # how it was identified, for the evidence
+    # Other names the CVE feed may give it (a product catalogue's cve_names).
+    aliases: tuple[str, ...] = ()
 
 
 # Every run of digits has an end: a file can put five thousand of them after
@@ -320,8 +328,13 @@ class _Known:
     files: tuple[str, ...]
     # Directory names a CDN or a package manager files it under.
     folders: tuple[str, ...]
-    # The banner comment at the top of the file.
-    banner: re.Pattern[str]
+    # The banner comment at the top of the file (or one of several shapes).
+    banner: re.Pattern[str] | tuple[re.Pattern[str], ...]
+    # Other names the CVE feed may give it (a product catalogue's cve_names).
+    aliases: tuple[str, ...] = ()
+
+    def found(self, version: str, source: str) -> Library:
+        return Library(self.name, self.shown, version, source, self.aliases)
 
 
 # Banners are matched in the shape the library's own build writes them, not as
@@ -421,9 +434,11 @@ def _file_stem(filename: str) -> tuple[str, str]:
     return stem, ""
 
 
-def from_url(url: str) -> Library | None:
+def from_url(url: str, known: tuple[_Known, ...] | None = None) -> Library | None:
     """The library and version a script URL names, or None. The query string
-    is not read: a ``?ver=`` there is as often the site's own version."""
+    is not read: a ``?ver=`` there is as often the site's own version.
+    ``known``: the library table (a product catalogue's); the built-in one
+    when None."""
     if len(url) > MAX_URL:
         return None  # not an address anyone wrote by hand; nothing to learn from it
     try:
@@ -434,37 +449,41 @@ def from_url(url: str) -> Library | None:
     if not segments or not segments[-1].endswith(".js"):
         return None
     stem, version = _file_stem(segments[-1])
-    for lib in _LIBRARIES:
+    for lib in known if known is not None else _LIBRARIES:
         if stem not in lib.files:
             continue
         if version:
-            return Library(lib.name, lib.shown, version, "the file name")
+            return lib.found(version, "the file name")
         # No version in the file name: a directory may carry it, next to one
         # that names the library — /jquery/3.4.1/…, /jquery@3.4.1/…
         folders = segments[:-1]
         for i, seg in enumerate(folders):
             name, _, at = seg.partition("@")
             if at and name in lib.folders and _VERSION_ONLY.match(at):
-                return Library(lib.name, lib.shown, at.lstrip("v"), "the URL path")
+                return lib.found(at.lstrip("v"), "the URL path")
             if seg in lib.folders and i + 1 < len(folders):
                 m = _VERSION_ONLY.match(folders[i + 1])
                 if m is not None:
-                    return Library(lib.name, lib.shown, m.group(1), "the URL path")
+                    return lib.found(m.group(1), "the URL path")
         return None
     return None
 
 
-def from_banner(text: str) -> list[Library]:
+def from_banner(text: str, known: tuple[_Known, ...] | None = None) -> list[Library]:
     """The libraries whose own banner comment is in ``text``. A bundle holds
     several, each where its file was pasted in — so the whole text is read,
     not only its top."""
     found: list[Library] = []
-    for lib in _LIBRARIES:
-        m = lib.banner.search(text)
-        if m is None:
-            continue
-        version = next(g for g in m.groups() if g)
-        found.append(Library(lib.name, lib.shown, version, "the file's banner comment"))
+    for lib in known if known is not None else _LIBRARIES:
+        shapes = lib.banner if isinstance(lib.banner, tuple) else (lib.banner,)
+        for shape in shapes:
+            m = shape.search(text)
+            if m is None:
+                continue
+            version = next((g for g in m.groups() if g), "")
+            if version:
+                found.append(lib.found(version, "the file's banner comment"))
+                break
     return found
 
 
@@ -489,3 +508,78 @@ def looks_like_source_map(body: str) -> bool:
         and '"version"' in head
         and ('"sources"' in body or '"mappings"' in body)
     )
+
+
+# How much of a source map is read for libraries: so many of its sources, and
+# of the original texts it carries.
+MAX_MAP_SOURCES = 2000
+# A package's version, as npm writes one: three numbers and a pre-release tag.
+_PACKAGE_VERSION = r"(\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.]{1,40})?)"
+# pnpm keeps each package under its name and version (a scope's slash written
+# as "+"), and Yarn's cache names a package's archive the same way. npm and a
+# bundler's own paths say node_modules/<name>/ — a name, and no version.
+_PNPM_PATH = re.compile(
+    r"node_modules/\.pnpm/(@?[a-z0-9][a-z0-9._~-]{0,100}(?:\+[a-z0-9][a-z0-9._~-]{0,100})?)@"
+    + _PACKAGE_VERSION
+    + r"(?=[_(/]|$)"
+)
+# Yarn: <name>-npm-<version>-<checksum, ten hex digits>-<cache key>.zip, or a
+# folder of that name without the cache key when the package is unplugged.
+_YARN_PATH = re.compile(
+    r"\.yarn/(?:cache|unplugged)/([a-z0-9][a-z0-9._~-]{0,100})-npm-"
+    + _PACKAGE_VERSION
+    + r"-[0-9a-f]{10}(?:-[0-9a-f]{6,64}\.zip/|/)"
+)
+
+
+def _package(name: str, version: str, source: str, known: tuple[_Known, ...]) -> Library:
+    """A package by its npm name, as the library a check knows it as where it
+    knows it ("angular" on npm is AngularJS)."""
+    for lib in known:
+        if name == lib.name or name in lib.files or name in lib.folders:
+            return lib.found(version, source)
+    return Library(name, name, version, source)
+
+
+def from_source_map(text: str, known: tuple[_Known, ...] | None = None) -> list[Library]:
+    """The libraries a source map says its script was built from, each with
+    its version: from the banner comment in the original text the map
+    carries (``sourcesContent``), or from a package's path where the package
+    manager writes the version into it (pnpm, Yarn). A library named with no
+    version (``node_modules/lodash/lodash.js``) is not one: there is nothing
+    to hold against a list of affected versions. One library is reported
+    once, its banner before its path."""
+    try:
+        doc = json.loads(text)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(doc, dict):
+        return []
+    sources = doc.get("sources")
+    contents = doc.get("sourcesContent")
+    table = known if known is not None else _LIBRARIES
+    found: dict[str, Library] = {}
+    for body in contents[:MAX_MAP_SOURCES] if isinstance(contents, list) else []:
+        if isinstance(body, str):
+            for lib in from_banner(body, table):
+                found.setdefault(
+                    lib.name,
+                    Library(
+                        lib.name,
+                        lib.shown,
+                        lib.version,
+                        "the banner comment in its source map",
+                        lib.aliases,
+                    ),
+                )
+    for path in sources[:MAX_MAP_SOURCES] if isinstance(sources, list) else []:
+        if not isinstance(path, str) or len(path) > 1000:
+            continue
+        lowered = path.replace("\\", "/").lower()
+        m = _PNPM_PATH.search(lowered) or _YARN_PATH.search(lowered)
+        if m is None:
+            continue
+        name = m.group(1).replace("+", "/")
+        lib = _package(name, m.group(2), "a package path in its source map", table)
+        found.setdefault(lib.name, lib)
+    return list(found.values())

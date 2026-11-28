@@ -70,7 +70,7 @@ const IN_AREA: Record<Exclude<Filter, "all">, string> = {
 const pretty = (key: string) => key.replace(/_/g, " ");
 
 function sourceLine(s: MethodologySource): string {
-  const what = `${pretty(s.key)} (${s.label}${s.depth === "partly" ? ", covers part" : ""})`;
+  const what = `${pretty(s.name ?? s.key)} (${s.label}${s.depth === "partly" ? ", covers part" : ""})`;
   if (s.state === "ran") return `${what} — ran ${dateTime(s.at, "")}`;
   if (s.state === "cut_short") return `${what} — did not finish${s.detail ? `: ${s.detail}` : ""}`;
   return `${what} — not run`;
@@ -224,7 +224,7 @@ function CaseRow({ item, canMark, onMark }: { item: MethodologyItem; canMark: bo
           </ul>
         )}
         {ran.map((s) => (
-          <p key={`${s.kind}:${s.key}`} className="text-xs text-fg-subtle">
+          <p key={`${s.kind}:${s.key}:${s.subtest ?? ""}`} className="text-xs text-fg-subtle">
             {sourceLine(s)}
           </p>
         ))}
@@ -328,7 +328,12 @@ function MarkDialog({ target, item, onClose }: { target: TargetRow; item: Method
                 {findingId ? "A finding is recorded with this mark." : "Found something? Record it as a finding."}
               </p>
               <ManualFindingDialog
-                preset={{ target_id: target.id, description: `${item.id} — ${item.title}. ` }}
+                preset={{
+                  target_id: target.id,
+                  description: `${item.id} — ${item.title}. `,
+                  // The finding belongs to the case it was recorded from.
+                  test_case_id: item.id,
+                }}
                 trigger={
                   <Button size="sm" variant="secondary">
                     <Plus /> Record a finding

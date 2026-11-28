@@ -33,6 +33,17 @@ an internal CA.
                                   scan that holds both keys and has the class
                                   *brute force* — once for a name that does not
                                   exist, once for that account.
+  ``idle_session_minutes``        the idle-session test (scanning/
+                                  session_lifetime.py): after how many minutes
+                                  without a request a session of this target
+                                  should have ended (60 at most). Unset, no
+                                  session is left idle. Set, a scan with the
+                                  session check signs one account in once more
+                                  when it begins, sends nothing with that
+                                  session, and asks it the logged-in check when
+                                  it has done everything else — if that many
+                                  minutes have passed by then. A run never
+                                  waits for it.
 
 Stored on ``Target.scan_settings`` as JSON holding only the values that differ
 from the defaults. The rate cap is applied when a scan is planned (and shown to
@@ -68,6 +79,8 @@ MAX_EXTRA_HEADERS = 20
 MAX_HEADER_VALUE = 1000
 MAX_RESET_FIELD = 64
 MAX_RESET_ACCOUNT = 254
+# The longest a session is left alone by the idle-session test, in minutes.
+MAX_IDLE_MINUTES = 60
 
 # Headers that must not be set here: these two carry credentials (which are
 # stored encrypted, under the target's login settings, never in this plain JSON),
@@ -94,6 +107,9 @@ class TargetScanSettings(BaseModel):
     reset_field: str = Field(default="", max_length=MAX_RESET_FIELD)
     reset_account: str = Field(default="", max_length=MAX_RESET_ACCOUNT)
     reset_json: bool = False
+    # The idle-session test: minutes after which a session nobody uses should
+    # have ended (0 = the test is off).
+    idle_session_minutes: int = Field(default=0, ge=0, le=MAX_IDLE_MINUTES)
 
     @field_validator("reset_url", "reset_field", "reset_account", mode="before")
     @classmethod

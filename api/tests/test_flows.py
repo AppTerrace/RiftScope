@@ -381,7 +381,7 @@ def test_a_shop_with_every_weakness_is_found_out_four_times() -> None:
         skipped = by_cwe["CWE-841"]
         assert skipped.title == "Flow completes with a step left out"
         assert (skipped.endpoint, skipped.param) == ("/checkout/pay", "POST step")
-        assert (skipped.severity, skipped.confidence) == (Severity.HIGH, Confidence.MEDIUM)
+        assert (skipped.severity, skipped.confidence) == (Severity.MEDIUM, Confidence.MEDIUM)
         assert "Left out: POST /checkout/pay" in skipped.evidence
         twice = by_cwe["CWE-837"]
         assert twice.endpoint == "/coupon" and "applied again" in twice.description

@@ -84,7 +84,30 @@ describe("TargetScanSettingsPanel", () => {
       reset_field: "",
       reset_account: "",
       reset_json: false,
+      idle_session_minutes: 0,
     });
+  });
+
+  it("takes the wait of the idle-session test in whole minutes, an hour at most", async () => {
+    const calls = renderPanel(target());
+    const save = screen.getByRole("button", { name: "Save" });
+    const wait = screen.getByLabelText("Idle session should end after (minutes)");
+    await userEvent.type(wait, "90");
+    expect(screen.getByText(/Whole minutes, 1 to 60/)).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await userEvent.clear(wait);
+    await userEvent.type(wait, "15");
+    expect(screen.queryByText(/Whole minutes, 1 to 60/)).not.toBeInTheDocument();
+    await userEvent.click(save);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]?.body).toMatchObject({ idle_session_minutes: 15 });
+    // How the test runs is a click away, not a paragraph under the field.
+    expect(screen.getByText(/never waits for it/)).not.toBeVisible();
+  });
+
+  it("shows a stored wait", () => {
+    renderPanel(target({ idle_session_minutes: 30 }));
+    expect(screen.getByLabelText("Idle session should end after (minutes)")).toHaveValue(30);
   });
 
   it("takes a reset test whole or not at all, and says that it sends a mail", async () => {

@@ -1,0 +1,27 @@
+{
+ "standard": "Peraturan Badan Siber dan Sandi Negara Nomor 4 Tahun 2021 tentang Pedoman Manajemen Keamanan Informasi Sistem Pemerintahan Berbasis Elektronik dan Standar Teknis dan Prosedur Keamanan Sistem Pemerintahan Berbasis Elektronik",
+ "promulgated": "Berita Negara Republik Indonesia Tahun 2021 Nomor 541 (ditetapkan 19 Mei 2021, diundangkan 21 Mei 2021)",
+ "source": "https://wiki.pekalongankota.go.id/files/peraturan/salinan-peraturan-bssn-nomor-4-tahun-2021_bookmarked.pdf",
+ "source_sha256": "eefaa20ec8866cffba9814de3089cb38ea8f1f52e3f62dba30ff2d0d86fb02ea",
+ "official": "https://peraturan.go.id/files/bn541-2021.pdf",
+ "retrieved": "2026-11-28",
+ "note": "Read in a copy of the regulation as promulgated (30 pages), served by a city government's site: the state gazette's own address and BSSN's did not answer the session that read it. What is listed is where each provision stands: the security test of Pasal 25 ayat (4), the thirteen functions of the web-application standard in Pasal 26 as the regulation names them, and for each the paragraph of Pasal 27 that holds its procedures and how many it lists. The wording of the procedures is in the source.",
+ "testing": {
+  "Ps. 25(4)": "Aplikasi SPBE harus dilakukan pengujian keamanan setiap periode tertentu (huruf a sampai e; huruf c: pemindaian otomatis dan/atau pengujian penetrasi sistem)"
+ },
+ "functions": {
+  "Ps. 26(a)": {"name": "autentikasi", "procedures": "Pasal 27 ayat (1)", "count": 7},
+  "Ps. 26(b)": {"name": "manajemen sesi", "procedures": "Pasal 27 ayat (2)", "count": 7},
+  "Ps. 26(c)": {"name": "persyaratan kontrol akses", "procedures": "Pasal 27 ayat (3)", "count": 4},
+  "Ps. 26(d)": {"name": "validasi input", "procedures": "Pasal 27 ayat (4)", "count": 8},
+  "Ps. 26(e)": {"name": "kriptografi pada verifikasi statis", "procedures": "Pasal 27 ayat (5)", "count": 4},
+  "Ps. 26(f)": {"name": "penanganan eror dan pencatatan log", "procedures": "Pasal 27 ayat (6)", "count": 7},
+  "Ps. 26(g)": {"name": "proteksi data", "procedures": "Pasal 27 ayat (7)", "count": 7},
+  "Ps. 26(h)": {"name": "keamanan komunikasi", "procedures": "Pasal 27 ayat (8)", "count": 4},
+  "Ps. 26(i)": {"name": "pengendalian kode berbahaya", "procedures": "Pasal 27 ayat (9)", "count": 5},
+  "Ps. 26(j)": {"name": "logika bisnis", "procedures": "Pasal 27 ayat (10)", "count": 5},
+  "Ps. 26(k)": {"name": "file", "procedures": "Pasal 27 ayat (11)", "count": 5},
+  "Ps. 26(l)": {"name": "keamanan API dan web service", "procedures": "Pasal 27 ayat (12)", "count": 7},
+  "Ps. 26(m)": {"name": "keamanan konfigurasi", "procedures": "Pasal 27 ayat (13)", "count": 5}
+ }
+}

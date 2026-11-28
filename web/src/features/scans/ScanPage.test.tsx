@@ -415,6 +415,43 @@ describe("a scan's page · a run under way", () => {
   });
 });
 
+describe("a scan's page · a run that broke off", () => {
+  const BROKE_OFF = {
+    ...DONE,
+    id: "s5",
+    status: "failed",
+    error: "Interrupted: the scan executor 'worker' stopped responding. Plan the scan again.",
+    timeline: [
+      { key: "crawl", kind: "crawl", state: "done", started_at: null, seconds: 30, requests: 40, detail: "" },
+      { key: "security_headers", kind: "check", state: "done", started_at: null, seconds: 3, requests: 12, detail: "" },
+      { key: "injection_probes", kind: "check", state: "failed", started_at: null, seconds: 9, requests: 50, detail: "" },
+      { key: "open_redirect", kind: "check", state: "skipped", started_at: null, seconds: null, requests: 0, detail: "" },
+      { key: "store", kind: "store", state: "skipped", started_at: null, seconds: null, requests: 0, detail: "" },
+    ],
+  } as unknown as ScanPageData;
+
+  it("offers to plan the checks it did not finish, and opens the new plan", async () => {
+    const asked: string[] = [];
+    serve(BROKE_OFF, (method, path) => {
+      if (method !== "POST" || path !== "/scans/s5/resume") return undefined;
+      asked.push(path);
+      return { ...BROKE_OFF, id: "s6", status: "awaiting_approval" };
+    });
+    open(BROKE_OFF);
+    const resume = await screen.findByRole("button", { name: "Resume (2 checks left)" });
+    expect(screen.getByRole("button", { name: "About resuming a scan" })).toBeInTheDocument();
+    await userEvent.click(resume);
+    await vi.waitFor(() => expect(asked).toEqual(["/scans/s5/resume"]));
+  });
+
+  it("offers nothing to someone who may not run scans, nor for a run that finished", async () => {
+    serve(BROKE_OFF);
+    open(BROKE_OFF, ["targets:read"]);
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("button", { name: /Resume/ })).not.toBeInTheDocument();
+  });
+});
+
 describe("a scan's page · one that cannot be read", () => {
   it("says so and leads back to Scans", async () => {
     stubApi(() => undefined);

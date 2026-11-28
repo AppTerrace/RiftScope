@@ -15,6 +15,12 @@ os.environ.setdefault("RS_TRUST_DEV_VENDOR_KEY", "true")
 # at Less — is tested by setting it (tests/test_ai_levels.py and
 # tests/test_ai_level_service.py).
 os.environ.setdefault("RS_AI_LEVEL", "full")
+# A Full scan planned with nothing said about a crawl checks the base address
+# alone here, as every Full scan did before one crawled by default: most tests
+# plan a scan to look at one check on one page, and say when they want a
+# crawl. That an installation's Full scan crawls, and a Quick scan does not,
+# is tested by setting it (tests/test_scan_defaults.py).
+os.environ.setdefault("RS_SCAN_FULL_CRAWLS", "false")
 
 import pytest
 from alembic.config import Config
@@ -62,7 +68,9 @@ _ALL_TABLES = (
     # checks said of each package hangs off nothing either.
     "definition_package_status, "
     # What the callback listener heard, and its own heartbeat (app/oast).
-    "oob_hits, oob_listener"
+    "oob_hits, oob_listener, "
+    # How far the audit log was pushed: its ids start again with the log's.
+    "audit_forward_state"
 )
 
 

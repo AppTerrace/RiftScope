@@ -314,6 +314,10 @@ LEFT: dict[str, dict[str, str]] = {
         "Cari nama-nama situs di mesin pencari dan hosting kode: tidak ada yang ditanyakan "
         "kepada target, jadi tidak ada pemindaian yang melakukannya.",
     ),
+    "WSTG-INFO-02": _t(
+        "A server that names itself in no header: a scan reads four headers of one page, and does not tell a server by how it answers.",
+        "Server yang tidak menyebut dirinya di header mana pun: pemindaian membaca empat header dari satu halaman, dan tidak mengenali server dari cara ia menjawab.",
+    ),
     "WSTG-INFO-04": _t(
         "Other host names on the same address, and applications under paths nothing links to.",
         "Nama host lain pada alamat yang sama, dan aplikasi di bawah path yang tidak "
@@ -324,10 +328,8 @@ LEFT: dict[str, dict[str, str]] = {
         "Baca komentar dan metadata pada halaman itu sendiri.",
     ),
     "WSTG-INFO-06": _t(
-        "Views that only appear after a click, and requests a script sends that the crawl "
-        "did not see.",
-        "Tampilan yang baru muncul setelah diklik, dan permintaan yang dikirim skrip yang "
-        "tidak terlihat oleh perayapan.",
+        "Views and requests that only appear after a click or a form a person fills in. A crawl that opens pages in a browser sees the requests their scripts send as they load; one that does not sees none of them.",
+        "Tampilan dan permintaan yang baru muncul setelah diklik atau setelah formulir diisi orang. Perayapan yang membuka halaman di peramban melihat permintaan yang dikirim skrip saat halaman dimuat; perayapan tanpa peramban tidak melihatnya.",
     ),
     "WSTG-INFO-07": _t(
         "Walk the application's workflows as each role: a crawl follows links, not purposes.",
@@ -366,30 +368,34 @@ LEFT: dict[str, dict[str, str]] = {
         "Nama-nama khas aplikasi ini: pemindaian hanya meminta path yang ada di daftarnya.",
     ),
     "WSTG-CONF-05": _t(
-        "Administration pages under names of the application's own, and on other ports.",
-        "Halaman administrasi dengan nama khas aplikasi, dan pada port lain.",
+        "Administration pages under names of the application's own that no page, script or account of the scan leads to, and on other ports: a scan reads the paths the pages' scripts name and asks for a higher account's pages as a lower one.",
+        "Halaman administrasi dengan nama khas aplikasi yang tidak dituju halaman, skrip, atau akun pemindaian mana pun, dan pada port lain: pemindaian membaca path yang disebut skrip halaman dan meminta halaman akun lebih tinggi sebagai akun lebih rendah.",
+    ),
+    "WSTG-CONF-06": _t(
+        "Send the methods themselves, and the headers that override one: a scan sends one OPTIONS request and reads which methods the server says it accepts.",
+        "Kirim metode-metode itu sendiri, dan header yang menimpa metode: pemindaian mengirim satu permintaan OPTIONS dan membaca metode apa yang menurut server diterimanya.",
     ),
     "WSTG-CONF-08": _t(
-        "Look for crossdomain.xml and clientaccesspolicy.xml and read what they allow.",
-        "Cari crossdomain.xml dan clientaccesspolicy.xml dan baca apa yang diizinkannya.",
+        "Whether the domains a crossdomain.xml or clientaccesspolicy.xml names should read the site's answers: a scan reads both files and reports a policy that lets any domain read; ZAP's attack, in a scan that carries the destructive authorization, asks for them too.",
+        "Apakah domain yang disebut crossdomain.xml atau clientaccesspolicy.xml boleh membaca jawaban situs: pemindaian membaca kedua file dan melaporkan kebijakan yang mengizinkan domain mana pun membaca; serangan ZAP, dalam pemindaian dengan otorisasi destruktif, juga memintanya.",
     ),
     "WSTG-CONF-09": _t(
         "Needs access to the server: not something a request can show.",
         "Memerlukan akses ke server: bukan sesuatu yang dapat ditunjukkan oleh permintaan.",
     ),
     "WSTG-CONF-10": _t(
-        "List the organisation's subdomains and check where each points.",
-        "Daftar subdomain organisasi dan periksa ke mana masing-masing mengarah.",
+        "Whether a name that points at a service nobody holds can be claimed: a scan looks up the names under the target's own domain that its pages and scripts lead to (20 at most) and reports one that does not resolve; it asks no hosting provider.",
+        'Apakah nama yang menunjuk ke layanan yang tidak dimiliki siapa pun dapat diklaim: pemindaian mencari nama di bawah domain target sendiri yang dituju halaman dan skripnya (paling banyak 20) dan melaporkan nama yang tidak dapat diresolusi; pemindaian tidak bertanya kepada penyedia hosting mana pun.',
     ),
+
     "WSTG-CONF-11": _t(
-        "Find the storage buckets the application uses and ask each what it lets anyone read "
-        "or write.",
-        "Temukan bucket penyimpanan yang dipakai aplikasi dan periksa apa yang boleh dibaca "
-        "atau ditulis siapa pun.",
+        'What each storage bucket lets anyone read or write: a scan lists the storage addresses the pages and scripts name, and asks nothing of them.',
+        'Apa yang boleh dibaca atau ditulis siapa pun di setiap bucket penyimpanan: pemindaian mendaftar alamat penyimpanan yang disebut halaman dan skrip, dan tidak menanyakan apa pun kepadanya.',
     ),
+
     "WSTG-IDNT-01": _t(
-        "Compare what each role is meant to do with what it can do.",
-        "Bandingkan apa yang semestinya dilakukan setiap peran dengan apa yang dapat dilakukannya.",
+        "Compare what each role is meant to do with what it can do, for the roles and functions no design rule names and for functions that write: a scan asks the permission rules of an approved design document as each account, with GET, and for a higher account's pages as a lower one.",
+        "Bandingkan apa yang semestinya dilakukan setiap peran dengan apa yang dapat dilakukannya, untuk peran dan fungsi yang tidak disebut aturan desain mana pun dan untuk fungsi yang menulis: pemindaian menanyakan aturan izin dari dokumen desain yang disetujui sebagai tiap akun, dengan GET, dan meminta halaman akun lebih tinggi sebagai akun lebih rendah.",
     ),
     "WSTG-IDNT-02": _t(
         "Register as a person would: who may, with what identity, and what is checked.",
@@ -439,9 +445,10 @@ LEFT: dict[str, dict[str, str]] = {
         "apa yang ditautkan bagi salah satu akunnya.",
     ),
     "WSTG-ATHN-05": _t(
-        "How 'remember me' keeps a visitor signed in, and what it stores.",
-        "Bagaimana 'ingat saya' menjaga pengunjung tetap masuk, dan apa yang disimpannya.",
+        "What someone who takes a remember-me cookie can do with it: where the login form offers the box, a scan signs in once more with it ticked and reads whether the cookie holds the password or the account's name, and whether it lacks a flag the session cookie has.",
+        "Apa yang dapat dilakukan orang yang mengambil cookie 'ingat saya': bila formulir masuk menawarkan kotaknya, pemindaian masuk sekali lagi dengan kotak dicentang dan membaca apakah cookie memuat kata sandi atau nama akun, dan apakah cookie tidak memiliki tanda yang dimiliki cookie sesi.",
     ),
+
     "WSTG-ATHN-07": _t(
         "Try weak passwords where one is set: a scan never sets a password.",
         "Coba kata sandi lemah di tempat kata sandi ditetapkan: pemindaian tidak pernah "
@@ -452,13 +459,8 @@ LEFT: dict[str, dict[str, str]] = {
         "Apakah pertanyaan dapat ditebak atau dicari jawabannya.",
     ),
     "WSTG-ATHN-09": _t(
-        "Walk the change and reset flows: tokens, links, what the old password is asked for. "
-        "A scan reads no mail: of a reset it sees only whether the form tells an account "
-        "that exists from one that does not, which is the case of account enumeration.",
-        "Telusuri alur penggantian dan pengaturan ulang: token, tautan, kapan kata sandi lama "
-        "diminta. Pemindaian tidak membaca surel: dari pengaturan ulang ia hanya melihat "
-        "apakah formulir membedakan akun yang ada dari yang tidak ada, yaitu kasus enumerasi "
-        "akun.",
+        "Walk the change and reset flows: tokens, links, what the old password is asked for. A scan reads no mail: of a reset it sees only whether the form tells an account that exists from one that does not, which is the case of account enumeration. With the destructive authorization and two accounts that sign in through a form, it sends an approved function that sets a password for one account as the other, and asks whether a session opened before the change is still signed in.",
+        "Telusuri alur penggantian dan pengaturan ulang: token, tautan, kapan kata sandi lama diminta. Pemindaian tidak membaca surel: dari pengaturan ulang ia hanya melihat apakah formulir membedakan akun yang ada dari yang tidak ada, yaitu kasus enumerasi akun. Dengan otorisasi destruktif dan dua akun yang masuk melalui formulir, pemindaian mengirim fungsi yang disetujui yang menetapkan kata sandi satu akun sebagai akun lainnya, dan menanyakan apakah sesi yang dibuka sebelum penggantian masih masuk.",
     ),
     "WSTG-ATHN-10": _t(
         "Mobile sites, apps, call centres and older interfaces that sign the same users in.",
@@ -466,22 +468,16 @@ LEFT: dict[str, dict[str, str]] = {
         "pengguna yang sama.",
     ),
     "WSTG-ATHZ-01": _t(
-        "Parameters that name a file in a body or a cookie, and encodings a filter lets through.",
-        "Parameter yang menyebut berkas di badan permintaan atau cookie, dan pengodean yang "
-        "lolos dari filter.",
+        "Parameters that name a file in the body of a request that writes, and encodings a filter lets through: a scan writes its two proof paths into query parameters, the path, cookies and a few headers, by GET.",
+        "Parameter yang menyebut berkas di badan permintaan yang menulis, dan pengodean yang lolos dari filter: pemindaian menulis dua path buktinya ke parameter kueri, path, cookie, dan beberapa header, dengan GET.",
     ),
     "WSTG-ATHZ-02": _t(
-        "Roles the scan was given no account for, and what a role may do rather than see: "
-        "a scan asks, with GET, for the pages a higher account is linked to as each lower "
-        "one, and sends no form as another role.",
-        "Peran yang akunnya tidak diberikan kepada pemindaian, dan apa yang boleh dilakukan "
-        "suatu peran, bukan hanya dilihatnya: pemindaian meminta, dengan GET, halaman yang "
-        "ditautkan bagi akun lebih tinggi sebagai tiap akun di bawahnya, dan tidak mengirim "
-        "formulir sebagai peran lain.",
+        "Roles the scan was given no account for, and what a role may do in the pages rather than see: a scan asks, with GET, for the pages a higher account is linked to as each lower one, and sends no page's form as another role. With the destructive authorization and approved functions it sends a function that writes to a higher account's object as a lower one.",
+        "Peran yang akunnya tidak diberikan kepada pemindaian, dan apa yang boleh dilakukan suatu peran di halaman, bukan hanya dilihatnya: pemindaian meminta, dengan GET, halaman yang ditautkan bagi akun lebih tinggi sebagai tiap akun di bawahnya, dan tidak mengirim formulir halaman sebagai peran lain. Dengan otorisasi destruktif dan fungsi yang disetujui, pemindaian mengirim fungsi yang menulis ke objek akun lebih tinggi sebagai akun lebih rendah.",
     ),
     "WSTG-ATHZ-03": _t(
-        "Whether a user can give themselves a higher role.",
-        "Apakah pengguna dapat memberi dirinya peran yang lebih tinggi.",
+        "Whether a user can give themselves a higher role through a page's form — a profile, a setting: a scan sends a role or another property only to approved API functions, at registration and where an object shows a property its write does not offer.",
+        "Apakah pengguna dapat memberi dirinya peran lebih tinggi melalui formulir halaman — profil, pengaturan: pemindaian mengirim peran atau properti lain hanya ke fungsi API yang disetujui, saat pendaftaran dan bila objek menampilkan properti yang tidak ditawarkan fungsi tulisnya.",
     ),
     "WSTG-ATHZ-04": _t(
         "Objects named in forms and in requests a script sends, and objects neither account "
@@ -494,31 +490,27 @@ LEFT: dict[str, dict[str, str]] = {
         "bawah fungsi API yang disetujui sebagai akun lain dan untuk nomor bertetangga.",
     ),
     "WSTG-SESS-01": _t(
-        "How unpredictable the identifier is, and what it encodes: a scan reads a token's "
-        "algorithm, its expiry and whether a well-known secret signs it, and judges no "
-        "identifier's randomness.",
-        "Seberapa sulit pengenal sesi ditebak, dan apa yang dikodekan di dalamnya: "
-        "pemindaian membaca algoritma token, masa berlakunya, dan apakah token ditandatangani "
-        "dengan rahasia yang umum dikenal, tetapi tidak menilai keacakan pengenal.",
+        "How unpredictable the identifier is beyond what two samples show, and what a holder can change in a token: a scan reads a token's algorithm, its expiry and whether a well-known secret signs it, compares the identifiers of two sign-ins (counting, alike, holding the account's name or the time), and, with the destructive authorization and a bearer token, sends the scan's own token with its key confused, its kid or embedded key replaced and its account claim changed.",
+        'Seberapa sulit pengenal ditebak di luar apa yang ditunjukkan dua sampel, dan apa yang dapat diubah pemegang token: pemindaian membaca algoritma token, masa berlakunya, dan apakah token ditandatangani dengan rahasia yang umum dikenal, membandingkan pengenal dari dua kali masuk (berurutan, mirip, memuat nama akun atau waktu), dan, dengan otorisasi destruktif dan token bearer, mengirim token pemindaian sendiri dengan kunci yang dikacaukan, kid atau kunci tertanam yang diganti, dan klaim akun yang diubah.',
+    ),
+
+    "WSTG-SESS-02": _t(
+        "A cookie's Domain, Path and lifetime, and cookies set anywhere but on the first pages and at sign-in: a scan reads Secure, HttpOnly, SameSite and the __Host- prefix of those.",
+        "Domain, Path, dan masa berlaku cookie, serta cookie yang ditetapkan di luar halaman pertama dan proses masuk: pemindaian membaca Secure, HttpOnly, SameSite, dan awalan __Host- dari cookie tersebut.",
     ),
     "WSTG-SESS-03": _t(
-        "Whether an identifier an attacker chose is taken — one put into the address or "
-        "set from another host: a scan sees whether signing in issues a new one.",
-        "Apakah pengenal yang dipilih penyerang diterima — yang diletakkan di alamat atau "
-        "ditetapkan dari host lain: pemindaian melihat apakah proses masuk menerbitkan "
-        "pengenal baru.",
+        "Whether an identifier an attacker chose is taken — one put into the address or set from another host: a scan sees whether signing in through a form issues a new one, and does not ask a login that hands out a token.",
+        "Apakah pengenal yang dipilih penyerang diterima — yang diletakkan di alamat atau ditetapkan dari host lain: pemindaian melihat apakah proses masuk melalui formulir menerbitkan pengenal baru, dan tidak menanyakannya pada proses masuk yang memberikan token.",
     ),
     "WSTG-SESS-04": _t(
         "Identifiers in addresses, in logs and in what a proxy keeps.",
         "Pengenal di alamat, di log, dan pada apa yang disimpan proxy.",
     ),
     "WSTG-SESS-05": _t(
-        "Forms a plan of input tests did not include, and requests a page's script sends: "
-        "a scan sends the planned forms without their token and as another site would.",
-        "Formulir yang tidak termasuk dalam rencana uji masukan, dan permintaan yang dikirim "
-        "skrip halaman: pemindaian mengirim formulir yang direncanakan tanpa tokennya dan "
-        "seperti situs lain mengirimnya.",
+        "Forms a plan of input tests did not include, and requests a page's script sends: a scan sends the planned forms without their token and as another site would, and reads a sign-in through an identity provider, where its browser traced one, for an authorization request with neither state nor a code challenge.",
+        'Formulir yang tidak termasuk dalam rencana uji masukan, dan permintaan yang dikirim skrip halaman: pemindaian mengirim formulir yang direncanakan tanpa tokennya dan seperti situs lain mengirimnya, dan membaca proses masuk melalui penyedia identitas, bila perambannya menelusurinya, untuk permintaan otorisasi tanpa state maupun code challenge.',
     ),
+
     "WSTG-SESS-06": _t(
         "A logout that is a button or a script's request, and every other place the "
         "session lives (a refresh token, a second cookie): a scan follows a logout link "
@@ -528,9 +520,10 @@ LEFT: dict[str, dict[str, str]] = {
         "sendiri lalu mengirim sekali lagi apa yang dipegangnya.",
     ),
     "WSTG-SESS-07": _t(
-        "How long an idle session lasts: it takes waiting.",
-        "Berapa lama sesi yang diam bertahan: perlu menunggu.",
+        "How long an idle session lasts beyond what one run waits: a scan reads whether a token carries an expiry and how long it says it is good for; where the target's settings state an idle time (60 minutes at most), it asks a session left unused since the run began when the run ends; with the destructive authorization, it sends a token whose expiry is past.",
+        'Berapa lama sesi yang diam bertahan di luar waktu tunggu satu pemindaian: pemindaian membaca apakah token memiliki masa berlaku dan berapa lama token menyatakan dirinya berlaku; bila pengaturan target menyebut waktu diam (paling lama 60 menit), pemindaian menanyakan sesi yang tidak dipakai sejak pemindaian dimulai saat pemindaian berakhir; dengan otorisasi destruktif, pemindaian mengirim token yang masa berlakunya sudah lewat.',
     ),
+
     "WSTG-SESS-08": _t(
         "Whether one flow's session variable is trusted by another.",
         "Apakah variabel sesi satu alur dipercaya oleh alur lain.",
@@ -540,9 +533,8 @@ LEFT: dict[str, dict[str, str]] = {
         "Apakah cookie curian sudah cukup dari alamat atau peramban lain.",
     ),
     "WSTG-INPV-01": _t(
-        "Inputs sent in a POST body, a header or a cookie, and contexts that need a click.",
-        "Masukan yang dikirim di badan POST, header, atau cookie, dan konteks yang memerlukan "
-        "klik.",
+        "Inputs in the body of a request no planned form sends, and contexts that need a click: a scan asks query parameters, the path, cookies and a few headers by GET, and the fields of the forms in an approved plan of input tests.",
+        "Masukan di badan permintaan yang tidak dikirim formulir terencana mana pun, dan konteks yang memerlukan klik: pemindaian menanyakan parameter kueri, path, cookie, dan beberapa header dengan GET, serta field formulir dalam rencana uji masukan yang disetujui.",
     ),
     "WSTG-INPV-02": _t(
         "Where a stored value is shown that the scan does not read: to other users, in an "
@@ -552,8 +544,8 @@ LEFT: dict[str, dict[str, str]] = {
         "perayapannya.",
     ),
     "WSTG-INPV-03": _t(
-        "Ask protected pages with another method and see whether the check still holds.",
-        "Minta halaman terlindungi dengan metode lain dan lihat apakah pemeriksaan tetap berlaku.",
+        "Ask protected pages with every other method and see whether the check still holds: a scan with two accounts asks a page refused to one of them again by HEAD; ZAP's attack sends a form's POST as GET and asks a refused page again in other spellings.",
+        "Minta halaman terlindungi dengan setiap metode lain dan lihat apakah pemeriksaan tetap berlaku: pemindaian dengan dua akun meminta lagi dengan HEAD halaman yang ditolak bagi salah satunya; serangan ZAP mengirim POST formulir sebagai GET dan meminta lagi halaman yang ditolak dengan ejaan lain.",
     ),
     "WSTG-INPV-04": _t(
         "Which value each layer reads when a parameter comes twice: a scan sends it twice "
@@ -562,24 +554,24 @@ LEFT: dict[str, dict[str, str]] = {
         "mengirimnya dua kali dan hanya melaporkan kegagalan.",
     ),
     "WSTG-INPV-05": _t(
-        "Second-order injection, and inputs in headers, cookies and JSON bodies.",
-        "Injeksi orde kedua, dan masukan di header, cookie, dan badan JSON.",
+        "Second-order injection, and a database that gives no error, no difference and no pause to read. With the destructive authorization a scan writes into forms, links, the path, cookies, a few headers and the fields of a body a page's script sends; without it, it reads the errors its markers provoke.",
+        "Injeksi orde kedua, dan basis data yang tidak memberi kesalahan, perbedaan, atau jeda untuk dibaca. Dengan otorisasi destruktif pemindaian menulis ke formulir, tautan, path, cookie, beberapa header, dan field badan yang dikirim skrip halaman; tanpa itu, pemindaian membaca kesalahan yang dipicu penandanya.",
     ),
     "WSTG-INPV-06": _t(
-        "Where the application searches a directory: filter characters in those inputs.",
-        "Di tempat aplikasi mencari di direktori: karakter filter pada masukan tersebut.",
+        "Where the application searches a directory: filter characters in those inputs. Only ZAP's attack sends them.",
+        "Di tempat aplikasi mencari di direktori: karakter filter pada masukan tersebut. Hanya serangan ZAP yang mengirimnya.",
     ),
     "WSTG-INPV-07": _t(
-        "Where the application takes XML: entities, external references, injected elements.",
-        "Di tempat aplikasi menerima XML: entitas, referensi eksternal, elemen yang disisipkan.",
+        "Where the application takes XML: entities, external references, injected elements. Only ZAP's attack sends them, to the requests it is handed.",
+        "Di tempat aplikasi menerima XML: entitas, referensi eksternal, elemen yang disisipkan. Hanya serangan ZAP yang mengirimnya, ke permintaan yang diserahkan kepadanya.",
     ),
     "WSTG-INPV-08": _t(
-        "Whether the server runs include directives written into a page.",
-        "Apakah server menjalankan direktif include yang ditulis ke halaman.",
+        "Whether the server runs include directives written into a page. Only ZAP's attack asks.",
+        "Apakah server menjalankan direktif include yang ditulis ke halaman. Hanya serangan ZAP yang menanyakannya.",
     ),
     "WSTG-INPV-09": _t(
-        "Where the application queries XML data: quotes and conditions in those inputs.",
-        "Di tempat aplikasi menanyakan data XML: tanda kutip dan kondisi pada masukan tersebut.",
+        "Where the application queries XML data: quotes and conditions in those inputs. Only ZAP's attack sends them.",
+        "Di tempat aplikasi menanyakan data XML: tanda kutip dan kondisi pada masukan tersebut. Hanya serangan ZAP yang mengirimnya.",
     ),
     "WSTG-INPV-10": _t(
         "Where the application sends or reads mail: line breaks and commands in those inputs.",
@@ -591,8 +583,8 @@ LEFT: dict[str, dict[str, str]] = {
         "Kode pada masukan yang dievaluasi, dan berkas yang disertakan dari host lain.",
     ),
     "WSTG-INPV-12": _t(
-        "Inputs in headers, cookies and JSON bodies; blind injection with no pause to measure.",
-        "Masukan di header, cookie, dan badan JSON; injeksi buta tanpa jeda yang dapat diukur.",
+        "Blind injection with no pause to measure and no echo to read, and inputs no page and no approved function shows: a scan writes into forms, links, the path, cookies, a few headers and the fields of a body a page's script sends.",
+        "Injeksi buta tanpa jeda yang dapat diukur dan tanpa gema yang dapat dibaca, serta masukan yang tidak ditampilkan halaman atau fungsi yang disetujui mana pun: pemindaian menulis ke formulir, tautan, path, cookie, beberapa header, dan field badan yang dikirim skrip halaman.",
     ),
     "WSTG-INPV-13": _t(
         "Format directives in inputs handled by native code.",
@@ -611,11 +603,27 @@ LEFT: dict[str, dict[str, str]] = {
         "Needs a view of the server's own traffic: done with the owner.",
         "Memerlukan pandangan atas lalu lintas server itu sendiri: dilakukan bersama pemilik.",
     ),
+    "WSTG-INPV-17": _t(
+        "The Host header itself, and what is built from it elsewhere — a reset link sent by mail, a cached page: a scan sends the forwarding headers on one request and reads whether its host comes back.",
+        "Header Host itu sendiri, dan apa yang dibangun darinya di tempat lain — tautan pengaturan ulang yang dikirim lewat surel, halaman yang tersimpan di cache: pemindaian mengirim header penerusan pada satu permintaan dan membaca apakah host miliknya muncul kembali.",
+    ),
+    "WSTG-INPV-18": _t(
+        "Inputs in the body of a request that writes, and templates that show nothing of what they evaluate: a scan writes an arithmetic expression into query parameters, the path, cookies and a few headers, by GET.",
+        "Masukan di badan permintaan yang menulis, dan template yang tidak menampilkan hasil evaluasinya: pemindaian menulis ekspresi aritmetika ke parameter kueri, path, cookie, dan beberapa header, dengan GET.",
+    ),
     "WSTG-INPV-19": _t(
         "Requests the server makes that never reach an address of ours: internal hosts, "
         "other schemes.",
         "Permintaan yang dibuat server tetapi tidak pernah mencapai alamat kami: host "
         "internal, skema lain.",
+    ),
+    "WSTG-ERRH-01": _t(
+        "Errors that only a particular input, state or load brings out: a scan asks once for a path that is not there, and reads what its other tests provoke.",
+        "Kesalahan yang hanya muncul karena masukan, keadaan, atau beban tertentu: pemindaian meminta sekali path yang tidak ada, dan membaca apa yang dipicu pengujiannya yang lain.",
+    ),
+    "WSTG-ERRH-02": _t(
+        "Stack traces behind a sign-in or deep in a workflow: a scan asks once for a path that is not there.",
+        "Stack trace di balik proses masuk atau jauh di dalam alur kerja: pemindaian meminta sekali path yang tidak ada.",
     ),
     "WSTG-CRYP-01": _t(
         "The cipher suites the server accepts: a scan reads the certificate and the old "
@@ -623,17 +631,16 @@ LEFT: dict[str, dict[str, str]] = {
         "Cipher suite yang diterima server: pemindaian membaca sertifikat dan versi protokol lama.",
     ),
     "WSTG-CRYP-02": _t(
-        "Encrypted values a visitor holds, changed a byte at a time.",
-        "Nilai terenkripsi yang dipegang pengunjung, diubah satu byte setiap kali.",
+        "Encrypted values a visitor holds, changed a byte at a time. Only ZAP's attack tries it, and tells an oracle by its error message.",
+        "Nilai terenkripsi yang dipegang pengunjung, diubah satu byte setiap kali. Hanya serangan ZAP yang mencobanya, dan mengenali oracle dari pesan kesalahannya.",
     ),
     "WSTG-CRYP-03": _t(
         "Sensitive values in addresses and in what the application sends to others.",
         "Nilai sensitif di alamat dan pada apa yang dikirim aplikasi ke pihak lain.",
     ),
     "WSTG-CRYP-04": _t(
-        "How the application encrypts and hashes what it keeps: read with the owner.",
-        "Bagaimana aplikasi mengenkripsi dan melakukan hash atas apa yang disimpannya: dibaca "
-        "bersama pemilik.",
+        "How the application encrypts and hashes what it keeps: read with the owner. A scan reads only its own session token: whether it is signed, and whether a secret from a public list signs it.",
+        "Bagaimana aplikasi mengenkripsi dan melakukan hash atas apa yang disimpannya: dibaca bersama pemilik. Pemindaian hanya membaca token sesinya sendiri: apakah ditandatangani, dan apakah rahasia dari daftar publik yang menandatanganinya.",
     ),
     "WSTG-BUSL-01": _t(
         "Rules the page does not state: whether an amount, a date or a choice makes sense "
@@ -655,13 +662,12 @@ LEFT: dict[str, dict[str, str]] = {
         "alur yang tidak direkam siapa pun, tetap menjadi pekerjaan orang.",
     ),
     "WSTG-BUSL-03": _t(
-        "Whether values the application relies on can be changed where they are kept.",
-        "Apakah nilai yang diandalkan aplikasi dapat diubah di tempat penyimpanannya.",
+        "Whether values the application relies on can be changed where they are kept, beyond what a scan changes: the hidden, read-only and disabled fields of the forms in its plan, a number an earlier step of a recorded flow settled, and a property an API's write does not offer.",
+        "Apakah nilai yang diandalkan aplikasi dapat diubah di tempat penyimpanannya, di luar yang diubah pemindaian: field tersembunyi, hanya-baca, dan nonaktif pada formulir dalam rencananya, angka yang ditetapkan langkah sebelumnya dalam alur yang direkam, dan properti yang tidak ditawarkan fungsi tulis API.",
     ),
     "WSTG-BUSL-04": _t(
-        "What the time an answer takes gives away, and what can be done between two steps.",
-        "Apa yang dibocorkan oleh lamanya jawaban, dan apa yang dapat dilakukan di antara "
-        "dua langkah.",
+        "What the time an answer takes gives away, and what can be done between two steps, anywhere but where a scan asks: the sign-in, timed for a name that exists and one that does not, and a marked step of a recorded flow sent twice at the same instant.",
+        "Apa yang dibocorkan oleh lamanya jawaban, dan apa yang dapat dilakukan di antara dua langkah, di luar tempat yang ditanyakan pemindaian: proses masuk, yang diukur waktunya untuk nama yang ada dan yang tidak ada, serta langkah bertanda dalam alur yang direkam yang dikirim dua kali pada saat yang sama.",
     ),
     "WSTG-BUSL-05": _t(
         "Use a one-time function twice: a voucher, a vote, a transfer. A scan does it only "
@@ -692,29 +698,37 @@ LEFT: dict[str, dict[str, str]] = {
         "Apakah penyalahgunaan diketahui dan ditanggapi: di luar proses masuk, pemindaian "
         "tidak menanyakannya.",
     ),
+    "WSTG-BUSL-08": _t(
+        "An upload that is taken and not served again, and one a page's script sends: a scan sends five files to two upload forms and reports a file it finds served.",
+        "Unggahan yang diterima tetapi tidak disajikan kembali, dan unggahan yang dikirim skrip halaman: pemindaian mengirim lima berkas ke dua formulir unggah dan melaporkan berkas yang ditemukannya disajikan.",
+    ),
     "WSTG-BUSL-09": _t(
         "Files made to harm whoever opens them, and whether uploads are scanned.",
         "Berkas yang dibuat untuk merugikan pembukanya, dan apakah unggahan dipindai.",
     ),
     "WSTG-CLNT-01": _t(
-        "Read how the page's scripts use the address, the fragment and stored values.",
-        "Baca bagaimana skrip halaman memakai alamat, fragmen, dan nilai tersimpan.",
+        "Read how the page's scripts use the fragment, stored values and messages. With a crawl that opens pages in a browser, a scan asks whether a page's script writes a parameter of its address into the page as markup; without one, nothing asks.",
+        "Baca bagaimana skrip halaman memakai fragmen, nilai tersimpan, dan pesan. Dengan perayapan yang membuka halaman di peramban, pemindaian menanyakan apakah skrip halaman menulis parameter alamatnya ke halaman sebagai markup; tanpa itu, tidak ada yang menanyakannya.",
     ),
     "WSTG-CLNT-02": _t(
-        "Inputs a script evaluates or writes into the page.",
-        "Masukan yang dievaluasi skrip atau ditulis ke halaman.",
+        "Inputs a script evaluates that are no parameter of the address, and sinks that fire only on a click: with a browser, a scan sees whether a script placed in a parameter runs when the page loads.",
+        "Masukan yang dievaluasi skrip yang bukan parameter alamat, dan sink yang baru aktif saat diklik: dengan peramban, pemindaian melihat apakah skrip yang diletakkan di parameter berjalan saat halaman dimuat.",
     ),
     "WSTG-CLNT-03": _t(
-        "Markup written into the page by its own scripts.",
-        "Markup yang ditulis ke halaman oleh skripnya sendiri.",
+        "Markup a page's script writes from anything but a parameter of its address, and all of it where the crawl opened no browser.",
+        "Markup yang ditulis skrip halaman dari apa pun selain parameter alamatnya, dan seluruhnya bila perayapan tidak membuka peramban.",
+    ),
+    "WSTG-CLNT-04": _t(
+        "A page's own script that reads the address and sends the visitor on: a scan reads where the server's answer sends them, and loads no script for it.",
+        "Skrip halaman itu sendiri yang membaca alamat lalu mengarahkan pengunjung: pemindaian membaca ke mana jawaban server mengarahkan, dan tidak memuat skrip untuk itu.",
     ),
     "WSTG-CLNT-05": _t(
         "Inputs that reach a style sheet or a style attribute.",
         "Masukan yang sampai ke lembar gaya atau atribut style.",
     ),
     "WSTG-CLNT-06": _t(
-        "Inputs that choose what a page loads: a script, a frame, an object.",
-        "Masukan yang menentukan apa yang dimuat halaman: skrip, frame, objek.",
+        "Inputs that choose what a page loads through its script — a request, a style sheet, an object: a scan reports a value the server writes at the start of the address a script, a frame or a link loads.",
+        "Masukan yang menentukan apa yang dimuat halaman melalui skripnya — permintaan, lembar gaya, objek: pemindaian melaporkan nilai yang ditulis server di awal alamat yang dimuat skrip, frame, atau tautan.",
     ),
     "WSTG-CLNT-08": _t(
         "Applies only where the site still serves Flash files.",
@@ -735,8 +749,8 @@ LEFT: dict[str, dict[str, str]] = {
         "Penangan pesan yang memercayai pengirim mana pun.",
     ),
     "WSTG-CLNT-12": _t(
-        "What the application keeps in local and session storage.",
-        "Apa yang disimpan aplikasi di local storage dan session storage.",
+        "What else the application keeps in local and session storage: a scan reads, after its browser signed in, whether the session's token is kept there.",
+        "Apa lagi yang disimpan aplikasi di local storage dan session storage: pemindaian membaca, setelah perambannya masuk, apakah token sesi disimpan di sana.",
     ),
     "WSTG-CLNT-13": _t(
         "Scripts that carry a signed-in user's data and can be loaded from another site.",
@@ -776,9 +790,10 @@ LEFT: dict[str, dict[str, str]] = {
         "dari hingga enam fungsi, dan hanya yang dicatat oleh pemindaian sebelumnya.",
     ),
     "API4:2023": _t(
-        "Page sizes, upload sizes and how many calls a caller may make.",
-        "Ukuran halaman, ukuran unggahan, dan berapa banyak panggilan yang boleh dibuat.",
+        "Upload sizes and how many calls a caller may make, which take load to measure: a scan asks a list's page-size parameter for far more items (three GETs), and sends a GraphQL endpoint one deep query, one with many aliases and many queries in one request.",
+        'Ukuran unggahan dan berapa banyak panggilan yang boleh dibuat, yang perlu beban untuk diukur: pemindaian meminta parameter ukuran halaman sebuah daftar untuk jauh lebih banyak item (tiga GET), dan mengirim ke endpoint GraphQL satu kueri dalam, satu dengan banyak alias, dan banyak kueri dalam satu permintaan.',
     ),
+
     "API5:2023": _t(
         "Functions that act rather than serve an object, called as a lower role: a scan "
         "compares a signed-in caller with none, and asks for a higher account's objects "

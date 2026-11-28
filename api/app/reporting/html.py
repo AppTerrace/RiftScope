@@ -27,13 +27,14 @@ import re
 from datetime import date, datetime
 from html import escape as _e
 
-from app.reporting import theme
+from app.reporting import firm_text, theme
 from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN, left_the_body
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.html_css import stylesheet
 from app.reporting.i18n import (
     closure_summary,
     confirmed_count,
+    epss_text,
     method_text,
     round_line,
     sev_label,
@@ -110,8 +111,48 @@ def _mark(size: int, edge: str = "#2a2a2f") -> str:
     )
 
 
-def _brand(size: int = 26, cls: str = "") -> str:
-    return f'<div class="brand {cls}">{_mark(size, "#3a3a41")}<span>RiftScope</span></div>'
+_LOGO_TYPES = ("image/png", "image/jpeg")
+
+
+def _brand(dataset: dict, size: int = 26, cls: str = "") -> str:
+    """The letterhead: the testing firm's logo, or its name where it has no
+    logo. Whose report it is — never the product's. Empty where no firm is
+    named (app/report_identity.py)."""
+    identity = dataset.get("identity") or {}
+    name = identity.get("firm_name") or ""
+    logo = identity.get("logo") or {}
+    if logo.get("data") and logo.get("content_type") in _LOGO_TYPES:
+        # On a plate of its own: a logo drawn for white paper would vanish on
+        # the dark bands.
+        inner = (
+            f'<span class="logo"><img alt="{_e(name)}" style="height:{size}px" '
+            f'src="data:{logo["content_type"]};base64,{_e(logo["data"])}"></span>'
+        )
+    else:
+        inner = f"<span>{_e(name)}</span>" if name else ""
+    return f'<div class="brand {cls}">{inner}</div>'
+
+
+def _produced(lang: str, extra: str = "") -> str:
+    """The one line that names the product: it produced the document."""
+    tail = f" · {_e(extra)}" if extra else ""
+    return f'<span class="made">{_mark(11)}{_e(t(lang, "common.produced_with"))}{tail}</span>'
+
+
+def _conf(dataset: dict, lang: str) -> str:
+    return f'<span class="conf">{_e(firm_text.marking(dataset, lang))}</span>'
+
+
+def _version_text(dataset: dict, lang: str) -> str:
+    """ "Version 2 · replaces version 1 of 12 Nov 2026", or "" where the
+    report was not given a version."""
+    line = firm_text.version_line(dataset, lang, _fmt_dt)
+    return f"{t(lang, 'common.version')} {line}" if line else ""
+
+
+def _version_html(dataset: dict, lang: str) -> str:
+    line = _version_text(dataset, lang)
+    return f'<br><span class="dim">{_e(line)}</span>' if line else ""
 
 
 def _sw(colour: str) -> str:
@@ -333,7 +374,8 @@ def _cover(
         (
             t(lang, "common.generated"),
             f"{_e(_fmt_dt(meta['generated_at']))}<br>"
-            f'<span class="dim">{_e(t(lang, "common.by"))} {_e(meta["generated_by"])}</span>',
+            f'<span class="dim">{_e(t(lang, "common.by"))} {_e(meta["generated_by"])}</span>'
+            + _version_html(dataset, lang),
         ),
     ]
     meta_html = "".join(
@@ -345,22 +387,35 @@ def _cover(
             f'<div class="toc-r"><b>{_e(n)}</b><span>{_e(name)}</span><em>{_e(note)}</em></div>'
             for n, name, note in toc
         )
+        # A long list of contents is set tighter, so the cover stays one page.
+        tight = " many" if len(toc) > 10 else ""
         middle = (
-            f'<div class="c-split">{_rate_card(dataset, lang, "v")}<div class="toc">'
+            f'<div class="c-split">{_rate_card(dataset, lang, "v")}<div class="toc{tight}">'
             f'<div class="eb">{_e(t(lang, "sec.contents"))}</div>{rows}</div></div>'
         )
     else:
         middle = _rate_card(dataset, lang, "h")
+    identity = dataset.get("identity") or {}
+    # The firm's own words for the cover, and where to reach it.
+    cover_text = (
+        f'<p class="c-text">{_e(identity["cover_text"])}</p>' if identity.get("cover_text") else ""
+    )
+    firm_line = " · ".join(
+        x for x in (identity.get("firm_name"), identity.get("contact_line")) if x
+    )
+    firm_html = f'<div class="c-firm">{_e(firm_line)}</div>' if firm_line else ""
     return f"""<section class="cover">
   {_motif(586, 258 if toc else 308, 480 if toc else 512)}
-  <div class="c-top">{_brand(30)}<span class="conf">{_e(t(lang, "common.confidential"))}</span></div>
+  <div class="c-top">{_brand(dataset, 30)}{_conf(dataset, lang)}</div>
   <div class="c-spacer"></div>
   <div class="c-eb">{_e(t(lang, "cover.eyebrow"))}</div>
   <h1 class="c-title {_title_class(title)}">{_e(title)}</h1>
   <div class="c-org">{_e(eng["organization"])}<span class="c-proj"> — {_e(eng["name"])}</span></div>
+  {cover_text}
   {middle}
   <div class="c-meta">{meta_html}</div>
-  <div class="c-foot"><span>{_e(t(lang, "common.distribution"))}</span><span>RiftScope · {_e(_fmt_dt(meta["generated_at"]))}</span></div>
+  {firm_html}
+  <div class="c-foot"><span>{_e(t(lang, "common.distribution"))}</span>{_produced(lang, _fmt_dt(meta["generated_at"]))}</div>
 </section>"""
 
 
@@ -438,7 +493,9 @@ def _tiles(dataset: dict, lang: str) -> str:
 def _band_top(dataset: dict, lang: str, kind: str) -> str:
     eng = dataset["project"]
     line = f"{t(lang, f'title.{kind}')} · {eng['organization']} · {eng['name']}"
-    return f'<div class="band-top">{_brand(20, "sm")}<span class="eb">{_e(line)}</span></div>'
+    return (
+        f'<div class="band-top">{_brand(dataset, 20, "sm")}<span class="eb">{_e(line)}</span></div>'
+    )
 
 
 def _band(dataset: dict, lang: str, kind: str, num: str) -> str:
@@ -452,6 +509,11 @@ def _band(dataset: dict, lang: str, kind: str, num: str) -> str:
         if cov["last_scan_at"]
         else t(lang, "common.no_scan")
     )
+    # Where a person wrote the executive summary, theirs stands (after the
+    # band, marked as theirs) and the sentences made from counts step aside;
+    # the rating, which is a figure, stays.
+    if _written(dataset, "executive_summary"):
+        rest = []
     return f"""<header class="band">
   {_band_top(dataset, lang, kind)}
   {_sec(num, t(lang, "sec.overview"), latest, "dark")}
@@ -831,6 +893,41 @@ def _definitions(lang: str, num: str) -> str:
     )
 
 
+def _top10(dataset: dict, lang: str) -> str:
+    """The findings by category of the OWASP Top 10, in the edition the
+    project counts by: every category, also one with nothing under it.
+    Absent from a report that has no finding to count."""
+    table = dataset.get("owasp_top10") or {}
+    if not table.get("filed") and not table.get("unfiled"):
+        return ""
+    head = "".join(
+        f"<th>{_e(t(lang, key))}</th>"
+        for key in ("top10.category", "top10.findings", "top10.open", "top10.worst", "top10.refs")
+    )
+    body = ""
+    for row in table["rows"]:
+        edge = SEV_COLOR[row["worst"]] if row["worst"] else "transparent"
+        body += (
+            f'<tr><td class="edge" style="border-left-color:{edge}">'
+            f'<span class="ref">{_e(row["code"])}</span> {_e(row["name"])}</td>'
+            f"<td>{row['total']}</td><td>{row['open']}</td>"
+            f"<td>{_chip(lang, row['worst']) if row['worst'] else '—'}</td>"
+            f'<td class="loc">{_e(", ".join(row["refs"]) or "—")}</td></tr>'
+        )
+    unfiled = (
+        f'<p class="small">{_e(_plural(lang, table["unfiled"], "top10.unfiled"))}</p>'
+        if table["unfiled"]
+        else ""
+    )
+    return (
+        f'<div class="card cmp"><div class="card-h">'
+        f"<h3>{_e(t(lang, 'top10.title', list=table['label']))}</h3></div>"
+        f'<p class="note">{_e(t(lang, "top10.text"))}</p>'
+        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>{unfiled}</div>"
+    )
+
+
 def _compliance(dataset: dict, lang: str, num: str) -> str:
     """The controls the report's findings were mapped to, by framework. Absent
     when no finding in the report has a mapping."""
@@ -1019,6 +1116,180 @@ def _methodology(dataset: dict, lang: str, num: str) -> str:
     )
 
 
+# ── the firm's sections: what a person wrote, who tested, what was covered ───
+
+_WRITTEN_TITLE = {
+    "executive_summary": "sec.exec_summary",
+    "conclusion": "sec.conclusion",
+    "limitations": "sec.limitations",
+}
+_TOTALITY_COLOUR = {
+    "complete": theme.METHOD_STATUS["tested"],
+    "incomplete": theme.METHOD_STATUS["incomplete"],
+    "none": theme.METHOD_STATUS["not_tested"],
+}
+
+
+def _written(dataset: dict, section: str) -> dict | None:
+    """What a person wrote for ``section``, or ``None`` where nobody did."""
+    return (dataset.get("writing") or {}).get(section)
+
+
+def _person_text(lang: str, piece: dict) -> str:
+    """A person's text, as they wrote it, and under it who wrote it."""
+    paragraphs = "".join(f"<p>{_e(p)}</p>" for p in firm_text.paragraphs(piece["text"]))
+    mark = firm_text.written_mark(lang, piece, _fmt_dt)
+    return f'<div class="pw">{paragraphs}<div class="pw-by">{_e(mark)}</div></div>'
+
+
+def _written_section(dataset: dict, lang: str, section: str, num: str = "") -> str:
+    """A section that exists only where a person wrote it."""
+    piece = _written(dataset, section)
+    if not piece:
+        return ""
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, _WRITTEN_TITLE[section]))
+        + _person_text(lang, piece)
+    )
+
+
+def _limitations(dataset: dict, lang: str, num: str) -> str:
+    """What could not be tested: first what a person wrote, then what the
+    engine's own records say (reporting/firm_text.py). The second part is
+    always there."""
+    piece = _written(dataset, "limitations")
+    lines = "".join(f"<li>{_e(line)}</li>" for line in firm_text.limitation_lines(dataset, lang))
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.limitations"))
+        + (_person_text(lang, piece) if piece else "")
+        + f'<div class="card cmp"><div class="card-h"><h3>{_e(t(lang, "lim.engine"))}</h3></div>'
+        f'<p class="note">{_e(t(lang, "lim.engine_text"))}</p><ul class="lim">{lines}</ul></div>'
+    )
+
+
+def _totality(dataset: dict, lang: str) -> str:
+    """The statement of what was covered against the scope: every target of
+    the report, whether its tests ran to the end, and how the method's test
+    cases stand on it."""
+    rows = dataset.get("totality") or []
+    if not rows:
+        return ""
+    head = f"<th>{_e(t(lang, 'fld.target'))}</th><th>{_e(t(lang, 'tot.col.tests'))}</th>" + "".join(
+        f"<th class='num'>{_e(t(lang, 'tot.col.' + key))}</th>"
+        for key in ("tested", "found", "unfinished", "not_tested", "person")
+    )
+    body = ""
+    for row in rows:
+        colour = _TOTALITY_COLOUR[row["state"]]
+        counts = firm_text.case_counts(row.get("cases"))
+        cells = "".join(
+            f'<td class="num">{counts[key] if counts else "—"}</td>'
+            for key in ("tested", "found", "unfinished", "not_tested", "person")
+        )
+        body += (
+            f'<tr><td class="edge" style="border-left-color:{colour}">'
+            f'<div class="ref host">{_e(row["hostname"])}</div>'
+            f'<div class="loc">{_e(_pretty(row["type"]))}</div></td>'
+            f'<td><span class="st"><i style="background:{colour}"></i>'
+            f"{_e(t(lang, 'tot.state.' + row['state']))}</span></td>{cells}</tr>"
+        )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec("", t(lang, "sec.totality"), _plural(lang, len(rows), "n.target"))
+        + f'<p class="note">{_e(firm_text.totality_line(dataset, lang))} '
+        f"{_e(t(lang, 'tot.text'))}</p>"
+        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def _acceptances(dataset: dict, lang: str) -> str:
+    """Who accepted which risk and in what capacity, as recorded; on whose
+    behalf only where that was recorded. Absent where no risk is accepted."""
+    rows = dataset.get("acceptances") or []
+    if not rows:
+        return ""
+    firm = firm_text.firm_name(dataset)
+    head = (
+        f"<th>{_e(t(lang, 'fld.ref'))}</th><th>{_e(t(lang, 'fld.finding'))}</th>"
+        f"<th>{_e(t(lang, 'accept.col.by'))}</th><th>{_e(t(lang, 'accept.col.behalf'))}</th>"
+        f"<th>{_e(t(lang, 'accept.col.until'))}</th>"
+    )
+    body = ""
+    for row in rows:
+        role = firm_text.capacity(row, firm)
+        who = row["accepted_by"] or "—"
+        body += (
+            f'<tr><td class="edge ref" style="border-left-color:{SEV_COLOR[row["severity"]]}">'
+            f'{_e(row["ref"])}</td><td class="t">{_e(row["title"])}</td>'
+            f"<td>{_e(who)}" + (f'<div class="loc">{_e(role)}</div>' if role else "") + "</td>"
+            f"<td>{_e(row['on_behalf_of'] or '—')}</td>"
+            f'<td style="white-space:nowrap">{_e(_fmt_dt(row["until"]))}</td></tr>'
+        )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec("", t(lang, "sec.acceptances"), _plural(lang, len(rows), "n.finding"))
+        + f'<p class="note">{_e(t(lang, "accept.text"))}</p>'
+        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def _testers(dataset: dict, lang: str, num: str) -> str:
+    """Who tested, their part in the test and their qualifications. Absent
+    where the project lists nobody: a report invents no tester."""
+    rows = dataset.get("testers") or []
+    if not rows:
+        return ""
+    head = (
+        f"<th>{_e(t(lang, 'testers.name'))}</th><th>{_e(t(lang, 'testers.role'))}</th>"
+        f"<th>{_e(t(lang, 'testers.qualifications'))}</th>"
+    )
+    body = "".join(
+        f'<tr><td class="t">{_e(row["name"])}</td><td>{_e(row["role_in_test"] or "—")}</td>'
+        f'<td style="white-space:pre-line">{_e(row["qualifications"] or "—")}</td></tr>'
+        for row in rows
+    )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.testers"), _plural(lang, len(rows), "n.tester"))
+        + f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def _timeline(dataset: dict, lang: str, num: str) -> str:
+    """What was done and when, from the audit log, one line an event."""
+    timeline = dataset.get("timeline") or {}
+    entries = timeline.get("entries") or []
+    if not entries:
+        return ""
+    head = (
+        f"<th>{_e(t(lang, 'tl.when'))}</th><th>{_e(t(lang, 'tl.what'))}</th>"
+        f"<th>{_e(t(lang, 'tl.who'))}</th>"
+    )
+    body = "".join(
+        f'<tr><td class="ref">{_e(firm_text.timeline_when(entry["at"]))}</td>'
+        f"<td>{_e(firm_text.timeline_what(lang, entry))}</td>"
+        f"<td>{_e(entry['who'] or '—')}</td></tr>"
+        for entry in entries
+    )
+    left_out = (
+        f'<p class="note">{_e(t(lang, "tl.left_out", n=timeline["left_out"]))}</p>'
+        if timeline.get("left_out")
+        else ""
+    )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.timeline"), _plural(lang, len(entries), "n.entry"))
+        + f'<p class="note">{_e(t(lang, "tl.text"))}</p>{left_out}'
+        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
 # ── finding detail (technical): the "ticket" ─────────────────────────────────
 
 _METHOD_LINE = re.compile(r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) ")
@@ -1126,6 +1397,95 @@ _CHECK = (
 )
 
 
+# ── What a person added to a finding (app/routers/finding_work.py) ───────────
+
+
+# How many of a finding's other addresses a report prints; the rest are counted.
+MAX_AFFECTED_SHOWN = 12
+
+
+def also_at(affected: list[str], lang: str) -> str:
+    """The other addresses a finding stands for, as a report lists them."""
+    shown = ", ".join(affected[:MAX_AFFECTED_SHOWN])
+    more = len(affected) - MAX_AFFECTED_SHOWN
+    return f"{shown} {t(lang, 'fld.affected_more', n=more)}" if more > 0 else shown
+
+
+def _found_by(f: dict, lang: str) -> str:
+    """Who filed the finding: an engine, a person by hand, or a person by
+    importing another tool's result — and the tools that reported it too."""
+    if f.get("source_tool"):
+        said = f"{t(lang, 'tool.' + f['source_tool'])} · {t(lang, 'fld.imported')}"
+    elif f["is_manual"]:
+        said = t(lang, "fld.manual")
+    else:
+        said = t(lang, "engine." + f["engine"])
+    also = ", ".join(t(lang, "tool." + tool) for tool in f.get("also_reported_by") or [])
+    return f"{said} · {t(lang, 'fld.also_reported').lower()} {also}" if also else said
+
+
+def _finding_person_text(f: dict, lang: str, block) -> str:
+    """The engine's own title where a person gave another, then what a person
+    wrote: impact, steps to reproduce, the testing-guide case, references."""
+    out = ""
+    if f.get("engine_title"):
+        out += block(t(lang, "fld.engine_title"), f'<p class="desc">{_e(f["engine_title"])}</p>')
+    if f.get("impact"):
+        out += block(t(lang, "fld.impact"), f'<p class="desc">{_e(f["impact"])}</p>')
+    if f.get("steps_to_reproduce"):
+        out += block(
+            t(lang, "fld.steps_person"), f'<p class="desc">{_e(f["steps_to_reproduce"])}</p>'
+        )
+    if f.get("test_case_id"):
+        titles = f.get("test_case_titles") or {}
+        name = titles.get(lang) or titles.get("en") or ""
+        said = f["test_case_id"] + (f" · {name}" if name else "")
+        out += block(t(lang, "fld.test_case"), f'<p class="desc">{_e(said)}</p>')
+    refs = f.get("tester_references") or []
+    if refs:
+        lines = "".join(
+            f"<div>{_e(r['title'] + ' · ' if r.get('title') else '')}"
+            f'<span class="mono">{_e(r["url"])}</span></div>'
+            for r in refs
+        )
+        out += block(t(lang, "fld.references"), f'<div class="desc">{lines}</div>')
+    return out
+
+
+def _file_size(n: int) -> str:
+    return f"{n / 1024 / 1024:.1f} MB" if n >= 1024 * 1024 else f"{max(1, n // 1024)} KB"
+
+
+def _person_files(f: dict, lang: str, block) -> str:
+    """The files a person attached: pictures as evidence figures with their
+    captions, every other file by name and hash."""
+    files = f.get("attachments") or []
+    figures = [a for a in files if a.get("data")]
+    listed = [a for a in files if not a.get("data")]
+    out = ""
+    if figures:
+        inner = ""
+        for n, a in enumerate(figures, start=1):
+            caption = t(lang, "att.figure", n=n) + (f" · {a['caption']}" if a["caption"] else "")
+            inner += (
+                '<figure style="margin:0 0 9px;break-inside:avoid">'
+                f'<img class="shot" alt="" src="data:{_e(a["content_type"])};base64,{a["data"]}">'
+                f'<figcaption class="desc" style="margin-top:4px"><b>{_e(caption)}</b> '
+                f'<span class="mono">{_e(a["filename"])} · SHA-256 {_e(a["sha256"])}</span>'
+                "</figcaption></figure>"
+            )
+        out += block(t(lang, "fld.figures"), inner)
+    if listed:
+        lines = "".join(
+            f"<div>{_e(a['caption'] + ' · ' if a['caption'] else '')}"
+            f'<span class="mono">{_e(a["filename"])} · {_e(_file_size(a["size"]))} · '
+            f"SHA-256 {_e(a['sha256'])}</span></div>"
+            for a in listed
+        )
+        out += block(t(lang, "fld.files"), f'<div class="desc">{lines}</div>')
+    return out
+
+
 def _finding_detail(f: dict, lang: str) -> str:
     sev = f["severity"]
     cwe = f["cwe"] + (f" · {f['cwe_name']}" if f["cwe_name"] else "")
@@ -1144,16 +1504,15 @@ def _finding_detail(f: dict, lang: str) -> str:
             f"{_fmt_dt(f['last_seen_at'])} · {_plural(lang, f['times_seen'], 'n.time')}",
             False,
         ),
-        (
-            t(lang, "fld.engine"),
-            t(lang, "engine." + f["engine"])
-            + (" · " + t(lang, "fld.manual") if f["is_manual"] else ""),
-            False,
-        ),
+        (t(lang, "fld.engine"), _found_by(f, lang), False),
         (t(lang, "fld.assignee"), f["assignee"] or "—", False),
     ]
     if f["cve"]:
         facts.insert(4, ("CVE", f["cve"], True))
+        if "epss" in f:
+            facts.insert(5, (t(lang, "fld.epss"), epss_text(f, lang, _fmt_dt), False))
+    if f.get("affected"):
+        facts.insert(2, (t(lang, "fld.affected"), also_at(f["affected"], lang), True))
     if f["risk_accepted_until"]:
         facts.append((t(lang, "fld.risk_until"), _fmt_dt(f["risk_accepted_until"]), False))
     if f["compliance_text"]:
@@ -1180,7 +1539,8 @@ def _finding_detail(f: dict, lang: str) -> str:
         for i in range(10)
     )
     cvss3 = (
-        f'<div class="tic-s2"><span>CVSS 3.x</span><b>{f["cvss3_score"]:.1f}</b></div>'
+        f'<div class="tic-s2"><span>CVSS {"3.1" if f.get("cvss3_by_person") else "3.x"}</span>'
+        f"<b>{f['cvss3_score']:.1f}</b></div>"
         if f["cvss3_score"]
         else ""
     )
@@ -1199,6 +1559,7 @@ def _finding_detail(f: dict, lang: str) -> str:
     body = ""
     if f["description"]:
         body += block(t(lang, "fld.description"), f'<p class="desc">{_e(f["description"])}</p>')
+    body += _finding_person_text(f, lang, block)
     if f.get("led_by"):
         body += block(t(lang, "fld.led_by"), f'<p class="desc">{_e(f["led_by"])}</p>')
     if f["evidence"]:
@@ -1233,6 +1594,7 @@ def _finding_detail(f: dict, lang: str) -> str:
             t(lang, "fld.screenshot"),
             f'<img class="shot" alt="" src="data:{shot["content_type"]};base64,{shot["data"]}">',
         )
+    body += _person_files(f, lang, block)
     if f["trace"]:
         tr = f["trace"]
         cells = [
@@ -1283,9 +1645,9 @@ DOCUMENT_CSP = (
 )
 
 
-def _doc(lang: str, kind: str, inner: str) -> str:
-    title = t(lang, f"title.{kind}")
-    css = stylesheet(t(lang, "common.footer"), title)
+def _doc(dataset: dict, lang: str, kind: str, inner: str) -> str:
+    title = firm_text.title_for(lang, kind, dataset["stats"])
+    css = stylesheet(firm_text.footer(dataset, lang), title)
     return (
         f"<!doctype html><html lang='{_e(lang)}'><head><meta charset='utf-8'>"
         f'<meta http-equiv="Content-Security-Policy" content="{DOCUMENT_CSP}">'
@@ -1315,13 +1677,32 @@ def _executive(dataset: dict, lang: str) -> str:
         _cover(dataset, lang, "executive")
         + _band(dataset, lang, "executive", "01")
         + '<main class="flow">'
+        + _summary_written(dataset, lang)
         + _dash(dataset, lang)
         + '<section class="sec">'
         + key_html
         + _sec("03", t(lang, "sec.coverage"), _plural(lang, len(dataset["targets"]), "n.target"))
         + _coverage(dataset, lang)
+        + _acceptances(dataset, lang)
         + _not_observed(dataset, lang, "04")
+        # A person's limitations and conclusion, where they wrote them.
+        + _written_section(dataset, lang, "limitations")
+        + _written_section(dataset, lang, "conclusion")
         + "</section></main>"
+    )
+
+
+def _summary_written(dataset: dict, lang: str) -> str:
+    """The executive summary a person wrote, at the head of the report's
+    flow. Nothing where nobody wrote one: the overview band then carries the
+    sentences made from counts, as before."""
+    piece = _written(dataset, "executive_summary")
+    if not piece:
+        return ""
+    return (
+        _sec("", t(lang, "sec.exec_summary"))
+        + _person_text(lang, piece)
+        + '<div style="height:14px"></div>'
     )
 
 
@@ -1361,6 +1742,15 @@ def _technical(dataset: dict, lang: str) -> str:
     ]
     if dataset.get("leads"):
         toc.append(("05", t(lang, "sec.leads"), _plural(lang, len(dataset["leads"]), "n.lead")))
+    # Always there: what could not be tested, in a person's words and from
+    # the engine's records. Testers and a conclusion where there are any.
+    toc.append(("06", t(lang, "sec.limitations"), ""))
+    if dataset.get("testers"):
+        toc.append(
+            ("07", t(lang, "sec.testers"), _plural(lang, len(dataset["testers"]), "n.tester"))
+        )
+    if _written(dataset, "conclusion"):
+        toc.append(("08", t(lang, "sec.conclusion"), ""))
     if dataset["not_observed"]:
         toc.append(
             (
@@ -1392,6 +1782,9 @@ def _technical(dataset: dict, lang: str) -> str:
         )
     if toc_annex is not None:
         toc.append(toc_annex)
+    events = (dataset.get("timeline") or {}).get("entries") or []
+    if events:
+        toc.append(("F", t(lang, "sec.timeline"), _plural(lang, len(events), "n.entry")))
     details = "".join(_finding_detail(f, lang) for f in dataset["findings"]) or (
         f'<p class="muted">{_e(t(lang, "exec.clean"))}</p>'
     )
@@ -1399,24 +1792,32 @@ def _technical(dataset: dict, lang: str) -> str:
         _cover(dataset, lang, "technical", toc)
         + _band(dataset, lang, "technical", "01")
         + '<main class="flow">'
+        + _summary_written(dataset, lang)
         + _dash(dataset, lang)
         + '<section class="sec">'
         + _sec("02", t(lang, "sec.coverage"), _plural(lang, len(dataset["targets"]), "n.target"))
         + _coverage(dataset, lang)
+        + _totality(dataset, lang)
         + '<div class="sec-gap"></div>'
         + _sec("03", t(lang, "sec.index"), n_findings)
         + _summary_cards(dataset, lang)
         + (_findings_index(dataset["findings"], lang) if dataset["findings"] else "")
+        + _top10(dataset, lang)
         + _attack_paths(dataset, lang)
+        + _acceptances(dataset, lang)
         + '</section><section class="sec">'
         + _sec("04", t(lang, "sec.details"), n_findings)
         + details
         + _leads(dataset, lang, "05")
+        + _limitations(dataset, lang, "06")
+        + _testers(dataset, lang, "07")
+        + _written_section(dataset, lang, "conclusion", "08")
         + _not_observed(dataset, lang, "A")
         + _definitions(lang, "B")
         + _compliance(dataset, lang, "C")
         + _methodology(dataset, lang, "D")
         + _ojk_annex(dataset, lang, "E")
+        + _timeline(dataset, lang, "F")
         + "</section></main>"
     )
 
@@ -1554,11 +1955,13 @@ def _delta(dataset: dict, lang: str, delta: dict | None, base_meta: dict | None)
             ("delta.total", theme.DELTA_TOTAL),
         )
     )
+    version = _version_text(dataset, lang)
+    issued = f"{generated} · {meta['generated_by']}" + (f" · {version}" if version else "")
     hero = f"""<header class="band dh">
-  <div class="band-top">{_brand(24, "sm")}<span class="conf">{_e(t(lang, "common.confidential"))}</span></div>
+  <div class="band-top">{_brand(dataset, 24, "sm")}{_conf(dataset, lang)}</div>
   <div class="dh-t">
     <div><div class="c-eb">{_e(t(lang, "cover.eyebrow"))}</div><h1>{_e(t(lang, "title.delta"))}</h1><div class="dh-o">{_e(eng["organization"])}<span> — {_e(eng["name"])}</span></div></div>
-    <dl class="dh-m"><div><dt>{_e(t(lang, "delta.since"))}</dt><dd>{_e(since)}</dd></div><div><dt>{_e(t(lang, "common.window"))}</dt><dd>{_e(_window(eng))}</dd></div><div><dt>{_e(t(lang, "common.generated"))}</dt><dd>{_e(generated)} · {_e(meta["generated_by"])}</dd></div></dl>
+    <dl class="dh-m"><div><dt>{_e(t(lang, "delta.since"))}</dt><dd>{_e(since)}</dd></div><div><dt>{_e(t(lang, "common.window"))}</dt><dd>{_e(_window(eng))}</dd></div><div><dt>{_e(t(lang, "common.generated"))}</dt><dd>{_e(issued)}</dd></div></dl>
   </div>
   <div class="dh-hero">
     <div class="dh-n{wide}"><span class="eb">{_e(t(lang, "delta.open_prev"))}</span><b class="was">{base}</b></div>
@@ -1609,6 +2012,7 @@ def _delta(dataset: dict, lang: str, delta: dict | None, base_meta: dict | None)
         + _sec("03", t(lang, "sec.overview"))
         + f'<p class="plain">{_e(" ".join(_narrative(dataset, lang)))}</p>'
         + _dash(dataset, lang)
+        + f'<p class="docfoot">{_produced(lang)}</p>'
         + "</section></main>"
     )
 
@@ -1618,10 +2022,15 @@ def _closure(dataset: dict, lang: str) -> str:
     stats = dataset["stats"]
     meta = dataset["meta"]
     today = _fmt_dt(date.today().isoformat())
+    identity = dataset.get("identity") or {}
+    firm = firm_text.firm_name(dataset)
+    # Headed for what it is: a closure letter only when no finding is open,
+    # a status letter otherwise (firm_text.title_for).
+    title = firm_text.title_for(lang, "closure", stats)
     paragraphs = [
-        t(lang, "closure.body1", org=eng["organization"], eng=eng["name"], window=_window(eng)),
-        closure_summary(lang, stats),
-        t(lang, "closure.body3"),
+        firm_text.letter_opening(dataset, lang, _window(eng)),
+        closure_summary(lang, stats, dataset.get("acceptances"), firm),
+        firm_text.letter_method(dataset, lang),
     ]
     rail = [
         (t(lang, "common.date"), today),
@@ -1631,6 +2040,37 @@ def _closure(dataset: dict, lang: str) -> str:
         (t(lang, "common.authorized_by"), eng["roe_signed_by"] or "—"),
         (t(lang, "closure.prepared_by"), meta["generated_by"]),
     ]
+    version = firm_text.version_line(dataset, lang, _fmt_dt)
+    if version:
+        rail.append((t(lang, "common.version"), version))
+    # Who signs: the firm's signatories, each with room for a signature; with
+    # none set, the firm's name over who prepared the letter. The product
+    # signs nothing.
+    signatories = identity.get("signatories") or []
+    if signatories:
+        signed = (
+            '<div class="sigs">'
+            + "".join(
+                f'<div class="sig-p"><i class="sig-line"></i><b>{_e(s["name"])}</b>'
+                + (f"<span>{_e(s['title'])}</span>" if s.get("title") else "")
+                + (f"<span>{_e(firm)}</span>" if firm else "")
+                + "</div>"
+                for s in signatories
+            )
+            + "</div>"
+        )
+    else:
+        signed = (
+            '<div class="sig"><div>'
+            + (f"<b>{_e(firm)}</b>" if firm else "")
+            + f"<span>{_e(t(lang, 'closure.prepared_by'))}: {_e(meta['generated_by'])}</span>"
+            "</div></div>"
+        )
+    contact = (
+        f'<p class="sig-c">{_e(identity["contact_line"])}</p>'
+        if identity.get("contact_line")
+        else ""
+    )
     rail_html = "".join(
         f'<div><span class="eb">{_e(k)}</span><b>{_e(v)}</b></div>' for k, v in rail
     )
@@ -1648,26 +2088,28 @@ def _closure(dataset: dict, lang: str) -> str:
         if n
     )
     return f"""<header class="band lh">
-  <div class="lh-r">{_brand(38)}<div class="lh-t"><span class="conf">{_e(t(lang, "common.confidential"))}</span><b>{_e(t(lang, "title.closure"))}</b></div></div>
+  <div class="lh-r">{_brand(dataset, 38)}<div class="lh-t">{_conf(dataset, lang)}<b>{_e(title)}</b></div></div>
   <div class="lh-s"></div>
 </header>
 <main class="flow">
   <div class="lt">
-    <aside class="rail">{rail_html}</aside>
+    <aside class="rail">{rail_html}<p class="docfoot">{_produced(lang)}</p></aside>
     <div class="letter">
       <div class="date">{_e(today)}</div>
       <div class="to">{_e(eng["organization"])}<span>{_e(eng["name"])}</span></div>
-      <h1 class="subj">{_e(t(lang, "closure.subject", eng=eng["name"]))}</h1>
+      <h1 class="subj">{_e(firm_text.letter_subject(lang, stats, eng["name"]))}</h1>
       {"".join(f"<p>{_e(p)}</p>" for p in paragraphs)}
       <div class="sumstrip">
         <div><b>{confirmed_count(stats)}</b><span>{_e(t(lang, "closure.found"))}</span></div>
         <div><b>{resolved}</b><span>{_sw(resolved_c)}{_e(t(lang, "closure.remediated"))}</span></div>
         <div><b>{accepted}</b><span>{_sw(accepted_c)}{_e(t(lang, "closure.accepted"))}</span></div>
+        <div><b>{stats.get("open", 0)}</b><span>{_sw(STATUS["open"][0])}{_e(t(lang, "closure.open"))}</span></div>
       </div>
       <div class="cbar">{bar}</div>
       <div class="sign">
         <p class="rg">{_e(t(lang, "closure.regards"))}</p>
-        <div class="sig">{_mark(40)}<div><b>RiftScope</b><span>{_e(t(lang, "closure.prepared_by"))}: {_e(meta["generated_by"])}</span></div></div>
+        {signed}
+        {contact}
       </div>
     </div>
   </div>
@@ -1687,4 +2129,4 @@ def render_html(
         inner = _closure(dataset, lang)
     else:
         inner = _cover(dataset, lang, kind)
-    return _doc(lang, kind, inner)
+    return _doc(dataset, lang, kind, inner)

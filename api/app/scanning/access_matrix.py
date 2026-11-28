@@ -37,6 +37,11 @@ such pages are one finding together, a question for a person, not one each.
 Pages are told apart by path and query: ``/orders?id=7`` shown to one account
 and ``/orders?id=8`` to another are two pages.
 
+A few pages of an account are also asked for under a name a cache in front
+of the application would keep — as their owner, and then as nobody
+(app/scanning/cache_deception.py, by the same rule of what makes a page that
+page).
+
 Nothing is changed on the target: every request is a GET, sent through the
 scan's one client (its scope, rate, budget and log), with the session of the
 account it is asked as. Evidence names pages and statuses, never what a page
@@ -108,7 +113,12 @@ def request_bound(accounts: int, pages: int = DEFAULT_PAGES) -> int:
     if accounts < 1:
         return 0
     parties = accounts + 1
-    return parties * (pages + SEED_REQUESTS) + parties + MAX_ASKED * REQUESTS_PER_ASKED
+    return (
+        parties * (pages + SEED_REQUESTS)
+        + parties
+        + MAX_ASKED * REQUESTS_PER_ASKED
+        + MAX_METHOD_TRIES  # a refused page asked once more, by HEAD
+    )
 
 
 @dataclass
@@ -129,15 +139,22 @@ class Asked:
 
 
 def _ask(
-    client: ScopedHttpClient, url: str, account: Account, pages: dict[str, Any] | None = None
+    client: ScopedHttpClient,
+    url: str,
+    account: Account,
+    pages: dict[str, Any] | None = None,
+    *,
+    method: str = "GET",
 ) -> ScopedResponse | None:
     """``url`` as ``account``. The scan's own account reads through the run's
-    page cache: what the crawl already fetched is not fetched again."""
+    page cache: what the crawl already fetched is not fetched again.
+    ``method``: GET, or HEAD for the one question a HEAD answers (is a page
+    that is refused, refused for a GET alone?) — never as the scan's own."""
     try:
         if account.session is None:
-            return client.request("GET", url, anonymous=True)
+            return client.request(method, url, anonymous=True)
         if not account.own:
-            return client.request("GET", url, session=account.session)
+            return client.request(method, url, session=account.session)
         if pages is not None and pages.get(url) is not None:
             cached: ScopedResponse = pages[url]
             return cached
@@ -387,6 +404,50 @@ def _finding(
     )
 
 
+# What an application answers a page it will not show: the two refusals.
+_REFUSED = frozenset({401, 403})
+# How many refused pages a run asks again by HEAD.
+MAX_METHOD_TRIES = 10
+
+
+def _guarded_by_method(
+    owner: Account, viewer: Account, seen: _Seen, refused: ScopedResponse, head: ScopedResponse
+) -> RawFinding:
+    """A page refused to ``viewer`` for a GET and answered 200 for a HEAD. A
+    lead, not a proof: a HEAD has no body to compare with the page. But a
+    framework that routes a HEAD to the handler of the GET runs that handler
+    — and what a rule written for GET alone lets through for HEAD, it lets
+    through for whatever else is not GET."""
+    path = urlsplit(seen.url).path or "/"
+    finding = RawFinding(
+        title="Access to a page is refused for GET and not for HEAD",
+        description=(
+            f"{path} is a page of '{owner.label}'. Asked for as '{viewer.label}' it is "
+            f"refused (HTTP {refused.status}) — and the same address, asked by HEAD, is "
+            "answered 200. The rule that guards the page seems to be written for the GET "
+            "method alone. A HEAD returns no page, so nothing was read; but where the "
+            "server runs the page's code for a HEAD, or the rule also leaves out other "
+            "methods, the guard can be walked around. Check the access rule: it should "
+            "hold for every method, and refuse by default."
+        ),
+        severity=Severity.MEDIUM,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-650",
+        owasp_category="A01:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        endpoint=path,
+        param="method",
+        evidence=(
+            f"GET {path} as '{viewer.label}' -> HTTP {refused.status}\n"
+            f"HEAD {path} as '{viewer.label}' -> HTTP {head.status}"
+        ),
+    )
+    finding.proof = exchanges.proof(
+        head, f"asked by HEAD as '{viewer.label}'"
+    ) + exchanges.compared(refused, "the same address by GET, refused")
+    return finding
+
+
 def _made_up(base_url: str) -> str:
     return urljoin(base_url, f"/riftscope-{secrets.token_hex(6)}")
 
@@ -432,6 +493,9 @@ def check(
     settled: set[str] = set()
     # Served to nobody, with nothing to say whose they are: filed together.
     open_pages: list[tuple[Account, _Seen, ScopedResponse]] = []
+    # Pages refused to another account for a GET and answered for a HEAD.
+    by_head: dict[str, tuple[Account, Account, _Seen, ScopedResponse, ScopedResponse]] = {}
+    tampered = 0
     first_open: tuple[ScopedResponse, ScopedResponse | None] | None = None
     # The pages of the highest accounts first: they are what matters most,
     # and the bound is for the whole run.
@@ -469,6 +533,17 @@ def check(
                 budget -= 1
                 record.pages.setdefault(key, []).append(viewer.label)
                 got = _ask(client, seen.url, viewer, None)
+                if (
+                    got is not None
+                    and got.status in _REFUSED
+                    and tampered < MAX_METHOD_TRIES
+                    and key not in by_head
+                ):
+                    # Refused, as it should be. Is it refused for a GET alone?
+                    tampered += 1
+                    head = _ask(client, seen.url, viewer, None, method="HEAD")
+                    if head is not None and head.status == 200:
+                        by_head[key] = (owner, viewer, seen, got, head)
                 if not _is_the_page(own, got) or got is None:
                     continue
                 if viewer.label not in nowhere:
@@ -488,6 +563,8 @@ def check(
                 ) + exchanges.compared(again, f"the same address as '{owner.label}', whose it is")
                 yield finding
                 break  # the lowest asker it answers is the finding
+    for owner, viewer, seen, refused, head in by_head.values():
+        yield _guarded_by_method(owner, viewer, seen, refused, head)
     if open_pages and first_open is not None:
         together = _open_pages(open_pages)
         # The first of them stands for the rest: what nobody was answered,
@@ -508,3 +585,188 @@ def check(
                 f"{record.unclear} page(s) differ each time their own account reads them, "
                 "and could not be compared with another account's answer"
             )
+    # Last: a few pages of an account asked for under a name a cache would
+    # keep, as their owner and then as nobody (app/scanning/cache_deception.py).
+    from app.scanning import cache_deception
+
+    yield from cache_deception.check(client, base_url, parties, shown, public)
+
+
+# ── One finding, asked again ─────────────────────────────────────────────────
+#
+# A retest of one finding of this check (app/scanning/retest_accounts.py)
+# asks what the finding was filed for and nothing else: the page as its owner
+# and as the account it was served to, judged by the rule above. No crawl.
+
+# What one page asked again costs: its owner twice, the owner's home page,
+# the asker, and an address that does not exist.
+AGAIN_REQUESTS = 5
+# Of the pages one finding lists (``_open_pages``), how many are compared with
+# their account's own page when they are still answered without a session.
+AGAIN_OPEN_PAGES = 5
+
+
+def _party(accounts: list[Account], label: str) -> Account | None:
+    if label == NOBODY_LABEL:
+        return NOBODY
+    return next((a for a in accounts if a.label == label and a.session is not None), None)
+
+
+def _own_of(
+    client: ScopedHttpClient, base_url: str, url: str, owner: Account
+) -> tuple[_Seen, ScopedResponse, Counter[str]] | str:
+    """The page as its owner reads it, twice, and what of it is its own — or
+    why that cannot be said."""
+    first = _ask(client, url, owner, None)
+    if first is None or not 200 <= first.status < 300:
+        status = f"HTTP {first.status}" if first is not None else "no answer"
+        return (
+            f"{_key(url)} is not served to '{owner.label}', whose page it was ({status}): "
+            "there is nothing to compare another's answer with"
+        )
+    again = _ask(client, url, owner, None)
+    usual = Usual.of(first, again) if again is not None else None
+    if usual is None:
+        return (
+            f"{_key(url)} differs each time '{owner.label}' reads it, and cannot be "
+            "compared with another's answer"
+        )
+    home = _ask(client, base_url, owner, None)
+    template = pieces(home.text or "") if home is not None else Counter()
+    own = _own(usual, template)
+    if sum(own.values()) < MIN_OWN_PIECES:
+        return f"{_key(url)} holds nothing of its own beyond the site's navigation"
+    return _Seen(url, first), again or first, own
+
+
+def ask_again(
+    client: ScopedHttpClient,
+    base_url: str,
+    accounts: list[Account],
+    address: str,
+    owner_label: str,
+    viewer_label: str,
+) -> tuple[RawFinding | None, str]:
+    """One page of ``owner_label``, asked again as ``viewer_label``: the
+    finding where it is still served, else None — with "" where the page was
+    refused or answered with something else (the fix), or with why nothing
+    could be judged."""
+    owner = _party(accounts, owner_label)
+    viewer = _party(accounts, viewer_label)
+    for label, party in ((owner_label, owner), (viewer_label, viewer)):
+        if party is None:
+            return None, f"account '{label}' is not among the accounts that signed in"
+    if owner is None or viewer is None or owner.session is None:
+        return None, "the finding names no account that owns the page"
+    url = urljoin(base_url, address)
+    read = _own_of(client, base_url, url, owner)
+    if isinstance(read, str):
+        return None, read
+    seen, again, own = read
+    got = _ask(client, url, viewer, None)
+    if got is None:
+        return None, f"{_key(url)} asked as '{viewer.label}' got no answer"
+    if not _is_the_page(own, got):
+        return None, ""
+    if _is_the_page(own, _ask(client, _made_up(base_url), viewer, None)):
+        return None, (
+            f"an address that does not exist is answered to '{viewer.label}' with the same "
+            "content: nothing tells the page from any other"
+        )
+    finding = _finding(owner, viewer, seen, got, own)
+    finding.proof = exchanges.proof(got, f"asked as '{viewer.label}'") + exchanges.compared(
+        again, f"the same address as '{owner.label}', whose it is"
+    )
+    return finding, ""
+
+
+def ask_again_by_method(
+    client: ScopedHttpClient,
+    base_url: str,
+    accounts: list[Account],
+    address: str,
+    owner_label: str,
+    viewer_label: str,
+) -> tuple[RawFinding | None, str]:
+    """A page refused for a GET and answered for a HEAD, asked again both
+    ways as the same account."""
+    viewer = _party(accounts, viewer_label)
+    if viewer is None:
+        return None, f"account '{viewer_label}' is not among the accounts that signed in"
+    url = urljoin(base_url, address)
+    refused = _ask(client, url, viewer, None)
+    if refused is None:
+        return None, f"{_key(url)} asked as '{viewer.label}' got no answer"
+    if refused.status not in _REFUSED:
+        return None, (
+            f"{_key(url)} is no longer refused to '{viewer.label}' for a GET (HTTP "
+            f"{refused.status}): whether it is served to them a scan with the access check says"
+        )
+    head = _ask(client, url, viewer, None, method="HEAD")
+    if head is None:
+        return None, f"{_key(url)} asked by HEAD as '{viewer.label}' got no answer"
+    if head.status != 200:
+        return None, ""
+    owner = _party(accounts, owner_label) or Account(owner_label or "its account")
+    return _guarded_by_method(owner, viewer, _Seen(url, refused), refused, head), ""
+
+
+def ask_again_open_pages(
+    client: ScopedHttpClient, base_url: str, accounts: list[Account], addresses: list[str]
+) -> tuple[RawFinding | None, str]:
+    """The pages one finding lists as served without a session, each asked
+    again with none. One still served is compared with the page of an account
+    that is served it; a few of them, since each costs its account's page
+    twice."""
+    parties = sorted((a for a in accounts if a.session is not None), key=lambda a: -a.rank)
+    if not parties:
+        return None, "no account of the target signed in"
+    served: list[tuple[str, ScopedResponse]] = []
+    unanswered = 0
+    for address in addresses[:MAX_LISTED]:
+        url = urljoin(base_url, address)
+        got = _ask(client, url, NOBODY, None)
+        if got is None:
+            unanswered += 1
+        elif 200 <= got.status < 300:
+            served.append((url, got))
+    if not served:
+        if unanswered:
+            return None, f"{unanswered} of the listed page(s) got no answer"
+        return None, ""
+    nowhere = _ask(client, _made_up(base_url), NOBODY, None)
+    still: list[tuple[Account, _Seen, ScopedResponse]] = []
+    proof: tuple[ScopedResponse, ScopedResponse] | None = None
+    unclear = 0
+    for url, got in served[:AGAIN_OPEN_PAGES]:
+        read: tuple[_Seen, ScopedResponse, Counter[str]] | str = "not served to any account"
+        owner = parties[0]
+        for owner in parties:
+            read = _own_of(client, base_url, url, owner)
+            if not isinstance(read, str):
+                break
+        if isinstance(read, str):
+            unclear += 1
+            continue
+        seen, again, own = read
+        if not _is_the_page(own, got):
+            continue
+        if _is_the_page(own, nowhere):
+            unclear += 1
+            continue
+        still.append((owner, seen, got))
+        proof = proof or (got, again)
+    if still and proof is not None:
+        together = _open_pages(still)
+        together.proof = exchanges.proof(
+            proof[0], f"asked as '{NOBODY.label}'"
+        ) + exchanges.compared(proof[1], "the same address as a signed-in account")
+        return together, ""
+    left = len(served) - AGAIN_OPEN_PAGES
+    if unclear or left > 0:
+        return None, (
+            f"{len(served)} of the listed page(s) still answer without a session, and "
+            f"{unclear + max(left, 0)} of them could not be compared with their account's "
+            "page within what a retest sends"
+        )
+    return None, ""

@@ -52,6 +52,7 @@ class Site:
         self.session_links = 0  # > 0: the home page links /shop;jsessionid=<new each time>
         self.nul = False  # the error page carries NUL bytes
         self.headers: dict[str, str] = {}  # sent with every page
+        self.home_headers: dict[str, str] = {}  # sent with the home page only
         self.pages: dict[str, tuple[int, dict, str]] = {}
         self.hits: list[str] = []
         self.port = 0
@@ -115,7 +116,11 @@ def _handler(site: Site):
             self._send(
                 200,
                 f"<html><body>home {qs.get('q', [''])[0]} {links}</body></html>",
-                {"Server": "Apache/2.4.49 (Unix)", "Set-Cookie": "sid=abc123; Path=/"},
+                {
+                    "Server": "Apache/2.4.49 (Unix)",
+                    "Set-Cookie": "sid=abc123; Path=/",
+                    **site.home_headers,
+                },
             )
 
     return H
@@ -772,6 +777,8 @@ def test_a_rule_or_probe_switched_off_does_not_make_its_findings_gone(
     assert "x-frame-options" in first["engines"]["security_headers"]["rules"]
     assert "/.env" in first["engines"]["sensitive_files"]["paths"]
     assert "q" in first["engines"]["input_reflection"]["params"]
+    # No browser ran beside the reflection check, and the run says so.
+    assert first["engines"]["input_reflection"]["subtests"] == {"browser": "not_run: no browser"}
     rows = _rows(db, target)
     header = next(f for f in rows if f.param == "x-frame-options")
     env = next(f for f in rows if f.endpoint == "/.env")
@@ -919,6 +926,10 @@ def test_a_session_id_in_a_path_does_not_file_the_page_again(
     client, make_user, login, make_project, db, site
 ) -> None:
     site.session_links = 1
+    # The shop page lacks a header the home page sends, so it has a finding
+    # of its own: what it shares with the home page is one finding, kept at
+    # the shorter address (runner._grouped).
+    site.home_headers = {"X-Frame-Options": "DENY"}
     target = _target(db, make_project, site.port)
     login(make_user(Role.LEAD))
     first = _scan(client, target.id, intensity="passive", crawl=True)
@@ -1300,7 +1311,8 @@ def test_a_scoped_path_with_a_placeholder_is_not_requested(
     assert [p for p in site.hits if p == "/orders"]
     # …so nothing was filed under that function, and the coverage says why.
     filed = {f.endpoint for f in _rows(db, target) if f.test_class == "security_headers"}
-    assert filed == {"/", "/orders"}
+    # (the base address is not: a Focus scan stays on its functions)
+    assert filed == {"/orders"}
     entry = row.engines["security_headers"]
     assert entry["complete"] is True and entry["skipped_paths"] == ["/users/{id}/orders"]
     assert "/users/{id}/orders" in entry["held_back"] and "placeholder" in entry["held_back"]

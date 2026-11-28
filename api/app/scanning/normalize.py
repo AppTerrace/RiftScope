@@ -6,7 +6,10 @@ Responsibilities:
   - compute the CVSS base score from the vector, by the version it states;
   - redact secrets from evidence before it is stored;
   - take out of every text what the database cannot hold;
-  - canonicalize CVE identifiers.
+  - canonicalize CVE identifiers;
+  - give a finding that names a weakness and no OWASP category the category
+    of its weakness (app/top10.py): ZAP and Nuclei say the first and not the
+    second, and are filed as a built-in check's finding is.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from typing import Any
 from cvss import CVSS2, CVSS3, CVSS4
 
 from app import redaction as shared_redaction
+from app import top10
 from app.enums import Confidence, ScanEngine, Severity
 from app.scanning.exchanges import Proof
 
@@ -212,6 +216,11 @@ def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
     # that a NUL cannot stand inside a credential and hide it from the rules.
     endpoint, param, cwe = storable(raw.endpoint), storable(raw.param), storable(raw.cwe)
     vector = storable(raw.cvss_vector).strip()
+    category = storable(raw.owasp_category)
+    if not category.strip() and raw.engine != ScanEngine.APK:
+        # (An app's findings are filed under the Mobile Top 10 by its rules,
+        # never under the web list.)
+        category = top10.from_cwe(cwe)
     return NormalizedFinding(
         fingerprint=fingerprint(target_id, endpoint, param, cwe),
         title=storable(raw.title),
@@ -219,7 +228,7 @@ def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
         severity=raw.severity,
         confidence=raw.confidence,
         cwe=cwe,
-        owasp_category=storable(raw.owasp_category),
+        owasp_category=category,
         cvss_vector=vector,
         cvss_score=cvss_base_score(vector),
         endpoint=endpoint,

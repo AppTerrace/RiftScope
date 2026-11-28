@@ -81,11 +81,14 @@ def test_no_selection_and_every_target_are_both_the_whole_project(
     api, shop, _, _ = _two_targets(db, make_target)
     pid = api.project_id
 
-    for targets in (None, [], [api, shop]):
+    for version, targets in enumerate((None, [], [api, shop]), start=1):
         meta = _gen(client, pid, "technical", "json", targets=targets).json()
         assert meta["finding_count"] == 3
         assert meta["targets"] == []  # stored one way: the whole project
-        assert meta["filename"] == "riftscope-q4-external-assessment-technical-en.json"
+        # And so one deliverable: each is the next version of the one before.
+        assert meta["version"] == version
+        issue = "" if version == 1 else f"-v{version}"
+        assert meta["filename"] == f"riftscope-q4-external-assessment-technical-en{issue}.json"
 
     listed = client.get(f"/api/projects/{pid}/reports").json()
     assert all(r["targets"] == [] for r in listed)

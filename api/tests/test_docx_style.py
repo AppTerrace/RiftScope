@@ -326,7 +326,9 @@ def test_every_kind_renders_in_both_languages(kind: str, lang: str) -> None:
     dataset = sample_dataset(lang=lang)
     doc = _render(dataset, kind, lang)
     text = _all_text(doc)
-    assert t(lang, f"title.{kind}") in " ".join(c.text for c in doc.tables[0].rows[0].cells)
+    # Findings are open in the sample, so the letter is headed a status letter.
+    title = "title.status_letter" if kind == "closure" else f"title.{kind}"
+    assert t(lang, title) in " ".join(c.text for c in doc.tables[0].rows[0].cells)
     assert t(lang, "common.confidential") in text
     assert "Lumera Retail Group" in text
     if kind in ("executive", "technical"):
@@ -339,10 +341,14 @@ def test_every_kind_renders_in_both_languages(kind: str, lang: str) -> None:
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_title_block_is_shaded_ink(kind: str) -> None:
-    doc = _render(sample_dataset(), kind)
+    # The band names the testing firm whose report it is, never the product.
+    dataset = {**sample_dataset(), "identity": {"firm_name": "Northwind Security"}}
+    doc = _render(dataset, kind)
     first = doc.tables[0].cell(0, 0)
     assert _fill(first) == hex_plain(INK)
-    assert "RIFTSCOPE" in first.text
+    assert "NORTHWIND SECURITY" in first.text and "RIFTSCOPE" not in first.text
+    unnamed = _render(sample_dataset(), kind).tables[0].cell(0, 0)
+    assert _fill(unnamed) == hex_plain(INK) and "RIFTSCOPE" not in unnamed.text
     # The confidentiality tag is dark text on the lime accent.
     lime_runs = [
         r

@@ -38,8 +38,15 @@ class Permission(StrEnum):
     FINDINGS_FIX = "findings:fix"
     # Accepting a finding's risk is a lead's call, with a reason on record.
     FINDINGS_ACCEPT_RISK = "findings:accept_risk"
+    # Removing a finding a person wrote, with a reason on record: a lead's
+    # call too. An engine's finding is never removed (it is marked false).
+    FINDINGS_DELETE = "findings:delete"
     REPORTS_READ = "reports:read"
     REPORTS_GENERATE = "reports:generate"  # create a report (stored and audited)
+    # Release a report: a draft becomes what a client may read. A person's
+    # act, never an API token's; whoever generates may also release, unless
+    # the installation asks for another person (app/report_identity.py).
+    REPORTS_RELEASE = "reports:release"
     AUDIT_READ = "audit:read"
     SYSTEM_MANAGE = "system:manage"  # licenses, offline bundles (Admin only)
     AI_PROPOSE = "ai:propose"  # request an AI proposal (read + model call)
@@ -64,8 +71,10 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FINDINGS_WRITE,
             Permission.FINDINGS_TRIAGE,
             Permission.FINDINGS_ACCEPT_RISK,
+            Permission.FINDINGS_DELETE,
             Permission.REPORTS_READ,
             Permission.REPORTS_GENERATE,
+            Permission.REPORTS_RELEASE,
             Permission.AUDIT_READ,
             Permission.AI_PROPOSE,
             Permission.AI_APPROVE,
@@ -81,6 +90,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FINDINGS_TRIAGE,
             Permission.REPORTS_READ,
             Permission.REPORTS_GENERATE,
+            Permission.REPORTS_RELEASE,
             Permission.AI_PROPOSE,
         }
     ),

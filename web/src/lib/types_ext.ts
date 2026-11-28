@@ -676,6 +676,10 @@ export interface ScanSettings {
   /** An opted-in crawl stops after this many pages, this many links from the base URL. */
   crawl_max_pages: number;
   crawl_max_depth: number;
+  crawl_max_pages_passive: number;
+  crawl_max_depth_passive: number;
+  crawl_max_pages_thorough: number;
+  crawl_max_depth_thorough: number;
   disabled_checks: string[];
   second_approver: SecondApprover;
 }
@@ -724,9 +728,12 @@ export type MethodologyStatus =
 
 /** Something a scan does that tests a case, and what the target's scans say of it. */
 export interface MethodologySource {
-  kind: "check" | "attack" | "input" | "engine" | "crawl";
+  kind: "check" | "attack" | "input" | "engine" | "crawl" | "model" | "design";
   label: string;
   key: string;
+  /** The part of a class that is this case's ("" for the whole of it), and the two as one name. */
+  subtest?: string;
+  name?: string;
   depth: "full" | "partly";
   state: "ran" | "cut_short" | "not_run";
   scan_id: string | null;

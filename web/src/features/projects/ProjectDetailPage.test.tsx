@@ -9,6 +9,7 @@ import type { FindingRow, Project, Report, ScanRow } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 import { entitlements } from "@/test/entitlements";
 import { apiError, renderApp, stubApi } from "@/test/harness";
+import { RELEASED } from "@/test/reports";
 import { ProjectDetailPage } from "./ProjectDetailPage";
 
 const project = (over: Partial<Project> = {}): Project => ({
@@ -97,6 +98,7 @@ const REPORT: Report = {
   generated_by_name: "Admin",
   created_at: "2026-01-03T00:00:00Z",
   up_to_date: true,
+  ...RELEASED,
 };
 
 const scan = (over: Partial<ScanRow>): ScanRow => ({
@@ -237,6 +239,7 @@ describe("ProjectDetailPage", () => {
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
       "Overview",
       "Findings",
+      "Retests",
       "Reports 0",
       "Settings",
     ]);
@@ -279,6 +282,7 @@ describe("ProjectDetailPage", () => {
         "Overview",
         "Targets 2",
         "Findings 6",
+        "Retests",
         "Runs 3",
         "Reports 1",
         "Settings",
@@ -798,6 +802,17 @@ describe("ProjectDetailPage · the frameworks a project is held to", () => {
     renderPage(["projects:read", "projects:manage"], "settings");
     await userEvent.click(await screen.findByRole("switch", { name: "ISO/IEC 27001:2022 Annex A" }));
     expect(sent).toHaveLength(0);
+  });
+
+  it("says which edition of the OWASP Top 10 its reports count by, and changes it with a PATCH", async () => {
+    // A project from before the choice says nothing: it counts by 2021.
+    const { sent } = serve(project());
+    renderPage(["projects:read", "projects:manage"], "settings");
+    expect(await screen.findByRole("radio", { name: "2021" })).toHaveAttribute("data-state", "on");
+    expect(screen.getByLabelText("OWASP Top 10 edition")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: "2025" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ method: "PATCH", path: "/projects/p1", body: { owasp_top10: "2025" } });
   });
 });
 

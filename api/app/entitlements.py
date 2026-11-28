@@ -578,6 +578,19 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/auth/login"),
         ("POST", "/auth/logout"),
         ("POST", "/auth/password"),
+        # The second step of a sign-in, a SAML provider's answer, and a
+        # person's own second factor: signing in, never gated.
+        ("POST", "/auth/login/second-factor"),
+        ("POST", "/auth/saml/acs"),
+        ("POST", "/auth/second-factor/enrol"),
+        ("POST", "/auth/second-factor/confirm"),
+        ("POST", "/auth/second-factor/recovery-codes"),
+        ("POST", "/auth/second-factor/disable"),
+        # Account recovery by an admin, as a new password is.
+        ("POST", "/users/{user_id}/second-factor/reset"),
+        # Configuration: which groups give which role. Creating an account at
+        # a first sign-in stays gated where it happens (app/federation.py).
+        ("PUT", "/sign-in/group-mapping"),
         ("POST", "/ai/proposals/{proposal_id}/promote"),
         ("POST", "/ai/proposals/{proposal_id}/reject"),
         ("DELETE", "/tokens/{token_id}"),
@@ -590,6 +603,16 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/findings/{finding_id}/confirm-severity"),
         ("POST", "/findings/{finding_id}/risk-accept"),
         ("POST", "/targets/{target_id}/findings"),
+        # A finding a person works on, and other tools' results imported as a
+        # person's entries: triage, in every edition.
+        ("PATCH", "/findings/{finding_id}/text"),
+        ("DELETE", "/findings/{finding_id}"),
+        ("PUT", "/findings/{finding_id}/cvss31"),
+        ("POST", "/findings/{finding_id}/attachments"),
+        ("DELETE", "/findings/{finding_id}/attachments/{attachment_id}"),
+        ("POST", "/targets/{target_id}/findings/import"),
+        # A retest a person did by hand, on record: triage, in every edition.
+        ("POST", "/findings/{finding_id}/retests"),
         # What a person records of their own testing, like a manual finding.
         ("PUT", "/targets/{target_id}/methodology/{item_id}"),
         ("DELETE", "/targets/{target_id}/methodology/{item_id}"),
@@ -618,6 +641,9 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/system/scan-presets/{preset_id}"),
         ("POST", "/scans/{scan_id}/reject"),
         ("POST", "/scans/{scan_id}/stop"),
+        # The code a scan that is already running waits for at its sign-in:
+        # it starts nothing the approval did not.
+        ("POST", "/scans/{scan_id}/sign-in-code"),
         ("DELETE", "/schedules/{schedule_id}"),
         ("POST", "/schedules/{schedule_id}/disable"),
         ("POST", "/findings/{finding_id}/false-positive-rule"),
@@ -668,6 +694,17 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         # An engagement's limits, and ending one. Approving one is below.
         ("PUT", "/pentests/{pentest_id}/engagement"),
         ("POST", "/pentests/{pentest_id}/engagement/cancel"),
+        # Whose reports these are, what a person writes for a project's
+        # reports, who tested, and releasing a report that exists: settings
+        # and bookkeeping. Generating a report asks for the feature itself.
+        ("PUT", "/system/report-identity"),
+        ("PUT", "/system/report-identity/logo"),
+        ("DELETE", "/system/report-identity/logo"),
+        ("PUT", "/projects/{project_id}/report-texts/{section}/{lang}"),
+        ("POST", "/projects/{project_id}/testers"),
+        ("PATCH", "/projects/{project_id}/testers/{tester_id}"),
+        ("DELETE", "/projects/{project_id}/testers/{tester_id}"),
+        ("POST", "/reports/{report_id}/release"),
     }
 )
 
@@ -686,8 +723,14 @@ HANDLER_GATED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/targets/{target_id}/scans"),
         ("POST", "/targets/{target_id}/scans/preview"),  # what the plan asks for, as above
         ("POST", "/scans/{scan_id}/approve"),
+        ("POST", "/scans/{scan_id}/resume"),  # the features of the checks left
         ("POST", "/findings/{finding_id}/retest"),
         ("POST", "/findings/{finding_id}/verify"),
+        # A retest that is a plan asks for the plan's features when it is
+        # made; a round asks for each retest's when its turn comes.
+        ("POST", "/findings/{finding_id}/retest-plan"),
+        ("POST", "/projects/{project_id}/retest-rounds"),
+        ("POST", "/retest-rounds/{round_id}/resume"),
         ("POST", "/projects/{project_id}/targets"),
         ("POST", "/projects/{project_id}/targets/bulk"),
         ("POST", "/organizations"),

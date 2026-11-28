@@ -75,7 +75,10 @@ class Organization(TimestampMixin, Base):
 
 class User(TimestampMixin, Base):
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("oidc_issuer", "oidc_subject", name="uq_users_oidc"),)
+    __table_args__ = (
+        UniqueConstraint("oidc_issuer", "oidc_subject", name="uq_users_oidc"),
+        UniqueConstraint("saml_issuer", "saml_subject", name="uq_users_saml"),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
@@ -97,10 +100,77 @@ class User(TimestampMixin, Base):
 
     oidc_issuer: Mapped[str | None] = mapped_column(String(500), nullable=True)
     oidc_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # A SAML identity, linked as the OpenID Connect one is (app/federation.py).
+    saml_issuer: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    saml_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # The second factor of a password sign-in: the shared secret of an
+    # authenticator app (RFC 6238), encrypted (app/crypto.py); the secret of an
+    # enrolment started and not yet confirmed by a code; when it was set up;
+    # and the last 30-second step a code was taken for — a code is never taken
+    # for that step or an earlier one again (app/second_factor.py).
+    totp_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    totp_pending_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    totp_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Bumped on password change / deactivation to revoke outstanding sessions.
     session_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class RecoveryCode(Base):
+    """One of an account's recovery codes: its hash only, used once. Shown to
+    the person once, when made (app/second_factor.py)."""
+
+    __tablename__ = "user_recovery_codes"
+    __table_args__ = (UniqueConstraint("user_id", "code_hash", name="uq_user_recovery_codes_hash"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class SignInSettingsRow(Base):
+    """Single-row store for how a sign-in through an identity provider gives
+    a role: switched on, the claim (or SAML attribute) that lists the person's
+    groups, and an ordered list of group → role (and, for a client viewer or a
+    pinned developer, organization). See app/sign_in_settings.py."""
+
+    __tablename__ = "sign_in_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    group_mapping_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    group_claim: Mapped[str] = mapped_column(
+        String(200), nullable=False, default="groups", server_default="groups"
+    )
+    group_roles: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class SamlReplay(Base):
+    """An assertion id, or a request id, a SAML sign-in has used: kept until
+    the assertion would have expired anyway, so neither is taken twice."""
+
+    __tablename__ = "saml_replay"
+
+    key: Mapped[str] = mapped_column(String(300), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
 
 
 class Document(Base):
@@ -212,6 +282,12 @@ class Project(TimestampMixin, Base):
     # four the catalog has always carried.
     compliance_frameworks: Mapped[list[Any]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
+    )
+    # The edition of the OWASP Top 10 this project's reports count findings
+    # by (app/top10.py): "2021" for the projects there were before it could
+    # be chosen, "2025" for one created since.
+    owasp_top10: Mapped[str] = mapped_column(
+        String(4), nullable=False, default="2021", server_default="2021"
     )
     roe_document_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("documents.id"), nullable=True
@@ -530,6 +606,53 @@ class OobHit(Base):
     method: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     path: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     user_agent: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # How it came: a request ("http") or a lookup of the token's name ("dns").
+    kind: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="http", server_default="http"
+    )
+    # Whether the pass that files late callbacks (app/oast/late.py) has
+    # looked at it. A hit of a run that is still going is the run's to read.
+    checked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false", index=True
+    )
+
+
+class OobProbe(Base):
+    """What one callback token was for: the scan, the target, the check, the
+    place the address was handed over at and when (app/oast/session.py). Kept
+    for as long as callbacks are (app/oast/store.py), so that a callback that
+    arrives after its run has ended still belongs to something
+    (app/oast/late.py). No value a probe carried is here beside the callback
+    address itself, and what is written is masked as the request log is."""
+
+    __tablename__ = "oob_probes"
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # None: planted by a retest, which is not a scan.
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # Which test planted it ("" = the out-of-band check).
+    owner: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    endpoint: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
+    param: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # How the probe carried the address, in words, for the evidence.
+    sent: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # The addresses the target answered the run from, as the run knew them
+    # when it asked what was heard: a callback from one of them came from the
+    # target itself.
+    target_ips: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    # The strongest callback a finding has been filed for: "" none yet, "dns"
+    # a lookup of the name, "http" a request.
+    filed: Mapped[str] = mapped_column(String(8), nullable=False, default="", server_default="")
 
 
 class OobListener(Base):
@@ -541,6 +664,9 @@ class OobListener(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     hostname: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     port: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # The port its DNS responder answers at (app/oast/dns.py); 0: it answers
+    # no DNS, and a probe is handed the listener's own address.
+    dns_port: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # Written with the database's clock, and compared against it.
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -595,6 +721,26 @@ class ScanLiveProgress(Base):
     )
     progress: Mapped[dict] = mapped_column(JSONB, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ScanCodeOffer(Base):
+    """A code a person typed for a scan that waits for one at its sign-in, on
+    its way to the run (app/scanning/code_wait.py).
+
+    Only for a scan run by another process than the one that took the code:
+    the executor's poll reads the row, hands the code to the run and deletes
+    it. The code is encrypted while it stands here — for the seconds between
+    two polls — and is kept nowhere else: not in the audit log, not in the
+    request log. A row nobody took goes when the scan ends, and after a
+    quarter of an hour whatever became of the scan."""
+
+    __tablename__ = "scan_code_offers"
+
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), primary_key=True
+    )
+    code_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    offered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ScanCheckpoint(Base):
@@ -777,6 +923,14 @@ class Finding(TimestampMixin, Base):
     reference_links: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
+    # The other addresses this finding stands for: where a scan read the same
+    # property of an answer (a header, a cookie's flags, a CORS grant) at
+    # several addresses, it files one finding at one of them and lists the
+    # rest here, as paths (app/scanning/runner.py, ``_grouped``). The newest
+    # scan that reported the finding says what the list is.
+    affected: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     # The compliance controls this finding bears on, as a person approved them:
     # ``{"framework", "control"}`` references into app/compliance.py. Empty
     # until someone has.
@@ -848,6 +1002,13 @@ class Finding(TimestampMixin, Base):
     risk_accepted_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
+    # The client's person on whose behalf the risk was accepted, as stated to
+    # whoever recorded it; "" where none was named. Written with each
+    # acceptance and read only while the finding stands accepted: it is what a
+    # letter quotes when it says who accepted (app/reporting/firm.py).
+    risk_accepted_on_behalf_of: Mapped[str] = mapped_column(
+        String(200), nullable=False, default="", server_default=""
+    )
     # The acceptance date the "expiring soon" notice was last sent for, so the
     # hourly sweep announces each acceptance once (app/risk_acceptance.py).
     risk_expiry_notified_until: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -860,7 +1021,213 @@ class Finding(TimestampMixin, Base):
         ForeignKey("suppression_rules.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
+    # What a person adds to a finding (app/routers/finding_work.py). On an
+    # engine's finding these stand beside what the engine observed, which
+    # nobody rewrites: its title, evidence and proof stay as they were filed.
+    # A title a person gives an engine's finding; "" shows the engine's own.
+    title_override: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
+    steps_to_reproduce: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+    impact: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # A fix a tester wrote. Where set, reports print it in place of the
+    # generated advice and say who it is by (app/reporting/mitigation.py).
+    tester_remediation: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+    # ``{"title", "url"}`` each; a short list.
+    tester_references: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    # The testing-guide case it belongs to: an id of app/methodology.py's
+    # CATALOG ("WSTG-INPV-05"), or "".
+    test_case_id: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="", server_default=""
+    )
+    # A CVSS 3.1 rating a person gave it. The engine's own vector
+    # (``cvss_vector``) follows the engine and is left as it is.
+    person_cvss3_vector: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="", server_default=""
+    )
+    person_cvss3_score: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0"
+    )
+    # An imported finding (app/imports/): the tool whose result it is ("burp",
+    # "zap", "nuclei", "nessus") and who imported it. It is a person's entry
+    # (``is_manual``), never one the engine established.
+    source_tool: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="", server_default=""
+    )
+    imported_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # Other tools whose imported results named this same finding:
+    # ``{"tool", "at", "by"}`` each, one entry a tool.
+    also_reported_by: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+
     assignee: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[assignee_id])
+
+    @property
+    def shown_title(self) -> str:
+        """The title a reader is shown: a person's, where they gave one."""
+        return self.title_override or self.title
+
+    @property
+    def cvss3_shown_score(self) -> float:
+        """The CVSS 3.x score a reader is shown: a person's, where they rated it."""
+        return self.person_cvss3_score if self.person_cvss3_vector else self.cvss_score
+
+
+class FindingAttachment(Base):
+    """A file a person attached to a finding as evidence: a screenshot, a
+    document, a recording of traffic. Stored as the project's documents are
+    (bytes and their SHA-256), never changed once written."""
+
+    __tablename__ = "finding_attachments"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    caption: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
+    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    uploaded_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # The retest a person did by hand that this file is evidence of
+    # (``finding_retests``); null: the finding's own evidence.
+    retest_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("finding_retests.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class RetestRound(Base):
+    """A retest round: findings a person chose to have looked at again
+    together, with who started it and when (app/retests.py). What became of
+    each finding is in its items."""
+
+    __tablename__ = "retest_rounds"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The one target a round was started for; null: a project's findings, or
+    # a hand-picked set.
+    target_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("targets.id", ondelete="SET NULL"), nullable=True
+    )
+    # The report a round was started over: its findings are the report's.
+    report_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # project | target | report | findings: how its findings were chosen.
+    scope: Mapped[str] = mapped_column(String(16), nullable=False, default="project")
+    # The states its findings were chosen by ([] for a hand-picked set).
+    statuses: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    started_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class FindingRetest(Base):
+    """One retest of one finding, on record: the engine's (its check run
+    again), a plan's (a scan a person approved, aimed at the finding's place)
+    or a person's (done by hand, with what was done in words and files
+    attached to the finding as its evidence). ``outcome`` is "" until it is
+    known: a plan's, while its scan has not ended."""
+
+    __tablename__ = "finding_retests"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # engine | plan | person
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    # "" (not yet known) | fixed | still_there | inconclusive
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    # A person's: what was done, in words. The engine's and a plan's: why
+    # there was no verdict, where there was none.
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # Who started it, or — a person's — who retested.
+    performed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    round_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("retest_rounds.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # A plan's: the scan that is the retest.
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # The finding's state before the retest and after it ("" while not known).
+    status_before: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    status_after: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RetestRoundItem(Base):
+    """One finding of a retest round, and where its retest stands."""
+
+    __tablename__ = "retest_round_items"
+    __table_args__ = (
+        UniqueConstraint("round_id", "finding_id", name="uq_retest_round_item_finding"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    round_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("retest_rounds.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Who retests it: engine | plan | person.
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    # waiting | running | fixed | still_there | inconclusive | needs_plan |
+    # needs_person
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Why it needs a person, or why its retest gave no verdict.
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # The finding's state when the round began.
+    status_before: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    # The plan made for it, and the record of its retest once there is one.
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    retest_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("finding_retests.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class FindingExchange(Base):
@@ -973,6 +1340,11 @@ class SpecDocument(TimestampMixin, Base):
     uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What reading it came to (app/routers/specs.py): how many functions it
+    # holds, how many were kept and dropped, and what a person should know
+    # about them (``{"parsed", "kept", "dropped", "more", "warnings"}``).
+    # None for a description read before this was written down.
+    ingest: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
     functions: Mapped[list["CatalogFunction"]] = relationship(
         back_populates="spec", cascade="all, delete-orphan", order_by="CatalogFunction.created_at"
@@ -1117,6 +1489,12 @@ class CatalogFunction(TimestampMixin, Base):
     __tablename__ = "catalog_functions"
     __table_args__ = (
         UniqueConstraint("spec_document_id", "method", "path", name="uq_catalog_fn_spec_endpoint"),
+        # A function the engine does not send (gRPC, GraphQL) is never
+        # approved: whatever a Focus scan may be scoped to is HTTP. Held by
+        # the database, so that no code path can forget it.
+        CheckConstraint(
+            "status <> 'approved' OR transport = 'http'", name="ck_catalog_fn_approved_is_http"
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -1158,6 +1536,33 @@ class CatalogFunction(TimestampMixin, Base):
     )
     reads_only_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     reads_only_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # How the function is spoken to: "http" (a request the engine can send),
+    # or "grpc" / "graphql" — a function the catalog lists and the engine does
+    # not send as a function of a Focus scan (app/specs/parsers.py). One that
+    # is not "http" is never approved, so no scan is scoped to it.
+    transport: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="http", server_default="http"
+    )
+    # The security schemes its description asks for: ``[{"name", "kind"}]``.
+    security: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    # What its request is made of beside its parameters, where the
+    # description says: the media type of its body, a template of an XML body
+    # with a placeholder for each field, headers it must carry (a SOAPAction).
+    request: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    # A person's word that this function hands what it is sent to a language
+    # model (a chat, an assistant, a "summarize this"): a scan that carries
+    # both keys then sends it three fixed instructions that ask for a made-up
+    # word and nothing else (app/scanning/prompt_canary.py). False for every
+    # function nobody said it of.
+    takes_prompt: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    takes_prompt_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    takes_prompt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     spec: Mapped[SpecDocument] = relationship(back_populates="functions")
 
@@ -1331,8 +1736,110 @@ class Report(TimestampMixin, Base):
         ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
     )
     generated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    # Which issue of its deliverable this is (app/reporting/release.py): the
+    # same kind, format, language and targets, generated again, is the next
+    # version, and names the one it replaces.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    replaces_report_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
+    )
+    # A report is a draft until a person releases it. ``released_by`` is empty
+    # on a report from before releases were recorded.
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    released_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # The same document with "Draft" across every page: what a download gets
+    # until the report is released. Empty for a data export, which is never
+    # marked, and dropped at release.
+    draft_data: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
 
     generator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[generated_by])
+    releaser: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[released_by])
+
+
+class ReportSettingsRow(Base):
+    """Single-row store for whose reports these are: the testing firm's name,
+    logo, contact line, confidentiality marking, signatories and cover text,
+    set by an administrator (app/report_identity.py). One installation is one
+    testing firm. An empty name follows the license's; a report made with
+    nothing set names no author at all."""
+
+    __tablename__ = "report_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    firm_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    contact_line: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    # {"en": …, "id": …}: the words are the firm's, in each language it writes in.
+    confidentiality: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    cover_text: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    # [{"name": …, "title": …}], in the order they sign.
+    signatories: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    logo: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    logo_content_type: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    # Whether the person who releases a report must be another than the one
+    # who generated it. Off unless an administrator turns it on.
+    require_separate_releaser: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class ProjectReportText(TimestampMixin, Base):
+    """What a person wrote for a project's reports: its executive summary,
+    conclusion or limitations, in one language. Kept with the project, so a
+    report generated again carries it. One row per (project, section,
+    language); the last person to save it is the one the report names."""
+
+    __tablename__ = "project_report_texts"
+    __table_args__ = (
+        UniqueConstraint("project_id", "section", "lang", name="uq_project_report_text"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    section: Mapped[str] = mapped_column(String(32), nullable=False)
+    lang: Mapped[str] = mapped_column(String(8), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    written_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    # The approved AI draft the text was started from, where it was: a record
+    # of where the words began, not of who answers for them.
+    from_proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ai_proposals.id", ondelete="SET NULL"), nullable=True
+    )
+
+    writer: Mapped["User"] = relationship(lazy="joined", foreign_keys=[written_by])
+
+
+class ProjectTester(TimestampMixin, Base):
+    """A person who tested in a project: an account of the installation, what
+    they did in the test, and their qualifications as the firm states them.
+    The technical report's "Testers" section is this list."""
+
+    __tablename__ = "project_testers"
+    __table_args__ = (UniqueConstraint("project_id", "user_id", name="uq_project_tester"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    role_in_test: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    qualifications: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    added_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+    user: Mapped["User"] = relationship(lazy="joined", foreign_keys=[user_id])
 
 
 class OfflineBundle(TimestampMixin, Base):
@@ -1390,6 +1897,31 @@ class DefinitionPackage(TimestampMixin, Base):
     # The administrator who imported the bundle or pressed Check for updates.
     # Empty: the release arrived with an automatic check (app/offline/agent.py).
     installed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class AuditForwardState(Base):
+    """How far the audit log has been pushed to the operator's collector
+    (app/audit_forward.py). One row.
+
+    ``last_id`` is the newest entry the collector took; it moves only after
+    the collector answered 2xx, so an entry is sent at least once and in
+    order. ``destination`` is a hash of the collector's address, never the
+    address (which can hold a key): another address starts again."""
+
+    __tablename__ = "audit_forward_state"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_audit_forward_state_single"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1, autoincrement=False)
+    destination: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    last_id: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    sent: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    # Pushes that failed in a row: what the wait before the next one grows with.
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
 class DefinitionUpdateState(Base):

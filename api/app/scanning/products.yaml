@@ -1,0 +1,301 @@
+# The product catalogue: how RiftScope recognises a product, and its version,
+# in what a site sends. A web-rules release that carries this file replaces
+# RiftScope's built-in table (api/app/scanning/products.yaml, the same file).
+#
+# A mark is one of:
+#   header + match     a response header, and a pattern for its value (its one
+#                      group, if it has one, is the version)
+#   cookie             a cookie's name
+#   path               a path a page links to or loads
+#   body + version     a text in the page, and a pattern for the version right
+#                      after it (the 64 characters that follow)
+#   script + folders   a script's file name, without version, ".min" and ".js";
+#                      folders a CDN files it under, beside one for the version
+#   banner             a script's banner comment (its one group is the version)
+# cve_names: how the CVE feed names the product (a record's product or match
+# token). A version read is matched against the feed by them, and by nothing
+# looser. The libraries' banners are the shapes their own builds write: a
+# plugin's "requires jQuery v1.7" is not jQuery 1.7.
+apiVersion: defs.riftscope/v1
+kind: ProductCatalog
+metadata:
+  id: web-rules/products
+  description: Servers, languages, frameworks, CMS and JavaScript libraries
+spec:
+  products:
+    # ── Servers ───────────────────────────────────────────────────────────
+    - id: prod.apache-httpd
+      name: Apache HTTP Server
+      category: server
+      cve_names: [apache httpd, apache http server, httpd]
+      marks:
+        # "Apache-Coyote" is Tomcat's connector, not this server.
+        - header: server
+          match: '^Apache(?![A-Za-z-])(?:/([0-9]{1,4}(?:\.[0-9]{1,4}){1,3}))?'
+    - id: prod.nginx
+      name: nginx
+      category: server
+      cve_names: [nginx]
+      marks:
+        - header: server
+          match: '^nginx(?![A-Za-z-])(?:/([0-9]{1,4}(?:\.[0-9]{1,4}){1,3}))?'
+    - id: prod.openresty
+      name: OpenResty
+      category: server
+      cve_names: [openresty]
+      marks:
+        - header: server
+          match: '^openresty(?![A-Za-z-])(?:/([0-9]{1,4}(?:\.[0-9]{1,4}){1,4}))?'
+    - id: prod.iis
+      name: Microsoft IIS
+      category: server
+      cve_names: [microsoft iis, iis, internet information services]
+      marks:
+        - header: server
+          match: '^Microsoft-IIS(?:/([0-9]{1,2}\.[0-9]{1,2}))?'
+    - id: prod.lighttpd
+      name: lighttpd
+      category: server
+      cve_names: [lighttpd]
+      marks:
+        - header: server
+          match: '^lighttpd(?:/([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,3}))?'
+    - id: prod.litespeed
+      name: LiteSpeed Web Server
+      category: server
+      cve_names: [litespeed]
+      marks:
+        - header: server
+          match: '^LiteSpeed'
+    - id: prod.caddy
+      name: Caddy
+      category: server
+      cve_names: [caddy]
+      marks:
+        - header: server
+          match: '^Caddy'
+    - id: prod.tomcat
+      name: Apache Tomcat
+      category: server
+      cve_names: [apache tomcat, tomcat]
+      marks:
+        # The connector's number is the protocol's, not Tomcat's: no version.
+        - header: server
+          match: '^Apache-Coyote/'
+    - id: prod.jetty
+      name: Eclipse Jetty
+      category: server
+      cve_names: [jetty]
+      marks:
+        - header: server
+          match: '^Jetty(?:\(([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,3}))?'
+    - id: prod.kestrel
+      name: ASP.NET Core Kestrel
+      category: server
+      marks:
+        # Kestrel says its name and nothing else. "Kestrel/1.4" (the benchmark's
+        # own application) is another program.
+        - header: server
+          match: '^Kestrel$'
+    - id: prod.gunicorn
+      name: Gunicorn
+      category: server
+      cve_names: [gunicorn]
+      marks:
+        - header: server
+          match: '^gunicorn(?:/([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,3}))?'
+    - id: prod.werkzeug
+      name: Werkzeug
+      category: server
+      cve_names: [werkzeug]
+      marks:
+        - header: server
+          match: '^Werkzeug(?:/([0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,3})?))?'
+    - id: prod.openssl
+      name: OpenSSL
+      category: library
+      cve_names: [openssl]
+      marks:
+        # Named in another server's banner: "Apache/2.4.6 (CentOS) OpenSSL/1.0.2k-fips".
+        - header: server
+          match: '(?<![A-Za-z])OpenSSL/([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}[a-z]{0,2})'
+    # ── Languages and platforms ───────────────────────────────────────────
+    - id: prod.php
+      name: PHP
+      category: language
+      cve_names: [php]
+      marks:
+        - header: x-powered-by
+          match: '^PHP(?:/([0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,3})?))?'
+        - header: server
+          match: '(?<![A-Za-z])PHP/([0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,3})?)'
+        - cookie: PHPSESSID
+    - id: prod.python
+      name: Python
+      category: language
+      cve_names: [python]
+      marks:
+        # Python's own HTTP server, as the benchmark's application runs it:
+        # "Kestrel/1.4 Python/3.12.3".
+        - header: server
+          match: '(?<![A-Za-z])Python/([0-9]\.[0-9]{1,2}\.[0-9]{1,2})'
+    - id: prod.java-servlet
+      name: Java servlet container
+      category: platform
+      marks:
+        - cookie: JSESSIONID
+    - id: prod.aspnet
+      name: ASP.NET
+      category: framework
+      cve_names: [microsoft asp.net, asp.net]
+      marks:
+        - header: x-aspnet-version
+          match: '^([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,6})$'
+        - header: x-powered-by
+          match: '^ASP\.NET$'
+        - cookie: ASP.NET_SessionId
+    - id: prod.aspnet-mvc
+      name: ASP.NET MVC
+      category: framework
+      cve_names: [microsoft asp.net mvc, asp.net mvc]
+      marks:
+        - header: x-aspnetmvc-version
+          match: '^([0-9]{1,2}\.[0-9]{1,2})$'
+    # ── Frameworks ────────────────────────────────────────────────────────
+    - id: prod.express
+      name: Express
+      category: framework
+      cve_names: [expressjs express, express]
+      marks:
+        - header: x-powered-by
+          match: '^Express$'
+        - cookie: connect.sid
+    - id: prod.nextjs
+      name: Next.js
+      category: framework
+      cve_names: [vercel next.js, next.js]
+      marks:
+        - header: x-powered-by
+          match: '^Next\.js(?: ([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,3}))?$'
+    - id: prod.django
+      name: Django
+      category: framework
+      cve_names: [djangoproject django, django]
+      marks:
+        - cookie: csrftoken
+    - id: prod.laravel
+      name: Laravel
+      category: framework
+      cve_names: [laravel]
+      marks:
+        - cookie: laravel_session
+    # ── Content management ────────────────────────────────────────────────
+    - id: prod.wordpress
+      name: WordPress
+      category: cms
+      cve_names: [wordpress]
+      marks:
+        - body: '<meta name="generator" content="WordPress'
+          version: '^ ([0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,2})?)"'
+        - path: /wp-content/
+        - path: /wp-includes/
+    - id: prod.drupal
+      name: Drupal
+      category: cms
+      cve_names: [drupal]
+      marks:
+        - header: x-generator
+          match: '^Drupal(?: ([0-9]{1,2}))?'
+        - header: x-drupal-cache
+        - body: '<meta name="Generator" content="Drupal'
+          version: '^ ([0-9]{1,2})(?![0-9.])'
+    - id: prod.joomla
+      name: Joomla!
+      category: cms
+      cve_names: [joomla]
+      marks:
+        - body: '<meta name="generator" content="Joomla!'
+    # ── JavaScript libraries ──────────────────────────────────────────────
+    # jQuery UI before jQuery: "jquery-ui-1.12.1.js" is not jQuery 1.12.1.
+    - id: prod.jquery-ui
+      name: jQuery UI
+      category: library
+      cve_names: [jquery ui, jquery_ui, jqueryui]
+      marks:
+        - script: jquery-ui
+          folders: [jquery-ui, jqueryui, jquery-ui-dist, ui]
+        - script: jquery.ui
+        - script: jqueryui
+        - banner: 'jQuery UI - v(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d) - \d{4}-\d\d-\d\d'
+    - id: prod.jquery
+      name: jQuery
+      category: library
+      cve_names: [jquery]
+      marks:
+        - script: jquery
+          folders: [jquery]
+        - script: jquery.slim
+        - banner: '/\*!? ?jQuery v(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d) (?:\||-\w|jquery\.com \|)'
+        - banner: 'jQuery JavaScript Library v(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d)'
+    - id: prod.bootstrap
+      name: Bootstrap
+      category: library
+      cve_names: [bootstrap]
+      marks:
+        - script: bootstrap
+          folders: [bootstrap, twitter-bootstrap]
+        - script: bootstrap.bundle
+        - banner: 'Bootstrap v(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d) \(https?://getbootstrap\.com'
+    - id: prod.angularjs
+      name: AngularJS
+      category: library
+      cve_names: [angular.js]
+      marks:
+        - script: angular
+          folders: [angular.js, angularjs, angular]
+        - banner: 'AngularJS v(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d)\s+(?:\*\s*)?\(c\) 20\d\d-20\d\d Google'
+    - id: prod.lodash
+      name: Lodash
+      category: library
+      cve_names: [lodash]
+      marks:
+        - script: lodash
+          folders: [lodash, lodash.js]
+        - script: lodash.core
+        - banner: '(?:lodash|Lo-Dash) (\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d) (?:\(Custom Build\) )?<https?://lodash\.com/>'
+        - banner: '/\*\* Used as the semantic version number\. \*/\s+var VERSION = ''(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d)'''
+    - id: prod.moment
+      name: Moment.js
+      category: library
+      cve_names: [moment.js, momentjs]
+      marks:
+        - script: moment
+          folders: [moment, moment.js]
+        - script: moment-with-locales
+        - banner: '//! moment\.js\s+//! version : (\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d)'
+    - id: prod.handlebars
+      name: Handlebars
+      category: library
+      cve_names: [handlebars.js]
+      marks:
+        - script: handlebars
+          folders: [handlebars, handlebars.js]
+        - script: handlebars.runtime
+        - banner: '@license\s+handlebars v(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d)'
+        - banner: 'handlebars v(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d)\s+Copyright'
+    - id: prod.underscore
+      name: Underscore
+      category: library
+      cve_names: [underscore.js]
+      marks:
+        - script: underscore
+          folders: [underscore, underscore.js]
+        - banner: 'Underscore\.js (\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d)\s+(?://\s*)?https?://underscorejs\.org'
+    - id: prod.knockout
+      name: Knockout
+      category: library
+      cve_names: [knockout.js, knockoutjs]
+      marks:
+        - script: knockout
+          folders: [knockout]
+        - banner: 'Knockout JavaScript library v(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d)'

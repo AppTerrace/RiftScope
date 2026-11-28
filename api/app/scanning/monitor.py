@@ -45,7 +45,7 @@ from sqlalchemy.orm import Session
 
 from app import audit
 from app.enums import ScanStatus
-from app.models import Scan, ScanExecutor, ScanLiveProgress, SystemState
+from app.models import Scan, ScanCodeOffer, ScanExecutor, ScanLiveProgress, SystemState
 from app.scanning import killswitch, runner
 from app.scanning import settings as scan_settings
 from app.scanning import stages as stage
@@ -316,6 +316,8 @@ def reap_lost(db: Session, *, timeout: float, confirm: float = CONFIRM_SECONDS) 
         )
         log.warning("scan %s closed out: %s", scan.id, why)
     db.execute(delete(ScanLiveProgress).where(ScanLiveProgress.scan_id.in_(ids)))
+    # A code typed for one of them that its executor never took goes too.
+    db.execute(delete(ScanCodeOffer).where(ScanCodeOffer.scan_id.in_(ids)))
     db.flush()
     for event in events:
         audit.record(db, **event)

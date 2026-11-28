@@ -262,6 +262,11 @@ class SpecAgent(Agent):
                 # (approved it, or excluded it from scope). Their decision stands.
                 skipped += 1
                 continue
+            if (cf.transport or "http") != "http":
+                # Listed, and not the engine's to send (a gRPC method, a field
+                # of a GraphQL schema): never approved, whoever proposes it.
+                skipped += 1
+                continue
             cf.status = (
                 CatalogFunctionStatus.APPROVED
                 if item["disposition"] == "approve"

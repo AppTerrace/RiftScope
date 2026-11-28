@@ -108,6 +108,15 @@ h1,h2,h3,h4,h5{margin:0}
 .mark{display:block;flex:none}
 .brand{display:flex;align-items:center;gap:9px;font:600 16px/1 var(--sans);letter-spacing:-.02em;color:#fff}
 .brand.sm{font-size:12.5px;gap:7px}
+.brand .logo{display:inline-flex;background:#fff;border-radius:4px;padding:4px 7px}
+.brand .logo img{display:block;max-width:190px;object-fit:contain}
+.made{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.docfoot{margin:22px 0 0;font:500 7.4px/1.3 var(--mono);letter-spacing:.05em;color:var(--muted)}
+.pw{margin:0 0 4px;max-width:168mm}
+.pw p{font-size:11.2px;line-height:1.6;margin:0 0 9px;white-space:pre-line;overflow-wrap:anywhere}
+.pw-by{font:500 7.8px/1.3 var(--mono);letter-spacing:.05em;color:var(--muted);margin:2px 0 10px}
+.lim{margin:0;padding-left:16px;font-size:10.4px;line-height:1.55;color:var(--text2);max-width:165mm}
+.lim li{margin-bottom:3px}
 .conf{font:600 8px/1 var(--mono);letter-spacing:.16em;background:var(--lime);color:var(--ink);padding:6px 9px 6px 10px;border-radius:3px;white-space:nowrap}
 
 /* chips, tags, badges */
@@ -220,6 +229,10 @@ _COVER = """
 .c-mv .mono{font-size:9.6px}
 .c-foot{display:flex;justify-content:space-between;gap:20px;margin-top:14px;font:500 7.4px/1.3 var(--mono);letter-spacing:.05em;color:var(--dmuted)}
 .c-foot span:first-child{max-width:72%}
+.c-text{font:400 10.6px/1.5 var(--sans);color:#cdcdc7;margin:10px 0 0;max-width:150mm;white-space:pre-line;overflow-wrap:anywhere}
+.c-firm{font:500 8px/1.4 var(--mono);letter-spacing:.04em;color:var(--dmuted);margin-top:12px;overflow-wrap:anywhere}
+.toc.many .toc-r{padding:6px 0 5px}
+.toc.many .toc-r span{font-size:11.5px}
 """
 
 _OVERVIEW = """
@@ -451,7 +464,7 @@ _CLOSURE = """
 .date{font:500 9.5px/1 var(--mono);color:var(--muted);letter-spacing:.04em;margin-bottom:30px;padding-top:4px}
 .subj{font:700 24px/1.16 var(--sans);letter-spacing:-.035em;margin:38px 0 26px;padding-top:24px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .letter p{margin:0 0 16px}
-.sumstrip{display:grid;grid-template-columns:1fr 1.25fr 1fr;border:1px solid var(--line);border-radius:6px;background:#fff;margin:32px 0 8px;break-inside:avoid}
+.sumstrip{display:grid;grid-template-columns:1fr 1.25fr 1.1fr .8fr;border:1px solid var(--line);border-radius:6px;background:#fff;margin:32px 0 8px;break-inside:avoid}
 .sumstrip div{padding:15px 16px;border-left:1px solid var(--line2);min-width:0}.sumstrip div:first-child{border-left:0;background:var(--ink);color:#fff;border-radius:5px 0 0 5px}
 .sumstrip b{display:block;font:800 42px/1 var(--sans);letter-spacing:-.05em}
 .sumstrip span{display:flex;align-items:center;gap:6px;font:600 10.2px/1.25 var(--sans);margin-top:6px}
@@ -462,4 +475,10 @@ _CLOSURE = """
 .sig{display:flex;align-items:center;gap:12px}
 .sig b{display:block;font:700 15px/1.2 var(--sans);letter-spacing:-.02em}
 .sig span{display:block;font-size:10.5px;color:var(--text2)}
+.sigs{display:flex;flex-wrap:wrap;gap:22px 36px}
+.sig-p{min-width:150px;max-width:230px}
+.sig-line{display:block;height:44px;border-bottom:1px solid var(--line);margin-bottom:7px}
+.sig-p b{display:block;font:700 13px/1.25 var(--sans);letter-spacing:-.015em}
+.sig-p span{display:block;font-size:10px;line-height:1.35;color:var(--text2)}
+.sig-c{font-size:9.4px;line-height:1.4;color:var(--muted);margin:14px 0 0}
 """

@@ -7,13 +7,463 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Changed
+- **The coverage matrix knows the checks added this week.** The session's
+  lifetime and identifiers, tokens that were tampered with, the remember-me
+  cookie, the sign-in flow, cache deception, page sizes, storage addresses
+  and names that lead nowhere count toward their testing-guide cases; a
+  part that runs only where the sign-in offers it (the remember-me box, an
+  identity provider) counts only where the run says it ran. A finding that a
+  case claims by its words is no longer credited to another case through a
+  shared weakness number. The sign-in tests and the API access tests say
+  which of their parts ran, so a case whose part never ran (no code step, no
+  registration function) reads as not tested rather than partly tested.
+- **The two SARIF files name a finding the same way.** The findings' own
+  export (`/findings.sarif`) and the report's SARIF give a finding the same
+  rule (its CWE and the title its check gave it) and the same fingerprint
+  under the same key, so a dashboard that reads both does not count one
+  finding twice. A rule id of the findings' export changes from
+  `<check>/<CWE>` to `<CWE>/<title>`; the check is in the result's
+  properties. A title a person gives a finding does not move it to another
+  rule.
+- **A Full scan crawls unless you switch the crawl off**, and draws its pages
+  in a browser where one is installed. Started with nothing chosen, a Full
+  scan used to check the base address alone: on a test application that was
+  1 known weakness of 15 found, against 6 with the crawl. A Quick scan and a
+  Focus scan do not crawl unless asked to, and a Quick scan's plan says so.
+  `RS_SCAN_FULL_CRAWLS=false` keeps a Full scan to one page as before. A
+  schedule, a preset and a pentest's rounds say what they do themselves and
+  are unchanged.
+- **A Quick scan no longer sends what it would throw away.** The checks none
+  of whose findings is rated above Medium (HTTP methods, the Host header,
+  the other scheme, open redirects, directory listings) are left out of its
+  plan, which names them; ask for one by name and it runs. A script
+  injection the scan's browser confirmed is now rated High, as the same
+  weakness is where a page's own script writes it, so a Quick scan keeps it.
+- **A scan does not go on as nobody.** A session that is lost and cannot be
+  made again — credentials pasted for the target that it no longer takes, or
+  a login repeated as often as a run repeats one — ends the asking: what was
+  found is kept, the checks not reached say why, and the result is partial.
+  Before, the scan went on signed out and could end "completed". A token
+  that says it has expired fails the sign-in before anything is tested; one
+  that expires mid-scan ends it then. Where the target has a logged-in
+  check, it is asked again every 250 requests. A plan for a target whose
+  pasted credentials have no logged-in check says so in capitals.
+- **A fixed finding stays fixed.** Whether a finding is current is decided
+  by the newest scan that could have seen it, not by the newest scan: a full
+  scan that no longer saw it, followed by a Quick scan or a round of input
+  tests, used to bring it back as current in every list and report.
+- **The switches that widen a project's scope are a person's to turn on.**
+  Private addresses, the metadata address, port scans, proof of impact,
+  filters in scope, a model's requests and a design document to a model can
+  no longer be switched on with an API token (switching one off still can).
+- **Ownership is asked about again at approval.** A target verified by a DNS
+  record or a challenge file has that proof asked for again before a scan of
+  it is approved; where it is gone, the approval is refused and the plan
+  waits. A target verified by a signed letter is unchanged.
+- **A Focus scan stays on its functions.** The base address, its forms and
+  links, guessed sign-in pages and the checks that ask addresses of their
+  own choosing are no longer part of it (send `focus_only: false` to look
+  around as before). Each function is asked once first: one that is not
+  there is left out and named in the result, where before it was tested like
+  any other and findings were filed on its error page. A Focus plan that
+  names no approved function of the target is refused and says which ids it
+  could not use.
+- **One finding where the same thing is true of many addresses.** A wildcard
+  CORS header, a page a cache may keep, a cookie's flags: a scan files one
+  finding, at the shortest address, and lists the others on it. Findings an
+  earlier scan filed one an address are closed where nobody had touched
+  them, each saying which finding now stands for its address. An alert of
+  ZAP that only repeats what a built-in check of the same scan filed is not
+  filed a second time.
+- **The triage agent's doubt asks for a second look and dismisses nothing.**
+  A model that calls a finding a false positive has proposed that it be
+  checked again; approving that notes the doubt on the finding and changes
+  neither its state nor its rating. Marking a finding a false positive is a
+  person's own act.
+- The request log of a scan is written a few rows at a time (a second
+  behind the scan at most, and whatever is held as each stage ends, so that a
+  worker killed mid-run keeps its finished stages' requests) in place of one
+  commit a request, and the log of
+  a scan that ended more than 180 days ago is removed
+  (`RS_SCAN_REQUEST_LOG_DAYS`; `0` keeps it). What a finding keeps as proof
+  is not part of the log and stays.
+- ZAP's spider no longer follows links named for what asking for them does
+  (`/cart/add`, `?delete=1`), which the built-in crawl always left alone. A
+  Nuclei template that writes another site's name into its `Host` header is
+  held back as a template for another host.
+- The "Signed-in user" recipe of *Attack as* runs Thorough's checks at four
+  requests a second, not eight: at eight a sign-in in the scan's browser was
+  seen to fail.
+- A report's method paragraph says only what its scans and findings show:
+  how many findings a person confirmed, which engines ran, whether a model
+  drafted anything. It no longer states that "a human reviewer … confirmed
+  each finding" whatever happened.
+- **A report is the testing firm's, and a draft until it is released.**
+  Reports and letters no longer carry RiftScope as their author, letterhead
+  or signature: they carry the firm's name, logo, contact line,
+  confidentiality marking, cover text and signatories, set in **Admin →
+  Report identity** (the name falls back to the license's), and one line
+  "Produced with RiftScope". A generated report is now a **draft**: its PDF
+  and Word pages are marked Draft and client viewers neither see nor download
+  it until a person releases it (never an API token; `reports:release`,
+  held by Admin, Lead and Tester). Reports that existed before this version
+  count as released. Generating a report again makes the next **version**,
+  which says what it replaces. An administrator may require that another
+  person than the generator releases; off by default.
+- **The closure letter says what it is.** While findings remain open it is
+  headed "Status letter" and says it is not a closure; it is a "Closure
+  letter" only when none is open. It counts what is open, fixed and
+  verified, and accepted, and says "non-destructive" only where no scan
+  changed a target.
+- **Who accepted a risk.** Reports and letters name the account that accepted
+  a risk and its role. "By the client" is said only where the acceptance was
+  recorded as made on behalf of a named person of the client's — a new,
+  optional field when accepting a risk — and then that name is quoted.
+- **A role is no longer read from a section heading.** A function of a
+  Markdown, Word or PDF description takes its role from its own line, or
+  from a line of its own block that says who may call it ("Role: admin",
+  "Requires a signed-in user"). Every function under a heading such as
+  "Administration" used to be read as the administrator's, which filed High
+  findings on functions an application serves to anyone on purpose. A
+  catalog built before the upgrade keeps the roles it has: upload the
+  description again, or correct them in the catalog.
+- A path variable of a Postman collection (`:id`) is stored as `{id}`, the
+  one form a scan fills in. A multipart form's parts are fields of their own
+  kind where they used to be one field called `body`.
+- The paths of a browser's recording are stored relative to the target's
+  base URL, like every other description's: for a target registered under a
+  path (`https://host/shop`), a recorded `/shop/api/items` is the function
+  `/api/items`, and no longer asked at `/shop/shop/api/items`.
+- Reading a description has a time limit of twenty seconds; past it the
+  upload is refused with a message that says so. A large YAML description is
+  read much faster as JSON. A YAML description of more than about 100,000
+  values is no longer refused as if it used merge keys.
+- Upgrading: a migration adds the columns and the table the descriptions
+  and callbacks below need; nothing stored is rewritten. To use callbacks by
+  DNS, give the api, the worker and the callback service `RS_OAST_DNS_ZONE`
+  and `RS_OAST_DNS_ANSWER`, and publish the callback service's DNS port
+  (`deploy/README.md`, "Callback listener").
 - The model for reading findings is now the **reading** seat (Admin → AI
   settings → *A model for each kind of work*); `RS_AI_BULK_MODEL` still
   works. Triage of a finding rated High or Critical, or of an unconfirmed
   one, is now answered by the run seat's model — the planning model where
   the run seat is empty — and no longer by the smaller one.
+- **The Coverage tab and a report's coverage section say less, and it is
+  true.** Every test case was held against what a scan does. Eleven cases
+  that read "tested, nothing found" for a test that asks a small part of
+  them now read "partly tested" (HTTP methods, session fixation, the Host
+  header, template injection, unexpected file types, client-side redirects,
+  the server's banner, cookie attributes, error handling). Four cases are
+  tested in full. A case no longer counts as tested because a class ran when
+  the part of it that asks the case's question did not: with no one-time
+  code, no reset form, no bearer token or no second account, the cases that
+  rest on them say "not tested" and what a scan would need. The cases only
+  ZAP's attack reaches no longer count when ZAP only read. An API with no
+  GraphQL endpoint is no longer "partly tested" for resource consumption.
+- **Coverage shows work that was done and not shown.** Eighteen cases name
+  what tests them now: administration interfaces, role definitions,
+  privilege escalation, a password set for another account, a token with no
+  expiry or a weak signature, integrity checks, process timing, a page's own
+  script (where the scan opened pages in a browser), and the seven cases
+  ZAP's attack reaches. Requests a model wrote and the rules of a design
+  document count for the cases they asked about.
+- **What is left to a person** was rewritten where it said a scan does not
+  do something it does, in English and Bahasa Indonesia.
+- A finding of ZAP or Nuclei that names a weakness and no OWASP category is
+  filed under the category of its weakness, as a built-in check's is.
 
 ### Added
+- **Cross-domain policy files are read.** A scan asks for crossdomain.xml
+  and clientaccesspolicy.xml with the site's other well-known files, and
+  reports a policy that lets any domain read the site's answers.
+- **Resume a scan that broke off.** A scan that failed, was stopped or was
+  halted has a *Resume* button: it plans the checks that did not run to their
+  end, and leaves out those that did (what they found was kept). The plan
+  waits for approval like any other.
+- **The audit log goes to your SIEM as it grows.** Name a collector's HTTP
+  input (`RS_AUDIT_FORWARD_URL`, its key in `RS_AUDIT_FORWARD_AUTHORIZATION`)
+  and the new entries are pushed to it once a minute, as the lines of the
+  export with their hashes; an entry is sent again until the collector takes
+  it. The system check says how it stands. The install guide shows how the
+  collector checks the chain.
+- **Who read what is in the audit log**: a finding opened, its proof or an
+  attached file read, findings exported as SARIF (once an hour per person and
+  thing read), and every download of a report, with its version and whether
+  it was a draft. A finding's history still shows only what changed.
+- **More ways for a scan to sign in.** A target's login, and each further
+  account's, may now carry a **client certificate** (mutual TLS), a **signing
+  rule** that signs every request (an HMAC over parts you choose, from a
+  fixed menu), and a **refresh address** that renews a token before the scan
+  signs in again. Two methods are new: **HTTP Digest** and a client
+  certificate alone. Every new secret is stored encrypted, never returned,
+  masked wherever the others are, and makes a waiting plan stale when it
+  changes. Nuclei and ZAP are not started against a target with a client
+  certificate, and run without a signature or a Digest answer; the plan and
+  the result say so. NTLM, Kerberos, passkeys, a CAPTCHA and a proxy per
+  target are not built.
+- **A sign-in that needs a person.** A login whose code is sent by SMS or
+  e-mail can say that a person types it. The scan then waits at the sign-in,
+  its page shows **Sign-in code**, and someone who may run scans types the
+  code there (an API token cannot). A code the target turns down is asked for
+  again, and the page says so: three codes in all. The wait is ten minutes
+  unless `RS_SIGN_IN_CODE_WAIT_SECONDS` says otherwise; a Stop, the kill
+  switch and the scan's time limit end it sooner. The code is never logged or
+  kept.
+- **EPSS beside the known-exploited mark.** A finding that names a CVE shows
+  FIRST's EPSS score of it, its percentile and the day it was made: on the
+  finding (the API's `epss`, the Rating panel) and among the finding's facts
+  in the technical report, in English and Indonesian. The scores come with
+  the `cve-db` package (its `exploitation.jsonl` and `sources.json`, written
+  by the Update Server's vulnerability feed); without them a finding reads
+  "Not known", and a score more than 30 days old says how old it is. EPSS
+  changes neither severity nor priority. A `cve-db` release may now carry
+  exploitation data without CVE records; CISA's catalogue in it is the
+  known-exploited mark for every CVE it lists.
+- **Libraries read from source maps.** The check for known-vulnerable
+  JavaScript libraries also reads the source map of a script it already
+  fetched, when the target serves it: the banners in the original text the
+  map carries, and the versions pnpm and Yarn write into a package's path. A
+  library bundled into the application's own file is found that way, filed
+  under that script, and matched against the built-in list and the CVE feed.
+- **A product catalogue.** How a server, language, framework, CMS or script
+  library and its version are recognised (a header and a pattern, a cookie, a
+  path, a text in the page, a script's name, a banner) is now data:
+  `api/app/scanning/products.yaml` is the built-in table, and a `web-rules`
+  release that carries a `ProductCatalog` replaces it. The script check takes
+  its library table from it; the banner check reads the headers it names and
+  matches the versions a header or a page's generator gives (an ASP.NET
+  version, a WordPress generator) against the CVE feed; the run's notes list
+  the products the target's base page shows. Installing a catalogue needs a
+  RiftScope that reads the kind: an older one refuses the `web-rules` release.
+
+- **A second factor for your own sign-in.** An account with a password can
+  add a code from an authenticator app (account menu → *Second factor*):
+  the password alone then gives no session, the code is asked next, and ten
+  single-use recovery codes stand in for a lost phone. A code is taken once.
+  Wrong codes count towards the same lock as wrong passwords. An account
+  that has one is asked for its code after single sign-on too. Turning it
+  off takes the password and a code; an administrator resets someone
+  else's from *Admin → Users*, which a new password does not do.
+  `RS_REQUIRE_SECOND_FACTOR=true` makes every account with a password set
+  one up before anything else; its API tokens keep working, and a new one
+  waits.
+- **Roles from the identity provider's groups.** *Admin → Sign-in* maps
+  groups (the `groups` claim, or a name you give) to roles, and a client
+  viewer's or developer's group to its organization. At each sign-in through
+  the provider the role follows the groups; a person in none of them is
+  refused, and the last administrator keeps the role.
+- **SAML 2.0 sign-in** beside OpenID Connect (`RS_SAML_*`, deploy/README.md,
+  *Sign-in*). RiftScope asks the provider and takes its signed answer only:
+  the signature against the configured certificate, the audience, the
+  answer address, the times, the request this browser made, and each answer
+  once. It needs RiftScope on https.
+- **Three more things a scan reports**, each read-only: a session token that
+  says it is good for more than a day; a session token kept in the page's
+  storage, where any script reads it; a page that is refused to another
+  account for a GET and answered 200 for a HEAD (a lead: the rule may guard
+  one method alone).
+- **The audit log can be taken whole.** `GET /api/audit/export` hands over
+  the log as it is stored, one JSON object a line with each entry's hashes,
+  in lots of 5,000 (`after=` the last id held): for a SIEM or an archive,
+  where the chain can be checked without asking this installation. Asking
+  for it is itself written to the log.
+- `tools/benchmark/defaults.py` measures what a scan finds as most people
+  start one — Quick, Full and each *Attack as* recipe, none with the
+  destructive authorization — and writes `docs/benchmark/defaults.md`.
+- `tools/benchmark/challenges_run.py` runs RiftScope against the public set
+  of 104 web challenges that products testing with a model publish scores
+  on, read-only, with both keys and with a model writing requests, each mode
+  apart, and writes `docs/benchmark/challenges.md`. RiftScope does not
+  capture flags, so a challenge counts as **solved** only where its flag is
+  in evidence RiftScope kept, and **weakness found** apart, where an
+  established finding of the challenge's tagged class stands at the
+  weakness's place; the two are never added. A run is stored after each
+  challenge and goes on where it stopped. Only a sample of five has been run
+  so far: it is not the figure. `compare.py` takes the model to compare by
+  name and its address (`--model`, `--endpoint`), and the benchmark's README
+  says how to run it with a model on the operator's own GPU.
+- **OWASP Top 10:2025 beside 2021.** A finding shows its category of both
+  lists (the 2025 one from its weakness, by OWASP's own mapping), and of the
+  API Security Top 10 on a target that is an API. The technical report has a
+  table of findings by category, in English and Bahasa Indonesia; a project
+  chooses the edition (Settings → Frameworks). A new project counts by 2025;
+  a project that was there before keeps 2021 until you change it.
+- **OWASP ASVS 5.0** as a framework beside 4.0.3. A new project starts with
+  5.0; an existing one keeps 4.0.3 until you change it, and can hold both.
+- **Peraturan BSSN 4/2021** (security of government electronic systems) as a
+  framework: the thirteen security functions of its standard for web
+  applications, and the periodic security test of Pasal 25. The mapping was
+  made by reading the regulation and has not been read by anyone who
+  administers it.
+- **A finding you can work on.** *Edit* on a finding changes the text of one
+  a person wrote (title, description, evidence, CWE, CVE, OWASP category,
+  address, parameter, severity). To any finding, an engine's too, you add
+  steps to reproduce, the impact, a remediation of your own (reports print it
+  in place of the generated advice and say a tester wrote it), references,
+  and the testing-guide case it belongs to; an engine's finding also takes a
+  title of your own, and keeps the engine's title, evidence and proof beside
+  it. Every change is in the finding's history and the audit log with what
+  each field was and became. A Lead or an Admin, signed in, removes a finding
+  a person wrote, with a reason; an engine's finding is marked false positive
+  as before, never removed. New permission `findings:delete` (Lead, Admin).
+- **Attachments.** Attach PNG or JPEG pictures, PDFs, text files and HAR
+  recordings to a finding (15 MB a file, 20 a finding), each with a caption.
+  The technical report prints pictures under the finding as evidence figures
+  and lists other files by name and SHA-256. A client viewer reads the
+  attachments of the findings they may read.
+- **A CVSS 3.1 calculator.** *Rating → CVSS 3.1 by a tester* builds a base
+  vector; the server scores it by the specification's equations and rounding.
+  The score is kept beside the engine's own and printed in reports. The
+  finding's severity stays its CVSS 4.0 rating.
+- **Import from Burp Suite, ZAP, Nuclei and Nessus.** *Import* on a target's
+  findings takes a Burp issues export (XML), a ZAP report (JSON or XML),
+  Nuclei JSON lines or a `.nessus` file, and says what became of every
+  result: imported, already known, on another host, or refused and why. A
+  result on a host that is not the target's is not imported. One the target
+  already has, at the same address for the same parameter and weakness, is
+  not added again: the finding notes that the tool reported it too. An
+  imported finding says which tool it came from and who imported it, counts
+  as a tester's own entry, and keeps Burp's request and answer as its proof,
+  masked like the engine's. Nothing is sent to the target.
+- **What a person writes for a report.** A project's executive summary,
+  conclusion and limitations can be written by a person, per report
+  language, and are kept with the project; a report prints each under the
+  name of whoever saved it, and otherwise reads as before. The technical
+  report always has a limitations section — the person's text, then what the
+  scans' own records say was not tested — and gains a statement of what was
+  covered for each target, a list of the project's testers with their
+  qualifications, and a timeline of activity from the audit log. The AI
+  reporter's approved draft can be taken as the start of an executive
+  summary; nothing a model wrote is in a report until a person saves it.
+- **SysReptor export.** A technical report can be generated as a JSON file
+  that SysReptor's own client imports (`cat file | reptor finding`), for a
+  team that writes its report there.
+- **An API's description is read properly.** An OpenAPI document's `servers`
+  (and Swagger 2's `basePath`) are applied: a function is asked where the
+  description says it is, relative to the target's base URL, and a base path
+  the target's own address already ends in is not said twice. A host in a
+  description is never taken; one that is not the target's is said in a
+  warning. A Markdown, Word or PDF description is read for endpoints written
+  as headings (`### GET /users/{id}`), for the names of query parameters
+  (`?q=apple`, with `apple` kept as the example), for `:id` and `<id>` (both
+  become `{id}`) and for full addresses (the path is kept). It can state a
+  request body: a table of fields or a JSON example under the endpoint. What
+  a file is, is told by what it holds, so YAML pasted under the form's
+  default name is read. The upload's answer and the catalog show the
+  warnings and, for a description past 1,000 functions, how many were kept
+  and dropped.
+- **More kinds of description.** A SOAP service's **WSDL** (each operation a
+  function, sent by POST with its SOAPAction and an envelope template whose
+  leaf elements are its fields), a **GraphQL schema** file (kept with the
+  target; once you approve it, the GraphQL check works from it where the
+  endpoint keeps its schema to itself — the same number of fields asked, a
+  mutation only when a plan lists it by name), and a gRPC **`.proto`** file
+  (its methods are listed and marked *Not sent*: the engine speaks HTTP/1.1
+  only, and testing them is a person's). A multipart form keeps its parts as
+  fields and an XML body is kept as a template; each function records the
+  security scheme its description asks for.
+- **Callbacks by DNS.** With a zone delegated to the callback listener
+  (`RS_OAST_DNS_ZONE`, `RS_OAST_DNS_ANSWER`), `python -m app.oast` also
+  answers DNS for it, a probe hands the target a name of its own under the
+  zone, and a lookup of that name is a callback: a server that resolves the
+  name and is kept from connecting out is now seen. A lookup alone is filed
+  as a lead (low confidence), a request as the finding it always was.
+- **A callback that comes after the scan is no longer lost.** What each
+  callback address was for is kept as long as callbacks are (seven days). A
+  callback that arrives after its scan has ended is filed within a minute at
+  the place the address was handed over — or raises the lead already there —
+  with evidence that says it came late, when, and from what address.
+- **More tests of tokens, sessions and sign-in.** With both keys, a Focus
+  scan whose session is a signed token (a JSON Web Token) now sends that
+  token signed in the ways a backend should refuse: with the target's own
+  published public key as a shared secret (algorithm confusion), with a `kid`
+  that names an empty file, with a key the token carries, with a key address
+  at the callback listener — and, where one is taken, once saying it has
+  expired and once saying it is another of the target's accounts. A changed
+  header that switches the signature check off, and an HMAC secret that is
+  empty, are reported as such. The session
+  check now says where an earlier session stands unnoticed beside a new one,
+  reads how the identifiers of its own sessions are made, reads the cookie a
+  "remember me" box leaves, and reads the authorization request of a browser
+  sign-in for a missing `state`, the implicit flow and a missing code
+  challenge; with both keys it asks an authorization endpoint of the target's
+  own once more with another return address. A target's **Scan settings**
+  take a wait for an **idle session**: one is left alone from the start of a
+  scan and asked at its end, without the scan waiting for it. The access
+  matrix asks a few pages of an account under a name a cache would keep, and
+  then as nobody (web cache deception). A scan that renders loads a page
+  that forbids no framing inside a frame of another origin, and says whether
+  its browser drew it. Each has its own advice in reports, in English and
+  Indonesian. `docs/scan-flow.md`, sections 8, 9 and 10, says what each sends.
+- **Tests of what an application does with input and what it serves.** A
+  scan now measures whether a list has a ceiling on its page size and whether
+  a GraphQL endpoint limits depth and aliases — one request each, nothing
+  repeated — and reads what a page hands out for serialized objects (Java,
+  PHP, Python, an ASP.NET ViewState without a MAC), for the addresses of
+  cloud storage, and for names of the target's own domain that no longer
+  resolve. Where it renders pages, its browser says whether a page's script
+  lets its address set a property of every object (prototype pollution).
+  With both keys, a scan that attacks also tests the bodies of requests that
+  write: template injection and path traversal in their fields, an external
+  entity in an XML body or in an uploaded SVG or XML file, a prototype member
+  in a JSON body, and uploads a page's script sends. An upload that is taken
+  and not found served again is now reported as a lead. The plan counts
+  every request and says what stays on the target.
+- **A target's own AI feature.** A function of the Function Catalog can be
+  marked **Takes a prompt**. A scan with both keys sends it three fixed
+  instructions that ask for a made-up word and nothing else, and reports
+  whether one was followed — as a finding where it was hidden in a document
+  the feature was asked to summarize.
+- The request a page's script makes when its form is submitted is not sent
+  where its address is named for what it does (`/cart/add`, `?delete=1`),
+  as a form's own address already was not.
+- A Thorough scan sends more than before: it also asks beneath the
+  directories that answered, and — when it crawls — reads further and looks
+  for copies of files and for parameter names. Its plan says so and counts
+  it.
+
+### Added
+- **A scan sees more of an application.** Scan configuration sets the
+  crawl's pages and depth for Passive, Active and Thorough apart (Thorough:
+  100 pages, three links deep); an installation that set the one pair keeps
+  it for all three. An Active or Thorough crawl fills in a search or a
+  filter sent by GET once and reads what it answers — never a sign-in, a
+  form that sends a message, one named for what it does, or one sent by
+  POST. The scan's browser scrolls a list that loads on and reads a frame
+  of the site where it stands. At Thorough, discovery goes one level
+  beneath the directories that answered, asks for the copies an editor or a
+  deploy leaves beside the files read, and asks pages that take parameters
+  about a list of common names, which administrators can add to under Probe
+  lists. A form whose fields have no names is now tested: the browser knows
+  each field by its id, label, placeholder or place. A function that writes
+  to an object (`PUT /orders/{id}`) is tested on an object of the scan's own
+  account, which is then put back as it was read.
+- **Every finding can be retested, and every retest is on record.** The
+  engine now also retests a finding of a check that asks as an account (it
+  signs in the accounts the finding names and asks what the finding was
+  filed for; an account that can no longer sign in makes the retest
+  inconclusive, and it says which), and a passive ZAP alert that one of the
+  built-in checks covers (headers, cookies, CORS, banners), judged by that
+  check without ZAP. A finding of a class that changes the target gets
+  *Plan a retest*: a plan of that class alone, aimed at where the finding
+  was found, approved like any plan and made only where the project has
+  destructive testing granted; its scan closes or reopens the finding when
+  it ends. A recorded flow's finding, one of the tests of the target's own
+  sign-in, one in a body a page's script sends and a GraphQL mutation get no
+  plan, and say why. *Record retest* keeps a retest a person did by hand,
+  for any finding: the outcome, what was done and up to five files as its
+  evidence (attached to the finding, marked as the retest's); it moves the
+  finding as a person may, and only a person records one, never an API
+  token. Every retest is listed under the finding's History.
+- **Retest rounds.** A project's *Retests* tab starts a round of the
+  findings whose fix is claimed (of every target or one), of a report's
+  findings still open, or of findings chosen by hand: the engine retests
+  what it can one after the other, each finding that needs a plan gets one,
+  which waits for approval, and what only a person can retest is listed as
+  theirs. Each finding shows waiting, running, fixed, still there,
+  could not tell, needs a plan or needs a person. `GET
+  /api/retest-rounds/{id}` holds what a report of a round needs, and a
+  report's JSON export carries the project's rounds under `retest_rounds`.
 - **The application's design document.** A target takes its design document
   (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
   may do what, whose an object is, what a field may hold — each with the
@@ -438,6 +888,12 @@ built before versions were released is in `README.md`, *Build phases*.
 - CI asks the advisory databases about the locked dependencies on every push.
 
 ### Upgrading
+- Migration `0075j` (columns on `users`; tables `user_recovery_codes`,
+  `sign_in_settings` and `saml_replay`); the api applies it when it starts.
+  The API now depends on `signxml` (and names `lxml`, which it already
+  installed). A second factor's secret is encrypted with `RS_SECRET_KEY`:
+  changing the key leaves recovery codes working and every authenticator
+  app's codes refused, until an administrator resets the factor.
 - **Scans may send ten times as much as before** where *Request budget*
   (System → Scan configuration) was never changed: the default is now 50,000
   requests a scan. Set a figure there to keep a lower one. Plans made before

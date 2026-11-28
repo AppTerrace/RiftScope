@@ -10,6 +10,7 @@ import json
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
@@ -34,8 +35,8 @@ from app.schemas import (
 )
 from app.scoping import get_target_or_404
 from app.serializers import catalog_function_out, spec_detail_out, spec_document_out
-from app.specs import SpecParseError, detect_and_parse
-from app.specs.parsers import clean_text
+from app.specs import SpecParseError, Where, read
+from app.specs.parsers import HTTP, clean_text
 from app.uploads import HAR, incoming, read_bounded
 
 router = APIRouter(tags=["specs"])
@@ -47,6 +48,10 @@ MAX_BYTES = 15 * 1024 * 1024
 MAX_FUNCTIONS = 1000
 # Where a function is said to come from when a scan's own browser saw it called.
 SEEN_BY_SCAN = "Seen by the scan's browser"
+NOT_SENT_REASON = (
+    "This function is not one the engine sends (a gRPC method, a field of a GraphQL "
+    "schema): it is listed for the record and cannot be approved for a Focus scan"
+)
 
 
 def _ingest(
@@ -90,9 +95,20 @@ def _ingest(
     try:
         if recording and not filename.lower().endswith(".har"):
             filename = f"{filename[:251]}.har"
-        fmt, parsed = detect_and_parse(
-            filename, content_type, data, host=target.hostname if recording else ""
+        try:
+            base_path = urlsplit(target.base_url).path.rstrip("/")
+        except ValueError:
+            base_path = ""
+        result = read(
+            filename,
+            content_type,
+            data,
+            host=target.hostname if recording else "",
+            # Where the target is: a description that says where its API is
+            # has its paths stored relative to the target's base URL.
+            where=Where(target.hostname, base_path),
         )
+        fmt, parsed = result.format, result.functions
         if known is not None:
             new = [p for p in parsed if (p.method.upper(), p.path) not in known]
             if parsed and not new:
@@ -114,7 +130,20 @@ def _ingest(
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 "No API functions were found. Expecting endpoints like 'GET /path', "
-                "an OpenAPI document, or a Postman collection.",
+                "an OpenAPI document, a Postman collection, a WSDL, a GraphQL schema or a "
+                ".proto file.",
+            )
+        # What a description holds, what of it the catalog keeps, and what was
+        # left out — said, not left for somebody to notice.
+        found, kept_of = len(parsed), min(len(parsed), MAX_FUNCTIONS)
+        warnings = list(result.warnings)
+        if found > kept_of or result.more:
+            warnings.append(
+                f"This description holds {found:,} functions"
+                + (" or more (reading stopped there)" if result.more else "")
+                + f". A catalog keeps {MAX_FUNCTIONS:,} of one description: the first "
+                f"{kept_of:,} were kept and {found - kept_of:,} were dropped. Send it in "
+                "parts to have the rest."
             )
         spec = SpecDocument(
             project_id=target.project_id,
@@ -126,6 +155,13 @@ def _ingest(
             sha256=hashlib.sha256(data).hexdigest(),
             data=b"" if recording else data,
             uploaded_by=actor.id,
+            ingest={
+                "parsed": found,
+                "kept": kept_of,
+                "dropped": found - kept_of,
+                "more": bool(result.more),
+                "warnings": warnings,
+            },
         )
         db.add(spec)
         db.flush()
@@ -146,6 +182,9 @@ def _ingest(
                     data_sensitivity=p.data_sensitivity,
                     business_rules=p.business_rules,
                     source_section=p.source_section,
+                    transport=p.transport,
+                    security=p.security,
+                    request=p.request,
                 )
             )
         db.flush()
@@ -176,7 +215,12 @@ def _ingest(
         project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
-        details={"format": fmt.value, "functions": kept, "filename": filename[:255]},
+        details={
+            "format": fmt.value,
+            "functions": kept,
+            "dropped": found - kept_of,
+            "filename": filename[:255],
+        },
     )
     db.commit()
     return spec
@@ -201,9 +245,11 @@ async def upload_spec(
     file: UploadFile | None = File(None),
     upload: str | None = Form(None, max_length=64),
 ) -> SpecDocumentDetailOut:
-    """Ingest a spec file (Markdown/DOCX/PDF/OpenAPI/Postman) into a Function
-    Catalog — or a browser's recording (a ``.har`` file), which may also be
-    sent in pieces first and named here as ``upload``."""
+    """Ingest a description of the target's API — Markdown, DOCX, PDF,
+    OpenAPI, Postman, a WSDL, a GraphQL schema, a ``.proto`` file; told apart
+    by what the file holds — into a Function Catalog. Or a browser's
+    recording (a ``.har`` file), which may also be sent in pieces first and
+    named here as ``upload``."""
     target = get_target_or_404(db, actor, target_id)
     if upload is not None or (file is not None and (file.filename or "").lower().endswith(".har")):
         given = incoming(file, upload, actor, HAR)
@@ -380,6 +426,8 @@ def update_function(
     # None of these columns is nullable, so an explicit null means "leave it".
     fields = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
     deciding = "status" in fields and fields["status"] != fn.status
+    if deciding and fields["status"] == CatalogFunctionStatus.APPROVED and fn.transport != HTTP:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, NOT_SENT_REASON)
     if deciding and api_tokens.request_token(request) is not None:
         # Approving or excluding a function sets what a Focus scan may touch —
         # as approving the catalog does, one function at a time. That is a
@@ -415,6 +463,34 @@ def update_function(
             target_id=fn.target_id,
             ip=client_ip(request),
             details={"method": fn.method, "path": fn.path, "to": bool(fields["reads_only"])},
+        )
+    prompting = "takes_prompt" in fields and bool(fields["takes_prompt"]) != bool(fn.takes_prompt)
+    if prompting:
+        if api_tokens.request_token(request) is not None:
+            # Saying a function takes a prompt has a scan with both keys send
+            # it instructions: what is sent where is a person's to say.
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "This action needs a signed-in person: API tokens cannot approve or grant",
+            )
+        if fields["takes_prompt"] and fn.method not in ("GET", "POST", "PUT", "PATCH"):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Only a function sent by GET, POST, PUT or PATCH can be marked as one that "
+                "takes a prompt: nothing is sent to any other",
+            )
+        fn.takes_prompt_by = actor.id if fields["takes_prompt"] else None
+        fn.takes_prompt_at = datetime.now(UTC) if fields["takes_prompt"] else None
+        audit.record(
+            db,
+            actor=actor,
+            action="function.takes_prompt",
+            entity_type="function",
+            entity_id=fn.id,
+            project_id=fn.project_id,
+            target_id=fn.target_id,
+            ip=client_ip(request),
+            details={"method": fn.method, "path": fn.path, "to": bool(fields["takes_prompt"])},
         )
     before = fn.status
     for key, value in fields.items():
@@ -468,6 +544,11 @@ def approve_catalog(
     now = datetime.now(UTC)
     approved = 0
     for fn in spec.functions:
+        if fn.transport != HTTP:
+            # Listed, and not the engine's to send: it stays as it is, and no
+            # Focus scan is ever scoped to it. (Approving a GraphQL schema is
+            # approving the document — see ``graphql_sdl.stored_for``.)
+            continue
         is_approved = approve_all or fn.id in wanted
         fn.status = (
             CatalogFunctionStatus.APPROVED if is_approved else CatalogFunctionStatus.EXCLUDED

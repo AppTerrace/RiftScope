@@ -22,10 +22,20 @@ How the session behaves is set on :class:`Shop`: whether signing in issues a
 new session (``renews``), whether logging out ends it on the server
 (``logout_ends``), whether the one-time code is waited for (``code_enforced``),
 and whether every unknown address answers with the home page (``catch_all``).
+What stands beside a session is set there too: whether the dashboard says
+that the account is signed in elsewhere (``tells_sessions``) or a new sign-in
+ends the earlier ones (``single_session``), how a session's identifier is
+made (``sid_style``), after how long a session nobody uses ends
+(``idle_seconds``), and what the "remember me" box of the login form leaves
+behind (``remember``). And how it stands to a cache: whether what follows a
+page's own path is ignored (``path_suffix``), what ``Cache-Control`` its
+pages carry (``cache_control``), and whether a cache in front of it keeps
+whatever is asked for under a name that ends in ``.css`` (``cache_front``).
 """
 
 from __future__ import annotations
 
+import base64
 import html
 import http.server
 import re
@@ -64,6 +74,9 @@ class Shop:
     logout_ends: bool = True
     code_enforced: bool = True
     catch_all: bool = False
+    # Whether /admin/reports checks who asks for a GET alone: a HEAD of it is
+    # then answered as the page's own account would be.
+    guards_get_only: bool = False
     # Whether the sign-in says which of the two was wrong: the user name, or
     # the password (a shop that tells its user names apart).
     tells_users: bool = False
@@ -90,6 +103,36 @@ class Shop:
     # the accounts it sent a mail to.
     reset_tells: bool = False
     reset_mails: list[str] = field(default_factory=list)
+    # Whether the dashboard says that the account has another session open,
+    # and whether a new sign-in ends the account's earlier sessions.
+    tells_sessions: bool = True
+    single_session: bool = False
+    # How a session's identifier is made: "random"; "counter" (a number that
+    # counts); "alike" (the same but for its last four characters); "named"
+    # (base64 of the user name and the time); "timed" (the time in hex, then
+    # random).
+    sid_style: str = "random"
+    counter: int = 1040
+    # Seconds after which a session nobody asked with ends (None: never).
+    idle_seconds: float | None = None
+    # The "remember me" box of the login form ("" = the form has none), by
+    # what ticking it sets: "sound" (a random value, flagged as the session
+    # cookie is), "password" (base64 of name and password), "name" (the user
+    # name before a random value), "bare" (a random value without flags).
+    remember: str = ""
+    # Whether /account/<anything>.css and /account;.css are answered with the
+    # account page (and the dashboard likewise), as a router that ignores
+    # what follows a page's path does; the Cache-Control of every page ("" =
+    # none is sent); and whether a cache in front keeps what is asked for
+    # under a name ending in .css, and hands it to whoever asks next.
+    path_suffix: bool = False
+    cache_control: str = ""
+    cache_front: bool = False
+    cached: dict[str, str] = field(default_factory=dict)
+    # The fixed twin: each page that checked too little checks properly —
+    # /admin/users that it is the admin, /orders/<n> and the export whose
+    # they are. A test turns it on between a scan and a retest.
+    fixed: bool = False
     port: int = 0
     # ── what happened ──
     requests: list[tuple[str, str, str]] = field(default_factory=list)  # method, path, who
@@ -103,6 +146,19 @@ class Shop:
 
     def asked_as(self, who: str) -> list[str]:
         return [path for _method, path, asked in self.requests if asked == who]
+
+    def new_sid(self, name: str) -> str:
+        """A session identifier as this shop makes one."""
+        if self.sid_style == "counter":
+            self.counter += 1
+            return str(self.counter)
+        if self.sid_style == "alike":
+            return "5e55104f00d1e7a6b8c9" + secrets.token_hex(2)
+        if self.sid_style == "named":
+            return base64.b64encode(f"{name}:{int(time.time())}".encode()).decode().rstrip("=")
+        if self.sid_style == "timed":
+            return f"{int(time.time()):08x}" + secrets.token_hex(8)
+        return secrets.token_hex(12)
 
 
 def _nav(user: str | None, start: bool = False) -> str:
@@ -146,7 +202,15 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
             return ""
 
         def _session(self) -> dict:
-            return shop.sessions.get(self._sid(), {})
+            session = shop.sessions.get(self._sid(), {})
+            if session.get("user") and shop.idle_seconds is not None:
+                # A session nobody asked with for that long has ended.
+                now = time.monotonic()
+                if now - session.get("seen", now) > shop.idle_seconds:
+                    shop.sessions.pop(self._sid(), None)
+                    return {}
+                session["seen"] = now
+            return session
 
         def _user(self) -> str | None:
             """The signed-in user — for one with a code, only once it was
@@ -162,13 +226,28 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
         # ── answering ──
         def _send(self, status: int, body: str, headers: dict | None = None) -> None:
             data = body.encode()
+            asked = urlsplit(self.path).path
+            if shop.cache_front and status == 200 and asked.endswith(".css"):
+                shop.cached[asked] = body  # kept, for whoever asks next
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            if shop.cache_control and status == 200:
+                self.send_header("Cache-Control", shop.cache_control)
             for name, value in (headers or {}).items():
                 self.send_header(name, value)
             self.end_headers()
-            self.wfile.write(data)
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def do_HEAD(self) -> None:  # noqa: N802
+            """Answered as a GET is, without its body — but for a shop that
+            guards the reports page for GET alone, which answers a HEAD of it
+            200 to whoever asks."""
+            if shop.guards_get_only and urlsplit(self.path).path == "/admin/reports":
+                shop.requests.append(("HEAD", self.path, self._user() or "nobody"))
+                return self._send(200, "<p>Turnover this month.</p>")
+            self.do_GET()
 
         def _page(self, title: str, inner: str, status: int = 200, headers=None) -> None:
             self._send(
@@ -193,7 +272,13 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                 (f"<p>{html.escape(message)}</p>\n" if message else "")
                 + '<form action="/login" method="post">\n'
                 '<input type="text" name="username">\n<input type="password" name="password">\n'
-                '<input type="submit" value="Sign in">\n</form>',
+                + (
+                    '<label><input type="checkbox" name="remember_me" value="1"> '
+                    "Remember me</label>\n"
+                    if shop.remember
+                    else ""
+                )
+                + '<input type="submit" value="Sign in">\n</form>',
                 status,
                 headers,
             )
@@ -202,6 +287,12 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
             path = urlsplit(self.path).path
             user = self._user()
             shop.requests.append(("GET", self.path, user or "nobody"))
+            if shop.cache_front and path in shop.cached:
+                # The cache answers; the shop is not asked.
+                return self._send(200, shop.cached[path], {"X-Cache": "HIT", "Age": "1"})
+            if shop.path_suffix:
+                ignored = re.match(r"^(/account|/dashboard)(?:/[^/]+\.css|;\.css)$", path)
+                path = ignored.group(1) if ignored else path
             if path == "/":
                 return self._page("Roles shop", "<p>Welcome to the shop.</p><p>Open daily.</p>")
             if path == "/about":
@@ -234,22 +325,36 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                 whose = parse_qs(urlsplit(self.path).query).get("user", [""])[0]
                 if whose not in ROLE:
                     return self._page("Not found", "<p>No such page.</p>", 404)
+                if shop.fixed and user is None:
+                    return self._to_login()
+                if shop.fixed and user != whose and ROLE[user or ""] != "admin":
+                    return self._page("Forbidden", "<p>Not for this account.</p>", 403)
                 return self._page(
                     "Export",
                     f"<p>Exported records of {html.escape(whose)}.</p><p>Format: CSV.</p>",
                 )
             if path == "/help":  # linked for the signed-in; meant for everybody
+                if shop.fixed and user is None:
+                    return self._to_login()
                 return self._page("Help", "<p>How to order.</p><p>How to pay.</p>")
             if path in ("/dashboard", "/account"):
                 if user is None:
                     return self._to_login()
+                others = sum(s.get("user") == user for s in shop.sessions.values()) - 1
                 return self._page(
                     path.strip("/").title(),
-                    f"<p>Signed in as {user}</p><p>Role: {ROLE[user]}</p>",
+                    f"<p>Signed in as {user}</p><p>Role: {ROLE[user]}</p>"
+                    + (
+                        f"<p>This account has {others} other session(s) open.</p>"
+                        if others > 0 and shop.tells_sessions
+                        else ""
+                    ),
                 )
             if path == "/admin/users":  # checks that somebody is signed in
                 if user is None:
                     return self._to_login()
+                if shop.fixed and ROLE[user] != "admin":
+                    return self._page("Forbidden", "<p>Not for this account.</p>", 403)
                 rows = "".join(f"<li>{name} ({ROLE[name]})</li>" for name in sorted(ROLE))
                 return self._page("Users", f"<ul>{rows}</ul><p>Every account of the shop.</p>")
             if path == "/admin/reports":  # checks that it is the admin
@@ -264,7 +369,8 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                         return self._to_login()
                     number = path.rsplit("/", 1)[1]
                     owner = next((u for u, n in ORDERS.items() if str(n) == number), None)
-                    if owner is None or (checks_owner and owner != user and ROLE[user] != "admin"):
+                    checks = checks_owner or shop.fixed
+                    if owner is None or (checks and owner != user and ROLE[user] != "admin"):
                         return self._page("Not found", "<p>No such page.</p>", 404)
                     return self._page(
                         f"{kind.title()[:-1]} {number}",
@@ -325,16 +431,40 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                 shop.logins.append(name)
                 shop.in_a_row[name] = 0
                 old = self._sid()
-                headers = {}
+                cookies = []
+                if shop.single_session:
+                    # One session an account: a new sign-in ends the others.
+                    for other in [k for k, v in shop.sessions.items() if v.get("user") == name]:
+                        if other != old:
+                            shop.sessions.pop(other, None)
                 if shop.renews or old not in shop.sessions:
                     shop.sessions.pop(old, None)
-                    sid = secrets.token_hex(12)
-                    headers["Set-Cookie"] = f"sid={sid}; Path=/; HttpOnly; SameSite=Lax"
+                    sid = shop.new_sid(name)
+                    cookies.append(f"sid={sid}; Path=/; HttpOnly; SameSite=Lax")
                 else:
                     sid = old  # the visitor's session before the login, kept
-                shop.sessions[sid] = {"user": name, "awaits_code": name == "carol"}
-                headers["Location"] = "/login/code" if name == "carol" else "/dashboard"
-                return self._send(302, "", headers)
+                shop.sessions[sid] = {
+                    "user": name,
+                    "awaits_code": name == "carol",
+                    "seen": time.monotonic(),
+                }
+                if shop.remember and form.get("remember_me"):
+                    flags = "; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax"
+                    kept = secrets.token_hex(16)
+                    if shop.remember == "password":
+                        kept = base64.b64encode(f"{name}:{password}".encode()).decode()
+                    elif shop.remember == "name":
+                        kept = f"{name}%3A{kept}"
+                    elif shop.remember == "bare":
+                        flags = "; Path=/; Max-Age=2592000"
+                    cookies.append(f"remember={kept}{flags}")
+                self.send_response(302)
+                self.send_header("Content-Length", "0")
+                self.send_header("Location", "/login/code" if name == "carol" else "/dashboard")
+                for cookie in cookies:
+                    self.send_header("Set-Cookie", cookie)
+                self.end_headers()
+                return None
             if path == "/forgot":
                 name = form.get("account", "")
                 if form.get("step") != "ask":

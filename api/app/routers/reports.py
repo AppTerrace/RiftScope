@@ -6,16 +6,17 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import undefer
 
-from app import audit
-from app.deps import DbSession, client_ip, require
+from app import audit, report_identity
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Entitlements, Feature, require_feature
 from app.enums import ReportKind
 from app.models import Project, Report, Target, User
 from app.rbac import Permission, has_permission
 from app.reporting import audit_pack, freshness
+from app.reporting import release as releases
 from app.reporting.generate import ReportFormatError, generate
 from app.reporting.pdf import PdfUnavailable
 from app.schemas import ReportGenerateIn, ReportOut
@@ -28,6 +29,11 @@ Reader = Annotated[User, Depends(require(Permission.REPORTS_READ))]
 # Generating stores a new deliverable and writes the audit log: it is a write,
 # so the read-only roles (Developer, ClientViewer) may download but not create.
 Generator = Annotated[User, Depends(require(Permission.REPORTS_GENERATE))]
+# Releasing makes a draft what the client's side may read.
+Releaser = Annotated[User, Depends(require(Permission.REPORTS_RELEASE))]
+# The high part of the advisory lock that numbers a project's reports ("Rprt");
+# the low part is taken from the project's id.
+_REPORT_LOCK = 0x52707274
 
 
 def _selected_targets(
@@ -69,11 +75,12 @@ def list_all_reports(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[ReportOut]:
     """The reports of every project ``user`` can see, newest first (the Reports
-    page). Each names its project."""
+    page). Each names its project. The client's side is shown released
+    reports only (app/reporting/release.py)."""
     project_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
     reports = list(
         db.scalars(
-            select(Report)
+            releases.visible(select(Report), user)
             .where(Report.project_id.in_(project_ids))
             .order_by(Report.created_at.desc())
             .limit(limit)
@@ -87,9 +94,23 @@ def list_all_reports(
         ).all()
     )
     current = {pid: freshness.current_findings(db, pid) for pid in names}
+    # Whether a later version exists is asked of every report of the projects
+    # listed, not only of the page shown.
+    replaced = releases.superseded_ids(
+        db.scalars(
+            releases.visible(select(Report), user).where(Report.project_id.in_(names.keys()))
+        )
+    )
+    separate = report_identity.requires_separate_releaser(db)
     out = []
     for r in reports:
-        row = report_out(r, freshness.up_to_date(r, current.get(r.project_id, {})), viewer=user)
+        row = report_out(
+            r,
+            freshness.up_to_date(r, current.get(r.project_id, {})),
+            viewer=user,
+            superseded=r.id in replaced,
+            separate_releaser=separate,
+        )
         row.project_name = names.get(r.project_id, "")
         out.append(row)
     return out
@@ -98,10 +119,27 @@ def list_all_reports(
 @router.get("/projects/{project_id}/reports", response_model=list[ReportOut])
 def list_reports(project_id: uuid.UUID, user: Reader, db: DbSession) -> list[ReportOut]:
     get_project_or_404(db, user, project_id)
-    stmt = select(Report).where(Report.project_id == project_id).order_by(Report.created_at.desc())
-    reports = list(db.scalars(stmt))
+    every = list(
+        db.scalars(
+            select(Report).where(Report.project_id == project_id).order_by(Report.created_at.desc())
+        )
+    )
+    reports = [r for r in every if releases.is_visible(r, user)]
     current = freshness.current_findings(db, project_id) if reports else {}
-    return [report_out(r, freshness.up_to_date(r, current), viewer=user) for r in reports]
+    # Among what the reader is shown: a draft they cannot see replaces nothing
+    # for them.
+    replaced = releases.superseded_ids(reports)
+    separate = report_identity.requires_separate_releaser(db)
+    return [
+        report_out(
+            r,
+            freshness.up_to_date(r, current),
+            viewer=user,
+            superseded=r.id in replaced,
+            separate_releaser=separate,
+        )
+        for r in reports
+    ]
 
 
 @router.post(
@@ -118,8 +156,16 @@ def create_report(
     ent: Annotated[Entitlements, require_feature(Feature.REPORTS)],
 ) -> ReportOut:
     eng = get_project_or_404(db, actor, project_id)
+    # One report of a project is numbered at a time: two generated at the same
+    # moment must not both become "version 2". An advisory lock of the
+    # project's own, held to the end of the transaction: rendering takes
+    # seconds, and nothing else of the project should wait for it.
+    db.execute(select(func.pg_advisory_xact_lock((_REPORT_LOCK << 31) | (eng.id.int & 0x7FFFFFFF))))
 
     targets = _selected_targets(db, eng, body.target_ids)
+    # Which version this is: one more than the newest of the same deliverable.
+    previous = releases.newest_version(db, eng.id, body.kind, body.format, body.lang, targets)
+    version = previous.version + 1 if previous is not None else 1
 
     base: Report | None = None
     if body.kind == ReportKind.DELTA:
@@ -170,6 +216,8 @@ def create_report(
             base,
             targets,
             watermark=ent.watermark,
+            version=version,
+            replaces=previous,
         )
     except ReportFormatError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
@@ -193,6 +241,11 @@ def create_report(
         scope_targets=[{"id": str(t.id), "hostname": t.hostname} for t in targets or []],
         base_report_id=base.id if base else None,
         generated_by=actor.id,
+        # A draft until a person releases it; until then a download is the
+        # rendition marked "Draft".
+        version=version,
+        replaces_report_id=previous.id if previous is not None else None,
+        draft_data=rendered.draft_body,
     )
     db.add(report)
     db.flush()
@@ -210,10 +263,16 @@ def create_report(
             "lang": body.lang.value,
             "findings": rendered.finding_count,
             "targets": [t.hostname for t in targets] if targets else "all",
+            "version": version,
+            "replaces": str(previous.id) if previous is not None else None,
         },
     )
     db.commit()
-    return report_out(report)
+    return report_out(
+        report,
+        viewer=actor,
+        separate_releaser=report_identity.requires_separate_releaser(db),
+    )
 
 
 @router.get("/projects/{project_id}/audit-pack.zip")
@@ -273,24 +332,107 @@ def _get_report(db: DbSession, user: User, report_id: uuid.UUID, with_data: bool
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found")
     get_project_or_404(db, user, report.project_id)  # scope check
+    # A draft does not exist for the client's side: the same answer as for a
+    # report that is not there.
+    if not releases.is_visible(report, user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found")
     return report
+
+
+def _one(db: DbSession, report: Report, user: User) -> ReportOut:
+    current = freshness.current_findings(db, report.project_id)
+    return report_out(
+        report,
+        freshness.up_to_date(report, current),
+        viewer=user,
+        superseded=releases.is_superseded(db, report) if releases.sees_drafts(user) else False,
+        separate_releaser=report_identity.requires_separate_releaser(db),
+    )
 
 
 @router.get("/reports/{report_id}", response_model=ReportOut)
 def get_report(report_id: uuid.UUID, user: Reader, db: DbSession) -> ReportOut:
-    report = _get_report(db, user, report_id)
-    current = freshness.current_findings(db, report.project_id)
-    return report_out(report, freshness.up_to_date(report, current), viewer=user)
+    return _one(db, _get_report(db, user, report_id), user)
+
+
+@router.post("/reports/{report_id}/release", response_model=ReportOut, dependencies=[HumanOnly])
+def release_report(
+    report_id: uuid.UUID, actor: Releaser, db: DbSession, request: Request
+) -> ReportOut:
+    """Release a draft: from now on the client's side can read it, and a
+    download is the document without the draft mark. A person's act, recorded
+    with who and when; an API token cannot. Only the newest version of a
+    deliverable can be released, and — where the installation asks for it —
+    not by the person who generated it."""
+    report = _get_report(db, actor, report_id)
+    try:
+        releases.release(db, report, actor)
+    except releases.ReleaseRefused as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, e.message) from e
+    audit.record(
+        db,
+        actor=actor,
+        action="report.release",
+        entity_type="report",
+        entity_id=report.id,
+        project_id=report.project_id,
+        ip=client_ip(request),
+        details={
+            "kind": report.kind.value,
+            "format": report.format.value,
+            "lang": report.lang.value,
+            "version": report.version,
+            "generated_by": str(report.generated_by),
+        },
+    )
+    db.commit()
+    db.refresh(report)
+    return _one(db, report, actor)
+
+
+def _draft_name(filename: str) -> str:
+    """A draft's file says so in its name: "….pdf" → "…-draft.pdf"."""
+    stem, dot, ext = filename.partition(".")
+    return f"{stem}-draft{dot}{ext}"
 
 
 @router.get("/reports/{report_id}/download")
-def download_report(report_id: uuid.UUID, user: Reader, db: DbSession) -> Response:
+def download_report(
+    report_id: uuid.UUID, user: Reader, db: DbSession, request: Request
+) -> Response:
+    """The report's file. Until it is released, a PDF or Word report is handed
+    out with "Draft" on every page and in its name. Each download is written
+    to the audit log: who took which version, and whether it was a draft."""
     report = _get_report(db, user, report_id, with_data=True)
+    content, filename = report.data, report.filename
+    if report.released_at is None:
+        marked = db.scalar(select(Report.draft_data).where(Report.id == report.id))
+        if marked is not None:
+            content = marked
+        filename = _draft_name(filename)
+    audit.record_read(
+        db,
+        actor=user,
+        action="report.download",
+        entity_type="report",
+        entity_id=report.id,
+        project_id=report.project_id,
+        ip=client_ip(request),
+        details={
+            "kind": report.kind.value,
+            "format": report.format.value,
+            "lang": report.lang.value,
+            "version": report.version,
+            "draft": report.released_at is None,
+            "filename": filename,
+        },
+        every=None,
+    )
     return Response(
-        content=report.data,
+        content=content,
         media_type=report.content_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{report.filename}"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Content-Type-Options": "nosniff",
         },
     )

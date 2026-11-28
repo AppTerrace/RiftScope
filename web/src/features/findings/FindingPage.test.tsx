@@ -136,6 +136,7 @@ function serve(initial: Finding, { history = [], refuse = [], list, proposals = 
     if (path.startsWith("/findings/f1/remediation")) return ADVICE;
     if (path === "/findings/f1/issue") return { tracker: null, link: null };
     if (path === "/findings/f1/history") return history;
+    if (path === "/findings/f1/attachments") return [];
     if (path === "/assignees") return [{ id: "u-sam", name: "Sam Developer", email: "sam@acme.test", role: "Developer" }];
     if (path === "/targets/t1") return { id: "t1", auth_kind: "none" };
     if (path.startsWith("/findings?")) {
@@ -214,6 +215,12 @@ describe("FindingPage", () => {
     await userEvent.click(region("Fix in short").getByRole("button", { name: "Full fix guidance" }));
     expect(screen.getByRole("tab", { name: "Fix guidance" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("region", { name: "How to fix it" })).toBeInTheDocument();
+  });
+
+  it("names the finding's category of both editions of the Top 10, and of the API list on an API", async () => {
+    serve(finding({ owasp_category: "A03:2021", owasp_2021: "A03:2021", owasp_2025: "A05:2025", owasp_api: "" }));
+    renderPage();
+    expect(await screen.findByText("OWASP A03:2021 / A05:2025")).toBeInTheDocument();
   });
 
   it("shows the team's note first on Details", async () => {
@@ -389,12 +396,18 @@ describe("FindingPage", () => {
   it("puts the other steps under More, and accepts a risk only with the right and a reason", async () => {
     const { calls, bodies } = serve(finding());
     const tester = renderPage(STAFF);
-    // A tester triages but does not accept risks.
-    expect(await moreActions()).toEqual(["Back to open", "Copy as ticket", "Copy link"]);
+    // A tester triages but does not accept risks. Either records a retest done by hand.
+    expect(await moreActions()).toEqual(["Back to open", "Record retest…", "Copy as ticket", "Copy link"]);
     tester.unmount();
 
     renderPage(LEAD);
-    expect(await moreActions()).toEqual(["Back to open", "Accept risk…", "Copy as ticket", "Copy link"]);
+    expect(await moreActions()).toEqual([
+      "Back to open",
+      "Accept risk…",
+      "Record retest…",
+      "Copy as ticket",
+      "Copy link",
+    ]);
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Accept risk…" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Accept the risk" }));
@@ -406,6 +419,25 @@ describe("FindingPage", () => {
     await userEvent.click(dialog.getByRole("button", { name: "Accept risk" }));
     await waitFor(() => expect(calls).toContain("POST /findings/f1/risk-accept"));
     expect(bodies).toEqual([{ until: "2027-01-31", reason: "WAF rule in place" }]);
+  });
+
+  it("records whom at the client a risk is accepted for, where that was stated", async () => {
+    const { bodies } = serve(finding());
+    renderPage(LEAD);
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Accept risk…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Accept the risk" }));
+    // Optional, and what it changes in a letter is behind its tip.
+    expect(dialog.getByRole("button", { name: "About Accepted on behalf of" })).toBeInTheDocument();
+    await userEvent.type(dialog.getByLabelText("Expires"), "2027-01-31");
+    await userEvent.type(dialog.getByLabelText("Why is the risk accepted?"), "WAF rule in place");
+    await userEvent.type(dialog.getByLabelText("Accepted on behalf of"), " Budi Santoso, CISO ");
+    await userEvent.click(dialog.getByRole("button", { name: "Accept risk" }));
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        { until: "2027-01-31", reason: "WAF rule in place", on_behalf_of: "Budi Santoso, CISO" },
+      ]),
+    );
   });
 
   it("gives a developer the fixing steps of a finding assigned to them, and nothing else", async () => {
@@ -457,7 +489,8 @@ describe("FindingPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Retest this check/ }));
     await waitFor(() => expect(calls).toContain("POST /findings/f1/retest"));
     expect(await screen.findByText("The automated retest was refused.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Send to manual retest" })).toBeInTheDocument();
+    // The fix is retested by hand, and the retest recorded.
+    expect(screen.getByRole("button", { name: /Record retest/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Retest this check/ })).not.toBeInTheDocument();
   });
 
@@ -536,6 +569,53 @@ describe("FindingPage", () => {
     expect(rating.getByText("Proposed")).toBeInTheDocument();
     await userEvent.click(rating.getByRole("button", { name: "Confirm score" }));
     await waitFor(() => expect(bodies).toEqual([{ cvss4_vector: vector }]));
+  });
+
+  it("shows EPSS beside the known-exploited mark for a finding that names a CVE, with its day", async () => {
+    const scored = {
+      known: true,
+      cve: "CVE-2021-44228",
+      score: 0.99999,
+      percentile: 1,
+      scored_on: "2026-11-27",
+      age_days: 1,
+      stale: false,
+      stale_after_days: 30,
+    };
+    serve(finding({ cve: "CVE-2021-44228", known_exploited: true, epss: scored }));
+    const { unmount } = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    const rating = region("Rating");
+    expect(rating.getByText("EPSS")).toBeInTheDocument();
+    expect(rating.getByText("99.9% · percentile 100.0")).toBeInTheDocument();
+    expect(rating.getByText("· 27 Nov 2026")).toBeInTheDocument();
+    expect(rating.getByText("Known exploited")).toBeInTheDocument();
+    expect(rating.queryByText(/days old/)).not.toBeInTheDocument();
+    // How it works, and that it moves no rating, is behind the tip.
+    await userEvent.click(rating.getByRole("button", { name: "About EPSS" }));
+    expect(await screen.findByText("It does not change the finding's severity or priority.")).toBeInTheDocument();
+    unmount();
+
+    // An old feed says how old its score is.
+    serve(finding({ cve: "CVE-2021-44228", epss: { ...scored, age_days: 45, stale: true } }));
+    const second = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").getByText("45 days old")).toBeInTheDocument();
+    second.unmount();
+
+    // A CVE the feed does not score: not known, never 0%.
+    serve(finding({ cve: "CVE-2023-0001", epss: { ...scored, known: false, cve: "", score: null, percentile: null, scored_on: null, age_days: null } }));
+    const third = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").getByText("Not known")).toBeInTheDocument();
+    expect(region("Rating").queryByText(/%/)).not.toBeInTheDocument();
+    third.unmount();
+
+    // No CVE: no row at all.
+    serve(finding({ epss: null }));
+    renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").queryByText("EPSS")).not.toBeInTheDocument();
   });
 
   it("does not show a client viewer the engine's own score", async () => {

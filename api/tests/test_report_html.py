@@ -36,7 +36,10 @@ def test_every_kind_renders_in_both_languages(data, kind, lang) -> None:
     page = html_r.render_html(data, kind, lang, delta)
     assert page.startswith("<!doctype html>")
     assert "RiftScope" in page and "Q4 External Assessment" in page
-    assert html_r.t(lang, f"title.{kind}") in page
+    # Findings are open here, so the letter is headed a status letter, not a
+    # closure (tests/test_report_firm.py holds the rule).
+    title = "title.status_letter" if kind == "closure" else f"title.{kind}"
+    assert html_r.t(lang, title) in page
 
 
 @pytest.mark.parametrize("kind", KINDS)

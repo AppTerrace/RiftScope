@@ -1,0 +1,841 @@
+{
+ "standard": "OWASP Application Security Verification Standard 5.0.0",
+ "source": "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/docs_en/OWASP_Application_Security_Verification_Standard_5.0.0_en.csv",
+ "source_sha256": "98c8fe911b9edb403af8ee05d3ce8201ecac2659e313b053890a62847cdcf680",
+ "retrieved": "2026-11-28",
+ "license": "CC BY-SA 4.0 (OWASP ASVS Project)",
+ "note": "Chapters, sections and requirement identifiers with the level (1 to 3) each is first required at. The requirements' texts are in the source.",
+ "requirements": 345,
+ "chapters": {
+  "V1": {
+   "name": "Encoding and Sanitization",
+   "sections": {
+    "V1.1": {
+     "name": "Encoding and Sanitization Architecture",
+     "requirements": {
+      "V1.1.1": 2,
+      "V1.1.2": 2
+     }
+    },
+    "V1.2": {
+     "name": "Injection Prevention",
+     "requirements": {
+      "V1.2.1": 1,
+      "V1.2.2": 1,
+      "V1.2.3": 1,
+      "V1.2.4": 1,
+      "V1.2.5": 1,
+      "V1.2.6": 2,
+      "V1.2.7": 2,
+      "V1.2.8": 2,
+      "V1.2.9": 2,
+      "V1.2.10": 3
+     }
+    },
+    "V1.3": {
+     "name": "Sanitization",
+     "requirements": {
+      "V1.3.1": 1,
+      "V1.3.2": 1,
+      "V1.3.3": 2,
+      "V1.3.4": 2,
+      "V1.3.5": 2,
+      "V1.3.6": 2,
+      "V1.3.7": 2,
+      "V1.3.8": 2,
+      "V1.3.9": 2,
+      "V1.3.10": 2,
+      "V1.3.11": 2,
+      "V1.3.12": 3
+     }
+    },
+    "V1.4": {
+     "name": "Memory, String, and Unmanaged Code",
+     "requirements": {
+      "V1.4.1": 2,
+      "V1.4.2": 2,
+      "V1.4.3": 2
+     }
+    },
+    "V1.5": {
+     "name": "Safe Deserialization",
+     "requirements": {
+      "V1.5.1": 1,
+      "V1.5.2": 2,
+      "V1.5.3": 3
+     }
+    }
+   }
+  },
+  "V2": {
+   "name": "Validation and Business Logic",
+   "sections": {
+    "V2.1": {
+     "name": "Validation and Business Logic Documentation",
+     "requirements": {
+      "V2.1.1": 1,
+      "V2.1.2": 2,
+      "V2.1.3": 2
+     }
+    },
+    "V2.2": {
+     "name": "Input Validation",
+     "requirements": {
+      "V2.2.1": 1,
+      "V2.2.2": 1,
+      "V2.2.3": 2
+     }
+    },
+    "V2.3": {
+     "name": "Business Logic Security",
+     "requirements": {
+      "V2.3.1": 1,
+      "V2.3.2": 2,
+      "V2.3.3": 2,
+      "V2.3.4": 2,
+      "V2.3.5": 3
+     }
+    },
+    "V2.4": {
+     "name": "Anti-automation",
+     "requirements": {
+      "V2.4.1": 2,
+      "V2.4.2": 3
+     }
+    }
+   }
+  },
+  "V3": {
+   "name": "Web Frontend Security",
+   "sections": {
+    "V3.1": {
+     "name": "Web Frontend Security Documentation",
+     "requirements": {
+      "V3.1.1": 3
+     }
+    },
+    "V3.2": {
+     "name": "Unintended Content Interpretation",
+     "requirements": {
+      "V3.2.1": 1,
+      "V3.2.2": 1,
+      "V3.2.3": 3
+     }
+    },
+    "V3.3": {
+     "name": "Cookie Setup",
+     "requirements": {
+      "V3.3.1": 1,
+      "V3.3.2": 2,
+      "V3.3.3": 2,
+      "V3.3.4": 2,
+      "V3.3.5": 3
+     }
+    },
+    "V3.4": {
+     "name": "Browser Security Mechanism Headers",
+     "requirements": {
+      "V3.4.1": 1,
+      "V3.4.2": 1,
+      "V3.4.3": 2,
+      "V3.4.4": 2,
+      "V3.4.5": 2,
+      "V3.4.6": 2,
+      "V3.4.7": 3,
+      "V3.4.8": 3
+     }
+    },
+    "V3.5": {
+     "name": "Browser Origin Separation",
+     "requirements": {
+      "V3.5.1": 1,
+      "V3.5.2": 1,
+      "V3.5.3": 1,
+      "V3.5.4": 2,
+      "V3.5.5": 2,
+      "V3.5.6": 3,
+      "V3.5.7": 3,
+      "V3.5.8": 3
+     }
+    },
+    "V3.6": {
+     "name": "External Resource Integrity",
+     "requirements": {
+      "V3.6.1": 3
+     }
+    },
+    "V3.7": {
+     "name": "Other Browser Security Considerations",
+     "requirements": {
+      "V3.7.1": 2,
+      "V3.7.2": 2,
+      "V3.7.3": 3,
+      "V3.7.4": 3,
+      "V3.7.5": 3
+     }
+    }
+   }
+  },
+  "V4": {
+   "name": "API and Web Service",
+   "sections": {
+    "V4.1": {
+     "name": "Generic Web Service Security",
+     "requirements": {
+      "V4.1.1": 1,
+      "V4.1.2": 2,
+      "V4.1.3": 2,
+      "V4.1.4": 3,
+      "V4.1.5": 3
+     }
+    },
+    "V4.2": {
+     "name": "HTTP Message Structure Validation",
+     "requirements": {
+      "V4.2.1": 2,
+      "V4.2.2": 3,
+      "V4.2.3": 3,
+      "V4.2.4": 3,
+      "V4.2.5": 3
+     }
+    },
+    "V4.3": {
+     "name": "GraphQL",
+     "requirements": {
+      "V4.3.1": 2,
+      "V4.3.2": 2
+     }
+    },
+    "V4.4": {
+     "name": "WebSocket",
+     "requirements": {
+      "V4.4.1": 1,
+      "V4.4.2": 2,
+      "V4.4.3": 2,
+      "V4.4.4": 2
+     }
+    }
+   }
+  },
+  "V5": {
+   "name": "File Handling",
+   "sections": {
+    "V5.1": {
+     "name": "File Handling Documentation",
+     "requirements": {
+      "V5.1.1": 2
+     }
+    },
+    "V5.2": {
+     "name": "File Upload and Content",
+     "requirements": {
+      "V5.2.1": 1,
+      "V5.2.2": 1,
+      "V5.2.3": 2,
+      "V5.2.4": 3,
+      "V5.2.5": 3,
+      "V5.2.6": 3
+     }
+    },
+    "V5.3": {
+     "name": "File Storage",
+     "requirements": {
+      "V5.3.1": 1,
+      "V5.3.2": 1,
+      "V5.3.3": 3
+     }
+    },
+    "V5.4": {
+     "name": "File Download",
+     "requirements": {
+      "V5.4.1": 2,
+      "V5.4.2": 2,
+      "V5.4.3": 2
+     }
+    }
+   }
+  },
+  "V6": {
+   "name": "Authentication",
+   "sections": {
+    "V6.1": {
+     "name": "Authentication Documentation",
+     "requirements": {
+      "V6.1.1": 1,
+      "V6.1.2": 2,
+      "V6.1.3": 2
+     }
+    },
+    "V6.2": {
+     "name": "Password Security",
+     "requirements": {
+      "V6.2.1": 1,
+      "V6.2.2": 1,
+      "V6.2.3": 1,
+      "V6.2.4": 1,
+      "V6.2.5": 1,
+      "V6.2.6": 1,
+      "V6.2.7": 1,
+      "V6.2.8": 1,
+      "V6.2.9": 2,
+      "V6.2.10": 2,
+      "V6.2.11": 2,
+      "V6.2.12": 2
+     }
+    },
+    "V6.3": {
+     "name": "General Authentication Security",
+     "requirements": {
+      "V6.3.1": 1,
+      "V6.3.2": 1,
+      "V6.3.3": 2,
+      "V6.3.4": 2,
+      "V6.3.5": 3,
+      "V6.3.6": 3,
+      "V6.3.7": 3,
+      "V6.3.8": 3
+     }
+    },
+    "V6.4": {
+     "name": "Authentication Factor Lifecycle and Recovery",
+     "requirements": {
+      "V6.4.1": 1,
+      "V6.4.2": 1,
+      "V6.4.3": 2,
+      "V6.4.4": 2,
+      "V6.4.5": 3,
+      "V6.4.6": 3
+     }
+    },
+    "V6.5": {
+     "name": "General Multi-factor authentication requirements",
+     "requirements": {
+      "V6.5.1": 2,
+      "V6.5.2": 2,
+      "V6.5.3": 2,
+      "V6.5.4": 2,
+      "V6.5.5": 2,
+      "V6.5.6": 3,
+      "V6.5.7": 3,
+      "V6.5.8": 3
+     }
+    },
+    "V6.6": {
+     "name": "Out-of-Band authentication mechanisms",
+     "requirements": {
+      "V6.6.1": 2,
+      "V6.6.2": 2,
+      "V6.6.3": 2,
+      "V6.6.4": 3
+     }
+    },
+    "V6.7": {
+     "name": "Cryptographic authentication mechanism",
+     "requirements": {
+      "V6.7.1": 3,
+      "V6.7.2": 3
+     }
+    },
+    "V6.8": {
+     "name": "Authentication with an Identity Provider",
+     "requirements": {
+      "V6.8.1": 2,
+      "V6.8.2": 2,
+      "V6.8.3": 2,
+      "V6.8.4": 2
+     }
+    }
+   }
+  },
+  "V7": {
+   "name": "Session Management",
+   "sections": {
+    "V7.1": {
+     "name": "Session Management Documentation",
+     "requirements": {
+      "V7.1.1": 2,
+      "V7.1.2": 2,
+      "V7.1.3": 2
+     }
+    },
+    "V7.2": {
+     "name": "Fundamental Session Management Security",
+     "requirements": {
+      "V7.2.1": 1,
+      "V7.2.2": 1,
+      "V7.2.3": 1,
+      "V7.2.4": 1
+     }
+    },
+    "V7.3": {
+     "name": "Session Timeout",
+     "requirements": {
+      "V7.3.1": 2,
+      "V7.3.2": 2
+     }
+    },
+    "V7.4": {
+     "name": "Session Termination",
+     "requirements": {
+      "V7.4.1": 1,
+      "V7.4.2": 1,
+      "V7.4.3": 2,
+      "V7.4.4": 2,
+      "V7.4.5": 2
+     }
+    },
+    "V7.5": {
+     "name": "Defenses Against Session Abuse",
+     "requirements": {
+      "V7.5.1": 2,
+      "V7.5.2": 2,
+      "V7.5.3": 3
+     }
+    },
+    "V7.6": {
+     "name": "Federated Re-authentication",
+     "requirements": {
+      "V7.6.1": 2,
+      "V7.6.2": 2
+     }
+    }
+   }
+  },
+  "V8": {
+   "name": "Authorization",
+   "sections": {
+    "V8.1": {
+     "name": "Authorization Documentation",
+     "requirements": {
+      "V8.1.1": 1,
+      "V8.1.2": 2,
+      "V8.1.3": 3,
+      "V8.1.4": 3
+     }
+    },
+    "V8.2": {
+     "name": "General Authorization Design",
+     "requirements": {
+      "V8.2.1": 1,
+      "V8.2.2": 1,
+      "V8.2.3": 2,
+      "V8.2.4": 3
+     }
+    },
+    "V8.3": {
+     "name": "Operation Level Authorization",
+     "requirements": {
+      "V8.3.1": 1,
+      "V8.3.2": 3,
+      "V8.3.3": 3
+     }
+    },
+    "V8.4": {
+     "name": "Other Authorization Considerations",
+     "requirements": {
+      "V8.4.1": 2,
+      "V8.4.2": 3
+     }
+    }
+   }
+  },
+  "V9": {
+   "name": "Self-contained Tokens",
+   "sections": {
+    "V9.1": {
+     "name": "Token source and integrity",
+     "requirements": {
+      "V9.1.1": 1,
+      "V9.1.2": 1,
+      "V9.1.3": 1
+     }
+    },
+    "V9.2": {
+     "name": "Token content",
+     "requirements": {
+      "V9.2.1": 1,
+      "V9.2.2": 2,
+      "V9.2.3": 2,
+      "V9.2.4": 2
+     }
+    }
+   }
+  },
+  "V10": {
+   "name": "OAuth and OIDC",
+   "sections": {
+    "V10.1": {
+     "name": "Generic OAuth and OIDC Security",
+     "requirements": {
+      "V10.1.1": 2,
+      "V10.1.2": 2
+     }
+    },
+    "V10.2": {
+     "name": "OAuth Client",
+     "requirements": {
+      "V10.2.1": 2,
+      "V10.2.2": 2,
+      "V10.2.3": 3
+     }
+    },
+    "V10.3": {
+     "name": "OAuth Resource Server",
+     "requirements": {
+      "V10.3.1": 2,
+      "V10.3.2": 2,
+      "V10.3.3": 2,
+      "V10.3.4": 2,
+      "V10.3.5": 3
+     }
+    },
+    "V10.4": {
+     "name": "OAuth Authorization Server",
+     "requirements": {
+      "V10.4.1": 1,
+      "V10.4.2": 1,
+      "V10.4.3": 1,
+      "V10.4.4": 1,
+      "V10.4.5": 1,
+      "V10.4.6": 2,
+      "V10.4.7": 2,
+      "V10.4.8": 2,
+      "V10.4.9": 2,
+      "V10.4.10": 2,
+      "V10.4.11": 2,
+      "V10.4.12": 3,
+      "V10.4.13": 3,
+      "V10.4.14": 3,
+      "V10.4.15": 3,
+      "V10.4.16": 3
+     }
+    },
+    "V10.5": {
+     "name": "OIDC Client",
+     "requirements": {
+      "V10.5.1": 2,
+      "V10.5.2": 2,
+      "V10.5.3": 2,
+      "V10.5.4": 2,
+      "V10.5.5": 2
+     }
+    },
+    "V10.6": {
+     "name": "OpenID Provider",
+     "requirements": {
+      "V10.6.1": 2,
+      "V10.6.2": 2
+     }
+    },
+    "V10.7": {
+     "name": "Consent Management",
+     "requirements": {
+      "V10.7.1": 2,
+      "V10.7.2": 2,
+      "V10.7.3": 2
+     }
+    }
+   }
+  },
+  "V11": {
+   "name": "Cryptography",
+   "sections": {
+    "V11.1": {
+     "name": "Cryptographic Inventory and Documentation",
+     "requirements": {
+      "V11.1.1": 2,
+      "V11.1.2": 2,
+      "V11.1.3": 3,
+      "V11.1.4": 3
+     }
+    },
+    "V11.2": {
+     "name": "Secure Cryptography Implementation",
+     "requirements": {
+      "V11.2.1": 2,
+      "V11.2.2": 2,
+      "V11.2.3": 2,
+      "V11.2.4": 3,
+      "V11.2.5": 3
+     }
+    },
+    "V11.3": {
+     "name": "Encryption Algorithms",
+     "requirements": {
+      "V11.3.1": 1,
+      "V11.3.2": 1,
+      "V11.3.3": 2,
+      "V11.3.4": 3,
+      "V11.3.5": 3
+     }
+    },
+    "V11.4": {
+     "name": "Hashing and Hash-based Functions",
+     "requirements": {
+      "V11.4.1": 1,
+      "V11.4.2": 2,
+      "V11.4.3": 2,
+      "V11.4.4": 2
+     }
+    },
+    "V11.5": {
+     "name": "Random Values",
+     "requirements": {
+      "V11.5.1": 2,
+      "V11.5.2": 3
+     }
+    },
+    "V11.6": {
+     "name": "Public Key Cryptography",
+     "requirements": {
+      "V11.6.1": 2,
+      "V11.6.2": 3
+     }
+    },
+    "V11.7": {
+     "name": "In-Use Data Cryptography",
+     "requirements": {
+      "V11.7.1": 3,
+      "V11.7.2": 3
+     }
+    }
+   }
+  },
+  "V12": {
+   "name": "Secure Communication",
+   "sections": {
+    "V12.1": {
+     "name": "General TLS Security Guidance",
+     "requirements": {
+      "V12.1.1": 1,
+      "V12.1.2": 2,
+      "V12.1.3": 2,
+      "V12.1.4": 3,
+      "V12.1.5": 3
+     }
+    },
+    "V12.2": {
+     "name": "HTTPS Communication with External Facing Services",
+     "requirements": {
+      "V12.2.1": 1,
+      "V12.2.2": 1
+     }
+    },
+    "V12.3": {
+     "name": "General Service to Service Communication Security",
+     "requirements": {
+      "V12.3.1": 2,
+      "V12.3.2": 2,
+      "V12.3.3": 2,
+      "V12.3.4": 2,
+      "V12.3.5": 3
+     }
+    }
+   }
+  },
+  "V13": {
+   "name": "Configuration",
+   "sections": {
+    "V13.1": {
+     "name": "Configuration Documentation",
+     "requirements": {
+      "V13.1.1": 2,
+      "V13.1.2": 3,
+      "V13.1.3": 3,
+      "V13.1.4": 3
+     }
+    },
+    "V13.2": {
+     "name": "Backend Communication Configuration",
+     "requirements": {
+      "V13.2.1": 2,
+      "V13.2.2": 2,
+      "V13.2.3": 2,
+      "V13.2.4": 2,
+      "V13.2.5": 2,
+      "V13.2.6": 3
+     }
+    },
+    "V13.3": {
+     "name": "Secret Management",
+     "requirements": {
+      "V13.3.1": 2,
+      "V13.3.2": 2,
+      "V13.3.3": 3,
+      "V13.3.4": 3
+     }
+    },
+    "V13.4": {
+     "name": "Unintended Information Leakage",
+     "requirements": {
+      "V13.4.1": 1,
+      "V13.4.2": 2,
+      "V13.4.3": 2,
+      "V13.4.4": 2,
+      "V13.4.5": 2,
+      "V13.4.6": 3,
+      "V13.4.7": 3
+     }
+    }
+   }
+  },
+  "V14": {
+   "name": "Data Protection",
+   "sections": {
+    "V14.1": {
+     "name": "Data Protection Documentation",
+     "requirements": {
+      "V14.1.1": 2,
+      "V14.1.2": 2
+     }
+    },
+    "V14.2": {
+     "name": "General Data Protection",
+     "requirements": {
+      "V14.2.1": 1,
+      "V14.2.2": 2,
+      "V14.2.3": 2,
+      "V14.2.4": 2,
+      "V14.2.5": 3,
+      "V14.2.6": 3,
+      "V14.2.7": 3,
+      "V14.2.8": 3
+     }
+    },
+    "V14.3": {
+     "name": "Client-side Data Protection",
+     "requirements": {
+      "V14.3.1": 1,
+      "V14.3.2": 2,
+      "V14.3.3": 2
+     }
+    }
+   }
+  },
+  "V15": {
+   "name": "Secure Coding and Architecture",
+   "sections": {
+    "V15.1": {
+     "name": "Secure Coding and Architecture Documentation",
+     "requirements": {
+      "V15.1.1": 1,
+      "V15.1.2": 2,
+      "V15.1.3": 2,
+      "V15.1.4": 3,
+      "V15.1.5": 3
+     }
+    },
+    "V15.2": {
+     "name": "Security Architecture and Dependencies",
+     "requirements": {
+      "V15.2.1": 1,
+      "V15.2.2": 2,
+      "V15.2.3": 2,
+      "V15.2.4": 3,
+      "V15.2.5": 3
+     }
+    },
+    "V15.3": {
+     "name": "Defensive Coding",
+     "requirements": {
+      "V15.3.1": 1,
+      "V15.3.2": 2,
+      "V15.3.3": 2,
+      "V15.3.4": 2,
+      "V15.3.5": 2,
+      "V15.3.6": 2,
+      "V15.3.7": 2
+     }
+    },
+    "V15.4": {
+     "name": "Safe Concurrency",
+     "requirements": {
+      "V15.4.1": 3,
+      "V15.4.2": 3,
+      "V15.4.3": 3,
+      "V15.4.4": 3
+     }
+    }
+   }
+  },
+  "V16": {
+   "name": "Security Logging and Error Handling",
+   "sections": {
+    "V16.1": {
+     "name": "Security Logging Documentation",
+     "requirements": {
+      "V16.1.1": 2
+     }
+    },
+    "V16.2": {
+     "name": "General Logging",
+     "requirements": {
+      "V16.2.1": 2,
+      "V16.2.2": 2,
+      "V16.2.3": 2,
+      "V16.2.4": 2,
+      "V16.2.5": 2
+     }
+    },
+    "V16.3": {
+     "name": "Security Events",
+     "requirements": {
+      "V16.3.1": 2,
+      "V16.3.2": 2,
+      "V16.3.3": 2,
+      "V16.3.4": 2
+     }
+    },
+    "V16.4": {
+     "name": "Log Protection",
+     "requirements": {
+      "V16.4.1": 2,
+      "V16.4.2": 2,
+      "V16.4.3": 2
+     }
+    },
+    "V16.5": {
+     "name": "Error Handling",
+     "requirements": {
+      "V16.5.1": 2,
+      "V16.5.2": 2,
+      "V16.5.3": 2,
+      "V16.5.4": 3
+     }
+    }
+   }
+  },
+  "V17": {
+   "name": "WebRTC",
+   "sections": {
+    "V17.1": {
+     "name": "TURN Server",
+     "requirements": {
+      "V17.1.1": 2,
+      "V17.1.2": 3
+     }
+    },
+    "V17.2": {
+     "name": "Media",
+     "requirements": {
+      "V17.2.1": 2,
+      "V17.2.2": 2,
+      "V17.2.3": 2,
+      "V17.2.4": 2,
+      "V17.2.5": 3,
+      "V17.2.6": 3,
+      "V17.2.7": 3,
+      "V17.2.8": 3
+     }
+    },
+    "V17.3": {
+     "name": "Signaling",
+     "requirements": {
+      "V17.3.1": 2,
+      "V17.3.2": 2
+     }
+    }
+   }
+  }
+ }
+}

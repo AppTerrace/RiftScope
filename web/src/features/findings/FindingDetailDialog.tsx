@@ -21,10 +21,12 @@ import {
 } from "./FindingParts";
 import { IssueTrackerCard } from "./IssueTrackerCard";
 import { findingPath, showsTriage } from "./lifecycle";
+import { AttachmentsPanel, WrittenPanel } from "./PersonPanels";
 import { RemediationCard } from "./RemediationCard";
 import { StatusPath } from "./StatusPath";
 import { TriagePanel } from "./TriagePanel";
 import { useFinding, useFindingActions } from "./useFindingActions";
+import { shownTitle } from "./work";
 
 /** A finding over the page it was opened from (a scan's findings): the same
  *  parts and actions as its own page, one under the other, with the way to
@@ -45,7 +47,7 @@ export function FindingDetailDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         style={{ maxWidth: "46rem" }}
-        title={f?.title ?? "Finding"}
+        title={f ? shownTitle(f) : "Finding"}
         description={
           f ? (
             <span className="flex flex-wrap items-center gap-1.5">
@@ -94,6 +96,8 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
       {showsTriage(a) && <TriagePanel a={a} />}
       <NotePanel finding={f} />
       <EvidencePanel finding={f} />
+      <WrittenPanel finding={f} />
+      <AttachmentsPanel finding={f} />
       <WherePanel finding={f} />
       <TracePanel finding={f} />
       <WhoPanel a={a} />

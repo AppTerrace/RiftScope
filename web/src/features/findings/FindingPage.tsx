@@ -35,11 +35,14 @@ import {
 } from "./FindingParts";
 import { IssueTrackerCard } from "./IssueTrackerCard";
 import { actionLabel, nextStep, showsTriage } from "./lifecycle";
+import { AttachmentsPanel, WrittenPanel } from "./PersonPanels";
 import { RemediationCard } from "./RemediationCard";
+import { RetestsPanel } from "./RetestsPanel";
 import { StatusPath } from "./StatusPath";
 import { TriagePanel } from "./TriagePanel";
 import { useFinding, useFindingActions, useFindingHistory, type FindingActions } from "./useFindingActions";
 import { useFindingWalk } from "./useFindingWalk";
+import { shownTitle } from "./work";
 
 type Tab = "details" | "fix" | "history";
 const TABS: Tab[] = ["details", "fix", "history"];
@@ -87,6 +90,8 @@ function nextName(a: FindingActions): string | null {
   const step = nextStep(f, a);
   if (!step) return null;
   if (step.kind === "retest") return "Retest this check";
+  if (step.kind === "plan") return "Plan a retest";
+  if (step.kind === "record") return "Record retest";
   if (step.kind === "assign") return "Assign";
   return actionLabel(f.status, step.to);
 }
@@ -118,7 +123,7 @@ function FindingView({ finding: f }: { finding: Finding }) {
               {f.priority && <PriorityBadge priority={f.priority} due />}
               <FindingMarkers finding={f} />
             </div>
-            <h1 className="text-xl font-semibold tracking-[-0.015em] [overflow-wrap:anywhere] text-fg">{f.title}</h1>
+            <h1 className="text-xl font-semibold tracking-[-0.015em] [overflow-wrap:anywhere] text-fg">{shownTitle(f)}</h1>
             <WhereLine finding={f} />
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2 md:flex-col md:items-end">
@@ -159,6 +164,8 @@ function FindingView({ finding: f }: { finding: Finding }) {
           <TabsContent value="details" className="mt-4 space-y-4">
             <NotePanel finding={f} />
             <EvidencePanel finding={f} />
+            <WrittenPanel finding={f} />
+            <AttachmentsPanel finding={f} />
             <FixInShort finding={f} onOpenFix={() => setState({ tab: "fix" })} />
             <WherePanel finding={f} />
           </TabsContent>
@@ -167,7 +174,8 @@ function FindingView({ finding: f }: { finding: Finding }) {
             <IssueTrackerCard finding={f} />
             <FalsePositiveMemory finding={f} />
           </TabsContent>
-          <TabsContent value="history" className="mt-4">
+          <TabsContent value="history" className="mt-4 space-y-4">
+            <RetestsPanel finding={f} />
             <FindingHistory finding={f} />
           </TabsContent>
         </Tabs>

@@ -38,7 +38,10 @@ from app.scanning import (
     api_properties,
     api_registration,
     attacks,
+    cache_deception,
+    content_discovery,
     design_checks,
+    discovery_forms,
     dom_xss,
     flows,
     focus,
@@ -48,8 +51,13 @@ from app.scanning import (
     place_probes,
     places,
     proof,
+    prototype_pollution,
+    resource_limits,
     session_checks,
+    signin_flow,
+    storage_names,
     target_settings,
+    write_tactics,
     xss_confirm,
     zap,
     zap_rules,
@@ -62,6 +70,7 @@ from app.scanning import settings as scan_settings
 from app.scanning.auth import MAX_LOGIN_REDIRECTS
 from app.scanning.checks import (
     CORS_LOOKALIKE_REQUESTS,
+    FOCUS_LEAVES_OUT,
     GRAPHQL_PATHS,
     MAX_PAGE_ATTEMPTS,
     MAX_PAGE_PARAMS,
@@ -72,6 +81,7 @@ from app.scanning.checks import (
     MAX_SCRIPT_FETCHES,
     MAX_SENSITIVE_CATCH_ALLS,
     MAX_SOURCE_MAP_PROBES,
+    NEVER_ABOVE_MEDIUM,
     WELL_KNOWN_REQUESTS,
 )
 from app.scanning.settings import ScanSettings, format_duration
@@ -200,10 +210,17 @@ def login_requests(target: Target) -> int:
         # What the browser may ask for while it signs in (render_page.cjs,
         # ``login``), and the logged-in check the scan's client then makes.
         return rendering.MAX_REQUESTS_PER_PAGE * 4 + MAX_LOGIN_REDIRECTS + 1
+    # A token renewed at a refresh address: one request each time, a few in a
+    # run (app/scanning/auth.py, ``refresh``).
+    renewals = REFRESHES_ALLOWED_FOR if (config.get("refresh_url") or "").strip() else 0
+    if kind == TargetAuthKind.DIGEST:
+        # The address that is asked, the challenge it draws and the answer to
+        # it (app/scanning/digest.py).
+        return MAX_LOGIN_REDIRECTS + 2
     if kind != TargetAuthKind.FORM:
         # Nothing is sent to log in; only a session with a check is watched.
         checked = (config.get("logged_in_url") or "").strip()
-        return MAX_LOGIN_REDIRECTS + 1 if checked else 0
+        return (MAX_LOGIN_REDIRECTS + 1 if checked else 0) + renewals
     legs = 1  # the credentials
     if config.get("prefetch_login", True) and (config.get("login_format") or "form") != "json":
         legs += 1  # the login page, read first
@@ -212,7 +229,117 @@ def login_requests(target: Target) -> int:
     # A password on a page of its own, and a one-time code on one.
     legs += bool(config.get("two_page_login"))
     legs += bool(config.get("totp_field")) and (config.get("totp_step") or "next") == "next"
-    return legs * (MAX_LOGIN_REDIRECTS + 1)
+    return legs * (MAX_LOGIN_REDIRECTS + 1) + renewals
+
+
+# How many renewals of a token a plan's estimate allows for.
+REFRESHES_ALLOWED_FOR = 4
+
+
+def _unwatched_credentials(target: Target) -> bool:
+    """Whether the target's credentials are pasted ones (a header, a cookie,
+    a key) with no logged-in check: a session nothing can verify or watch
+    (app/scanning/auth.py, ``is_logged_out``)."""
+    kind = getattr(target, "auth_kind", TargetAuthKind.NONE)
+    if kind in (
+        None,
+        TargetAuthKind.NONE,
+        TargetAuthKind.FORM,
+        TargetAuthKind.BROWSER,
+        # Digest credentials are asked for and answered: the login sees
+        # whether they are taken, and says so where the target never asked.
+        TargetAuthKind.DIGEST,
+    ):
+        return False
+    config = getattr(target, "auth_config", None) or {}
+    return not (config.get("logged_in_url") or "").strip()
+
+
+def _carried_notes(target: Target, accounts: Sequence[Any], engines: list[str]) -> list[str]:
+    """What a reviewer should know of what the target's login — and each
+    further account's — carries beside its kind: a client certificate, a
+    signing rule, Digest credentials, a refresh address, a code a person
+    types. Each says where something that sends on the scan's behalf (an
+    engine, the scan's browser) is not given it."""
+    from app.config import get_settings
+
+    notes: list[str] = []
+    holders = [target, *accounts]
+
+    def config_of(holder: Any) -> dict:
+        return getattr(holder, "auth_config", None) or {}
+
+    def kind_of(holder: Any) -> Any:
+        return getattr(holder, "auth_kind", None)
+
+    named = " and ".join(engines)
+    if config_of(target).get("client_certificate"):
+        subject = str(config_of(target)["client_certificate"].get("subject") or "")[:120]
+        notes.append(
+            "Client certificate: every connection of the scan to the target's own origin "
+            f"presents the target's certificate ({subject or 'no subject'}) — its requests, "
+            "its sign-in and its browser alike."
+            + (
+                f" {named.upper()} NOT RUN: an engine makes its own connections and cannot "
+                "be given the certificate; without it it would test something else than "
+                "this scan does. This scan's result will say so, and be partial for it."
+                if engines
+                else ""
+            )
+        )
+    elif any(config_of(a).get("client_certificate") for a in accounts):
+        notes.append(
+            "Client certificate: a further account of this target presents one of its own "
+            "on the requests sent as it."
+        )
+    signs = [h for h in holders if config_of(h).get("signing")]
+    if signs:
+        notes.append(
+            "Signed requests: every request to the target's own origin carries a signature "
+            "computed for that request (HMAC, by the rule in the login's settings). The "
+            "scan's browser sends its reads signed; a write it sends whose body the rule "
+            "signs goes unsigned, and is counted."
+            + (
+                f" {named} run without the signature: what they report is what an unsigned "
+                "client reaches."
+                if engines and config_of(target).get("signing")
+                else ""
+            )
+        )
+    if any(kind_of(h) == TargetAuthKind.DIGEST for h in holders):
+        notes.append(
+            "Digest: the scan answers the target's Digest challenge on each request; the "
+            "password itself is never sent."
+            + (
+                f" {named} run without the Digest credentials: what they report is what a "
+                "visitor reaches."
+                if engines and kind_of(target) == TargetAuthKind.DIGEST
+                else ""
+            )
+        )
+    if any(config_of(h).get("refresh_url") for h in holders):
+        notes.append(
+            "Token renewal: a token that is about to end, or that the target stops taking, "
+            "is renewed at the login's refresh address before a whole sign-in is tried."
+        )
+    by_person = [
+        "the scan's own account" if h is target else f"'{getattr(h, 'label', 'an account')}'"
+        for h in holders
+        if config_of(h).get("code_source") == "person"
+    ]
+    if by_person:
+        minutes = max(1, round(get_settings().sign_in_code_wait_seconds / 60))
+        notes.append(
+            "A PERSON IS NEEDED AT THE SIGN-IN: "
+            + ", ".join(by_person)
+            + " sign(s) in with a code that is sent to a person. The scan waits up to "
+            f"{minutes} minute(s) each time for someone who may run scans to type it on the "
+            "scan's page — when it starts, and again if the session is lost. With nobody "
+            "there the sign-in fails, and the scan with it. A scheduled scan of this target "
+            "needs someone at hand. The checks that open a second session of an account "
+            "leave such an account out."
+        )
+    return notes
 
 
 def estimate_requests(
@@ -297,7 +424,8 @@ def estimate_requests(
     if TestClass.TLS_CERTIFICATE in present:
         host += TLS_MAX_PROBES  # handshakes: the certificate, then each legacy version
     if TestClass.WELL_KNOWN_FILES in present:
-        host += WELL_KNOWN_REQUESTS  # security.txt in its two places, robots.txt
+        # security.txt in its two places, robots.txt, the cross-domain policies
+        host += WELL_KNOWN_REQUESTS
     if TestClass.API_EXPOSURE in present:
         # each documentation path, one catch-all probe, each GraphQL endpoint,
         # and a description longer than a page once more, to its end
@@ -333,6 +461,15 @@ def estimate_requests(
                 # The browser is asked whether a reflection it finds runs, and
                 # whether a page's own script writes a parameter as markup.
                 total += xss_confirm.request_bound() + dom_xss.request_bound()
+                if TestClass.SECURITY_HEADERS in present:
+                    # …and whether it draws a page that forbids no framing in
+                    # a frame of another origin (scanning/framing.py).
+                    from app.scanning import framing
+
+                    total += framing.request_bound()
+                # …and whether a page's script lets its address set a
+                # property of every object.
+                total += prototype_pollution.request_bound()
         # The per-page checks on what it found, and its discovered parameters.
         total += per_url * (crawl_pages + crawl_others)
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
@@ -398,6 +535,12 @@ class ScanPlan:
     crawl_max_depth: int = scan_settings.DEFAULTS.crawl_max_depth
     # The crawl's pages are rendered in a browser as well.
     crawl_render: bool = False
+    # Forms sent by GET the crawl submits, one submission each
+    # (app/scanning/discovery_forms.py): 0 for a crawl that types nothing.
+    crawl_forms: int = 0
+    # Content discovery at Thorough, each part with its bound
+    # (app/scanning/content_discovery.py): empty for a plan that has none.
+    content_discovery: dict = field(default_factory=dict)
     # A port scan: the TCP ports it asks, frozen here; and, for a target that
     # is a network range, the range whose hosts are found first.
     ports: list[int] = field(default_factory=list)
@@ -438,6 +581,13 @@ class ScanPlan:
     model_request_max: int = 0
     model_cases: int = 0
     model_tokens: int = 0
+    # A Focus scan that stays on its approved functions: the base address is
+    # not checked, nothing is taken from its pages, no sign-in page is guessed.
+    focus_only: bool = False
+    # The one finding this plan retests (app/scanning/retest_plans.py), and
+    # the place its class is aimed at: ``{"finding_id", "title", "class",
+    # "endpoint", "param", "aim": {"path", "name"}}``. Empty for any other plan.
+    retest_of: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {
@@ -473,6 +623,8 @@ class ScanPlan:
             "crawl_max_depth": self.crawl_max_depth,
             # Only where it is so: a plan without it reads as it always has.
             **({"crawl_render": True} if self.crawl_render else {}),
+            **({"crawl_forms": self.crawl_forms} if self.crawl_forms else {}),
+            **({"content_discovery": self.content_discovery} if self.content_discovery else {}),
             # Only where there is one: a plan without a port scan reads as it
             # always has.
             **({"ports": self.ports} if self.ports else {}),
@@ -486,8 +638,11 @@ class ScanPlan:
                 else {}
             ),
             **({"flow": self.flow} if self.flow else {}),
+            # Only where it is so: a plan without it reads as it always has.
+            **({"focus_only": True} if self.focus_only else {}),
             **({"account_functions": self.account_functions} if self.account_functions else {}),
             **({"graphql_mutations": self.graphql_mutations} if self.graphql_mutations else {}),
+            **({"retest_of": self.retest_of} if self.retest_of else {}),
             # Only where it is so: a plan without it reads as it always has.
             **(
                 {
@@ -621,12 +776,20 @@ def normalize_intensity(intensity: ScanIntensity) -> ScanIntensity:
 _SENDS_ITS_OWN_LOGIN = (TargetAuthKind.FORM,)
 
 
+def _sends_its_own(holder: Any) -> bool:
+    """Whether a class may sign this account in again by itself: a form or
+    JSON login the scan sends — and not one whose code a person types."""
+    config = getattr(holder, "auth_config", None) or {}
+    return (
+        getattr(holder, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN
+        and config.get("code_source") != "person"
+    )
+
+
 def _sign_in_sql_note(target: Target, further: Sequence[Any], signs_in: bool) -> str:
     """What the SQL injection class sends the target's own sign-in
     (``signin_tests.check_sql``)."""
-    sends_its_own = getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN or any(
-        getattr(a, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN for a in further
-    )
+    sends_its_own = _sends_its_own(target) or any(_sends_its_own(a) for a in further)
     if not signs_in or not sends_its_own:
         return ""  # nothing is sent there, and the class's own notes say what is
     return (
@@ -660,16 +823,12 @@ def _sign_in_tests_note(
             "scan does not sign in, so it knows no real account. " + reset
         )
     usable = sorted(
-        (
-            (int(a.rank), str(a.label), a)
-            for a in further
-            if getattr(a, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN
-        ),
+        ((int(a.rank), str(a.label), a) for a in further if _sends_its_own(a)),
         key=lambda t: t[:2],
     )
     if usable:
         who, holder = f"the account '{usable[0][1]}'", usable[0][2]
-    elif getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN:
+    elif _sends_its_own(target):
         who, holder = (
             "THE SCAN'S OWN ACCOUNT (no further account signs in with a form: add one under "
             "Login to spare this one)",
@@ -740,6 +899,8 @@ def build_plan(
     graphql_pages: list[dict] | None = None,
     model_requests: bool = False,
     design_rules: Sequence[Mapping[str, Any]] = (),
+    focus_only: bool = True,
+    retest_of: Mapping[str, Any] | None = None,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -787,7 +948,13 @@ def build_plan(
     ``pages`` are then also the ones read again for a value one of them
     stored — or ``graphql_pages`` where those are given: a plan that
     crawls is handed no ``pages``, and still has to say which pages it reads
-    again."""
+    again.
+
+    ``retest_of`` makes the plan the retest of one finding
+    (app/scanning/retest_plans.py): its class is aimed at the finding's place
+    — the ``pages`` given are the only pages it is given, not the base address
+    beside them — and the tests of the target's own sign-in, which take the
+    sign-in as a whole, are not part of it."""
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
@@ -799,6 +966,24 @@ def build_plan(
     else:
         # Copy: _INTENSITY_CHECKS holds shared module lists we must not mutate.
         selected = list(_INTENSITY_CHECKS[intensity])
+    # A Quick scan keeps High and Critical findings only. A check none of
+    # whose rules is rated above Medium can add nothing to it, so its requests
+    # are not sent — unless a person asked for that check by name.
+    below_floor = (
+        [c for c in selected if c in NEVER_ABOVE_MEDIUM]
+        if only_checks is None and _PROFILE_FLOOR[profile] == Severity.HIGH
+        else []
+    )
+    selected = [c for c in selected if c not in below_floor]
+    # A Focus scan stays on the functions a person approved. The checks that
+    # ask addresses of their own choosing — fixed paths under the origin, the
+    # usual places of an API description — are not part of it unless they
+    # were asked for by name, or the plan was told not to stay (``focus_only``).
+    stays = bool(focus_only and profile == ScanProfile.FOCUS and scoped_endpoints)
+    off_scope = (
+        [c for c in selected if c in FOCUS_LEAVES_OUT] if stays and only_checks is None else []
+    )
+    selected = [c for c in selected if c not in off_scope]
     # Out of band needs somewhere for the target to call. Without it the
     # check is not part of the plan — said below when it was asked for by name.
     oob_left_out = TestClass.OUT_OF_BAND in selected and not oob_available
@@ -827,15 +1012,36 @@ def build_plan(
     run_crawl = crawl and profile != ScanProfile.FOCUS
     # Rendering is a way of crawling: without a crawl there are no pages to render.
     run_render = render and run_crawl and render_available
+    # How far the crawl reads is the intensity's (Scan configuration).
+    crawl_pages = cfg.crawl_pages_for(intensity)
+    crawl_depth = cfg.crawl_depth_for(intensity)
+    # A crawl that reads only (Passive) types nothing into a form.
+    crawl_forms = (
+        discovery_forms.MAX_FORMS_SUBMITTED
+        if run_crawl and normalize_intensity(intensity) != ScanIntensity.PASSIVE
+        else 0
+    )
     login = login_requests(target)
     est = estimate_requests(
         checks,
         wl,
         urls=1 + len(scoped),
-        crawl_pages=cfg.crawl_max_pages if run_crawl else 0,
+        crawl_pages=crawl_pages if run_crawl else 0,
         login=login,
         render=run_render,
     )
+    # Each scoped function is asked once before anything is tested there, to
+    # see that it is there (runner._functions_not_there).
+    est += len(scoped)
+
+    # Content discovery beyond the lists, at Thorough: one level beneath
+    # the directories that answered, copies beside the files the crawl read,
+    # and the parameter names its pages are asked about. Not for a Focus
+    # scan: it stays on its functions.
+    discovery = content_discovery.planned(
+        normalize_intensity(intensity), checks, run_crawl, focus=profile == ScanProfile.FOCUS
+    )
+    est += content_discovery.request_bound(discovery, len(wl.dirs), len(wl.param_names))
     # The query parameters a specification names for a scoped function join
     # that function's reflection and redirect probes, as a crawl's do a page's.
     spec_names = sum(len(focus.query_names(ep)) for ep in scoped)
@@ -881,8 +1087,10 @@ def build_plan(
     # …and so does the class that sends the target's own sign-in wrong
     # sign-ins (scanning/signin_tests.py): for the lowest-ranked further
     # account, or the scan's own where there is none.
-    tests_sign_ins = signs_in and any(
-        destructive_checks.uses_the_sign_in(d) for d in destructive_classes
+    tests_sign_ins = (
+        signs_in
+        and not retest_of
+        and any(destructive_checks.uses_the_sign_in(d) for d in destructive_classes)
     )
     # The functions whose objects the account checks ask for: those the scan
     # is scoped to, or — in a round of a pentest that is scoped to none —
@@ -900,19 +1108,25 @@ def build_plan(
         # Each further account signs in once before the checks.
         est += sum(login_requests(a) for a in further)
     if TestClass.ACCESS_MATRIX in checks:
-        est += access_matrix.request_bound(1 + len(further), cfg.crawl_max_pages)
+        est += access_matrix.request_bound(1 + len(further), crawl_pages)
         # …and the objects under the approved functions, asked for the same way.
         est += api_objects.request_bound(1 + len(further), functions)
         # …and read once each for what they show beside what their writes offer.
         est += api_properties.note_bound(1 + len(further), functions)
         # …and the rules of the target's design about who may reach what.
         est += design_checks.request_bound(design_rules, 1 + len(further))
+        # …and a few pages of an account asked under a name a cache keeps.
+        est += cache_deception.request_bound(1 + len(further))
     # Of what an earlier run noted of those objects, what this plan sends
     # changed: only with the class that writes as an account, and a further
     # account to write as.
     listed_properties = api_properties.planned(unoffered, functions) if writes_as_accounts else []
+    # The idle-session test: only where the target's settings name a wait.
+    idle_minutes = target_settings.load(target).idle_session_minutes
     if TestClass.SESSION_MANAGEMENT in checks:
-        est += session_checks.request_bound(max([login, *(login_requests(a) for a in further)]))
+        est += session_checks.request_bound(
+            max([login, *(login_requests(a) for a in further)]), idle=bool(idle_minutes)
+        )
     if port_scan:
         # Run with the built-in checks, before the engines: it goes through
         # the scan's own client, not the scope proxy.
@@ -933,7 +1147,7 @@ def build_plan(
     nuclei_rate = scan_settings.nuclei_rate(rate, nuclei_ceiling)
     # Pages to go back to: for the classes, where no crawl finds them anew.
     given_pages = (
-        _own_pages(target, pages, cfg.crawl_max_pages)
+        _own_pages(target, pages, crawl_pages)
         # …and for ZAP, where it attacks: what it is handed is read off them.
         # …and for a model that writes requests: the places it is shown.
         if (destructive_classes or run_zap_active or model_requests) and not run_crawl
@@ -966,6 +1180,39 @@ def build_plan(
         notes.append(
             "Switched off in Scan configuration, not run: "
             + ", ".join(c.value.replace("_", " ") for c in skipped)
+        )
+    if _unwatched_credentials(target):
+        notes.append(
+            "NO LOGGED-IN CHECK: this target's credentials are sent as they were pasted, and "
+            "nothing is set that shows they are accepted. The scan cannot tell whether it is "
+            "signed in, nor notice the credentials expiring while it runs: what it reports "
+            "may be what a visitor reaches. Set a logged-in check on the target (an address "
+            "only a signed-in account is served) before relying on this scan."
+        )
+    if stays:
+        notes.append(
+            "Focus: only the approved functions are asked — each once first, to see that it "
+            "is there — and the sign-in. The base address, its forms and links, and guessed "
+            "sign-in pages are not."
+            + (
+                " Not run, since they ask addresses of their own choosing: "
+                + ", ".join(c.value.replace("_", " ") for c in off_scope)
+                + "."
+                if off_scope
+                else ""
+            )
+        )
+    if below_floor:
+        notes.append(
+            "Not run, since a Quick scan keeps High and Critical findings only and none of "
+            "their findings is rated above Medium: "
+            + ", ".join(c.value.replace("_", " ") for c in below_floor)
+            + ". A Full scan runs them."
+        )
+    if profile == ScanProfile.QUICK and not run_crawl:
+        notes.append(
+            "This Quick scan checks the base address only: it does not crawl unless asked to. "
+            "A Full scan crawls the application."
         )
     if rate < asked_rate:
         notes.append(
@@ -1041,10 +1288,10 @@ def build_plan(
         )
     if TestClass.ACCESS_MATRIX in checks:
         named = ", ".join(f"'{a['label']}'" for a in listed)
-        most = access_matrix.request_bound(len(listed), cfg.crawl_max_pages)
+        most = access_matrix.request_bound(len(listed), crawl_pages)
         notes.append(
             f"Access matrix: the site is crawled again as each account ({named}) and with no "
-            f"session, up to {cfg.crawl_max_pages} page(s) each, GET only; up to "
+            f"session, up to {crawl_pages} page(s) each, GET only; up to "
             f"{access_matrix.MAX_ASKED} pages one account sees are then requested as lower- "
             "and same-rank accounts and as nobody. Nothing is changed; at most "
             f"{most:,} request(s)"
@@ -1054,6 +1301,15 @@ def build_plan(
                 else ". This target has one account: its pages are asked for only as "
                 "nobody — add accounts under Login to ask as another"
             )
+        )
+        notes.append(
+            f"Access matrix: up to {cache_deception.MAX_PAGES} pages of an account are also "
+            "asked for, as that account, under two names a cache would keep (a made-up .css "
+            "under the page's path, and ;.css after it), and — where one is answered with the "
+            "page and nothing forbids a cache to keep it — once more with no session. GET "
+            f"only; at most {cache_deception.request_bound(len(listed)):,} request(s). Where a "
+            "cache is in front of the target it then keeps the page of one of the scan's own "
+            "accounts under a random name, until the cache lets go of it"
         )
         named_objects = [f for f in functions if f.method == "GET" and f.placeholders]
         if named_objects:
@@ -1092,6 +1348,32 @@ def build_plan(
             "page of its own, only the steps before it are repeated. Tokens are read "
             "without sending anything"
         )
+        notes.append(
+            "Session handling: the account's first session is asked once beside the second "
+            "(does it still stand, and does a page say so); the identifiers of the run's own "
+            "sessions are read for how they are made, without a request; and where the login "
+            'form has a "remember me" box, the account signs in once more with it ticked and '
+            "the cookie that comes of it is read — that session stays signed in on the target. "
+            "What the scan's browser asked while it signed in (an authorization request) is "
+            "read for a missing state, the implicit flow and a missing code challenge"
+            + (
+                "; with both keys, an authorization endpoint on the target's own host is asked "
+                f"again up to {signin_flow.REQUEST_BOUND} times with its return address at "
+                "another host and at a path beside the client's — by GET, with no session and "
+                "asking for no prompt, so that no code is issued"
+                if destructive
+                else ""
+            )
+        )
+        if idle_minutes:
+            notes.append(
+                f"Session handling: the target's settings name {idle_minutes} minute(s) as the "
+                "time after which an unused session should have ended. One account signs in "
+                "once more when the run begins; nothing is sent with that session, and it is "
+                "asked whether it is still signed in when the run has done everything else. "
+                f"THE RUN DOES NOT WAIT: if it ends in under {idle_minutes} minute(s), the idle "
+                "session is not asked, and the run says so"
+            )
     if accounts_left_out and only_checks is not None:
         notes.append(
             "Access matrix and session handling not included: this target has no login, so "
@@ -1139,6 +1421,51 @@ def build_plan(
                 len(listed_mutations.get("pages") or []),
                 browser=render_available,
                 held_back=mutations_held_back,
+            )
+        )
+        notes.append(
+            "GraphQL limits: where the schema is known, one query nested "
+            f"{resource_limits.DEPTH} levels deep along fields that lead back to their own "
+            "type — each list asked for one item, and never along a list that cannot be — "
+            f"and one that asks __typename under {resource_limits.ALIASES} aliases, "
+            "are each sent once and held against a shallow query — to see whether the "
+            "endpoint sets a limit. Queries only; nothing is repeated"
+        )
+    if TestClass.CLIENT_SCRIPTS in checks:
+        notes.append(
+            "Storage and names: the pages and the target's own scripts are read for the "
+            "addresses of cloud storage, which are listed — nothing is asked of a storage "
+            f"service — and for host names of the target's own domain, up to "
+            f"{storage_names.MAX_LOOKUPS} of which are looked up (a question to the "
+            "resolver, not a request to the name) to report one that no longer resolves"
+        )
+    if TestClass.INJECTION_PROBES in checks:
+        notes.append(
+            "Page sizes: a list's page-size parameter (limit, per_page, size, page_size, "
+            "count, top, first) is asked as it is, with ten times that size, and once with "
+            f"{resource_limits.MOST:,}, and the items in each answer are counted — three "
+            "GETs a parameter, one answer each, cut by the scanner at its usual limit for a "
+            "body. Nothing is repeated to look for a rate limit"
+        )
+    if write_tactics.planned(checks, destructive_classes) and not flow_plan:
+        # The state-changing tactics of the injection probes
+        # (scanning/write_tactics.py): the bodies of requests that write.
+        # Only in a plan that attacks with a class this deployment runs: one
+        # that holds both keys for its input tests or its mutations alone
+        # attacks nothing else. The classes read each page once between
+        # them, and that is in their part of the estimate.
+        write_functions = api_attacks.functions_of(scoped) if scoped else []
+        write_bound = write_tactics.request_bound(
+            functions=sum(
+                1 for f in write_functions if f.method in ("POST", "PUT", "PATCH") and f.body
+            ),
+        )
+        est += write_bound
+        notes.extend(
+            write_tactics.plan_notes(
+                prompts=[f"{f.method} {f.path}" for f in write_functions if f.takes_prompt],
+                listener=oob_available,
+                bound=write_bound,
             )
         )
     if run_inputs:
@@ -1283,14 +1610,24 @@ def build_plan(
         )
     if run_crawl:
         notes.append(
-            f"Crawl included: up to {cfg.crawl_max_pages} same-origin page(s), "
-            f"{cfg.crawl_max_depth} link(s) deep, GET only — and up to "
-            f"{crawling.others_cap(cfg.crawl_max_pages)} further address(es) that turn out "
+            f"Crawl included: up to {crawl_pages} same-origin page(s), "
+            f"{crawl_depth} link(s) deep, GET only — and up to "
+            f"{crawling.others_cap(crawl_pages)} further address(es) that turn out "
             "to be no page (an API's answers, redirects); per-page checks run on each "
             "address that answered, within the estimate"
         )
+        if crawl_forms:
+            notes.append(
+                f"Crawl: up to {crawl_forms} form(s) sent by GET (a search, a filter, a "
+                "list's paging) are submitted once each, with a value of the kind each field "
+                "asks for, and what they answer is read like a page, within the page cap. "
+                "Not a login, not a form that sends a message, not one named for what it "
+                "does; a form sent by POST is never submitted by the crawl"
+            )
     elif crawl:
         notes.append("Crawl not included: a Focus scan stays on its approved functions")
+    if discovery:
+        notes.append(content_discovery.note(discovery))
     if run_render:
         notes.append(
             "Crawl: pages are also rendered in a browser (Chromium) to find links and "
@@ -1316,6 +1653,24 @@ def build_plan(
                 f"variations), and up to {dom_xss.MAX_VIEWS} views kept after a # with a "
                 "parameter each was seen to pass on, to see whether the page's own script "
                 "writes it into the document. GET only, in the scanner's browser"
+            )
+            if TestClass.SECURITY_HEADERS in checks:
+                from app.scanning import framing
+
+                notes.append(
+                    f"Framing is tried in that browser: up to {framing.MAX_PAGES} pages that "
+                    "send neither X-Frame-Options nor a frame-ancestors are each loaded inside "
+                    "a frame of a page of another origin — one the browser is handed as text, "
+                    "fetched from nowhere — to see whether they are drawn there. One GET a "
+                    "page, for its document only"
+                )
+            notes.append(
+                "Prototype pollution in the page is looked for there as well: up to "
+                f"{prototype_pollution.MAX_PAGES} pages (each kind of page once) are loaded "
+                f"{prototype_pollution.LOADS_PER_PAGE} times with __proto__[…]=1 — then "
+                "constructor[prototype][…]=1 — in the query and after the #, and the browser "
+                "is asked whether every object then has that property. GET only; the "
+                "property is set in the scanner's browser and nowhere else"
             )
     elif render and run_crawl:
         notes.append("Crawl: pages are not rendered — no browser is installed on this host")
@@ -1356,6 +1711,13 @@ def build_plan(
                 else ". No browser is installed on this host: the scan will not be able to sign in"
             )
         )
+    notes.extend(
+        _carried_notes(
+            target,
+            accounts,
+            [name for name, runs in (("Nuclei", run_nuclei), ("ZAP", run_zap)) if runs],
+        )
+    )
     if flow_plan:
         notes.extend(_flow_notes(flow_plan))
         est += (
@@ -1374,13 +1736,10 @@ def build_plan(
             # each page once between them; beyond that a class is bounded for
             # the whole run, however many pages there are.
             attacked = (
-                1
+                # (A retest is given its pages and not the base address.)
+                (0 if retest_of and not scoped else 1)
                 + len(scoped)
-                + (
-                    cfg.crawl_max_pages + crawling.others_cap(cfg.crawl_max_pages)
-                    if run_crawl
-                    else 0
-                )
+                + (crawl_pages + crawling.others_cap(crawl_pages) if run_crawl else 0)
                 + len(given_pages)
             )
             signed_in = getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE)
@@ -1393,6 +1752,10 @@ def build_plan(
             )
             if proves:
                 attack += proof.MAX_PROOFS_PER_RUN * proof.REQUESTS
+            if run_render and DestructiveClass.FILE_UPLOAD_ABUSE in runnable:
+                # An upload form its page's script sends is read in the scan's
+                # browser: one load of its page a form, and what that asks for.
+                attack += attacks.MAX_UPLOAD_FORMS * rendering.MAX_REQUESTS_PER_PAGE
             notes.append(
                 f"Destructive: {len(runnable)} authorized attack class(es) — "
                 + ", ".join(d.value.replace("_", " ") for d in runnable)
@@ -1520,18 +1883,36 @@ def build_plan(
                     + (
                         "Each is signed in once to read who is signed in; nothing else is "
                         "done with it"
-                        if signs_in and getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN
+                        if signs_in and _sends_its_own(target)
                         else "The scan does not send a login of its own, so the new accounts "
                         "are not signed in: only the registration's answer is read"
                     )
                 )
-            if any(destructive_checks.tests_sign_ins(d) for d in runnable):
+            if retest_of:
+                aim = retest_of.get("aim") or {}
+                notes.append(
+                    f'RETEST of one finding — "{str(retest_of.get("title", ""))[:160]}": the '
+                    "class is aimed at the place it was found at, "
+                    + str(aim.get("path") or retest_of.get("endpoint") or "")
+                    + (f" ({aim.get('name')})" if aim.get("name") else "")
+                    + ", and attacks nothing else it comes across. The base address, guessed "
+                    "sign-in pages and the tests of the target's own sign-in are not part of "
+                    "it. When the scan ends, the finding is closed where the class attacked "
+                    "that place and no longer found it, and reopened where it did"
+                )
+            if not retest_of and any(destructive_checks.tests_sign_ins(d) for d in runnable):
                 notes.append(_sign_in_tests_note(target, further, tsettings, signs_in))
-            if any(destructive_checks.tests_sign_in_sql(d) for d in runnable):
+            if not retest_of and any(destructive_checks.tests_sign_in_sql(d) for d in runnable):
                 sql_note = _sign_in_sql_note(target, further, signs_in)
                 if sql_note:
                     notes.append(sql_note)
-            if given_pages:
+            if given_pages and retest_of:
+                notes.append(
+                    "Destructive: read to find the place — "
+                    + ", ".join(str(p["path"]) for p in given_pages[:6])
+                    + ". Nothing is crawled"
+                )
+            elif given_pages:
                 shown = ", ".join(str(p["path"]) for p in given_pages[:6])
                 notes.append(
                     f"Destructive: {len(given_pages)} page(s) from an earlier round of this "
@@ -1642,6 +2023,7 @@ def build_plan(
     if needs_second:
         notes.append("Approval policy: someone other than the requester must approve this plan")
     return ScanPlan(
+        focus_only=stays,
         model_requests=model_requests,
         model_request_max=MODEL_REQUEST_MAX if model_requests else 0,
         model_cases=MODEL_CASES if model_requests else 0,
@@ -1671,9 +2053,11 @@ def build_plan(
         skipped_checks=skipped,
         second_approver_required=needs_second,
         crawl=run_crawl,
-        crawl_max_pages=cfg.crawl_max_pages,
-        crawl_max_depth=cfg.crawl_max_depth,
+        crawl_max_pages=crawl_pages,
+        crawl_max_depth=crawl_depth,
         crawl_render=run_render,
+        crawl_forms=crawl_forms,
+        content_discovery=discovery,
         ports=list(port_list) if port_scan else [],
         input_tests=input_plan if (run_inputs or input_left_out) else {},
         pages=given_pages,
@@ -1682,6 +2066,7 @@ def build_plan(
         flow=flow_plan,
         account_functions=[] if scoped else for_accounts,
         graphql_mutations=listed_mutations,
+        retest_of=dict(retest_of) if retest_of else {},
     )
 
 

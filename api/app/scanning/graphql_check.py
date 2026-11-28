@@ -64,7 +64,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
 from app.enums import Confidence, Severity
-from app.scanning import exchanges, graphql_mutations, reflection
+from app.scanning import exchanges, graphql_mutations, reflection, resource_limits
 from app.scanning.normalize import RawFinding
 
 if TYPE_CHECKING:
@@ -128,9 +128,63 @@ _STACK = re.compile(r'"(?:stacktrace|stackTrace|stack_trace)"\s*:|\bat [\w$.]+\(
 def request_bound(paths: int) -> int:
     """The most one run sends: each path by GET and by POST; the schema, or
     without one the two lists of names and each field's arguments; each field
-    as intended and with each probed argument; the batch; and the endpoint and
-    the usual addresses of a console, each asked for once as a page."""
-    return 2 * paths + 1 + 2 + MAX_FIELDS * (2 + MAX_ARGS) + 1 + 1 + len(CONSOLE_PATHS)
+    as intended and with each probed argument; the batch; the endpoint and
+    the usual addresses of a console, each asked for once as a page; and the
+    three queries that measure its limits (a shallow one, a deep one, one
+    with many aliases)."""
+    return (
+        2 * paths
+        + 1
+        + 2
+        + MAX_FIELDS * (2 + MAX_ARGS)
+        + 1
+        + 1
+        + len(CONSOLE_PATHS)
+        + resource_limits.GRAPHQL_REQUESTS
+    )
+
+
+def _limits(
+    endpoint: _Endpoint, schema: dict, only: set[str], ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """One query nested deep along fields that lead back to their own type,
+    and one that asks one cheap field under many aliases: each a finding
+    where it is answered in full, as a shallow query is."""
+    path = endpoint.path
+    if not only or "depth" in only:
+        way = resource_limits.nesting(schema, _ACTS)
+        if way is not None and way.wide:
+            # Nested along a list that cannot be asked for fewer items, the
+            # query would ask for its items to the power of the depth: not
+            # sent. A person may try it, with care.
+            ctx.limits.append(
+                f"how deep a query may nest was not measured at {path}: every way to nest "
+                f"one runs through a list that cannot be asked for fewer items ({way.wide}), "
+                f"and {resource_limits.DEPTH} levels of it could make the server build that "
+                f"list's items to the power of {resource_limits.DEPTH}"
+            )
+        elif way is not None:
+            root, cycle = way.root, way.cycle
+            _resp, shallow = endpoint.ask(resource_limits.shallow_query(way))
+            if resource_limits.answered(shallow, root):
+                resp, deep = endpoint.ask(resource_limits.depth_query(way))
+                if resp is not None and resource_limits.answered(deep, root):
+                    finding = resource_limits.depth_finding(
+                        path,
+                        endpoint.how,
+                        root,
+                        cycle,
+                        resource_limits.depth_reached(deep, root, cycle),
+                        resp.status,
+                    )
+                    finding.proof = exchanges.proof(resp, "the deep query, answered")
+                    yield finding
+    if not only or "aliases" in only:
+        resp, data = endpoint.ask(resource_limits.alias_query())
+        if resp is not None and resource_limits.aliases_answered(data):
+            finding = resource_limits.alias_finding(path, endpoint.how, resp.status)
+            finding.proof = exchanges.proof(resp, "every alias, answered")
+            yield finding
 
 
 class _Endpoint:
@@ -279,7 +333,7 @@ def consoles(client: ScopedHttpClient, base_url: str, endpoint_path: str) -> Ite
             confidence=Confidence.HIGH,
             cwe="CWE-489",
             owasp_category="A05:2021",
-            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+            cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
             endpoint=path,
             param="graphql-console",
             evidence=(
@@ -632,6 +686,31 @@ def discover(endpoint: _Endpoint) -> tuple[list[_Field], list[str], bool]:
 # ── The check ────────────────────────────────────────────────────────────────
 
 
+def _names_given_away(endpoint: _Endpoint, path: str, names: list[str]) -> RawFinding:
+    return RawFinding(
+        title="GraphQL errors give field names away although introspection is off",
+        description=(
+            f"The endpoint at {path} refuses introspection, but its validation errors "
+            "say which of the fields a query asks for exist, which arguments they "
+            "require and of what type, and suggest the names it thinks were meant. "
+            "Asked for a list of likely names, it gave away the ones below — the "
+            "schema can be recovered this way a field at a time. Switching "
+            "introspection off does not hide an API whose errors describe it."
+        ),
+        severity=Severity.LOW,
+        confidence=Confidence.HIGH,
+        cwe="CWE-200",
+        owasp_category="A05:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        endpoint=path,
+        param="field-names",
+        evidence=(
+            f"{endpoint.how} {path} with a query for {len(COMMON_FIELDS)} common field "
+            f"names; the errors show these exist: {', '.join(sorted(names)[:30])}"
+        ),
+    )
+
+
 def check_graphql(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
@@ -651,7 +730,29 @@ def check_graphql(
     schema = data["data"].get("__schema") if isinstance((data or {}).get("data"), dict) else None
     fields: list[_Field]
     mutations = 0
-    if not isinstance(schema, dict):
+    # The schema a person kept with the target as a file, for an endpoint
+    # that gives none. It stands in for the endpoint's own and for nothing
+    # else: the same number of fields is asked of it, the same rules choose
+    # which mutation may ever be sent, and a plan still lists each by name.
+    kept = ctx.graphql_schema if isinstance(ctx.graphql_schema, dict) else None
+    in_hand = schema if isinstance(schema, dict) else kept
+    if not isinstance(schema, dict) and kept is not None:
+        # One request, as without a file: whether the errors give names away
+        # is the endpoint's weakness whatever else is known of it.
+        given, _suggested, _readable = _names_found(endpoint, list(COMMON_FIELDS))
+        names = [n for n in given if not n.startswith("__") and not _ACTS.match(n)]
+        fields, mutations = fields_of(kept)
+        ctx.graphql["schema_from"] = "file"
+        if not only:
+            graphql_mutations.note(kept, ctx)
+        ctx.limits.append(
+            f"the GraphQL endpoint at {path} does not give its schema (introspection is "
+            "off): its fields were asked as the schema file kept with the target has them, "
+            "which may not be the schema the endpoint serves today"
+        )
+        if names and (not only or "field-names" in only):
+            yield _names_given_away(endpoint, path, names)
+    elif not isinstance(schema, dict):
         fields, names, readable = discover(endpoint)
         if not names:
             ctx.gaps.append(
@@ -666,28 +767,7 @@ def check_graphql(
             )
             return
         if not only or "field-names" in only:
-            yield RawFinding(
-                title="GraphQL errors give field names away although introspection is off",
-                description=(
-                    f"The endpoint at {path} refuses introspection, but its validation errors "
-                    "say which of the fields a query asks for exist, which arguments they "
-                    "require and of what type, and suggest the names it thinks were meant. "
-                    "Asked for a list of likely names, it gave away the ones below — the "
-                    "schema can be recovered this way a field at a time. Switching "
-                    "introspection off does not hide an API whose errors describe it."
-                ),
-                severity=Severity.LOW,
-                confidence=Confidence.HIGH,
-                cwe="CWE-200",
-                owasp_category="A05:2021",
-                cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-                endpoint=path,
-                param="field-names",
-                evidence=(
-                    f"{endpoint.how} {path} with a query for {len(COMMON_FIELDS)} common field "
-                    f"names; the errors show these exist: {', '.join(sorted(names)[:30])}"
-                ),
-            )
+            yield _names_given_away(endpoint, path, names)
     else:
         fields, mutations = fields_of(schema)
         if not only:
@@ -835,13 +915,20 @@ def check_graphql(
                     f"{batch.status if batch is not None else '?'}; two answers came back."
                 ),
             )
+    if isinstance(schema, dict):
+        # Whether the endpoint sets a limit on how deep a query nests and on
+        # how many aliases it holds: one query each, measured against a
+        # shallow one (app/scanning/resource_limits.py). Queries only.
+        yield from _limits(endpoint, schema, only, ctx)
     listed = ctx.graphql_listed.get("mutations") if not only else None
     if listed:
-        if not isinstance(schema, dict):
+        if not isinstance(in_hand, dict):
             ctx.gaps.append(
                 f"the mutations this plan lists were not sent: the endpoint at {path} no "
                 "longer gives its schema, and a mutation is sent only as the schema has it"
             )
             return
+        # The endpoint's own schema, else the file's: either way only what
+        # the plan lists and the rules still choose from the schema is sent.
         pages = [str(p) for p in ctx.graphql_listed.get("pages") or [] if isinstance(p, str)]
-        yield from graphql_mutations.check(endpoint, schema, listed, pages, ctx)
+        yield from graphql_mutations.check(endpoint, in_hand, listed, pages, ctx)

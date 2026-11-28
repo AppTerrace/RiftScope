@@ -14,18 +14,21 @@ that there is none.
 from __future__ import annotations
 
 from app import compliance
-from app.compliance import ASVS, BI, ISO, MASVS, OJK, PCI, PDP
+from app.compliance import ASVS, ASVS5, BI, BSSN, ISO, MASVS, OJK, PCI, PDP
 
 # A framework as a report in Bahasa Indonesia names it.
 LABELS_ID: dict[str, str] = {
     PCI: "PCI DSS v4.0.1",
     ISO: "ISO/IEC 27001:2022 Lampiran A",
     ASVS: "OWASP ASVS 4.0.3",
+    ASVS5: "OWASP ASVS 5.0.0",
     MASVS: "OWASP MASVS 2.1",
     OJK: "OJK — bank umum (POJK 11/POJK.03/2022, SEOJK 29/SEOJK.03/2022, POJK 21/2023)",
     BI: "Bank Indonesia — sistem pembayaran (PBI 2/2024, PADG 24/2024, PBI 23/6/PBI/2021, "
     "PBI 23/7/PBI/2021, SNAP v1.0.2)",
     PDP: "UU 27/2022 — Pelindungan Data Pribadi",
+    BSSN: "BSSN — Sistem Pemerintahan Berbasis Elektronik (Peraturan BSSN 4/2021, aplikasi "
+    "berbasis web)",
 }
 
 TITLES_ID: dict[str, dict[str, str]] = {
@@ -191,6 +194,90 @@ TITLES_ID: dict[str, dict[str, str]] = {
         "(X-SIGNATURE, SHA256withRSA) dan berumur pendek (900 detik untuk B2B)",
         "SNAP 1.0.2 §2.1.6": "Setiap permintaan transaksi membawa tanda tangan "
         "(X-SIGNATURE) atas metode, alamat, access token, isi, dan cap waktunya",
+    },
+    ASVS5: {
+        "V1.2": "Pencegahan injeksi",
+        "V1.3": "Sanitasi",
+        "V1.4": "Memori, string, dan kode tidak terkelola",
+        "V1.5": "Deserialisasi yang aman",
+        "V2.2": "Validasi masukan",
+        "V2.3": "Keamanan logika bisnis",
+        "V2.4": "Anti-otomatisasi",
+        "V3.2": "Penafsiran konten yang tidak dimaksudkan",
+        "V3.3": "Pengaturan cookie",
+        "V3.4": "Header mekanisme keamanan peramban",
+        "V3.5": "Pemisahan asal (origin) di peramban",
+        "V3.6": "Integritas sumber daya eksternal",
+        "V3.7": "Pertimbangan keamanan peramban lainnya",
+        "V4.1": "Keamanan layanan web secara umum",
+        "V5.2": "Unggahan dan isi berkas",
+        "V5.3": "Penyimpanan berkas",
+        "V6": "Autentikasi",
+        "V6.2": "Keamanan kata sandi",
+        "V6.3": "Keamanan autentikasi secara umum",
+        "V7.2": "Keamanan dasar manajemen sesi",
+        "V7.3": "Batas waktu sesi",
+        "V7.4": "Pengakhiran sesi",
+        "V8.2": "Rancangan otorisasi secara umum",
+        "V8.3": "Otorisasi tingkat operasi",
+        "V9.1": "Sumber dan integritas token",
+        "V11.3": "Algoritma enkripsi",
+        "V11.4": "Hash dan fungsi berbasis hash",
+        "V11.5": "Nilai acak",
+        "V12.1": "Panduan umum keamanan TLS",
+        "V12.2": "Komunikasi HTTPS dengan layanan yang menghadap ke luar",
+        "V12.3": "Keamanan komunikasi antarlayanan secara umum",
+        "V13.3": "Pengelolaan rahasia",
+        "V13.4": "Kebocoran informasi yang tidak disengaja",
+        "V14.2": "Pelindungan data secara umum",
+        "V14.3": "Pelindungan data di sisi klien",
+        "V15.2": "Arsitektur keamanan dan dependensi",
+        "V16.2": "Pencatatan log secara umum",
+        "V16.3": "Peristiwa keamanan",
+        "V16.5": "Penanganan kesalahan",
+    },
+    BSSN: {
+        "Ps. 25(4)": "Aplikasi SPBE diuji keamanannya setiap periode tertentu: persyaratan "
+        "minimum yang belum diterapkan diidentifikasi, kode diperiksa dari kerawanan, "
+        "pemindaian otomatis dan/atau pengujian penetrasi dilakukan, kerentanan dianalisis",
+        "Ps. 26(a)": "Autentikasi: kata sandi dikelola dan diverifikasi di sisi server, "
+        "panjang, kombinasi, dan masa berlakunya diatur, kesalahan pemasukan dibatasi, "
+        "pemulihan, kata sandi tersimpan dirahasiakan, jalur komunikasi diamankan "
+        "(prosedur: Ps. 27(1))",
+        "Ps. 26(b)": "Manajemen sesi: pengendali sesi, token dibuat secara acak, kapan sesi "
+        "berakhir, di mana token disimpan dan bagaimana dikirim (prosedur: Ps. 27(2))",
+        "Ps. 26(c)": "Persyaratan kontrol akses: otorisasi pengguna ditetapkan untuk "
+        "membatasi akses, antarmuka administrator diatur, token diverifikasi untuk "
+        "informasi yang dikecualikan (prosedur: Ps. 27(3))",
+        "Ps. 26(d)": "Validasi input: di sisi server, input yang tidak valid ditolak, data "
+        "yang tidak dipercaya difilter, pelindungan dari konten skrip dan injeksi basis "
+        "data (prosedur: Ps. 27(4))",
+        "Ps. 26(e)": "Kriptografi: algoritma, modul, protokol, dan kunci sesuai ketentuan, "
+        "data terenkripsi diautentikasi, kunci dikelola, angka acak dari generator "
+        "kriptografi (prosedur: Ps. 27(5))",
+        "Ps. 26(f)": "Penanganan eror dan pencatatan log: isi pesan kesalahan, pengecualian "
+        "ditangani, informasi yang dikecualikan tidak masuk log, cakupan dan pelindungan "
+        "log (prosedur: Ps. 27(6))",
+        "Ps. 26(g)": "Proteksi data: informasi yang dikecualikan diidentifikasi, dilindungi "
+        "dari akses tidak sah, dan disimpan dengan aman (prosedur: Ps. 27(7))",
+        "Ps. 26(h)": "Keamanan komunikasi: komunikasi terenkripsi, jenis algoritma yang "
+        "digunakan, sertifikat elektronik dari penyelenggara sertifikasi elektronik "
+        "(prosedur: Ps. 27(8))",
+        "Ps. 26(i)": "Pengendalian kode berbahaya: analisis kode, kode sumber dan pustaka "
+        "bebas dari fungsi yang tidak diinginkan, pelindungan integritas, mekanisme "
+        "pembaruan (prosedur: Ps. 27(9))",
+        "Ps. 26(j)": "Logika bisnis: langkah dalam urutan dan waktu yang realistis, batasan "
+        "dan validasi, pemantauan aktivitas tidak biasa, antiotomatisasi (prosedur: "
+        "Ps. 27(10))",
+        "Ps. 26(k)": "File: kuota unggahan, validasi file sesuai tipe konten yang "
+        "diharapkan, pelindungan metadata file, pemindaian file yang tidak dipercaya, "
+        "pengunduhan sesuai ekstensi (prosedur: Ps. 27(11))",
+        "Ps. 26(l)": "Keamanan API dan web service: konfigurasi layanan, alamat yang tidak "
+        "membuka celah, keputusan otorisasi, validasi skema, antiotomatisasi (prosedur: "
+        "Ps. 27(12))",
+        "Ps. 26(m)": "Keamanan konfigurasi: server dikonfigurasi sesuai rekomendasi, fitur, "
+        "dokumentasi, dan sampel yang tidak diperlukan dihapus, integritas aset, respons "
+        "dan konten yang aman (prosedur: Ps. 27(13))",
     },
     PDP: {
         "Ps. 35": "Pengendali melindungi dan memastikan keamanan data pribadi yang "

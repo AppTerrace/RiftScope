@@ -360,7 +360,23 @@ def _callback(db: Session) -> Check:
             "Set RS_OAST_PUBLIC_URL and start the callback service to use them.",
         )
     if store.listening(db):
-        return Check("callback", "Callback listener", OK, "Configured, and the listener reports.")
+        zone = tokens.dns_zone()
+        if zone and not store.answering_dns(db):
+            # Requests are heard; lookups are not, and probes say so by
+            # carrying the listener's own address.
+            return Check(
+                "callback",
+                "Callback listener",
+                WARNING,
+                f"The listener reports, and it does not answer DNS for {zone}: callbacks by "
+                "DNS are off.",
+                "Give the callback service RS_OAST_DNS_ZONE and RS_OAST_DNS_ANSWER, and a "
+                "port it may listen on (RS_OAST_DNS_PORT).",
+            )
+        said = f" It answers DNS for {zone}." if zone else ""
+        return Check(
+            "callback", "Callback listener", OK, f"Configured, and the listener reports.{said}"
+        )
     return Check(
         "callback",
         "Callback listener",
@@ -414,6 +430,65 @@ def _updates() -> Check:
         "Updates",
         OK,
         "An Update Server is configured. Check for updates from Admin → Licensing.",
+    )
+
+
+# Entries waiting beyond this many say the collector is not keeping up.
+FORWARD_BEHIND_WARNING = 50_000
+
+
+def _audit_forward(db: Session) -> Check:
+    from app import audit_forward
+    from app.models import AuditForwardState
+
+    s = get_settings()
+    label = "Audit log forwarding"
+    if not audit_forward.configured(s):
+        return Check(
+            "audit_forward",
+            label,
+            OFF,
+            "Not configured: the audit log is kept here only. Admin → Audit exports it.",
+            "Set RS_AUDIT_FORWARD_URL to push it to a SIEM as it grows.",
+        )
+    if bad := audit_forward.problem(s):
+        return Check("audit_forward", label, PROBLEM, f"{bad}.", "Correct the setting.")
+    state = db.get(AuditForwardState, 1)
+    to = audit_forward.where(s)
+    waiting = audit_forward.behind(db, state)
+    if state is not None and state.failures:
+        since = state.failing_since or state.last_try_at
+        when = f" since {since:%Y-%m-%d %H:%M} UTC" if since else ""
+        return Check(
+            "audit_forward",
+            label,
+            PROBLEM,
+            f"Pushing to {to} has failed {state.failures} time(s) in a row{when}: "
+            f"{state.last_error}. {waiting} entries wait.",
+            "Check the collector and its key. Pushing starts again by itself.",
+        )
+    if state is None or state.last_ok_at is None:
+        return Check(
+            "audit_forward",
+            label,
+            WARNING,
+            f"Configured for {to}; nothing has been pushed yet. {waiting} entries wait.",
+            "The sweep pushes once a minute: look again in a minute.",
+        )
+    if waiting > FORWARD_BEHIND_WARNING:
+        return Check(
+            "audit_forward",
+            label,
+            WARNING,
+            f"Pushing to {to}, {waiting} entries behind.",
+            "Raise RS_AUDIT_FORWARD_BATCH, or check how fast the collector answers.",
+        )
+    return Check(
+        "audit_forward",
+        label,
+        OK,
+        f"Pushing to {to}: {state.sent} entries taken, the last push at "
+        f"{state.last_ok_at:%Y-%m-%d %H:%M} UTC; {waiting} wait.",
     )
 
 
@@ -508,7 +583,15 @@ def run(db: Session) -> dict[str, Any]:
             "an uploaded Android app is not decompiled, so its code is not reviewed.",
         )
     )
-    checks += [_mobsf(), _callback(db), _mail(), _updates(), _address(), _disk()]
+    checks += [
+        _mobsf(),
+        _callback(db),
+        _mail(),
+        _updates(),
+        _audit_forward(db),
+        _address(),
+        _disk(),
+    ]
 
     counts = {
         state: sum(1 for c in checks if c.state == state) for state in (OK, WARNING, PROBLEM, OFF)

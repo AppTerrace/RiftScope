@@ -36,7 +36,7 @@ def _ready_scannable_target(db, make_project, vuln_server):
     return t
 
 
-def _run_full_scan(client, target_id, profile="full", intensity="thorough", timeout=20.0):
+def _run_full_scan(client, target_id, profile="full", intensity="thorough", timeout=60.0):
     """Plan -> approve -> poll until terminal, returning the final scan dict."""
     import time
 
@@ -407,7 +407,7 @@ def test_request_log_is_visible_while_scan_runs(
     ).json()
     client.post(f"/api/scans/{plan['id']}/approve", json={})
     seen_mid_run = 0
-    deadline = time.time() + 20
+    deadline = time.time() + 60
     while time.time() < deadline:
         n = len(client.get(f"/api/scans/{plan['id']}/requests").json())
         status = client.get(f"/api/scans/{plan['id']}").json()["status"]

@@ -220,8 +220,9 @@ describe("AI agents · what was decided", () => {
 describe("proposes · before → after", () => {
   it("says what a rating, a fix and a mapping would change", () => {
     expect(proposes(RAISE)).toBe("Rating: P3 · 5.3 → P1 · 8.7 · High");
-    expect(proposes(base({ proposed: { false_positive: true }, subject_now: { status: "open" } }))).toBe(
-      "Status: Open → False positive",
+    // A doubt is a note to look again, never a change of state.
+    expect(proposes(base({ proposed: { retest_suggested: true }, subject_now: { status: "open" } }))).toBe(
+      "Triage note: Doubted: check it again",
     );
     expect(proposes(base({ agent: "remediation", proposed: { summary: "Pin it." } }))).toBe("Fix note: none → “Pin it.”");
     expect(

@@ -18,6 +18,7 @@ Two things keep the layout the same in Word and in LibreOffice:
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -34,11 +35,14 @@ from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 
+from app import report_identity
+from app.reporting import firm_text
 from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN, left_the_body
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.i18n import (
     closure_summary,
     confirmed_count,
+    epss_text,
     method_text,
     round_line,
     sev_label,
@@ -519,16 +523,19 @@ def _setup(doc: DocxDocument, dataset: dict, kind: str, lang: str) -> None:
         zoom.set(qn("w:percent"), "100")
 
     props = doc.core_properties
-    props.title = f"{t(lang, f'title.{kind}')} — {dataset['project']['name']}"
-    props.author = dataset["meta"].get("tool") or "RiftScope"
+    title = firm_text.title_for(lang, kind, dataset["stats"])
+    props.title = f"{title} — {dataset['project']['name']}"
+    # The document's author is the testing firm; the product is not, so with
+    # no firm named the field is empty.
+    props.author = firm_text.firm_name(dataset)
     props.subject = dataset["project"]["organization"]
-    props.comments = ""
+    props.comments = t(lang, "common.produced_with")
     props.language = lang
 
-    _footer(doc, lang)
+    _footer(doc, firm_text.footer(dataset, lang))
 
 
-def _footer(doc: DocxDocument, lang: str) -> None:
+def _footer(doc: DocxDocument, line: str) -> None:
     """Confidentiality line on the left, "page / pages" on the right."""
     footer = doc.sections[0].footer
     footer.is_linked_to_previous = False
@@ -538,7 +545,7 @@ def _footer(doc: DocxDocument, lang: str) -> None:
     _box(p, top=(0.5, LINE, 6))
     p.paragraph_format.tab_stops.add_tab_stop(Twips(W), WD_TAB_ALIGNMENT.RIGHT)
     small: dict[str, Any] = {"size": 7.5, "colour": MUTED}
-    _run(p, t(lang, "common.footer"), **small)
+    _run(p, line, **small)
     _run(p, "\t", **small)
     _field(p, "PAGE", **small)
     _run(p, " / ", **small)
@@ -548,46 +555,69 @@ def _footer(doc: DocxDocument, lang: str) -> None:
 # ── Title block ──────────────────────────────────────────────────────────────
 
 
+def _logo(ctx: _Ctx, dataset: dict) -> None:
+    """The testing firm's logo, above the title band on the page's own white:
+    a logo drawn for paper would vanish on the band. Nothing where the firm
+    has none."""
+    stream = report_identity.logo_stream(dataset.get("identity") or {})
+    if stream is None:
+        return
+    p = _body(ctx.doc, after=8)
+    # A picture Word cannot place is left out; the report is not failed for it.
+    with contextlib.suppress(Exception):
+        p.add_run().add_picture(stream, height=Pt(30))
+
+
 def _cover(ctx: _Ctx, dataset: dict, kind: str) -> None:
-    """The near-black title band: wordmark, confidentiality tag, report title,
-    who it is for."""
+    """The near-black title band: whose report it is, confidentiality tag,
+    report title, who it is for."""
     doc, lang, eng = ctx.doc, ctx.lang, dataset["project"]
+    identity = dataset.get("identity") or {}
     pad = 300
+    _logo(ctx, dataset)
     table = _table(doc, [W])
     (cell,) = _row(table, split=True)
     _edges(_shade(cell, INK), bottom=(4.5, LIME))
 
     p = _cp(cell, before=17, pad=pad)
     p.paragraph_format.tab_stops.add_tab_stop(Twips(W - pad), WD_TAB_ALIGNMENT.RIGHT)
-    _run(p, "RIFTSCOPE", size=9, bold=True, colour=CARD, track=2.6)
+    # The testing firm's name where the product's stood; nothing where no
+    # firm is named.
+    _run(p, firm_text.firm_name(dataset).upper(), size=9, bold=True, colour=CARD, track=2.6)
     _run(p, "\t")
-    _tag(p, t(lang, "common.confidential"), LIME, INK)
+    _tag(p, firm_text.marking(dataset, lang), LIME, INK)
 
     p = _cp(cell, before=40, pad=pad, line=0.95)
     _run(p, t(lang, f"title.{kind}"), size=30, bold=True, colour=CARD)
 
-    p = _cp(cell, before=7, after=22, pad=pad)
+    cover_text = identity.get("cover_text") or ""
+    p = _cp(cell, before=7, after=8 if cover_text else 22, pad=pad)
     _run(p, eng["organization"], size=12, bold=True, colour=CARD)
     _run(p, f" — {eng['name']}", size=12, colour=DARK_MUTED)
+    if cover_text:
+        _run(_cp(cell, after=22, pad=pad, line=1.15), cover_text, size=9, colour=DARK_TEXT)
 
 
-def _letterhead(ctx: _Ctx) -> None:
-    """The closure letter's black strip: wordmark left, what the letter is right."""
+def _letterhead(ctx: _Ctx, dataset: dict) -> None:
+    """The letter's black strip: whose letter it is left, what the letter is
+    right — a closure letter only when no finding is open."""
     doc, lang = ctx.doc, ctx.lang
     pad = 300
-    table = _table(doc, [2600, W - 2600])
+    _logo(ctx, dataset)
+    table = _table(doc, [3800, W - 3800])
     left, right = _row(table)
     _edges(_shade(left, INK), bottom=(4.5, LIME))
     _edges(_shade(right, INK), bottom=(4.5, INK))
     _middle(left, right)
 
     p = _cp(left, before=22, after=22, pad=pad)
-    _run(p, "RIFTSCOPE", size=12, bold=True, colour=CARD, track=3)
+    _run(p, firm_text.firm_name(dataset).upper(), size=12, bold=True, colour=CARD, track=2)
 
     p = _cp(right, before=14, pad=pad, align=WD_ALIGN_PARAGRAPH.RIGHT)
-    _tag(p, t(lang, "common.confidential"), LIME, INK)
+    _tag(p, firm_text.marking(dataset, lang), LIME, INK)
     p = _cp(right, before=5, after=14, pad=pad, align=WD_ALIGN_PARAGRAPH.RIGHT)
-    _run(p, t(lang, "title.closure"), size=12, bold=True, colour=CARD)
+    title = firm_text.title_for(lang, "closure", dataset["stats"])
+    _run(p, title, size=12, bold=True, colour=CARD)
 
 
 def _facts(ctx: _Ctx, dataset: dict, since: str | None = None) -> None:
@@ -598,6 +628,7 @@ def _facts(ctx: _Ctx, dataset: dict, since: str | None = None) -> None:
     hosts = [x["hostname"] for x in dataset["targets"]]
     shown = hosts[:6] + ([f"+{len(hosts) - 6}"] if len(hosts) > 6 else [])
     last_scan = coverage.get("last_scan_at")
+    version = firm_text.version_line(dataset, lang, _fmt_dt)
 
     # (label, lines, monospace, columns it spans)
     facts: list[tuple[str, list[str], bool, int]] = [
@@ -623,7 +654,11 @@ def _facts(ctx: _Ctx, dataset: dict, since: str | None = None) -> None:
         ),
         (
             t(lang, "common.generated"),
-            [_fmt_dt(meta["generated_at"]), f"{t(lang, 'common.by')} {meta['generated_by']}"],
+            [
+                _fmt_dt(meta["generated_at"]),
+                f"{t(lang, 'common.by')} {meta['generated_by']}",
+                *([f"{t(lang, 'common.version')} {version}"] if version else []),
+            ],
             False,
             1,
         ),
@@ -650,10 +685,12 @@ def _facts(ctx: _Ctx, dataset: dict, since: str | None = None) -> None:
             else:
                 _run(p, line, size=10, bold=True)
 
+    # The one line that names the product: it produced the document. Whose
+    # report it is, is said in the band above and in the footer.
     note = _body(doc, before=7, after=0, line=1.1, left=_PAD, right=_PAD)
     _run(
         note,
-        f"{t(lang, 'common.tool_by')}. {t(lang, 'common.distribution')}",
+        f"{t(lang, 'common.produced_with')}. {t(lang, 'common.distribution')}",
         size=7.5,
         colour=MUTED,
     )
@@ -929,6 +966,43 @@ def _priority_badge(cell: _Cell, priority: str | None, *, keep: bool = False) ->
     _run(p, priority.upper(), size=8, bold=True, mono=True, colour=colour)
 
 
+def _top10_table(ctx: _Ctx, dataset: dict) -> None:
+    """The findings by category of the OWASP Top 10, in the edition the
+    project counts by: every category of the list, also one with nothing
+    under it. Absent from a report with no finding to count."""
+    doc, lang = ctx.doc, ctx.lang
+    listed = dataset.get("owasp_top10") or {}
+    if not listed.get("filed") and not listed.get("unfiled"):
+        return
+    _gap(doc, 12)
+    _run(_body(doc, after=2), t(lang, "top10.title", list=listed["label"]), size=10, bold=True)
+    _body(doc, t(lang, "top10.text"), after=6)
+    table = _table(doc, [4300, 1000, 1000, 1300, 2300])
+    head = _row(table, header=True, height=20)
+    keys = ("top10.category", "top10.findings", "top10.open", "top10.worst", "top10.refs")
+    for cell, key in zip(head, keys, strict=True):
+        _shade(cell, INK)
+        _label(_cp(cell, pad=90), t(lang, key), colour=CARD)
+    _middle(*head)
+    rule: Edge = (0.5, LINE)
+    for row in listed["rows"]:
+        category, total, still_open, worst, refs = cells = _row(table, height=22)
+        _middle(*cells)
+        for cell in cells:
+            _edges(cell, bottom=rule)
+        named = f"{row['code']} {row['name']}"
+        _run(_cp(category, pad=90), named, size=8.5, bold=bool(row["total"]))
+        _run(_cp(total, pad=90), str(row["total"]), size=8.5, mono=True)
+        _run(_cp(still_open, pad=90), str(row["open"]), size=8.5, mono=True)
+        rated = t(lang, f"sev.{row['worst']}") if row["worst"] else "—"
+        _run(_cp(worst, pad=90), rated, size=8.5)
+        _run(_cp(refs, pad=90), ", ".join(row["refs"]) or "—", size=7, mono=True, colour=MUTED)
+    if listed["unfiled"]:
+        n = listed["unfiled"]
+        said = t(lang, "top10.unfiled.one" if n == 1 else "top10.unfiled.many", n=n)
+        _run(_body(doc, before=4), said, size=8, colour=MUTED)
+
+
 def _findings_table(ctx: _Ctx, findings: list[dict], *, leads: bool = False) -> None:
     """One row per finding under a dark header that repeats on every page.
     ``leads``: in place of a status, how sure the engine that reported it was."""
@@ -1141,6 +1215,9 @@ def _ticket_facts(ctx: _Ctx, f: dict) -> None:
     if f.get("assignee"):
         facts.append((t(lang, "fld.assignee"), f["assignee"], False))
     wide: list[tuple[str, str, bool]] = []
+    if f["cve"] and "epss" in f:
+        # A sentence, not a word: a row of its own.
+        wide.append((t(lang, "fld.epss"), epss_text(f, lang, _fmt_dt), False))
     if f.get("compliance_text"):
         wide.append((t(lang, "fld.compliance"), f["compliance_text"], True))
     if f.get("cvss4_vector"):
@@ -1252,6 +1329,72 @@ def _fix_panel(ctx: _Ctx, res: dict) -> None:
     _cp(cell).paragraph_format.line_spacing = Pt(9)  # bottom padding of the panel
 
 
+def _finding_person_text(ctx: _Ctx, f: dict) -> None:
+    """What a person added to a finding (app/routers/finding_work.py): the
+    engine's own title where they gave another, impact, steps to reproduce,
+    the testing-guide case, references, and where an imported one came from."""
+    doc, lang = ctx.doc, ctx.lang
+    blocks: list[tuple[str, str]] = []
+    if f.get("source_tool"):
+        said = f"{t(lang, 'tool.' + f['source_tool'])} · {t(lang, 'fld.imported')}"
+        blocks.append((t(lang, "fld.engine"), said))
+    if f.get("also_reported_by"):
+        tools = ", ".join(t(lang, "tool." + tool) for tool in f["also_reported_by"])
+        blocks.append((t(lang, "fld.also_reported"), tools))
+    if f.get("engine_title"):
+        blocks.append((t(lang, "fld.engine_title"), f["engine_title"]))
+    if f.get("affected"):
+        # The other addresses the finding stands for, as the PDF lists them.
+        from app.reporting.html import also_at
+
+        blocks.append((t(lang, "fld.affected"), also_at(f["affected"], lang)))
+    if f.get("impact"):
+        blocks.append((t(lang, "fld.impact"), f["impact"]))
+    if f.get("steps_to_reproduce"):
+        blocks.append((t(lang, "fld.steps_person"), f["steps_to_reproduce"]))
+    if f.get("test_case_id"):
+        titles = f.get("test_case_titles") or {}
+        name = titles.get(lang) or titles.get("en") or ""
+        blocks.append(
+            (t(lang, "fld.test_case"), f["test_case_id"] + (f" · {name}" if name else ""))
+        )
+    refs = f.get("tester_references") or []
+    if refs:
+        lines = [(r["title"] + " · " if r.get("title") else "") + r["url"] for r in refs]
+        blocks.append((t(lang, "fld.references"), "\n".join(lines)))
+    for label, text in blocks:
+        _block_label(doc, label)
+        _body(doc, text, after=4, left=_PAD, right=_PAD)
+
+
+def _person_files(ctx: _Ctx, f: dict) -> None:
+    """The files a person attached: pictures as evidence figures with their
+    captions, every other file by name and hash."""
+    doc, lang = ctx.doc, ctx.lang
+    files = f.get("attachments") or []
+    figures = [a for a in files if a.get("data")]
+    listed = [a for a in files if not a.get("data")]
+    if figures:
+        _block_label(doc, t(lang, "fld.figures"))
+    for n, a in enumerate(figures, start=1):
+        try:
+            doc.add_picture(io.BytesIO(base64.b64decode(a["data"])), width=Twips(W))
+        except Exception:  # noqa: BLE001 — a picture Word cannot place is listed instead
+            listed.append(a)
+            continue
+        caption = t(lang, "att.figure", n=n) + (f" · {a['caption']}" if a["caption"] else "")
+        p = _body(doc, after=6, left=_PAD, right=_PAD)
+        _run(p, caption, size=8.5, bold=True)
+        _run(p, f"  {a['filename']} · SHA-256 {a['sha256']}", size=7, mono=True, colour=MUTED)
+    if listed:
+        _block_label(doc, t(lang, "fld.files"))
+        for a in listed:
+            p = _body(doc, after=2, left=_PAD, right=_PAD)
+            if a["caption"]:
+                _run(p, a["caption"] + " · ", size=8.5)
+            _run(p, f"{a['filename']} · SHA-256 {a['sha256']}", size=7, mono=True, colour=MUTED)
+
+
 def _finding_block(ctx: _Ctx, f: dict) -> None:
     """One finding as a "ticket": dark head, facts grid, description, evidence,
     remediation panel."""
@@ -1269,6 +1412,7 @@ def _finding_block(ctx: _Ctx, f: dict) -> None:
         )
     _block_label(doc, t(lang, "fld.description"))
     _body(doc, f["description"], after=4, left=_PAD, right=_PAD)
+    _finding_person_text(ctx, f)
     if f.get("led_by"):
         _block_label(doc, t(lang, "fld.led_by"))
         _body(doc, f["led_by"], after=4, left=_PAD, right=_PAD)
@@ -1311,6 +1455,7 @@ def _finding_block(ctx: _Ctx, f: dict) -> None:
             doc.add_picture(picture, width=Twips(W))
         except Exception:  # noqa: BLE001, S110 — a picture Word cannot place is left out
             pass
+    _person_files(ctx, f)
 
     res = f.get("resolution")
     if res:
@@ -1377,14 +1522,16 @@ def _delta_tiles(ctx: _Ctx, d: dict) -> None:
 
 
 def _closure_strip(ctx: _Ctx, stats: dict) -> None:
-    """Found · remediated · risk-accepted."""
+    """Found · remediated · risk-accepted · still open: every confirmed
+    finding is in one of the last three."""
     doc, lang = ctx.doc, ctx.lang
-    table = _table(doc, [W // 3, W // 3, W - 2 * (W // 3)])
+    table = _table(doc, [W // 4, W // 4, W // 4, W - 3 * (W // 4)])
     _frame(table, LINE, inside=LINE)
     figures = (
         (confirmed_count(stats), "closure.found", None),
         (stats["resolved"], "stat.resolved", STATUS["resolved"][0]),
         (stats["risk_accepted"], "stat.accepted", STATUS["risk_accepted"][0]),
+        (stats.get("open", 0), "closure.open", STATUS["open"][0]),
     )
     for i, (cell, (value, key, swatch)) in enumerate(zip(_row(table), figures, strict=True)):
         _shade(cell, LIME if i == 0 else CARD)
@@ -1393,6 +1540,239 @@ def _closure_strip(ctx: _Ctx, stats: dict) -> None:
         if swatch:
             _swatch(p, swatch, size=7)
         _run(p, t(lang, key), size=9, bold=True, colour=INK)
+
+
+# ── The firm's sections: a person's texts, testers, coverage, timeline ───────
+
+_WRITTEN_TITLE = {
+    "executive_summary": "sec.exec_summary",
+    "conclusion": "sec.conclusion",
+    "limitations": "sec.limitations",
+}
+_TOTALITY_COLOUR = {
+    "complete": METHOD_STATUS["tested"],
+    "incomplete": METHOD_STATUS["incomplete"],
+    "none": METHOD_STATUS["not_tested"],
+}
+
+
+def _written(dataset: dict, section: str) -> dict | None:
+    return (dataset.get("writing") or {}).get(section)
+
+
+def _person_text(ctx: _Ctx, piece: dict) -> None:
+    """A person's text, as they wrote it, and under it who wrote it."""
+    for paragraph in firm_text.paragraphs(piece["text"]):
+        _body(ctx.doc, paragraph, after=6, line=1.25)
+    mark = firm_text.written_mark(ctx.lang, piece, _fmt_dt)
+    _run(_body(ctx.doc, after=10), mark, size=7.5, mono=True, colour=MUTED)
+
+
+def _written_section(ctx: _Ctx, dataset: dict, section: str) -> None:
+    """A section that exists only where a person wrote it."""
+    piece = _written(dataset, section)
+    if piece:
+        _heading(ctx, t(ctx.lang, _WRITTEN_TITLE[section]))
+        _person_text(ctx, piece)
+
+
+def _plain_table(
+    ctx: _Ctx,
+    widths: list[int],
+    heads: list[str],
+    rows: list[list[str]],
+    *,
+    colours: list[str] | None = None,
+    mono_first: bool = False,
+) -> None:
+    """A table of text: dark header, one hairline under each row, and where
+    ``colours`` is given a coloured edge at the left of each row."""
+    rule: Edge = (0.5, LINE)
+    table = _table(ctx.doc, widths)
+    head = _row(table, header=True, height=20)
+    for cell, text in zip(head, heads, strict=True):
+        _shade(cell, INK)
+        _label(_cp(cell, pad=90), text, colour=CARD)
+    _middle(*head)
+    for i, row in enumerate(rows):
+        cells = _row(table, split=True, height=20)
+        for j, (cell, text) in enumerate(zip(cells, row, strict=True)):
+            if j == 0 and colours:
+                _edges(cell, left=(3, colours[i]), bottom=rule)
+            else:
+                _edges(cell, bottom=rule)
+            first = j == 0
+            _run(
+                _cp(cell, before=4, after=4, pad=90),
+                text,
+                size=7.5 if first and mono_first else 8.5,
+                bold=first,
+                mono=first and mono_first,
+            )
+    _gap(ctx.doc, 8)
+
+
+def _limitations(ctx: _Ctx, dataset: dict) -> None:
+    """What could not be tested: first what a person wrote, then what the
+    engine's own records say. The second part is always there."""
+    doc, lang = ctx.doc, ctx.lang
+    _heading(ctx, t(lang, "sec.limitations"))
+    piece = _written(dataset, "limitations")
+    if piece:
+        _person_text(ctx, piece)
+    _chart_head(doc, t(lang, "lim.engine"))
+    _run(_body(doc, after=6), t(lang, "lim.engine_text"), size=8.5, colour=TEXT_2)
+    for line in firm_text.limitation_lines(dataset, lang):
+        p = _body(doc, after=3, left=_PAD)
+        _swatch(p, LIME, size=6)
+        _run(p, line, size=9)
+    _gap(doc, 6)
+
+
+def _totality(ctx: _Ctx, dataset: dict) -> None:
+    """The statement of what was covered against the scope."""
+    doc, lang = ctx.doc, ctx.lang
+    rows = dataset.get("totality") or []
+    if not rows:
+        return
+    _chart_head(doc, t(lang, "sec.totality"))
+    said = f"{firm_text.totality_line(dataset, lang)} {t(lang, 'tot.text')}"
+    _run(_body(doc, after=6), said, size=8.5, colour=TEXT_2)
+    keys = ("tested", "found", "unfinished", "not_tested", "person")
+    body = []
+    for row in rows:
+        counts = firm_text.case_counts(row.get("cases"))
+        body.append(
+            [
+                row["hostname"],
+                t(lang, "tot.state." + row["state"]),
+                *[str(counts[key]) if counts else "—" for key in keys],
+            ]
+        )
+    _plain_table(
+        ctx,
+        [2700, 2300, 980, 980, 980, 980, W - 8920],
+        [t(lang, "fld.target"), t(lang, "tot.col.tests")]
+        + [t(lang, "tot.col." + key) for key in keys],
+        body,
+        colours=[_TOTALITY_COLOUR[row["state"]] for row in rows],
+        mono_first=True,
+    )
+
+
+def _acceptances(ctx: _Ctx, dataset: dict) -> None:
+    """Who accepted which risk and in what capacity, as recorded; on whose
+    behalf only where that was recorded."""
+    doc, lang = ctx.doc, ctx.lang
+    rows = dataset.get("acceptances") or []
+    if not rows:
+        return
+    firm = firm_text.firm_name(dataset)
+    _heading(ctx, f"{t(lang, 'sec.acceptances')} ({len(rows)})")
+    _body(doc, t(lang, "accept.text"), after=8)
+    body = []
+    for row in rows:
+        role = firm_text.capacity(row, firm)
+        who = row["accepted_by"] or "—"
+        body.append(
+            [
+                row["ref"],
+                row["title"],
+                f"{who} ({role})" if role else who,
+                row["on_behalf_of"] or "—",
+                _fmt_dt(row["until"]),
+            ]
+        )
+    _plain_table(
+        ctx,
+        [1000, 3300, 2400, 2000, W - 8700],
+        [
+            t(lang, "fld.ref"),
+            t(lang, "fld.finding"),
+            t(lang, "accept.col.by"),
+            t(lang, "accept.col.behalf"),
+            t(lang, "accept.col.until"),
+        ],
+        body,
+        colours=[_sev(row["severity"])[0] for row in rows],
+        mono_first=True,
+    )
+
+
+def _testers(ctx: _Ctx, dataset: dict) -> None:
+    """Who tested. Absent where the project lists nobody."""
+    lang = ctx.lang
+    rows = dataset.get("testers") or []
+    if not rows:
+        return
+    _heading(ctx, t(lang, "sec.testers"))
+    _plain_table(
+        ctx,
+        [2600, 2600, W - 5200],
+        [t(lang, "testers.name"), t(lang, "testers.role"), t(lang, "testers.qualifications")],
+        [[row["name"], row["role_in_test"] or "—", row["qualifications"] or "—"] for row in rows],
+    )
+
+
+def _timeline(ctx: _Ctx, dataset: dict) -> None:
+    """What was done and when, from the audit log, one line an event."""
+    doc, lang = ctx.doc, ctx.lang
+    timeline = dataset.get("timeline") or {}
+    entries = timeline.get("entries") or []
+    if not entries:
+        return
+    _heading(ctx, t(lang, "sec.timeline"))
+    _body(doc, t(lang, "tl.text"), after=6)
+    if timeline.get("left_out"):
+        _run(
+            _body(doc, after=6),
+            t(lang, "tl.left_out", n=timeline["left_out"]),
+            size=8.5,
+            colour=TEXT_2,
+        )
+    _plain_table(
+        ctx,
+        [1900, W - 4300, 2400],
+        [t(lang, "tl.when"), t(lang, "tl.what"), t(lang, "tl.who")],
+        [
+            [
+                firm_text.timeline_when(entry["at"]),
+                firm_text.timeline_what(lang, entry),
+                entry["who"] or "—",
+            ]
+            for entry in entries
+        ],
+        mono_first=True,
+    )
+
+
+def _signature(ctx: _Ctx, dataset: dict) -> None:
+    """Who signs the letter: the firm's signatories, each with room for a
+    signature; with none set, the firm's name over who prepared it. The
+    product signs nothing."""
+    doc, lang = ctx.doc, ctx.lang
+    identity = dataset.get("identity") or {}
+    firm = firm_text.firm_name(dataset)
+    signatories = identity.get("signatories") or []
+    if signatories:
+        for person in signatories:
+            line = _body(doc, before=26, after=3, right=W - 3600)
+            _box(line, bottom=(0.5, LINE, 1))
+            _run(_body(doc, after=0), person["name"], size=11, bold=True)
+            for text in (person.get("title"), firm):
+                if text:
+                    _run(_body(doc, after=0), text, size=9, colour=TEXT_2)
+    else:
+        if firm:
+            _run(_body(doc, after=0), firm, size=11, bold=True)
+        _run(
+            _body(doc, after=0),
+            f"{t(lang, 'closure.prepared_by')}: {dataset['meta']['generated_by']}",
+            size=9,
+            colour=TEXT_2,
+        )
+    if identity.get("contact_line"):
+        _run(_body(doc, before=10, after=0), identity["contact_line"], size=8, colour=MUTED)
 
 
 # ── Entry point ──────────────────────────────────────────────────────────────
@@ -1411,10 +1791,11 @@ def render_docx(
     since = _fmt_dt(base_meta["generated_at"]) if base_meta else t(lang, "delta.baseline")
 
     if kind == "closure":
-        _letterhead(ctx)
+        _letterhead(ctx, dataset)
     else:
         _cover(ctx, dataset, kind)
     _facts(ctx, dataset, since if kind == "delta" else None)
+    summary = _written(dataset, "executive_summary")
 
     if kind == "executive":
         if stats["open"] == 0:
@@ -1430,7 +1811,12 @@ def render_docx(
             )
         _heading(ctx, t(lang, "sec.overview"))
         _rating_card(ctx, stats)
-        _body(doc, intro, after=10)
+        # Where a person wrote the executive summary, theirs stands, marked
+        # as theirs; otherwise the sentence made from counts, as before.
+        if summary:
+            _person_text(ctx, summary)
+        else:
+            _body(doc, intro, after=10)
         if stats.get("leads"):
             said = t(lang, "exec.leads", n=stats["leads"])
             if stats.get("leads_high"):
@@ -1442,17 +1828,25 @@ def render_docx(
         if top:
             _heading(ctx, t(lang, "sec.key_findings"))
             _findings_table(ctx, top)
+        _acceptances(ctx, dataset)
+        _written_section(ctx, dataset, "limitations")
+        _written_section(ctx, dataset, "conclusion")
     elif kind == "technical":
+        if summary:
+            _heading(ctx, t(lang, "sec.exec_summary"))
+            _person_text(ctx, summary)
         _heading(ctx, t(lang, "sec.scope_auth"))
         hosts = _body(doc, after=6)
         _run(hosts, ", ".join(x["hostname"] for x in dataset["targets"]), size=9, mono=True)
         _body(doc, method_text(dataset, lang), after=10)
         _stat_tiles(ctx, dataset)
+        _totality(ctx, dataset)
         _heading(ctx, t(lang, "sec.index"))
         _charts(ctx, dataset)
         if dataset["findings"]:
             _gap(doc, 12)
             _findings_table(ctx, dataset["findings"])
+        _top10_table(ctx, dataset)
         paths = dataset.get("attack_paths") or []
         if paths:
             _heading(ctx, f"{t(lang, 'sec.attack_paths')} ({len(paths)})")
@@ -1464,6 +1858,7 @@ def render_docx(
                 line = _body(doc, after=8)
                 _run(line, f"{t(lang, 'paths.then')}: ", bold=True)
                 _run(line, f"{path['ref']} · {path['title']}")
+        _acceptances(ctx, dataset)
         _heading(ctx, f"{t(lang, 'sec.all_findings')} ({stats['total']})")
         if not dataset["findings"]:
             _run(_body(doc), t(lang, "chart.none_open"), colour=MUTED)
@@ -1479,7 +1874,11 @@ def render_docx(
                 _body(doc, t(lang, "leads.high_text"), after=8)
                 for f in high:
                     _finding_block(ctx, f)
+        _limitations(ctx, dataset)
+        _testers(ctx, dataset)
+        _written_section(ctx, dataset, "conclusion")
         _methodology_tables(ctx, dataset)
+        _timeline(ctx, dataset)
     elif kind == "delta":
         d = delta or {}
         net = d.get("net_change", 0)
@@ -1520,23 +1919,17 @@ def render_docx(
         _run(_body(doc, after=0), eng["organization"], size=11, bold=True)
         _run(_body(doc, after=14), eng["name"], colour=TEXT_2)
         p = _body(doc, after=10, line=1.05)
-        _run(p, t(lang, "closure.subject", eng=eng["name"]), size=15, bold=True)
+        _run(p, firm_text.letter_subject(lang, stats, eng["name"]), size=15, bold=True)
         for paragraph in (
-            t(lang, "closure.body1", org=eng["organization"], eng=eng["name"], window=_window(eng)),
-            closure_summary(lang, stats),
-            t(lang, "closure.body3"),
+            firm_text.letter_opening(dataset, lang, _window(eng)),
+            closure_summary(lang, stats, dataset.get("acceptances"), firm_text.firm_name(dataset)),
+            firm_text.letter_method(dataset, lang),
         ):
             _body(doc, paragraph, after=8, line=1.3)
         _gap(doc, 8)
         _closure_strip(ctx, stats)
         _body(doc, t(lang, "closure.regards"), before=22, after=10)
-        _run(_body(doc, after=0), "RiftScope", size=11, bold=True)
-        _run(
-            _body(doc, after=0),
-            f"{t(lang, 'closure.prepared_by')}: {dataset['meta']['generated_by']}",
-            size=9,
-            colour=TEXT_2,
-        )
+        _signature(ctx, dataset)
 
     out = io.BytesIO()
     doc.save(out)

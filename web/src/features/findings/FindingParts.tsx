@@ -26,16 +26,19 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { absoluteTime, dateTime, isNetworkFinding } from "@/lib/format";
+import { absoluteTime, calendarDate, dateTime, isNetworkFinding } from "@/lib/format";
 import { CONFIDENCE, PRIORITY, ROLE_LABEL, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
 import { scanPath, targetPath } from "@/lib/nav";
-import type { Finding, Priority, RunRef } from "@/lib/types";
+import type { Finding, FindingEpss, Priority, RunRef } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { Cvss4Builder } from "./Cvss4Builder";
+import { epssSummary } from "./epss";
 import { isAutoRetestable, isRequestParam, runLabel, scoreRating, shownParam } from "./lifecycle";
+import { Cvss31Dialog } from "./PersonPanels";
 import { ProofCard } from "./ProofCard";
 import { remediationQuery } from "./remediation";
 import { useAssignees, useFindingProof, type FindingActions } from "./useFindingActions";
+import { toolName } from "./work";
 
 const PRIORITIES: Priority[] = ["p1", "p2", "p3", "p4"];
 
@@ -70,8 +73,18 @@ function useMethod(f: Finding): string {
   return f.trace?.method || (kept.find((x) => x.role === "proof") ?? kept[0])?.method || "";
 }
 
-/** "Shop web · GET /search?q= · parameter q · CWE-89 · A03": where the finding
- *  is, in one line. */
+/** "A03:2021 / A05:2025": a finding's category of both editions of the OWASP
+ *  Top 10, and of the API list on an API. One filed under another list is
+ *  shown as it was filed. */
+function owaspCategories(
+  f: Pick<Finding, "owasp_category" | "owasp_2021" | "owasp_2025" | "owasp_api">,
+): string {
+  const shown = [f.owasp_2021, f.owasp_2025, f.owasp_api].filter(Boolean);
+  return shown.length ? shown.join(" / ") : f.owasp_category;
+}
+
+/** "Shop web · GET /search?q= · parameter q · CWE-89 · A03:2021 / A05:2025":
+ *  where the finding is, in one line. */
 export function WhereLine({ finding: f }: { finding: Finding }) {
   const method = useMethod(f);
   const param = shownParam(f);
@@ -100,7 +113,8 @@ export function WhereLine({ finding: f }: { finding: Finding }) {
   for (const id of [f.cwe, ...(f.cve ? f.cve.split(", ") : [])].filter(Boolean)) {
     parts.push(<span key={id}>{id}</span>);
   }
-  if (f.owasp_category) parts.push(<span key="o">OWASP {f.owasp_category}</span>);
+  const owasp = owaspCategories(f);
+  if (owasp) parts.push(<span key="o">OWASP {owasp}</span>);
   return (
     <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-sm text-fg-muted">
       {parts.map((p, i) => (
@@ -114,7 +128,8 @@ export function WhereLine({ finding: f }: { finding: Finding }) {
 }
 
 /** The one state a finding is in that its buttons do not say: a retest under
- *  way or waiting for someone, or a refused automated retest. */
+ *  way or waiting for someone, a retest plan waiting for approval, or a
+ *  refused automated retest. */
 export function FindingState({ a }: { a: FindingActions }) {
   const f = a.finding;
   const auto = isAutoRetestable(f);
@@ -126,15 +141,27 @@ export function FindingState({ a }: { a: FindingActions }) {
         <RotateCw className="size-3 animate-spin" aria-hidden /> Retesting: re-running the check.
       </>
     );
-    tip = "If no result arrives, verify the fix by hand, then close or reopen the finding from More.";
+    tip = "If no result arrives, retest the fix by hand and record the retest: its outcome closes or reopens the finding.";
+  } else if (a.pendingPlanId) {
+    text = (
+      <>
+        Retest plan under way.{" "}
+        <Link to={scanPath(a.pendingPlanId)} className="text-accent-text underline-offset-2 hover:underline">
+          Open the plan
+        </Link>
+      </>
+    );
+    tip = "When the plan's scan has ended, its outcome closes or reopens the finding. A rejected plan decides nothing.";
   } else if (f.status === "retest") {
     text = "Waiting for a manual retest.";
-    tip = "This finding has no automated check: verify the fix by hand, then close or reopen it.";
+    tip = "Retest the fix by hand and record the retest: its outcome closes or reopens the finding.";
   } else if (a.autoRefused) {
     text = "The automated retest was refused.";
-    tip = "The target cannot be scanned now. Send the finding to a manual retest from More, verify the fix by hand, then close or reopen it.";
+    tip = "The target cannot be scanned now. Retest the fix by hand and record the retest: its outcome closes or reopens the finding.";
   } else if (f.status === "fix_claimed" && auto && !a.canRun) {
     text = "Fix claimed. Waiting for someone who can run scans to retest it.";
+  } else if (f.status === "fix_claimed" && a.retestKind === "plan" && !a.canRun && !a.canTriage) {
+    text = "Fix claimed. Waiting for someone who can run scans to plan its retest.";
   }
   if (!text) return null;
   return (
@@ -282,6 +309,20 @@ export function WherePanel({ finding: f }: { finding: Finding }) {
             </span>
           </Row>
         )}
+        {f.affected && f.affected.length > 0 && (
+          <Row label="Also at">
+            <details>
+              <summary className="cursor-pointer text-xs text-fg-muted">
+                {f.affected.length.toLocaleString()} other address{f.affected.length === 1 ? "" : "es"}
+              </summary>
+              <ul className="mt-1 space-y-0.5 font-mono text-xs [overflow-wrap:anywhere]">
+                {f.affected.map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            </details>
+          </Row>
+        )}
         {param && isRequestParam(f) && (
           <Row label="Parameter">
             <span className="font-mono text-xs">{param}</span>
@@ -340,7 +381,14 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
   const app = f.engine === "apk";
   const latest = app ? "the latest build" : "the latest scan";
   const items: TraceItem[] = [];
-  if (f.is_manual) {
+  if (f.source_tool) {
+    items.push({
+      key: "found",
+      tone: "danger",
+      title: `Imported from ${toolName(f.source_tool)}`,
+      detail: [f.imported_by_name, dateTime(f.created_at)].filter(Boolean).join(" · "),
+    });
+  } else if (f.is_manual) {
     items.push({ key: "found", tone: "danger", title: "Recorded by hand", detail: dateTime(f.created_at) });
   } else if (f.found_by) {
     items.push({
@@ -356,6 +404,14 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
       tone: "danger",
       title: app ? "Found by the app analysis" : "Found by a scan",
       detail: dateTime(f.created_at),
+    });
+  }
+  for (const other of f.also_reported_by ?? []) {
+    items.push({
+      key: `also-${other.tool}`,
+      tone: "neutral",
+      title: `Also reported by ${toolName(other.tool)}`,
+      detail: other.at ? `Imported ${dateTime(other.at)}` : undefined,
     });
   }
   if (f.lead) {
@@ -512,6 +568,8 @@ export function RatingPanel({ a }: { a: FindingActions }) {
   // The engine's own score is the team's working detail, not the client's.
   const team = user?.role !== "ClientViewer";
   const [rating, setRating] = useState(false);
+  const [rating31, setRating31] = useState(false);
+  const own31 = f.person_cvss3_vector ?? "";
   const proposed = f.cvss4_vector || f.cvss4_proposed_vector;
   const scored = !!f.cvss4_vector;
   return (
@@ -520,7 +578,7 @@ export function RatingPanel({ a }: { a: FindingActions }) {
         title="Rating"
         info={
           team
-            ? "The engine scores what it finds with CVSS 3.1. The finding's severity is CVSS 4.0: the engine may propose a vector, and a person rates or confirms it."
+            ? "The engine scores what it finds with CVSS 3.1. The finding's severity is CVSS 4.0: the engine may propose a vector, and a person rates or confirms it. A tester may also rate it with CVSS 3.1: that score is kept beside the others and printed in reports, and does not change the severity."
             : "The finding's severity is CVSS 4.0. A proposed score has not been confirmed by a tester yet."
         }
       />
@@ -554,10 +612,72 @@ export function RatingPanel({ a }: { a: FindingActions }) {
             )}
           </span>
         </Row>
+        {(own31 || a.canTriage) && (
+          <Row label="CVSS 3.1 by a tester">
+            <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+              {own31 ? (
+                <span className="font-medium tabular-nums" title={own31}>
+                  {(f.person_cvss3_score ?? 0).toFixed(1)} {scoreRating(f.person_cvss3_score ?? 0)}
+                </span>
+              ) : (
+                <span className="text-fg-muted">Not rated</span>
+              )}
+              {a.canTriage && (
+                <Button size="sm" aria-label={own31 ? "Change CVSS 3.1" : "Rate with CVSS 3.1"} onClick={() => setRating31(true)}>
+                  {own31 ? "Change" : "Rate"}
+                </Button>
+              )}
+            </span>
+          </Row>
+        )}
         <Row label="Confidence">{CONFIDENCE[f.confidence]}</Row>
+        {f.epss && <EpssRow epss={f.epss} exploited={!!f.known_exploited} />}
       </dl>
       {rating && <RateDialog a={a} onClose={() => setRating(false)} />}
+      {rating31 && <Cvss31Dialog finding={f} onClose={() => setRating31(false)} />}
     </Panel>
+  );
+}
+
+/** EPSS beside the known-exploited mark, for a finding that names a CVE: the
+ *  score and the day it was made, or "Not known" where the CVE feed in use
+ *  scores none of its CVEs. */
+function EpssRow({ epss, exploited }: { epss: FindingEpss; exploited: boolean }) {
+  const scored = epss.known && epss.score !== null;
+  return (
+    <Row
+      label={
+        <span className="inline-flex items-center gap-1">
+          EPSS
+          <InfoTip label="About EPSS">
+            <p>
+              FIRST's Exploit Prediction Scoring System: the probability that the CVE is exploited in the next 30 days,
+              and its percentile among all scored CVEs.
+            </p>
+            <p>
+              It comes with the CVE feed this installation has, scored on the day shown, and is never fetched to show
+              it. Without a feed, or for a CVE the feed does not score, it is not known.
+            </p>
+            <p>It does not change the finding's severity or priority.</p>
+          </InfoTip>
+        </span>
+      }
+    >
+      <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+        {exploited && <Badge tone="danger">Known exploited</Badge>}
+        {scored ? (
+          <>
+            <span className="font-medium tabular-nums" title={epss.cve || undefined}>
+              {epssSummary(epss)}
+            </span>
+            {epss.scored_on && <span className="text-fg-muted">· {calendarDate(epss.scored_on)}</span>}
+            {epss.stale && epss.age_days !== null && <Badge tone="outline">{epss.age_days} days old</Badge>}
+          </>
+        ) : (
+          <span className="text-fg-muted">Not known</span>
+        )}
+      </span>
+    </Row>
   );
 }
 

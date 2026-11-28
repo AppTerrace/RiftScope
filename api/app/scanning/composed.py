@@ -104,6 +104,8 @@ LOOKED = "looked"
 NOTE = "note"
 DONE = "done"
 ENDS = (FINDING, LEAD, NOT_SHOWN, REFUSED, UNAVAILABLE, NO_ANSWER, LOOKED, NOTE, DONE)
+# The ends at which an oracle judged an answer: the request asked its question.
+JUDGED = (FINDING, LEAD, NOT_SHOWN)
 
 
 # ── the rules for a value ────────────────────────────────────────────────────

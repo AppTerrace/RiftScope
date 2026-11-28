@@ -1,3 +1,4 @@
+import json
 import re
 import uuid
 from collections.abc import Callable, Iterable
@@ -5,6 +6,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy import ColumnElement, String, and_, cast, func, not_, or_, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
@@ -224,3 +226,57 @@ def audit_facets(_: AuditReader, db: DbSession) -> AuditFacetsOut:
 def verify_audit(_: AuditReader, db: DbSession) -> AuditVerifyOut:
     ok, first_bad, entries = audit_svc.verify_chain(db)
     return AuditVerifyOut(ok=ok, entries=entries, first_bad_id=first_bad)
+
+
+# How many entries one export hands over; ``after`` asks for the next lot.
+EXPORT_PAGE = 5000
+
+
+@router.get("/export")
+def export_audit(
+    actor: AuditReader,
+    db: DbSession,
+    after: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=EXPORT_PAGE)] = EXPORT_PAGE,
+) -> StreamingResponse:
+    """The audit log as it is stored, one JSON object a line, oldest first:
+    every entry with the hash of the one before it and its own, so that
+    whoever keeps a copy elsewhere (a SIEM, an archive) can check the chain
+    without asking this installation. ``after`` is the id of the last entry
+    already held; the ``X-Audit-Last-Id`` header says where this lot ended,
+    and ``X-Audit-More`` whether there is more.
+
+    The screen's list shows names in place of ids and is paged for reading;
+    this is the record itself, for a machine. Asking for it is written to
+    the log, as reading anything of weight is."""
+    rows = db.scalars(
+        select(AuditLog).where(AuditLog.id > after).order_by(AuditLog.id).limit(limit + 1)
+    ).all()
+    more, rows = len(rows) > limit, list(rows[:limit])
+    last = rows[-1].id if rows else after
+
+    def lines() -> Iterable[bytes]:
+        for e in rows:
+            yield (
+                json.dumps(audit_svc.export_line(e), sort_keys=True, separators=(",", ":")).encode()
+                + b"\n"
+            )
+
+    audit_svc.record(
+        db,
+        actor=actor,
+        action="audit.export",
+        entity_type="audit",
+        entity_id="",
+        details={"after": after, "entries": len(rows), "last_id": last},
+    )
+    db.commit()
+    return StreamingResponse(
+        lines(),
+        media_type="application/x-ndjson",
+        headers={
+            "X-Audit-Last-Id": str(last),
+            "X-Audit-More": "true" if more else "false",
+            "Content-Disposition": f'attachment; filename="audit-after-{after}.ndjson"',
+        },
+    )

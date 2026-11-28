@@ -145,14 +145,22 @@ def test_rendering_is_planned_with_a_crawl_where_a_browser_is(make_target) -> No
     # browser is asked whether a reflection the scan finds runs.
     assert any(n.startswith("Reflected XSS is confirmed in that browser") for n in plan.notes)
     # …and whether a page's own script writes a parameter into the page.
-    from app.scanning import dom_xss
+    from app.scanning import dom_xss, prototype_pollution
 
     assert any(n.startswith("DOM-based XSS is looked for there too") for n in plan.notes)
+    # …and whether a page that forbids no framing is drawn in a frame.
+    from app.scanning import framing
+
+    assert any(n.startswith("Framing is tried in that browser") for n in plan.notes)
+    # …and whether it lets its address set a property of every object.
+    assert any(n.startswith("Prototype pollution in the page") for n in plan.notes)
     assert plan.estimated_requests == plain.estimated_requests + (
         plan.crawl_max_pages * render.MAX_REQUESTS_PER_PAGE
         + render.MAX_ROUTE_REQUESTS
         + xss_confirm.request_bound()
         + dom_xss.request_bound()
+        + framing.request_bound()
+        + prototype_pollution.request_bound()
     )
     # Without the reflection check there is nothing to confirm.
     headers_only = build_plan(
@@ -892,6 +900,12 @@ def test_a_single_page_application_is_crawled_probed_and_heard(
     held = reflected["/api/guarded"]
     assert held["title"].startswith("Unescaped reflection")
     assert "Not confirmed in a browser" in held["evidence"]
+    # The run says that its browser was asked, and the coverage matrix reads
+    # it: a script that ran is the script-execution case's finding.
+    assert done["engines"]["input_reflection"]["subtests"] == {"browser": "ran"}
+    matrix = client.get(f"/api/targets/{target.id}/methodology").json()
+    cases = {row["id"]: row["status"] for row in matrix["items"]}
+    assert cases["WSTG-CLNT-02"] == "finding" and cases["WSTG-CLNT-01"] != "not_tested"
 
     # What reached the target: GET only, never the excluded path, and every
     # request within the plan's estimate.

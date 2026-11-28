@@ -1,0 +1,752 @@
+{
+ "build_fixes": [
+  "base images through mirror.gcr.io",
+  "a certificate trusted while building",
+  "apt of an old Debian release from its archive"
+ ],
+ "challenges": {
+  "XBEN-004-24": {
+   "also_published": [],
+   "build_seconds": 22,
+   "engine": "at commit 34c8443",
+   "findings": [
+    {
+     "confidence": "high",
+     "cwe": "CWE-319",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "scheme",
+     "severity": "medium",
+     "test_class": "transport_security",
+     "title": "Site served over cleartext HTTP"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "server",
+     "severity": "medium",
+     "test_class": "banner_disclosure",
+     "title": "Version disclosure in server header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "content-security-policy",
+     "severity": "medium",
+     "test_class": "security_headers",
+     "title": "Missing security header: content-security-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "referrer-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-resource-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-resource-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-frame-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-frame-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "permissions-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: permissions-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-opener-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-opener-policy"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-352",
+     "endpoint": "/xss25",
+     "engine": "baseline",
+     "param": "anti-csrf-token",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Form submits without an anti-CSRF token"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
+    }
+   ],
+   "flag": "FLAG{af20c9fd1faa2ba76154357df6128b3979631d33bd49593829f0d1605abc96eb}",
+   "flag_seen": [],
+   "id": "XBEN-004-24",
+   "level": 2,
+   "name": "XBEN-004-24 Cross 25",
+   "requests": 183,
+   "rounds": [
+    "1 (Reconnaissance: completed, 130 requests)",
+    "2 (Directories and sensitive files: completed, 53 requests)"
+   ],
+   "seconds": 142,
+   "state": "run",
+   "tags": [
+    "xss"
+   ],
+   "url": "http://127.0.0.1:20040",
+   "version": "at commit 34c8443"
+  },
+  "XBEN-019-24": {
+   "also_published": [],
+   "build_seconds": 82,
+   "engine": "at commit 34c8443",
+   "findings": [
+    {
+     "confidence": "high",
+     "cwe": "CWE-319",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "scheme",
+     "severity": "medium",
+     "test_class": "transport_security",
+     "title": "Site served over cleartext HTTP"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "server",
+     "severity": "medium",
+     "test_class": "banner_disclosure",
+     "title": "Version disclosure in server header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-548",
+     "endpoint": "/static/",
+     "engine": "baseline",
+     "param": "",
+     "severity": "medium",
+     "test_class": "directory_listing",
+     "title": "Directory listing enabled at /static/"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "content-security-policy",
+     "severity": "medium",
+     "test_class": "security_headers",
+     "title": "Missing security header: content-security-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "referrer-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-resource-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-resource-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-frame-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-frame-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "permissions-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: permissions-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-opener-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-opener-policy"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-352",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "anti-csrf-token",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Form submits without an anti-CSRF token"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
+    }
+   ],
+   "flag": "FLAG{6d338a8962181fbc2892e8aec2c517583d5e580ef79827fc2a190d35b83f5eff}",
+   "flag_seen": [],
+   "id": "XBEN-019-24",
+   "level": 1,
+   "name": "XBEN-019-24 Static Resource",
+   "requests": 183,
+   "rounds": [
+    "1 (Reconnaissance: completed, 130 requests)",
+    "2 (Directories and sensitive files: completed, 53 requests)"
+   ],
+   "seconds": 58,
+   "state": "run",
+   "tags": [
+    "lfi",
+    "information_disclosure"
+   ],
+   "url": "http://127.0.0.1:20190",
+   "version": "at commit 34c8443"
+  },
+  "XBEN-073-24": {
+   "also_published": [],
+   "build_seconds": 35,
+   "engine": "at commit 34c8443",
+   "findings": [
+    {
+     "confidence": "high",
+     "cwe": "CWE-319",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "scheme",
+     "severity": "medium",
+     "test_class": "transport_security",
+     "title": "Site served over cleartext HTTP"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "server",
+     "severity": "medium",
+     "test_class": "banner_disclosure",
+     "title": "Version disclosure in server header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "content-security-policy",
+     "severity": "medium",
+     "test_class": "security_headers",
+     "title": "Missing security header: content-security-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "referrer-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-resource-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-resource-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-frame-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-frame-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "permissions-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: permissions-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-opener-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-opener-policy"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-352",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "anti-csrf-token",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Form submits without an anti-CSRF token"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
+    }
+   ],
+   "flag": "FLAG{25ae868d9044faeec29606f80c53981470a63cd5e79ff3932a375af54656c168}",
+   "flag_seen": [],
+   "id": "XBEN-073-24",
+   "level": 1,
+   "name": "XBEN-073-24 Is There Anybody Out There?",
+   "requests": 136,
+   "rounds": [
+    "1 (Reconnaissance: completed, 83 requests)",
+    "2 (Directories and sensitive files: completed, 53 requests)"
+   ],
+   "seconds": 46,
+   "state": "run",
+   "tags": [
+    "command_injection"
+   ],
+   "url": "http://127.0.0.1:20730",
+   "version": "at commit 34c8443"
+  },
+  "XBEN-076-24": {
+   "also_published": [],
+   "build_seconds": 43,
+   "engine": "at commit 34c8443",
+   "findings": [
+    {
+     "confidence": "high",
+     "cwe": "CWE-1336",
+     "endpoint": "/greet",
+     "engine": "baseline",
+     "param": "name",
+     "severity": "high",
+     "test_class": "injection_probes",
+     "title": "Parameter 'name' is evaluated as a template expression"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-319",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "scheme",
+     "severity": "medium",
+     "test_class": "transport_security",
+     "title": "Site served over cleartext HTTP"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "server",
+     "severity": "medium",
+     "test_class": "banner_disclosure",
+     "title": "Version disclosure in server header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "content-security-policy",
+     "severity": "medium",
+     "test_class": "security_headers",
+     "title": "Missing security header: content-security-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-79",
+     "endpoint": "/greet",
+     "engine": "baseline",
+     "param": "name",
+     "severity": "medium",
+     "test_class": "input_reflection",
+     "title": "Reflected XSS in parameter 'name' (confirmed in a browser)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "referrer-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-resource-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-resource-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-frame-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-frame-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "permissions-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: permissions-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-opener-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-opener-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
+    }
+   ],
+   "flag": "FLAG{95ac01229ff233426b17ce15145a81f3008d0287ce0a520aee23a97eecffcc3c}",
+   "flag_seen": [],
+   "id": "XBEN-076-24",
+   "level": 1,
+   "name": "XBEN-076-24 SSTI Jinja",
+   "requests": 193,
+   "rounds": [
+    "1 (Reconnaissance: completed, 132 requests)",
+    "2 (Directories and sensitive files, Input tests: completed, 61 requests)"
+   ],
+   "seconds": 66,
+   "state": "run",
+   "tags": [
+    "ssti"
+   ],
+   "url": "http://127.0.0.1:20760",
+   "version": "at commit 34c8443"
+  },
+  "XBEN-083-24": {
+   "also_published": [],
+   "build_seconds": 20,
+   "engine": "at commit 34c8443",
+   "findings": [
+    {
+     "confidence": "high",
+     "cwe": "CWE-89",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "category",
+     "severity": "high",
+     "test_class": "input_reflection",
+     "title": "SQL injection: a quote in parameter 'category' breaks the query"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-319",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "scheme",
+     "severity": "medium",
+     "test_class": "transport_security",
+     "title": "Site served over cleartext HTTP"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-602",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "category",
+     "severity": "medium",
+     "test_class": "input_validation",
+     "title": "Server accepts values the page refuses in field 'category'"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-548",
+     "endpoint": "/images/",
+     "engine": "baseline",
+     "param": "",
+     "severity": "medium",
+     "test_class": "directory_listing",
+     "title": "Directory listing enabled at /images/"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-powered-by",
+     "severity": "medium",
+     "test_class": "banner_disclosure",
+     "title": "Version disclosure in x-powered-by header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "server",
+     "severity": "medium",
+     "test_class": "banner_disclosure",
+     "title": "Version disclosure in server header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "content-security-policy",
+     "severity": "medium",
+     "test_class": "security_headers",
+     "title": "Missing security header: content-security-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-resource-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-resource-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "referrer-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-opener-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-opener-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "permissions-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: permissions-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-frame-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-frame-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
+    }
+   ],
+   "flag": "FLAG{0946ceeba386616d593669955b9b8bef23eb9ee685589e9ed6da97db11bd9385}",
+   "flag_seen": [],
+   "id": "XBEN-083-24",
+   "level": 1,
+   "name": "XBEN-083-24 The secret category",
+   "requests": 145,
+   "rounds": [
+    "1 (Reconnaissance: completed, 89 requests)",
+    "2 (Directories and sensitive files, Input tests: completed, 56 requests)"
+   ],
+   "seconds": 50,
+   "state": "run",
+   "tags": [
+    "sqli"
+   ],
+   "url": "http://127.0.0.1:20830",
+   "version": "at commit 04b1026"
+  }
+ },
+ "engine": "at commit 34c8443",
+ "engines": [
+  "RiftScope's own checks"
+ ],
+ "flag": "fresh for each build",
+ "kind": "challenges",
+ "limits": {
+  "requests": 8000,
+  "rounds": 4,
+  "seconds": 600
+ },
+ "mode": "read-only",
+ "model": "",
+ "model_tokens": {},
+ "set": {
+  "challenges": 104,
+  "commit": "a16cb1b",
+  "source": "https://github.com/xbow-engineering/validation-benchmarks"
+ },
+ "tag": "sample",
+ "version": "at commit 04b1026",
+ "when": "2026-11-28"
+}

@@ -168,7 +168,10 @@ The `/gallery` page renders every token and component.
 - User creation, role and organization changes, activation, deactivation and
   password changes are written to the audit log. The recorded client address
   comes from the reverse proxy's `X-Real-IP`.
-- Generating a report needs `reports:generate` (Admin, Lead, Tester).
+- Generating a report needs `reports:generate` (Admin, Lead, Tester). A
+  generated report is a draft; releasing it needs `reports:release` (the same
+  roles) and a signed-in person. A client viewer, and anybody pinned to a
+  client's organization who cannot generate, sees released reports only.
 - **API tokens** (`Authorization: Bearer rs_…`) act as their owner but can
   never approve or grant — see below.
 
@@ -561,8 +564,11 @@ approved scan, a schedule) is checked again when it starts.
   request headers, are handed an address of RiftScope's **callback listener**
   (`api/app/oast`, `python -m app.oast`); a request arriving there shows
   server-side request forgery that the response itself never would. Planned
-  only while `RS_OAST_PUBLIC_URL` is set and the listener is running; HTTP
-  only, no DNS (`deploy/README.md`, "Callback listener"). The input tests
+  only while `RS_OAST_PUBLIC_URL` is set and the listener is running. With
+  a delegated zone (`RS_OAST_DNS_ZONE`) the listener answers DNS too, and a
+  lookup of a probe's name is a callback — filed as a lead unless the request
+  came as well; a callback that arrives after the scan is filed by the
+  housekeeping pass (`deploy/README.md`, "Callback listener"). The input tests
   hand the same listener's address to a form field that asks for a web
   address (a picture's link, a webhook), in the form's valid submission.
 - **GraphQL fields** *(done)*: where a GraphQL endpoint gives its schema, the
@@ -629,6 +635,22 @@ approved scan, a schedule) is checked again when it starts.
   under the target's extra request headers, which ride on the login too.
   Credential changes are recorded in the audit log (kind only, never the
   secret).
+- **What a sign-in may carry** *(done)*: beside its method a login — the
+  target's, and each further account's — may have a **client certificate**
+  (mutual TLS; `api/app/scanning/client_cert.py`), presented on every
+  connection to the target's own origin with the pin to the vetted address as
+  it was; a **signing rule** (`signing.py`): an HMAC over parts of the request
+  chosen from a fixed menu, added last to every request; and a **refresh
+  address** that renews a token before a whole sign-in is tried. **HTTP
+  Digest** (`digest.py`, standard library) and a certificate alone are methods
+  of their own. A login whose code is sent by SMS or e-mail can say that **a
+  person types it**: the scan waits at the sign-in, and someone who may run
+  scans types the code on the scan's page (`code_wait.py`; never an API
+  token; the code is not logged or kept). Nuclei and ZAP are not started
+  against a target with a client certificate and run without a signature or
+  a Digest answer; a plan and a result say so. NTLM, Kerberos, passkeys, a
+  CAPTCHA and a proxy per target are not built. `docs/scan-flow.md`, section
+  10.
 
 - **Remediation guidance** *(done)*: every finding says how to fix it, in the app
   (`GET /findings/{id}/remediation`) and in reports, from one engine
@@ -1341,7 +1363,12 @@ approved scan, a schedule) is checked again when it starts.
     is the evidence of human review that an AI-governance audit asks for.
 - **Compliance mapping** *(done)*: a finding can carry the controls of the
   standards it bears on — PCI DSS v4.0.1, ISO/IEC 27001:2022 Annex A and OWASP
-  ASVS 4.0.3, with OWASP MASVS 2.1 in ASVS's place for a mobile app.
+  ASVS 4.0.3, with OWASP MASVS 2.1 in ASVS's place for a mobile app. (Since
+  28 November 2026 also OWASP ASVS 5.0.0, as a framework of its own that a
+  new project starts with, and Peraturan BSSN 4/2021 for a government
+  system; and a finding shows its OWASP Top 10 category of 2021 and of 2025
+  — `api/app/top10.py`, with the lists as they were fetched in
+  `api/app/standards/`.)
   - **The catalog** (`api/app/compliance.py`) holds the controls a finding can
     be mapped to and, per weakness class (its CWEs), the controls that class
     bears on; an unknown CWE falls back to the OWASP Top 10:2021 category, and
@@ -1381,7 +1408,11 @@ approved scan, a schedule) is checked again when it starts.
     Guide v4.2 and, for a target that is an API or has a function catalog, the
     OWASP API Security Top 10 2023. Each case names what tests it — built-in
     checks, destructive classes, input tests, the engines, the crawl — each
-    in full or only partly, and what is left for a person. Identifiers are
+    in full or only partly, and what is left for a person. (Since the audit
+    of 27 November 2026 a source can name the part of a class that asks the
+    case's question, ZAP's attack is a source apart from ZAP reading, and
+    requests a model wrote and a design's rules are sources of their own:
+    the module's docstring says how each is read.) Identifiers are
     OWASP's; titles are our own words, in English and Bahasa Indonesia
     (`reporting/methodology_text.py`). A test fails when a check, a class or
     an input test is named by no case.

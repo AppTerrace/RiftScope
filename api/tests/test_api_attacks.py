@@ -284,7 +284,7 @@ def test_objects_served_to_any_account_by_number_are_found_and_owned_ones_are_no
     f = found[0]
     assert f.title == "Objects of other accounts are served by number ('id')"
     # The objects say whose they are, and they are not all the caller's.
-    assert (f.severity, f.confidence) == (Severity.HIGH, Confidence.HIGH)
+    assert (f.severity, f.confidence) == (Severity.MEDIUM, Confidence.HIGH)
     assert "email" in f.evidence and "user_id" in f.evidence
     # Field names, never what was in them.
     for person in ("ada@example.test", "ben@example.test", "5550102", "Ben"):
@@ -533,6 +533,22 @@ def test_a_focus_scan_with_both_keys_attacks_the_functions_an_app_names(
         stages = {st["key"]: st for st in s["timeline"]}
         assert stages[ACCESS.value]["state"] == "done" and stages[ACCESS.value]["requests"] > 0
         assert "3 function(s) that write" in stages[ACCESS.value]["detail"]
+        # Which parts of the class sent what they ask, for the coverage catalog:
+        # the functions asked with the session and without it, the numbers
+        # beside the scan's own object; no registration function here.
+        parts = s["engines"][ACCESS.value]["subtests"]
+        assert parts["unauthenticated"] == "ran" and parts["object_numbers"] == "ran"
+        assert parts["registration"].startswith("not_run")
+        assert set(parts) == {
+            "unauthenticated",
+            "object_numbers",
+            "forged_token",
+            "object_writes",
+            "properties",
+            "registration",
+        }
+        # The default sign-ins were sent to the function that signs in.
+        assert s["engines"]["brute_force"]["subtests"]["default_passwords"] == "ran"
 
         findings = client.get(f"/api/targets/{target.id}/findings").json()
         found = {(f["title"], f["endpoint"]) for f in findings}

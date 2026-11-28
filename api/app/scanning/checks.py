@@ -26,6 +26,7 @@ from app.enums import Confidence, Severity, TestClass
 from app.scanning import (
     access_matrix,
     active_probes,
+    content_discovery,
     exchanges,
     graphql_check,
     input_tests,
@@ -33,8 +34,11 @@ from app.scanning import (
     markup,
     netscan,
     reflection,
+    serialized,
     session_checks,
+    storage_names,
 )
+from app.scanning import products as products_mod
 from app.scanning.actions import action_word, sends_a_message
 from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveFeed, CveHit
@@ -108,6 +112,9 @@ class CheckContext:
     # The imported CVE feed, for the versions of the script libraries a page
     # loads (the built-in list is always consulted).
     cve_feed: CveFeed | None = None
+    # How products and their versions are recognised (app/scanning/products.py):
+    # the installed catalogue, or the built-in table.
+    products: products_mod.Catalogue = products_mod.BUILTIN
     # Script files read in this run, by URL (None: asked for, and not usable).
     # A site's pages share their scripts: each file is fetched once per run.
     scripts: dict[str, ScopedResponse | None] = dc_field(default_factory=dict, compare=False)
@@ -147,6 +154,12 @@ class CheckContext:
     input_asked: dict = dc_field(default_factory=dict, compare=False)
     # The forms whose page's own values were sent again after their tests.
     input_put_back: list = dc_field(default_factory=list, compare=False)
+    # The pages the valid submissions of forms sent by POST led to
+    # (``{"url", "form", "html"}``): read by the run like a page of its crawl.
+    input_led: list = dc_field(default_factory=list, compare=False)
+    # What the plan froze of content discovery
+    # (app/scanning/content_discovery.py: ``Limits``); None: none of it.
+    discovery: Any = dc_field(default=None, compare=False)
     # The machine-readable description of its API the target served the
     # API-exposure check (``{"path", "text"}``, the first one): kept with the
     # scan, for a person to send to the Function Catalog.
@@ -159,6 +172,11 @@ class CheckContext:
     # one of them stored (``{"mutations", "pages"}``,
     # app/scanning/graphql_mutations.py). Empty: no mutation is sent.
     graphql_listed: dict = dc_field(default_factory=dict, compare=False)
+    # The GraphQL schema kept with the target as a file a person approved
+    # (app/specs/graphql_sdl.py), in the shape an introspection answer has.
+    # The GraphQL check works from it where the endpoint gives no schema of
+    # its own. None: there is none.
+    graphql_schema: Any = dc_field(default=None, compare=False)
     # The network checks (netscan.py). The TCP ports the plan lists; for a
     # target that is a network range, the range; and what host discovery
     # found in it ("live": the hosts) — absent until it has run, which the
@@ -209,6 +227,14 @@ class CheckContext:
     # not complete, and says why — but the run was refused nothing, and is
     # not called cut short for it. (``gaps`` is for what a run was refused.)
     limits: list[str] = dc_field(default_factory=list, compare=False)
+    # The parts of a check that ran in this run, by check: what the coverage
+    # catalog reads for a part that runs only where the target offers it
+    # (app/methodology.py, ``SUBTESTS``).
+    ran_parts: dict[str, set[str]] = dc_field(default_factory=dict, compare=False)
+    # The cloud storage addresses the pages and scripts of this run named
+    # (app/scanning/storage_names.py): by address, the service and where it
+    # was named. Kept as facts of the run.
+    storage: dict = dc_field(default_factory=dict, compare=False)
 
 
 # How often a page that does not answer is asked for in one run (the planner's
@@ -246,6 +272,26 @@ HOST_LEVEL_CHECKS = frozenset(
         # They crawl and sign in themselves: once, from the base URL.
         TestClass.ACCESS_MATRIX,
         TestClass.SESSION_MANAGEMENT,
+    }
+)
+
+# The host-wide checks that ask addresses of their own choosing — fixed paths
+# under the origin, the other scheme, the usual places of an API description
+# or a GraphQL endpoint. A Focus scan is of the functions a person approved:
+# it leaves these out unless its plan names them (planner.build_plan). The
+# other host-level checks work from the functions themselves (the checks that
+# ask as an account, the input tests) or send nothing to a path (the TLS
+# handshakes).
+FOCUS_LEAVES_OUT = frozenset(
+    {
+        TestClass.VERBOSE_ERRORS,
+        TestClass.DIRECTORY_LISTING,
+        TestClass.SENSITIVE_FILES,
+        TestClass.TRANSPORT_SECURITY,
+        TestClass.WELL_KNOWN_FILES,
+        TestClass.API_EXPOSURE,
+        TestClass.HOST_HEADER,
+        TestClass.GRAPHQL,
     }
 )
 
@@ -968,7 +1014,11 @@ def check_banner_disclosure(
     if resp is None:
         return
     endpoint = urlsplit(base_url).path or "/"
-    for header in ("server", "x-powered-by", "x-aspnet-version", "x-generator"):
+    # The CVEs reported here by reading banners: the catalogue's reading of
+    # the same answer (below) does not report one again.
+    reported: set[str] = set()
+    # The headers the product catalogue names (app/scanning/products.py).
+    for header in ctx.products.headers or _BANNER_HEADERS:
         # A banner is short. What is matched is its beginning, with a version
         # written in brackets put the way the matchers read one.
         value = resp.headers.get(header, "")[:MAX_BANNER_CHARS]
@@ -980,6 +1030,7 @@ def check_banner_disclosure(
         hits = _BUILTIN_FEED.match(readable)
         if ctx.cve_matcher is not None:
             hits = hits + ctx.cve_matcher(readable)
+        reported.update(h.cve for h in hits)
         # One finding per product and version, listing what is known of it:
         # a feed with forty CVEs for one nginx release describes one thing to
         # do — upgrade it — not forty.
@@ -1044,6 +1095,72 @@ def check_banner_disclosure(
                 param=header,
                 evidence=f"{header}: {value}",
             )
+    yield from _catalogue_versions(resp, base_url, endpoint, ctx, reported)
+
+
+# What the banner check reads when a catalogue names no header at all.
+_BANNER_HEADERS = ("server", "x-powered-by", "x-aspnet-version", "x-generator")
+
+
+def _catalogue_versions(
+    resp: ScopedResponse, base_url: str, endpoint: str, ctx: CheckContext, reported: set[str]
+) -> Iterator[RawFinding]:
+    """Products the catalogue reads a version of in the same answer — where a
+    banner names none the generic reading can place (``X-AspNet-Version:
+    4.0.30319``), or the page names its generator — matched against the
+    built-in list and the imported feed by the product's own names. A version
+    less precise than a feed's range places nothing; a CVE already reported
+    here is not reported again. No version, or no match, no finding."""
+    body = (resp.text or "")[:MAX_PAGE_BYTES]
+    for seen in products_mod.recognise(ctx.products, resp.headers, body):
+        product = seen.product
+        if not seen.version or not product.cve_names:
+            continue
+        hits = _BUILTIN_FEED.match_component(
+            product.cve_names, seen.version, product.name, whole=False
+        )
+        if ctx.cve_feed is not None:
+            known = {h.cve for h in hits}
+            hits += [
+                h
+                for h in ctx.cve_feed.match_component(
+                    product.cve_names, seen.version, product.name, whole=False
+                )
+                if h.cve not in known
+            ]
+        hits = [h for h in hits if h.cve not in reported]
+        if not hits:
+            continue
+        hits.sort(key=lambda h: -_SEVERITY_ORDER.index(h.severity))
+        top = hits[0]
+        cves = [h.cve for h in hits]
+        if not _site_fact_is_new(ctx, base_url, "banner", ("product", product.id, *cves)):
+            continue
+        reported.update(cves)
+        yield RawFinding(
+            title=f"Known-vulnerable version: {product.name} {seen.version} ({top.cve}"
+            + (f" and {len(cves) - 1} more)" if len(cves) > 1 else ")"),
+            description=(
+                top.summary
+                if len(cves) == 1
+                else f"The site names {product.name} {seen.version}, which {len(cves)} known "
+                f"vulnerabilities affect ({', '.join(cves[:6])}{'…' if len(cves) > 6 else ''}"
+                f"). The most severe: {top.summary}"
+            )
+            + " The version is what the site says of itself: a human confirms it.",
+            severity=top.severity,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-1395",
+            owasp_category="A06:2021",
+            cvss_vector=top.cvss,
+            endpoint=endpoint,
+            param=f"product:{product.key}",
+            evidence=seen.shown
+            + "\n"
+            + "\n".join(f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in hits[:8])
+            + (f"\n… and {len(hits) - 8} more" if len(hits) > 8 else ""),
+            cve=", ".join(cves),
+        )
 
 
 def _error_signature(body: str, ctx: CheckContext, plain: str | None) -> tuple[str, str] | None:
@@ -1134,11 +1251,13 @@ def check_directory_listing(
     ):
         known = {d.rstrip("/") for d in asked}
         asked += [d for d in robots_directories(robots.text or "") if d.rstrip("/") not in known]
+    answered: list[tuple[str, ScopedResponse]] = []
     for d in asked:
         url = urlunsplit((parts.scheme, parts.netloc, d, "", ""))
         resp = _safe_get(client, url)
         if resp is None or resp.status != 200:
             continue
+        answered.append((d, resp))
         listing = (resp.text or "").lower()
         if any(sig in listing for sig in _DIRLIST_SIGNATURES):
             yield RawFinding(
@@ -1153,6 +1272,8 @@ def check_directory_listing(
                 param="",
                 evidence=f"HTTP 200 with a directory index at {d}",
             )
+    # …and, where the plan says so, one level beneath those that answered.
+    yield from content_discovery.directories_below(client, base_url, ctx, answered)
 
 
 # Findings one parameter check reports for one page. The probes go on after a
@@ -1833,6 +1954,8 @@ def check_sensitive_files(
                 "fetch the file to see what it exposes."
             ),
         )
+    # …and, where the plan says so, the copies left beside the files this run read.
+    yield from content_discovery.backup_copies(client, base_url, ctx)
 
 
 def _leaves_for_marker(location: str) -> bool:
@@ -2418,8 +2541,9 @@ def check_transport_security(
 
 # ── Well-known files: security.txt and robots.txt ────────────────────────────
 
-# security.txt in its standard place, then the legacy one; and robots.txt.
-WELL_KNOWN_REQUESTS = 3
+# security.txt in its standard place, then the legacy one; robots.txt; and
+# the two cross-domain policy files.
+WELL_KNOWN_REQUESTS = 5
 _NO_IMPACT_CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"
 # Path words that say "not for the public". Matched against whole path segments
 # and the whole words of one, so "/latest/" is not "test", "/blog/" is not "log"
@@ -2509,13 +2633,65 @@ def sensitive_robots_paths(body: str) -> list[str]:
     return hits
 
 
+# A cross-domain policy that lets any site read: Flash's crossdomain.xml
+# (``<allow-access-from domain="*">``) and Silverlight's clientaccesspolicy.xml
+# (``<domain uri="*"/>``). Read as text, never parsed as XML.
+_CROSS_DOMAIN_FILES = (
+    (
+        "/crossdomain.xml",
+        re.compile(r"""<allow-access-from\b[^>]{0,500}?\bdomain\s*=\s*["']\*["']""", re.I),
+    ),
+    (
+        "/clientaccesspolicy.xml",
+        re.compile(r"""<domain\b[^>]{0,500}?\buri\s*=\s*["']\*["']""", re.I),
+    ),
+)
+_CROSS_DOMAIN_MAX = 200_000
+
+
+def _cross_domain_policies(client: ScopedHttpClient, origin: str) -> Iterator[RawFinding]:
+    """The two cross-domain policy files, where one lets any domain read the
+    site's answers. A policy that names its domains is a person's to judge:
+    nothing is said of it."""
+    for path, any_domain in _CROSS_DOMAIN_FILES:
+        resp = _safe_get(client, origin + path)
+        if resp is None or resp.status != 200:
+            continue
+        body = (resp.text or "")[:_CROSS_DOMAIN_MAX]
+        if markup.looks_like_html(resp.headers.get("content-type", ""), body):
+            continue  # an HTML page answering for the file is not a policy
+        found = any_domain.search(body)
+        if found is None:
+            continue
+        yield RawFinding(
+            title=f"Cross-domain policy lets any site read the site's answers ({path[1:]})",
+            description=(
+                f"{path} allows every domain. A browser plugin or another client that "
+                "honours the file (Flash, Silverlight, some document readers) may then "
+                "load this site's pages from any other site, with the visitor's cookies, "
+                "and read what they say. Those plugins are retired, so few clients still "
+                "do: remove the file, or name the domains that need it."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-942",
+            owasp_category="A05:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+            endpoint=path,
+            param="cross-domain-policy",
+            evidence=f"GET {path} -> HTTP 200\n{found.group(0)[:200]}",
+        )
+
+
 def check_well_known_files(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    """The two files a site publishes about itself: is there a security.txt
-    telling researchers where to report a problem, and does robots.txt hand out
-    a map of the places the owner would rather nobody looked?"""
+    """The files a site publishes about itself: is there a security.txt
+    telling researchers where to report a problem, does robots.txt hand out
+    a map of the places the owner would rather nobody looked, and does a
+    cross-domain policy let any site read the site's answers?"""
     origin = _origin(base_url)
+    yield from _cross_domain_policies(client, origin)
     published = False
     answered = False
     for path in ("/.well-known/security.txt", "/security.txt"):
@@ -2657,10 +2833,27 @@ def check_page_content(
     ctype = resp.headers.get("content-type", "")
     body = resp.text or ""
     is_html = markup.looks_like_html(ctype, body)
+    # A serialized object of the application's own language in a cookie the
+    # page sets or a parameter of its address: recognised by how it begins,
+    # and filed as a lead (scanning/serialized.py). Nothing is sent for it.
+    set_cookies = "\n".join(r.headers.get("set-cookie", "") for r in landing.chain)
+    yield from serialized.findings(
+        endpoint, serialized.held_by(base_url, set_cookies, [], []), ctx.once
+    )
 
     if is_html:
         _body_not_whole(ctx, page_url)
         doc = markup.parse(body)
+        # …and in a hidden field of the page, or a parameter of a link on it.
+        hidden = [
+            (name, value)
+            for form in doc.forms
+            for name, kind, value in form.inputs
+            if kind == "hidden" and name
+        ]
+        yield from serialized.findings(
+            endpoint, serialized.held_by(page_url, "", hidden, doc.links), ctx.once
+        )
         page = urlsplit(base_url)
         # The policy may be given in the page instead of on the response;
         # browsers honour upgrade-insecure-requests from either.
@@ -3141,7 +3334,9 @@ def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptF
         # Cut off before its last line, where the reference would be: ask at
         # the conventional place instead.
         ref = (urlsplit(url).path.rsplit("/", 1)[-1] or "script.js") + ".map"
-    facts = _ScriptFacts(tuple(jslibs.from_banner(text)), tuple(found), (ref or "").strip())
+    facts = _ScriptFacts(
+        tuple(jslibs.from_banner(text, ctx.products.libraries)), tuple(found), (ref or "").strip()
+    )
     ctx.script_facts[url] = facts
     return facts
 
@@ -3149,13 +3344,12 @@ def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptF
 def _vulnerabilities(lib: jslibs.Library, feed: CveFeed | None) -> list[CveHit]:
     """Known CVEs of one library version: the built-in list, then the imported
     feed (a CVE both name is reported once), worst first."""
-    hits = jslibs.BUILTIN_FEED.match_component((lib.name,), lib.version, lib.shown)
+    names = (lib.name, *lib.aliases)
+    hits = jslibs.BUILTIN_FEED.match_component(names, lib.version, lib.shown)
     if feed is not None:
         seen = {h.cve for h in hits}
         hits += [
-            h
-            for h in feed.match_component((lib.name,), lib.version, lib.shown)
-            if h.cve not in seen
+            h for h in feed.match_component(names, lib.version, lib.shown) if h.cve not in seen
         ]
     return sorted(hits, key=lambda h: -_SEVERITY_ORDER.index(h.severity))
 
@@ -3167,8 +3361,12 @@ def check_client_scripts(
     it: the page (already fetched) and the script files it names.
 
     - **Libraries with known vulnerabilities**, by the version in a script's
-      URL (a CDN's too — nothing is requested from another host) or in the
-      banner of a file served by the target.
+      URL (a CDN's too — nothing is requested from another host), in the
+      banner of a file served by the target, or in the source map such a file
+      names (a banner in the original text it carries, a version a package
+      manager wrote into a path): a library bundled into the application's
+      own file is found that way. Matched against the built-in list and the
+      imported feed; a library whose version cannot be read is no finding.
     - **Credentials** written into the page source, a script of the target or
       a source map it serves.
     - **Source maps** a script points to, when the target serves them.
@@ -3243,7 +3441,7 @@ def check_client_scripts(
         # … and one filed under a script, by reading that script.
         # Only a file that is there: the name of one that is gone says nothing
         # (and a retest of its finding must be able to come back clean).
-        named = jslibs.from_url(base_url)
+        named = jslibs.from_url(base_url, ctx.products.libraries)
         if read_script(base_url) is True and named is not None:
             libraries.setdefault((named.name, _stable_path(endpoint)), (named, endpoint))
     else:
@@ -3275,7 +3473,7 @@ def check_client_scripts(
             visited.append(target)
             parts = urlsplit(target)
             own = is_own(parts)
-            named = jslibs.from_url(target)
+            named = jslibs.from_url(target, ctx.products.libraries)
             # A file the target does not serve is not loaded, whatever it is
             # called; one that was not asked for is taken by its name.
             served = read_script(target) if own else None
@@ -3288,55 +3486,78 @@ def check_client_scripts(
                     (named.name, where),
                     (named, (parts.path or "/") if own else _without_query(target)),
                 )
+        # Where the site keeps its things, as the page and the target's own
+        # scripts name it: storage addresses, and names of the target's own
+        # domain that lead nowhere (scanning/storage_names.py). Read from
+        # what this run already holds; nothing is asked of another host.
+        # A site's pages share their scripts: each file is read through once
+        # a run, at the first page that loads it.
+        read_here: list[tuple[str, str]] = []
+        for address in visited:
+            script = ctx.scripts.get(address)
+            if script is not None and f"storage-read:{address}" not in ctx.once:
+                ctx.once.add(f"storage-read:{address}")
+                read_here.append((urlsplit(address).path or "/", script.text or ""))
+        yield from storage_names.check(client, landing.url, endpoint, body, doc, read_here, ctx)
 
-    for (_name, where), (lib, address) in sorted(libraries.items()):
-        hits = _vulnerabilities(lib, ctx.cve_feed)
-        if not hits:
-            continue
-        # Filed under the page that loads it (another host's file): the same
-        # library from the same place on a later page is the same fact.
-        if where == loaded_by and not _site_fact_is_new(
-            ctx, base_url, "cdn-library", (lib.name, lib.version, address)
-        ):
-            continue
-        top = hits[0]
-        cves = [h.cve for h in hits]
-        yield RawFinding(
-            title=f"Known-vulnerable JavaScript library: {lib.shown} {lib.version}",
-            description=(
-                f"The site loads {lib.shown} {lib.version}, which "
-                + (
-                    f"{len(hits)} known vulnerabilities affect"
-                    if len(hits) > 1
-                    else "a known vulnerability affects"
-                )
-                + f" ({', '.join(cves[:6])}{'…' if len(cves) > 6 else ''}). "
-                + top.summary.strip()
-                + " Whether the site can be attacked through it depends on whether its own "
-                "code uses the affected part of the library: the version says the flaw is "
-                "present, not that it is reachable — a human must confirm."
-            ),
-            severity=top.severity,
-            confidence=Confidence.HIGH if "banner" in lib.source else Confidence.MEDIUM,
-            cwe="CWE-1395",
-            owasp_category="A06:2021",
-            cvss_vector=top.cvss,
-            endpoint=where,
-            param=f"js-library:{lib.name}",
-            evidence=(
-                f"<script> {address} — {lib.shown} {lib.version}, read from {lib.source}"
-                + (f"; loaded by {loaded_by}" if loaded_by else "")
-                + "\n"
-                + "\n".join(f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in hits[:8])
-            ),
-            cve=", ".join(cves),
-            remediation=(
-                f"Upgrade {lib.shown} to a release none of these affect"
-                + (f" ({top.fixed_in} or later for {top.cve})" if top.fixed_in else "")
-                + ", or remove it if nothing uses it any more. Load the new file with a "
-                "Subresource Integrity attribute when it comes from a CDN."
-            ),
-        )
+    def known_vulnerable(
+        found: dict[tuple[str, str], tuple[jslibs.Library, str]], read_from: str = ""
+    ) -> Iterator[RawFinding]:
+        """A finding for each library a version of which a known vulnerability
+        affects. ``read_from``: the source map the libraries were read from."""
+        for (_name, where), (lib, address) in sorted(found.items()):
+            hits = _vulnerabilities(lib, ctx.cve_feed)
+            if not hits:
+                continue
+            # Filed under the page that loads it (another host's file): the same
+            # library from the same place on a later page is the same fact.
+            if where == loaded_by and not _site_fact_is_new(
+                ctx, base_url, "cdn-library", (lib.name, lib.version, address)
+            ):
+                continue
+            top = hits[0]
+            cves = [h.cve for h in hits]
+            yield RawFinding(
+                title=f"Known-vulnerable JavaScript library: {lib.shown} {lib.version}",
+                description=(
+                    f"The site loads {lib.shown} {lib.version}, which "
+                    + (
+                        f"{len(hits)} known vulnerabilities affect"
+                        if len(hits) > 1
+                        else "a known vulnerability affects"
+                    )
+                    + f" ({', '.join(cves[:6])}{'…' if len(cves) > 6 else ''}). "
+                    + top.summary.strip()
+                    + " Whether the site can be attacked through it depends on whether its own "
+                    "code uses the affected part of the library: the version says the flaw is "
+                    "present, not that it is reachable — a human must confirm."
+                ),
+                severity=top.severity,
+                confidence=Confidence.HIGH if "banner" in lib.source else Confidence.MEDIUM,
+                cwe="CWE-1395",
+                owasp_category="A06:2021",
+                cvss_vector=top.cvss,
+                endpoint=where,
+                param=f"js-library:{lib.name}",
+                evidence=(
+                    f"<script> {address} — {lib.shown} {lib.version}, read from {lib.source}"
+                    + (f" ({read_from})" if read_from else "")
+                    + (f"; loaded by {loaded_by}" if loaded_by else "")
+                    + "\n"
+                    + "\n".join(
+                        f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in hits[:8]
+                    )
+                ),
+                cve=", ".join(cves),
+                remediation=(
+                    f"Upgrade {lib.shown} to a release none of these affect"
+                    + (f" ({top.fixed_in} or later for {top.cve})" if top.fixed_in else "")
+                    + ", or remove it if nothing uses it any more. Load the new file with a "
+                    "Subresource Integrity attribute when it comes from a CDN."
+                ),
+            )
+
+    yield from known_vulnerable(libraries)
 
     # The maps are read before the credentials are reported: a map carries the
     # original source, and what was left in that is found the same way.
@@ -3358,6 +3579,19 @@ def check_client_scripts(
             continue
         path = urlsplit(map_url).path or "/"
         with_source = '"sourcesContent"' in text
+        # The libraries its script was built from, with the versions the map
+        # gives: one bundled into the application's own file, its banner
+        # stripped, is seen this way. Filed under that script, as one read from
+        # the script itself; one the script or its name already gave stands.
+        owner = script_path or path
+        yield from known_vulnerable(
+            {
+                (lib.name, _stable_path(owner)): (lib, owner)
+                for lib in jslibs.from_source_map(text, ctx.products.libraries)
+                if (lib.name, _stable_path(owner)) not in libraries
+            },
+            f"source map {path}",
+        )
         for kind, masked in _credentials_in(text):
             note_credential(kind, masked, path)
             in_maps.add(_stable_path(path))
@@ -3723,13 +3957,14 @@ def check_input_validation(
         # The run's browser, where it has one, for forms a script sends.
         ctx.browser[0] if ctx.browser else None,
         callback,
+        ctx.input_led,
     )
     if oob is None or callback is None or not callback.handed:
         return
     ctx.target_ips.update(callback.ips)
     if oob.unanswered_of(_INPUT_TESTS_OWN):
         oob.wait()
-    for planted, hits in oob.heard(_INPUT_TESTS_OWN):
+    for planted, hits in oob.heard(_INPUT_TESTS_OWN, settled=True, target_ips=ctx.target_ips):
         rf = active_probes._oob_finding(planted, hits, ctx.target_ips)
         rf.test_class = TestClass.INPUT_VALIDATION.value
         yield rf
@@ -3805,8 +4040,28 @@ def check_session_management(
         logout_links=list(ctx.logout_links),
         gaps=ctx.gaps,
         limits=ctx.limits,
+        ran=ctx.ran_parts.setdefault(TestClass.SESSION_MANAGEMENT.value, set()),
     )
 
+
+# The checks every rule of which is rated Medium or below, and whose requests
+# feed no other check. A Quick scan keeps High and Critical findings only, so
+# these could add nothing to it: it does not run them (planner.build_plan),
+# and says so in its plan. Each is a check whose severities are written out
+# in its own code; one that takes a severity from a rule, a feed or a
+# variable is not here, whatever it usually reports, nor is one that others
+# read from (the page content, the files a site publishes, the error page,
+# a served API description). tests/test_quick_floor.py holds this list to
+# the code.
+NEVER_ABOVE_MEDIUM = frozenset(
+    {
+        TestClass.HTTP_METHODS,
+        TestClass.HOST_HEADER,
+        TestClass.TRANSPORT_SECURITY,
+        TestClass.OPEN_REDIRECT,
+        TestClass.DIRECTORY_LISTING,
+    }
+)
 
 CHECKS = {
     TestClass.HOST_DISCOVERY: check_host_discovery,

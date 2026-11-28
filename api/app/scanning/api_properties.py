@@ -370,6 +370,7 @@ def check(
         fn = by_place[entry["function"]]
         if api_attacks._left_alone(client, base_url, fn, _ACCESS):
             continue
+        attacks.state_of(client).ran(_ACCESS, "properties")
         finding = _change(client, base_url, places, fn, parties, entry["properties"])
         if finding is not None:
             yield finding

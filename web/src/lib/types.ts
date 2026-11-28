@@ -13,16 +13,86 @@ export interface User {
   /** The one organization a client viewer may see; null for staff roles. */
   organization_id: string | null;
   organization_name: string | null;
+  /** A code from an authenticator app is asked after the password. */
+  second_factor?: boolean;
 }
 
 export interface Me extends User {
   permissions: string[];
+  /** The installation requires a second factor and this account, which has a
+   *  password, has none yet: it can do nothing else until it sets one up. */
+  must_enrol_second_factor?: boolean;
+  /** Unused recovery codes of the second factor. */
+  recovery_codes_left?: number;
 }
 
 export interface AuthConfig {
   password_login_enabled: boolean;
   oidc_enabled: boolean;
   oidc_provider_name: string;
+  saml_enabled?: boolean;
+  saml_provider_name?: string;
+}
+
+/** `POST /auth/login` for an account with a second factor: no session yet. */
+export interface SecondStep {
+  second_step: "code";
+}
+
+/** The shared secret of an enrolment, shown once. */
+export interface SecondFactorStart {
+  secret: string;
+  secret_grouped: string;
+  uri: string;
+}
+
+export interface RecoveryCodes {
+  recovery_codes: string[];
+}
+
+export interface GroupRole {
+  group: string;
+  role: Role;
+  organization_id: string | null;
+  organization_name?: string | null;
+}
+
+export interface GroupMapping {
+  enabled: boolean;
+  claim: string;
+  entries: GroupRole[];
+}
+
+/** Admin › Sign-in (`GET /sign-in/settings`): what the environment sets, and
+ *  the group mapping set here. */
+export interface SignInSettings {
+  password_login_enabled: boolean;
+  require_second_factor: boolean;
+  max_failed_logins: number;
+  lockout_minutes: number;
+  local_accounts: number;
+  local_accounts_with_second_factor: number;
+  oidc: {
+    enabled: boolean;
+    provider_name: string;
+    issuer: string | null;
+    callback_url: string;
+    auto_provision: boolean;
+    default_role: string;
+  };
+  saml: {
+    enabled: boolean;
+    provider_name: string;
+    idp_entity_id: string | null;
+    idp_sso_url: string | null;
+    certificates: { subject: string; not_after: string; sha256: string }[];
+    sp_entity_id: string;
+    acs_url: string;
+    metadata_url: string;
+    auto_provision: boolean;
+    default_role: string;
+  };
+  group_mapping: GroupMapping;
 }
 
 export interface RoleInfo {
@@ -101,6 +171,8 @@ export interface Project {
   ai_level?: "none" | "less" | "half" | "full" | null;
   /** The compliance frameworks this project is held to (catalog keys). */
   compliance_frameworks: string[];
+  /** The edition of the OWASP Top 10 its reports count findings by. */
+  owasp_top10?: "2021" | "2025";
   window_open: boolean;
   created_at: string;
 }
@@ -148,6 +220,9 @@ export interface TargetScanSettings {
   reset_account?: string;
   /** The reset form is sent as JSON rather than as a form. */
   reset_json?: boolean;
+  /** The idle-session test: minutes after which a session nobody uses should
+   *  have ended (0 or absent: not tested; 60 at most). */
+  idle_session_minutes?: number;
 }
 
 /** A compliance framework a project can be held to. */
@@ -211,7 +286,15 @@ export interface Flow {
   created_at: string;
 }
 
-export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form" | "browser";
+export type TargetAuthKind =
+  | "none"
+  | "header"
+  | "cookie"
+  | "api_key"
+  | "form"
+  | "browser"
+  | "digest"
+  | "certificate";
 
 /** A target's auth configuration, with every secret value withheld. */
 export interface TargetAuth {
@@ -341,6 +424,10 @@ export type FindingStatus =
   | "risk_accepted"
   | "false_positive"
   | "remediated";
+
+/** Who retests a finding: the engine by itself, a plan a person approves (a
+ *  class that changes the target), or a person by hand. */
+export type RetestKind = "engine" | "plan" | "person";
 
 export type Priority = "p1" | "p2" | "p3" | "p4";
 export type ResolutionStack =
@@ -488,8 +575,12 @@ export interface ScanInput {
   page: string;
   /** What it is sent as ("" for a control without a name). */
   name: string;
-  /** Its id on the page: all a control without a name has. */
+  /** Its id on the page. */
   id?: string;
+  /** For a control without a name in a form its page's script sends: how the
+   *  scan's browser finds it again (#id, @label:…, @placeholder:…, @nth:3).
+   *  It is then also `name`: what the engine calls the field. */
+  handle?: string;
   tag: string;
   /** An input's type, or the tag (select, textarea). */
   kind: string;
@@ -587,6 +678,13 @@ export interface ScanProgress {
   budget?: number;
   /** When the run last did anything it reports. */
   active_at?: string;
+  /** A wait for a person: "code" while the sign-in waits for a code someone
+   *  types on the scan's page ("" otherwise), as which account, until when,
+   *  and whether the code typed last for that sign-in was turned down. */
+  waiting_for?: string;
+  waiting_as?: string;
+  waiting_until?: string;
+  waiting_again?: boolean;
 }
 
 export interface ScopedEndpoint {
@@ -699,6 +797,24 @@ export interface ComplianceControl {
   title: string;
 }
 
+/** EPSS (FIRST) for a finding that names a CVE, as the vulnerability feed in
+ *  use carries it. `known` false: the feed scores none of its CVEs, or there is
+ *  no feed — "not known", never zero. */
+export interface FindingEpss {
+  known: boolean;
+  /** The CVE scored: the highest of those the finding names. */
+  cve: string;
+  /** Probability of exploitation activity in the next 30 days, 0 to 1. */
+  score: number | null;
+  /** Share of all scored CVEs at or below it, 0 to 1. */
+  percentile: number | null;
+  scored_on: string | null;
+  age_days: number | null;
+  /** Older than `stale_after_days`: the feed in use has not been updated since. */
+  stale: boolean;
+  stale_after_days: number;
+}
+
 export interface Finding {
   id: string;
   project_id: string;
@@ -711,6 +827,11 @@ export interface Finding {
   cvss_vector: string;
   cvss_score: number;
   owasp_category: string;
+  /** Its category of the Top 10 of 2021 and of 2025, and of the API Security
+   *  Top 10 of 2023 on a target that is an API; "" where none applies. */
+  owasp_2021?: string;
+  owasp_2025?: string;
+  owasp_api?: string;
   cwe: string;
   /** CVE ids, ", "-separated ("CVE-2021-41773, CVE-2021-42013"); "" when none. */
   cve: string;
@@ -720,6 +841,9 @@ export interface Finding {
   engine: ScanEngine;
   status: FindingStatus;
   times_seen: number;
+  /** The other addresses this finding stands for: the same property of an
+   *  answer, read at each of them by the scan that last reported it. */
+  affected?: string[];
   last_seen_at: string;
   triage_note: string;
   created_at: string;
@@ -733,6 +857,9 @@ export interface Finding {
   priority: Priority | null;
   /** One of its CVEs is known to be exploited: why the priority is a step higher. */
   known_exploited?: boolean;
+  /** EPSS for a finding that names a CVE, from the CVE feed in use; null when
+   *  it names none. It changes neither severity nor priority. */
+  epss?: FindingEpss | null;
   assignee: FindingAssignee | null;
   fix_note: string;
   test_class: string;
@@ -742,8 +869,16 @@ export interface Finding {
   /** What the last retest or verification saw — for a Nuclei finding the
    *  request and the answer, credentials masked — or "". */
   retest_evidence?: string;
+  /** Who retests it: the engine at the press of a button, a plan a person
+   *  approves, or a person by hand — and, for a person's, why the engine
+   *  cannot (api/app/retests.py `how`). */
+  retest_kind?: RetestKind | "";
+  retest_reason?: string;
   risk_accepted_until: string | null;
   risk_accepted_by: string | null;
+  /** The client's person the risk was accepted on behalf of, as stated to
+   *  whoever recorded it; "" where none was named. */
+  risk_accepted_on_behalf_of?: string;
   /** Set while a false-positive rule (not a person) holds this as false positive. */
   suppressed_by_rule_id?: string | null;
   /** A lead, not yet a finding (see FindingRow.lead). */
@@ -758,6 +893,33 @@ export interface Finding {
   latest_run?: LatestRun | null;
   /** The compliance controls a person mapped it to. Absent from older servers. */
   compliance?: ComplianceControl[];
+  /** What a person added (PATCH /findings/{id}/text). `title` stays the title
+   *  it was filed under; `title_override` is shown in its place where set. */
+  title_override?: string;
+  steps_to_reproduce?: string;
+  impact?: string;
+  tester_remediation?: string;
+  tester_references?: FindingReference[];
+  /** The testing-guide case it belongs to ("WSTG-INPV-05"), or "". */
+  test_case_id?: string;
+  /** A CVSS 3.1 rating a person gave it; `cvss_vector` is the engine's own. */
+  person_cvss3_vector?: string;
+  person_cvss3_score?: number;
+  /** An imported finding: the tool it came from ("burp", "zap", "nuclei",
+   *  "nessus") and who imported it ("" for a client viewer). */
+  source_tool?: string;
+  imported_by_name?: string;
+  /** Other tools whose imported results named this finding too. */
+  also_reported_by?: { tool: string; at: string }[];
+  /** Which of its text may be changed: everything a person wrote, or only
+   *  what a person adds to an engine's finding. */
+  editable_fields?: string[];
+}
+
+/** A reference a person names for a finding. */
+export interface FindingReference {
+  title: string;
+  url: string;
 }
 
 export interface Assignee {
@@ -789,6 +951,8 @@ export interface FindingRow {
   cwe: string;
   cve: string;
   owasp_category: string;
+  /** Its category of the 2025 list, from its weakness; "" where none applies. */
+  owasp_2025?: string;
   endpoint: string;
   param: string;
   engine: ScanEngine;
@@ -816,6 +980,10 @@ export interface FindingRow {
   found_by?: RunRef | null;
   /** The latest run that reported it. */
   last_seen_by?: RunRef | null;
+  /** A title a person gave an engine's finding ("" shows `title`), and the
+   *  tool an imported finding came from ("" = not imported). */
+  title_override?: string;
+  source_tool?: string;
 }
 
 /** A scan a finding points to (GET /findings, GET /findings/{id}): the run
@@ -867,7 +1035,8 @@ export interface FindingSummary {
 
 /** Remediation advice tailored to one finding (GET /findings/{id}/remediation). */
 export interface FindingRemediation {
-  source: "header" | "component" | "playbook" | "library" | "engine" | "informational" | "generic";
+  /** "tester": a fix a tester wrote for this finding, in place of the generated advice. */
+  source: "header" | "component" | "playbook" | "library" | "engine" | "informational" | "generic" | "tester";
   source_label: string;
   title: string;
   summary: string;
@@ -888,7 +1057,7 @@ export interface FindingRemediation {
 // ── Phase 6: reporting ─────────────────────────────────────────────────────
 
 export type ReportKind = "executive" | "technical" | "tracker" | "delta" | "closure";
-export type ReportFormat = "pdf" | "docx" | "sarif" | "json" | "csv" | "xlsx" | "jira";
+export type ReportFormat = "pdf" | "docx" | "sarif" | "json" | "csv" | "xlsx" | "jira" | "sysreptor";
 export type ReportLang = "en" | "id";
 
 export interface Report {
@@ -912,18 +1081,43 @@ export interface Report {
   up_to_date: boolean;
   /** Set where reports of several projects are listed together (GET /reports). */
   project_name?: string;
+  /** Which issue of its deliverable it is, and the one it replaces. */
+  version: number;
+  replaces_report_id: string | null;
+  /** A later version of the same deliverable exists. */
+  superseded: boolean;
+  /** A draft until a person releases it; a client viewer is shown released
+   *  reports only. `released_by_name` is empty on a report from before
+   *  releases were recorded. */
+  status: "draft" | "released";
+  released_at: string | null;
+  released_by_name: string;
+  /** The reader may release it now. */
+  releasable: boolean;
 }
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────
 
-export type SpecFormat = "markdown" | "openapi" | "postman" | "docx" | "pdf" | "har";
+export type SpecFormat =
+  | "markdown"
+  | "openapi"
+  | "postman"
+  | "docx"
+  | "pdf"
+  | "har"
+  | "wsdl"
+  | "graphql"
+  | "grpc";
 export type DataSensitivity = "public" | "internal" | "confidential" | "restricted";
 export type CatalogFunctionStatus = "pending" | "approved" | "excluded";
 
 export interface CatalogParam {
   name: string;
   /** "path", "query", "header" — or, for a field of the request body, "body"
-   *  (a property of a JSON document) or "form". */
+   *  (a property of a JSON document) or "form". Kept and not written into a
+   *  body by the engine yet: "multipart" (a part of a multipart form), "xml"
+   *  (a leaf element of an XML body), "message" (a field of a gRPC message)
+   *  and "argument" (of a GraphQL field). */
   in: string;
   required: boolean;
   /** A body field only: its type and the rules the specification states. */
@@ -953,6 +1147,16 @@ export interface CatalogFunction {
   status: CatalogFunctionStatus;
   /** A person said this function, sent by POST, only reads. */
   reads_only?: boolean;
+  /** How it is spoken to: "http", or "grpc" / "graphql" for a function that
+   *  is listed and that the engine does not send as a function. */
+  transport?: string;
+  /** The security schemes its description asks for. */
+  security?: { name: string; kind: string }[];
+  /** What its request is made of beside its parameters: an XML body's
+   *  template, a SOAPAction. */
+  request?: { kind?: string; media?: string; template?: string; headers?: Record<string, string> };
+  /** A person said this function hands what it is sent to a language model. */
+  takes_prompt?: boolean;
   created_at: string;
 }
 
@@ -968,6 +1172,15 @@ export interface SpecDocument {
   approved_count: number;
   approved_at: string | null;
   created_at: string;
+  /** How many functions the description holds, and how many of them the
+   *  catalog kept and dropped. Null: read before the counts were kept. */
+  parsed_count?: number | null;
+  kept_count?: number | null;
+  dropped_count?: number | null;
+  /** What a person should know about how it was read. */
+  warnings?: string[];
+  /** Functions that are listed and that the engine does not send. */
+  not_sent_count?: number;
 }
 
 export interface SpecDocumentDetail extends SpecDocument {

@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     password_login_enabled: bool = True
     max_failed_logins: int = 10
     lockout_minutes: int = 15
+    # A second factor (a code from an authenticator app) for every account that
+    # has a password. True: such an account can do nothing but set one up
+    # until it has. Accounts that sign in only through an identity provider
+    # are left to that provider's own second factor. API tokens are not
+    # sign-ins and keep working; a new one is refused until the factor is set
+    # up. Wrong codes count towards the same lock as wrong passwords.
+    require_second_factor: bool = False
 
     # OIDC SSO. Enabled when issuer + client id + secret are all set.
     oidc_issuer: str | None = None
@@ -61,6 +68,30 @@ class Settings(BaseSettings):
     # Unknown SSO users are rejected unless auto-provisioning is turned on.
     oidc_auto_provision: bool = False
     oidc_default_role: str = "Developer"
+
+    # SAML 2.0 single sign-on (app/saml.py): RiftScope asks the identity
+    # provider by a redirect and takes its signed answer posted back. Enabled
+    # when the provider's entity id, its sign-in address (the HTTP-Redirect
+    # binding) and its signing certificate are all set. The roles a person's
+    # groups give are set on the Admin › Sign-in screen, for both providers.
+    saml_idp_entity_id: str | None = None
+    saml_idp_sso_url: str | None = None
+    # The provider's signing certificate, PEM. Several PEM blocks while the
+    # provider changes its certificate: a signature by any of them is taken.
+    saml_idp_certificate: str | None = None
+    # RiftScope's own entity id. Unset: the address of its metadata
+    # (<public url>/api/auth/saml/metadata).
+    saml_sp_entity_id: str | None = None
+    saml_provider_name: str = "SAML"
+    # The attributes read for the e-mail address and the display name, comma
+    # separated, the first one present winning. Unset: the usual names
+    # (app/saml.py). Without an address attribute, a NameID that is an
+    # address is used.
+    saml_email_attributes: str | None = None
+    saml_name_attributes: str | None = None
+    # As for OpenID Connect: an unknown person is refused unless this is on.
+    saml_auto_provision: bool = False
+    saml_default_role: str = "Developer"
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
 
@@ -104,6 +135,20 @@ class Settings(BaseSettings):
     oast_port: int = Field(default=8787, ge=1, le=65_535)
     # How long a scan waits, after its last probe, for a callback to arrive.
     oast_grace_seconds: float = Field(default=6.0, ge=0.0, le=120.0)
+    # Callbacks by DNS (app/oast/dns.py). A zone delegated to the listener,
+    # e.g. oast.example.com: `python -m app.oast` then also answers DNS for
+    # it, a probe hands the target a name under it (<token>.oast.example.com)
+    # instead of the listener's own address, and a lookup of that name is a
+    # callback — heard even from a server that resolves names and may not
+    # connect out. Empty: HTTP callbacks only, as before.
+    oast_dns_zone: str = ""
+    # The address every name under the zone resolves to: the listener's, as
+    # the targets reach it (IPv4). Needed with the zone.
+    oast_dns_answer: str = ""
+    # Where the DNS responder binds. Port 53 is what a delegation points at;
+    # another port serves a forwarder or a test.
+    oast_dns_bind_host: str = "0.0.0.0"  # noqa: S104  (it is there to be reached)
+    oast_dns_port: int = Field(default=53, ge=1, le=65_535)
 
     # ── Rendering crawl (app/scanning/render.py) ────────────────────────────
     # A crawl that renders pages starts Chromium on pages the target wrote.
@@ -138,6 +183,26 @@ class Settings(BaseSettings):
     # NO_PROXY), the scan's requests are refused, and say so. True lets a scan
     # go through that proxy knowingly, as it silently did before.
     scan_allow_env_proxy: bool = False
+    # How long the request log of a finished scan is kept, in days (0 keeps
+    # it for good). Every request a scan sends is a row; a year of scans is
+    # tens of millions. What a finding keeps as its proof is not part of the
+    # log and stays with the finding.
+    scan_request_log_days: int = Field(default=180, ge=0, le=3650)
+    # Addresses no scan of this installation may reach, whatever a project's
+    # Rules of Engagement switches say: networks in CIDR form, separated by
+    # commas ("10.0.0.0/8, 192.168.50.0/24, fd00::/8"). A project's switch
+    # for private addresses is set by its Lead; this list is the operator's,
+    # read from the environment, and nothing in the application changes it.
+    # Put the installation's own network here when it tests other people's.
+    scan_denied_networks: str = ""
+    # Whether a Full scan crawls (and, where a browser is installed, draws
+    # its pages in it) when whoever plans it says neither yes nor no. A scan
+    # that does not crawl checks the base address and nothing else: on a
+    # test application that was 1 known weakness of 15 found, against 6 with
+    # the crawl (docs/pentest-readiness-review-2026-11-27.md). A Quick scan
+    # and a Focus scan do not crawl unless asked to; false keeps a Full scan
+    # to one page too, as it was.
+    scan_full_crawls: bool = True
     # How often the executor checks for due scan schedules, and for a due
     # automatic check for definitions (app/offline/agent.py).
     schedule_tick_seconds: float = Field(default=30.0, ge=1.0, le=3600.0)
@@ -159,6 +224,12 @@ class Settings(BaseSettings):
     # rather than left "running" until the next start. Give the container at
     # least this much to stop (compose: stop_grace_period).
     scan_shutdown_grace_seconds: float = Field(default=20.0, ge=0.0, le=600.0)
+    # A sign-in that needs a code a person types (sent to them by SMS or
+    # e-mail) makes the scan wait for it on the scan's page. It waits this
+    # long each time; with nobody there the sign-in fails, and the scan as a
+    # scan with a refused sign-in does. The scan's own time limit and a stop
+    # end the wait sooner (app/scanning/code_wait.py).
+    sign_in_code_wait_seconds: float = Field(default=600.0, ge=30.0, le=3600.0)
     # An approval is for about now. A scan that has waited longer than this for
     # an executor or a free slot is not started: it is blocked as "approved too
     # long ago" and must be planned and approved again. 0 = wait for ever.
@@ -307,6 +378,24 @@ class Settings(BaseSettings):
     # relay that speaks implicit TLS on a port of its own.
     smtp_implicit_tls: bool | None = None
 
+    # The audit log, pushed as it grows to a collector the operator names — a
+    # SIEM's HTTP input (app/audit_forward.py). Each entry goes once, in order,
+    # as a line of JSON with its hashes, in lots of ``audit_forward_batch``.
+    # Unset: nothing is pushed (GET /api/audit/export still hands it over).
+    audit_forward_url: str = ""
+    # The header the collector reads its key from, and its whole value
+    # ("Bearer …", "Splunk …"). Kept out of every log, answer and record.
+    audit_forward_header: str = "Authorization"
+    audit_forward_authorization: str = ""
+    audit_forward_batch: int = Field(default=500, ge=1, le=5000)
+    # A collector inside the network may speak plain HTTP; say so to allow it.
+    audit_forward_allow_http: bool = False
+    # A CA bundle for a collector whose certificate a private CA signed.
+    audit_forward_ca_file: str = ""
+    # Where a collector named for the first time starts: "beginning" (the whole
+    # log, which lets it check the chain from its first entry) or "now".
+    audit_forward_start: str = "beginning"
+
     # Background workers (notification sender, hourly sweep). They start only
     # from the app's startup hook; set false to keep this process from running
     # them (e.g. a second replica).
@@ -333,6 +422,12 @@ class Settings(BaseSettings):
         "ai_reading_model",
         "ai_reading_base_url",
         "ai_reading_api_key",
+        "saml_idp_entity_id",
+        "saml_idp_sso_url",
+        "saml_idp_certificate",
+        "saml_sp_entity_id",
+        "saml_email_attributes",
+        "saml_name_attributes",
         mode="before",
     )
     @classmethod
@@ -459,6 +554,10 @@ class Settings(BaseSettings):
     @property
     def oidc_enabled(self) -> bool:
         return bool(self.oidc_issuer and self.oidc_client_id and self.oidc_client_secret)
+
+    @property
+    def saml_enabled(self) -> bool:
+        return bool(self.saml_idp_entity_id and self.saml_idp_sso_url and self.saml_idp_certificate)
 
     @property
     def is_development(self) -> bool:

@@ -1,0 +1,149 @@
+{
+  "@programName": "ZAP",
+  "@version": "2.17.0",
+  "@generated": "Fri, 27 Nov 2026 10:20:31",
+  "site": [
+    {
+      "@name": "https://api.example.test",
+      "@host": "api.example.test",
+      "@port": "443",
+      "@ssl": "true",
+      "alerts": [
+        {
+          "pluginid": "40012",
+          "alertRef": "40012",
+          "alert": "Cross Site Scripting (Reflected)",
+          "name": "Cross Site Scripting (Reflected)",
+          "riskcode": "3",
+          "confidence": "2",
+          "riskdesc": "High (Medium)",
+          "desc": "<p>Cross-site Scripting (XSS) is an attack technique that involves echoing attacker-supplied code into a user's browser instance.</p>",
+          "instances": [
+            {
+              "uri": "https://api.example.test/search?q=%3C%2Fh1%3E%3CscrIpt%3Ealert%281%29%3B%3C%2FscRipt%3E",
+              "method": "GET",
+              "param": "q",
+              "attack": "</h1><scrIpt>alert(1);</scRipt>",
+              "evidence": "</h1><scrIpt>alert(1);</scRipt>",
+              "otherinfo": "",
+              "request-header": "GET https://api.example.test/search?q=%3C%2Fh1%3E%3CscrIpt%3Ealert%281%29%3B%3C%2FscRipt%3E HTTP/1.1\r\nhost: api.example.test\r\nuser-agent: Mozilla/5.0\r\ncookie: session=7f3c9a1e55d04b2c8a6e\r\n\r\n",
+              "request-body": "",
+              "response-header": "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n",
+              "response-body": "<html><body><h1>Results for </h1><scrIpt>alert(1);</scRipt></h1></body></html>"
+            }
+          ],
+          "count": "1",
+          "solution": "<p>Phase: Architecture and Design</p><p>Use a vetted library or framework that does not allow this weakness to occur.</p>",
+          "otherinfo": "",
+          "reference": "<p>https://owasp.org/www-community/attacks/xss/</p><p>https://cwe.mitre.org/data/definitions/79.html</p>",
+          "cweid": "79",
+          "wascid": "8",
+          "sourceid": "12"
+        },
+        {
+          "pluginid": "10038",
+          "alertRef": "10038-1",
+          "alert": "Content Security Policy (CSP) Header Not Set",
+          "name": "Content Security Policy (CSP) Header Not Set",
+          "riskcode": "2",
+          "confidence": "3",
+          "riskdesc": "Medium (High)",
+          "desc": "<p>Content Security Policy (CSP) is an added layer of security that helps to detect and mitigate certain types of attacks.</p>",
+          "instances": [
+            {
+              "uri": "https://api.example.test/account/settings",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": "",
+              "otherinfo": ""
+            },
+            {
+              "uri": "https://api.example.test/",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": "",
+              "otherinfo": ""
+            },
+            {
+              "uri": "https://cdn.example-assets.net/app.js",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": "",
+              "otherinfo": ""
+            }
+          ],
+          "count": "3",
+          "solution": "<p>Ensure that your web server, application server, load balancer, etc. is configured to set the Content-Security-Policy header.</p>",
+          "otherinfo": "",
+          "reference": "<p>https://developer.mozilla.org/en-US/docs/Web/Security/CSP/Introducing_Content_Security_Policy</p>",
+          "cweid": "693",
+          "wascid": "15",
+          "sourceid": "1"
+        },
+        {
+          "pluginid": "10096",
+          "alertRef": "10096",
+          "alert": "Timestamp Disclosure - Unix",
+          "name": "Timestamp Disclosure - Unix",
+          "riskcode": "1",
+          "confidence": "0",
+          "riskdesc": "Low (False Positive)",
+          "desc": "<p>A timestamp was disclosed by the application/web server.</p>",
+          "instances": [
+            {
+              "uri": "https://api.example.test/",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": "1764213631",
+              "otherinfo": ""
+            }
+          ],
+          "count": "1",
+          "solution": "<p>Manually confirm that the timestamp data is not sensitive.</p>",
+          "reference": "",
+          "cweid": "497",
+          "wascid": "13",
+          "sourceid": "1"
+        }
+      ]
+    },
+    {
+      "@name": "https://fonts.example-cdn.net",
+      "@host": "fonts.example-cdn.net",
+      "@port": "443",
+      "@ssl": "true",
+      "alerts": [
+        {
+          "pluginid": "10035",
+          "alertRef": "10035-1",
+          "alert": "Strict-Transport-Security Header Not Set",
+          "name": "Strict-Transport-Security Header Not Set",
+          "riskcode": "1",
+          "confidence": "3",
+          "riskdesc": "Low (High)",
+          "desc": "<p>HTTP Strict Transport Security (HSTS) is a web security policy mechanism.</p>",
+          "instances": [
+            {
+              "uri": "https://fonts.example-cdn.net/inter.woff2",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": "",
+              "otherinfo": ""
+            }
+          ],
+          "count": "1",
+          "solution": "<p>Ensure that your web server is configured to enforce Strict-Transport-Security.</p>",
+          "reference": "<p>https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html</p>",
+          "cweid": "319",
+          "wascid": "15",
+          "sourceid": "1"
+        }
+      ]
+    }
+  ]
+}

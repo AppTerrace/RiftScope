@@ -121,6 +121,9 @@ def test_a_finding_ends_the_case_and_every_step_is_on_record(asked) -> None:
     assert record.model == "fake-model" and len(record.prompt_sha256) == 64
     assert json.loads(record.answer)["oracle"] == "sent_to"
     assert writer.summary(session)["by_end"] == {"finding": 1}
+    # …and what an oracle judged, by the claim: what the coverage matrix
+    # counts as asked (app/methodology.py).
+    assert writer.summary(session)["judged"] == {"redirect": 1}
 
 
 def test_three_steps_that_end_alike_end_the_case_and_the_next_is_opened(asked) -> None:

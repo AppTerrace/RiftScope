@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.responses import JSONResponse
 from sqlalchemy import String, and_, case, cast, func, not_, or_, select
 
-from app import audit, entitlements, notify, sarif, triage
+from app import audit, entitlements, finding_text, notify, sarif, triage
 from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require, require_any
@@ -63,7 +63,7 @@ from app.schemas import (
     RiskAcceptIn,
     SeverityConfirmIn,
 )
-from app.scoping import get_project_or_404, get_target_or_404, visible_projects
+from app.scoping import get_project_or_404, get_target_or_404, is_restricted, visible_projects
 from app.serializers import finding_out, finding_row_out, resolution_guide_out, run_ref_out
 
 router = APIRouter(tags=["findings"])
@@ -340,6 +340,8 @@ def _queue(
                     column.ilike(pattern, escape="\\")
                     for column in (
                         Finding.title,
+                        # The title a person gave an engine's finding.
+                        Finding.title_override,
                         Finding.cwe,
                         Finding.cve,
                         Finding.endpoint,
@@ -538,7 +540,16 @@ def list_scan_findings(scan_id: uuid.UUID, user: Reader, db: DbSession) -> list[
 
 
 def _sarif(
-    db: DbSession, findings: list[Finding], min_severity: Severity, name: str
+    db: DbSession,
+    findings: list[Finding],
+    min_severity: Severity,
+    name: str,
+    *,
+    reader: User,
+    request: Request,
+    of: tuple[str, uuid.UUID],
+    project_id: uuid.UUID | None,
+    target_id: uuid.UUID | None,
 ) -> JSONResponse:
     from app.config import get_settings
 
@@ -550,6 +561,18 @@ def _sarif(
     )
     document = sarif.build(
         findings, targets, public_url=get_settings().public_url, min_severity=min_severity
+    )
+    # Findings taken away as a file: who took which, once an hour each.
+    audit.record_read(
+        db,
+        actor=reader,
+        action="findings.export",
+        entity_type=of[0],
+        entity_id=of[1],
+        project_id=project_id,
+        target_id=target_id,
+        ip=client_ip(request),
+        details={"format": "sarif", "findings": len(document["runs"][0]["results"])},
     )
     return JSONResponse(
         document,
@@ -563,6 +586,7 @@ def scan_findings_sarif(
     scan_id: uuid.UUID,
     user: Reader,
     db: DbSession,
+    request: Request,
     min_severity: Severity = Severity.INFO,
 ) -> JSONResponse:
     """The findings one scan run produced or re-observed, as SARIF 2.1.0 — for
@@ -578,7 +602,17 @@ def scan_findings_sarif(
         stmt = select(Finding).where(
             (Finding.first_scan_id == scan.id) | (Finding.last_scan_id == scan.id)
         )
-    return _sarif(db, list(db.scalars(stmt)), min_severity, f"riftscope-scan-{scan.id}")
+    return _sarif(
+        db,
+        list(db.scalars(stmt)),
+        min_severity,
+        f"riftscope-scan-{scan.id}",
+        reader=user,
+        request=request,
+        of=("scan", scan.id),
+        project_id=scan.project_id,
+        target_id=scan.target_id,
+    )
 
 
 @router.get("/targets/{target_id}/findings.sarif")
@@ -586,16 +620,27 @@ def target_findings_sarif(
     target_id: uuid.UUID,
     user: Reader,
     db: DbSession,
+    request: Request,
     min_severity: Severity = Severity.INFO,
     unresolved: bool = True,
 ) -> JSONResponse:
     """A target's findings as SARIF 2.1.0: those that still need work, or with
     ``unresolved=false`` all of them (the decided ones marked as suppressed)."""
-    get_target_or_404(db, user, target_id)
+    target = get_target_or_404(db, user, target_id)
     stmt = select(Finding).where(Finding.target_id == target_id)
     if unresolved:
         stmt = stmt.where(Finding.status.in_(UNRESOLVED))
-    return _sarif(db, list(db.scalars(stmt)), min_severity, f"riftscope-target-{target_id}")
+    return _sarif(
+        db,
+        list(db.scalars(stmt)),
+        min_severity,
+        f"riftscope-target-{target_id}",
+        reader=user,
+        request=request,
+        of=("target", target_id),
+        project_id=target.project_id,
+        target_id=target_id,
+    )
 
 
 @router.get("/assignees", response_model=list[AssigneeOut])
@@ -633,8 +678,9 @@ def _get_finding(
 
 
 @router.get("/findings/{finding_id}", response_model=FindingOut)
-def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOut:
+def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession, request: Request) -> FindingOut:
     finding = _get_finding(db, user, finding_id)
+    _read(db, user, request, finding, "finding.read")
     out = finding_out(finding, viewer=user)
     target = db.get(Target, finding.target_id)
     if target is not None:
@@ -645,7 +691,35 @@ def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOu
     out.last_seen_by = run_ref_out(runs.get(finding.last_scan_id) if finding.last_scan_id else None)
     apk = ApkScope(db, {finding.target_id} if finding.engine == ScanEngine.APK else set())
     out.latest_run = latest_run(finding, latest_scans(db, {finding.target_id}), apk)
+    if finding.imported_by and not is_restricted(user):
+        # Who imported it, by name: the team's, not the client's, to read.
+        out.imported_by_name = (
+            db.scalar(select(User.name).where(User.id == finding.imported_by)) or "A team member"
+        )
     return out
+
+
+def _read(
+    db: DbSession,
+    user: User,
+    request: Request,
+    finding: Finding,
+    action: str,
+    details: dict | None = None,
+) -> None:
+    """That ``user`` read ``finding`` (or its proof): a line of the audit log,
+    once an hour per reader (app/audit.py, ``record_read``)."""
+    audit.record_read(
+        db,
+        actor=user,
+        action=action,
+        entity_type="finding",
+        entity_id=finding.id,
+        project_id=finding.project_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details=details,
+    )
 
 
 # What a finding's history shows of an audit entry's details: what moved and
@@ -668,8 +742,24 @@ _HISTORY_DETAILS = frozenset(
         "expired_on",
         "provider",
         "key",
+        # A change to its text, a file attached or removed, a CVSS 3.1 rating
+        # (app/routers/finding_work.py), and another tool's result that named
+        # it (app/routers/finding_import.py).
+        "filename",
+        "caption",
+        "size",
+        "sha256",
+        "vector",
+        "band",
+        "previous",
+        "tool",
+        # A retest a person did by hand: what it came to (app/retests.py).
+        "outcome",
     }
 )
+# What a field was and became: for the team. A client viewer is told which
+# fields changed, not what an earlier draft said.
+_HISTORY_TEAM_DETAILS = frozenset({"before", "after"})
 _HISTORY_LIMIT = 200
 
 
@@ -701,6 +791,8 @@ def finding_history(
                 AuditLog.project_id == finding.project_id,
                 AuditLog.entity_type == "finding",
                 AuditLog.entity_id == str(finding.id),
+                # What changed, not who read it.
+                AuditLog.action.not_in(audit.READ_ACTIONS),
             )
             .order_by(AuditLog.id.desc())
             .limit(_HISTORY_LIMIT)
@@ -725,7 +817,11 @@ def finding_history(
     out = []
     for e in entries:
         raw = e.details or {}
-        shown: dict[str, object] = {k: v for k, v in raw.items() if k in _HISTORY_DETAILS}
+        shown: dict[str, object] = {
+            k: v
+            for k, v in raw.items()
+            if k in _HISTORY_DETAILS or (k in _HISTORY_TEAM_DETAILS and not is_restricted(user))
+        }
         if "assignee_id" in raw:
             # The person it was given to, by name; "" when it was unassigned.
             shown["assignee"] = name_of(_as_uuid(raw["assignee_id"]))
@@ -757,10 +853,13 @@ def _exchanges(db: DbSession, finding_id: uuid.UUID) -> list[FindingExchange]:
 
 
 @router.get("/findings/{finding_id}/proof", response_model=FindingProofOut)
-def get_finding_proof(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingProofOut:
+def get_finding_proof(
+    finding_id: uuid.UUID, user: Reader, db: DbSession, request: Request
+) -> FindingProofOut:
     """The requests and answers that showed the finding, as the scan sent and
     got them — masked — and whether a screenshot was kept."""
     finding = _get_finding(db, user, finding_id)
+    _read(db, user, request, finding, "finding.proof_read")
     rows = []
     for row in _exchanges(db, finding.id):
         out = FindingExchangeOut.model_validate(row)
@@ -785,12 +884,15 @@ def get_finding_steps(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Fin
 
 
 @router.get("/findings/{finding_id}/proof.har")
-def get_finding_proof_har(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Response:
+def get_finding_proof_har(
+    finding_id: uuid.UUID, user: Reader, db: DbSession, request: Request
+) -> Response:
     """The same as an HTTP Archive, for a proxy or a browser's developer tools."""
     finding = _get_finding(db, user, finding_id)
     rows = _exchanges(db, finding.id)
     if not rows:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No request was kept for this finding")
+    _read(db, user, request, finding, "finding.proof_read")
     return JSONResponse(
         exchanges.har(rows),
         headers={
@@ -801,12 +903,15 @@ def get_finding_proof_har(finding_id: uuid.UUID, user: Reader, db: DbSession) ->
 
 
 @router.get("/findings/{finding_id}/screenshot")
-def get_finding_screenshot(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Response:
+def get_finding_screenshot(
+    finding_id: uuid.UUID, user: Reader, db: DbSession, request: Request
+) -> Response:
     """What the scan's browser showed when it witnessed the finding."""
     finding = _get_finding(db, user, finding_id)
     shot = db.scalar(select(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
     if shot is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No screenshot was kept for this finding")
+    _read(db, user, request, finding, "finding.proof_read")
     return Response(
         shot.data,
         media_type=shot.content_type,
@@ -841,6 +946,10 @@ def create_manual_finding(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "CVE ids look like CVE-2021-41773"
         )
+    try:
+        case = finding_text.test_case(body.test_case_id)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     unique = hashlib.sha256(f"manual|{target_id}|{body.title}|{uuid.uuid4()}".encode()).hexdigest()
     finding = Finding(
         project_id=target.project_id,
@@ -865,6 +974,12 @@ def create_manual_finding(
         severity_confirmed=bool(body.cvss4_vector),
         priority=triage.propose_priority(severity, body.confidence),
         last_seen_at=datetime.now(UTC),
+        # What a person writes beside the description (app/finding_text.py).
+        steps_to_reproduce=finding_text.mask(body.steps_to_reproduce),
+        impact=body.impact,
+        tester_remediation=body.tester_remediation,
+        tester_references=[r.model_dump() for r in body.tester_references],
+        test_case_id=case,
     )
     db.add(finding)
     db.flush()
@@ -1110,11 +1225,10 @@ def _start_retest(
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     finding = _get_finding(db, actor, finding_id, to_change=True)
-    if finding.is_manual or not retest_mod.is_retestable(finding):
+    if why := retest_mod.why_not(finding):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            "This finding has no automated check to retest (a manual finding, or one of "
-            "an engine that has no check to run for one finding)",
+            f"The engine has no automated check to retest this finding by itself: {why}",
         )
     if not triage.is_active(finding.status):
         raise HTTPException(status.HTTP_409_CONFLICT, "Only an open finding can be retested")
@@ -1181,7 +1295,12 @@ def _start_retest(
             adb.commit()
 
     retest_mod.launch_retest(
-        finding.id, prior, get_sessionmaker(), on_done=_audit_done, verify=verify
+        finding.id,
+        prior,
+        get_sessionmaker(),
+        on_done=_audit_done,
+        verify=verify,
+        started_by=actor_id,
     )
     return finding_out(db.get(Finding, finding.id))
 
@@ -1192,7 +1311,12 @@ def _start_retest(
 def risk_accept(
     finding_id: uuid.UUID, body: RiskAcceptIn, actor: RiskAccepter, db: DbSession, request: Request
 ) -> FindingOut:
-    """Accept the risk with a required expiry and the approver on record."""
+    """Accept the risk with a required expiry and the approver on record.
+
+    ``on_behalf_of`` names the client's person the risk is accepted for, as
+    stated to the approver: with it a letter may say the client accepted, and
+    quotes it; without it the record, and every report, says only that the
+    approver did (app/reporting/firm.py)."""
     finding = _get_finding(db, actor, finding_id, to_change=True)
     if body.until <= date.today():
         raise HTTPException(
@@ -1206,8 +1330,14 @@ def risk_accept(
     finding.status = FindingStatus.RISK_ACCEPTED
     finding.risk_accepted_until = body.until
     finding.risk_accepted_by = actor.id
+    # Written with every acceptance, so one made without it never keeps the
+    # name of an earlier one.
+    finding.risk_accepted_on_behalf_of = body.on_behalf_of
     finding.triage_note = body.reason or finding.triage_note
     finding.triaged_by = actor.id
+    details = {"until": body.until.isoformat(), "reason": body.reason}
+    if body.on_behalf_of:
+        details["on_behalf_of"] = body.on_behalf_of
     audit.record(
         db,
         actor=actor,
@@ -1217,7 +1347,7 @@ def risk_accept(
         project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
-        details={"until": body.until.isoformat(), "reason": body.reason},
+        details=details,
     )
     db.commit()
     return finding_out(finding)

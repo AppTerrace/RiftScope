@@ -40,6 +40,9 @@ const EMPTY = {
   param: "",
   evidence: "",
   cvss4_vector: "",
+  // The testing-guide case it belongs to ("WSTG-INPV-05"): given by a page
+  // that records a finding from a case; edited afterwards on the finding.
+  test_case_id: "",
 };
 
 /** The targets a finding can be recorded on, by project: a closed project's

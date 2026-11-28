@@ -10,6 +10,7 @@ import {
   Plus,
   Power,
   Search,
+  ShieldOff,
   Trash2,
   UserRoundX,
 } from "lucide-react";
@@ -130,6 +131,7 @@ export function UsersPage() {
   const [roleChange, setRoleChange] = useState<{ user: UserRow; role: Role } | null>(null);
   const [orgChange, setOrgChange] = useState<UserRow | null>(null);
   const [resetting, setResetting] = useState<UserRow | null>(null);
+  const [resettingFactor, setResettingFactor] = useState<UserRow | null>(null);
 
   const update = useMutation({
     mutationFn: (v: { user: UserRow; body: UserChange }) => api.patch<UserRow>(`/users/${v.user.id}`, v.body),
@@ -342,6 +344,7 @@ export function UsersPage() {
                         <div className="flex gap-1">
                           {u.sso_linked && <Badge tone="outline" mono>sso</Badge>}
                           {u.has_password && <Badge tone="outline" mono>password</Badge>}
+                          {u.second_factor && <Badge tone="outline" mono>2fa</Badge>}
                           {!u.sso_linked && !u.has_password && <span className="text-xs whitespace-nowrap text-fg-subtle">Awaiting SSO</span>}
                         </div>
                       </Td>
@@ -391,6 +394,11 @@ export function UsersPage() {
                               {!isSelf && (
                                 <DropdownMenuItem onSelect={() => setResetting(u)}>
                                   <LockKeyhole /> Reset password…
+                                </DropdownMenuItem>
+                              )}
+                              {!isSelf && u.second_factor && (
+                                <DropdownMenuItem onSelect={() => setResettingFactor(u)}>
+                                  <ShieldOff /> Reset second factor…
                                 </DropdownMenuItem>
                               )}
                               <DropdownMenuItem
@@ -524,7 +532,58 @@ export function UsersPage() {
       <Dialog open={!!resetting} onOpenChange={(o) => !o && setResetting(null)}>
         {resetting && <ResetPasswordForm key={resetting.id} user={resetting} />}
       </Dialog>
+
+      <Dialog open={!!resettingFactor} onOpenChange={(o) => !o && setResettingFactor(null)}>
+        {resettingFactor && (
+          <ResetSecondFactorForm
+            key={resettingFactor.id}
+            user={resettingFactor}
+            onDone={() => setResettingFactor(null)}
+          />
+        )}
+      </Dialog>
     </div>
+  );
+}
+
+/** Taking someone's second factor away, for a lost phone and lost recovery
+ *  codes. Their sessions end; they sign in with the password alone and set up
+ *  a new factor. */
+function ResetSecondFactorForm({ user, onDone }: { user: UserRow; onDone: () => void }) {
+  const qc = useQueryClient();
+  const reset = useMutation({
+    mutationFn: () => api.post<void>(`/users/${user.id}/second-factor/reset`),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["users"] });
+      onDone();
+      toast(`Second factor of ${nameOf(user)} reset`, {
+        tone: "success",
+        description: "Their password alone signs them in until they set up a new one.",
+      });
+    },
+  });
+  return (
+    <DialogContent
+      title={`Reset the second factor of ${nameOf(user)}?`}
+      description="Their sessions end now. Their password alone signs them in until they set up a new factor. Recorded in the audit log."
+      footer={
+        <>
+          <DialogClose asChild>
+            <Button size="sm">Cancel</Button>
+          </DialogClose>
+          <Button size="sm" variant="danger" loading={reset.isPending} onClick={() => reset.mutate()}>
+            Reset second factor
+          </Button>
+        </>
+      }
+    >
+      <Person user={user} />
+      {reset.isError && (
+        <p role="alert" className="mt-3 border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
+          {(reset.error as ApiError).message}
+        </p>
+      )}
+    </DialogContent>
   );
 }
 

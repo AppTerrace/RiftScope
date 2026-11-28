@@ -4,6 +4,22 @@ For the person who runs the server. It covers a first installation with Docker
 Compose and what to do afterwards; `deploy/README.md` is the reference for
 every setting, the air-gapped installation and Coolify.
 
+## One installation, one testing firm
+
+An installation is for the people of one firm that tests. Its Admins, Leads
+and Testers see every client organization in it, and its settings — the scan
+configuration, the kill switch, the queue, the audit log, the notification
+channels — are the installation's, not a client's. A client's own people are
+given the *Client viewer* or *Developer* role, each pinned to their
+organization, and see nothing else.
+
+Do not share one installation between two firms that test, or hand a client's
+staff a tester's role in an installation that holds other clients: for that,
+run an installation each. Where an installation tests systems that are not
+its operator's own, set `RS_SCAN_DENIED_NETWORKS` to the installation's own
+networks (`deploy/README.md`), so that no project's switch for private
+addresses can turn a scan inward.
+
 ## What you need
 
 - A Linux host with Docker and the Compose plugin. Plan for 4 CPU cores, 8 GB
@@ -77,8 +93,14 @@ forbids that; scans then say that their browser did not start.
 - **Content.** Nuclei needs templates and the CVE checks need their database:
   install a content bundle on the same page, or let it check the vendor's
   Update Server (`RS_UPDATE_SERVER_URL`).
-- **People.** Add users under **Admin → Users**, or connect single sign-on
-  (`RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID`, `RS_OIDC_CLIENT_SECRET`).
+- **People.** Add users under **Admin → Users**, or connect single sign-on:
+  OpenID Connect (`RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID`,
+  `RS_OIDC_CLIENT_SECRET`) or SAML (`RS_SAML_IDP_ENTITY_ID`,
+  `RS_SAML_IDP_SSO_URL`, `RS_SAML_IDP_CERTIFICATE`; https only).
+  **Admin → Sign-in** gives roles by the provider's groups.
+  `RS_REQUIRE_SECOND_FACTOR=true` asks every account that has a password to
+  set up a code from an authenticator app before anything else
+  (`deploy/README.md`, *Sign-in*).
 - **Mail.** `RS_SMTP_HOST` and its companions, then a channel under
   **Admin → Notifications**.
 
@@ -107,6 +129,48 @@ forbids that; scans then say that their browser did not start.
 Each of these is described in full in `deploy/README.md`, *Backup, restore and
 upgrade*.
 
+## Send the audit log to a SIEM
+
+The audit log records every plan, approval, start, stop and decision, and who
+opened which finding, read its proof or an attached file, exported findings or
+downloaded a report (once an hour per person and thing read; every download
+of a report). To keep a copy where RiftScope cannot change it, name your
+collector's HTTP input:
+
+```bash
+RS_AUDIT_FORWARD_URL=https://siem.example.com:8088/services/collector/raw
+RS_AUDIT_FORWARD_AUTHORIZATION="Splunk <token>"
+```
+
+Once a minute the new entries are POSTed there as lines of JSON
+(`application/x-ndjson`), oldest first, the same lines
+`GET /api/audit/export` hands over. An entry is sent again until the
+collector answers 2xx, so none is lost and none arrives out of order; a
+collector that fails is asked again after a wait that doubles, up to an hour.
+The system check says how it stands. A redirect is not followed. A key that
+goes in another header: `RS_AUDIT_FORWARD_HEADER=X-Api-Key`. A collector inside
+the network over plain HTTP: `RS_AUDIT_FORWARD_ALLOW_HTTP=true`. A private CA:
+`RS_AUDIT_FORWARD_CA_FILE`. A collector named for the first time gets the
+whole log; `RS_AUDIT_FORWARD_START=now` starts it at the newest entry.
+
+The collector can check that nothing was changed or left out. Each line holds
+`prev_hash` and `hash`; the first entry's `prev_hash` is `genesis`:
+
+```python
+import hashlib, json
+
+def check(lines):  # the lines, oldest first, as parsed JSON
+    previous = "genesis"
+    for line in lines:
+        fields = {k: line[k] for k in ("actor_id", "actor_email", "action",
+                  "entity_type", "entity_id", "target_id", "ip", "details")}
+        fields["created_at"], fields["engagement_id"] = line["at"], line["project_id"]
+        body = json.dumps(fields, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(f"{previous}\n{body}".encode()).hexdigest()
+        assert line["prev_hash"] == previous and line["hash"] == digest, line["id"]
+        previous = line["hash"]
+```
+
 ## If something is wrong
 
 | What you see | Where to look |
@@ -114,6 +178,9 @@ upgrade*.
 | A scan's checks end *Incomplete* or *Not available* | **Admin → System check**; then the ⓘ beside the check on the scan's page (administrators only), which shows what the run recorded. |
 | Approved scans stay *Queued* | The scanner is not running: `docker compose ps worker`, `docker compose logs worker`. |
 | Nobody can sign in after a restart | `docker compose logs api`: the API refuses to start on a placeholder `RS_SECRET_KEY`. |
+| Someone lost the phone with their codes | They sign in with a recovery code; without one, **Admin → Users** → *Reset second factor*. The last administrator: `docker compose exec api python -m app.second_factor reset <email>`. |
+| Every authenticator app's codes are refused | `RS_SECRET_KEY` changed since the factors were set up: recovery codes still work; reset the factors. |
+| SAML sign-in ends at "Single sign-on didn't complete" | `docker compose logs api` names what the answer lacked (*SAML answer refused: …*). RiftScope must be on https. |
 | A deploy stops with "opening seccomp profile failed" | `RS_SECCOMP_PROFILE` names a file that is not there. Point it at `deploy/seccomp-chromium.json`, or set it to `builtin`. |
 
 When asking for help, quote the version and build from the account menu →

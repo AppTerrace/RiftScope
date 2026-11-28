@@ -156,6 +156,11 @@ IDP_FORM = """<!doctype html><html><head><title>Identity provider</title></head>
 class Sso:
     asks_code: bool = False
     code: str = ""  # the one-time code the instance takes, when it asks for one
+    # What the application's request to the identity provider carries beside
+    # the address to come back to: the parameters of an authorization request
+    # (response_type, client_id, state …), for the tests of how a sign-in is
+    # read (app/scanning/signin_flow.py). Empty: none, as before.
+    authorize_with: dict[str, str] = field(default_factory=dict)
     port: int = 0
     idp_port: int = 0
     tokens: set[str] = field(default_factory=set)
@@ -237,7 +242,13 @@ def _handler(sso: Sso, role: str) -> type[http.server.BaseHTTPRequestHandler]:
                 return self._json(401, error="sign in first")
             if parts.path == "/sso/start":
                 back = quote(f"{sso.url}/sso/callback", safe="")
-                return self._send(302, headers={"Location": f"{sso.idp}/authorize?return={back}"})
+                more = "".join(
+                    f"&{quote(k, safe='')}={quote(v, safe='')}"
+                    for k, v in sso.authorize_with.items()
+                )
+                return self._send(
+                    302, headers={"Location": f"{sso.idp}/authorize?return={back}{more}"}
+                )
             if parts.path == "/sso/callback":
                 code = query.get("code", [""])[0]
                 if code not in sso.grants:

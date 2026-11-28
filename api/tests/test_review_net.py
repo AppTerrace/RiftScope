@@ -48,6 +48,7 @@ from app.scanning.transport import (
     RequestBudgetExhausted,
     ScanHalted,
     ScopedHttpClient,
+    SessionGone,
     path_is_excluded,
 )
 
@@ -823,11 +824,17 @@ def test_a_session_that_cannot_be_brought_back_stays_lost_and_stops_trying() -> 
     client = _client(sender, auth=AuthSession(_form_spec(prefetch_login=False), BASE))
     client.prepare()
     state["alive"] = False
-    statuses = {client.get(f"{BASE}/p{i}").status for i in range(40)}
+    statuses: set[int] = set()
+    # It is tried again, and not without end — and then nothing more is asked:
+    # what a scan asks after that it asks as nobody (SessionGone).
+    with pytest.raises(SessionGone) as gone:
+        for i in range(40):
+            statuses.add(client.get(f"{BASE}/p{i}").status)
     assert statuses == {401}
-    assert state["login_posts"] == 1 + MAX_RELOGINS  # tried again, and not without end
+    assert state["login_posts"] == 1 + MAX_RELOGINS
     assert client.session_state == "lost" and client.session_unstable
     assert client.session_note.startswith("session lost at request 2: re-login failed")
+    assert "nothing more was asked without it" in gone.value.reached
 
 
 def test_a_request_with_a_body_is_not_sent_again_after_a_fresh_login() -> None:

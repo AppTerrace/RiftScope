@@ -67,6 +67,9 @@ def _say(verdicts: dict[str, dict[str, str]], rule: Mapping[str, Any], verdict: 
     verdicts[str(rule.get("id"))] = {
         "verdict": verdict,
         "number": str(rule.get("number", "")),
+        # Which kind of rule it is: the coverage matrix reads it
+        # (app/methodology.py).
+        "kind": str(rule.get("kind") or ""),
         **{k: v[:300] for k, v in more.items() if v},
     }
 
@@ -89,12 +92,17 @@ def _by_label(accounts: Sequence[Account]) -> dict[str, Account]:
     return out
 
 
+# How the evidence of a finding of this check begins: what tells it from the
+# access matrix's own, which it is filed with.
+QUOTES = "Design rule "
+
+
 def _quoted(rule: Mapping[str, Any]) -> str:
     where = str(rule.get("section") or "")
     page = rule.get("page") or 0
     said = str(rule.get("quote") or rule.get("statement") or "")[:300]
     place = f" ({where}" + (f", page {page}" if page else "") + ")" if where else ""
-    return f'Design rule {rule.get("number")}: "{said}"{place}'
+    return f'{QUOTES}{rule.get("number")}: "{said}"{place}'
 
 
 def _refused(resp: ScopedResponse | None) -> bool:

@@ -8,6 +8,7 @@ import { toastStore } from "@/lib/toast";
 import type { Report } from "@/lib/types";
 import type { AiProposal } from "@/lib/types_ext";
 import { renderApp, stubApi } from "@/test/harness";
+import { DRAFT, RELEASED } from "@/test/reports";
 import { ReportsPanel } from "./ReportsPanel";
 
 const REPORT = {
@@ -26,6 +27,7 @@ const REPORT = {
   generated_by_name: "Lead",
   created_at: "2026-11-01T00:00:00Z",
   up_to_date: true,
+  ...RELEASED,
 } as Report;
 
 function renderPanel(permissions: string[], reports: Report[] = [REPORT]) {
@@ -34,7 +36,9 @@ function renderPanel(permissions: string[], reports: Report[] = [REPORT]) {
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? "GET"} ${url}${typeof init?.body === "string" ? ` ${init.body}` : ""}`);
-      const body = init?.method === "POST" ? { ...REPORT, id: "new" } : reports;
+      // What people wrote for the reports and who tested: nothing yet.
+      const written = /\/(report-texts|testers)$/.test(url);
+      const body = init?.method === "POST" ? { ...REPORT, id: "new" } : written ? [] : reports;
       return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
     }),
   );
@@ -270,5 +274,184 @@ describe("ReportsPanel · an AI executive summary", () => {
     renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "ai:propose"] });
     await screen.findByRole("link", { name: /Download riftscope-acme/ });
     await vi.waitFor(() => expect(screen.queryByRole("group", { name: "AI executive summary" })).not.toBeInTheDocument());
+  });
+});
+
+describe("ReportsPanel · draft, release and versions", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function serve(reports: Report[]) {
+    return stubApi((method, path) => {
+      if (path === "/projects/p1/reports") return reports;
+      if (path === "/projects/p1/report-texts" || path === "/projects/p1/testers") return [];
+      if (method === "POST" && path === "/reports/r1/release") return { ...REPORT, ...RELEASED, version: 2 };
+      return undefined;
+    });
+  }
+
+  it("shows a draft as a draft and releases it only after asking", async () => {
+    const calls = serve([{ ...REPORT, ...DRAFT, version: 2 }]);
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "reports:generate", "reports:release"] });
+    const table = within(await screen.findByRole("table", { name: "Latest reports" }));
+    const row = within(table.getByText("Executive summary").closest("tr")!);
+    expect(row.getByText("Draft")).toBeInTheDocument();
+    expect(row.getByText("v2")).toBeInTheDocument();
+
+    await userEvent.click(row.getByRole("button", { name: "Release" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Release this report?" }));
+    // What releasing does is said before it is done.
+    expect(dialog.getByText(/Client viewers will be able to read and download it/)).toBeInTheDocument();
+    expect(calls).not.toContain("POST /reports/r1/release");
+    await userEvent.click(dialog.getByRole("button", { name: "Release report" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /reports/r1/release"));
+    expect(toastStore.getSnapshot()).toContainEqual(
+      expect.objectContaining({ title: "Report released", description: "Executive summary · PDF · v2" }),
+    );
+  });
+
+  it("does not offer Release for a released report, nor for a draft the reader may not release", async () => {
+    serve([REPORT, { ...REPORT, id: "t1", kind: "technical", ...DRAFT, releasable: false, superseded: true }]);
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "reports:generate"] });
+    const table = within(await screen.findByRole("table", { name: "Latest reports" }));
+    const released = within(table.getByText("Executive summary").closest("tr")!);
+    expect(released.getByText("Released")).toBeInTheDocument();
+    const replaced = within(table.getByText("Technical report").closest("tr")!);
+    expect(replaced.getByText("Draft · replaced")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Release" })).not.toBeInTheDocument();
+  });
+
+  it("calls the letter what the document is headed: a status letter while findings were open", async () => {
+    serve([
+      { ...REPORT, id: "c1", kind: "closure", title: "Assessment Status Letter" },
+      { ...REPORT, id: "c2", kind: "closure", lang: "id", title: "Surat Penutupan Penilaian" },
+    ]);
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read"] });
+    expect(await screen.findByText("Status letter")).toBeInTheDocument();
+    expect(screen.getByText("Closure letter")).toBeInTheDocument();
+  });
+});
+
+describe("ReportsPanel · what a person writes, and who tested", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const TEXT = {
+    section: "conclusion",
+    lang: "en",
+    text: "Retest after the fix.",
+    written_by_name: "Lia Lead",
+    updated_at: "2026-11-20T10:00:00Z",
+    from_proposal_id: null,
+  };
+  const AI_DRAFT = {
+    proposal_id: "ai1",
+    text: "Acme was assessed.\n\n- 1 open high finding",
+    approved_by_name: "Lia Lead",
+    approved_at: "2026-11-19T10:00:00Z",
+    mode: "heuristic",
+  };
+
+  function serve() {
+    const sent: { path: string; body: unknown }[] = [];
+    const calls = stubApi((method, path, body) => {
+      if (path === "/projects/p1/reports") return [REPORT];
+      if (path === "/projects/p1/report-texts" && method === "GET") return [TEXT];
+      if (path === "/projects/p1/report-texts/ai-draft") return AI_DRAFT;
+      if (path === "/projects/p1/testers" && method === "GET") return [];
+      if (path === "/projects/p1/testers/candidates") return [{ id: "u1", name: "Tomi Tester", role: "Tester" }];
+      if (method === "PUT" || method === "POST") {
+        sent.push({ path, body });
+        return method === "PUT"
+          ? { ...TEXT, section: "executive_summary" }
+          : { id: "pt1", user_id: "u1", name: "Tomi Tester", account_role: "Tester", role_in_test: "", qualifications: "" };
+      }
+      return undefined;
+    });
+    return { calls, sent };
+  }
+
+  it("says how each text stands, for whoever generates reports only", async () => {
+    serve();
+    const writer = renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "reports:generate"] });
+    const content = within(await screen.findByRole("group", { name: "Report content" }));
+    expect(await content.findByText("Written · English")).toBeInTheDocument(); // the conclusion
+    expect(content.getByText("Generated from counts")).toBeInTheDocument(); // the executive summary
+    expect(content.getByText("The engine's records only")).toBeInTheDocument(); // limitations
+    expect(content.getByText("None listed")).toBeInTheDocument(); // testers
+    // How it works is behind the tip, not on the panel.
+    expect(content.getByRole("button", { name: "About what a person writes" })).toBeInTheDocument();
+    writer.unmount();
+
+    const { calls } = serve();
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read"] });
+    await screen.findByRole("link", { name: /Download riftscope-acme/ });
+    expect(screen.queryByRole("group", { name: "Report content" })).not.toBeInTheDocument();
+    expect(calls).not.toContain("GET /projects/p1/report-texts");
+  });
+
+  it("takes the AI draft as a start and saves nothing until the person does", async () => {
+    const { sent } = serve();
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "reports:generate"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Write Executive summary" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Executive summary" }));
+    const box = dialog.getByRole("textbox", { name: "Executive summary · English" });
+    expect(box).toHaveValue("");
+    expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await userEvent.click(await dialog.findByRole("button", { name: "Start from the AI draft" }));
+    expect(box).toHaveValue(AI_DRAFT.text);
+    expect(sent).toEqual([]); // in the box, in no report
+
+    await userEvent.type(box, " Reviewed.");
+    await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      path: "/projects/p1/report-texts/executive_summary/en",
+      body: { text: `${AI_DRAFT.text} Reviewed.`, from_proposal_id: "ai1" },
+    });
+  });
+
+  it("writes each language on its own, and removes a text", async () => {
+    const { sent } = serve();
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "reports:generate"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Write Conclusion" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Conclusion" }));
+    expect(dialog.getByRole("textbox", { name: "Conclusion · English" })).toHaveValue("Retest after the fix.");
+    expect(dialog.getByText(/^Saved by Lia Lead/)).toBeInTheDocument();
+    // No AI draft is offered for a conclusion.
+    expect(dialog.queryByRole("button", { name: "Start from the AI draft" })).not.toBeInTheDocument();
+
+    await userEvent.click(dialog.getByRole("radio", { name: "Indonesian" }));
+    const box = dialog.getByRole("textbox", { name: "Conclusion · Indonesian" });
+    expect(box).toHaveValue("");
+    await userEvent.type(box, "Uji ulang setelah perbaikan.");
+    await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      path: "/projects/p1/report-texts/conclusion/id",
+      body: { text: "Uji ulang setelah perbaikan.", from_proposal_id: null },
+    });
+
+    await userEvent.click(dialog.getByRole("radio", { name: "English" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ path: "/projects/p1/report-texts/conclusion/en", body: { text: "", from_proposal_id: null } });
+  });
+
+  it("lists a tester from the accounts that test", async () => {
+    const { sent } = serve();
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "reports:generate"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Edit testers" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Testers" }));
+    expect(dialog.getByRole("button", { name: "Add tester" })).toBeDisabled();
+    await userEvent.click(dialog.getByRole("combobox", { name: "Add a tester" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Tomi Tester/ }));
+    await userEvent.type(dialog.getByRole("textbox", { name: "Role in the test" }), "Lead tester");
+    await userEvent.type(dialog.getByRole("textbox", { name: "Qualifications" }), "OSCP");
+    await userEvent.click(dialog.getByRole("button", { name: "Add tester" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      path: "/projects/p1/testers",
+      body: { user_id: "u1", role_in_test: "Lead tester", qualifications: "OSCP" },
+    });
   });
 });

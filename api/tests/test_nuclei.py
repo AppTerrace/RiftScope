@@ -766,15 +766,28 @@ def test_the_host_is_checked_only_where_the_scan_names_one() -> None:
     assert nuclei_screen.judge(own, host="APP.example.")[0] is None
 
 
-def test_a_host_header_is_left_to_the_template() -> None:
-    """Over HTTPS Nuclei connects to the target and sends the header inside:
-    that is a test of the target, and it runs."""
-    raw = HTTP_TEMPLATE.replace(
-        '  - method: GET\n    path:\n      - "{{BaseURL}}/"\n',
-        "  - raw:\n      - |\n        GET / HTTP/1.1\n        Host: other.example\n\n",
+def test_a_host_header_that_names_another_site_holds_the_template_back() -> None:
+    """Over HTTPS Nuclei connects to the target and sends the header inside,
+    where the scope proxy cannot read it. An address often serves more sites
+    than the target: a request under another name is asked of one of them,
+    which nobody authorized (SAF-14). A header that names the target, or a
+    name not known before the template runs, is the template's own business."""
+
+    def raw(host: str) -> str:
+        return HTTP_TEMPLATE.replace(
+            '  - method: GET\n    path:\n      - "{{BaseURL}}/"\n',
+            f"  - raw:\n      - |\n        GET / HTTP/1.1\n        Host: {host}\n\n",
+        )
+
+    assert "Host: other.example" in raw("other.example")
+    assert nuclei_screen.judge(raw("other.example"), host="app.example")[0] == (
+        nuclei_screen.OTHER_HOST
     )
-    assert "Host: other.example" in raw
-    assert nuclei_screen.judge(raw, host="app.example")[0] is None
+    assert nuclei_screen.judge(raw("app.example"), host="app.example")[0] is None
+    assert nuclei_screen.judge(raw("{{Hostname}}"), host="app.example")[0] is None
+    assert nuclei_screen.judge(raw("{{interactsh-url}}"), host="app.example")[0] is None
+    # Where the scan names no host, there is nothing to hold it against.
+    assert nuclei_screen.judge(raw("other.example"))[0] is None
 
 
 def test_another_reason_not_to_run_is_the_one_given() -> None:

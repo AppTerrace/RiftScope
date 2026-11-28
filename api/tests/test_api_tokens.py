@@ -260,6 +260,9 @@ def test_admin_lists_and_revokes_any_token_others_cannot(client, db, make_user, 
 HUMAN_ONLY = {
     ("POST", "/api/scans/{scan_id}/approve"),
     ("POST", "/api/scans/{scan_id}/reject"),
+    # The code a running scan waits for at its sign-in: one that was sent to
+    # a person is typed by a person.
+    ("POST", "/api/scans/{scan_id}/sign-in-code"),
     ("POST", "/api/targets/{target_id}/verify/letter/approve"),
     ("POST", "/api/projects/{project_id}/verify/letter/{document_id}/approve"),
     ("POST", "/api/ai/proposals/{proposal_id}/approve"),
@@ -271,6 +274,12 @@ HUMAN_ONLY = {
     # Approving an engagement approves every round that stays inside it.
     ("POST", "/api/pentests/{pentest_id}/engagement/approve"),
     ("POST", "/api/findings/{finding_id}/risk-accept"),
+    # Not an approval, but a statement under a person's name that they
+    # retested a finding by hand, and it moves the finding.
+    ("POST", "/api/findings/{finding_id}/retests"),
+    # Not an approval, but it cannot be undone: removing a finding a person
+    # wrote takes a signed-in Lead or Admin and a reason.
+    ("DELETE", "/api/findings/{finding_id}"),
     ("POST", "/api/projects/{project_id}/destructive-authorization"),
     ("POST", "/api/system/resume"),
     ("POST", "/api/users"),
@@ -278,6 +287,16 @@ HUMAN_ONLY = {
     ("DELETE", "/api/users/{user_id}"),
     # A new password, shown once: only a signed-in admin sets one.
     ("POST", "/api/users/{user_id}/reset-password"),
+    # Taking someone's second factor away: a signed-in admin, as above.
+    ("POST", "/api/users/{user_id}/second-factor/reset"),
+    # Which groups of the identity provider give which role: managing users.
+    ("PUT", "/api/sign-in/group-mapping"),
+    # A person's own second factor: set up, confirmed, renewed, turned off by
+    # the person, with their password, never by a token of theirs.
+    ("POST", "/api/auth/second-factor/enrol"),
+    ("POST", "/api/auth/second-factor/confirm"),
+    ("POST", "/api/auth/second-factor/recovery-codes"),
+    ("POST", "/api/auth/second-factor/disable"),
     ("POST", "/api/tokens"),
     ("POST", "/api/schedules/{schedule_id}/approve"),
     # Starting a run under a standing approval is using that approval.
@@ -296,6 +315,10 @@ HUMAN_ONLY = {
     # that a test case was tested by hand, or does not apply to the target.
     ("PUT", "/api/targets/{target_id}/methodology/{item_id}"),
     ("DELETE", "/api/targets/{target_id}/methodology/{item_id}"),
+    # Releasing a report makes a draft what the client reads: a person's act.
+    ("POST", "/api/reports/{report_id}/release"),
+    # A text a report prints as written by a person, with that person's name.
+    ("PUT", "/api/projects/{project_id}/report-texts/{section}/{lang}"),
 }
 
 

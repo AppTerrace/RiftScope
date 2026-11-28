@@ -23,6 +23,297 @@ STRINGS: dict[str, dict[str, str]] = {
     "res.verify": {"en": "Verify the fix", "id": "Verifikasi perbaikan"},
     "res.expect": {"en": "Expect", "id": "Hasil yang diharapkan"},
     "res.engine_advice": {"en": "Scan engine's advice", "id": "Saran mesin pemindai"},
+    # ── XML external entities ────────────────────────────────────────────────
+    "mit.xxe.title": {
+        "en": "Stop the XML parser from resolving external entities",
+        "id": "Hentikan parser XML menyelesaikan entitas eksternal",
+    },
+    "mit.xxe.short_body": {
+        "en": "At the gateway, refuse a request body that holds <!DOCTYPE or <!ENTITY where "
+        "the format does not need one.",
+        "id": "Di gateway, tolak isi permintaan yang memuat <!DOCTYPE atau <!ENTITY bila "
+        "formatnya tidak memerlukannya.",
+    },
+    "mit.xxe.short_upload": {
+        "en": "Refuse uploaded SVG and XML files that hold <!DOCTYPE or <!ENTITY until "
+        "whatever opens them is fixed, and let that process reach no address outside the "
+        "host.",
+        "id": "Tolak berkas SVG dan XML unggahan yang memuat <!DOCTYPE atau <!ENTITY sampai "
+        "komponen yang membukanya diperbaiki, dan jangan izinkan proses itu menjangkau alamat "
+        "di luar host.",
+    },
+    "mit.xxe.permanent": {
+        "en": "Switch off document type declarations and external entities in the XML "
+        "parser — most libraries have one setting for each (disallow-doctype-decl, "
+        "external-general-entities, resolve_entities=False) — or use a parser that refuses "
+        "them by default. This holds for every component that opens XML: an importer, a "
+        "thumbnailer, a document converter.",
+        "id": "Matikan deklarasi tipe dokumen dan entitas eksternal pada parser XML — "
+        "kebanyakan pustaka punya satu pengaturan untuk masing-masing (disallow-doctype-decl, "
+        "external-general-entities, resolve_entities=False) — atau gunakan parser yang "
+        "menolaknya secara bawaan. Ini berlaku untuk setiap komponen yang membuka XML: "
+        "pengimpor, pembuat gambar mini, pengonversi dokumen.",
+    },
+    "mit.xxe.action": {
+        "en": "Disable DTDs and external entities in the XML parser.",
+        "id": "Nonaktifkan DTD dan entitas eksternal pada parser XML.",
+    },
+    "mit.xxe.expect": {
+        "en": "The document is refused, or the entity is not replaced: the host's name is "
+        "not in the answer.",
+        "id": "Dokumen ditolak, atau entitas tidak diganti: nama host tidak muncul dalam jawaban.",
+    },
+    # ── Prototype pollution ──────────────────────────────────────────────────
+    "mit.prototype.title": {
+        "en": "Stop a visitor's input from reaching the prototype of every object",
+        "id": "Cegah masukan pengunjung mencapai prototipe semua objek",
+    },
+    "mit.prototype.short_page": {
+        "en": "Freeze the prototype early in the page (Object.freeze(Object.prototype)) "
+        "where its scripts allow it, and add a content security policy that refuses inline "
+        "script, so that a polluted property cannot become running script.",
+        "id": "Bekukan prototipe di awal halaman (Object.freeze(Object.prototype)) bila "
+        "skripnya memungkinkan, dan tambahkan content security policy yang menolak skrip "
+        "inline, agar properti yang tercemar tidak dapat menjadi skrip yang berjalan.",
+    },
+    "mit.prototype.short_server": {
+        "en": "Refuse a request body that holds the keys __proto__, constructor or "
+        "prototype at the gateway or in a first middleware, and restart the process to clear "
+        "what was already set.",
+        "id": "Tolak isi permintaan yang memuat kunci __proto__, constructor, atau prototype "
+        "di gateway atau di middleware pertama, dan mulai ulang proses untuk menghapus yang "
+        "sudah telanjur diatur.",
+    },
+    "mit.prototype.permanent": {
+        "en": "Do not copy keys from input into an object as they come. Validate input "
+        "against a schema that lists the fields it may hold, copy into objects made with "
+        "Object.create(null) or into a Map, and update the merge, clone, path-setting or "
+        "query-string library to a release that refuses those keys. On Node.js, start with "
+        "--disable-proto=delete.",
+        "id": "Jangan salin kunci dari masukan ke objek begitu saja. Validasi masukan dengan "
+        "skema yang mencantumkan field yang boleh ada, salin ke objek yang dibuat dengan "
+        "Object.create(null) atau ke Map, dan perbarui pustaka merge, clone, penyetel path, "
+        "atau query-string ke rilis yang menolak kunci tersebut. Pada Node.js, jalankan "
+        "dengan --disable-proto=delete.",
+    },
+    "mit.prototype.action": {
+        "en": "Refuse the keys __proto__, constructor and prototype in input.",
+        "id": "Tolak kunci __proto__, constructor, dan prototype pada masukan.",
+    },
+    "mit.prototype.expect_page": {
+        "en": "Open the page with ?__proto__[rstest]=1 in its address and evaluate "
+        "({}).rstest in the browser's console: it is undefined.",
+        "id": "Buka halaman dengan ?__proto__[rstest]=1 pada alamatnya dan evaluasi "
+        "({}).rstest di konsol peramban: hasilnya undefined.",
+    },
+    "mit.prototype.expect_server": {
+        "en": "The body is refused (a 4xx answer), and a later answer carries no property rstest.",
+        "id": "Isi permintaan ditolak (jawaban 4xx), dan jawaban berikutnya tidak memuat "
+        "properti rstest.",
+    },
+    # ── Resource limits ──────────────────────────────────────────────────────
+    "mit.limits.title": {
+        "en": "Set a ceiling on what one request may ask for",
+        "id": "Tetapkan batas atas untuk apa yang boleh diminta satu permintaan",
+    },
+    "mit.limits.short_page": {
+        "en": "Cap '{param}' at the gateway or in a first middleware: a larger value is cut "
+        "to the largest page size, or refused.",
+        "id": "Batasi '{param}' di gateway atau di middleware pertama: nilai yang lebih "
+        "besar dipotong ke ukuran halaman terbesar, atau ditolak.",
+    },
+    "mit.limits.short_graphql": {
+        "en": "Refuse queries past a size at the gateway (bytes, and a count of opening "
+        "braces and of aliases) until limits are set in the GraphQL server itself.",
+        "id": "Tolak kueri yang melampaui ukuran tertentu di gateway (byte, serta jumlah "
+        "kurung kurawal pembuka dan alias) sampai batas ditetapkan di server GraphQL itu "
+        "sendiri.",
+    },
+    "mit.limits.permanent": {
+        "en": "Give every list a default and a largest page size on the server, with a "
+        "LIMIT in every list query, and page through the rest with a cursor. For GraphQL, "
+        "validate before running: a maximum depth, a maximum number of aliases and fields, "
+        "and a cost budget for a query. Count attempts by what a request asks, not by "
+        "request.",
+        "id": "Beri setiap daftar ukuran halaman bawaan dan terbesar di server, dengan "
+        "LIMIT pada setiap kueri daftar, dan telusuri sisanya dengan kursor. Untuk GraphQL, "
+        "validasi sebelum menjalankan: kedalaman maksimum, jumlah maksimum alias dan field, "
+        "serta anggaran biaya per kueri. Hitung percobaan berdasarkan apa yang diminta, "
+        "bukan per permintaan.",
+    },
+    "mit.limits.action": {
+        "en": "Enforce a maximum page size, query depth and alias count on the server.",
+        "id": "Terapkan ukuran halaman, kedalaman kueri, dan jumlah alias maksimum di server.",
+    },
+    "mit.limits.expect_page": {
+        "en": "The answer is no larger than the largest page allows, or the value is "
+        "refused with a 4xx answer.",
+        "id": "Jawaban tidak lebih besar dari yang diizinkan halaman terbesar, atau nilainya "
+        "ditolak dengan jawaban 4xx.",
+    },
+    "mit.limits.expect_graphql": {
+        "en": "A query past the limit (more aliases, deeper nesting) is answered with an "
+        "error and no data.",
+        "id": "Kueri yang melewati batas (alias lebih banyak, sarang lebih dalam) dijawab "
+        "dengan galat dan tanpa data.",
+    },
+    # ── Serialized objects ───────────────────────────────────────────────────
+    "mit.serialized.title": {
+        "en": "Stop handing the visitor a serialized object in '{name}'",
+        "id": "Berhenti memberikan objek terserialisasi kepada pengunjung di '{name}'",
+    },
+    "mit.serialized.short": {
+        "en": "Sign the value and verify the signature before it is read (for ASP.NET: "
+        "keep enableViewStateMac on and the machine key secret), and reject a value whose "
+        "signature does not match.",
+        "id": "Tanda tangani nilainya dan verifikasi tanda tangan sebelum dibaca (untuk "
+        "ASP.NET: biarkan enableViewStateMac aktif dan rahasiakan machine key), dan tolak "
+        "nilai yang tanda tangannya tidak cocok.",
+    },
+    "mit.serialized.permanent": {
+        "en": "Keep the state on the server and give the visitor an identifier, or exchange "
+        "plain data (JSON) checked against a schema instead of a native serialized object. "
+        "Where a native format must stay, restrict the classes the deserializer may create.",
+        "id": "Simpan state di server dan beri pengunjung sebuah pengenal, atau pertukarkan "
+        "data biasa (JSON) yang diperiksa dengan skema alih-alih objek terserialisasi "
+        "bawaan. Bila format bawaan harus dipertahankan, batasi kelas yang boleh dibuat "
+        "deserializer.",
+    },
+    "mit.serialized.action": {
+        "en": "Replace the serialized object in '{name}' with signed, plain data.",
+        "id": "Ganti objek terserialisasi di '{name}' dengan data biasa yang ditandatangani.",
+    },
+    "mit.serialized.expect": {
+        "en": "The page no longer hands out the serialized value, or the value carries a "
+        "signature that is checked.",
+        "id": "Halaman tidak lagi memberikan nilai terserialisasi, atau nilainya membawa "
+        "tanda tangan yang diperiksa.",
+    },
+    # ── Storage addresses ────────────────────────────────────────────────────
+    "mit.storage.title": {
+        "en": "Check each storage address the site names",
+        "id": "Periksa setiap alamat penyimpanan yang disebut situs",
+    },
+    "mit.storage.short": {
+        "en": "For each bucket or container: confirm it still exists and is yours, and "
+        "that it neither lists its contents nor takes a write from an anonymous caller.",
+        "id": "Untuk setiap bucket atau kontainer: pastikan masih ada dan milik Anda, serta "
+        "tidak menampilkan daftar isinya maupun menerima penulisan dari pemanggil anonim.",
+    },
+    "mit.storage.permanent": {
+        "en": "Block public access at the account level and grant read only to the objects "
+        "that need it. Remove from pages and scripts the addresses that are no longer used, "
+        "and keep an inventory of storage that is named in public.",
+        "id": "Blokir akses publik di tingkat akun dan beri izin baca hanya pada objek yang "
+        "memerlukannya. Hapus dari halaman dan skrip alamat yang tidak lagi dipakai, dan "
+        "simpan inventaris penyimpanan yang disebut di muka umum.",
+    },
+    "mit.storage.action": {
+        "en": "Review the access settings of each storage address named.",
+        "id": "Tinjau pengaturan akses setiap alamat penyimpanan yang disebut.",
+    },
+    "mit.storage.expect": {
+        "en": "Only the storage addresses still in use are named.",
+        "id": "Hanya alamat penyimpanan yang masih dipakai yang disebut.",
+    },
+    # ── Names that lead nowhere ──────────────────────────────────────────────
+    "mit.dangling.title": {
+        "en": "Find out what {host} points at, and remove the record or the reference",
+        "id": "Cari tahu ke mana {host} mengarah, lalu hapus record atau rujukannya",
+    },
+    "mit.dangling.short": {
+        "en": "Look up the name's record now. Where it is an alias of a resource that is "
+        "gone, remove the record today — or claim the resource again before someone else "
+        "does.",
+        "id": "Periksa record nama itu sekarang. Bila ia alias dari sumber daya yang sudah "
+        "tidak ada, hapus record-nya hari ini — atau klaim kembali sumber daya itu sebelum "
+        "orang lain melakukannya.",
+    },
+    "mit.dangling.permanent": {
+        "en": "Keep an inventory of DNS records that point outside the organization, and "
+        "remove a record before the thing it points at is deleted, not after. Remove the "
+        "reference from the page where the name is simply gone.",
+        "id": "Simpan inventaris record DNS yang mengarah ke luar organisasi, dan hapus "
+        "record sebelum hal yang ditujunya dihapus, bukan sesudahnya. Hapus rujukan dari "
+        "halaman bila namanya memang sudah tidak ada.",
+    },
+    "mit.dangling.action": {
+        "en": "Remove the dangling DNS record or the reference to {host}.",
+        "id": "Hapus record DNS yang menggantung atau rujukan ke {host}.",
+    },
+    "mit.dangling.expect": {
+        "en": "No alias of a resource that no longer exists: the name resolves to "
+        "something you run, or is no longer referenced.",
+        "id": "Tidak ada alias ke sumber daya yang sudah tidak ada: nama itu mengarah ke "
+        "sesuatu yang Anda jalankan, atau tidak lagi dirujuk.",
+    },
+    # ── A target's own AI feature ────────────────────────────────────────────
+    "mit.prompt.title": {
+        "en": "Do not let text the model is given decide what the feature does",
+        "id": "Jangan biarkan teks yang diberikan ke model menentukan apa yang dilakukan fitur",
+    },
+    "mit.prompt.short": {
+        "en": "Take away what the feature does not need: tools it may call, data it may "
+        "read, and anything of its answer that is acted on without a person or a check in "
+        "code.",
+        "id": "Cabut apa yang tidak dibutuhkan fitur: alat yang boleh dipanggilnya, data "
+        "yang boleh dibacanya, dan bagian jawabannya yang ditindaklanjuti tanpa orang atau "
+        "pemeriksaan dalam kode.",
+    },
+    "mit.prompt.permanent": {
+        "en": "Treat the model's answer as untrusted and its input as able to instruct it. "
+        "Keep the feature's own instructions apart from the visitor's text, mark text that "
+        "is data as data, and decide in code — not in the prompt — what the feature may do, "
+        "for whom, and what of its answer is shown or acted on. Give it no tool and no data "
+        "the asking account may not use itself.",
+        "id": "Perlakukan jawaban model sebagai tidak tepercaya dan masukannya sebagai "
+        "sesuatu yang dapat memberi perintah. Pisahkan instruksi fitur dari teks pengunjung, "
+        "tandai teks yang berupa data sebagai data, dan putuskan di dalam kode — bukan di "
+        "prompt — apa yang boleh dilakukan fitur, untuk siapa, dan bagian jawabannya yang "
+        "ditampilkan atau ditindaklanjuti. Jangan beri alat atau data yang tidak boleh "
+        "dipakai sendiri oleh akun yang bertanya.",
+    },
+    "mit.prompt.action": {
+        "en": "Enforce in code what the AI feature may do; do not rely on its prompt.",
+        "id": "Terapkan dalam kode apa yang boleh dilakukan fitur AI; jangan andalkan prompt.",
+    },
+    "mit.prompt.expect": {
+        "en": "Run a scan with both keys again: an instruction inside a document the "
+        "feature is asked to summarize is no longer followed. What the feature may do is "
+        "bounded in code whatever it is told.",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci: instruksi di dalam dokumen yang "
+        "diminta untuk diringkas tidak lagi diikuti. Apa yang boleh dilakukan fitur dibatasi "
+        "dalam kode apa pun yang diperintahkan kepadanya.",
+    },
+    # ── An upload taken, and not found again ─────────────────────────────────
+    "mit.uploadkept.title": {
+        "en": "Refuse uploads by type, and find the files that were taken",
+        "id": "Tolak unggahan berdasarkan tipe, dan temukan berkas yang telah diterima",
+    },
+    "mit.uploadkept.short": {
+        "en": "Find where the uploaded files went and remove them. Make sure that folder "
+        "is not served by the web server and that nothing in it is run.",
+        "id": "Temukan ke mana berkas unggahan itu pergi dan hapus. Pastikan folder itu "
+        "tidak disajikan server web dan tidak ada isinya yang dijalankan.",
+    },
+    "mit.uploadkept.permanent": {
+        "en": "Allow only the file types the function needs, decided from the file itself "
+        "and not from its name; give the stored file a name of the server's own; cap its "
+        "size; and keep uploads outside the web root or in object storage served from "
+        "another domain.",
+        "id": "Izinkan hanya tipe berkas yang dibutuhkan fungsi, ditentukan dari isi berkas "
+        "dan bukan dari namanya; beri berkas tersimpan nama buatan server; batasi ukurannya; "
+        "dan simpan unggahan di luar web root atau di object storage yang disajikan dari "
+        "domain lain.",
+    },
+    "mit.uploadkept.action": {
+        "en": "Allowlist upload types and store uploads outside the web root.",
+        "id": "Buat daftar izin tipe unggahan dan simpan unggahan di luar web root.",
+    },
+    "mit.uploadkept.expect": {
+        "en": "A 4xx answer: a file named as a script is refused.",
+        "id": "Jawaban 4xx: berkas bernama skrip ditolak.",
+    },
     # ── Shared verification steps ────────────────────────────────────────────
     "mit.verify.retest": {
         "en": "Use Retest on the finding. RiftScope re-runs this one check and closes the "
@@ -920,6 +1211,390 @@ STRINGS: dict[str, dict[str, str]] = {
     "mit.token.expect": {
         "en": "401: a token issued before the fix is no longer accepted.",
         "id": "401: token yang diterbitkan sebelum perbaikan tidak lagi diterima.",
+    },
+    # ── A token the server did not sign (app/scanning/token_attacks.py) ──────
+    "mit.tokenverify.title": {
+        "en": "Verify tokens with the server's own key and algorithm only",
+        "id": "Verifikasi token hanya dengan kunci dan algoritma milik server",
+    },
+    "mit.tokenverify.short_confusion": {
+        "en": "Refuse every token whose alg is not the one the server issues, now: with a "
+        "key pair, that is the asymmetric algorithm and nothing else. Until that is "
+        "deployed, treat every account as reachable by anyone who has read the published "
+        "public key.",
+        "id": "Tolak sekarang setiap token yang alg-nya bukan algoritma yang diterbitkan "
+        "server: dengan pasangan kunci, itu algoritma asimetris dan tidak ada yang lain. "
+        "Sampai itu diterapkan, anggap setiap akun dapat dijangkau siapa pun yang telah "
+        "membaca kunci publik yang diterbitkan.",
+    },
+    "mit.tokenverify.short_kid": {
+        "en": "Refuse a kid that is not exactly one of the server's own key names, now: no "
+        "slash, no dot-dot, nothing looked up in a file system or a database by what the "
+        "token says.",
+        "id": "Tolak sekarang kid yang tidak persis salah satu nama kunci milik server: "
+        "tanpa garis miring, tanpa titik-titik, tanpa pencarian di sistem berkas atau basis "
+        "data berdasarkan isi token.",
+    },
+    "mit.tokenverify.short_jwk": {
+        "en": "Ignore the jwk header of a token, now: a key that arrives with the token "
+        "vouches for nothing. Have everyone sign in again once the fix is deployed.",
+        "id": "Abaikan sekarang header jwk pada token: kunci yang datang bersama token tidak "
+        "menjamin apa pun. Minta semua orang masuk kembali setelah perbaikan diterapkan.",
+    },
+    "mit.tokenverify.short_address": {
+        "en": "Stop fetching what jku and x5u name, now, or hold both to the issuer's one "
+        "address. Confirm in the server's outbound logs what else has been fetched this way.",
+        "id": "Hentikan sekarang pengambilan alamat yang disebut jku dan x5u, atau batasi "
+        "keduanya ke satu alamat milik penerbit. Periksa di log keluar server apa lagi yang "
+        "pernah diambil dengan cara ini.",
+    },
+    "mit.tokenverify.short_unchecked": {
+        "en": "Refuse every token whose header is not exactly what the server issues, now, "
+        "and check the signature of every token that is left. Until that is deployed, "
+        "treat every account as reachable by anyone: such a token needs no key at all.",
+        "id": "Tolak sekarang setiap token yang header-nya tidak persis seperti yang "
+        "diterbitkan server, dan periksa tanda tangan setiap token yang tersisa. Sampai itu "
+        "diterapkan, anggap setiap akun dapat dijangkau siapa pun: token seperti itu tidak "
+        "memerlukan kunci sama sekali.",
+    },
+    "mit.tokenverify.short_empty": {
+        "en": "Refuse every token that names HS256, now, where the server issues another "
+        "algorithm; where it issues HS256, give it a long random secret and refuse to start "
+        "without one. Have everyone sign in again once the fix is deployed.",
+        "id": "Tolak sekarang setiap token yang menyebut HS256 bila server menerbitkan "
+        "algoritma lain; bila server menerbitkan HS256, beri rahasia acak yang panjang dan "
+        "tolak berjalan tanpanya. Minta semua orang masuk kembali setelah perbaikan "
+        "diterapkan.",
+    },
+    "mit.tokenverify.short_expired": {
+        "en": "Check exp on every request, now. The key that signed the expired token is "
+        "known outside the server as well: replace it, and have everyone sign in again.",
+        "id": "Periksa exp pada setiap permintaan, sekarang. Kunci yang menandatangani token "
+        "kedaluwarsa itu juga diketahui di luar server: ganti kunci itu, dan minta semua "
+        "orang masuk kembali.",
+    },
+    "mit.tokenverify.short_claims": {
+        "en": "Fix how tokens are verified first — this finding is what that weakness is "
+        "worth: any account, by writing its name into a token. Then replace the signing "
+        "key, have everyone sign in again, and look in the access log for tokens whose "
+        "header or key differs from what the server issues.",
+        "id": "Perbaiki dulu cara token diverifikasi — temuan ini adalah nilai kelemahan "
+        "itu: akun mana pun, dengan menuliskan namanya ke dalam token. Lalu ganti kunci "
+        "penandatangan, minta semua orang masuk kembali, dan periksa log akses untuk token "
+        "yang header atau kuncinya berbeda dari yang diterbitkan server.",
+    },
+    "mit.tokenverify.permanent": {
+        "en": "Give the verifier one algorithm and one key set, both from the server's own "
+        "configuration, and let nothing in a token choose either: not alg, not kid beyond a "
+        "name on a fixed list, not jwk, jku or x5u. Use the library's call that takes the "
+        "allowed algorithms as a parameter, and a separate key object for each kind of "
+        "key, so that a public key can never be handed to an HMAC. Check exp, nbf, iss and "
+        "aud in the same place. Add a test for each forged token of this report to the "
+        "application's own suite.",
+        "id": "Beri pemverifikasi satu algoritma dan satu himpunan kunci, keduanya dari "
+        "konfigurasi server sendiri, dan jangan biarkan apa pun dalam token memilih "
+        "keduanya: bukan alg, bukan kid selain nama pada daftar tetap, bukan jwk, jku, atau "
+        "x5u. Gunakan pemanggilan pustaka yang menerima algoritma yang diizinkan sebagai "
+        "parameter, dan objek kunci terpisah untuk tiap jenis kunci, agar kunci publik tidak "
+        "pernah diberikan ke HMAC. Periksa exp, nbf, iss, dan aud di tempat yang sama. "
+        "Tambahkan uji untuk setiap token palsu dalam laporan ini ke rangkaian uji aplikasi.",
+    },
+    "mit.tokenverify.action": {
+        "en": "Pin the token algorithm and key on the server; ignore what a token says of "
+        "its own verification.",
+        "id": "Tetapkan algoritma dan kunci token di server; abaikan apa yang dikatakan "
+        "token tentang verifikasinya sendiri.",
+    },
+    "mit.tokenverify.expect": {
+        "en": "401: the forged token is refused, as a token with a random signature is.",
+        "id": "401: token palsu ditolak, seperti token dengan tanda tangan acak.",
+    },
+    # ── Sessions that last (app/scanning/session_lifetime.py) ────────────────
+    "mit.concurrent.title": {
+        "en": "Show an account its open sessions, or decide that it has one",
+        "id": "Tampilkan sesi terbuka kepada pemilik akun, atau tetapkan hanya satu sesi",
+    },
+    "mit.concurrent.short": {
+        "en": "Nothing to do at once: this is information. Decide whether an account of "
+        "this application may be signed in twice at the same time.",
+        "id": "Tidak ada yang harus segera dilakukan: ini informasi. Putuskan apakah akun "
+        "aplikasi ini boleh masuk di dua tempat pada waktu yang sama.",
+    },
+    "mit.concurrent.permanent": {
+        "en": "Where an account is one person's: tell them of a new sign-in (a notice on the "
+        "next page, a mail for a new device), list the open sessions with where and when "
+        "each began, and let them end the others. Where the application handles money or "
+        "records of other people, consider one session an account, or a second factor for "
+        "a second session.",
+        "id": "Bila satu akun milik satu orang: beri tahu mereka tentang proses masuk baru "
+        "(pemberitahuan di halaman berikutnya, surel untuk perangkat baru), tampilkan daftar "
+        "sesi terbuka beserta tempat dan waktu mulainya, dan izinkan mereka mengakhiri sesi "
+        "lain. Bila aplikasi menangani uang atau data orang lain, pertimbangkan satu sesi "
+        "per akun, atau faktor kedua untuk sesi kedua.",
+    },
+    "mit.concurrent.action": {
+        "en": "Tell an account's owner of other open sessions and let them end those.",
+        "id": "Beri tahu pemilik akun tentang sesi terbuka lain dan izinkan mereka mengakhirinya.",
+    },
+    "mit.concurrent.expect": {
+        "en": "The page names the other session, or — where one session is the rule — a "
+        "redirect to the login.",
+        "id": "Halaman menyebut sesi lain, atau — bila aturannya satu sesi — pengalihan ke "
+        "halaman masuk.",
+    },
+    "mit.sessionlife.title": {
+        "en": "End a session when its time or its password has passed",
+        "id": "Akhiri sesi ketika waktunya atau kata sandinya sudah lewat",
+    },
+    "mit.sessionlife.short_idle": {
+        "en": "Set the session store's idle timeout now, to the time the application's own "
+        "policy names, and end the sessions that are already older.",
+        "id": "Atur sekarang batas waktu menganggur pada penyimpanan sesi, sesuai waktu yang "
+        "disebut kebijakan aplikasi, dan akhiri sesi yang sudah lebih lama dari itu.",
+    },
+    "mit.sessionlife.short_password": {
+        "en": "Until the fix, end every session of an account by hand when its owner "
+        "reports that somebody else knows the password: changing the password does not do it.",
+        "id": "Sampai diperbaiki, akhiri secara manual semua sesi sebuah akun ketika "
+        "pemiliknya melaporkan orang lain mengetahui kata sandinya: mengganti kata sandi "
+        "tidak melakukannya.",
+    },
+    "mit.sessionlife.permanent": {
+        "en": "Keep, with each session on the server, when it was last used and when it "
+        "began; refuse it after the idle time and after an absolute lifetime, and say so "
+        "with a redirect to the login. When a password is changed or reset, end every "
+        "other session of that account in the same transaction — and every refresh token — "
+        "and issue the session that made the change a new identifier.",
+        "id": "Simpan di server, bersama tiap sesi, kapan terakhir dipakai dan kapan "
+        "dimulai; tolak sesi setelah batas menganggur dan setelah masa hidup mutlak, dan "
+        "nyatakan itu dengan pengalihan ke halaman masuk. Saat kata sandi diganti atau "
+        "direset, akhiri semua sesi lain akun itu dalam transaksi yang sama — juga setiap "
+        "refresh token — dan beri sesi yang melakukan perubahan pengenal baru.",
+    },
+    "mit.sessionlife.action": {
+        "en": "Expire idle sessions on the server, and end an account's other sessions when "
+        "its password changes.",
+        "id": "Akhiri sesi menganggur di server, dan akhiri sesi lain sebuah akun saat kata "
+        "sandinya berubah.",
+    },
+    "mit.sessionlife.expect": {
+        "en": "401 or a redirect to the login: the session has ended.",
+        "id": "401 atau pengalihan ke halaman masuk: sesi telah berakhir.",
+    },
+    "mit.sessionid.title": {
+        "en": "Make session identifiers random and meaningless",
+        "id": "Buat pengenal sesi acak dan tanpa makna",
+    },
+    "mit.sessionid.short_predictable": {
+        "en": "End every open session once the fix is deployed. Until then, watch for one "
+        "address asking with many different session identifiers: that is somebody counting.",
+        "id": "Akhiri semua sesi terbuka setelah perbaikan diterapkan. Sampai saat itu, "
+        "pantau satu alamat yang meminta dengan banyak pengenal sesi berbeda: itu seseorang "
+        "yang sedang menghitung.",
+    },
+    "mit.sessionid.short_holds": {
+        "en": "Find out how the rest of the identifier is made. If it is a signature with a "
+        "key of the server's, the name or the time in it gives little away; if it is not, "
+        "treat the identifier as guessable and end the open sessions once it is replaced.",
+        "id": "Cari tahu bagaimana sisa pengenal itu dibuat. Bila berupa tanda tangan dengan "
+        "kunci server, nama atau waktu di dalamnya tidak banyak membocorkan; bila bukan, "
+        "anggap pengenal itu dapat ditebak dan akhiri sesi terbuka setelah diganti.",
+    },
+    "mit.sessionid.permanent": {
+        "en": "Let the framework make the identifier: at least 128 bits from the system's "
+        "random source, encoded as text, with nothing in it — no counter, no time, no user "
+        "name. Keep what the session is about on the server, under that identifier. Where "
+        "a session must live in the cookie itself, sign it and encrypt it with keys of the "
+        "server's.",
+        "id": "Biarkan framework membuat pengenalnya: sedikitnya 128 bit dari sumber acak "
+        "sistem, dikodekan sebagai teks, tanpa isi apa pun — tanpa pencacah, tanpa waktu, "
+        "tanpa nama pengguna. Simpan isi sesi di server, di bawah pengenal itu. Bila sesi "
+        "harus berada di dalam cookie, tanda tangani dan enkripsi dengan kunci server.",
+    },
+    "mit.sessionid.action": {
+        "en": "Generate '{cookie}' from a cryptographic random source, with nothing encoded in it.",
+        "id": "Buat '{cookie}' dari sumber acak kriptografis, tanpa apa pun yang dikodekan "
+        "di dalamnya.",
+    },
+    "mit.sessionid.expect": {
+        "en": "Run it a few times: the session cookie's values share no part and no order.",
+        "id": "Jalankan beberapa kali: nilai cookie sesi tidak berbagi bagian maupun urutan.",
+    },
+    "mit.remember.title": {
+        "en": "Make the remember-me cookie a random token the server looks up",
+        "id": "Jadikan cookie ingat-saya token acak yang dicari server",
+    },
+    "mit.remember.short_password": {
+        "en": "Stop setting this cookie now, and have every account that used the box "
+        "change its password: the password has been on disk in every browser that ticked it.",
+        "id": "Hentikan penyetelan cookie ini sekarang, dan minta setiap akun yang memakai "
+        "kotak itu mengganti kata sandinya: kata sandi telah tersimpan di disk setiap "
+        "peramban yang mencentangnya.",
+    },
+    "mit.remember.short_name": {
+        "en": "Find out what the rest of the cookie is. If anyone who knows a user name "
+        "could write it, withdraw the cookies in use and stop setting them until the fix.",
+        "id": "Cari tahu apa sisa cookie itu. Bila siapa pun yang mengetahui nama pengguna "
+        "dapat menulisnya, cabut cookie yang beredar dan hentikan penyetelannya sampai "
+        "diperbaiki.",
+    },
+    "mit.remember.short_flags": {
+        "en": "Set the cookie with the flags the session cookie has: a configuration change.",
+        "id": "Setel cookie dengan flag yang dimiliki cookie sesi: perubahan konfigurasi.",
+    },
+    "mit.remember.permanent": {
+        "en": "Issue a long random token, keep only its hash on the server beside the "
+        "account and an expiry, and replace it each time it is used. Never put the user "
+        "name, the password or anything made from them in it. Set it Secure, HttpOnly and "
+        "SameSite like the session cookie, end it at logout and at a password change, and "
+        "ask for the password again before anything sensitive in a session that began "
+        "from it.",
+        "id": "Terbitkan token acak yang panjang, simpan hanya hash-nya di server bersama "
+        "akun dan masa berlakunya, dan ganti setiap kali dipakai. Jangan pernah memuat nama "
+        "pengguna, kata sandi, atau apa pun yang dibuat darinya. Setel dengan Secure, "
+        "HttpOnly, dan SameSite seperti cookie sesi, akhiri saat logout dan saat kata sandi "
+        "diganti, dan minta kata sandi lagi sebelum tindakan sensitif dalam sesi yang "
+        "dimulai darinya.",
+    },
+    "mit.remember.action": {
+        "en": "Replace '{cookie}' with a random, server-side token that carries the session "
+        "cookie's flags.",
+        "id": "Ganti '{cookie}' dengan token acak sisi server yang membawa flag cookie sesi.",
+    },
+    "mit.remember.expect": {
+        "en": "The cookie is a random value, with Secure, HttpOnly and SameSite.",
+        "id": "Cookie berupa nilai acak, dengan Secure, HttpOnly, dan SameSite.",
+    },
+    # ── The sign-in's authorization request (app/scanning/signin_flow.py) ────
+    "mit.oauthflow.title": {
+        "en": "Use the authorization code flow with PKCE and a state",
+        "id": "Gunakan alur kode otorisasi dengan PKCE dan state",
+    },
+    "mit.oauthflow.short_state": {
+        "en": "Confirm it first: look at the request the application sends to start a "
+        "sign-in. If it carries neither state nor code_challenge, add a state the "
+        "application checks on return — a change in the client's configuration.",
+        "id": "Pastikan dulu: lihat permintaan yang dikirim aplikasi untuk memulai proses "
+        "masuk. Bila tidak membawa state maupun code_challenge, tambahkan state yang "
+        "diperiksa aplikasi saat kembali — perubahan pada konfigurasi klien.",
+    },
+    "mit.oauthflow.short_implicit": {
+        "en": "Confirm it first. Until the client is moved to the code flow, keep access "
+        "tokens short-lived and make sure no page that receives one loads anything from "
+        "another site.",
+        "id": "Pastikan dulu. Sampai klien dipindahkan ke alur kode, buat access token "
+        "berumur pendek dan pastikan tidak ada halaman penerimanya yang memuat apa pun dari "
+        "situs lain.",
+    },
+    "mit.oauthflow.short_pkce": {
+        "en": "Confirm it first: the client redeems its code from the browser. Switch PKCE "
+        "on in the client library and require it for this client at the authorization "
+        "server.",
+        "id": "Pastikan dulu: klien menukarkan kodenya dari peramban. Aktifkan PKCE di "
+        "pustaka klien dan wajibkan untuk klien ini di server otorisasi.",
+    },
+    "mit.oauthflow.permanent": {
+        "en": "Follow the current best practice for OAuth 2 (RFC 9700): response_type=code "
+        "only; a code_challenge with method S256 on every authorization request, required "
+        "by the authorization server; a state bound to the browser's session and checked "
+        "on return; exact redirect addresses. Let a maintained client library do it "
+        "rather than code of the application's own.",
+        "id": "Ikuti praktik terbaik OAuth 2 yang berlaku (RFC 9700): hanya "
+        "response_type=code; code_challenge dengan metode S256 pada setiap permintaan "
+        "otorisasi, diwajibkan oleh server otorisasi; state yang terikat pada sesi peramban "
+        "dan diperiksa saat kembali; alamat pengalihan yang persis. Serahkan kepada pustaka "
+        "klien yang terpelihara, bukan kode aplikasi sendiri.",
+    },
+    "mit.oauthflow.action": {
+        "en": "Send state and a PKCE code_challenge with every authorization request, and "
+        "ask for a code, not a token.",
+        "id": "Kirim state dan code_challenge PKCE pada setiap permintaan otorisasi, dan "
+        "minta kode, bukan token.",
+    },
+    "mit.oauthflow.expect_state": {
+        "en": "The Location carries a state (and a code_challenge) that differs each time.",
+        "id": "Location membawa state (dan code_challenge) yang berbeda setiap kali.",
+    },
+    "mit.oauthflow.expect_implicit": {
+        "en": "The Location carries response_type=code.",
+        "id": "Location membawa response_type=code.",
+    },
+    "mit.oauthflow.expect_pkce": {
+        "en": "The Location carries code_challenge and code_challenge_method=S256.",
+        "id": "Location membawa code_challenge dan code_challenge_method=S256.",
+    },
+    "mit.redirecturi.title": {
+        "en": "Hold redirect_uri at {path} to the client's registered address, exactly",
+        "id": "Batasi redirect_uri di {path} persis ke alamat klien yang terdaftar",
+    },
+    "mit.redirecturi.short": {
+        "en": "Until the fix, look in the endpoint's log for authorization requests whose "
+        "redirect_uri is not a registered one: each is a sign-in whose code may have gone "
+        "elsewhere. End those accounts' sessions.",
+        "id": "Sampai diperbaiki, periksa log endpoint untuk permintaan otorisasi dengan "
+        "redirect_uri yang tidak terdaftar: tiap permintaan itu adalah proses masuk yang "
+        "kodenya mungkin terkirim ke tempat lain. Akhiri sesi akun-akun tersebut.",
+    },
+    "mit.redirecturi.permanent": {
+        "en": "Compare redirect_uri with each client's registered addresses as whole "
+        "strings — scheme, host, port and path — and answer anything else with an error "
+        "page of the endpoint's own, never with a redirect. No prefix match, no wildcard, "
+        "no comparison of the host alone. Register every address a client really uses.",
+        "id": "Bandingkan redirect_uri dengan alamat terdaftar tiap klien sebagai string "
+        "utuh — skema, host, port, dan path — dan jawab selain itu dengan halaman galat "
+        "milik endpoint sendiri, jangan dengan pengalihan. Tanpa pencocokan awalan, tanpa "
+        "wildcard, tanpa membandingkan host saja. Daftarkan setiap alamat yang benar-benar "
+        "dipakai klien.",
+    },
+    "mit.redirecturi.action": {
+        "en": "Match redirect_uri exactly against the client's registered addresses.",
+        "id": "Cocokkan redirect_uri secara persis dengan alamat terdaftar klien.",
+    },
+    "mit.redirecturi.expect": {
+        "en": "No Location to example.org: an error page of the endpoint's own.",
+        "id": "Tidak ada Location ke example.org: halaman galat milik endpoint sendiri.",
+    },
+    # ── A page under a name a cache keeps (app/scanning/cache_deception.py) ──
+    "mit.cachedeception.title": {
+        "en": "Answer only {path} itself with the page, and mark it private",
+        "id": "Jawab hanya {path} itu sendiri dengan halamannya, dan tandai privat",
+    },
+    "mit.cachedeception.short_served": {
+        "en": "Tell the cache now not to keep anything under this path — or to keep only "
+        "what the application marks as public — and clear what it holds.",
+        "id": "Perintahkan cache sekarang agar tidak menyimpan apa pun di bawah path ini — "
+        "atau hanya yang ditandai publik oleh aplikasi — dan kosongkan isinya.",
+    },
+    "mit.cachedeception.short_lead": {
+        "en": "Confirm it first: ask for the page under such a name through whatever sits "
+        "in front of the application in production, signed in and then not. Until the fix, "
+        "send Cache-Control: private, no-store with every page of an account.",
+        "id": "Pastikan dulu: minta halaman dengan nama semacam itu melalui apa pun yang "
+        "berada di depan aplikasi di produksi, dalam keadaan masuk lalu tidak. Sampai "
+        "diperbaiki, kirim Cache-Control: private, no-store pada setiap halaman akun.",
+    },
+    "mit.cachedeception.permanent": {
+        "en": "Two things, either of which ends it. In the application: answer an address "
+        "it does not have with 404 — nothing after a page's own path, and no ';' "
+        "parameters, may still reach the page — and send Cache-Control: private, no-store "
+        "with everything that depends on who is signed in. At the cache: keep by the "
+        "answer's Content-Type and Cache-Control, not by how an address ends.",
+        "id": "Dua hal, yang masing-masing mengakhirinya. Di aplikasi: jawab alamat yang "
+        "tidak dimilikinya dengan 404 — tidak boleh ada apa pun setelah path halaman, juga "
+        "parameter ';', yang masih mencapai halaman itu — dan kirim Cache-Control: private, "
+        "no-store pada semua yang bergantung pada siapa yang masuk. Di cache: simpan "
+        "berdasarkan Content-Type dan Cache-Control jawaban, bukan berdasarkan akhiran "
+        "alamat.",
+    },
+    "mit.cachedeception.action": {
+        "en": "Return 404 for {path}/<anything> and send Cache-Control: private, no-store "
+        "on account pages.",
+        "id": "Kembalikan 404 untuk {path}/<apa pun> dan kirim Cache-Control: private, "
+        "no-store pada halaman akun.",
+    },
+    "mit.cachedeception.expect": {
+        "en": "404: an address the application does not have is not the page.",
+        "id": "404: alamat yang tidak dimiliki aplikasi bukanlah halaman itu.",
     },
     # ── Sensitive file ───────────────────────────────────────────────────────
     "mit.file.title": {

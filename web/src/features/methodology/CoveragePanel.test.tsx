@@ -51,6 +51,9 @@ const ITEMS: MethodologyItem[] = [
     sources: [
       { kind: "check", label: "check", key: "input_reflection", depth: "partly", state: "ran", scan_id: "s1", at: "2026-11-20T10:00:00Z", detail: "" },
       { kind: "attack", label: "destructive class", key: "active_sql_injection", depth: "partly", state: "cut_short", scan_id: "s2", at: "2026-11-20T11:00:00Z", detail: "stopped — the request budget of 10 was reached" },
+      // Two parts of one class: each is named, and neither stands for the other.
+      { kind: "check", label: "check", key: "graphql", subtest: "endpoint", name: "graphql (endpoint)", depth: "partly", state: "ran", scan_id: "s1", at: "2026-11-20T10:00:00Z", detail: "" },
+      { kind: "model", label: "requests a model wrote", key: "sql", subtest: "", name: "sql", depth: "partly", state: "ran", scan_id: "s1", at: "2026-11-20T10:00:00Z", detail: "" },
     ],
   }),
   item({
@@ -92,6 +95,8 @@ describe("CoveragePanel", () => {
     expect(screen.getByText("WSTG-INPV-05")).toBeInTheDocument();
     expect(screen.getByText("Partly tested")).toBeInTheDocument();
     expect(screen.getByText(/input reflection \(check, covers part\) — ran/)).toBeInTheDocument();
+    expect(screen.getByText(/graphql \(endpoint\) \(check, covers part\) — ran/)).toBeInTheDocument();
+    expect(screen.getByText(/sql \(requests a model wrote, covers part\) — ran/)).toBeInTheDocument();
     expect(
       screen.getByText(/active sql injection \(destructive class, covers part\) — did not finish: stopped — the request budget/),
     ).toBeInTheDocument();

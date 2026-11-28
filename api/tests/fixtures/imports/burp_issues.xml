@@ -1,0 +1,107 @@
+<?xml version="1.0"?>
+<!DOCTYPE issues [
+<!ELEMENT issues (issue*)>
+<!ATTLIST issues burpVersion CDATA "">
+<!ATTLIST issues exportTime CDATA "">
+<!ELEMENT issue (serialNumber, type, name, host, path, location, severity, confidence, issueBackground?, remediationBackground?, references?, vulnerabilityClassifications?, issueDetail?, issueDetailItems?, remediationDetail?, requestresponse*, collaboratorEvent*, infiltratorEvent*, staticAnalysis*, dynamicAnalysis*, prototypePollution*)>
+<!ELEMENT serialNumber (#PCDATA)>
+<!ELEMENT type (#PCDATA)>
+<!ELEMENT name (#PCDATA)>
+<!ELEMENT host (#PCDATA)>
+<!ATTLIST host ip CDATA "">
+<!ELEMENT path (#PCDATA)>
+<!ELEMENT location (#PCDATA)>
+<!ELEMENT severity (#PCDATA)>
+<!ELEMENT confidence (#PCDATA)>
+<!ELEMENT issueBackground (#PCDATA)>
+<!ELEMENT remediationBackground (#PCDATA)>
+<!ELEMENT references (#PCDATA)>
+<!ELEMENT vulnerabilityClassifications (#PCDATA)>
+<!ELEMENT issueDetail (#PCDATA)>
+<!ELEMENT remediationDetail (#PCDATA)>
+<!ELEMENT requestresponse (request?, response?, responseRedirected?)>
+<!ELEMENT request (#PCDATA)>
+<!ATTLIST request method CDATA "">
+<!ATTLIST request base64 (true|false) "false">
+<!ELEMENT response (#PCDATA)>
+<!ATTLIST response base64 (true|false) "false">
+<!ELEMENT responseRedirected (#PCDATA)>
+]>
+<issues burpVersion="2025.10.4" exportTime="Fri Nov 27 10:14:02 WIB 2026">
+  <issue>
+    <serialNumber>4829174650912873472</serialNumber>
+    <type>2097920</type>
+    <name><![CDATA[Cross-site scripting (reflected)]]></name>
+    <host ip="203.0.113.7">https://api.example.test</host>
+    <path><![CDATA[/search?q=1]]></path>
+    <location><![CDATA[/search [q parameter]]]></location>
+    <severity>High</severity>
+    <confidence>Certain</confidence>
+    <issueBackground><![CDATA[<p>Reflected cross-site scripting vulnerabilities arise when data is copied from a request and echoed into the application's immediate response in an unsafe way.</p>]]></issueBackground>
+    <remediationBackground><![CDATA[<p>In most situations where user-controllable data is copied into application responses, cross-site scripting attacks can be prevented using two layers of defenses:</p><ul><li>Input should be validated as strictly as possible on arrival.</li><li>User input should be HTML-encoded at any point where it is copied into application responses.</li></ul>]]></remediationBackground>
+    <references><![CDATA[<ul><li><a href="https://portswigger.net/web-security/cross-site-scripting">Cross-site scripting</a></li><li><a href="https://portswigger.net/web-security/cross-site-scripting/reflected">Reflected cross-site scripting</a></li></ul>]]></references>
+    <vulnerabilityClassifications><![CDATA[<ul><li><a href="https://cwe.mitre.org/data/definitions/79.html">CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')</a></li><li><a href="https://cwe.mitre.org/data/definitions/80.html">CWE-80: Improper Neutralization of Script-Related HTML Tags in a Web Page (Basic XSS)</a></li></ul>]]></vulnerabilityClassifications>
+    <issueDetail><![CDATA[The value of the <b>q</b> request parameter is copied into the HTML document as plain text between tags. The payload <b>&lt;script&gt;alert(1)&lt;/script&gt;</b> was submitted in the q parameter.]]></issueDetail>
+    <requestresponse>
+      <request method="GET" base64="true"><![CDATA[R0VUIC9zZWFyY2g/cT0lM0NzY3JpcHQlM0VhbGVydCgxKSUzQyUyRnNjcmlwdCUzRSBIVFRQLzEuMQ0KSG9zdDogYXBpLmV4YW1wbGUudGVzdA0KVXNlci1BZ2VudDogTW96aWxsYS81LjAgKFdpbmRvd3MgTlQgMTAuMDsgV2luNjQ7IHg2NCkNCkFjY2VwdDogdGV4dC9odG1sDQpDb29raWU6IHNlc3Npb249N2YzYzlhMWU1NWQwNGIyYzhhNmU7IHRoZW1lPWRhcmsNCkF1dGhvcml6YXRpb246IEJlYXJlciBleUpoYkdjaU9pSklVekkxTmlKOS5leUp6ZFdJaU9pSTNJbjAuWm05dlltRnlZbUY2Y1hWNE1USXpORFUyTnpnNU1BDQpDb25uZWN0aW9uOiBjbG9zZQ0KDQo=]]></request>
+      <response base64="true"><![CDATA[SFRUUC8xLjEgMjAwIE9LDQpDb250ZW50LVR5cGU6IHRleHQvaHRtbDsgY2hhcnNldD11dGYtOA0KU2V0LUNvb2tpZTogc2Vzc2lvbj03ZjNjOWExZTU1ZDA0YjJjOGE2ZTsgUGF0aD0vOyBIdHRwT25seQ0KQ29udGVudC1MZW5ndGg6IDk2DQoNCjxodG1sPjxib2R5PjxoMT5SZXN1bHRzIGZvciA8c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+PC9oMT48cD5ObyBwcm9kdWN0cyBmb3VuZC48L3A+PC9ib2R5PjwvaHRtbD4NCg==]]></response>
+      <responseRedirected>false</responseRedirected>
+    </requestresponse>
+  </issue>
+  <issue>
+    <serialNumber>1187345098234610688</serialNumber>
+    <type>16777984</type>
+    <name><![CDATA[Strict transport security not enforced]]></name>
+    <host ip="203.0.113.7">https://api.example.test</host>
+    <path><![CDATA[/]]></path>
+    <location><![CDATA[/]]></location>
+    <severity>Low</severity>
+    <confidence>Certain</confidence>
+    <issueBackground><![CDATA[<p>The application fails to prevent users from connecting to it over unencrypted connections.</p>]]></issueBackground>
+    <remediationBackground><![CDATA[<p>The application should instruct web browsers to only access the application using HTTPS, by sending the Strict-Transport-Security header.</p>]]></remediationBackground>
+    <vulnerabilityClassifications><![CDATA[<ul><li><a href="https://cwe.mitre.org/data/definitions/523.html">CWE-523: Unprotected Transport of Credentials</a></li></ul>]]></vulnerabilityClassifications>
+    <requestresponse>
+      <request method="GET" base64="true"><![CDATA[R0VUIC8gSFRUUC8xLjENCkhvc3Q6IGFwaS5leGFtcGxlLnRlc3QNCkFjY2VwdDogKi8qDQpDb25uZWN0aW9uOiBjbG9zZQ0KDQo=]]></request>
+      <response base64="true"><![CDATA[SFRUUC8xLjEgMjAwIE9LDQpDb250ZW50LVR5cGU6IHRleHQvaHRtbA0KQ29udGVudC1MZW5ndGg6IDIxDQoNCjxodG1sPldlbGNvbWU8L2h0bWw+DQo=]]></response>
+      <responseRedirected>false</responseRedirected>
+    </requestresponse>
+  </issue>
+  <issue>
+    <serialNumber>7743920184756302848</serialNumber>
+    <type>6291968</type>
+    <name><![CDATA[Email addresses disclosed]]></name>
+    <host ip="203.0.113.7">https://api.example.test</host>
+    <path><![CDATA[/contact]]></path>
+    <location><![CDATA[/contact]]></location>
+    <severity>Information</severity>
+    <confidence>Certain</confidence>
+    <issueBackground><![CDATA[<p>The presence of email addresses within application responses does not necessarily constitute a security vulnerability.</p>]]></issueBackground>
+    <issueDetail><![CDATA[The following email address was disclosed in the response:<ul><li>support@example.test</li></ul>]]></issueDetail>
+  </issue>
+  <issue>
+    <serialNumber>3310298475610293248</serialNumber>
+    <type>1049088</type>
+    <name><![CDATA[SQL injection]]></name>
+    <host ip="198.51.100.20">https://other.example.net</host>
+    <path><![CDATA[/login]]></path>
+    <location><![CDATA[/login [username parameter]]]></location>
+    <severity>High</severity>
+    <confidence>Firm</confidence>
+    <vulnerabilityClassifications><![CDATA[<ul><li><a href="https://cwe.mitre.org/data/definitions/89.html">CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')</a></li></ul>]]></vulnerabilityClassifications>
+    <requestresponse>
+      <request method="POST" base64="true"><![CDATA[UE9TVCAvbG9naW4gSFRUUC8xLjENCkhvc3Q6IG90aGVyLmV4YW1wbGUubmV0DQpDb250ZW50LVR5cGU6IGFwcGxpY2F0aW9uL3gtd3d3LWZvcm0tdXJsZW5jb2RlZA0KQ29udGVudC1MZW5ndGg6IDMxDQoNCnVzZXJuYW1lPWFkbWluJy0tJnBhc3N3b3JkPXNlY3JldDENCg==]]></request>
+      <response base64="true"><![CDATA[SFRUUC8xLjEgNTAwIEludGVybmFsIFNlcnZlciBFcnJvcg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluDQoNCllvdSBoYXZlIGFuIGVycm9yIGluIHlvdXIgU1FMIHN5bnRheA0K]]></response>
+      <responseRedirected>false</responseRedirected>
+    </requestresponse>
+  </issue>
+  <issue>
+    <serialNumber>5521098347561029376</serialNumber>
+    <type>134217728</type>
+    <name><![CDATA[Extension generated issue]]></name>
+    <host ip="203.0.113.7">https://api.example.test</host>
+    <path><![CDATA[/admin]]></path>
+    <location><![CDATA[/admin]]></location>
+    <severity>Urgent</severity>
+    <confidence>Certain</confidence>
+  </issue>
+</issues>
