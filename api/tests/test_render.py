@@ -892,6 +892,12 @@ def test_a_single_page_application_is_crawled_probed_and_heard(
     held = reflected["/api/guarded"]
     assert held["title"].startswith("Unescaped reflection")
     assert "Not confirmed in a browser" in held["evidence"]
+    # The run says that its browser was asked, and the coverage matrix reads
+    # it: a script that ran is the script-execution case's finding.
+    assert done["engines"]["input_reflection"]["subtests"] == {"browser": "ran"}
+    matrix = client.get(f"/api/targets/{target.id}/methodology").json()
+    cases = {row["id"]: row["status"] for row in matrix["items"]}
+    assert cases["WSTG-CLNT-02"] == "finding" and cases["WSTG-CLNT-01"] != "not_tested"
 
     # What reached the target: GET only, never the excluded path, and every
     # request within the plan's estimate.

@@ -724,9 +724,12 @@ export type MethodologyStatus =
 
 /** Something a scan does that tests a case, and what the target's scans say of it. */
 export interface MethodologySource {
-  kind: "check" | "attack" | "input" | "engine" | "crawl";
+  kind: "check" | "attack" | "input" | "engine" | "crawl" | "model" | "design";
   label: string;
   key: string;
+  /** The part of a class that is this case's ("" for the whole of it), and the two as one name. */
+  subtest?: string;
+  name?: string;
   depth: "full" | "partly";
   state: "ran" | "cut_short" | "not_run";
   scan_id: string | null;

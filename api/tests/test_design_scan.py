@@ -139,6 +139,15 @@ def test_a_scan_asks_the_rules_of_a_design_a_person_approved(
         assert verdict["A user reads only their own orders at GET /orders/{id}."] == "held"
         assert ledger["tested"] >= 3 and ledger["counts"]["broken"] >= 2
 
+        # The coverage matrix reads the rules as a source of their own: the
+        # run said of each which kind it is, and what it found quotes a rule.
+        matrix = client.get(f"/api/targets/{target.id}/methodology").json()
+        rows = {row["id"]: row for row in matrix["items"]}
+        for case, kind in (("WSTG-IDNT-01", "permission"), ("WSTG-ATHZ-04", "ownership")):
+            [design] = [s for s in rows[case]["sources"] if s["kind"] == "design"]
+            assert (design["key"], design["state"]) == (kind, "ran"), case
+            assert rows[case]["status"] == "finding", case
+
         # Without the destructive authorization nothing was changed: every
         # request of the scan was a GET, or a sign-in.
         sent = api.received[asked_before:]

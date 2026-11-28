@@ -702,10 +702,13 @@ def _methodology(
                         "status": r["status"],
                         "status_label": r["status_label"],
                         "left": r["left"],
-                        # The sources that ran to the end, by what they are.
-                        "tested_by": [
-                            s["key"] for s in r["sources"] if s["state"] == methodology.RAN
-                        ],
+                        # The sources that ran to the end, by what they are:
+                        # a class, and the part of it where the case names one.
+                        "tested_by": list(
+                            dict.fromkeys(
+                                s["name"] for s in r["sources"] if s["state"] == methodology.RAN
+                            )
+                        ),
                         "finding_count": r["finding_count"],
                         "refs": [ref_by_id[f["id"]] for f in r["findings"] if f["id"] in ref_by_id],
                         "mark": (
