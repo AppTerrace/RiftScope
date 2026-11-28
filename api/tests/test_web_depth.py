@@ -988,11 +988,15 @@ def test_the_estimate_is_an_upper_bound_on_a_site_that_makes_every_check_work(
             continue  # handshakes, not requests through this sender
         run_check(tc, client, BASE, ctx)
     counted = [tc for tc in selected if tc != TestClass.TLS_CERTIFICATE]
-    # (The passive checks ask for three paths the application does not serve;
-    # the others for more than the scan logs in again for.)
+    # (The passive checks ask for the well-known files, which the application
+    # does not serve; the others for more than the scan logs in again for.)
     # A fresh session gets the same 401 there, so none of these logins is
     # held against the session; the client stops making them at its own cap.
-    again = 3 if intensity == ScanIntensity.PASSIVE else MAX_NEEDLESS_RELOGINS
+    again = (
+        min(c.WELL_KNOWN_REQUESTS, MAX_NEEDLESS_RELOGINS)
+        if intensity == ScanIntensity.PASSIVE
+        else MAX_NEEDLESS_RELOGINS
+    )
     assert client.relogins == 0
     assert client._needless_relogins == (again if form_login else 0)
     assert client.request_count <= estimate_requests(

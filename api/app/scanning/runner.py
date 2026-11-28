@@ -997,51 +997,74 @@ def _again(row: ScanRequest) -> ScanRequest:
     )
 
 
-def live_request_writer(sessionmaker) -> tuple[Callable[[ScanRequest], None], Callable[[], None]]:
-    """A writer that commits the requests in a session of its own, a few at a
-    time (``REQUEST_LOG_BATCH``, ``REQUEST_LOG_SECONDS``), so the log can be
-    watched while the scan's own transaction is still open. Returns (write,
-    close); ``close`` writes what is left."""
-    ldb = sessionmaker()
-    pending: list[ScanRequest] = []
-    lock = threading.Lock()
-    last = time.monotonic()
+class LiveRequestWriter:
+    """Commits a scan's requests in a session of its own, a few at a time
+    (``REQUEST_LOG_BATCH``, ``REQUEST_LOG_SECONDS``), so the log can be
+    watched while the scan's own transaction is still open. Called with a
+    row to log it. ``flush`` writes what is held now: the runner calls it as
+    each stage ends, so that a worker killed later leaves the requests of its
+    finished stages in the log, as the checkpoints leave what they found.
+    ``close`` writes what is left. ``before`` is called as each row comes
+    (the dispatcher keeps the scan's live stages with it)."""
 
-    def flush() -> None:
-        nonlocal last
-        rows, pending[:] = list(pending), []
-        last = time.monotonic()
+    def __init__(
+        self, sessionmaker: Callable[[], Session], before: Callable[[], None] | None = None
+    ) -> None:
+        self._db = sessionmaker()
+        self._pending: list[ScanRequest] = []
+        self._lock = threading.Lock()
+        self._last = time.monotonic()
+        self._before = before
+
+    def _write_held(self) -> None:
+        rows, self._pending = self._pending, []
+        self._last = time.monotonic()
         if not rows:
             return
         try:
-            ldb.add_all(rows)
-            ldb.commit()
+            self._db.add_all(rows)
+            self._db.commit()
             return
         except Exception:  # the log must never break the scan
-            ldb.rollback()
+            self._db.rollback()
         # One row the database refuses must not cost the others of its batch:
         # they are written again one at a time, and the one that fails is
         # the one left out.
         for row in rows:
             try:
-                ldb.add(_again(row))
-                ldb.commit()
+                self._db.add(_again(row))
+                self._db.commit()
             except Exception:
-                ldb.rollback()
+                self._db.rollback()
                 log.exception("could not record scan request %s#%s", row.scan_id, row.seq)
 
-    def write(row: ScanRequest) -> None:
-        with lock:
-            pending.append(row)
-            if len(pending) >= REQUEST_LOG_BATCH or time.monotonic() - last >= REQUEST_LOG_SECONDS:
-                flush()
+    def __call__(self, row: ScanRequest) -> None:
+        if self._before is not None:
+            self._before()
+        with self._lock:
+            self._pending.append(row)
+            if (
+                len(self._pending) >= REQUEST_LOG_BATCH
+                or time.monotonic() - self._last >= REQUEST_LOG_SECONDS
+            ):
+                self._write_held()
 
-    def close() -> None:
-        with lock:
-            flush()
-        ldb.close()
+    def flush(self) -> None:
+        with self._lock:
+            self._write_held()
 
-    return write, close
+    def close(self) -> None:
+        with self._lock:
+            self._write_held()
+        self._db.close()
+
+
+def live_request_writer(
+    sessionmaker, before: Callable[[], None] | None = None
+) -> tuple[LiveRequestWriter, Callable[[], None]]:
+    """A :class:`LiveRequestWriter`, and its ``close``."""
+    writer = LiveRequestWriter(sessionmaker, before)
+    return writer, writer.close
 
 
 # A request the client declined by design, not one the check lost.
@@ -1975,6 +1998,15 @@ def _run_scan(
         """Write down what was found since the last checkpoint, as
         ``stage_key``'s. Never the reason a run breaks."""
         nonlocal checkpointed
+        # The requests of the stage that ended, written now where the log
+        # holds them a few at a time: a run killed later keeps them, as it
+        # keeps what the stage found.
+        flush = getattr(write_request, "flush", None)
+        if callable(flush):
+            try:
+                flush()
+            except Exception:
+                log.exception("could not write the request log of scan %s", scan_id)
         fresh, checkpointed = raw_pairs[checkpointed:], len(raw_pairs)
         if save_checkpoint is None or not fresh:
             return

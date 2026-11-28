@@ -509,16 +509,13 @@ def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
             if scan.stop_requested:
                 # Asked to stop between the claim and this thread's first line.
                 runner._STOP_REQUESTED.add(scan_id)
-            write, close = runner.live_request_writer(sm)
-
-            def write_and_note(row: ScanRequest) -> None:
-                note_stages()
-                write(row)
-
+            # The writer itself goes to the run, which has it write what it
+            # holds as each stage ends; the live stages are kept as rows come.
+            write, close = runner.live_request_writer(sm, before=note_stages)
             try:
                 # Detached: the run holds no transaction, and no pooled
                 # connection, while it is out on the network.
-                runner.execute(db, scan, write_and_note, detach=True)
+                runner.execute(db, scan, write, detach=True)
             finally:
                 close()
             db.commit()

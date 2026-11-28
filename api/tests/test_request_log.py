@@ -112,3 +112,19 @@ def test_old_logs_are_removed_and_recent_ones_kept(db, make_target, monkeypatch)
     finally:
         get_settings.cache_clear()
     assert _count(db, old) == 1
+
+
+def test_what_the_log_holds_is_written_when_a_stage_ends(db, make_target, monkeypatch) -> None:
+    """A worker killed mid-run keeps the requests of its finished stages: the
+    runner has the writer write what it holds as each stage ends, without
+    waiting for a batch to fill or a second to pass."""
+    monkeypatch.setattr(runner, "REQUEST_LOG_SECONDS", 3600.0)
+    scan = _scan(db, make_target(ready=True), finished_minutes_ago=0, checks=[])
+    db.commit()
+    write, close = runner.live_request_writer(get_sessionmaker())
+    for seq in range(1, 4):
+        write(_row(scan, seq))
+    assert _count(db, scan) == 0  # held: no batch filled, no second passed
+    write.flush()
+    assert _count(db, scan) == 3
+    close()

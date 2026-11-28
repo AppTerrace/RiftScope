@@ -52,6 +52,7 @@ class Site:
         self.session_links = 0  # > 0: the home page links /shop;jsessionid=<new each time>
         self.nul = False  # the error page carries NUL bytes
         self.headers: dict[str, str] = {}  # sent with every page
+        self.home_headers: dict[str, str] = {}  # sent with the home page only
         self.pages: dict[str, tuple[int, dict, str]] = {}
         self.hits: list[str] = []
         self.port = 0
@@ -115,7 +116,11 @@ def _handler(site: Site):
             self._send(
                 200,
                 f"<html><body>home {qs.get('q', [''])[0]} {links}</body></html>",
-                {"Server": "Apache/2.4.49 (Unix)", "Set-Cookie": "sid=abc123; Path=/"},
+                {
+                    "Server": "Apache/2.4.49 (Unix)",
+                    "Set-Cookie": "sid=abc123; Path=/",
+                    **site.home_headers,
+                },
             )
 
     return H
@@ -921,6 +926,10 @@ def test_a_session_id_in_a_path_does_not_file_the_page_again(
     client, make_user, login, make_project, db, site
 ) -> None:
     site.session_links = 1
+    # The shop page lacks a header the home page sends, so it has a finding
+    # of its own: what it shares with the home page is one finding, kept at
+    # the shorter address (runner._grouped).
+    site.home_headers = {"X-Frame-Options": "DENY"}
     target = _target(db, make_project, site.port)
     login(make_user(Role.LEAD))
     first = _scan(client, target.id, intensity="passive", crawl=True)

@@ -246,7 +246,9 @@ def test_a_scan_asks_as_each_account_and_as_nobody(
         # Every account signed in by its form: the page's storage was not read,
         # and the run says so for the case that rests on it (app/methodology.py).
         assert scan["engines"]["session_management"]["subtests"] == {
-            "storage": "not_run: no account was signed in by the scan's browser"
+            "storage": "not_run: no account was signed in by the scan's browser",
+            "remember_me": "not_run: no login of the run offered to remember the visitor",
+            "sign_in_flow": "not_run: no sign-in through an identity provider was traced",
         }
 
         db.expire_all()

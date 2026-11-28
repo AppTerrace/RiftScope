@@ -81,7 +81,9 @@ built before versions were released is in `README.md`, *Build phases*.
   neither its state nor its rating. Marking a finding a false positive is a
   person's own act.
 - The request log of a scan is written a few rows at a time (a second
-  behind the scan at most) in place of one commit a request, and the log of
+  behind the scan at most, and whatever is held as each stage ends, so that a
+  worker killed mid-run keeps its finished stages' requests) in place of one
+  commit a request, and the log of
   a scan that ended more than 180 days ago is removed
   (`RS_SCAN_REQUEST_LOG_DAYS`; `0` keeps it). What a finding keeps as proof
   is not part of the log and stays.

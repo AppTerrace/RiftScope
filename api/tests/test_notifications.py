@@ -786,7 +786,13 @@ def test_scan_finish_regression_and_retest_events(
     assert _deliveries(db, "finding.reopened") == []
     # Ids, titles, counts and links — never evidence or cookie values.
     everything = json.dumps([d.payload for d in _deliveries(db)])
-    evidence = [f.evidence for f in db.scalars(select(Finding)) if f.evidence]
+    # (Evidence that the finding's own title already says — a CORS policy's
+    # one header, named in its title — is a title, and titles are sent.)
+    evidence = [
+        f.evidence
+        for f in db.scalars(select(Finding))
+        if f.evidence and f.evidence not in (f.title or "")
+    ]
     assert evidence and not any(e in everything for e in evidence)
     assert "sid=abc123" not in everything and "evidence" not in everything
 
