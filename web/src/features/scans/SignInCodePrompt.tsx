@@ -35,12 +35,13 @@ export function SignInCodePrompt({ scan }: { scan: Scan }) {
   });
   if (!waitsForCode(scan.progress)) return null;
   const account = scan.progress?.waiting_as ?? "";
+  const again = scan.progress?.waiting_again === true;
   return (
     <Panel aria-label="Sign-in code" className="overflow-hidden border-accent-line">
       <PanelHeader
         eyebrow="Waiting for a person"
         title="Sign-in code"
-        info="The target's sign-in asked for a code it sends to whoever holds the account, by SMS or e-mail. Type it here and the sign-in goes on. The code is passed to the run and kept nowhere. If none comes in time, the sign-in fails, and the scan with it. Stop ends the scan now."
+        info="The target's sign-in asked for a code it sends to whoever holds the account, by SMS or e-mail. Type it here and the sign-in goes on. The code is passed to the run and kept nowhere. A code the target turns down is asked for again, three codes in all. If none comes in time, the sign-in fails, and the scan with it. Stop ends the scan now."
         actions={
           left !== null ? (
             <span className="font-mono text-xs text-fg-muted tabular-nums">{clockTime(left)} left</span>
@@ -49,6 +50,7 @@ export function SignInCodePrompt({ scan }: { scan: Scan }) {
       />
       <div className="space-y-2.5 px-3.5 py-3">
         {account && <p className="text-xs text-fg-muted">Signing in as: {account}</p>}
+        {again && <p className="text-xs text-sev-medium">The last code was not accepted.</p>}
         {can("scans:run") ? (
           <form
             className="flex flex-wrap items-end gap-2"

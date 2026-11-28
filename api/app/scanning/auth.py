@@ -78,12 +78,16 @@ LoginSender = Callable[[str, str, dict[str, str], bytes | None], tuple[int, dict
 BrowserSignIn = Callable[["AuthSession", str], dict[str, Any] | None]
 
 # Asks a person for the code a sign-in wants (sent to them by SMS or e-mail):
-# given who is signing in, hands back what they typed, or None when nobody
+# given who is signing in, and whether the code they typed last for this
+# sign-in was turned down, hands back what they typed, or None when nobody
 # typed one in the time a run waits. The scan's client provides it for a run
 # that can be waited on (app/scanning/code_wait.py).
-CodeFromPerson = Callable[[str], str | None]
+CodeFromPerson = Callable[[str, bool], str | None]
 # What a person may type as a code: a few letters and digits.
 PERSON_CODE_RE = re.compile(r"^[A-Za-z0-9]{4,12}$")
+# How often a person is asked for a code at one sign-in: a code that was
+# mistyped does not cost the scan, and three tries are a person's, not a guess.
+PERSON_CODE_TRIES = 3
 
 # A token is renewed when it says it ends within this many seconds.
 REFRESH_AHEAD = 60.0
@@ -128,6 +132,11 @@ def validate_header_name(name: str) -> str:
 class AuthError(Exception):
     """Login could not be completed (bad credentials, unreachable login URL, or
     the logged-in check never passed)."""
+
+
+class _AskedAgain(AuthError):
+    """A step of a login was answered with the same form again: what was sent
+    was not taken."""
 
 
 @dataclass
@@ -487,6 +496,9 @@ class AuthSession:
         # here), and what this account is called when they are.
         self.code_from_person: CodeFromPerson | None = None
         self.label = ""
+        # Whether the code a person typed last for the login under way was
+        # turned down: whoever is asked again is told.
+        self._code_turned_down = False
         # Told when the session was handed a secret it did not hold before (a
         # code a person typed, a renewed token): whoever masks the run's log
         # takes it in before the next line is written.
@@ -597,6 +609,7 @@ class AuthSession:
         finally:
             # A code a person typed is spent with the login it was for.
             self._typed = []
+            self._code_turned_down = False
 
     def _login(self, send: LoginSender, *, without_code: bool = False) -> None:
         if self.spec.is_browser:
@@ -880,9 +893,28 @@ class AuthSession:
             # rides on the next request.
             if as_json and not _json_reports_failure(resp_headers, text):
                 self._token = find_bearer_token(resp_headers, text)
-            status, resp_headers, text, final_url, hops = self._next_step(
-                send, what, step_fields, step_url, text, final_url
-            )
+            # A code a person types may be mistyped: where the page asks for
+            # it again they are asked again, PERSON_CODE_TRIES times in all,
+            # and the next code goes into the form as it is shown then. (A
+            # computed code is sent once: the next would be computed alike.)
+            by_person = what == "one-time code" and spec.code_from_person
+            self._code_turned_down = False
+            for tries_left in range(PERSON_CODE_TRIES - 1 if by_person else 0, -1, -1):
+                try:
+                    status, resp_headers, text, final_url, hops = self._next_step(
+                        send, what, step_fields, step_url, text, final_url
+                    )
+                    break
+                except _AskedAgain as refused:
+                    if by_person and not tries_left:
+                        raise AuthError(
+                            "the one-time code was not accepted — the page asked for it again "
+                            f"after each of the {PERSON_CODE_TRIES} codes that were typed"
+                        ) from refused
+                    if not tries_left or self.answered is None:
+                        raise
+                    self._code_turned_down = True
+                    _status, final_url, text = self.answered
         # A 200 on the login URL itself is normal (the app set the cookie there);
         # only a redirect that lands *back* on the login page means it was rejected.
         if hops > 0 and self._is_login_url(final_url):
@@ -992,7 +1024,7 @@ class AuthSession:
             fields[spec.totp_field] = self._code_override
             return
         if spec.code_from_person:
-            fields[spec.totp_field] = self.person_code()
+            fields[spec.totp_field] = self.person_code(self._code_turned_down)
             return
         now = self.clock()
         if totp.counter(now) == self._totp_counter:
@@ -1001,19 +1033,20 @@ class AuthSession:
         self._totp_counter = totp.counter(now)
         fields[spec.totp_field] = totp.code(spec.totp_secret, now, spec.totp_digits)
 
-    def person_code(self) -> str:
+    def person_code(self, again: bool = False) -> str:
         """The code a person types for the login under way: asked of whoever
-        runs this session, and waited for. Raises :class:`AuthError` where
-        nobody can be asked, and where nobody answered in time — the login
-        then fails as any login that was refused. The code is kept nowhere:
-        it is held for the login it was typed for, to be masked, and
-        dropped with it."""
+        runs this session, and waited for. ``again``: the code they typed
+        last was turned down, which they are told. Raises :class:`AuthError`
+        where nobody can be asked, and where nobody answered in time — the
+        login then fails as any login that was refused. The code is kept
+        nowhere: it is held for the login it was typed for, to be masked,
+        and dropped with it."""
         if self.code_from_person is None:
             raise AuthError(
                 "this sign-in needs a code a person types, and nobody can be asked for one "
                 "here: it is asked for on a scan's page while the scan runs"
             )
-        code = (self.code_from_person(self.label) or "").strip()
+        code = (self.code_from_person(self.label, again) or "").strip()
         if not code:
             raise AuthError(
                 "the sign-in waited for a code a person types, and none was entered in time"
@@ -1083,10 +1116,10 @@ class AuthSession:
             hint = (
                 " Check the secret, and that this machine's clock is right: a code is only "
                 "good for the half-minute it was made in."
-                if what == "one-time code"
+                if what == "one-time code" and not spec.code_from_person
                 else ""
             )
-            raise AuthError(f"the {what} was not accepted — the page asks for it again.{hint}")
+            raise _AskedAgain(f"the {what} was not accepted — the page asks for it again.{hint}")
         return status, resp_headers, text, final_url, hops
 
     def _weigh_login(

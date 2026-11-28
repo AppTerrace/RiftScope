@@ -596,10 +596,12 @@ export interface ScanProgress {
   /** When the run last did anything it reports. */
   active_at?: string;
   /** A wait for a person: "code" while the sign-in waits for a code someone
-   *  types on the scan's page ("" otherwise), as which account, and until when. */
+   *  types on the scan's page ("" otherwise), as which account, until when,
+   *  and whether the code typed last for that sign-in was turned down. */
   waiting_for?: string;
   waiting_as?: string;
   waiting_until?: string;
+  waiting_again?: boolean;
 }
 
 export interface ScopedEndpoint {

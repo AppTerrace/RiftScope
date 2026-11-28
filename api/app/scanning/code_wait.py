@@ -11,7 +11,9 @@ How the two meet. A running scan publishes what it is doing as its live
 progress, and the executor copies that to the database every poll for an API
 in another process to read (app/scanning/runner.py, ``publish_progress``). The
 wait is part of that progress (``waiting_for``, ``waiting_as``,
-``waiting_until``). The code comes back the same way round: the API hands it
+``waiting_until``, and ``waiting_again`` when the code typed last for the same
+sign-in was turned down: a person may mistype one, and is asked up to three
+times). The code comes back the same way round: the API hands it
 to the run directly where the run is in its own process, and otherwise leaves
 it in ``scan_code_offers``, which the executor's poll reads beside the stop
 requests (app/scanning/dispatch.py, ``sync_signals``) and hands to the run.
@@ -34,8 +36,9 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Any
 
 from sqlalchemy import delete, func, select
@@ -53,14 +56,18 @@ CODE = "code"
 OFFER_TTL_SECONDS = 900
 
 _LOCK = threading.Lock()
-# The scans of this process that wait for a code now: who they sign in as and
-# until when they wait.
-_WAITING: dict[uuid.UUID, dict[str, str]] = {}
+# The scans of this process that wait for a code now: who they sign in as,
+# until when they wait, and whether the last code was turned down.
+_WAITING: dict[uuid.UUID, dict[str, Any]] = {}
 # The code a person typed for each, until the wait takes it.
 _OFFERED: dict[uuid.UUID, str] = {}
+# What a run's progress says while it waits for nothing.
+NOT_WAITING: Mapping[str, Any] = MappingProxyType(
+    {"waiting_for": "", "waiting_as": "", "waiting_until": "", "waiting_again": False}
+)
 
 
-def waiting(scan_id: uuid.UUID) -> dict[str, str] | None:
+def waiting(scan_id: uuid.UUID) -> dict[str, Any] | None:
     """What scan ``scan_id`` waits for in this process (a copy), or None."""
     with _LOCK:
         held = _WAITING.get(scan_id)
@@ -88,6 +95,8 @@ def ask(
     wait: Callable[[Callable[[], str | None], float], str | None],
     seconds: float,
     show: Callable[..., None],
+    *,
+    again: bool = False,
 ) -> str | None:
     """Wait for a person to type the code the sign-in of ``label`` asks for.
 
@@ -95,9 +104,16 @@ def ask(
     it looks for the code every moment, and gives way to a halt and to the
     run's time limit. ``show`` puts the wait on the run's live progress —
     and is called at every look, so a run that waits is seen to be alive.
-    The code, or None when nobody typed one in ``seconds``."""
+    ``again``: the code typed last for this sign-in was turned down, which
+    the scan's page says. The code, or None when nobody typed one in
+    ``seconds``."""
     until = datetime.now(UTC) + timedelta(seconds=seconds)
-    state = {"waiting_for": CODE, "waiting_as": label[:80], "waiting_until": until.isoformat()}
+    state: dict[str, Any] = {
+        "waiting_for": CODE,
+        "waiting_as": label[:80],
+        "waiting_until": until.isoformat(),
+        "waiting_again": again,
+    }
     with _LOCK:
         # A code typed for an earlier wait is not this wait's.
         _OFFERED.pop(scan_id, None)
@@ -113,7 +129,7 @@ def ask(
         with _LOCK:
             _WAITING.pop(scan_id, None)
             _OFFERED.pop(scan_id, None)
-        show(waiting_for="", waiting_as="", waiting_until="")
+        show(**NOT_WAITING)
 
 
 def is_waiting(progress: dict[str, Any] | None) -> bool:

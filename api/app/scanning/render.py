@@ -473,7 +473,7 @@ class Renderer:
         self.certificate = certificate if certificate is not None else (own() if own else None)
         # Who is asked for a code a person types while a login is under way
         # (:meth:`sign_in`), and why none came where none did.
-        self._ask_code: Callable[[], str] | None = None
+        self._ask_code: Callable[[bool], str] | None = None
         self._code_refused: Exception | None = None
         # Whether the browser hands back a picture of the page with what it
         # witnessed (a page refusing a value, a script that ran): only for a
@@ -798,7 +798,8 @@ class Renderer:
             code = ""
             if self._signing_in and self._ask_code is not None:
                 try:
-                    code = self._ask_code()
+                    # ("again": the page shows the field again after a code.)
+                    code = self._ask_code(message.get("again") is True)
                 except auth.AuthError as e:
                     self._code_refused = e
                 except BaseException:
@@ -977,7 +978,7 @@ class Renderer:
         return result
 
     def sign_in(
-        self, spec: Any, code: str = "", *, ask_code: Callable[[], str] | None = None
+        self, spec: Any, code: str = "", *, ask_code: Callable[[bool], str] | None = None
     ) -> dict[str, Any] | None:
         """Sign in to the login ``spec`` describes (an
         :class:`app.scanning.auth.AuthSpec` of the browser kind) as a person
@@ -994,8 +995,10 @@ class Renderer:
         ``ask_code`` is for a login whose code a person types: when a page
         of the login shows a field for a code, the browser asks, and this
         asks ``ask_code`` — which waits for a person — and has the browser
-        type what comes back. Raises what ``ask_code`` raised where no code
-        came (:class:`app.scanning.auth.AuthError`).
+        type what comes back. It is told (True) when the page shows the
+        field again after a code was typed: that one was not taken. Raises
+        what ``ask_code`` raised where no code came
+        (:class:`app.scanning.auth.AuthError`).
 
         None once the browser has failed."""
         self._signing_in = True

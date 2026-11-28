@@ -187,9 +187,10 @@ def _show(scan_id: uuid.UUID, live: dict) -> dict:
     if "budget" in before:
         live.setdefault("budget", before["budget"])
     # A wait for a code a person types (app/scanning/code_wait.py): what the
-    # run waits for, as whom, and until when — "" while it waits for nothing.
-    for key in ("waiting_for", "waiting_as", "waiting_until"):
-        live.setdefault(key, before.get(key, ""))
+    # run waits for, as whom, until when, and whether the last code was turned
+    # down — empty while it waits for nothing.
+    for key, empty in code_wait.NOT_WAITING.items():
+        live.setdefault(key, before.get(key, empty))
     live["active_at"] = datetime.now(UTC).isoformat()
     _PROGRESS[scan_id] = live
     return live
@@ -1740,13 +1741,14 @@ def _run_scan(
     # shows on the run's progress, and the code comes from the scan's page.
     code_seconds = float(get_settings().sign_in_code_wait_seconds)
 
-    def code_from_person(label: str) -> str | None:
+    def code_from_person(label: str, again: bool) -> str | None:
         return code_wait.ask(
             scan_id,
             label,
             client.wait_for_code,
             code_seconds,
             lambda **state: _touch(scan_id, **state),
+            again=again,
         )
 
     client.code_from_person = code_from_person

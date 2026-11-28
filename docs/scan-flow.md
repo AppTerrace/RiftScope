@@ -385,10 +385,11 @@ flowchart LR
 |---|---|
 | Is scanning healthy right now? | **Scans** page, the strip above the list; `GET /api/system/scan-monitor` |
 | What is this scan doing? | Scan detail: the stage at work, every stage and how it stands, requests so far |
+| Is it waiting for somebody? | Scan detail, *Sign-in code*: a sign-in that asks for a code a person types stands still until it is typed there (section 10). Lists say "Waiting for a sign-in code" |
 | What did it send? | Scan detail, *Requests* (each request, live, with status and time); click a stage to filter |
 | Where did the time go? Where did it break off? | Scan detail, *Run* (the stored timeline) |
 | What did each check cover? | Scan detail, *Coverage* |
-| Who did what, when? | Audit log: `scan.plan`, `scan.approve`, `scan.queued`, `scan.reject`, `scan.start`, `scan.executed`, `scan.stop`, `scan.blocked`, `scan.killed`, `scan.interrupted` |
+| Who did what, when? | Audit log: `scan.plan`, `scan.approve`, `scan.queued`, `scan.reject`, `scan.start`, `scan.executed`, `scan.stop`, `scan.blocked`, `scan.killed`, `scan.interrupted`, `scan.sign_in_code` (who entered a code, never the code) |
 | Process logs | `riftscope.scan` logs each start and end at INFO: status, seconds, requests, findings, why partial |
 
 ### The monitor endpoint
@@ -453,6 +454,7 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 | Executor could not read the kill switch | `failed`, *Interrupted* | kept |
 | The scan's session was lost for good | `completed`, partial | kept; nothing more is asked |
 | Target answered nothing, or login failed | `failed` | none to keep |
+| A sign-in waited for a code a person types, and none came in time | `failed`, as a login that failed | none to keep |
 | Executor died (killed, crashed, host lost) | `failed`, *Interrupted* | kept, up to the last stage that ended: each stage writes down what it found as it ends (`scan_checkpoints`), and whoever closes the scan out stores it. What the stage at work had found so far is lost |
 | The run's own store failed | `failed` | kept, from the same checkpoints |
 
@@ -1140,7 +1142,7 @@ certificate must not have ended.
 | A further account | presents its own certificate where it has one, else the target's — which is how a connection to this target is made at all |
 | Sent as nobody | still presents the target's certificate where it rides beside another method (it opens the door; the method says who came through). Where the certificate *is* the method, a request as nobody leaves it off, and an account without one of its own is not sent with it: otherwise "nobody reaches this" would be asked as the certificate's account. Such a request that gets no answer does not count towards "the target stopped answering" |
 | The scan's browser | presents it too (crawl, script rules, a browser sign-in). The certificate reaches the browser's process on its standard input and is in no file of it |
-| Nuclei and ZAP | are **not started**. An engine makes its own TLS connections through the scope proxy, which cannot present a certificate for it, and without one it would test something else than the scan does. The plan says so before it is approved; the engine's coverage says "not run" with that reason, and the scan is partial for it |
+| Nuclei and ZAP | are **not started**. An engine makes its own TLS connections through the scope proxy, which cannot present a certificate for it, and without one it would test something else than the scan does. The plan says so before it is approved; the engine's coverage says "not run" with that reason, and the scan is partial for it. A retest of a Nuclei finding on such a target is inconclusive for the same reason, never "fixed" |
 | A TLS probe | (the certificate and protocol checks) presents none: it reads what the target shows before it asks for one |
 
 ### HTTP Digest
@@ -1228,6 +1230,7 @@ sequenceDiagram
 |---|---|
 | Which logins | a form or JSON login with a named code field, and a browser login: the scan's browser asks when a page shows a field for a code, or where a recorded login typed one. Only where the settings say so — a page with some field named "code" is not a reason to stop a scan and wait |
 | The wait | is bounded: `RS_SIGN_IN_CODE_WAIT_SECONDS`, ten minutes unless set otherwise. With no code by then the sign-in fails, and the scan fails as with any refused sign-in |
+| A code turned down | where the page asks for the code again (an HTML form shows its field again, or so does a page the scan's browser looks at), the person is asked again, with a new wait, and the scan's page says the last code was not accepted (`waiting_again`). Three codes in all; then the sign-in fails and says so. A JSON login and a recorded login send the one code they were given, and a code computed from a secret is never sent twice |
 | What ends it sooner | what ends a run: the kill switch, a stop of the scan, a withdrawn authorization, an executor that shuts down, and the scan's own time limit, which goes on running. Nothing is sent while it waits |
 | Who may type it | a signed-in person with the right to run scans, of an organization that may see the scan. An API token is refused. A scan that is not waiting takes no code |
 | The code | is never written to the audit log (which says who entered one, and for which account), the request log or the process log. On its way to a worker it stands encrypted in `scan_code_offers` until the worker's next poll, which deletes the row; a row nobody took goes with the scan, or after fifteen minutes. In the run it is held for the login it was typed for, masked in that login's log lines, and dropped |

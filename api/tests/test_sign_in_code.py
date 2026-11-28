@@ -189,12 +189,24 @@ def test_a_code_reaches_the_wait_it_was_typed_for_and_no_other() -> None:
     got = code_wait.ask(scan_id, "the scan's own account", wait, 30.0, lambda **s: shown.append(s))
     assert got == "222222"
     assert shown[0]["waiting_for"] == "code" and shown[0]["waiting_until"]
-    assert shown[-1] == {"waiting_for": "", "waiting_as": "", "waiting_until": ""}
+    assert shown[0]["waiting_again"] is False
+    assert shown[-1] == {
+        "waiting_for": "",
+        "waiting_as": "",
+        "waiting_until": "",
+        "waiting_again": False,
+    }
     assert code_wait.waiting(scan_id) is None and code_wait.offer(scan_id, "333333") is False
     # A code typed for one wait is not found by the next.
     code_wait._WAITING[scan_id] = {}
     code_wait.offer(scan_id, "444444")
     assert code_wait.ask(scan_id, "x", lambda take, seconds: take(), 1.0, lambda **s: None) is None
+    # Asked again after a code was turned down: the wait says so.
+    again: list[dict] = []
+    code_wait.ask(
+        scan_id, "x", lambda take, seconds: take(), 1.0, lambda **s: again.append(s), again=True
+    )
+    assert again[0]["waiting_again"] is True and again[-1]["waiting_again"] is False
 
 
 # ── a form login that asks a person ──────────────────────────────────────────
@@ -205,7 +217,7 @@ def test_a_form_login_asks_for_the_code_where_the_login_does_and_goes_on(sms) ->
     scan = client(session)
     asked: list[str] = []
 
-    def person(label: str) -> str:
+    def person(label: str, again: bool) -> str:
         asked.append(label)
         # The password was taken before anybody was asked: the code is out.
         assert len(sms.app.sent) == 1 and sms.paths()[-1] == "/code"
@@ -238,7 +250,7 @@ def test_while_the_login_runs_the_code_is_masked(sms) -> None:
         sms.base, login_method="GET", totp_step="with_password", prefetch_login=False
     )
     scan = client(session)
-    scan.code_from_person = lambda label: "839201"
+    scan.code_from_person = lambda label, again: "839201"
     scan.prepare()
     assert any("otp=839201" in path for path in seen)
     logged = " ".join(r.url for r in scan.records)
@@ -251,18 +263,66 @@ def test_with_nobody_to_ask_or_nobody_there_the_sign_in_fails_as_a_refused_one(s
     with pytest.raises(AuthError, match="nobody can be asked for one here"):
         scan.prepare()  # (a test login, a retest: nothing that can be waited on)
     waited = client(_form_session(sms.base))
-    waited.code_from_person = lambda label: None  # the wait ran out
+    waited.code_from_person = lambda label, again: None  # the wait ran out
     with pytest.raises(AuthError, match="none was entered in time"):
         waited.prepare()
     wrong = client(_form_session(sms.base))
-    wrong.code_from_person = lambda label: "000000"
+    wrong.code_from_person = lambda label, again: "000000"
     with pytest.raises(AuthError, match="one-time code was not accepted"):
         wrong.prepare()
     odd = client(_form_session(sms.base))
-    odd.code_from_person = lambda label: "<script>"
+    odd.code_from_person = lambda label, again: "<script>"
     with pytest.raises(AuthError, match="is not a code"):
         odd.prepare()
     assert "<script>" not in sms.app.codes_tried
+
+
+def test_a_mistyped_code_is_asked_for_again_and_the_person_is_told(sms) -> None:
+    """A person may mistype a code. Where the page asks for it again they are
+    asked again, told that the last one was turned down, and the next code
+    goes into the page as it is shown then — up to three codes."""
+    session = _form_session(sms.base)
+    scan = client(session)
+    asked: list[tuple[str, bool]] = []
+
+    def person(label: str, again: bool) -> str:
+        asked.append((label, again))
+        # A slip of the finger first, then the code as it was sent.
+        return "000000" if len(asked) == 1 else sms.app.sent[-1]
+
+    scan.code_from_person = person
+    scan.prepare()
+    assert asked == [("the scan's own account", False), ("the scan's own account", True)]
+    assert session.verified and sms.app.codes_tried == ["000000", sms.app.sent[-1]]
+    # The password was sent once: the second code answered the page that asked again.
+    assert len(sms.app.sent) == 1 and session._typed == []
+    assert scan.get(sms.url("/home")).status == 200
+    # Three codes turned down: the sign-in fails and says so, and nobody is
+    # asked a fourth time. There is no secret or clock to blame.
+    turned_down: list[bool] = []
+    wrong = client(_form_session(sms.base))
+    wrong.code_from_person = lambda label, again: turned_down.append(again) or "000000"
+    with pytest.raises(AuthError, match="after each of the 3 codes that were typed") as failed:
+        wrong.prepare()
+    assert turned_down == [False, True, True]
+    assert "clock" not in str(failed.value)
+
+
+def test_a_computed_code_that_is_turned_down_is_sent_once(sms) -> None:
+    """Twin: a code computed from a secret is not sent again where the page
+    asks for it again (the next would be computed alike), and nobody is asked."""
+    config = _form_config(sms.base)
+    del config["code_source"]
+    spec = build_auth_spec(
+        kind=TargetAuthKind.FORM,
+        config=config,
+        secret={"password": PASSWORD, "totp_secret": "JBSWY3DPEHPK3PXP"},
+    )
+    scan = client(AuthSession(spec, sms.base))
+    scan.code_from_person = lambda label, again: pytest.fail("nobody is asked")
+    with pytest.raises(AuthError, match="machine's clock is right"):
+        scan.prepare()
+    assert len(sms.app.codes_tried) == 1
 
 
 def test_a_login_with_an_authenticator_secret_asks_nobody() -> None:
@@ -290,7 +350,7 @@ def test_a_login_with_an_authenticator_secret_asks_nobody() -> None:
             secret={"password": PASSWORD, "totp_secret": secret},
         )
         scan = client(AuthSession(spec, standin.base))
-        scan.code_from_person = lambda label: pytest.fail("nobody is asked")
+        scan.code_from_person = lambda label, again: pytest.fail("nobody is asked")
         scan.prepare()
         assert taken == [totp.code(secret, time.time())] or len(taken) == 1
     finally:
@@ -299,10 +359,10 @@ def test_a_login_with_an_authenticator_secret_asks_nobody() -> None:
 
 def test_a_session_a_check_opens_beside_the_run_does_not_wait_for_a_person(sms) -> None:
     scan = client(_form_session(sms.base))
-    scan.code_from_person = lambda label: sms.app.sent[-1]
+    scan.code_from_person = lambda label, again: sms.app.sent[-1]
     scan.prepare()
     asked: list[str] = []
-    scan.code_from_person = lambda label: asked.append(label) or sms.app.sent[-1]
+    scan.code_from_person = lambda label, again: asked.append(label) or sms.app.sent[-1]
     beside = _form_session(sms.base)
     with pytest.raises(AuthError, match="nobody can be asked"):
         scan.sign_in(beside, "mira (signing in again)")
@@ -392,7 +452,7 @@ def test_the_scans_browser_asks_when_a_page_shows_a_code_field(chromium, sms) ->
     scan = client(session, ctx=context("127.0.0.1"), timeout=8.0)
     asked: list[str] = []
 
-    def person(label: str) -> str:
+    def person(label: str, again: bool) -> str:
         asked.append(label)
         time.sleep(0.5)  # a person takes a moment; the page's time is not theirs
         return sms.app.sent[-1]
@@ -410,6 +470,39 @@ def test_the_scans_browser_asks_when_a_page_shows_a_code_field(chromium, sms) ->
     assert scan.get(f"{base}/home").status == 200
 
 
+def test_the_scans_browser_asks_again_where_the_page_shows_the_field_again(chromium, sms) -> None:
+    base = _local(sms)
+    session = _browser_session(base, totp_field="code", code_source="person")
+    scan = client(session, ctx=context("127.0.0.1"), timeout=8.0)
+    asked: list[tuple[str, bool]] = []
+
+    def person(label: str, again: bool) -> str:
+        asked.append((label, again))
+        return "000000" if len(asked) == 1 else sms.app.sent[-1]
+
+    scan.code_from_person = person
+    _prepared(scan)
+    assert asked == [("the scan's own account", False), ("the scan's own account", True)]
+    assert session.verified and sms.app.codes_tried == ["000000", sms.app.sent[-1]]
+    assert [s.split(" at ")[0] for s in session.browser_steps] == [
+        "typed the user name, password and sent the form",
+        "typed the one-time code and sent the form",
+        "typed the one-time code and sent the form",
+    ]
+    # Three codes turned down: nobody is asked a fourth time, and the login
+    # fails saying why, not at the logged-in check.
+    turned_down: list[bool] = []
+    wrong = client(
+        _browser_session(base, totp_field="code", code_source="person"),
+        ctx=context("127.0.0.1"),
+        timeout=8.0,
+    )
+    wrong.code_from_person = lambda label, again: turned_down.append(again) or "000000"
+    with pytest.raises(AuthError, match="after each of the 3 codes that were typed"):
+        _prepared(wrong)
+    assert turned_down == [False, True, True]
+
+
 def test_a_recorded_login_asks_where_the_recording_typed_a_code(chromium, sms) -> None:
     base = _local(sms)
     steps = [
@@ -425,7 +518,7 @@ def test_a_recorded_login_asks_where_the_recording_typed_a_code(chromium, sms) -
     scan = client(session, ctx=context("127.0.0.1"), timeout=8.0)
     asked: list[int] = []
 
-    def person(label: str) -> str:
+    def person(label: str, again: bool) -> str:
         asked.append(len(sms.app.sent))  # the code was out when the scan asked
         return sms.app.sent[-1]
 
@@ -439,7 +532,7 @@ def test_a_recorded_login_asks_where_the_recording_typed_a_code(chromium, sms) -
         ctx=context("127.0.0.1"),
         timeout=8.0,
     )
-    alone.code_from_person = lambda label: None
+    alone.code_from_person = lambda label, again: None
     with pytest.raises(AuthError, match="none was entered in time"):
         alone.prepare()
 
@@ -449,7 +542,7 @@ def test_a_browser_login_that_was_not_told_to_ask_asks_nobody(chromium, sms) -> 
     to stop a scan and wait for a person. The login fails, as it did."""
     base = _local(sms)
     scan = client(_browser_session(base), ctx=context("127.0.0.1"), timeout=8.0)
-    scan.code_from_person = lambda label: pytest.fail("nobody is asked")
+    scan.code_from_person = lambda label, again: pytest.fail("nobody is asked")
     with pytest.raises(AuthError) as failed:
         _prepared(scan)
     assert "did not start" not in str(failed.value)
@@ -460,7 +553,7 @@ def test_a_browser_login_nobody_answers_fails_saying_so(chromium, sms) -> None:
     base = _local(sms)
     session = _browser_session(base, totp_field="code", code_source="person")
     scan = client(session, ctx=context("127.0.0.1"), timeout=8.0)
-    scan.code_from_person = lambda label: None
+    scan.code_from_person = lambda label, again: None
     with pytest.raises(AuthError, match="none was entered in time"):
         _prepared(scan)
     # …and a halt while it waits ends the run as a halt does anywhere.
@@ -470,7 +563,7 @@ def test_a_browser_login_nobody_answers_fails_saying_so(chromium, sms) -> None:
         timeout=8.0,
     )
 
-    def stop(label: str) -> str:
+    def stop(label: str, again: bool) -> str:
         raise ScanHalted("Scanning halted")
 
     halted.code_from_person = stop
@@ -563,6 +656,41 @@ def test_a_scan_waits_for_a_code_a_person_types_on_its_page_and_goes_on(
     # Once the scan no longer waits, a code is not taken.
     late = client.post(f"/api/scans/{scan_id}/sign-in-code", json={"code": "123456"})
     assert late.status_code == 409
+
+
+def test_a_person_who_mistypes_is_told_on_the_scans_page_and_asked_again(
+    client, db, make_user, login, make_project, sms
+) -> None:
+    login(make_user(Role.ADMIN, email="admin@example.test"))
+    target = _target_with_sms_login(client, db, make_project, sms)
+    waiting = _scan_that_waits(client, target)
+    scan_id = waiting["id"]
+    assert waiting["progress"]["waiting_again"] is False
+    typo = client.post(f"/api/scans/{scan_id}/sign-in-code", json={"code": "000000"})
+    assert typo.status_code == 204, typo.text
+
+    def asked_again():
+        live = client.get(f"/api/scans/{scan_id}").json().get("progress") or {}
+        return live if live.get("waiting_for") == "code" and live.get("waiting_again") else None
+
+    live = _wait_until(asked_again)
+    # The account is named as before; that the last code was turned down is
+    # said beside it.
+    assert live["waiting_as"] == "the scan's own account"
+    code = sms.app.sent[-1]
+    typed = client.post(f"/api/scans/{scan_id}/sign-in-code", json={"code": code})
+    assert typed.status_code == 204, typed.text
+
+    def ended():
+        now = client.get(f"/api/scans/{scan_id}").json()
+        return now if now["status"] not in ("running", "queued", "approved") else None
+
+    done = _wait_until(ended, 60.0)
+    assert done["status"] == "completed", done
+    assert sms.app.codes_tried == ["000000", code] and len(sms.app.sent) == 1
+    db.expire_all()
+    entries = db.scalars(select(AuditLog).where(AuditLog.action == "scan.sign_in_code")).all()
+    assert [e.details for e in entries] == [{"account": "the scan's own account"}] * 2
 
 
 def test_a_wait_nobody_answers_fails_the_scan_as_a_refused_sign_in_does(
@@ -735,3 +863,27 @@ def test_a_code_nobody_took_does_not_stay(db, make_user, make_target, client, lo
     code_wait.forget(db, scan_id)
     db.commit()
     assert not code_wait.left(db, scan_id)
+
+
+def test_a_code_left_for_a_scan_whose_executor_was_lost_goes_with_it(
+    db, make_project, vuln_server
+) -> None:
+    """A worker that died leaves its scans to be closed out by another
+    process: a code left for one of them goes with it. Twin: a code left for
+    a scan whose worker still reports stays for that worker's next poll."""
+    from app.scanning import monitor
+
+    from .test_scan_monitor import SM, TIMEOUT, _running_scan, _silence
+
+    dispatch.ExecutorLoop(SM, "worker-dead").poll_once()
+    dispatch.ExecutorLoop(SM, "worker-alive").poll_once()
+    lost = _running_scan(db, make_project, vuln_server, "worker-dead")
+    alive = _running_scan(db, make_project, vuln_server, "worker-alive")
+    code_wait.leave(db, lost.id, "246810")
+    code_wait.leave(db, alive.id, "135791")
+    db.commit()
+    _silence("worker-dead", TIMEOUT + 60)
+    assert monitor.reap_lost(db, timeout=TIMEOUT, confirm=0) == [lost.id]
+    db.commit()
+    assert not code_wait.left(db, lost.id)
+    assert code_wait.left(db, alive.id)

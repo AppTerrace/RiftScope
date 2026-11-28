@@ -1015,14 +1015,18 @@ const CODE_FIELD = [
 ].join(", ");
 const KEYS = new Set(["Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "Space", " "]);
 const NO_CODE = "the sign-in asked for a code, and none was entered";
+// How often a person is asked for a code at one sign-in (a code computed
+// from a secret is typed once): a mistyped code does not cost the scan.
+const PERSON_CODE_TRIES = 3;
 
 // The code a page of the login asks for: the one the scan computed, else —
 // for a login whose code a person types — whatever the scan answers when
 // asked, which it does once a person has typed one ("" when nobody did).
-async function codeFor(wanted, at) {
+// "again": the page shows the field again after a code was typed.
+async function codeFor(wanted, at, again = false) {
   if (wanted.code) return String(wanted.code);
   if (!wanted.ask_code) return "";
-  const answer = await ask({ need: "code", at });
+  const answer = await ask({ need: "code", at, ...(again ? { again: true } : {}) });
   return String(answer.code || "");
 }
 
@@ -1106,14 +1110,25 @@ async function choseWayIn(tab, result) {
 // Sign in by what the pages show: a user name, a password, a one-time code —
 // together or a page each, in whatever order they are asked for.
 async function signInByLooking(tab, wanted, result) {
-  const done = { user: false, password: false, code: false };
+  // code: how many codes were typed, and where the last one was.
+  const done = { user: false, password: false, code: 0, codeAt: "" };
+  const codes = wanted.ask_code && !wanted.code ? PERSON_CODE_TRIES : 1;
   let chose = false;
-  for (let pageNumber = 0; pageNumber < 5; pageNumber += 1) {
+  for (let pageNumber = 0; pageNumber < 5 + codes; pageNumber += 1) {
     const password = done.password ? null : await firstVisible(tab, 'input[type="password"]');
     const user = done.user ? null : await firstVisible(tab, USER_FIELD);
     const asksCode = !!(wanted.code || wanted.ask_code);
-    const code = done.code || !asksCode ? null : await firstVisible(tab, CODE_FIELD);
     const at = place(tab);
+    // A code is typed once — and, for a code a person types, again where the
+    // same page shows its field again: that one was not taken. A field on a
+    // page the sign-in has moved on to is not the code's.
+    const mayType = done.code === 0 || (done.code < codes && at === done.codeAt);
+    if (!mayType && codes > 1 && at === done.codeAt && (await firstVisible(tab, CODE_FIELD))) {
+      // Asked again after the last code a person may type: each was turned down.
+      result.error = `the code was not accepted: the page asked for it again after each of the ${codes} codes that were typed`;
+      return;
+    }
+    const code = !mayType || !asksCode ? null : await firstVisible(tab, CODE_FIELD);
     if (!password && !user && !code && !done.user && !chose) {
       // Nothing to type into yet: the page may want its way in chosen first.
       chose = true;
@@ -1137,19 +1152,21 @@ async function signInByLooking(tab, wanted, result) {
           return;
         }
         await code.fill(value).catch(() => {});
-        done.code = true;
+        done.code += 1;
+        done.codeAt = at;
         did.push("one-time code");
       }
       result.steps.push({ did: `typed the ${did.join(", ")} and sent the form`, at });
       await submitted(tab, password);
     } else if (code) {
-      const value = await codeFor(wanted, at);
+      const value = await codeFor(wanted, at, done.code > 0);
       if (!value) {
         result.error = NO_CODE;
         return;
       }
       await code.fill(value).catch(() => {});
-      done.code = true;
+      done.code += 1;
+      done.codeAt = at;
       result.steps.push({ did: "typed the one-time code and sent the form", at });
       await submitted(tab, code);
     } else if (user && !done.password) {

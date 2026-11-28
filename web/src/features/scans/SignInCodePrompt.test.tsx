@@ -52,6 +52,19 @@ describe("SignInCodePrompt", () => {
     expect(screen.getByLabelText("Code")).toHaveValue("");
   });
 
+  it("says when the last code was turned down, and only then", () => {
+    stubApi(() => undefined);
+    const { unmount } = renderApp(<SignInCodePrompt scan={waiting({ waiting_again: true })} />, {
+      permissions: ["scans:run"],
+    });
+    expect(screen.getByText("The last code was not accepted.")).toBeInTheDocument();
+    // The account is named as it is: the warning stands beside it.
+    expect(screen.getByText("Signing in as: the scan's own account")).toBeInTheDocument();
+    unmount();
+    renderApp(<SignInCodePrompt scan={waiting({ waiting_again: false })} />, { permissions: ["scans:run"] });
+    expect(screen.queryByText("The last code was not accepted.")).not.toBeInTheDocument();
+  });
+
   it("keeps how it works behind the tip", async () => {
     stubApi(() => undefined);
     renderApp(<SignInCodePrompt scan={waiting()} />, { permissions: ["scans:run"] });

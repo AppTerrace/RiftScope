@@ -12,7 +12,6 @@ import { useNow } from "@/lib/useNow";
 import { checkNames, notInPlan } from "./planFacts";
 import { RunDetails } from "./RunDetails";
 import { StageMarker } from "./ScanStages";
-
 import {
   clockTime,
   countStages,

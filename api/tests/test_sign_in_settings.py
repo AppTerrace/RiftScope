@@ -583,6 +583,58 @@ def test_an_engine_runs_as_before_against_a_target_without_one(
         standin.stop()
 
 
+def test_a_retest_does_not_call_a_finding_fixed_by_an_engine_that_had_no_certificate(
+    mira, monkeypatch
+) -> None:
+    """Nuclei, run again for one finding, would reach nothing without the
+    certificate: the retest is inconclusive, not "fixed", and Nuclei is not
+    started."""
+    from app.scanning import retest
+
+    class Started(Exception):
+        """Nuclei was started for the finding."""
+
+    def nuclei(*args, **kwargs):
+        raise Started
+
+    monkeypatch.setattr(retest.nuclei_retest, "run", nuclei)
+
+    def session(secret: dict) -> AuthSession:
+        spec = build_auth_spec(
+            kind=TargetAuthKind.HEADER,
+            config={},
+            secret={"header_value": "Bearer tok-12345678", **secret},
+        )
+        return AuthSession(spec, "https://app.example.test")
+
+    def again(auth: AuthSession) -> bool:
+        return retest._retest_nuclei(
+            None,
+            None,
+            SimpleNamespace(id=uuid.uuid4()),
+            None,
+            auth,
+            SimpleNamespace(
+                rate_active=4.0, nuclei_rate_limit=10, request_timeout_seconds=5.0, user_agent="t"
+            ),
+            SimpleNamespace(
+                cap_rate=lambda rate: rate,
+                cap_engine_rate=lambda rate: rate,
+                extra_headers={},
+                excluded_paths=(),
+            ),
+            release=False,
+            sent=None,
+        )
+
+    held = {"client_certificate": mira.certificate, "client_key": mira.key}
+    with pytest.raises(retest.RetestInconclusive, match="client certificate"):
+        again(session(held))
+    # Twin: the same retest without a certificate starts Nuclei.
+    with pytest.raises(Started):
+        again(session({}))
+
+
 def test_an_engines_coverage_says_what_it_ran_without(monkeypatch) -> None:
     from datetime import UTC, datetime, timedelta
 

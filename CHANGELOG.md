@@ -90,9 +90,11 @@ built before versions were released is in `README.md`, *Build phases*.
 - **A sign-in that needs a person.** A login whose code is sent by SMS or
   e-mail can say that a person types it. The scan then waits at the sign-in,
   its page shows **Sign-in code**, and someone who may run scans types the
-  code there (an API token cannot). The wait is ten minutes unless
-  `RS_SIGN_IN_CODE_WAIT_SECONDS` says otherwise; a Stop, the kill switch and
-  the scan's time limit end it sooner. The code is never logged or kept.
+  code there (an API token cannot). A code the target turns down is asked for
+  again, and the page says so: three codes in all. The wait is ten minutes
+  unless `RS_SIGN_IN_CODE_WAIT_SECONDS` says otherwise; a Stop, the kill
+  switch and the scan's time limit end it sooner. The code is never logged or
+  kept.
 - **Three more things a scan reports**, each read-only: a session token that
   says it is good for more than a day; a session token kept in the page's
   storage, where any script reads it; a page that is refused to another

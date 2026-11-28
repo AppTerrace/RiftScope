@@ -107,6 +107,10 @@ in as, and the time that is left.
    signed-in person who may run scans; an API token cannot do it.
 3. The scan signs in and goes on.
 
+If the target turns the code down, the page asks for the code again and says
+*The last code was not accepted*. Three codes can be tried; then the sign-in
+fails.
+
 The scan waits ten minutes unless your administrator set another time. With
 no code by then the sign-in fails, and the scan with it; **Stop** ends it
 sooner. The code is passed to the scan and is not kept. A scan asks again if
