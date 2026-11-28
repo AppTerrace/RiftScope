@@ -598,5 +598,8 @@ def test_shapes_that_nest_without_end_are_bounded_not_followed() -> None:
         },
     }
     (fn,) = read("deep.json", "", json.dumps(doc).encode()).functions
-    # Nothing an element could be written from: a body, its fields not stated.
-    assert fn.params == [{"name": "body", "in": "body", "required": True}]
+    # Nothing an element could be written from: a body, its fields not stated,
+    # kept for what it is (an XML document is sent whole: xml_entities.py).
+    assert fn.params == [
+        {"name": "body", "in": "body", "required": True, "media": "application/xml"}
+    ]

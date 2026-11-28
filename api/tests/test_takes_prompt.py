@@ -235,10 +235,12 @@ def test_the_plan_carries_what_was_marked_and_says_what_will_be_sent(
     bound = write_tactics.request_bound(functions=2)
     assert f"At most {bound:,} request(s)" in said
     assert loud.estimated_requests - quiet.estimated_requests >= bound
-    # Both plans say what a read-only scan measures.
+    # Both plans say what a read-only scan measures. A Focus scan stays on its
+    # functions: the GraphQL check, which looks for an endpoint on the host,
+    # is not in it (checks.FOCUS_LEAVES_OUT), and neither is its note.
     for plan in (quiet, loud):
         assert any(note.startswith("Page sizes: ") for note in plan.notes)
-        assert any(note.startswith("GraphQL limits: ") for note in plan.notes)
+        assert not any(note.startswith("GraphQL limits: ") for note in plan.notes)
     # A plan that holds both keys for something else attacks nothing more.
     spared = build_plan(
         ScanProfile.FOCUS,
