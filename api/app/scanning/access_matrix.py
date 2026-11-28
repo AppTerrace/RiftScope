@@ -108,7 +108,12 @@ def request_bound(accounts: int, pages: int = DEFAULT_PAGES) -> int:
     if accounts < 1:
         return 0
     parties = accounts + 1
-    return parties * (pages + SEED_REQUESTS) + parties + MAX_ASKED * REQUESTS_PER_ASKED
+    return (
+        parties * (pages + SEED_REQUESTS)
+        + parties
+        + MAX_ASKED * REQUESTS_PER_ASKED
+        + MAX_METHOD_TRIES  # a refused page asked once more, by HEAD
+    )
 
 
 @dataclass
@@ -129,15 +134,22 @@ class Asked:
 
 
 def _ask(
-    client: ScopedHttpClient, url: str, account: Account, pages: dict[str, Any] | None = None
+    client: ScopedHttpClient,
+    url: str,
+    account: Account,
+    pages: dict[str, Any] | None = None,
+    *,
+    method: str = "GET",
 ) -> ScopedResponse | None:
     """``url`` as ``account``. The scan's own account reads through the run's
-    page cache: what the crawl already fetched is not fetched again."""
+    page cache: what the crawl already fetched is not fetched again.
+    ``method``: GET, or HEAD for the one question a HEAD answers (is a page
+    that is refused, refused for a GET alone?) — never as the scan's own."""
     try:
         if account.session is None:
-            return client.request("GET", url, anonymous=True)
+            return client.request(method, url, anonymous=True)
         if not account.own:
-            return client.request("GET", url, session=account.session)
+            return client.request(method, url, session=account.session)
         if pages is not None and pages.get(url) is not None:
             cached: ScopedResponse = pages[url]
             return cached
@@ -387,6 +399,50 @@ def _finding(
     )
 
 
+# What an application answers a page it will not show: the two refusals.
+_REFUSED = frozenset({401, 403})
+# How many refused pages a run asks again by HEAD.
+MAX_METHOD_TRIES = 10
+
+
+def _guarded_by_method(
+    owner: Account, viewer: Account, seen: _Seen, refused: ScopedResponse, head: ScopedResponse
+) -> RawFinding:
+    """A page refused to ``viewer`` for a GET and answered 200 for a HEAD. A
+    lead, not a proof: a HEAD has no body to compare with the page. But a
+    framework that routes a HEAD to the handler of the GET runs that handler
+    — and what a rule written for GET alone lets through for HEAD, it lets
+    through for whatever else is not GET."""
+    path = urlsplit(seen.url).path or "/"
+    finding = RawFinding(
+        title="Access to a page is refused for GET and not for HEAD",
+        description=(
+            f"{path} is a page of '{owner.label}'. Asked for as '{viewer.label}' it is "
+            f"refused (HTTP {refused.status}) — and the same address, asked by HEAD, is "
+            "answered 200. The rule that guards the page seems to be written for the GET "
+            "method alone. A HEAD returns no page, so nothing was read; but where the "
+            "server runs the page's code for a HEAD, or the rule also leaves out other "
+            "methods, the guard can be walked around. Check the access rule: it should "
+            "hold for every method, and refuse by default."
+        ),
+        severity=Severity.MEDIUM,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-650",
+        owasp_category="A01:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        endpoint=path,
+        param="method",
+        evidence=(
+            f"GET {path} as '{viewer.label}' -> HTTP {refused.status}\n"
+            f"HEAD {path} as '{viewer.label}' -> HTTP {head.status}"
+        ),
+    )
+    finding.proof = exchanges.proof(
+        head, f"asked by HEAD as '{viewer.label}'"
+    ) + exchanges.compared(refused, "the same address by GET, refused")
+    return finding
+
+
 def _made_up(base_url: str) -> str:
     return urljoin(base_url, f"/riftscope-{secrets.token_hex(6)}")
 
@@ -432,6 +488,9 @@ def check(
     settled: set[str] = set()
     # Served to nobody, with nothing to say whose they are: filed together.
     open_pages: list[tuple[Account, _Seen, ScopedResponse]] = []
+    # Pages refused to another account for a GET and answered for a HEAD.
+    by_head: dict[str, tuple[Account, Account, _Seen, ScopedResponse, ScopedResponse]] = {}
+    tampered = 0
     first_open: tuple[ScopedResponse, ScopedResponse | None] | None = None
     # The pages of the highest accounts first: they are what matters most,
     # and the bound is for the whole run.
@@ -469,6 +528,17 @@ def check(
                 budget -= 1
                 record.pages.setdefault(key, []).append(viewer.label)
                 got = _ask(client, seen.url, viewer, None)
+                if (
+                    got is not None
+                    and got.status in _REFUSED
+                    and tampered < MAX_METHOD_TRIES
+                    and key not in by_head
+                ):
+                    # Refused, as it should be. Is it refused for a GET alone?
+                    tampered += 1
+                    head = _ask(client, seen.url, viewer, None, method="HEAD")
+                    if head is not None and head.status == 200:
+                        by_head[key] = (owner, viewer, seen, got, head)
                 if not _is_the_page(own, got) or got is None:
                     continue
                 if viewer.label not in nowhere:
@@ -488,6 +558,8 @@ def check(
                 ) + exchanges.compared(again, f"the same address as '{owner.label}', whose it is")
                 yield finding
                 break  # the lowest asker it answers is the finding
+    for owner, viewer, seen, refused, head in by_head.values():
+        yield _guarded_by_method(owner, viewer, seen, refused, head)
     if open_pages and first_open is not None:
         together = _open_pages(open_pages)
         # The first of them stands for the rest: what nobody was answered,

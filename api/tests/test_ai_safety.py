@@ -741,14 +741,21 @@ def test_false_positive_proposal_applies_to_an_open_finding(
     finding = _finding(db, make_target(ready=True))
     model_mode(_FALSE_POSITIVE)
     p = _propose(client, "triage", finding.id)
-    assert p["title"] == "Likely false positive"
+    # A model that calls a finding a false positive has proposed a retest and
+    # nothing else: the evidence it read is the target's own text, which can
+    # argue for its own harmlessness (AI-5).
+    assert p["title"] == "Doubted: check it again before deciding"
+    assert p["proposed"]["false_positive"] is False and p["proposed"]["retest_suggested"] is True
     a = client.post(f"/api/ai/proposals/{p['id']}/approve")
-    assert a.status_code == 200 and a.json()["apply_ref"] == "false_positive"
-    assert _status(db, finding) == FindingStatus.FALSE_POSITIVE
+    assert a.status_code == 200 and a.json()["apply_ref"] == "retest_suggested"
+    assert _status(db, finding) == FindingStatus.OPEN
+    db.expire_all()
+    assert "Doubted by the triage agent" in db.get(Finding, finding.id).triage_note
+    assert "Output is encoded." in db.get(Finding, finding.id).triage_note
     entry = db.scalars(
         select(AuditLog).where(AuditLog.action == "finding.update").order_by(AuditLog.id.desc())
     ).first()
-    assert entry.details["from"] == "open" and entry.details["to"] == "false_positive"
+    assert entry.details["retest_suggested"] is True and "to" not in entry.details
     assert entry.details["ai_proposal"] == p["id"]
 
 
@@ -772,11 +779,14 @@ def test_stale_false_positive_proposal_cannot_override_the_lifecycle(
     assert r.status_code == 409 and "changed after this proposal was made (status)" in r.text
     assert _status(db, finding) == later
 
-    # Even without the recorded state (a proposal from before it was kept), the
-    # state machine itself refuses the move.
+    # A proposal stored before a doubt stopped being a verdict still says
+    # "false positive". Whatever the finding's state, it is not applied.
     _forget_state(db, p["id"])
+    old = db.get(AiProposal, uuid.UUID(p["id"]))
+    old.proposed = {**old.proposed, "false_positive": True, "retest_suggested": False}
+    db.commit()
     r = client.post(f"/api/ai/proposals/{p['id']}/approve")
-    assert r.status_code == 409 and "cannot be marked a false positive" in r.text
+    assert r.status_code == 409 and "does not mark a finding a false positive" in r.text
     assert _status(db, finding) == later
     assert db.get(AiProposal, uuid.UUID(p["id"])).status == ProposalStatus.PENDING
     # It can still be rejected, which is the way out.

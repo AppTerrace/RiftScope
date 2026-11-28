@@ -325,7 +325,9 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     wl = wordlists.DEFAULTS
     base = build_plan(ScanProfile.FULL, ScanIntensity.THOROUGH, t)
     scoped = [{"function_id": None, "path": f"/api/v{i}", "method": "GET"} for i in range(3)]
-    focus = build_plan(ScanProfile.FOCUS, ScanIntensity.THOROUGH, t, scoped)
+    # Told not to stay on its functions, a Focus scan runs the host-wide
+    # checks too (tests/test_focus_scope.py is about one that stays).
+    focus = build_plan(ScanProfile.FOCUS, ScanIntensity.THOROUGH, t, scoped, focus_only=False)
     # the shared page GET (asked once more if it goes unanswered) and the
     # redirects the header check may follow from it, 2 CORS probes, 1 OPTIONS,
     # then the parameter probes
@@ -374,8 +376,9 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     asked = set(base.test_classes)
     assert base.estimated_requests == per_url + host + place_probes.request_bound(asked, 1)
     # Three more URLs for the per-page checks; the host-wide probes are not repeated.
+    # …and each function is asked once first, to see that it is there.
     assert focus.estimated_requests == (
-        per_url * 4 + host + place_probes.request_bound(set(focus.test_classes), 4)
+        per_url * 4 + host + place_probes.request_bound(set(focus.test_classes), 4) + len(scoped)
     )
     assert estimate_requests([TestClass.BANNER_DISCLOSURE], wl, urls=1) == checks.MAX_PAGE_ATTEMPTS
 
@@ -858,7 +861,11 @@ def test_focus_scan_does_not_repeat_host_wide_probes(db, make_project, vuln_serv
     target = _ready_scannable_target(db, make_project, vuln_server)
     cfg = scan_settings.ScanSettings(rate_thorough=50)
     scoped = [{"function_id": None, "path": "/account", "method": "GET", "name": "a"}]
-    plan = build_plan(ScanProfile.FOCUS, ScanIntensity.THOROUGH, target, scoped, settings=cfg)
+    # A Focus scan told to look around its functions as well (one that stays
+    # on them does not run these checks at all: tests/test_focus_scope.py).
+    plan = build_plan(
+        ScanProfile.FOCUS, ScanIntensity.THOROUGH, target, scoped, settings=cfg, focus_only=False
+    )
     scan = _approved_scan(db, target, plan)
     execute(db, scan)
     db.commit()

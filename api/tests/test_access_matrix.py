@@ -278,3 +278,29 @@ def test_the_budget_counts_every_account() -> None:
         with pytest.raises(RequestBudgetExhausted):
             list(access_matrix.check(client, shop.url + "/", accounts))
         assert client.request_count <= 12
+
+
+def test_a_page_guarded_for_get_alone_is_a_lead() -> None:
+    """A refusal that holds for GET and not for HEAD: asked once, by HEAD,
+    for a page that was refused — and reported as a lead, since a HEAD has no
+    page to compare."""
+    with serving(Shop(guards_get_only=True)) as shop:
+        client = _client(shop)
+        accounts = _accounts(shop, client, ("alice", 10))
+        found = list(access_matrix.check(client, shop.url + "/", accounts))
+        [by_method] = [f for f in found if f.cwe == "CWE-650"]
+        assert by_method.endpoint == "/admin/reports" and by_method.param == "method"
+        assert by_method.confidence == Confidence.MEDIUM and by_method.severity == Severity.MEDIUM
+        assert "GET /admin/reports as 'alice' -> HTTP 403" in by_method.evidence
+        assert "HEAD /admin/reports as 'alice' -> HTTP 200" in by_method.evidence
+        # Nothing but GET and HEAD was sent for it.
+        assert {m for m, path, _who in shop.requests if "reports" in path} <= {"GET", "HEAD"}
+
+
+def test_a_page_refused_for_every_method_is_no_finding() -> None:
+    """The twin: the same shop, whose rule holds for a HEAD as for a GET."""
+    with serving() as shop:
+        client = _client(shop)
+        accounts = _accounts(shop, client, ("alice", 10))
+        found = list(access_matrix.check(client, shop.url + "/", accounts))
+        assert not [f for f in found if f.cwe == "CWE-650"]

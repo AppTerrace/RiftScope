@@ -21,7 +21,7 @@ from app.config import get_settings
 from app.enums import VerificationMethod
 from app.rbac import Role
 from app.scanning.policy import EgressContext, evaluate
-from tests.conftest import FakeResolver, FakeFetcher
+from tests.conftest import FakeFetcher, FakeResolver
 
 SWITCHES = (
     "allow_private_ips",

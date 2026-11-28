@@ -391,3 +391,42 @@ def test_the_candidates_are_each_tried_once() -> None:
     assert len(tried) == len(set(tried))
     # A few hundred hashes: nothing a scan notices.
     assert 150 < len(tried) < 1000
+
+
+# ── how long a token lasts, and where it is kept ─────────────────────────────
+
+
+def test_a_token_good_for_a_month_is_reported_and_one_good_for_an_hour_is_not() -> None:
+    strong = "f3b1c6f0a94e4c2e9d7a51b2c8e6d4a0"
+    now = int(time.time())
+    [long_lived] = _tokens(_token({"sub": "7", "iat": now, "exp": now + 30 * 86400}, strong))
+    assert long_lived.title == "Session token is valid for a long time"
+    assert long_lived.cwe == "CWE-613" and long_lived.param == "token-lifetime"
+    assert "30 days" in long_lived.description
+    _consistent([long_lived])
+    # The twins: an hour; a day exactly; an expiry with nothing to measure from.
+    assert _tokens(_token({"sub": "7", "iat": now, "exp": now + 3600}, strong)) == []
+    assert _tokens(_token({"sub": "7", "iat": now, "exp": now + 86400}, strong)) == []
+    assert _tokens(_token({"sub": "7", "exp": now + 30 * 86400}, strong)) == []
+    assert _tokens(_token({"sub": "7", "iat": "x", "exp": now + 30 * 86400}, strong)) == []
+
+
+def test_a_session_token_kept_in_the_pages_storage_is_reported() -> None:
+    strong = "f3b1c6f0a94e4c2e9d7a51b2c8e6d4a0"
+    token = _token({"sub": "7", "exp": int(time.time()) + 600}, strong)
+    account = _bearer(token)
+    assert session_checks._kept_in_storage(account, "/login") is None
+    # What the scan's browser read when it signed in: the token, in a value
+    # that is a JSON document, beside a setting that is no secret.
+    account.session._storage = {
+        "local": {"auth": json.dumps({"token": token, "user": "mira"}), "theme": "dark"},
+        "session": {},
+    }
+    found = session_checks._kept_in_storage(account, "/login")
+    assert found is not None and found.cwe == "CWE-922" and found.severity == Severity.LOW
+    assert "localStorage['auth']" in found.evidence and "theme" not in found.evidence
+    assert token not in found.evidence + found.description
+    _consistent([found])
+    # The twin: storage that holds settings and no token.
+    account.session._storage = {"local": {"theme": "dark", "lang": "id"}, "session": {}}
+    assert session_checks._kept_in_storage(account, "/login") is None

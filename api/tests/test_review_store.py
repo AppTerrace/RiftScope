@@ -1300,7 +1300,8 @@ def test_a_scoped_path_with_a_placeholder_is_not_requested(
     assert [p for p in site.hits if p == "/orders"]
     # …so nothing was filed under that function, and the coverage says why.
     filed = {f.endpoint for f in _rows(db, target) if f.test_class == "security_headers"}
-    assert filed == {"/", "/orders"}
+    # (the base address is not: a Focus scan stays on its functions)
+    assert filed == {"/orders"}
     entry = row.engines["security_headers"]
     assert entry["complete"] is True and entry["skipped_paths"] == ["/users/{id}/orders"]
     assert "/users/{id}/orders" in entry["held_back"] and "placeholder" in entry["held_back"]

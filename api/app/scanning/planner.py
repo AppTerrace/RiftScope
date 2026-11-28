@@ -62,6 +62,7 @@ from app.scanning import settings as scan_settings
 from app.scanning.auth import MAX_LOGIN_REDIRECTS
 from app.scanning.checks import (
     CORS_LOOKALIKE_REQUESTS,
+    FOCUS_LEAVES_OUT,
     GRAPHQL_PATHS,
     MAX_PAGE_ATTEMPTS,
     MAX_PAGE_PARAMS,
@@ -450,6 +451,9 @@ class ScanPlan:
     model_request_max: int = 0
     model_cases: int = 0
     model_tokens: int = 0
+    # A Focus scan that stays on its approved functions: the base address is
+    # not checked, nothing is taken from its pages, no sign-in page is guessed.
+    focus_only: bool = False
 
     def as_dict(self) -> dict:
         return {
@@ -498,6 +502,8 @@ class ScanPlan:
                 else {}
             ),
             **({"flow": self.flow} if self.flow else {}),
+            # Only where it is so: a plan without it reads as it always has.
+            **({"focus_only": True} if self.focus_only else {}),
             **({"account_functions": self.account_functions} if self.account_functions else {}),
             **({"graphql_mutations": self.graphql_mutations} if self.graphql_mutations else {}),
             # Only where it is so: a plan without it reads as it always has.
@@ -752,6 +758,7 @@ def build_plan(
     graphql_pages: list[dict] | None = None,
     model_requests: bool = False,
     design_rules: Sequence[Mapping[str, Any]] = (),
+    focus_only: bool = True,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -820,6 +827,15 @@ def build_plan(
         else []
     )
     selected = [c for c in selected if c not in below_floor]
+    # A Focus scan stays on the functions a person approved. The checks that
+    # ask addresses of their own choosing — fixed paths under the origin, the
+    # usual places of an API description — are not part of it unless they
+    # were asked for by name, or the plan was told not to stay (``focus_only``).
+    stays = bool(focus_only and profile == ScanProfile.FOCUS and scoped_endpoints)
+    off_scope = (
+        [c for c in selected if c in FOCUS_LEAVES_OUT] if stays and only_checks is None else []
+    )
+    selected = [c for c in selected if c not in off_scope]
     # Out of band needs somewhere for the target to call. Without it the
     # check is not part of the plan — said below when it was asked for by name.
     oob_left_out = TestClass.OUT_OF_BAND in selected and not oob_available
@@ -857,6 +873,9 @@ def build_plan(
         login=login,
         render=run_render,
     )
+    # Each scoped function is asked once before anything is tested there, to
+    # see that it is there (runner._functions_not_there).
+    est += len(scoped)
     # The query parameters a specification names for a scoped function join
     # that function's reflection and redirect probes, as a crawl's do a page's.
     spec_names = sum(len(focus.query_names(ep)) for ep in scoped)
@@ -995,6 +1014,19 @@ def build_plan(
             "signed in, nor notice the credentials expiring while it runs: what it reports "
             "may be what a visitor reaches. Set a logged-in check on the target (an address "
             "only a signed-in account is served) before relying on this scan."
+        )
+    if stays:
+        notes.append(
+            "Focus: only the approved functions are asked — each once first, to see that it "
+            "is there — and the sign-in. The base address, its forms and links, and guessed "
+            "sign-in pages are not."
+            + (
+                " Not run, since they ask addresses of their own choosing: "
+                + ", ".join(c.value.replace("_", " ") for c in off_scope)
+                + "."
+                if off_scope
+                else ""
+            )
         )
     if below_floor:
         notes.append(
@@ -1683,6 +1715,7 @@ def build_plan(
     if needs_second:
         notes.append("Approval policy: someone other than the requester must approve this plan")
     return ScanPlan(
+        focus_only=stays,
         model_requests=model_requests,
         model_request_max=MODEL_REQUEST_MAX if model_requests else 0,
         model_cases=MODEL_CASES if model_requests else 0,

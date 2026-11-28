@@ -64,6 +64,9 @@ class Shop:
     logout_ends: bool = True
     code_enforced: bool = True
     catch_all: bool = False
+    # Whether /admin/reports checks who asks for a GET alone: a HEAD of it is
+    # then answered as the page's own account would be.
+    guards_get_only: bool = False
     # Whether the sign-in says which of the two was wrong: the user name, or
     # the password (a shop that tells its user names apart).
     tells_users: bool = False
@@ -168,7 +171,17 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
             for name, value in (headers or {}).items():
                 self.send_header(name, value)
             self.end_headers()
-            self.wfile.write(data)
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def do_HEAD(self) -> None:  # noqa: N802
+            """Answered as a GET is, without its body — but for a shop that
+            guards the reports page for GET alone, which answers a HEAD of it
+            200 to whoever asks."""
+            if shop.guards_get_only and urlsplit(self.path).path == "/admin/reports":
+                shop.requests.append(("HEAD", self.path, self._user() or "nobody"))
+                return self._send(200, "<p>Turnover this month.</p>")
+            self.do_GET()
 
         def _page(self, title: str, inner: str, status: int = 200, headers=None) -> None:
             self._send(

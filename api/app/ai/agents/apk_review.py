@@ -716,6 +716,9 @@ class ApkReviewAgent(Agent):
             else:
                 f["line"] = None
                 f["confidence"] = Confidence.LOW.value  # it could not be placed
+                # …and what it quoted is its own words, not our copy of the
+                # code: a finding's evidence is never text a model wrote.
+                f["evidence"] = ""
             f["file"] = path
             kept.append(f)
         payload["findings"] = kept[:MAX_FINDINGS]

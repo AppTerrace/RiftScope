@@ -220,9 +220,13 @@ def test_focus_scope_ignores_unapproved_functions(
     spec = _ingest_text(client, target.id, "shop.md", MARKDOWN_SPEC)
     # Approve nothing; try to scope to a (now pending/unapproved) function id.
     fid = spec["functions"][0]["id"]
-    scan = _run_scan(client, target.id, profile="focus", function_ids=[fid])
-    # Unapproved functions are dropped, so no endpoint is scoped.
-    assert scan["plan"]["scoped_endpoints"] == []
+    r = client.post(
+        f"/api/targets/{target.id}/scans", json={"profile": "focus", "function_ids": [fid]}
+    )
+    # An unapproved function is not scoped — and a Focus scan of no function
+    # is not planned at all (it used to become a scan of the base address).
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["not_usable"] == [fid]
 
 
 def test_spec_audit_trail(client, make_user, login, make_target) -> None:

@@ -326,6 +326,66 @@ def signed_with(value: str, algorithm: str) -> str | None:
     return None
 
 
+# A session token good for longer than this is reported: a day is as long as
+# the session cookies of most applications last, and what a leaked token is
+# worth grows with every hour past it.
+LONG_LIVED_SECONDS = 24 * 3600
+
+
+def _lifetime(claims: dict) -> float | None:
+    """How long a token says it is good for, in seconds: its ``exp`` less its
+    ``iat`` (or ``nbf``), where it states both as numbers. None otherwise —
+    without the moment it was made, an expiry says nothing of a lifetime."""
+    said: list[float] = []
+    for value in (claims.get("exp"), claims.get("iat", claims.get("nbf"))):
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            return None
+        said.append(float(value))
+    exp, made = said
+    return exp - made if exp > made else None
+
+
+def _kept_in_storage(account: Account, where: str) -> RawFinding | None:
+    """The session's token sits in the page's storage, where the scan's
+    browser read it when it signed in (auth.py, ``_take_storage``): any script
+    that runs in the page — one injected through a single reflected value —
+    reads it and sends it away. A cookie marked HttpOnly is out of a script's
+    reach; storage never is."""
+    session = account.session
+    if session is None:
+        return None
+    token = session.bearer_token()
+    held = [
+        (kind, key)
+        for kind, entries in session.storage().items()
+        for key, value in entries
+        if read_token(value) is not None or (token and len(token) >= 16 and token in value)
+    ]
+    if not held:
+        return None
+    names = ", ".join(f"{kind}Storage['{key}']" for kind, key in held[:4])
+    return RawFinding(
+        title="Session token is kept in the browser's storage",
+        description=(
+            "After sign-in the application keeps its session token in the page's storage "
+            "(localStorage or sessionStorage). Every script that runs in the page can read "
+            "it there, so one script injected anywhere in the application — or one "
+            "third-party script that turns hostile — takes over the session. A cookie "
+            "marked HttpOnly cannot be read by a script at all."
+        ),
+        severity=Severity.LOW,
+        confidence=Confidence.HIGH,
+        cwe="CWE-922",
+        owasp_category="A05:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        endpoint=where,
+        param="token-storage",
+        evidence=(
+            f"After '{account.label}' signed in in the scan's browser, a token was in {names}."
+        ),
+    )
+
+
 def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
     """What the tokens ``account``'s session holds say of themselves."""
     session = account.session
@@ -381,6 +441,29 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
                 endpoint=where,
                 param="token",
                 evidence=shown + f"\nsignature matches HMAC with {named}",
+            )
+        lifetime = _lifetime(claims)
+        if lifetime is not None and lifetime > LONG_LIVED_SECONDS:
+            days = lifetime / 86400
+            lasts = f"{days:.0f} days" if days >= 2 else f"{lifetime / 3600:.0f} hours"
+            yield RawFinding(
+                title="Session token is valid for a long time",
+                description=(
+                    f"The token the application hands out after sign-in says it is good for "
+                    f"{lasts} (from its iat to its exp). A token that leaks — from a log, a "
+                    "backup, a stolen device, a script injected into a page — is good for "
+                    "that long, and unless the server keeps a list of the tokens it has "
+                    "withdrawn, signing out does not end it. Short-lived tokens with a "
+                    "refresh that can be withdrawn bound what a leak is worth."
+                ),
+                severity=Severity.LOW,
+                confidence=Confidence.MEDIUM,
+                cwe="CWE-613",
+                owasp_category="A07:2021",
+                cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+                endpoint=where,
+                param="token-lifetime",
+                evidence=shown + f"\nexp - iat = {int(lifetime)} seconds",
             )
         if "exp" not in claims:
             yield RawFinding(
@@ -626,6 +709,9 @@ def check(
         spec = session.spec
         where = _path(spec.login_url or spec.logged_in_url or base_url)
         yield from _token_findings(account, where)
+        in_storage = _kept_in_storage(account, where)
+        if in_storage is not None:
+            yield in_storage
         default = _default_sign_in(account, where)
         if default is not None:
             yield default

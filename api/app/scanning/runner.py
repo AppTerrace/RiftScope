@@ -540,7 +540,98 @@ def _folded(normalized: list[NormalizedFinding]) -> list[NormalizedFinding]:
     by_place: dict[tuple, NormalizedFinding] = {}
     for n in by_fp.values():
         by_place.setdefault(_same_finding_key(n), n)
-    return list(by_place.values())
+    return _grouped(_without_zaps_repeats(list(by_place.values())))
+
+
+# ZAP's passive rules that say what a built-in check says: the rule's number,
+# the built-in check, and — for a header — the header both are about. Where a
+# run's own check filed the fact, ZAP's alert of it is the same fact a second
+# time, under another title and another fingerprint: it is not filed.
+_ZAP_REPEATS: dict[str, tuple[str, str]] = {
+    "10038": (TestClass.SECURITY_HEADERS.value, "content-security-policy"),
+    "10020": (TestClass.SECURITY_HEADERS.value, "x-frame-options"),
+    "10021": (TestClass.SECURITY_HEADERS.value, "x-content-type-options"),
+    "10035": (TestClass.SECURITY_HEADERS.value, "strict-transport-security"),
+    "10063": (TestClass.SECURITY_HEADERS.value, "permissions-policy"),
+    "10036": (TestClass.BANNER_DISCLOSURE.value, "server"),
+    "10037": (TestClass.BANNER_DISCLOSURE.value, "x-powered-by"),
+    "10010": (TestClass.INSECURE_COOKIES.value, ""),
+    "10011": (TestClass.INSECURE_COOKIES.value, ""),
+    "10054": (TestClass.INSECURE_COOKIES.value, ""),
+    "10098": (TestClass.CORS_MISCONFIG.value, ""),
+}
+
+
+def _without_zaps_repeats(found: list[NormalizedFinding]) -> list[NormalizedFinding]:
+    """``found`` without the alerts of ZAP that repeat a finding one of the
+    run's own checks filed (``_ZAP_REPEATS``). ZAP's alert stays where the
+    built-in check filed nothing of the kind: then it is the only word on it."""
+    own = [n for n in found if n.engine == ScanEngine.BASELINE]
+    out: list[NormalizedFinding] = []
+    for n in found:
+        repeats = (
+            _ZAP_REPEATS.get(n.param.removeprefix("zap-").split("-")[0])
+            if n.engine == ScanEngine.ZAP and n.param.startswith("zap-")
+            else None
+        )
+        if repeats is not None:
+            check, about = repeats
+            if any(b.test_class == check and about in b.title.lower() for b in own):
+                continue
+        out.append(n)
+    return out
+
+
+# The checks whose findings are about an answer and not about a place in a
+# request: what its headers lack, what its cookies carry, whom its CORS
+# headers admit, how it may be cached, which scripts it loads unpinned. The
+# same finding of one of these at sixty addresses is one fact about the
+# application, said sixty times. (A weakness at a parameter is another
+# matter: the same parameter name on two pages is two places to fix.)
+_ABOUT_THE_ANSWER = frozenset(
+    {
+        TestClass.SECURITY_HEADERS.value,
+        TestClass.BANNER_DISCLOSURE.value,
+        TestClass.INSECURE_COOKIES.value,
+        TestClass.CORS_MISCONFIG.value,
+        TestClass.PAGE_CONTENT.value,
+        TestClass.CLIENT_SCRIPTS.value,
+        TestClass.HTTP_METHODS.value,
+    }
+)
+# How many other addresses one finding lists.
+MAX_AFFECTED = 200
+
+
+def _grouped(found: list[NormalizedFinding]) -> list[NormalizedFinding]:
+    """One finding where a run found the same thing about the answers of
+    several addresses: same check, same weakness, same title, same parameter,
+    rated the same. The one kept is at the shortest address (the one a later
+    run is likeliest to read again, so that it stays the same finding); it
+    lists the others (``affected``) and says how many there are."""
+    groups: dict[tuple, list[NormalizedFinding]] = {}
+    out: list[NormalizedFinding] = []
+    for n in found:
+        if n.test_class not in _ABOUT_THE_ANSWER or n.engine != ScanEngine.BASELINE:
+            out.append(n)
+            continue
+        key = (n.test_class, n.cwe, n.title, n.param, n.severity, n.confidence)
+        groups.setdefault(key, []).append(n)
+    for members in groups.values():
+        members.sort(key=lambda n: (len(n.endpoint), n.endpoint))
+        kept, others = members[0], members[1:]
+        if others:
+            where = [m.endpoint for m in others]
+            kept.extra["affected"] = where[:MAX_AFFECTED]
+            shown = ", ".join(where[:5]) + (f" and {len(where) - 5} more" if len(where) > 5 else "")
+            kept.evidence = (
+                f"{kept.evidence}\nThe same at {len(where)} other address(es) this scan read: "
+                f"{shown}."
+            ).strip()
+        else:
+            kept.extra.setdefault("affected", [])
+        out.append(kept)
+    return out
 
 
 def _destructive_classes(scan: Scan) -> list[DestructiveClass]:
@@ -998,6 +1089,64 @@ def _unseen(
             *_not_answered(records, silence_is_an_answer),
             *_turned_away(records, authenticated, pages),
         )
+    )
+
+
+def _path_of(ep: object) -> str:
+    return str(ep.get("path", "")) if isinstance(ep, dict) else str(ep)
+
+
+# What a function answered that says it is not there to be tested: no such
+# address, no such method, or a failure whatever is asked.
+_NOT_THERE = {404: "not found", 410: "gone", 405: "method not allowed", 501: "not implemented"}
+# The most functions asked before the checks begin.
+MAX_FUNCTIONS_ASKED = 200
+
+
+def _reads(ep: object) -> bool:
+    """Whether a scoped function can be asked by GET: only then is asking
+    whether it is there a request the scan may send without both keys."""
+    if not isinstance(ep, dict):
+        return True
+    methods = {str(ep.get("method") or "").upper()}
+    for m in ep.get("methods") or []:
+        methods.add(str(m.get("method") if isinstance(m, dict) else m).upper())
+    return "GET" in methods
+
+
+def _functions_not_there(client: ScopedHttpClient, base_url: str, scoped: list) -> dict[str, str]:
+    """The scoped functions that are not there, each with what it answered:
+    a GET of each function that reads and whose path names no object (a
+    placeholder is not an address). One request a function; a function that
+    did not answer at all is not judged here — the run's own limits speak of
+    a target that is silent."""
+    out: dict[str, str] = {}
+    asked = 0
+    for ep in scoped:
+        path = _path_of(ep)
+        if not path or "{" in path or not _reads(ep) or asked >= MAX_FUNCTIONS_ASKED:
+            continue
+        asked += 1
+        url = base_url.rstrip("/") + "/" + path.lstrip("/")
+        try:
+            status = client.get(url).status
+        except (EgressDenied, RequestFailed):
+            continue
+        except RequestBudgetExhausted:
+            break
+        if status in _NOT_THERE:
+            out[path] = f"HTTP {status}, {_NOT_THERE[status]}"
+        elif status >= 500:
+            out[path] = f"HTTP {status}, a server error to an ordinary request"
+    return out
+
+
+def _not_there_note(not_there: dict[str, str]) -> str:
+    shown = "; ".join(f"{path} ({why})" for path, why in list(not_there.items())[:5])
+    more = f" and {len(not_there) - 5} more" if len(not_there) > 5 else ""
+    return (
+        f"{len(not_there)} scoped function(s) are not there and were not tested: {shown}{more}. "
+        "Check the description they came from"
     )
 
 
@@ -1718,6 +1867,18 @@ def _run_scan(
     # …and those that were answered, but not with the site: turned away by a
     # rate limit, an outage, or as someone who is not signed in.
     turned_away: list[str] = []
+    # Is each scoped function there? Asked once, before anything is tested
+    # there: a function the description names and the target does not serve
+    # answers every check with its error page, and what that page lacks was
+    # filed under the function. The ones that are not there are left out of
+    # everything below, and the run says which.
+    not_there = _functions_not_there(client, target.base_url, scoped)
+    if not_there:
+        scoped = [ep for ep in scoped if _path_of(ep) not in not_there]
+        partial.append(_not_there_note(not_there))
+    # A Focus scan stays on its functions (``focus_only`` in its plan): the
+    # base address is not checked, and nothing is taken from its pages.
+    focus_only = bool(scan.plan.get("focus_only")) and bool(scan.plan.get("scoped_endpoints"))
     # Scoped paths with a placeholder (``/users/{id}``), which the built-in
     # checks do not request: asked for as written, the braces are a page that
     # does not exist, and what its 404 lacks would be filed under the function.
@@ -1895,12 +2056,17 @@ def _run_scan(
     def run_baseline(tc: TestClass) -> None:
         given = pages_given.setdefault(tc.value, [])
         base_ctx = context_for(urlsplit(target.base_url).path or "/")
-        for rf in checks.iter_check(tc, client, target.base_url, base_ctx):
-            keep(rf)
-            confirm_xss(rf, target.base_url)
+        # A Focus scan asks its functions and not the page above them — but
+        # for a check of the host as a whole, which a person put in its plan
+        # by name (planner.build_plan leaves the others out).
+        if not focus_only or tc in checks.HOST_LEVEL_CHECKS:
+            for rf in checks.iter_check(tc, client, target.base_url, base_ctx):
+                keep(rf)
+                confirm_xss(rf, target.base_url)
         if tc in checks.HOST_LEVEL_CHECKS:
             return  # host-wide probes: nothing new to ask per endpoint
-        given.append(target.base_url)
+        if not focus_only:
+            given.append(target.base_url)
         for ep in scoped:
             path = ep.get("path", "") if isinstance(ep, dict) else str(ep)
             if "{" in path:
@@ -1991,8 +2157,11 @@ def _run_scan(
 
     def attack_pages() -> Iterator[tuple[str, uuid.UUID | None]]:
         """The addresses a destructive class is given, as the built-in checks
-        are: the base URL, each approved function, each page the crawl found."""
-        yield target.base_url, None
+        are: the base URL, each approved function, each page the crawl found.
+        A Focus scan gives it its functions and nothing else: not the base
+        address, whose forms and links are no part of what was approved."""
+        if not focus_only:
+            yield target.base_url, None
         for ep in scoped:
             path = ep.get("path", "") if isinstance(ep, dict) else str(ep)
             if "{" in path:
@@ -2027,6 +2196,10 @@ def _run_scan(
     # (scanning/tactics.py): the keys the run holds, and its facts.
     attack_state = attacks.state_of(client)
     attack_state.values = run_values
+    # A Focus scan guesses at no sign-in page: the functions approved for it
+    # are what it tests (attacks.check_brute_force reads this).
+    if focus_only:
+        attack_state.looked_for_logins = True
     # What the project's Rules of Engagement allow beside both keys.
     attack_state.proof_allowed = allow_destructive and bool(project.allow_proof)
     attack_state.filters_in_scope = allow_destructive and bool(project.filters_in_scope)
@@ -2060,7 +2233,9 @@ def _run_scan(
         if places_filled:
             return run_places
         places_filled = True
-        addresses: list[tuple[str, tuple[str, ...]]] = [(target.base_url, ())]
+        # A Focus scan's places are its functions': the base address above
+        # them is no part of what was approved.
+        addresses: list[tuple[str, tuple[str, ...]]] = [] if focus_only else [(target.base_url, ())]
         if crawler is not None:
             addresses += [(pg.url, tuple(pg.params)) for pg in crawler.checkable()]
             # An address that sent the visitor elsewhere is no page, and its
@@ -3096,6 +3271,8 @@ def _run_scan(
             # The hosts discovery found: the ones whose services were asked,
             # which is what "no longer observed" may be said about.
             coverage[tc.value]["hosts"] = list(check_ctx.discovered.get("live", []))
+        if not_there and tc not in checks.HOST_LEVEL_CHECKS:
+            coverage[tc.value]["functions_not_there"] = sorted(not_there)
         if templated and tc not in checks.HOST_LEVEL_CHECKS:
             # Left out on purpose, and said so: not a check cut short.
             coverage[tc.value]["skipped_paths"] = templated
@@ -3682,6 +3859,10 @@ def _refresh(
             existing.test_class = n.test_class
     if now_ >= was:
         existing.evidence = n.evidence
+    if "affected" in n.extra:
+        # The newest run that reported it says which other addresses it
+        # stands for.
+        existing.affected = _storable(list(n.extra["affected"]))
     if n.description and now_ >= was:
         # Nobody can edit an engine's description, so it follows the engine
         # like the evidence: one that names what was seen (which cookies lack
@@ -3869,12 +4050,66 @@ def upsert_findings(
         if report is not None:
             report.suppressed += suppressed
             report.suggested += suggested
+    events.extend(_close_what_was_grouped(db, target_id, hit, scan_id))
     if report is not None:
         report.audit_events.extend(events)
     else:
         for event in events:
             audit.record(db, **event)
     return new, reopened, hit
+
+
+def _close_what_was_grouped(
+    db: Session, target_id: uuid.UUID, stored: list[Finding], scan_id: uuid.UUID | None
+) -> list[dict]:
+    """Findings an earlier scan filed one an address, of what a finding now
+    stands for at all of them: closed, each saying which finding lists its
+    address now. Only one nobody has touched (still open) — a finding a
+    person confirmed, assigned or accepted is theirs, and stays. Returns the
+    audit entries."""
+    events: list[dict] = []
+    for kept in stored:
+        where = [a for a in (kept.affected or []) if isinstance(a, str)]
+        if not where or kept.is_manual:
+            continue
+        earlier = db.scalars(
+            select(Finding)
+            .where(
+                Finding.target_id == target_id,
+                Finding.id != kept.id,
+                Finding.status == FindingStatus.OPEN,
+                Finding.test_class == kept.test_class,
+                Finding.cwe == kept.cwe,
+                Finding.param == kept.param,
+                Finding.title == kept.title,
+                Finding.endpoint.in_(where),
+            )
+            .order_by(Finding.id)
+            .with_for_update(of=Finding)
+        ).all()
+        for old in earlier:
+            old.status = FindingStatus.CLOSED
+            note = (
+                f"Closed by a scan: the finding at {kept.endpoint} now stands for this "
+                "address too (the same thing, read at several addresses, is one finding)."
+            )
+            old.triage_note = f"{old.triage_note}\n{note}".strip() if old.triage_note else note
+            events.append(
+                {
+                    "action": "finding.grouped",
+                    "entity_type": "finding",
+                    "entity_id": old.id,
+                    "project_id": old.project_id,
+                    "target_id": old.target_id,
+                    "details": {
+                        "from": FindingStatus.OPEN.value,
+                        "to": FindingStatus.CLOSED.value,
+                        "into": str(kept.id),
+                        "scan_id": str(scan_id) if scan_id else None,
+                    },
+                }
+            )
+    return events
 
 
 def _keep_proof(

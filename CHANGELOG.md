@@ -42,6 +42,26 @@ built before versions were released is in `README.md`, *Build phases*.
   record or a challenge file has that proof asked for again before a scan of
   it is approved; where it is gone, the approval is refused and the plan
   waits. A target verified by a signed letter is unchanged.
+- **A Focus scan stays on its functions.** The base address, its forms and
+  links, guessed sign-in pages and the checks that ask addresses of their
+  own choosing are no longer part of it (send `focus_only: false` to look
+  around as before). Each function is asked once first: one that is not
+  there is left out and named in the result, where before it was tested like
+  any other and findings were filed on its error page. A Focus plan that
+  names no approved function of the target is refused and says which ids it
+  could not use.
+- **One finding where the same thing is true of many addresses.** A wildcard
+  CORS header, a page a cache may keep, a cookie's flags: a scan files one
+  finding, at the shortest address, and lists the others on it. Findings an
+  earlier scan filed one an address are closed where nobody had touched
+  them, each saying which finding now stands for its address. An alert of
+  ZAP that only repeats what a built-in check of the same scan filed is not
+  filed a second time.
+- **The triage agent's doubt asks for a second look and dismisses nothing.**
+  A model that calls a finding a false positive has proposed that it be
+  checked again; approving that notes the doubt on the finding and changes
+  neither its state nor its rating. Marking a finding a false positive is a
+  person's own act.
 - The "Signed-in user" recipe of *Attack as* runs Thorough's checks at four
   requests a second, not eight: at eight a sign-in in the scan's browser was
   seen to fail.
@@ -56,6 +76,14 @@ built before versions were released is in `README.md`, *Build phases*.
   the run seat is empty — and no longer by the smaller one.
 
 ### Added
+- **Three more things a scan reports**, each read-only: a session token that
+  says it is good for more than a day; a session token kept in the page's
+  storage, where any script reads it; a page that is refused to another
+  account for a GET and answered 200 for a HEAD (a lead: the rule may guard
+  one method alone).
+- `tools/benchmark/defaults.py` measures what a scan finds as most people
+  start one — Quick, Full and each *Attack as* recipe, none with the
+  destructive authorization — and writes `docs/benchmark/defaults.md`.
 - **The application's design document.** A target takes its design document
   (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
   may do what, whose an object is, what a field may hold — each with the

@@ -13,6 +13,7 @@ from app.design import rules as design_rules
 from app.entitlements import Feature
 from app.enums import (
     TERMINAL_SCAN_STATUSES,
+    CatalogFunctionStatus,
     ScanProfile,
     ScanStatus,
     TargetAuthKind,
@@ -20,7 +21,7 @@ from app.enums import (
     TestClass,
 )
 from app.gate import TargetNotActionable, assert_actionable
-from app.models import Scan, ScanRequest, Target, TargetFlow, User
+from app.models import CatalogFunction, Scan, ScanRequest, Target, TargetFlow, User
 from app.oast import tokens as oast_tokens
 from app.rbac import Permission
 from app.scan_schemas import ScanCompareOut
@@ -153,10 +154,13 @@ def _crawls(body: ScanStartIn) -> bool:
 
 
 def _renders(body: ScanStartIn) -> bool:
-    """Whether the crawl's pages are drawn in a browser too: as asked, and
-    left unsaid, whenever the plan crawls (the planner drops it where no
-    browser is installed, and says so)."""
-    return body.render if body.render is not None else _crawls(body)
+    """Whether the crawl's pages are drawn in a browser too: as asked. Left
+    unsaid, a scan that crawls because its profile does also renders (the
+    planner drops it where no browser is installed); one a person asked to
+    crawl, saying nothing of a browser, crawls without one, as it always has."""
+    if body.render is not None:
+        return body.render
+    return body.crawl is None and _crawls(body)
 
 
 @router.post(
@@ -327,6 +331,7 @@ def _build(db: DbSession, target: Target, body: ScanStartIn) -> ScanPlan:
         only_checks=[] if again else body.checks,
         rate_per_second=body.rate_per_second,
         crawl=_crawls(body) and not again,
+        focus_only=body.focus_only,
         use_zap=body.use_zap and not again,
         zap_available=engines.zap_available(),
         zap_active=body.zap_active and not again,
@@ -365,10 +370,42 @@ def _build(db: DbSession, target: Target, body: ScanStartIn) -> ScanPlan:
 
 
 def _scoped_endpoints(db: DbSession, target, body: ScanStartIn) -> list[dict]:
-    """Resolve approved spec-function endpoints for a Focus scan (Phase 4)."""
+    """Resolve approved spec-function endpoints for a Focus scan (Phase 4).
+
+    A Focus scan is a scan of functions: one that names none a scan may use
+    is refused, and says which of the ids it was given are not approved
+    functions of this target. It used to be planned all the same — as a scan
+    of the base address that called itself a Focus scan."""
+    scoped = focus_scope_endpoints(db, target, body.function_ids) if body.function_ids else []
+    if body.profile != ScanProfile.FOCUS:
+        return scoped
     if not body.function_ids:
-        return []
-    return focus_scope_endpoints(db, target, body.function_ids)
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "A Focus scan is of approved functions: choose at least one from the target's "
+            "Function Catalog",
+        )
+    usable = {
+        str(fid)
+        for fid in db.scalars(
+            select(CatalogFunction.id).where(
+                CatalogFunction.id.in_(body.function_ids),
+                CatalogFunction.target_id == target.id,
+                CatalogFunction.status == CatalogFunctionStatus.APPROVED,
+            )
+        )
+    }
+    dropped = [str(fid) for fid in body.function_ids if str(fid) not in usable]
+    if not scoped:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            {
+                "message": "None of the functions named is an approved function of this "
+                "target: nothing would be tested",
+                "not_usable": dropped[:50],
+            },
+        )
+    return scoped
 
 
 def _get_scan(db: DbSession, user: User, scan_id: uuid.UUID) -> Scan:

@@ -468,3 +468,53 @@ def test_the_scripted_stand_in_reads_the_case_file_a_model_is_handed(monkeypatch
         "done": True,
         "why": "nothing more without both keys",
     }
+
+
+def test_the_defaults_table_says_what_each_way_of_starting_a_scan_found() -> None:
+    """tools/benchmark/defaults.py: the scan most people start is measured
+    too, and its document says, mode by mode, what was found."""
+    import defaults
+
+    keys = [key for key, _said, _body, _accounts in defaults.MODES]
+    assert keys[:2] == ["quick", "full"] and len(set(keys)) == len(keys)
+    # Nothing it measures carries the destructive authorization.
+    assert not any(body.get("destructive") for _k, _s, body, _a in defaults.MODES)
+    score = {
+        "in_reach_found": 6,
+        "in_reach": 15,
+        "established": ["a", "b"],
+        "false": 0,
+    }
+    run = {
+        "when": "2026-11-28",
+        "version": "abc1234",
+        "targets": [
+            {
+                "name": "standin",
+                "title": "Kestrel Parcels",
+                "twin": False,
+                "modes": [
+                    {
+                        "mode": "full",
+                        "status": "completed",
+                        "partial": False,
+                        "seconds": 140,
+                        "requests": 1509,
+                        "estimated": 16660,
+                        "crawled": True,
+                        "findings": 25,
+                        "leads": 9,
+                        "score": score,
+                    },
+                    {"mode": "quick", "refused": "no"},
+                ],
+            }
+        ],
+    }
+    said = defaults.table(run)
+    assert "## Kestrel Parcels" in said
+    assert (
+        "| Full, nothing else chosen | yes | 1,509 | 140 s | 25 | 9 | **6 of 15** | 2 | 0 |" in said
+    )
+    assert "| Quick, nothing else chosen | — | — | — | — | — | not planned | — | — |" in said
+    assert "No scan here carried the destructive authorization" in said

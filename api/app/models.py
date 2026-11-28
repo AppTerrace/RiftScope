@@ -777,6 +777,14 @@ class Finding(TimestampMixin, Base):
     reference_links: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
+    # The other addresses this finding stands for: where a scan read the same
+    # property of an answer (a header, a cookie's flags, a CORS grant) at
+    # several addresses, it files one finding at one of them and lists the
+    # rest here, as paths (app/scanning/runner.py, ``_grouped``). The newest
+    # scan that reported the finding says what the list is.
+    affected: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     # The compliance controls this finding bears on, as a person approved them:
     # ``{"framework", "control"}`` references into app/compliance.py. Empty
     # until someone has.

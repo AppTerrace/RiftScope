@@ -249,6 +249,26 @@ HOST_LEVEL_CHECKS = frozenset(
     }
 )
 
+# The host-wide checks that ask addresses of their own choosing — fixed paths
+# under the origin, the other scheme, the usual places of an API description
+# or a GraphQL endpoint. A Focus scan is of the functions a person approved:
+# it leaves these out unless its plan names them (planner.build_plan). The
+# other host-level checks work from the functions themselves (the checks that
+# ask as an account, the input tests) or send nothing to a path (the TLS
+# handshakes).
+FOCUS_LEAVES_OUT = frozenset(
+    {
+        TestClass.VERBOSE_ERRORS,
+        TestClass.DIRECTORY_LISTING,
+        TestClass.SENSITIVE_FILES,
+        TestClass.TRANSPORT_SECURITY,
+        TestClass.WELL_KNOWN_FILES,
+        TestClass.API_EXPOSURE,
+        TestClass.HOST_HEADER,
+        TestClass.GRAPHQL,
+    }
+)
+
 # How much of a page is read. The transport's default suits a probe's answer;
 # a page is read far enough to reach what sits at its end — the scripts before
 # </body>, a search form's echo, the footer's links.

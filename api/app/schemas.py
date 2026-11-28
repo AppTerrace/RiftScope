@@ -579,6 +579,11 @@ class ScanStartIn(BaseModel):
     checks: list[TestClass] | None = None
     # Requests per second for this scan, instead of the intensity's configured rate.
     rate_per_second: float | None = Field(default=None, ge=0.1, le=50.0)
+    # A Focus scan stays on its approved functions: the base address is not
+    # checked, the checks that ask addresses of their own choosing are left
+    # out, and nothing is taken from the forms and links of a page. False
+    # lets it look around them as it did (ignored for the other profiles).
+    focus_only: bool = True
     # A bounded, same-origin crawl (GET only) before the checks: the per-page
     # checks then run on every page it discovers. Left unsaid, a Full scan
     # crawls and a Quick scan does not (``RS_SCAN_FULL_CRAWLS``); true and
@@ -1224,6 +1229,9 @@ class FindingOut(BaseModel):
     engine: ScanEngine
     status: FindingStatus
     times_seen: int
+    # The other addresses this finding stands for (paths): the same property
+    # of an answer, read at each of them by the scan that last reported it.
+    affected: list[str] = Field(default_factory=list)
     last_seen_at: datetime
     triage_note: str
     created_at: datetime

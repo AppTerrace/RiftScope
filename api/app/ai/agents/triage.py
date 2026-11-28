@@ -16,12 +16,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
-from app import audit, triage
+from app import audit
 from app.ai.agents.base import Agent, AgentError, AgentInput, lock_row
 from app.ai.redaction import redact
 from app.ai.types import AgentKind
 from app.config import get_settings
-from app.enums import OPEN_FINDING_STATUSES, Confidence, FindingStatus, Priority, Severity
+from app.enums import OPEN_FINDING_STATUSES, Confidence, Priority, Severity
 from app.models import Finding
 from app.rbac import Permission
 from app.scanning import cvss4
@@ -56,8 +56,10 @@ class TriageAgent(Agent):
         "You are rating one security finding for an authorized penetration test. From "
         "the finding's metadata and redacted evidence, propose a CVSS v4.0 base vector, "
         "an overall confidence, a remediation priority (p1 highest … p4 lowest), and "
-        "whether it is likely a false positive. Base the rating only on the evidence "
-        "shown; do not assume facts not present."
+        "whether the evidence leaves you in doubt that the finding is real "
+        '("false_positive": true). A doubt does not dismiss the finding: it asks a person '
+        "to check it again. Base the rating only on the evidence shown; do not assume "
+        "facts not present."
     )
     schema_hint = (
         '{"cvss4_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", '
@@ -149,12 +151,19 @@ class TriageAgent(Agent):
             severity=severity.value,
             priority=priority.value,
         )
+        # A model's doubt is a reason to look again, never a verdict. The
+        # evidence it read is text the target wrote, and a page can argue,
+        # inside what is quoted, that it is harmless: so "false positive" is
+        # never something a proposal does. What is proposed is a retest, and
+        # the decision stays a person's, taken on what the retest shows.
+        payload["retest_suggested"] = bool(payload.get("false_positive"))
+        payload["false_positive"] = False
         return payload
 
     def summarize(self, payload: dict, inp: AgentInput) -> tuple[str, str]:
         sev = payload["severity"].capitalize()
-        if payload.get("false_positive"):
-            return "Likely false positive", payload.get("rationale", "")
+        if payload.get("retest_suggested"):
+            return "Doubted: check it again before deciding", payload.get("rationale", "")
         title = f"{sev} · CVSS {payload['cvss4_score']:.1f} · {payload['priority'].upper()}"
         return title, payload.get("rationale", "")
 
@@ -180,20 +189,25 @@ class TriageAgent(Agent):
             raise AgentError("finding no longer exists")
         p = proposal.proposed
         if p.get("false_positive"):
-            # The same lifecycle rules a person is held to (routers/findings.py):
-            # a closed or accepted finding is not made a false positive by a
-            # proposal that was written while it was still open.
-            before = finding.status
-            if not triage.can_transition(before, FindingStatus.FALSE_POSITIVE):
-                raise AgentError(
-                    f"a finding that is {before.value} cannot be marked a false positive; "
-                    "reject this proposal"
-                )
-            if before == FindingStatus.RISK_ACCEPTED:  # leaving it clears the acceptance
-                finding.risk_accepted_until = None
-                finding.risk_accepted_by = None
-            finding.status = FindingStatus.FALSE_POSITIVE
-            finding.triaged_by = actor.id
+            # A proposal written before a doubt stopped being a verdict. It is
+            # not applied as it was written: nothing a model says marks a
+            # finding a false positive.
+            raise AgentError(
+                "a proposal does not mark a finding a false positive: retest the finding "
+                "and decide on what that shows; reject this proposal"
+            )
+        if p.get("retest_suggested"):
+            # Approving a doubt changes neither the finding's state nor its
+            # rating: it writes down that the finding is to be checked again,
+            # and why the model doubted it. Marking it a false positive, if
+            # the retest bears the doubt out, is a person's own act.
+            note = (
+                "Doubted by the triage agent — check it again before deciding: "
+                + str(p.get("rationale") or "no reason given")[:600]
+            )
+            finding.triage_note = (
+                f"{finding.triage_note}\n{note}".strip() if finding.triage_note else note
+            )[:2000]
             audit.record(
                 db,
                 actor=actor,
@@ -203,13 +217,12 @@ class TriageAgent(Agent):
                 project_id=finding.project_id,
                 target_id=finding.target_id,
                 details={
-                    "from": before.value,
-                    "to": finding.status.value,
-                    "changed": ["status"],
+                    "changed": ["triage_note"],
+                    "retest_suggested": True,
                     "ai_proposal": str(proposal.id),
                 },
             )
-            return "false_positive"
+            return "retest_suggested"
         if finding.severity_confirmed:
             raise AgentError(
                 "this finding's severity was confirmed by a person and a proposal does not "
