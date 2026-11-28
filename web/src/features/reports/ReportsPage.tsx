@@ -35,6 +35,7 @@ import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { GenerateReportDialog } from "./GenerateReportDialog";
 import { REPORT_LANGUAGE } from "./language";
 import { useRegenerateReport } from "./regenerate";
+import { ReleaseState } from "./ReleaseControls";
 import { reportScope } from "./scope";
 
 const PAGE = 25;
@@ -119,7 +120,7 @@ export function ReportsPage() {
       <PageHeader
         title="Reports"
         description={query.data ? standing(reports, projectCount) : undefined}
-        info="Every report is built from a project's stored findings: an executive summary, a technical report, a tracker export, a delta or a closure letter. Out of date means the findings, or their status, severity or priority, changed after it was generated; Regenerate makes it again with the same options."
+        info="Every report is built from a project's stored findings: an executive summary, a technical report, a tracker export, a delta or a closure letter. Out of date means the findings, or their status, severity or priority, changed after it was generated; Regenerate makes it again with the same options, as the next version. A report is a draft until a person releases it in its project; client viewers see released reports only."
         actions={canGenerate && generateButton}
       />
       <PageBody>
@@ -228,6 +229,7 @@ export function ReportsPage() {
                             <span className="font-medium text-fg [overflow-wrap:anywhere]" title={r.filename}>
                               {r.title || REPORT_KIND[r.kind].label}
                             </span>
+                            <ReleaseState report={r} />
                             {!r.up_to_date && <OutOfDate />}
                           </span>
                           {scope && <span className="block font-mono text-2xs text-fg-subtle">{scope}</span>}

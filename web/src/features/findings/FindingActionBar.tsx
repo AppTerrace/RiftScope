@@ -166,11 +166,14 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
 }
 
 /** Accept the risk until a date, with the reason on record (both required);
- *  the person is recorded as the one who accepted it. */
+ *  the person is recorded as the one who accepted it. Whom at the client it
+ *  is accepted for may be named: only then does a letter say the client
+ *  accepted. */
 function RiskAcceptDialog({ a, onClose }: { a: FindingActions; onClose: () => void }) {
   const f = a.finding;
   const [until, setUntil] = useState("");
   const [reason, setReason] = useState("");
+  const [onBehalfOf, setOnBehalfOf] = useState("");
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent
@@ -186,7 +189,13 @@ function RiskAcceptDialog({ a, onClose }: { a: FindingActions; onClose: () => vo
               variant="primary"
               disabled={!until || !reason.trim()}
               loading={a.riskAccept.isPending}
-              onClick={() => a.riskAccept.mutate({ until, reason: reason.trim() }, { onSuccess: onClose })}
+              onClick={() =>
+                a.riskAccept.mutate(
+                  // Named only where it was stated: an empty one says nothing.
+                  { until, reason: reason.trim(), ...(onBehalfOf.trim() && { on_behalf_of: onBehalfOf.trim() }) },
+                  { onSuccess: onClose },
+                )
+              }
             >
               Accept risk
             </Button>
@@ -204,6 +213,20 @@ function RiskAcceptDialog({ a, onClose }: { a: FindingActions; onClose: () => vo
               placeholder="Compensating control…"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+          <Field
+            id="risk-behalf"
+            label="Accepted on behalf of"
+            hint="Optional · the client's person, as stated to you"
+            tip="Reports name you as the one who accepted, with your role. Name the client's person here — their name and position — and the closure letter says the client accepted, in that person, as stated to you. Left empty, no report says the client accepted."
+          >
+            <Input
+              id="risk-behalf"
+              maxLength={200}
+              placeholder="Name, position"
+              value={onBehalfOf}
+              onChange={(e) => setOnBehalfOf(e.target.value)}
             />
           </Field>
         </div>

@@ -408,6 +408,25 @@ describe("FindingPage", () => {
     expect(bodies).toEqual([{ until: "2027-01-31", reason: "WAF rule in place" }]);
   });
 
+  it("records whom at the client a risk is accepted for, where that was stated", async () => {
+    const { bodies } = serve(finding());
+    renderPage(LEAD);
+    await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Accept risk…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Accept the risk" }));
+    // Optional, and what it changes in a letter is behind its tip.
+    expect(dialog.getByRole("button", { name: "About Accepted on behalf of" })).toBeInTheDocument();
+    await userEvent.type(dialog.getByLabelText("Expires"), "2027-01-31");
+    await userEvent.type(dialog.getByLabelText("Why is the risk accepted?"), "WAF rule in place");
+    await userEvent.type(dialog.getByLabelText("Accepted on behalf of"), " Budi Santoso, CISO ");
+    await userEvent.click(dialog.getByRole("button", { name: "Accept risk" }));
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        { until: "2027-01-31", reason: "WAF rule in place", on_behalf_of: "Budi Santoso, CISO" },
+      ]),
+    );
+  });
+
   it("gives a developer the fixing steps of a finding assigned to them, and nothing else", async () => {
     const { bodies } = serve(
       finding({ status: "assigned", assignee: assignedToDev, allowed_transitions: ["in_progress", "confirmed", "risk_accepted", "false_positive"] }),
