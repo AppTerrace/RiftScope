@@ -151,8 +151,10 @@ def test_types_it_has_no_record_of_get_an_empty_answer_not_an_error() -> None:
             assert answer.authority[0].rdtype == dns.rdatatype.SOA
         # The lookup is a lookup whatever was asked for: an AAAA question is
         # how a server that prefers IPv6 begins.
+        # (Each question is written down as it is answered, from the listener's
+        # own threads: in no set order.)
         settle(server, 3)
-        assert [a.split()[0] for _t, _s, a in server.heard] == ["AAAA", "TXT", "MX"]
+        assert sorted(a.split()[0] for _t, _s, a in server.heard) == ["AAAA", "MX", "TXT"]
         # The zone's own records, for whoever checks the delegation.
         assert ask(server, ZONE, "NS").answer[0][0].target.to_text() == f"ns.{ZONE}."
         assert ask(server, ZONE, "SOA").answer[0].rdtype == dns.rdatatype.SOA
