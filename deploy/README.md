@@ -562,6 +562,69 @@ Operational notes:
 
 ---
 
+## Sign-in: single sign-on and a second factor
+
+People sign in with a password, through OpenID Connect, or through SAML 2.0.
+These are set in the environment; *Admin → Sign-in* shows them, and is where
+an administrator gives roles by the provider's groups.
+
+**A second factor.** Each person with a password can add a code from an
+authenticator app from the account menu (*Second factor*); ten recovery
+codes stand in for a lost phone, each used once. Wrong codes count towards
+the same lock as wrong passwords (`RS_MAX_FAILED_LOGINS`,
+`RS_LOCKOUT_MINUTES`). An account that has a factor is asked for its code
+after single sign-on too.
+
+- **`RS_REQUIRE_SECOND_FACTOR=true`** — every account that has a password
+  must set one up before it can do anything else. Accounts that sign in only
+  through the identity provider are left to that provider's second factor.
+  API tokens keep working; a new one is refused until the factor is set up.
+- **A lost phone and lost recovery codes**: *Admin → Users* → *Reset second
+  factor*. A new password does not take the factor away. For the last
+  administrator, whom nobody else can reset, from the server's shell:
+  `docker compose exec api python -m app.second_factor reset <email>`
+  (written to the audit log too).
+- The factor's secret is encrypted with `RS_SECRET_KEY`. Changing the key
+  leaves recovery codes working and every app's codes refused until the
+  factor is reset.
+
+**SAML.** RiftScope is the service provider: it sends the browser to the
+provider (HTTP-Redirect) and takes the provider's signed answer posted back
+(HTTP-POST). It is on when the first three are set:
+
+- **`RS_SAML_IDP_ENTITY_ID`** — the provider's entity id.
+- **`RS_SAML_IDP_SSO_URL`** — its sign-in address for the HTTP-Redirect
+  binding.
+- **`RS_SAML_IDP_CERTIFICATE`** — its signing certificate, PEM, in double
+  quotes in `.env`. Two PEM blocks while the provider changes certificates:
+  an answer signed by either is taken. An expired certificate is refused.
+- `RS_SAML_SP_ENTITY_ID` — RiftScope's entity id (default: the metadata
+  address below); `RS_SAML_PROVIDER_NAME` — the button's label.
+- `RS_SAML_EMAIL_ATTRIBUTES`, `RS_SAML_NAME_ATTRIBUTES` — the attributes read
+  for the address and the name, comma-separated (default: the usual ones,
+  `email`, `mail`, the `urn:oid` and Microsoft names); without one, a NameID
+  that is an address.
+- `RS_SAML_AUTO_PROVISION`, `RS_SAML_DEFAULT_ROLE` — as their OpenID Connect
+  namesakes.
+
+Give the provider `<RS_PUBLIC_URL>/api/auth/saml/metadata` (or its entity id
+and the answer address, `<RS_PUBLIC_URL>/api/auth/saml/acs`, both shown on
+*Admin → Sign-in*). The provider must sign the assertion or the whole
+response with SHA-256 or newer, must not encrypt the assertion, and must
+send a persistent NameID or the address (a transient one is refused). SAML
+needs RiftScope on **https**: the answer is posted from the provider's site,
+and browsers send RiftScope's request cookie with it only when it is marked
+`SameSite=None`, which they accept only over https.
+
+**Roles from groups** (*Admin → Sign-in*, for both providers): the claim or
+attribute that lists a person's groups, and an ordered list of group → role
+(and organization, for a client viewer or a pinned developer). At each
+sign-in through the provider the first matching row decides; in none of the
+groups, the person is refused. The last active administrator keeps the role.
+The provider must put the groups in the ID token or the assertion: some send
+the claim only for a scope of its own (`RS_OIDC_SCOPES="openid email profile
+groups"`), and Entra ID only once its application is set to emit them.
+
 ## Backup, restore and upgrade
 
 What an installation holds is in two places: the **database** (everything
@@ -569,7 +632,8 @@ RiftScope records) and the **content volume** (uploaded Nuclei templates,
 content bundles, uploaded apps waiting for analysis). A third thing is not
 data and matters as much: **`RS_SECRET_KEY`**. It encrypts the stored
 credentials of targets, so a backup restored under another key has every
-target's login unreadable. Keep the key with the backups, and not in the same
+target's login unreadable, and every second factor's codes refused (recovery
+codes still work). Keep the key with the backups, and not in the same
 place.
 
 ### Back up

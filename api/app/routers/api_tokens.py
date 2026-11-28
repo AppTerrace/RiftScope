@@ -109,7 +109,11 @@ def list_all_tokens(_: UserManager, db: DbSession) -> list[ApiTokenOut]:
 def create_token(
     body: ApiTokenCreateIn, user: CurrentUser, db: DbSession, request: Request
 ) -> ApiTokenCreatedOut:
-    """Create a token for yourself. The response is the only time it is shown."""
+    """Create a token for yourself. The response is the only time it is shown.
+
+    Where the installation requires a second factor, an account that has not
+    set one up is refused here as everywhere (``CurrentUser``, app/deps.py):
+    a token must not be the way to work without it."""
     now = datetime.now(UTC)
     active = db.scalar(
         select(func.count())

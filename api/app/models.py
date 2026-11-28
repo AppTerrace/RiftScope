@@ -75,7 +75,10 @@ class Organization(TimestampMixin, Base):
 
 class User(TimestampMixin, Base):
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("oidc_issuer", "oidc_subject", name="uq_users_oidc"),)
+    __table_args__ = (
+        UniqueConstraint("oidc_issuer", "oidc_subject", name="uq_users_oidc"),
+        UniqueConstraint("saml_issuer", "saml_subject", name="uq_users_saml"),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
@@ -97,10 +100,77 @@ class User(TimestampMixin, Base):
 
     oidc_issuer: Mapped[str | None] = mapped_column(String(500), nullable=True)
     oidc_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # A SAML identity, linked as the OpenID Connect one is (app/federation.py).
+    saml_issuer: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    saml_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # The second factor of a password sign-in: the shared secret of an
+    # authenticator app (RFC 6238), encrypted (app/crypto.py); the secret of an
+    # enrolment started and not yet confirmed by a code; when it was set up;
+    # and the last 30-second step a code was taken for — a code is never taken
+    # for that step or an earlier one again (app/second_factor.py).
+    totp_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    totp_pending_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    totp_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Bumped on password change / deactivation to revoke outstanding sessions.
     session_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class RecoveryCode(Base):
+    """One of an account's recovery codes: its hash only, used once. Shown to
+    the person once, when made (app/second_factor.py)."""
+
+    __tablename__ = "user_recovery_codes"
+    __table_args__ = (UniqueConstraint("user_id", "code_hash", name="uq_user_recovery_codes_hash"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class SignInSettingsRow(Base):
+    """Single-row store for how a sign-in through an identity provider gives
+    a role: switched on, the claim (or SAML attribute) that lists the person's
+    groups, and an ordered list of group → role (and, for a client viewer or a
+    pinned developer, organization). See app/sign_in_settings.py."""
+
+    __tablename__ = "sign_in_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    group_mapping_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    group_claim: Mapped[str] = mapped_column(
+        String(200), nullable=False, default="groups", server_default="groups"
+    )
+    group_roles: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class SamlReplay(Base):
+    """An assertion id, or a request id, a SAML sign-in has used: kept until
+    the assertion would have expired anyway, so neither is taken twice."""
+
+    __tablename__ = "saml_replay"
+
+    key: Mapped[str] = mapped_column(String(300), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
 
 
 class Document(Base):

@@ -97,6 +97,9 @@ _RULES: tuple[tuple[re.Pattern[str], Callable[[], int]], ...] = (
     # lines at once (targets, probe-list entries).
     (re.compile(r"^/api/system/(?:scan-config/import|scan-wordlists/bulk)$"), lambda: 8 * MB),
     (re.compile(rf"^/api/projects/{_ID}/targets/bulk$"), lambda: 8 * MB),
+    # A SAML identity provider's answer, posted by anyone's browser before a
+    # sign-in: XML is read from it, so it gets far less than the default.
+    (re.compile(r"^/api/auth/saml/acs$"), lambda: 512 * 1024),
 )
 
 _BODYLESS = frozenset({"GET", "HEAD", "OPTIONS"})

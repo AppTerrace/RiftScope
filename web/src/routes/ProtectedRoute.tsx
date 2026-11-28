@@ -3,6 +3,7 @@ import { Navigate, useLocation } from "react-router-dom";
 
 import { LogoMark } from "@/components/brand/Logo";
 import { Spinner } from "@/components/ui";
+import { SecondFactorRequiredScreen } from "@/features/account/SecondFactorRequiredScreen";
 import { useAuth } from "@/features/auth/useAuth";
 import { NotAllowedPage } from "@/pages/NotAllowedPage";
 
@@ -35,6 +36,9 @@ export function ProtectedRoute({
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }
+  // The installation requires a second factor and this account has none: the
+  // enrolment in place of the app (the API refuses everything else meanwhile).
+  if (user.must_enrol_second_factor) return <SecondFactorRequiredScreen />;
   if ((permission && !can(permission)) || (anyOf && !anyOf.some((p) => can(p)))) {
     return <NotAllowedPage />;
   }

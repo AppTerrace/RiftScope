@@ -51,6 +51,7 @@ This product includes software and data written by others. This file lists what 
 | python-dotenv | 1.2.4 | BSD-3-Clause |
 | python-multipart | 0.0.32 | Apache-2.0 |
 | pyyaml | 6.0.3 | MIT License |
+| signxml | 5.3.1 | Apache Software License |
 | sniffio | 1.3.1 | MIT License; Apache Software License |
 | sqlalchemy | 2.1.6 | MIT |
 | starlette | 1.10.0 | BSD-3-Clause |

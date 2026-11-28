@@ -30,6 +30,16 @@ Four things hold whatever you do:
 
 Admin, Lead and Tester accounts are the tester seats a license counts.
 
+### Signing in
+
+With a password, or through the firm's identity provider. Anyone with a
+password can add a second factor, a code from an authenticator app, from the
+account menu (*Second factor*): keep the ten recovery codes it shows once.
+With a lost phone, sign in with a recovery code, or ask an administrator to
+reset the factor (**Admin → Users**); a new password alone does not. Where
+the provider's groups give roles (**Admin → Sign-in**), your role is the one
+your groups give at each sign-in.
+
 ## 1. Set up the work
 
 - **Organization** — the client you assess for (**Admin → Organizations**).

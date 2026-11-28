@@ -36,6 +36,7 @@ const PAGES = [
   ["/admin", "Admin overview"],
   ["/admin/organizations", "Organizations"],
   ["/admin/users", "Users"],
+  ["/admin/sign-in", "Sign-in"],
   ["/admin/audit", "Audit log"],
   ["/admin/scan-configuration", "Scan configuration"],
   ["/admin/ai", "AI agents"],
@@ -44,6 +45,7 @@ const PAGES = [
   ["/admin/system-check", "System check"],
   ["/about", "About"],
   ["/account/tokens", "API tokens"],
+  ["/account/second-factor", "Second factor"],
 ];
 
 (async () => {

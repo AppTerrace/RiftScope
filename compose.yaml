@@ -49,9 +49,24 @@ services:
       RS_OIDC_CLIENT_ID: ${RS_OIDC_CLIENT_ID:-}
       RS_OIDC_CLIENT_SECRET: ${RS_OIDC_CLIENT_SECRET:-}
       RS_OIDC_PROVIDER_NAME: ${RS_OIDC_PROVIDER_NAME:-SSO}
+      # Some providers send the groups claim only for a scope of its own.
+      RS_OIDC_SCOPES: ${RS_OIDC_SCOPES:-openid email profile}
       # Unknown SSO users are refused unless this is on; the role they then get.
       RS_OIDC_AUTO_PROVISION: ${RS_OIDC_AUTO_PROVISION:-false}
       RS_OIDC_DEFAULT_ROLE: ${RS_OIDC_DEFAULT_ROLE:-Developer}
+      # SAML single sign-on: on when the provider's entity id, its sign-in
+      # address and its signing certificate (PEM) are all set. Needs https.
+      RS_SAML_IDP_ENTITY_ID: ${RS_SAML_IDP_ENTITY_ID:-}
+      RS_SAML_IDP_SSO_URL: ${RS_SAML_IDP_SSO_URL:-}
+      RS_SAML_IDP_CERTIFICATE: ${RS_SAML_IDP_CERTIFICATE:-}
+      RS_SAML_SP_ENTITY_ID: ${RS_SAML_SP_ENTITY_ID:-}
+      RS_SAML_PROVIDER_NAME: ${RS_SAML_PROVIDER_NAME:-SAML}
+      RS_SAML_EMAIL_ATTRIBUTES: ${RS_SAML_EMAIL_ATTRIBUTES:-}
+      RS_SAML_NAME_ATTRIBUTES: ${RS_SAML_NAME_ATTRIBUTES:-}
+      RS_SAML_AUTO_PROVISION: ${RS_SAML_AUTO_PROVISION:-false}
+      RS_SAML_DEFAULT_ROLE: ${RS_SAML_DEFAULT_ROLE:-Developer}
+      # Every account with a password sets up a second factor before anything else.
+      RS_REQUIRE_SECOND_FACTOR: ${RS_REQUIRE_SECOND_FACTOR:-false}
       # Turn off once SSO is live, so the only way in is the identity provider.
       RS_PASSWORD_LOGIN_ENABLED: ${RS_PASSWORD_LOGIN_ENABLED:-true}
       # Blank = follow RS_PUBLIC_URL: session cookies are Secure behind https.

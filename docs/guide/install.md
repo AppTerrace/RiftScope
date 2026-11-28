@@ -93,8 +93,14 @@ forbids that; scans then say that their browser did not start.
 - **Content.** Nuclei needs templates and the CVE checks need their database:
   install a content bundle on the same page, or let it check the vendor's
   Update Server (`RS_UPDATE_SERVER_URL`).
-- **People.** Add users under **Admin → Users**, or connect single sign-on
-  (`RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID`, `RS_OIDC_CLIENT_SECRET`).
+- **People.** Add users under **Admin → Users**, or connect single sign-on:
+  OpenID Connect (`RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID`,
+  `RS_OIDC_CLIENT_SECRET`) or SAML (`RS_SAML_IDP_ENTITY_ID`,
+  `RS_SAML_IDP_SSO_URL`, `RS_SAML_IDP_CERTIFICATE`; https only).
+  **Admin → Sign-in** gives roles by the provider's groups.
+  `RS_REQUIRE_SECOND_FACTOR=true` asks every account that has a password to
+  set up a code from an authenticator app before anything else
+  (`deploy/README.md`, *Sign-in*).
 - **Mail.** `RS_SMTP_HOST` and its companions, then a channel under
   **Admin → Notifications**.
 
@@ -172,6 +178,9 @@ def check(lines):  # the lines, oldest first, as parsed JSON
 | A scan's checks end *Incomplete* or *Not available* | **Admin → System check**; then the ⓘ beside the check on the scan's page (administrators only), which shows what the run recorded. |
 | Approved scans stay *Queued* | The scanner is not running: `docker compose ps worker`, `docker compose logs worker`. |
 | Nobody can sign in after a restart | `docker compose logs api`: the API refuses to start on a placeholder `RS_SECRET_KEY`. |
+| Someone lost the phone with their codes | They sign in with a recovery code; without one, **Admin → Users** → *Reset second factor*. The last administrator: `docker compose exec api python -m app.second_factor reset <email>`. |
+| Every authenticator app's codes are refused | `RS_SECRET_KEY` changed since the factors were set up: recovery codes still work; reset the factors. |
+| SAML sign-in ends at "Single sign-on didn't complete" | `docker compose logs api` names what the answer lacked (*SAML answer refused: …*). RiftScope must be on https. |
 | A deploy stops with "opening seccomp profile failed" | `RS_SECCOMP_PROFILE` names a file that is not there. Point it at `deploy/seccomp-chromium.json`, or set it to `builtin`. |
 
 When asking for help, quote the version and build from the account menu →
