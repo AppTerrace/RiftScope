@@ -468,7 +468,14 @@ CATALOG: tuple[Item, ...] = (
         _c(T.TRANSPORT_SECURITY, PARTLY),
         _c(T.SECURITY_HEADERS, FULL, sub="hsts", marks="strict-transport-security"),
     ),
-    _w("CONF-08", _za(20016, "CWE-264")),
+    # Both policy files read, and one that lets any domain read reported; ZAP's
+    # attack asks for them as well.
+    _w(
+        "CONF-08",
+        _c(T.WELL_KNOWN_FILES, PARTLY, "CWE-942"),
+        _za(20016, "CWE-264"),
+        cwes=("CWE-942",),
+    ),
     _w("CONF-09"),
     _w("CONF-10"),
     _w("CONF-11"),

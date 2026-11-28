@@ -2524,8 +2524,9 @@ def check_transport_security(
 
 # ── Well-known files: security.txt and robots.txt ────────────────────────────
 
-# security.txt in its standard place, then the legacy one; and robots.txt.
-WELL_KNOWN_REQUESTS = 3
+# security.txt in its standard place, then the legacy one; robots.txt; and
+# the two cross-domain policy files.
+WELL_KNOWN_REQUESTS = 5
 _NO_IMPACT_CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"
 # Path words that say "not for the public". Matched against whole path segments
 # and the whole words of one, so "/latest/" is not "test", "/blog/" is not "log"
@@ -2615,13 +2616,65 @@ def sensitive_robots_paths(body: str) -> list[str]:
     return hits
 
 
+# A cross-domain policy that lets any site read: Flash's crossdomain.xml
+# (``<allow-access-from domain="*">``) and Silverlight's clientaccesspolicy.xml
+# (``<domain uri="*"/>``). Read as text, never parsed as XML.
+_CROSS_DOMAIN_FILES = (
+    (
+        "/crossdomain.xml",
+        re.compile(r"""<allow-access-from\b[^>]{0,500}?\bdomain\s*=\s*["']\*["']""", re.I),
+    ),
+    (
+        "/clientaccesspolicy.xml",
+        re.compile(r"""<domain\b[^>]{0,500}?\buri\s*=\s*["']\*["']""", re.I),
+    ),
+)
+_CROSS_DOMAIN_MAX = 200_000
+
+
+def _cross_domain_policies(client: ScopedHttpClient, origin: str) -> Iterator[RawFinding]:
+    """The two cross-domain policy files, where one lets any domain read the
+    site's answers. A policy that names its domains is a person's to judge:
+    nothing is said of it."""
+    for path, any_domain in _CROSS_DOMAIN_FILES:
+        resp = _safe_get(client, origin + path)
+        if resp is None or resp.status != 200:
+            continue
+        body = (resp.text or "")[:_CROSS_DOMAIN_MAX]
+        if markup.looks_like_html(resp.headers.get("content-type", ""), body):
+            continue  # an HTML page answering for the file is not a policy
+        found = any_domain.search(body)
+        if found is None:
+            continue
+        yield RawFinding(
+            title=f"Cross-domain policy lets any site read the site's answers ({path[1:]})",
+            description=(
+                f"{path} allows every domain. A browser plugin or another client that "
+                "honours the file (Flash, Silverlight, some document readers) may then "
+                "load this site's pages from any other site, with the visitor's cookies, "
+                "and read what they say. Those plugins are retired, so few clients still "
+                "do: remove the file, or name the domains that need it."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-942",
+            owasp_category="A05:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+            endpoint=path,
+            param="cross-domain-policy",
+            evidence=f"GET {path} -> HTTP 200\n{found.group(0)[:200]}",
+        )
+
+
 def check_well_known_files(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    """The two files a site publishes about itself: is there a security.txt
-    telling researchers where to report a problem, and does robots.txt hand out
-    a map of the places the owner would rather nobody looked?"""
+    """The files a site publishes about itself: is there a security.txt
+    telling researchers where to report a problem, does robots.txt hand out
+    a map of the places the owner would rather nobody looked, and does a
+    cross-domain policy let any site read the site's answers?"""
     origin = _origin(base_url)
+    yield from _cross_domain_policies(client, origin)
     published = False
     answered = False
     for path in ("/.well-known/security.txt", "/security.txt"):

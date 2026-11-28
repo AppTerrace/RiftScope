@@ -376,8 +376,8 @@ LEFT: dict[str, dict[str, str]] = {
         "Kirim metode-metode itu sendiri, dan header yang menimpa metode: pemindaian mengirim satu permintaan OPTIONS dan membaca metode apa yang menurut server diterimanya.",
     ),
     "WSTG-CONF-08": _t(
-        "Look for crossdomain.xml and clientaccesspolicy.xml and read what they allow: only ZAP's attack asks for them, in a scan that carries the destructive authorization.",
-        "Cari crossdomain.xml dan clientaccesspolicy.xml dan baca apa yang diizinkannya: hanya serangan ZAP yang memintanya, dalam pemindaian dengan otorisasi destruktif.",
+        "Whether the domains a crossdomain.xml or clientaccesspolicy.xml names should read the site's answers: a scan reads both files and reports a policy that lets any domain read; ZAP's attack, in a scan that carries the destructive authorization, asks for them too.",
+        "Apakah domain yang disebut crossdomain.xml atau clientaccesspolicy.xml boleh membaca jawaban situs: pemindaian membaca kedua file dan melaporkan kebijakan yang mengizinkan domain mana pun membaca; serangan ZAP, dalam pemindaian dengan otorisasi destruktif, juga memintanya.",
     ),
     "WSTG-CONF-09": _t(
         "Needs access to the server: not something a request can show.",

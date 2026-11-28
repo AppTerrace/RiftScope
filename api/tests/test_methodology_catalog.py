@@ -63,7 +63,7 @@ EXPECTED: dict[str, tuple[str, ...]] = {
         "crawl:crawl:partly",
         "check:access_matrix:partly:862",
     ),
-    "WSTG-CONF-08": ("engine:zap_active/20016:partly:264",),
+    "WSTG-CONF-08": ("check:well_known_files:partly:942", "engine:zap_active/20016:partly:264"),
     "WSTG-IDNT-01": ("design:permission:partly:285,306", "check:access_matrix:partly:862"),
     "WSTG-ATHN-09": (
         "attack:api_access_control/object_writes:partly:639~another account's password",
@@ -341,7 +341,6 @@ def test_an_entry_that_names_no_parts_is_read_as_it_always_was(db, make_target) 
 # ── Fault 2: ZAP reading is not ZAP attacking ────────────────────────────────
 
 _ZAP_ONLY = (
-    "WSTG-CONF-08",
     "WSTG-INPV-06",
     "WSTG-INPV-07",
     "WSTG-INPV-08",

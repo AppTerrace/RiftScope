@@ -48,7 +48,12 @@ def test_published_security_txt_is_clean() -> None:
     site = _site({"/.well-known/security.txt": (200, {"Content-Type": "text/plain"}, SECURITY_TXT)})
     found, client = _run(TestClass.WELL_KNOWN_FILES, site)
     assert found == []
-    assert _paths(client) == ["/.well-known/security.txt", "/robots.txt"]
+    assert _paths(client) == [
+        "/crossdomain.xml",
+        "/clientaccesspolicy.xml",
+        "/.well-known/security.txt",
+        "/robots.txt",
+    ]
 
 
 def test_legacy_location_and_redirects_count_as_published() -> None:
@@ -60,6 +65,57 @@ def test_legacy_location_and_redirects_count_as_published() -> None:
     elsewhere = {"Location": "https://www.example.test/.well-known/security.txt"}
     redirected = _site({"/.well-known/security.txt": (301, elsewhere, "")})
     assert _run(TestClass.WELL_KNOWN_FILES, redirected)[0] == []
+
+
+# ── cross-domain policy files ────────────────────────────────────────────────
+
+FLASH_ANY = (
+    '<?xml version="1.0"?><cross-domain-policy>'
+    '<allow-access-from domain="*" /></cross-domain-policy>'
+)
+FLASH_NAMED = (
+    '<?xml version="1.0"?><cross-domain-policy>'
+    '<allow-access-from domain="partner.example.test" /></cross-domain-policy>'
+)
+SILVERLIGHT_ANY = (
+    '<?xml version="1.0"?><access-policy><cross-domain-access><policy>'
+    '<allow-from http-request-headers="*"><domain uri="*"/></allow-from>'
+    '<grant-to><resource path="/" include-subpaths="true"/></grant-to>'
+    "</policy></cross-domain-access></access-policy>"
+)
+_PUBLISHED = {"/.well-known/security.txt": (200, {"Content-Type": "text/plain"}, SECURITY_TXT)}
+
+
+def test_a_cross_domain_policy_that_lets_any_site_read_is_reported() -> None:
+    xml = {"Content-Type": "text/xml"}
+    site = _site(
+        {
+            **_PUBLISHED,
+            "/crossdomain.xml": (200, xml, FLASH_ANY),
+            "/clientaccesspolicy.xml": (200, xml, SILVERLIGHT_ANY),
+        }
+    )
+    found, client = _run(TestClass.WELL_KNOWN_FILES, site)
+    assert sorted(f.endpoint for f in found) == ["/clientaccesspolicy.xml", "/crossdomain.xml"]
+    for f in found:
+        assert f.cwe == "CWE-942" and f.severity == Severity.LOW
+        assert f.confidence == Confidence.HIGH and f.param == "cross-domain-policy"
+    assert 'domain="*"' in next(f for f in found if f.endpoint == "/crossdomain.xml").evidence
+    # The two policies, security.txt found in its first place, robots.txt.
+    assert client.request_count == WELL_KNOWN_REQUESTS - 1
+
+
+def test_a_policy_that_names_its_domains_or_is_no_policy_is_not_reported() -> None:
+    xml = {"Content-Type": "text/xml"}
+    named = _site({**_PUBLISHED, "/crossdomain.xml": (200, xml, FLASH_NAMED)})
+    assert _run(TestClass.WELL_KNOWN_FILES, named)[0] == []
+    # An application that answers every path with its page has published none.
+    shell = (200, {"Content-Type": "text/html"}, '<html><body domain="*">app</body></html>')
+    caught = _site({**_PUBLISHED, "/crossdomain.xml": shell, "/clientaccesspolicy.xml": shell})
+    assert _run(TestClass.WELL_KNOWN_FILES, caught)[0] == []
+    # Refused or missing: nothing to read.
+    gone = _site({**_PUBLISHED, "/crossdomain.xml": (403, xml, FLASH_ANY)})
+    assert _run(TestClass.WELL_KNOWN_FILES, gone)[0] == []
 
 
 def test_missing_security_txt_is_informational() -> None:

@@ -422,7 +422,8 @@ def estimate_requests(
     if TestClass.TLS_CERTIFICATE in present:
         host += TLS_MAX_PROBES  # handshakes: the certificate, then each legacy version
     if TestClass.WELL_KNOWN_FILES in present:
-        host += WELL_KNOWN_REQUESTS  # security.txt in its two places, robots.txt
+        # security.txt in its two places, robots.txt, the cross-domain policies
+        host += WELL_KNOWN_REQUESTS
     if TestClass.API_EXPOSURE in present:
         # each documentation path, one catch-all probe, each GraphQL endpoint,
         # and a description longer than a page once more, to its end

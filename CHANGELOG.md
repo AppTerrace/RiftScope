@@ -161,6 +161,9 @@ built before versions were released is in `README.md`, *Build phases*.
   filed under the category of its weakness, as a built-in check's is.
 
 ### Added
+- **Cross-domain policy files are read.** A scan asks for crossdomain.xml
+  and clientaccesspolicy.xml with the site's other well-known files, and
+  reports a policy that lets any domain read the site's answers.
 - **Resume a scan that broke off.** A scan that failed, was stopped or was
   halted has a *Resume* button: it plans the checks that did not run to their
   end, and leaves out those that did (what they found was kept). The plan
