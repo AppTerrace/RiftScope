@@ -264,13 +264,13 @@ function GroupMappingPanel({ mapping }: { mapping: GroupMapping }) {
               {rows.map((r, i) => (
                 <li key={i} className="flex flex-wrap items-end gap-2 rounded-[var(--radius-md)] border border-border p-2">
                   <div className="min-w-48 flex-1">
-                    <Label htmlFor={`group-${i}`} className="text-xs">
+                    <Label htmlFor={`group-${i}`} className="block text-xs">
                       Group
                     </Label>
                     <Input id={`group-${i}`} className="mt-1 font-mono" value={r.group} onChange={(e) => set(i, { group: e.target.value })} />
                   </div>
                   <div>
-                    <Label htmlFor={`role-${i}`} className="text-xs">
+                    <Label htmlFor={`role-${i}`} className="block text-xs">
                       Role
                     </Label>
                     <Select value={r.role} onValueChange={(v) => set(i, { role: v as Role, organization: v === "Developer" ? EVERY : "" })}>
@@ -288,7 +288,7 @@ function GroupMappingPanel({ mapping }: { mapping: GroupMapping }) {
                   </div>
                   {(r.role === "ClientViewer" || r.role === "Developer") && (
                     <div>
-                      <Label htmlFor={`org-${i}`} className="text-xs">
+                      <Label htmlFor={`org-${i}`} className="block text-xs">
                         Organization
                       </Label>
                       <Select value={r.organization} onValueChange={(v) => set(i, { organization: v })} disabled={!orgs.data}>

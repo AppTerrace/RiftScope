@@ -134,6 +134,7 @@ function useBreadcrumbs(pathname: string): Crumb[] {
 
   // Account pages are reached from the account menu, not the sidebar.
   if (pathname === "/account/tokens") return [{ label: "Account" }, { label: "API tokens" }];
+  if (pathname === "/account/second-factor") return [{ label: "Account" }, { label: "Second factor" }];
   if (pathname === "/gallery") return [{ label: "About RiftScope", to: "/about" }, { label: "Design system" }];
   if (pathname === "/about") return [{ label: "About RiftScope" }];
   const current = navFor(pathname);
