@@ -362,6 +362,11 @@ class SpecFormat(StrEnum):
     PDF = "pdf"
     # A browser's recording of the target's traffic: its shape, not its content.
     HAR = "har"
+    # A SOAP service's description (WSDL 1.1), a GraphQL schema as a file
+    # (SDL), and a gRPC service's definitions (.proto).
+    WSDL = "wsdl"
+    GRAPHQL = "graphql"
+    GRPC = "grpc"
 
 
 # How sensitive the data a function touches is — drives review priority, not color

@@ -24,7 +24,11 @@ of requests that show a weakness without using it:
       address is handed one of the callback listener's (app/oast), and so are
       two request headers some servers fetch. A request arriving there means
       the server fetches what it is handed. Needs a listener the target can
-      reach; without one the check is not planned.
+      reach; without one the check is not planned. Where the listener also
+      answers DNS for a zone (app/oast/dns.py) the address carries a name of
+      its own, and a lookup of that name is heard too. A lookup alone is
+      weaker than a request — it shows that the value reached something that
+      resolves names — and is filed as a lead for a person to confirm.
 
 GET only, like every built-in check, and a page whose address is named for
 what it does (``/cart/add``) is left alone, as the reflection check leaves it.
@@ -275,14 +279,80 @@ def check_injection_probes(
 # ── Out of band ──────────────────────────────────────────────────────────────
 
 
-def _oob_finding(planted: Planted, hits: list[Hit], target_ips: set[str]) -> RawFinding:
+def _after(seconds: float) -> str:
+    """How long after a probe its callback came, in the unit that reads."""
+    if seconds < 120:
+        return f"{seconds:.1f} s"
+    if seconds < 2 * 3600:
+        return f"{seconds / 60:.0f} minutes"
+    return f"{seconds / 3600:.1f} hours"
+
+
+def only_looked_up(hits: list[Hit]) -> bool:
+    """Whether a probe's callbacks are lookups of its name and nothing more."""
+    return bool(hits) and all(h.kind == "dns" for h in hits)
+
+
+def _lookup_finding(planted: Planted, hits: list[Hit], what: str, late: str) -> RawFinding:
+    """A probe whose name was looked up, and whose address nobody fetched.
+
+    It is a lead, not a finding: the lookup shows that the value reached
+    something that resolves names. That is the application's server as a
+    rule — one that may fetch what it is handed and is kept from connecting
+    out — and it can also be a mail filter, a log pipeline or a security
+    product reading what the application was sent. Low confidence says so,
+    and keeps it out of a report's numbers until a person has looked."""
     first = hits[0]
     waited = max(0.0, (first.received_at - planted.at).total_seconds())
-    from_target = first.remote_addr in target_ips
+    return RawFinding(
+        title=f"The name in {what} is looked up from the server's side (possible request forgery)",
+        description=(
+            f"An address of RiftScope's callback listener, written with a name of its own, "
+            f"was sent in {what}. No request for the address arrived, but the name was "
+            "looked up: something that was given the value resolves names it finds there. "
+            "That is the first step of fetching an address, and a server that takes it may "
+            "fetch addresses only it can reach — an internal service, a cloud metadata "
+            "endpoint — while being kept from reaching the listener. It can also be "
+            "something beside the application that reads what it was sent: a mail filter, a "
+            "log pipeline, a security product. The lookup came from a resolver, not from "
+            "the target, so who asked cannot be told from here. A human must confirm "
+            "whether the application fetches what it is handed."
+        ),
+        severity=Severity.MEDIUM,
+        confidence=Confidence.LOW,
+        cwe="CWE-918",
+        owasp_category="A10:2021",
+        # AC:H: a lookup was seen, not a fetch.
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N",
+        endpoint=planted.endpoint,
+        param=planted.param,
+        evidence=(
+            f"Sent {planted.sent}. {_after(waited)} later the callback listener's DNS "
+            f"responder was asked for {first.path} by "
+            f"{first.remote_addr or 'an unknown address'} (a resolver's address, as a rule)"
+            + (f"; {len(hits)} lookup(s) in all" if len(hits) > 1 else "")
+            + ". No request for the address arrived."
+            + late
+        ),
+    )
+
+
+def _oob_finding(
+    planted: Planted, hits: list[Hit], target_ips: set[str], *, late: str = ""
+) -> RawFinding:
+    """The finding of one probe that was called back. ``late``: a sentence
+    for the evidence, where the callback came after the run had ended."""
     if planted.param.startswith("header:"):
         what = f"the {planted.param.split(':', 1)[1]} request header"
     else:
         what = f"parameter '{planted.param}'"
+    if only_looked_up(hits):
+        return _lookup_finding(planted, hits, what, late)
+    lookups = sum(1 for h in hits if h.kind == "dns")
+    hits = [h for h in hits if h.kind != "dns"]
+    first = hits[0]
+    waited = max(0.0, (first.received_at - planted.at).total_seconds())
+    from_target = first.remote_addr in target_ips
     return RawFinding(
         title=f"Server fetches the address in {what} (server-side request forgery)",
         description=(
@@ -307,20 +377,24 @@ def _oob_finding(planted: Planted, hits: list[Hit], target_ips: set[str]) -> Raw
         endpoint=planted.endpoint,
         param=planted.param,
         evidence=(
-            f"Sent {planted.sent}. {waited:.1f} s later the callback listener received "
+            f"Sent {planted.sent}. {_after(waited)} later the callback listener received "
             f"{first.method} {first.path} from {first.remote_addr or 'an unknown address'}"
             + (f" (User-Agent: {first.user_agent})" if first.user_agent else "")
             + (f"; {len(hits)} request(s) in all." if len(hits) > 1 else ".")
+            + (f" Its name was looked up by DNS as well ({lookups} lookup(s))." if lookups else "")
+            + late
         ),
     )
 
 
-def heard(ctx: CheckContext) -> Iterator[RawFinding]:
-    """A finding for each probe that has been called back since last asked."""
+def heard(ctx: CheckContext, *, settled: bool = False) -> Iterator[RawFinding]:
+    """A finding for each probe that has been called back since last asked.
+    One that was only looked up by name is reported once the run has
+    ``settled`` — the request that says more usually follows the lookup."""
     oob: OobSession | None = ctx.oob
     if oob is None:
         return
-    for planted, hits in oob.heard():
+    for planted, hits in oob.heard(settled=settled, target_ips=ctx.target_ips):
         rf = _oob_finding(planted, hits, ctx.target_ips)
         rf.test_class = TestClass.OUT_OF_BAND.value
         yield rf
@@ -328,13 +402,15 @@ def heard(ctx: CheckContext) -> Iterator[RawFinding]:
 
 def settle(ctx: CheckContext) -> Iterator[RawFinding]:
     """After the last probe of a run: wait out its grace, then report what
-    was heard. A callback that comes later than that is not this run's."""
+    was heard. A callback that comes later than that is not lost: what each
+    address was for is kept with the callbacks, and the housekeeping pass
+    files it (app/oast/late.py)."""
     oob: OobSession | None = ctx.oob
     if oob is None or not oob.planted:
         return
     if oob.unanswered_of():
         oob.wait()
-    yield from heard(ctx)
+    yield from heard(ctx, settled=True)
 
 
 def check_out_of_band(

@@ -109,6 +109,11 @@ services:
       # The callback listener's address as targets reach it (the `callback`
       # service below). Unset: no out-of-band check is planned.
       RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
+      # Callbacks by DNS (deploy/README.md, "Callback listener"): the zone
+      # delegated to the `callback` service and the address its names resolve
+      # to. Unset: a probe is handed the listener's own address.
+      RS_OAST_DNS_ZONE: ${RS_OAST_DNS_ZONE:-}
+      RS_OAST_DNS_ANSWER: ${RS_OAST_DNS_ANSWER:-}
       # The scan's browser (Chromium) runs pages a target wrote. "auto": with
       # its sandbox where the host allows it (see security_opt below),
       # without where it does not — Admin → System check says which.
@@ -197,6 +202,11 @@ services:
       # The callback listener's address as targets reach it (the `callback`
       # service below). Unset: no out-of-band check is planned.
       RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
+      # Callbacks by DNS (deploy/README.md, "Callback listener"): the zone
+      # delegated to the `callback` service and the address its names resolve
+      # to. Unset: a probe is handed the listener's own address.
+      RS_OAST_DNS_ZONE: ${RS_OAST_DNS_ZONE:-}
+      RS_OAST_DNS_ANSWER: ${RS_OAST_DNS_ANSWER:-}
       # The scan's browser (Chromium) runs pages a target wrote. "auto": with
       # its sandbox where the host allows it (see security_opt below),
       # without where it does not — Admin → System check says which.
@@ -236,8 +246,18 @@ services:
       RS_ENV: ${RS_ENV:-production}
       RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
       RS_OAST_PORT: "8787"
+      # Callbacks by DNS: a zone delegated to this service, and the address
+      # its names resolve to (this service's, as the targets reach it). Unset:
+      # HTTP callbacks only, and nothing listens on the DNS port.
+      RS_OAST_DNS_ZONE: ${RS_OAST_DNS_ZONE:-}
+      RS_OAST_DNS_ANSWER: ${RS_OAST_DNS_ANSWER:-}
+      RS_OAST_DNS_PORT: "5353"
     ports:
       - "${RS_OAST_PORT:-8787}:8787"
+      # Published on a port of no consequence unless asked: set
+      # RS_OAST_DNS_PUBLISH=53 with the zone (a delegation points at port 53).
+      - "${RS_OAST_DNS_PUBLISH:-8053}:5353/udp"
+      - "${RS_OAST_DNS_PUBLISH:-8053}:5353/tcp"
     depends_on:
       db:
         condition: service_healthy

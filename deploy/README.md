@@ -876,6 +876,10 @@ docker compose --profile callback up -d
 | `RS_OAST_PORT` | `8787` | The port the listener is published on. |
 | `RS_OAST_BIND_HOST` | `0.0.0.0` | Where the listener binds, when it is run outside compose. |
 | `RS_OAST_GRACE_SECONDS` | `6` | How long a scan waits after its last probe for a callback. |
+| `RS_OAST_DNS_ZONE` | *(unset)* | A zone delegated to the listener, e.g. `oast.example.com`. Set it (with the answer below) for the api, the worker and the listener: the listener then answers DNS for the zone, and a probe hands the target a name under it. Unset, callbacks are HTTP only. |
+| `RS_OAST_DNS_ANSWER` | *(unset)* | The IPv4 address every name under the zone resolves to: the listener's, as the targets reach it. |
+| `RS_OAST_DNS_PORT` | `53` | The port the DNS responder listens on (UDP and TCP). In compose it listens on 5353 inside the container, published as `RS_OAST_DNS_PUBLISH` (8053 unless set; 53 for a delegation). |
+| `RS_OAST_DNS_BIND_HOST` | `0.0.0.0` | Where the DNS responder binds. |
 
 - **It must be reachable from the targets**, not from the testers: put it on
   the network the targets are on, and open that one port to them. It needs the
@@ -886,11 +890,42 @@ docker compose --profile callback up -d
   (time, source address, method, path, User-Agent); anything else is answered
   and forgotten. It reads no body and serves no file. A token keeps five hits,
   hits are kept a week, and at most 600 are written a minute.
-- **What it does not hear.** HTTP only. A server that resolves the name it was
-  handed but is kept from connecting out is not heard: that takes a DNS
-  listener on a delegated domain, which this is not.
+- **Callbacks by DNS.** A server that resolves the name it was handed but is
+  kept from connecting out is heard only by DNS. Delegate a zone to the
+  listener — at the parent zone, an `NS` record for `oast.example.com`
+  pointing at a name whose `A` record is the listener's address — set
+  `RS_OAST_DNS_ZONE` and `RS_OAST_DNS_ANSWER`, and publish port 53 (UDP and
+  TCP) of the `callback` service (`RS_OAST_DNS_PUBLISH=53` in compose, where
+  it is otherwise published on 8053). A probe then carries
+  `http://<token>.oast.example.com:8787/c/<token>`: whoever fetches it looks
+  the name up first, and the lookup is written down as a callback of its
+  own. Where `RS_OAST_PUBLIC_URL` is an `https` address, the certificate in
+  front of the listener has to cover the names under the zone
+  (`*.oast.example.com`), or only the lookup will be heard.
+- **What the DNS responder does.** It answers for its zone and nothing else:
+  every name under the zone resolves to `RS_OAST_DNS_ANSWER`, a question for
+  any other name is refused, and it never asks anybody else (no recursion).
+  A question over 512 bytes, or anything that is not one well-formed
+  question, is dropped; no answer is more than about a hundred bytes larger
+  than its question. One source address is answered twenty times a second.
+  Only a name that carries a token this installation made is written down.
+- **What a lookup is worth.** It shows that the value reached something that
+  resolves names: the application's server as a rule, sometimes a mail
+  filter or a log pipeline that reads what the application was sent, and the
+  lookup comes from a resolver, not from the target. So a probe that was only
+  looked up is filed as a **lead** (low confidence) for a person to confirm;
+  one that was also fetched is the finding it always was.
+- **Late callbacks.** What each address was for (the scan, the target, the
+  place it was handed over at — no value, and masked as the request log is)
+  is kept as long as the hits are. A callback that arrives after its scan
+  has ended is filed by the API's housekeeping within a minute: a new
+  finding at that place, or the lead already there raised, with evidence
+  that says it came after the run, when, and from what address. A callback
+  for a token nobody has a record of is counted and files nothing.
 - A scan plants an address only while the listener has reported in the last
-  75 seconds; otherwise the check says it did not run, and why.
+  75 seconds; otherwise the check says it did not run, and why. A name under
+  the zone is handed over only while the listener reports that it answers
+  DNS; otherwise the listener's own address is, as before.
 
 ## APK deep analysis: MobSF, jadx, apktool
 

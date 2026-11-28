@@ -153,6 +153,7 @@ from app.scanning.transport import (
     TimeLimitReached,
     _merge_headers,
 )
+from app.specs import graphql_sdl
 from app.urls import endpoint_identity
 
 log = logging.getLogger("riftscope.scan")
@@ -1685,10 +1686,24 @@ def _run_scan(
         # has the out-of-band check and a callback address is (still) set.
         # …or lists a mutation that is handed one (graphql_mutations.py).
         oob=(
-            oob_session.from_database(get_sessionmaker(), halted=halted_now)
+            oob_session.from_database(
+                get_sessionmaker(),
+                halted=halted_now,
+                # What each address was for is written down, masked as this
+                # run's log is, so that a callback after the run still
+                # belongs to its probe (app/oast/late.py).
+                target_id=target.id,
+                scan_id=scan_id,
+                mask=lambda text: _masked(scan_id, text),
+            )
             if TestClass.OUT_OF_BAND in baseline_classes
             or graphql_mutations.lists(scan.plan.get("graphql_mutations"), graphql_mutations.FETCH)
             else None
+        ),
+        # The GraphQL schema a person kept with the target as a file, for an
+        # endpoint that gives none (app/specs/graphql_sdl.py).
+        graphql_schema=(
+            graphql_sdl.stored_for(db, target.id) if TestClass.GRAPHQL in baseline_classes else None
         ),
         # The mutations this plan lists by name, and the pages read again for
         # what one of them stored. Without the destructive authorization the

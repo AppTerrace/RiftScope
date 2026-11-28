@@ -1666,7 +1666,8 @@ class FindingImportOut(BaseModel):
 
 
 class SpecTextIn(BaseModel):
-    """Ingest a pasted Markdown/OpenAPI/Postman spec without a file upload."""
+    """Ingest a pasted description (Markdown, OpenAPI, Postman, a WSDL, a
+    GraphQL schema, a ``.proto``) without a file upload."""
 
     filename: str = Field(min_length=1, max_length=255)
     content: str = Field(min_length=1, max_length=5_000_000)
@@ -1689,6 +1690,14 @@ class CatalogFunctionOut(BaseModel):
     status: CatalogFunctionStatus
     # A person said this function, sent by POST, only reads.
     reads_only: bool = False
+    # How it is spoken to: "http", or "grpc" / "graphql" for a function that
+    # is listed and that the engine does not send as a function.
+    transport: str = "http"
+    # The security schemes its description asks for: [{"name", "kind"}].
+    security: list[dict] = Field(default_factory=list)
+    # What its request is made of beside its parameters (an XML body's
+    # template, a SOAPAction).
+    request: dict = Field(default_factory=dict)
     created_at: datetime
 
 
@@ -1706,6 +1715,16 @@ class SpecDocumentOut(BaseModel):
     approved_count: int
     approved_at: datetime | None
     created_at: datetime
+    # What reading the description came to: how many functions it holds, how
+    # many the catalog kept and dropped, and what a person should know (a
+    # host that is not the target's, a base path that does not fit). None of
+    # the counts is known for a description read before they were kept.
+    parsed_count: int | None = None
+    kept_count: int | None = None
+    dropped_count: int | None = None
+    warnings: list[str] = Field(default_factory=list)
+    # Functions the catalog lists and the engine does not send (gRPC, GraphQL).
+    not_sent_count: int = 0
 
 
 class SpecDocumentDetailOut(SpecDocumentOut):

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, FileUp, ListChecks, Plus, Upload } from "lucide-react";
+import { Check, FileUp, ListChecks, Plus, TriangleAlert, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 
 import {
@@ -52,7 +52,10 @@ POST /api/orders - place an order (authenticated)
 | Method | Path | Description | Role |
 | POST | /api/payments/charge | charge a saved card | admin |
 
-Paste Markdown, an OpenAPI document, or a Postman collection.`;
+Paste Markdown, an OpenAPI document, a Postman collection, a WSDL, a GraphQL schema or a .proto file.`;
+
+/** A function the engine sends: one a Focus scan can be scoped to. */
+const sendable = (fn: CatalogFunction) => (fn.transport ?? "http") === "http";
 
 function SensitivityMeter({ level }: { level: DataSensitivity }) {
   const { label, dots } = DATA_SENSITIVITY[level];
@@ -115,9 +118,15 @@ export function SpecCatalogDialog({
     invalidate();
     setSpecId(spec.id);
     setIngestOverride(false);
+    const dropped = spec.dropped_count ?? 0;
+    const warned = spec.warnings?.length ?? 0;
     toast(`Catalog built — ${spec.function_count} functions`, {
-      tone: "success",
-      description: `Parsed as ${SPEC_FORMAT[spec.source_format]}. Review and approve.`,
+      tone: dropped > 0 || warned > 0 ? "default" : "success",
+      description:
+        `Parsed as ${SPEC_FORMAT[spec.source_format]}.` +
+        (dropped > 0 ? ` ${dropped.toLocaleString("en-US")} dropped.` : "") +
+        (warned > 0 ? ` ${warned} warning${warned === 1 ? "" : "s"}.` : "") +
+        " Review and approve.",
     });
   }
 
@@ -266,7 +275,7 @@ function IngestForm({
           <input
             ref={fileRef}
             type="file"
-            accept=".md,.markdown,.txt,.json,.yaml,.yml,.docx,.pdf,.har"
+            accept=".md,.markdown,.txt,.json,.yaml,.yml,.docx,.pdf,.har,.wsdl,.xml,.graphql,.graphqls,.gql,.proto"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -277,11 +286,14 @@ function IngestForm({
           />
           <div className="flex flex-col items-center gap-2 py-4 text-center">
             <p className="text-sm text-fg-muted">
-              Markdown, OpenAPI (JSON/YAML), Postman, DOCX or PDF — or a browser&apos;s recording of the target
-              (HAR).{" "}
-              <InfoTip label="About a recording (HAR)">
-                Only its requests to this target are read, for their shape; no value in it is kept, and neither is
-                the file.
+              Markdown, OpenAPI (JSON/YAML), Postman, DOCX, PDF, WSDL, a GraphQL schema or a .proto file — or a
+              browser&apos;s recording of the target (HAR).{" "}
+              <InfoTip label="About the kinds of description">
+                What a file is, is told by what it holds, not by its name. A WSDL&apos;s operations become functions
+                sent by POST with their SOAPAction. A GraphQL schema is kept for the GraphQL check to use where the
+                endpoint keeps its schema to itself, once you approve it. gRPC methods are listed and not tested:
+                the engine sends HTTP/1.1 only. Of a recording (HAR), only its requests to this target are read,
+                for their shape; no value in it is kept, and neither is the file.
               </InfoTip>
             </p>
             <div className="flex items-center gap-2">
@@ -315,10 +327,13 @@ function Catalog({
   onApproved: () => void;
 }) {
   const qc = useQueryClient();
+  // What can be approved: the functions the engine sends. A gRPC method or a
+  // field of a GraphQL schema is listed, and is never part of a Focus scan.
+  const approvable = spec.functions.filter(sendable);
   // Pre-check the already-approved set, or everything on a fresh (never-approved) spec.
   const initial = spec.approved_at
-    ? spec.functions.filter((f) => f.status === "approved").map((f) => f.id)
-    : spec.functions.map((f) => f.id);
+    ? approvable.filter((f) => f.status === "approved").map((f) => f.id)
+    : approvable.map((f) => f.id);
   const [checked, setChecked] = useState<Set<string>>(new Set(initial));
 
   const approve = useMutation({
@@ -330,9 +345,11 @@ function Catalog({
       qc.setQueryData(["spec", spec.id], updated);
       onApproved();
       toast(
-        updated.approved_count === 0
-          ? "Every function excluded — nothing is in scope for a Focus scan"
-          : `Catalog approved — ${updated.approved_count} functions in scope`,
+        updated.source_format === "graphql"
+          ? "Schema approved — the GraphQL check may use it"
+          : updated.approved_count === 0
+            ? "Every function excluded — nothing is in scope for a Focus scan"
+            : `Catalog approved — ${updated.approved_count} functions in scope`,
         { tone: "success" },
       );
     },
@@ -354,10 +371,14 @@ function Catalog({
     onError: (e) => toast("Couldn't update", { tone: "error", description: (e as ApiError).message }),
   });
 
-  const all = spec.functions.length;
+  const all = approvable.length;
+  const listed = spec.functions.length - all;
+  const dropped = spec.dropped_count ?? 0;
+  const warnings = spec.warnings ?? [];
+  const isSchema = spec.source_format === "graphql";
   const headState = checked.size === 0 ? false : checked.size === all ? true : "indeterminate";
   function toggleAll() {
-    setChecked((c) => (c.size === all ? new Set() : new Set(spec.functions.map((f) => f.id))));
+    setChecked((c) => (c.size === all ? new Set() : new Set(approvable.map((f) => f.id))));
   }
   function toggle(id: string) {
     setChecked((c) => {
@@ -373,23 +394,45 @@ function Catalog({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs text-fg-muted">
           <Badge tone="outline" mono>{SPEC_FORMAT[spec.source_format]}</Badge>
-          <span className="font-mono">{all} functions</span>
+          <span className="font-mono">{spec.functions.length} functions</span>
+          {dropped > 0 && (
+            <span className="font-mono text-warning">
+              · {(spec.kept_count ?? spec.functions.length).toLocaleString("en-US")} of{" "}
+              {(spec.parsed_count ?? 0).toLocaleString("en-US")} kept, {dropped.toLocaleString("en-US")} dropped
+            </span>
+          )}
+          {listed > 0 && <span className="font-mono">· {listed} not sent</span>}
           {spec.approved_at ? (
             <span>· approved {dateTime(spec.approved_at)}</span>
           ) : (
             <span>· awaiting approval</span>
           )}
         </div>
-        {canRun && (
+        {canRun && all > 0 && (
           <span className="font-mono text-2xs text-fg-subtle">{checked.size} selected</span>
         )}
       </div>
+
+      {warnings.length > 0 && (
+        <ul
+          role="status"
+          aria-label="Warnings"
+          className="space-y-1 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted"
+        >
+          {warnings.map((w) => (
+            <li key={w} className="flex gap-2">
+              <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning" />
+              <span>{w}</span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <Table className="@max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden">
         <Thead>
           <Tr>
             <Th className="w-9">
-              {canRun ? (
+              {canRun && all > 0 ? (
                 <Checkbox checked={headState} onCheckedChange={toggleAll} aria-label="Select all" />
               ) : null}
             </Th>
@@ -426,11 +469,19 @@ function Catalog({
         </Tbody>
       </Table>
 
-      {canRun && (
+      {canRun && (all > 0 || isSchema) && (
         <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
-          <InfoTip label="About approving functions">
-            Approved functions become the scope a Focus scan can target. Unchecked functions are excluded.
-          </InfoTip>
+          {isSchema && all === 0 ? (
+            <InfoTip label="About approving a schema">
+              An approved schema is what the GraphQL check works from where the endpoint keeps its schema to
+              itself. It changes nothing about what a scan may send: queries are asked as before, and a mutation
+              only when a plan lists it by name and the project allows changes.
+            </InfoTip>
+          ) : (
+            <InfoTip label="About approving functions">
+              Approved functions become the scope a Focus scan can target. Unchecked functions are excluded.
+            </InfoTip>
+          )}
           <Button
             size="sm"
             variant="primary"
@@ -438,7 +489,12 @@ function Catalog({
             disabled={!licensed}
             onClick={() => approve.mutate()}
           >
-            <Check /> {checked.size === 0 ? `Exclude all ${all}` : `Approve ${checked.size} of ${all}`}
+            <Check />{" "}
+            {isSchema && all === 0
+              ? "Approve schema"
+              : checked.size === 0
+                ? `Exclude all ${all}`
+                : `Approve ${checked.size} of ${all}`}
           </Button>
         </div>
       )}
@@ -462,16 +518,22 @@ function FunctionRow({
   marking: boolean;
 }) {
   const st = CATALOG_STATUS[fn.status];
+  const sent = sendable(fn);
+  const schemes = fn.security ?? [];
   return (
-    <Tr className={checked ? undefined : "opacity-55"}>
+    <Tr className={checked || !sent ? undefined : "opacity-55"}>
       <Td className="w-9">
-        {canRun && <Checkbox checked={checked} onCheckedChange={onToggle} aria-label={`Include ${fn.path}`} />}
+        {canRun && sent && (
+          <Checkbox checked={checked} onCheckedChange={onToggle} aria-label={`Include ${fn.path}`} />
+        )}
       </Td>
       <Td>
         <div className="flex items-center gap-1.5">
           <Badge tone="outline" mono>{fn.method}</Badge>
           <span className="font-mono text-xs text-fg">{fn.path}</span>
+          {fn.request?.kind === "soap" && <Badge tone="outline">SOAP</Badge>}
           {fn.method === "POST" &&
+            sent &&
             (canRun ? (
               <button
                 type="button"
@@ -496,12 +558,30 @@ function FunctionRow({
           {fn.business_rules}
         </div>
       </Td>
-      <Td className="text-xs text-fg-muted whitespace-nowrap">{fn.role_required || "—"}</Td>
+      <Td className="text-xs text-fg-muted whitespace-nowrap">
+        {fn.role_required || "—"}
+        {schemes.length > 0 && (
+          <div className="font-mono text-2xs text-fg-subtle" title="Security scheme the description asks for">
+            {schemes.map((s) => (s.kind ? `${s.name} · ${s.kind}` : s.name)).join(", ")}
+          </div>
+        )}
+      </Td>
       <Td><SensitivityMeter level={fn.data_sensitivity} /></Td>
       <Td className="text-right">
-        <Badge tone={st.tone === "accent" ? "accent" : st.tone === "pending" ? "outline" : "neutral"}>
-          {st.label}
-        </Badge>
+        {sent ? (
+          <Badge tone={st.tone === "accent" ? "accent" : st.tone === "pending" ? "outline" : "neutral"}>
+            {st.label}
+          </Badge>
+        ) : (
+          <span className="inline-flex items-center gap-1">
+            <Badge tone="outline">Not sent</Badge>
+            <InfoTip label="About functions that are not sent">
+              {fn.transport === "grpc"
+                ? "A gRPC method. The engine sends HTTP/1.1 requests and gRPC is not that: it is listed for the record, and testing it is a person's."
+                : "A field of a GraphQL schema. It is listed for reading; what is asked of a GraphQL endpoint is the GraphQL check's to decide, not a Focus scan's."}
+            </InfoTip>
+          </span>
+        )}
       </Td>
     </Tr>
   );

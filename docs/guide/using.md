@@ -66,6 +66,15 @@ Start one from **Scans** or from the target's page.
 | **Engines** | Nuclei and ZAP beside the built-in checks, where the license and the installation have them. |
 | **Sign-in** | Set on the target: none, a header, a cookie, an API key, a form login, or a sign-in in a browser. Further accounts let the scan test what one user can see of another's. |
 
+A *Focus* scan needs a description of the API: on the target's page, open
+the **Function catalog** and paste or upload one. OpenAPI, Postman, a
+browser's recording (HAR), Markdown, Word, PDF, a SOAP service's WSDL, a
+GraphQL schema and a gRPC `.proto` file are read; what a file is, is told by
+what it holds. The catalog shows what was read, with any warning (a host that
+is not the target's, a description cut at 1,000 functions) — approve the
+functions a scan may ask. gRPC methods and the fields of a GraphQL schema are
+listed as *Not sent*: the engine does not test them as functions.
+
 RiftScope then shows the **plan**: the checks it will run, an estimate of the
 requests it will send, and anything it will leave out and why. Nothing has
 been sent at this point.

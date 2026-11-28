@@ -9,15 +9,20 @@ fetch arriving somewhere. This package is that somewhere:
     public address and a token only this installation can have made;
   - :mod:`app.oast.listener` — a small HTTP listener (``python -m app.oast``)
     that writes down each request for a token it recognises, and nothing else;
-  - :mod:`app.oast.store` — the hits, in the database, where the process that
-    runs a scan reads them;
-  - :mod:`app.oast.session` — what one scan planted, and what came back.
+  - :mod:`app.oast.dns` — beside it, where a zone is configured, a small
+    authoritative DNS responder: a lookup of a token's name is a callback
+    too, and is heard from a server that resolves names and connects nowhere;
+  - :mod:`app.oast.store` — the hits and what each token was for, in the
+    database, where the process that runs a scan reads them;
+  - :mod:`app.oast.session` — what one scan planted, and what came back;
+  - :mod:`app.oast.late` — the pass that files a callback which arrived
+    after its run had ended.
 
 The listener is its own process, on an address the *targets* can reach — which
 is why it is separate from the API, whose address they need not reach at all.
 It serves nothing: every request is answered with the same two bytes.
 
-Not here: DNS. A server that only resolves the name it was handed, and is
-kept from connecting out, is not heard. That takes a delegated domain, which
-an installation inside a customer's network rarely has.
+Callbacks by DNS take a delegated domain (``RS_OAST_DNS_ZONE``), which an
+installation inside a customer's network does not always have: without one
+the listener hears requests only, as it always did.
 """

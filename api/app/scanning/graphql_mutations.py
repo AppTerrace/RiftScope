@@ -918,47 +918,99 @@ def _fetch(
         oob.wait()
     # Its own addresses only: what another check handed over is that check's
     # to ask after, and to file in its own words.
-    for planted, hits in oob.heard(OOB_OWNER):
+    for planted, hits in oob.heard(OOB_OWNER, settled=True, target_ips=ctx.target_ips):
+        yield fetch_finding(planted, hits, ctx.target_ips, proofs.get(planted.token, []))
+
+
+def fetch_finding(
+    planted: Any, hits: list, target_ips: set[str], proof: list | None = None, *, late: str = ""
+) -> RawFinding:
+    """The finding of one mutation whose callback address was called back:
+    fetched (a request arrived), or only looked up by name — which is weaker
+    and is filed as a lead (app/scanning/active_probes.py says why). ``late``:
+    a sentence for the evidence, where the callback came after the run."""
+    from app.scanning import active_probes
+
+    mutation, _, argument = planted.param[len(PARAM_PREFIX) :].partition(".")
+    path = planted.endpoint
+    if active_probes.only_looked_up(hits):
         first = hits[0]
-        from_target = first.remote_addr in ctx.target_ips
-        mutation, argument = planted.param[len(PARAM_PREFIX) :].split(".", 1)
         waited = max(0.0, (first.received_at - planted.at).total_seconds())
-        yield RawFinding(
+        return RawFinding(
             title=(
-                f"Mutation '{mutation}' fetches the address it is handed "
-                "(server-side request forgery)"
+                f"Mutation '{mutation}' has the name it is handed looked up "
+                "(possible request forgery)"
             ),
             description=(
-                f"The mutation '{mutation}' of the GraphQL endpoint at {endpoint.path} was "
-                f"sent an address of RiftScope's callback listener in '{argument}', and a "
-                "request for it arrived there: the server fetches the address it is handed. "
-                "Pointed at an address only the server can reach — an internal service, a "
-                "cloud metadata endpoint — the same fetch is made from inside. "
-                + (
-                    "The request came from the target's own address. "
-                    if from_target
-                    else "The request came from an address that is not the one the target "
-                    "answers at: an outbound gateway, as a rule — or something else that "
-                    "reads the target's traffic and opens what it finds there. "
-                )
-                + "A human must confirm what the fetch can reach and whether its answer is "
-                "shown. What the mutation made is still there."
+                f"The mutation '{mutation}' of the GraphQL endpoint at {path} was sent an "
+                f"address of RiftScope's callback listener in '{argument}', written with a "
+                "name of its own. No request for the address arrived, but the name was "
+                "looked up: something that was given the value resolves names it finds "
+                "there. A server that does may fetch addresses only it can reach while "
+                "being kept from reaching the listener; it can also be something beside "
+                "the application that reads what it was sent. The lookup came from a "
+                "resolver, so who asked cannot be told from here. A human must confirm "
+                "whether the mutation fetches what it is handed. What the mutation made is "
+                "still there."
             ),
-            severity=Severity.HIGH,
-            confidence=Confidence.HIGH if from_target else Confidence.MEDIUM,
+            severity=Severity.MEDIUM,
+            confidence=Confidence.LOW,
             cwe="CWE-918",
             owasp_category="A10:2021",
-            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N",
-            endpoint=endpoint.path,
+            cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N",
+            endpoint=path,
             param=planted.param,
             evidence=(
-                f"Sent {planted.sent}. {waited:.1f} s later the callback listener received "
-                f"{first.method} {first.path} from {first.remote_addr or 'an unknown address'}"
-                + (f" (User-Agent: {first.user_agent})" if first.user_agent else "")
-                + (f"; {len(hits)} request(s) in all." if len(hits) > 1 else ".")
+                f"Sent {planted.sent}. {active_probes._after(waited)} later the callback "
+                f"listener's DNS responder was asked for {first.path} by "
+                f"{first.remote_addr or 'an unknown address'} (a resolver's address, as a "
+                "rule). No request for the address arrived." + late
             ),
-            proof=proofs.get(planted.token, []),
+            proof=proof or [],
         )
+    lookups = sum(1 for h in hits if h.kind == "dns")
+    hits = [h for h in hits if h.kind != "dns"]
+    first = hits[0]
+    from_target = first.remote_addr in target_ips
+    waited = max(0.0, (first.received_at - planted.at).total_seconds())
+    return RawFinding(
+        title=(
+            f"Mutation '{mutation}' fetches the address it is handed (server-side request forgery)"
+        ),
+        description=(
+            f"The mutation '{mutation}' of the GraphQL endpoint at {path} was "
+            f"sent an address of RiftScope's callback listener in '{argument}', and a "
+            "request for it arrived there: the server fetches the address it is handed. "
+            "Pointed at an address only the server can reach — an internal service, a "
+            "cloud metadata endpoint — the same fetch is made from inside. "
+            + (
+                "The request came from the target's own address. "
+                if from_target
+                else "The request came from an address that is not the one the target "
+                "answers at: an outbound gateway, as a rule — or something else that "
+                "reads the target's traffic and opens what it finds there. "
+            )
+            + "A human must confirm what the fetch can reach and whether its answer is "
+            "shown. What the mutation made is still there."
+        ),
+        severity=Severity.HIGH,
+        confidence=Confidence.HIGH if from_target else Confidence.MEDIUM,
+        cwe="CWE-918",
+        owasp_category="A10:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N",
+        endpoint=path,
+        param=planted.param,
+        evidence=(
+            f"Sent {planted.sent}. {active_probes._after(waited)} later the callback "
+            f"listener received {first.method} {first.path} from "
+            f"{first.remote_addr or 'an unknown address'}"
+            + (f" (User-Agent: {first.user_agent})" if first.user_agent else "")
+            + (f"; {len(hits)} request(s) in all." if len(hits) > 1 else ".")
+            + (f" Its name was looked up by DNS as well ({lookups} lookup(s))." if lookups else "")
+            + late
+        ),
+        proof=proof or [],
+    )
 
 
 def _printed(

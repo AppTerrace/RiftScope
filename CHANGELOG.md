@@ -99,6 +99,30 @@ built before versions were released is in `README.md`, *Build phases*.
   a risk and its role. "By the client" is said only where the acceptance was
   recorded as made on behalf of a named person of the client's — a new,
   optional field when accepting a risk — and then that name is quoted.
+- **A role is no longer read from a section heading.** A function of a
+  Markdown, Word or PDF description takes its role from its own line, or
+  from a line of its own block that says who may call it ("Role: admin",
+  "Requires a signed-in user"). Every function under a heading such as
+  "Administration" used to be read as the administrator's, which filed High
+  findings on functions an application serves to anyone on purpose. A
+  catalog built before the upgrade keeps the roles it has: upload the
+  description again, or correct them in the catalog.
+- A path variable of a Postman collection (`:id`) is stored as `{id}`, the
+  one form a scan fills in. A multipart form's parts are fields of their own
+  kind where they used to be one field called `body`.
+- The paths of a browser's recording are stored relative to the target's
+  base URL, like every other description's: for a target registered under a
+  path (`https://host/shop`), a recorded `/shop/api/items` is the function
+  `/api/items`, and no longer asked at `/shop/shop/api/items`.
+- Reading a description has a time limit of twenty seconds; past it the
+  upload is refused with a message that says so. A large YAML description is
+  read much faster as JSON. A YAML description of more than about 100,000
+  values is no longer refused as if it used merge keys.
+- Upgrading: a migration adds the columns and the table the descriptions
+  and callbacks below need; nothing stored is rewritten. To use callbacks by
+  DNS, give the api, the worker and the callback service `RS_OAST_DNS_ZONE`
+  and `RS_OAST_DNS_ANSWER`, and publish the callback service's DNS port
+  (`deploy/README.md`, "Callback listener").
 - The model for reading findings is now the **reading** seat (Admin → AI
   settings → *A model for each kind of work*); `RS_AI_BULK_MODEL` still
   works. Triage of a finding rated High or Critical, or of an unconfirmed
@@ -198,6 +222,41 @@ built before versions were released is in `README.md`, *Build phases*.
 - **SysReptor export.** A technical report can be generated as a JSON file
   that SysReptor's own client imports (`cat file | reptor finding`), for a
   team that writes its report there.
+- **An API's description is read properly.** An OpenAPI document's `servers`
+  (and Swagger 2's `basePath`) are applied: a function is asked where the
+  description says it is, relative to the target's base URL, and a base path
+  the target's own address already ends in is not said twice. A host in a
+  description is never taken; one that is not the target's is said in a
+  warning. A Markdown, Word or PDF description is read for endpoints written
+  as headings (`### GET /users/{id}`), for the names of query parameters
+  (`?q=apple`, with `apple` kept as the example), for `:id` and `<id>` (both
+  become `{id}`) and for full addresses (the path is kept). It can state a
+  request body: a table of fields or a JSON example under the endpoint. What
+  a file is, is told by what it holds, so YAML pasted under the form's
+  default name is read. The upload's answer and the catalog show the
+  warnings and, for a description past 1,000 functions, how many were kept
+  and dropped.
+- **More kinds of description.** A SOAP service's **WSDL** (each operation a
+  function, sent by POST with its SOAPAction and an envelope template whose
+  leaf elements are its fields), a **GraphQL schema** file (kept with the
+  target; once you approve it, the GraphQL check works from it where the
+  endpoint keeps its schema to itself — the same number of fields asked, a
+  mutation only when a plan lists it by name), and a gRPC **`.proto`** file
+  (its methods are listed and marked *Not sent*: the engine speaks HTTP/1.1
+  only, and testing them is a person's). A multipart form keeps its parts as
+  fields and an XML body is kept as a template; each function records the
+  security scheme its description asks for.
+- **Callbacks by DNS.** With a zone delegated to the callback listener
+  (`RS_OAST_DNS_ZONE`, `RS_OAST_DNS_ANSWER`), `python -m app.oast` also
+  answers DNS for it, a probe hands the target a name of its own under the
+  zone, and a lookup of that name is a callback: a server that resolves the
+  name and is kept from connecting out is now seen. A lookup alone is filed
+  as a lead (low confidence), a request as the finding it always was.
+- **A callback that comes after the scan is no longer lost.** What each
+  callback address was for is kept as long as callbacks are (seven days). A
+  callback that arrives after its scan has ended is filed within a minute at
+  the place the address was handed over — or raises the lead already there —
+  with evidence that says it came late, when, and from what address.
 - **The application's design document.** A target takes its design document
   (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
   may do what, whose an object is, what a field may hold — each with the

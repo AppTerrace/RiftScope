@@ -632,6 +632,31 @@ def discover(endpoint: _Endpoint) -> tuple[list[_Field], list[str], bool]:
 # ── The check ────────────────────────────────────────────────────────────────
 
 
+def _names_given_away(endpoint: _Endpoint, path: str, names: list[str]) -> RawFinding:
+    return RawFinding(
+        title="GraphQL errors give field names away although introspection is off",
+        description=(
+            f"The endpoint at {path} refuses introspection, but its validation errors "
+            "say which of the fields a query asks for exist, which arguments they "
+            "require and of what type, and suggest the names it thinks were meant. "
+            "Asked for a list of likely names, it gave away the ones below — the "
+            "schema can be recovered this way a field at a time. Switching "
+            "introspection off does not hide an API whose errors describe it."
+        ),
+        severity=Severity.LOW,
+        confidence=Confidence.HIGH,
+        cwe="CWE-200",
+        owasp_category="A05:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        endpoint=path,
+        param="field-names",
+        evidence=(
+            f"{endpoint.how} {path} with a query for {len(COMMON_FIELDS)} common field "
+            f"names; the errors show these exist: {', '.join(sorted(names)[:30])}"
+        ),
+    )
+
+
 def check_graphql(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
@@ -651,7 +676,29 @@ def check_graphql(
     schema = data["data"].get("__schema") if isinstance((data or {}).get("data"), dict) else None
     fields: list[_Field]
     mutations = 0
-    if not isinstance(schema, dict):
+    # The schema a person kept with the target as a file, for an endpoint
+    # that gives none. It stands in for the endpoint's own and for nothing
+    # else: the same number of fields is asked of it, the same rules choose
+    # which mutation may ever be sent, and a plan still lists each by name.
+    kept = ctx.graphql_schema if isinstance(ctx.graphql_schema, dict) else None
+    in_hand = schema if isinstance(schema, dict) else kept
+    if not isinstance(schema, dict) and kept is not None:
+        # One request, as without a file: whether the errors give names away
+        # is the endpoint's weakness whatever else is known of it.
+        given, _suggested, _readable = _names_found(endpoint, list(COMMON_FIELDS))
+        names = [n for n in given if not n.startswith("__") and not _ACTS.match(n)]
+        fields, mutations = fields_of(kept)
+        ctx.graphql["schema_from"] = "file"
+        if not only:
+            graphql_mutations.note(kept, ctx)
+        ctx.limits.append(
+            f"the GraphQL endpoint at {path} does not give its schema (introspection is "
+            "off): its fields were asked as the schema file kept with the target has them, "
+            "which may not be the schema the endpoint serves today"
+        )
+        if names and (not only or "field-names" in only):
+            yield _names_given_away(endpoint, path, names)
+    elif not isinstance(schema, dict):
         fields, names, readable = discover(endpoint)
         if not names:
             ctx.gaps.append(
@@ -666,28 +713,7 @@ def check_graphql(
             )
             return
         if not only or "field-names" in only:
-            yield RawFinding(
-                title="GraphQL errors give field names away although introspection is off",
-                description=(
-                    f"The endpoint at {path} refuses introspection, but its validation errors "
-                    "say which of the fields a query asks for exist, which arguments they "
-                    "require and of what type, and suggest the names it thinks were meant. "
-                    "Asked for a list of likely names, it gave away the ones below — the "
-                    "schema can be recovered this way a field at a time. Switching "
-                    "introspection off does not hide an API whose errors describe it."
-                ),
-                severity=Severity.LOW,
-                confidence=Confidence.HIGH,
-                cwe="CWE-200",
-                owasp_category="A05:2021",
-                cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-                endpoint=path,
-                param="field-names",
-                evidence=(
-                    f"{endpoint.how} {path} with a query for {len(COMMON_FIELDS)} common field "
-                    f"names; the errors show these exist: {', '.join(sorted(names)[:30])}"
-                ),
-            )
+            yield _names_given_away(endpoint, path, names)
     else:
         fields, mutations = fields_of(schema)
         if not only:
@@ -837,11 +863,13 @@ def check_graphql(
             )
     listed = ctx.graphql_listed.get("mutations") if not only else None
     if listed:
-        if not isinstance(schema, dict):
+        if not isinstance(in_hand, dict):
             ctx.gaps.append(
                 f"the mutations this plan lists were not sent: the endpoint at {path} no "
                 "longer gives its schema, and a mutation is sent only as the schema has it"
             )
             return
+        # The endpoint's own schema, else the file's: either way only what
+        # the plan lists and the rules still choose from the schema is sent.
         pages = [str(p) for p in ctx.graphql_listed.get("pages") or [] if isinstance(p, str)]
-        yield from graphql_mutations.check(endpoint, schema, listed, pages, ctx)
+        yield from graphql_mutations.check(endpoint, in_hand, listed, pages, ctx)

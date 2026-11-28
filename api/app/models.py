@@ -536,6 +536,53 @@ class OobHit(Base):
     method: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     path: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     user_agent: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # How it came: a request ("http") or a lookup of the token's name ("dns").
+    kind: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="http", server_default="http"
+    )
+    # Whether the pass that files late callbacks (app/oast/late.py) has
+    # looked at it. A hit of a run that is still going is the run's to read.
+    checked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false", index=True
+    )
+
+
+class OobProbe(Base):
+    """What one callback token was for: the scan, the target, the check, the
+    place the address was handed over at and when (app/oast/session.py). Kept
+    for as long as callbacks are (app/oast/store.py), so that a callback that
+    arrives after its run has ended still belongs to something
+    (app/oast/late.py). No value a probe carried is here beside the callback
+    address itself, and what is written is masked as the request log is."""
+
+    __tablename__ = "oob_probes"
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # None: planted by a retest, which is not a scan.
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # Which test planted it ("" = the out-of-band check).
+    owner: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    endpoint: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
+    param: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # How the probe carried the address, in words, for the evidence.
+    sent: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # The addresses the target answered the run from, as the run knew them
+    # when it asked what was heard: a callback from one of them came from the
+    # target itself.
+    target_ips: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    # The strongest callback a finding has been filed for: "" none yet, "dns"
+    # a lookup of the name, "http" a request.
+    filed: Mapped[str] = mapped_column(String(8), nullable=False, default="", server_default="")
 
 
 class OobListener(Base):
@@ -547,6 +594,9 @@ class OobListener(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     hostname: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     port: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # The port its DNS responder answers at (app/oast/dns.py); 0: it answers
+    # no DNS, and a probe is handed the listener's own address.
+    dns_port: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # Written with the database's clock, and compared against it.
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -1077,6 +1127,11 @@ class SpecDocument(TimestampMixin, Base):
     uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What reading it came to (app/routers/specs.py): how many functions it
+    # holds, how many were kept and dropped, and what a person should know
+    # about them (``{"parsed", "kept", "dropped", "more", "warnings"}``).
+    # None for a description read before this was written down.
+    ingest: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
     functions: Mapped[list["CatalogFunction"]] = relationship(
         back_populates="spec", cascade="all, delete-orphan", order_by="CatalogFunction.created_at"
@@ -1221,6 +1276,12 @@ class CatalogFunction(TimestampMixin, Base):
     __tablename__ = "catalog_functions"
     __table_args__ = (
         UniqueConstraint("spec_document_id", "method", "path", name="uq_catalog_fn_spec_endpoint"),
+        # A function the engine does not send (gRPC, GraphQL) is never
+        # approved: whatever a Focus scan may be scoped to is HTTP. Held by
+        # the database, so that no code path can forget it.
+        CheckConstraint(
+            "status <> 'approved' OR transport = 'http'", name="ck_catalog_fn_approved_is_http"
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -1262,6 +1323,23 @@ class CatalogFunction(TimestampMixin, Base):
     )
     reads_only_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     reads_only_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # How the function is spoken to: "http" (a request the engine can send),
+    # or "grpc" / "graphql" — a function the catalog lists and the engine does
+    # not send as a function of a Focus scan (app/specs/parsers.py). One that
+    # is not "http" is never approved, so no scan is scoped to it.
+    transport: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="http", server_default="http"
+    )
+    # The security schemes its description asks for: ``[{"name", "kind"}]``.
+    security: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    # What its request is made of beside its parameters, where the
+    # description says: the media type of its body, a template of an XML body
+    # with a placeholder for each field, headers it must carry (a SOAPAction).
+    request: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
 
     spec: Mapped[SpecDocument] = relationship(back_populates="functions")
 

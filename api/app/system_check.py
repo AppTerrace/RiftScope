@@ -360,7 +360,23 @@ def _callback(db: Session) -> Check:
             "Set RS_OAST_PUBLIC_URL and start the callback service to use them.",
         )
     if store.listening(db):
-        return Check("callback", "Callback listener", OK, "Configured, and the listener reports.")
+        zone = tokens.dns_zone()
+        if zone and not store.answering_dns(db):
+            # Requests are heard; lookups are not, and probes say so by
+            # carrying the listener's own address.
+            return Check(
+                "callback",
+                "Callback listener",
+                WARNING,
+                f"The listener reports, and it does not answer DNS for {zone}: callbacks by "
+                "DNS are off.",
+                "Give the callback service RS_OAST_DNS_ZONE and RS_OAST_DNS_ANSWER, and a "
+                "port it may listen on (RS_OAST_DNS_PORT).",
+            )
+        said = f" It answers DNS for {zone}." if zone else ""
+        return Check(
+            "callback", "Callback listener", OK, f"Configured, and the listener reports.{said}"
+        )
     return Check(
         "callback",
         "Callback listener",
