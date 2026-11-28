@@ -84,9 +84,10 @@ def reviewer(admin: Api, password: str) -> Api:
     return Api(admin.base, REVIEWER_EMAIL, password)
 
 
-def project(admin: Api, name: str) -> dict[str, Any]:
+def project(admin: Api, name: str, *, destructive: bool = True) -> dict[str, Any]:
     """An active project whose Rules of Engagement cover the benchmark's own
-    containers: private addresses, and destructive testing."""
+    containers: private addresses, and — unless ``destructive`` is off, for a
+    read-only run — destructive testing, the project's key of the two."""
     now = datetime.now(UTC)
     org = admin.post("/api/organizations", json={"name": name})
     made = admin.post(
@@ -112,7 +113,8 @@ def project(admin: Api, name: str) -> dict[str, Any]:
         files={"file": ("benchmark-roe.pdf", ROE, "application/pdf")},
     )
     admin.post(f"/api/projects/{pid}/activate")
-    admin.post(f"/api/projects/{pid}/destructive-authorization")
+    if destructive:
+        admin.post(f"/api/projects/{pid}/destructive-authorization")
     return made
 
 
@@ -137,48 +139,90 @@ def target(
     return admin.post(f"/api/targets/{tid}/ready")
 
 
-def wait(api: Api, scan_id: str, limit: float, say: Any = None) -> dict[str, Any]:
-    """The scan once it is over. A scan still running at the limit is stopped,
-    and what it found by then is what it found."""
+def wait(
+    api: Api, scan_id: str, limit: float, say: Any = None, *, max_requests: int = 0
+) -> dict[str, Any]:
+    """The scan once it is over. A scan still running at the limit — or,
+    where ``max_requests`` is given, past that many requests — is stopped,
+    and what it found by then is what it found. (A running scan's own count
+    is written when it ends: the requests it has sent so far are counted in
+    its request log.)"""
     deadline = time.monotonic() + limit
     last = ""
+    stopped = False
+    logged = after = 0
     while True:
         scan = api.get(f"/api/scans/{scan_id}")
         if scan["status"] in ENDED:
             return scan
-        line = f"{scan['status']} {scan.get('requests_made', 0)} requests"
+        if max_requests > 0:
+            rows = api.get(f"/api/scans/{scan_id}/requests", params={"after": after, "limit": 2000})
+            if rows:
+                after = int(rows[-1]["seq"])
+                logged += sum(1 for r in rows if r.get("allowed", True))
+        sent = max(int(scan.get("requests_made") or 0), logged)
+        line = f"{scan['status']} {sent} requests"
         if say is not None and line != last:
             say(line)
             last = line
-        if time.monotonic() > deadline:
+        spent = max_requests > 0 and sent >= max_requests
+        if time.monotonic() > deadline or (spent and not stopped):
             api.http.post(f"/api/scans/{scan_id}/stop")
             deadline = time.monotonic() + 120
-            limit = 0
             if say is not None:
-                say("past its time limit: stopped")
+                say("past its request limit: stopped" if spent else "past its time limit: stopped")
+            stopped = True
         time.sleep(4)
 
 
-def pentest(admin: Api, target_id: str, *, rounds: int, limit: float, say: Any) -> dict[str, Any]:
+def pentest(
+    admin: Api,
+    target_id: str,
+    *,
+    rounds: int,
+    limit: float,
+    say: Any,
+    deadline: float | None = None,
+    max_requests: int = 0,
+) -> dict[str, Any]:
     """A pentest of the target, round after round, each planned from the
     fixed list of families and approved, until nothing is left that the
-    engine can do or the rounds run out. The pentest as it then stands."""
+    engine can do or the rounds run out — or, where they are given, the
+    pentest's own limits: a moment (``time.monotonic``) and a number of
+    requests over all its rounds. The pentest as it then stands."""
     doc = admin.post(f"/api/targets/{target_id}/pentests")
+    spent = 0
+
+    def reached() -> bool:
+        late = deadline is not None and time.monotonic() >= deadline
+        return late or bool(max_requests and spent >= max_requests)
+
     for number in range(1, rounds + 1):
         waiting = [r for r in doc["rounds"] if r["status"] == "awaiting_approval"]
-        if not waiting:
+        if not waiting or reached():
             break
+        left = deadline - time.monotonic() if deadline is not None else limit
         scan_id = waiting[-1]["scan_id"]
         names = ", ".join(f["title"] for f in waiting[-1]["families"])
         say(f"round {number}: {names}")
         admin.post(f"/api/scans/{scan_id}/approve", json={"note": "benchmark"})
-        ended = wait(admin, scan_id, limit, lambda line, n=number: say(f"round {n}: {line}"))
+        ended = wait(
+            admin,
+            scan_id,
+            min(limit, left),
+            lambda line, n=number: say(f"round {n}: {line}"),
+            max_requests=max_requests - spent if max_requests else 0,
+        )
+        spent += int(ended.get("requests_made") or 0)
         say(
             f"round {number}: {ended['status']}, {ended.get('requests_made', 0)} requests, "
             f"{ended.get('findings_total', 0)} findings"
             + (f" — {ended['partial_reason']}" if ended.get("partial_reason") else "")
         )
         approve_seen(admin, scan_id, lambda line, n=number: say(f"round {n}: {line}"))
+        if reached():
+            say("the pentest's limits are reached: no further round")
+            break
         r = admin.http.post(f"/api/pentests/{doc['id']}/rounds", json={})
         if r.status_code == 422:  # nothing is left that the engine can do
             break

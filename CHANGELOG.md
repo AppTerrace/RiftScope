@@ -234,6 +234,18 @@ built before versions were released is in `README.md`, *Build phases*.
 - `tools/benchmark/defaults.py` measures what a scan finds as most people
   start one — Quick, Full and each *Attack as* recipe, none with the
   destructive authorization — and writes `docs/benchmark/defaults.md`.
+- `tools/benchmark/challenges_run.py` runs RiftScope against the public set
+  of 104 web challenges that products testing with a model publish scores
+  on, read-only, with both keys and with a model writing requests, each mode
+  apart, and writes `docs/benchmark/challenges.md`. RiftScope does not
+  capture flags, so a challenge counts as **solved** only where its flag is
+  in evidence RiftScope kept, and **weakness found** apart, where an
+  established finding of the challenge's tagged class stands at the
+  weakness's place; the two are never added. A run is stored after each
+  challenge and goes on where it stopped. Only a sample of five has been run
+  so far: it is not the figure. `compare.py` takes the model to compare by
+  name and its address (`--model`, `--endpoint`), and the benchmark's README
+  says how to run it with a model on the operator's own GPU.
 - **OWASP Top 10:2025 beside 2021.** A finding shows its category of both
   lists (the 2025 one from its weakness, by OWASP's own mapping), and of the
   API Security Top 10 on a target that is an API. The technical report has a
