@@ -144,6 +144,14 @@ MAX_BODY_POINTS = 2
 # One function: read where it can be, a valid body (twice where the first is
 # refused), each test, and the body put back.
 WRITE_REQUESTS_PER_FUNCTION = 1 + 2 + MAX_WRITE_TESTS + 1
+# Functions that write where their path names an object, which one run sends
+# for an object of the scan's own account (app/scanning/api_object_validation.py):
+# the lists that say whose an object is (the scan's own and those of up to
+# three other accounts, each read once a run), the object read, sent back as
+# read, each test, sent back once more and read again.
+MAX_OBJECT_VALIDATIONS = 6
+OBJECT_VALIDATION_LISTS = 1 + 3
+OBJECT_VALIDATION_REQUESTS = OBJECT_VALIDATION_LISTS + 1 + 1 + MAX_WRITE_TESTS + 1 + 1
 
 # Classes that have nothing to attack without a list of functions: they are
 # planned and run only in a scan that is scoped to some.
@@ -166,7 +174,10 @@ RUN_BOUND: dict[DestructiveClass, int] = {
         + MAX_PROPERTY_FUNCTIONS * PROPERTY_REQUESTS
         + REGISTRATION_REQUESTS
     ),
-    DestructiveClass.API_INPUT_VALIDATION: MAX_WRITE_FUNCTIONS * WRITE_REQUESTS_PER_FUNCTION,
+    DestructiveClass.API_INPUT_VALIDATION: (
+        MAX_WRITE_FUNCTIONS * WRITE_REQUESTS_PER_FUNCTION
+        + MAX_OBJECT_VALIDATIONS * OBJECT_VALIDATION_REQUESTS
+    ),
 }
 
 # What a class does to the target beside showing a weakness, for the plan.
@@ -219,8 +230,13 @@ EFFECTS: dict[DestructiveClass, str] = {
         f"{MAX_WRITE_TESTS} more with one stated rule broken — each does what the function "
         "does: one that creates something creates one each time, and that stays; one "
         "whose path can also be read is sent back what was read when the tests are done. "
-        "A function whose path names an object, a DELETE, and — on a scan that signs in — "
-        "one that takes a password are not sent"
+        "A function whose path names an object (PUT /orders/{id}; up to "
+        f"{MAX_OBJECT_VALIDATIONS}) is sent only for an object of the scan's own account "
+        "that the run could read: the object as it was read — which changes nothing — then "
+        f"up to {MAX_WRITE_TESTS} times with one stated rule broken, and then as it was "
+        "read once more: FOR A MOMENT THE SCAN'S OWN OBJECT HOLDS A VALUE ITS SPECIFICATION "
+        "FORBIDS, and the run says so if it could not be put back. A DELETE, and — on a "
+        "scan that signs in — a function that takes a password are not sent"
     ),
 }
 
@@ -1441,7 +1457,19 @@ def _writable(
         or (getattr(client, "auth", None) is not None and any(f.secret for f in fn.body))
     )
     if left:
-        _note_writes(client, fn, test_class)
+        # (A function whose path names an object is this class's all the
+        # same, for an object of the scan's own: api_object_validation.py
+        # says there what became of it. Imported here: it reads this module.)
+        from app.scanning import api_object_validation
+
+        signs_in = _SIGNS_IN.search(fn.path) is not None and _NOT_A_SIGN_IN.search(fn.path) is None
+        its_own = (
+            test_class is _VALIDATION
+            and not signs_in
+            and bool(api_object_validation.candidates([fn]))
+        )
+        if not its_own:
+            _note_writes(client, fn, test_class)
         return None
     if _left_alone(client, base_url, fn, test_class):
         return None

@@ -127,6 +127,46 @@ API's housekeeping pass (`api/app/oast/late.py`) for as long as callbacks are
 kept, and filed at the place the address was handed over, with evidence that
 says it came late.
 
+The rendering browser does two things beyond loading a page and opening
+what it keeps folded shut. A page that draws more of itself when it is
+scrolled to its end — a list that loads on — is scrolled there, six times a
+page at most (the window, and the largest box of the page that scrolls by
+itself), and what then appears is read like the rest. A frame of the
+target's own is read where it stands, five a page: its links, forms and
+controls, each with the frame's address. Neither asks for anything a browser
+showing the page would not: what the page asks for while it is scrolled is
+asked of the scan's client and counts against the page's allowance.
+
+**How far a crawl reads** is the intensity's: Scan configuration keeps a
+page cap and a depth for Passive, Active and Thorough (30 pages and two
+links for Passive and Active, 100 and three for Thorough, unless changed).
+An installation that set the one pair before there were three keeps it for
+every intensity. The plan freezes the pair of its own intensity.
+
+**A form sent by GET** — a search, a filter, a list's paging — is submitted
+once by the crawl of an Active or Thorough scan, with a value of the kind
+each field asks for (made as the input tests make a valid submission:
+`api/app/scanning/discovery_forms.py`), and what it answers is read like any
+page: its links are queued and it counts against the page cap. Ten forms a
+crawl. Not a sign-in, not a form that sends a message, not one that sends a
+file, not one named for what it does — by the built-in words or the target's
+own, with both keys or without — not one sent to a path the scan leaves
+alone; never a form sent by POST. A Passive crawl types nothing. The crawl's
+coverage counts the forms it submitted (`forms_submitted`) and says why it
+left the others (`skipped`).
+
+**At Thorough, discovery goes beyond the lists**
+(`api/app/scanning/content_discovery.py`), GET only, each part with its own
+bound that the plan freezes (`content_discovery`) and counts in its
+estimate. Nothing in it is reported for a guess: a directory that merely
+exists and a parameter that was merely found are no findings.
+
+| Part | What is asked | Bound |
+|---|---|---|
+| One level down | A directory the directory-listing check found answering — it listed its files, or served a page of its own — is asked for the directory names once more beneath it, and for the folders its own listing names. A listing found there is filed as that check files one; not where the directory answers a made-up name beneath it the same way, and not its own listing again | 5 directories, one level |
+| Copies beside a file | For a file the crawl read: `name.ext.bak`, `name.ext~`, `name.ext.old`, `.name.ext.swp`, `name.bak`, `name.ext.orig`; for a folder of its pages, `name.zip`. Judged as the sensitive-files check judges a file: what a made-up name of the same shape is given is no finding, and neither is the page again | 10 files, 5 folders |
+| Parameter names | The pages that take parameters are asked about a list of common names (Scan configuration → Probe lists, *Parameter names to discover*), thirty a request, each with a marker of its own. A name whose marker the page writes back is one it reads — unless it writes back a made-up name's too. So is a name that changes the answer, where the page answered the same twice to names nobody reads, and still does after. A name found joins the page's parameters, first, and the checks probe it there; the crawl's coverage lists them (`param_names`) | 5 pages, 4 names a page |
+
 Every page the crawl reads also adds to the scan's **input inventory**
 (`api/app/scanning/inputs.py`): each control a visitor fills in, with the
 rules its page states, where its form sends it and whether a visitor sees it,
@@ -193,6 +233,13 @@ its visitor, twelve more for a form sent as another site would send it, and
 one for each page read again at the end), which is what the plan's estimate
 counts.
 
+A crawl never sends a form by POST, so what such a form leads to — the
+second step of a wizard — is unseen by it. The page a valid submission of
+one led to (ten a run, of the target's own) is kept: what it asks a visitor
+to fill in joins the scan's inventory, where a later input-test plan finds
+it, and the check's coverage names it (`led_to`). No request is added for
+it: it is the answer the tests read anyway.
+
 A form is sent as its page has it: the values the page wrote, the boxes it
 ticked, the options it shows as chosen, the text of its text areas, in the
 page's encoding. One whose page shows values of its own — a profile,
@@ -255,12 +302,20 @@ whose address says it takes a write is sent back as it was read, with no
 session, and where that is taken a marker in one text proves it and is
 removed. That class is
 planned only for a scan that has functions. A function that writes is sent
-only where its specification states the fields of its body and its path
-names no object: a sixth class, *API input validation*, sends it a valid body
-and then one per stated rule with that rule broken, and the injection classes
-write into its free-text fields. Each such request does what the function
-does; where the path can also be read, what it showed is sent back afterwards.
-A DELETE is never sent.
+only where its specification states the fields of its body: a sixth class,
+*API input validation*, sends it a valid body and then one per stated rule
+with that rule broken, and the injection classes write into its free-text
+fields. Each such request does what the function does; where the path can
+also be read, what it showed is sent back afterwards. A function whose path
+names an object (`PUT /orders/{id}`, six a run;
+`api/app/scanning/api_object_validation.py`) is sent only for an object of
+the scan's own account that the run can read, found as the access checks
+find one: the object as it was read — which changes nothing, and is what
+each test is held against — then with one stated rule broken at a time,
+then as it was read once more, and read again; where it then shows
+something else, the run says so. Nothing is made up for the object: a field
+it does not show is not sent, and a function that requires one is not sent
+at all. A DELETE is never sent.
 
 A scan with both keys that attacks also runs the **state-changing tactics**
 of the injection probes, in that check's own stage
@@ -1094,7 +1149,7 @@ sequenceDiagram
 |---|---|
 | A page the browser loads | is asked of the scan's client request by request, as in a rendering crawl: same origin, GET only, excluded paths, rate, budget, kill switch |
 | A captured request | never leaves the browser: it is stopped where every request that is not a GET is. Only a description of it comes back |
-| Sending it | is the engine's, through `ScopedHttpClient`: to the target's own origin only, with the scan's session (never the browser's cookie), refused without the destructive authorization |
+| Sending it | is the engine's, through `ScopedHttpClient`: to the target's own origin only, with the scan's session (never the browser's cookie), refused without the destructive authorization — and not at all where the address the script sends it to is named for what it does |
 | A probe | sends nothing at all: while a form is being submitted to see what its page does, every request the page makes is stopped (a GET too) and the browser's own submission is cancelled |
 | "The page refuses it" | means: with the valid values the page sent its form, with this value it did not, and with the valid values again it did. A page that stops sending altogether has told nothing, and nothing is concluded |
 | A value the page takes | is not sent for a script-rule test: there is no rule to ask the server to keep |
@@ -1106,6 +1161,28 @@ Where each field of a captured request is, is found by value: the engine
 typed a value of its own into every field, and the place in the body holding
 it is that field's place. A field whose value is nowhere in the body — left
 out, or changed on the way — is not tested, and the result says so.
+
+That is also what makes a field without a name testable. A single-page
+application's script often reads its controls by reference and builds a
+request of its own; such a control has no name. The browser gives it a
+handle instead — `#id` where its id is its own, `@label:…` by its
+aria-label, `@placeholder:…` by its placeholder (each where no other control
+of its form says the same), `@nth:3` by its place among its form's controls
+— and types into it by that handle. The inventory lists the field under its
+handle, the input-test designer plans tests for it, and where its value went
+in the captured request is found by value as for any field. Nothing is ever
+sent under a handle: it names a control of the page, not a part of a
+request. What the page's HTML listed of such controls without a name gives
+way to the browser's entries. A box of controls beside a button, in no form
+at all, is read as a form its script sends, and submitted by pressing that
+button — never one named for removing or undoing something.
+
+A file field of such a form can be handed a small file the engine made, so
+that the shape of the request an upload's script makes — where it goes, in
+which part the file is, beside which fields — can be read
+(`script_forms.capture_upload`). The browser stops that request like every
+other. Sending anything is the file-upload class's, under both keys; it is
+not yet handed that shape.
 
 ### Markup a page's own script writes
 

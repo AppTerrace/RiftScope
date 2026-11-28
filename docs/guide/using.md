@@ -72,7 +72,7 @@ Start one from **Scans** or from the target's page.
 | Choice | Meaning |
 |---|---|
 | **Profile** | *Quick* reports High and Critical findings only. *Full* reports every severity. *Focus* tests the API functions you approved from a specification. |
-| **Intensity** | *Passive* reads the base page: a handful of requests. *Active* (the default) adds error and reflection probes. *Thorough* adds directory enumeration at a higher rate. |
+| **Intensity** | *Passive* reads the base page: a handful of requests. *Active* (the default) adds error and reflection probes. *Thorough* adds directory enumeration at a higher rate, crawls further, and looks for what no page links to: folders beneath the ones found, copies left beside the files read, and parameter names a page reads without showing them. |
 | **Engines** | Nuclei and ZAP beside the built-in checks, where the license and the installation have them. |
 | **Sign-in** | Set on the target: none, a header, a cookie, an API key, a form login, a sign-in in a browser, HTTP Digest, or a client certificate. Further accounts let the scan test what one user can see of another's. |
 | **Idle session** | Set on the target, under *Scan settings*: after how many minutes a session nobody uses should have ended (60 at most; empty = not tested). The scan signs one account in once more when it begins, sends nothing with that session, and asks it when everything else is done. It never waits: a scan that ends sooner says that the idle session was not asked. |
@@ -85,6 +85,12 @@ what it holds. The catalog shows what was read, with any warning (a host that
 is not the target's, a description cut at 1,000 functions) — approve the
 functions a scan may ask. gRPC methods and the fields of a GraphQL schema are
 listed as *Not sent*: the engine does not test them as functions.
+
+A crawl reads up to a number of pages and links deep that Scan configuration
+sets for each intensity (Thorough reads the most). In an Active or Thorough
+scan it also fills in a search or a filter sent by GET once and reads what
+it answers. It never submits a sign-in, a form that sends a message, one
+named for what it does, or a form sent by POST.
 
 RiftScope then shows the **plan**: the checks it will run, an estimate of the
 requests it will send, and anything it will leave out and why. Nothing has

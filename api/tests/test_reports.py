@@ -48,7 +48,7 @@ def _scan(client, target_id):
     )
     scan = r.json()
     client.post(f"/api/scans/{scan['id']}/approve", json={})
-    deadline = time.time() + 20
+    deadline = time.time() + 60
     while time.time() < deadline:
         s = client.get(f"/api/scans/{scan['id']}").json()
         if s["status"] in ("completed", "failed"):

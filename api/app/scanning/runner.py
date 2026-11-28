@@ -89,6 +89,7 @@ from app.oast import session as oob_session
 from app.scanning import (
     active_probes,
     api_attacks,
+    api_object_validation,
     api_objects,
     api_properties,
     api_registration,
@@ -98,9 +99,11 @@ from app.scanning import (
     checks,
     code_wait,
     composed,
+    content_discovery,
     cve_feed,
     cvss4,
     destructive,
+    discovery_forms,
     dom_xss,
     engines,
     exchanges,
@@ -113,6 +116,7 @@ from app.scanning import (
     input_tests,
     killswitch,
     ledger,
+    markup,
     netscan,
     nuclei,
     place_probes,
@@ -136,7 +140,12 @@ from app.scanning import stages as stage
 from app.scanning.access_matrix import Account
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.checkpoints import Writer as CheckpointWriter
-from app.scanning.crawl import MAX_REDIRECTING_ASKED, Crawler, path_template
+from app.scanning.crawl import (
+    MAX_PARAMS_PER_PAGE,
+    MAX_REDIRECTING_ASKED,
+    Crawler,
+    path_template,
+)
 from app.scanning.egress_proxy import BUDGET_SPENT
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize, storable
@@ -1701,6 +1710,8 @@ def _run_scan(
         # only. A retest builds its own context without this: it asks about
         # one page, and "the same as the base page" must not read as fixed.
         site_wide_once=True,
+        # Content discovery, as far as the plan froze it (Thorough).
+        discovery=content_discovery.limits_of(scan.plan),
         # A port scan: the ports the plan lists, and for a range target the
         # range as the target has it (which is also what the policy allows).
         ports=tuple(int(p) for p in scan.plan.get("ports") or ()),
@@ -2034,6 +2045,8 @@ def _run_scan(
     renderer: render.Renderer | None = None
     crawl_requests = 0
     crawl_detail = ""
+    # What asking the crawl's pages about parameter names came to.
+    found_parameters: content_discovery.Parameters | None = None
     if scan.plan.get("crawl"):
         d = scan_settings.DEFAULTS
 
@@ -2084,6 +2097,13 @@ def _run_scan(
             on_page=crawl_progress,
             render=rendered if renderer is not None else None,
             scripts=script_text,
+            # Forms sent by GET it submits once each: what the plan froze,
+            # held to the engine's own bound — and never one named for what
+            # it does in the target's own words.
+            submit_forms=min(
+                int(scan.plan.get("crawl_forms", 0) or 0), discovery_forms.MAX_FORMS_SUBMITTED
+            ),
+            action_words=client.action_words,
         )
     # Per-page contexts: the scan's own, plus the parameter names the crawl saw
     # on that page added to its reflection and redirect probes.
@@ -2686,6 +2706,18 @@ def _run_scan(
                         renderer.stats.error = str(e)
                         crawler._render = None
                 crawler.run()
+                if check_ctx.discovery.param_pages:
+                    # The pages that take parameters are asked which more
+                    # they read: a name found joins that page's parameters,
+                    # before any check asks about them.
+                    found_parameters = content_discovery.find_parameters(
+                        crawler.taking_parameters(),
+                        lambda url: checks._safe_get(client, url),
+                        check_ctx.wordlists.param_names,
+                        check_ctx.discovery,
+                        client.would_skip,
+                        max_per_page=MAX_PARAMS_PER_PAGE,
+                    )
             except RequestBudgetExhausted as e:
                 crawl_state = stage.STOPPED
                 crawl_detail = limit_met(e)
@@ -2730,6 +2762,10 @@ def _run_scan(
                         )
                     if renderer.stats.error:
                         partial.append("the crawl's pages were not all rendered in a browser")
+                if found_parameters is not None and found_parameters.pages:
+                    crawl_detail = "; ".join(
+                        p for p in (crawl_detail, found_parameters.sentence()) if p
+                    )
                 if crawler.mined_queued:
                     crawl_detail = "; ".join(
                         p
@@ -3187,6 +3223,15 @@ def _run_scan(
                         ):
                             rf.test_class = dc.value
                             keep(rf)
+                    if dc == DestructiveClass.API_INPUT_VALIDATION and api_functions:
+                        # …and the functions that write where their path
+                        # names an object, for an object of the scan's own
+                        # account (scanning/api_object_validation.py).
+                        for rf in api_object_validation.check(
+                            client, target.base_url, api_functions, check_ctx.accounts
+                        ):
+                            rf.test_class = dc.value
+                            keep(rf)
                     if destructive.tests_sign_ins(dc) and check_ctx.accounts:
                         # …and the target's own sign-in, sent wrong sign-ins
                         # (scanning/signin_tests.py).
@@ -3571,6 +3616,12 @@ def _run_scan(
             # The forms that keep something (a profile, settings) and got
             # their page's own values back once their tests were done.
             coverage[tc.value]["put_back"] = list(check_ctx.input_put_back)
+            # The pages its forms led to, which no crawl reaches: named here,
+            # and — in a run that keeps an inventory — their forms added to it.
+            if check_ctx.input_led:
+                coverage[tc.value]["led_to"] = [
+                    urlsplit(p["url"]).path or "/" for p in check_ctx.input_led
+                ]
         if tc == TestClass.GRAPHQL and check_ctx.graphql:
             # Where the endpoint is and how its fields were asked: what a
             # pentest reads to offer a round that asks by POST.
@@ -3668,6 +3719,10 @@ def _run_scan(
             **session,
         }
     if crawler is not None:
+        # The pages the input tests' forms led to are read like the crawl's:
+        # what they ask a visitor to fill in joins the inventory.
+        for led_page in check_ctx.input_led:
+            crawler.inputs.add_document(led_page["url"], markup.parse(led_page["html"]))
         if halted and not crawler.finished and not crawl_detail:
             crawl_detail = "not run — " + partial[0]
         # Its own entry: what the crawl sent, and the pages it handed to the
@@ -3698,6 +3753,15 @@ def _run_scan(
             # The page cap was reached with links still unvisited.
             "truncated": crawler.truncated,
             "skipped": dict(crawler.skipped),
+            # Forms sent by GET it submitted once to read what they answer.
+            **({"forms_submitted": crawler.forms_submitted} if crawler.forms_submitted else {}),
+            # The parameter names its pages were asked about, and which each
+            # was seen to read (app/scanning/content_discovery.py).
+            **(
+                {"param_names": found_parameters.document()}
+                if found_parameters is not None and found_parameters.pages
+                else {}
+            ),
             # A rendering crawl: how many pages a browser opened, and how many
             # different calls to the application's own API their scripts made.
             **({"rendered": renderer.stats.pages} if renderer is not None else {}),

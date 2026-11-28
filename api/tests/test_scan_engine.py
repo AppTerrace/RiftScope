@@ -374,7 +374,14 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     from app.scanning import place_probes
 
     asked = set(base.test_classes)
-    assert base.estimated_requests == per_url + host + place_probes.request_bound(asked, 1)
+    # …and, at Thorough, one level beneath the directories that answered
+    # (scanning/content_discovery.py) — which a Focus scan does not ask.
+    from app.scanning import content_discovery
+
+    below = content_discovery.request_bound(
+        {"dirs": content_discovery.MAX_RECURSED_DIRS}, len(wl.dirs), len(wl.param_names)
+    )
+    assert base.estimated_requests == per_url + host + below + place_probes.request_bound(asked, 1)
     # Three more URLs for the per-page checks; the host-wide probes are not repeated.
     # …and each function is asked once first, to see that it is there.
     assert focus.estimated_requests == (

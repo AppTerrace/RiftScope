@@ -1,7 +1,8 @@
 """Editable probe wordlists.
 
 The directory, sensitive-file, API-documentation, redirect-parameter,
-reflection-parameter and error-signature lists a scan uses are built-in defaults
+reflection-parameter, parameter-name and error-signature lists a scan uses are
+built-in defaults
 that an operator can extend (add their own entries) or trim (disable a noisy
 default) without a code change. ``load`` merges the admin-managed
 ``ScanWordlistEntry`` rows on top of the defaults; everything here stays
@@ -10,6 +11,7 @@ non-destructive — these are URL paths and parameter names to GET, not payloads
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,7 +24,16 @@ REDIRECT_PARAM = "redirect_param"
 REFLECTION_PARAM = "reflection_param"
 ERROR_SIGNATURE = "error_signature"
 API_DOC = "api_doc"
-CATEGORIES = (DIR, SENSITIVE_FILE, API_DOC, REDIRECT_PARAM, REFLECTION_PARAM, ERROR_SIGNATURE)
+PARAM_NAME = "param_name"
+CATEGORIES = (
+    DIR,
+    SENSITIVE_FILE,
+    API_DOC,
+    REDIRECT_PARAM,
+    REFLECTION_PARAM,
+    PARAM_NAME,
+    ERROR_SIGNATURE,
+)
 # Categories whose entries are URL paths, and those that may carry a body signature.
 _PATH_CATEGORIES = (DIR, SENSITIVE_FILE, API_DOC)
 _SIGNATURE_CATEGORIES = (SENSITIVE_FILE, API_DOC)
@@ -184,6 +195,37 @@ DEFAULT_REFLECTION_PARAMS: tuple[str, ...] = (
     "filter",
 )
 
+_PARAM_OK = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.[]")
+
+
+def _names_file(filename: str) -> tuple[str, ...]:
+    """The names a data file beside this module lists, one a line, in its
+    order and once each; a line that starts with ``#`` is a comment."""
+    path = os.path.join(os.path.dirname(__file__), filename)
+    names: list[str] = []
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                name = line.strip()
+                if (
+                    name
+                    and not name.startswith("#")
+                    and len(name) <= 100
+                    and set(name) <= _PARAM_OK
+                ):
+                    names.append(name)
+    except OSError:
+        return ()
+    return tuple(dict.fromkeys(names))
+
+
+# Parameter names a page may read though nothing on it says so: a Thorough
+# scan's content discovery asks the pages that take parameters about them,
+# many names a request, each with a marker of its own
+# (app/scanning/content_discovery.py). A name a page is seen to read becomes
+# a parameter the checks probe there. Shipped as data: a few hundred names.
+DEFAULT_PARAM_NAMES: tuple[str, ...] = _names_file("param_names.txt")
+
 # Body substrings that mark a verbose error page (CWE-209): stack traces and
 # framework/database error output. Matched case-sensitively against the response
 # to a request for a path that does not exist, and against the answers to the
@@ -244,6 +286,7 @@ class Wordlists:
     redirect_params: tuple[str, ...] = DEFAULT_REDIRECT_PARAMS
     reflection_params: tuple[str, ...] = DEFAULT_REFLECTION_PARAMS
     error_signatures: tuple[str, ...] = DEFAULT_ERROR_SIGNATURES
+    param_names: tuple[str, ...] = DEFAULT_PARAM_NAMES
 
 
 DEFAULTS = Wordlists()
@@ -254,6 +297,7 @@ LABELS: dict[str, str] = {
     API_DOC: "API documentation paths",
     REDIRECT_PARAM: "Redirect parameters",
     REFLECTION_PARAM: "Reflection parameters",
+    PARAM_NAME: "Parameter names to discover",
     ERROR_SIGNATURE: "Error signatures",
 }
 
@@ -272,6 +316,12 @@ HINTS: dict[str, str] = {
     ),
     REDIRECT_PARAM: "Parameter names tested for an open redirect (Active scans and up).",
     REFLECTION_PARAM: "Parameter names tested for unescaped reflection (Active scans and up).",
+    PARAM_NAME: (
+        "Parameter names a page may read without saying so. The pages a crawl found to take "
+        "parameters are asked about them, many names a request; a name a page writes back "
+        "or that changes its answer is then probed like the page's own (Thorough scans "
+        "that crawl)."
+    ),
     ERROR_SIGNATURE: (
         "Text that marks a stack trace or framework error in the response to a "
         "non-existent path or to a probed parameter (Active scans and up). Case-sensitive."
@@ -319,6 +369,7 @@ def base(db) -> Base:
             redirect_params=plain(REDIRECT_PARAM, DEFAULT_REDIRECT_PARAMS),
             reflection_params=plain(REFLECTION_PARAM, DEFAULT_REFLECTION_PARAMS),
             error_signatures=plain(ERROR_SIGNATURE, DEFAULT_ERROR_SIGNATURES),
+            param_names=plain(PARAM_NAME, DEFAULT_PARAM_NAMES),
         ),
         vendor=frozenset(probes),
         source=layer.source,
@@ -339,6 +390,7 @@ def effective_values(wl: Wordlists, category: str) -> list[str]:
         API_DOC: [p for p, _ in wl.api_docs],
         REDIRECT_PARAM: list(wl.redirect_params),
         REFLECTION_PARAM: list(wl.reflection_params),
+        PARAM_NAME: list(wl.param_names),
         ERROR_SIGNATURE: list(wl.error_signatures),
     }.get(category, [])
 
@@ -405,6 +457,11 @@ def load(db, current: Base | None = None) -> Wordlists:
             [r.value for r in by_cat[ERROR_SIGNATURE]],
             disabled[ERROR_SIGNATURE],
         ),
+        param_names=_merge(
+            lists.param_names,
+            [r.value for r in by_cat[PARAM_NAME]],
+            disabled[PARAM_NAME],
+        ),
     )
 
 
@@ -412,7 +469,6 @@ def load(db, current: Base | None = None) -> Wordlists:
 
 MAX_VALUE = 2048  # ScanWordlistEntry.value column width
 MAX_SIGNATURE = 256  # ScanWordlistEntry.signature column width
-_PARAM_OK = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.[]")
 
 
 def clean_value(category: str, value: str) -> str:
@@ -438,7 +494,7 @@ def clean_value(category: str, value: str) -> str:
             raise ValueError("Paths must not contain spaces, '?', '#' or backslashes")
         if category == DIR and not v.endswith("/"):
             v += "/"
-    elif category in (REDIRECT_PARAM, REFLECTION_PARAM):
+    elif category in (REDIRECT_PARAM, REFLECTION_PARAM, PARAM_NAME):
         if len(v) > 100 or not set(v) <= _PARAM_OK:
             raise ValueError(
                 "Parameter names may use letters, digits and _ - . [ ] (max 100 characters)"

@@ -110,6 +110,23 @@ describe("scan detail · the inputs a crawl found", () => {
     expect(screen.getByRole("link", { name: "Review it under AI agents" })).toHaveAttribute("href", "/admin/ai");
   });
 
+  it("lists a field without a name by the handle the browser gave it, and says it has none", async () => {
+    const nameless = input({
+      name: "@label:Display name",
+      handle: "@label:Display name",
+      key: "dn",
+      label: "Display name",
+      maxlength: 20,
+      submit: "script",
+    });
+    serveInventory([nameless], { dn: ["too_long"] });
+    renderApp(<ScanInputs scan={scanWith(CRAWLED)} />);
+    const rows = within(await screen.findByRole("list", { name: "Inputs" })).getAllByRole("listitem");
+    expect(within(rows[0]!).getByText("@label:Display name")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("text · no name · Display name")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("1 test")).toBeInTheDocument();
+  });
+
   it("offers nothing to propose when no input has a test that applies", async () => {
     serveInventory([input({ name: "q", submit: "script" })], {});
     renderApp(<ScanInputs scan={scanWith(CRAWLED)} />, { permissions: ["ai:propose"] });

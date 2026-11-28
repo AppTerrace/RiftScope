@@ -571,8 +571,12 @@ export interface ScanInput {
   page: string;
   /** What it is sent as ("" for a control without a name). */
   name: string;
-  /** Its id on the page: all a control without a name has. */
+  /** Its id on the page. */
   id?: string;
+  /** For a control without a name in a form its page's script sends: how the
+   *  scan's browser finds it again (#id, @label:…, @placeholder:…, @nth:3).
+   *  It is then also `name`: what the engine calls the field. */
+  handle?: string;
   tag: string;
   /** An input's type, or the tag (select, textarea). */
   kind: string;

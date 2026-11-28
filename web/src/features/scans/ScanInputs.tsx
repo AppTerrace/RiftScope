@@ -241,6 +241,7 @@ export function ScanInputs({ scan }: { scan: Scan }) {
                       </span>
                       <span className="block truncate text-fg-subtle" title={shown}>
                         {i.kind}
+                        {i.handle ? " · no name" : ""}
                         {shown ? ` · ${shown}` : ""}
                       </span>
                     </span>

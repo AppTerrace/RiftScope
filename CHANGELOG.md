@@ -402,6 +402,30 @@ built before versions were released is in `README.md`, *Build phases*.
   instructions that ask for a made-up word and nothing else, and reports
   whether one was followed — as a finding where it was hidden in a document
   the feature was asked to summarize.
+- The request a page's script makes when its form is submitted is not sent
+  where its address is named for what it does (`/cart/add`, `?delete=1`),
+  as a form's own address already was not.
+- A Thorough scan sends more than before: it also asks beneath the
+  directories that answered, and — when it crawls — reads further and looks
+  for copies of files and for parameter names. Its plan says so and counts
+  it.
+
+### Added
+- **A scan sees more of an application.** Scan configuration sets the
+  crawl's pages and depth for Passive, Active and Thorough apart (Thorough:
+  100 pages, three links deep); an installation that set the one pair keeps
+  it for all three. An Active or Thorough crawl fills in a search or a
+  filter sent by GET once and reads what it answers — never a sign-in, a
+  form that sends a message, one named for what it does, or one sent by
+  POST. The scan's browser scrolls a list that loads on and reads a frame
+  of the site where it stands. At Thorough, discovery goes one level
+  beneath the directories that answered, asks for the copies an editor or a
+  deploy leaves beside the files read, and asks pages that take parameters
+  about a list of common names, which administrators can add to under Probe
+  lists. A form whose fields have no names is now tested: the browser knows
+  each field by its id, label, placeholder or place. A function that writes
+  to an object (`PUT /orders/{id}`) is tested on an object of the scan's own
+  account, which is then put back as it was read.
 - **The application's design document.** A target takes its design document
   (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
   may do what, whose an object is, what a field may hold — each with the
