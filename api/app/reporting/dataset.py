@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
-from app import compliance, methodology, pentests, triage
+from app import compliance, methodology, pentests, report_identity, triage
 from app.ai.types import ProposalStatus
 from app.apk.scope import ApkScope
 from app.enums import (
@@ -45,6 +45,7 @@ from app.models import (
     Target,
     User,
 )
+from app.reporting import firm
 from app.reporting.mitigation import mitigation_for
 from app.reporting.proof import exchange_dict
 from app.scanning import exchanges, followups
@@ -918,7 +919,7 @@ def build_dataset(
     stats["leads"] = len(leads)
     stats["leads_high"] = len(unconfirmed)
 
-    return {
+    data: dict = {
         "meta": {
             "tool": "RiftScope",
             "version": "0.1",
@@ -1005,3 +1006,16 @@ def build_dataset(
             {row["id"]: row["ref"] for row in current + not_observed + leads},
         ),
     }
+    # Whose report it is, what a person wrote for it, who tested, what
+    # happened when, what was covered against the scope and who accepted
+    # which risk (reporting/firm.py): read from the records, counted nowhere
+    # a second time.
+    data["identity"] = report_identity.for_report(db, lang)
+    data["writing"] = firm.writing(db, project, lang)
+    data["testers"] = firm.testers(db, project)
+    data["timeline"] = firm.timeline(db, project, targets, len(targets) == len(all_targets))
+    data["totality"] = firm.totality(
+        db, targets, latest, data["coverage"]["targets"], data["methodology"]
+    )
+    data["acceptances"] = firm.acceptances(db, current)
+    return data

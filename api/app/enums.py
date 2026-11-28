@@ -287,6 +287,8 @@ class ReportFormat(StrEnum):
     CSV = "csv"
     XLSX = "xlsx"
     JIRA = "jira"  # Jira REST bulk-create JSON
+    # Findings as SysReptor's `reptor finding` reads them (reporting/sysreptor.py).
+    SYSREPTOR = "sysreptor"
 
 
 class ReportLang(StrEnum):
@@ -302,6 +304,7 @@ REPORT_FORMATS: dict[ReportKind, tuple[ReportFormat, ...]] = {
         ReportFormat.DOCX,
         ReportFormat.SARIF,
         ReportFormat.JSON,
+        ReportFormat.SYSREPTOR,
     ),
     ReportKind.TRACKER: (ReportFormat.CSV, ReportFormat.XLSX, ReportFormat.JIRA, ReportFormat.JSON),
     ReportKind.DELTA: (ReportFormat.PDF, ReportFormat.DOCX, ReportFormat.JSON),

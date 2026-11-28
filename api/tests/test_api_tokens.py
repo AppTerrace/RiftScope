@@ -296,6 +296,10 @@ HUMAN_ONLY = {
     # that a test case was tested by hand, or does not apply to the target.
     ("PUT", "/api/targets/{target_id}/methodology/{item_id}"),
     ("DELETE", "/api/targets/{target_id}/methodology/{item_id}"),
+    # Releasing a report makes a draft what the client reads: a person's act.
+    ("POST", "/api/reports/{report_id}/release"),
+    # A text a report prints as written by a person, with that person's name.
+    ("PUT", "/api/projects/{project_id}/report-texts/{section}/{lang}"),
 }
 
 

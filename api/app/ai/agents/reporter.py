@@ -111,8 +111,10 @@ class ReporterAgent(Agent):
     def heuristic(self, inp: AgentInput) -> dict:
         t = inp.context["totals"]
         org = inp.context["organization"]
+        # No author is named: the assessment is the testing firm's, and the
+        # person who takes this as a start says whose it is.
         parts = [
-            f'RiftScope assessed {org} during the "{inp.context["project"]}" project. '
+            f'{org} was assessed during the "{inp.context["project"]}" project. '
             f"{t['total']} findings were identified, of which {t['open']} remain open; "
             f"{t['remediation_pct']}% have been remediated."
         ]

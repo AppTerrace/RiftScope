@@ -563,6 +563,10 @@ def test_a_client_viewer_is_told_who_is_assigned_by_name_only(
         data=b"{}",
         finding_count=1,
         generated_by=nameless.id,
+        # Released: a client viewer is shown no draft. Who released it is
+        # named to them as who generated it is — never by email.
+        released_at=datetime.now(UTC),
+        released_by=nameless.id,
     )
     db.add_all([finding, report])
     db.commit()

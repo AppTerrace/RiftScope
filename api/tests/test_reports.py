@@ -95,6 +95,13 @@ def test_generate_and_download_formats(
         dl = client.get(f"/api/reports/{meta['id']}/download")
         assert dl.status_code == 200
         assert dl.content.startswith(magic)
+        # A generated report is a draft, and its file says so in its name;
+        # released, it is handed out under the name it was given.
+        stem, _, ext = meta["filename"].partition(".")
+        assert f'filename="{stem}-draft.{ext}"' in dl.headers["content-disposition"]
+        assert client.post(f"/api/reports/{meta['id']}/release").status_code == 200
+        dl = client.get(f"/api/reports/{meta['id']}/download")
+        assert dl.content.startswith(magic)
         assert meta["filename"] in dl.headers["content-disposition"]
 
 
