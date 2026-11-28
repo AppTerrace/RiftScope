@@ -28,6 +28,7 @@ from app.scan_schemas import ScanCompareOut
 from app.scanning import (
     api_properties,
     approval,
+    code_wait,
     dispatch,
     engines,
     input_tests,
@@ -58,6 +59,7 @@ from app.schemas import (
     ScanPlanPreviewOut,
     ScanRequestOut,
     ScanRowOut,
+    ScanSignInCodeIn,
     ScanStartIn,
 )
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
@@ -534,6 +536,54 @@ def stop_scan(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
     )
     db.commit()
     return scan_out(scan)
+
+
+@router.post(
+    "/scans/{scan_id}/sign-in-code",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[HumanOnly],
+)
+def enter_sign_in_code(
+    scan_id: uuid.UUID, body: ScanSignInCodeIn, actor: Runner, db: DbSession, request: Request
+) -> Response:
+    """Type the code a running scan waits for at its sign-in (one sent to a
+    person by SMS or e-mail). A person's to do, with the right to run scans:
+    never an API token's. Only for a scan that says it is waiting.
+
+    The code goes to the run and nowhere else. It is handed over in memory
+    where this process runs the scan; for a scan a worker runs it is left,
+    encrypted, for that worker's next poll, which deletes it as it reads it
+    (app/scanning/code_wait.py). The audit entry says that a code was
+    entered, by whom and for which account — not the code."""
+    scan = _get_scan(db, actor, scan_id)
+    if scan.status != ScanStatus.RUNNING:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not running")
+    live = runner.progress(scan.id) or runner.stored_progress(db, scan.id)
+    if not code_wait.is_waiting(live):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not waiting for a code")
+    # As people type them: "123 456", "123-456".
+    code = "".join(c for c in body.code if not c.isspace() and c != "-")
+    if not code_wait.valid(code):
+        # (Said without repeating what was typed.)
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "A code is 4 to 12 letters and digits"
+        )
+    in_this_process = code_wait.offer(scan.id, code)
+    if not in_this_process:
+        code_wait.leave(db, scan.id, code)
+    audit.record(
+        db,
+        actor=actor,
+        action="scan.sign_in_code",
+        entity_type="scan",
+        entity_id=scan.id,
+        project_id=scan.project_id,
+        target_id=scan.target_id,
+        ip=client_ip(request),
+        details={"account": str((live or {}).get("waiting_as") or "")[:80]},
+    )
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ── Lists ────────────────────────────────────────────────────────────────────

@@ -172,9 +172,15 @@ export function clockTime(ms: number): string {
 export const engineAtWork = (progress: ScanProgress | null | undefined) =>
   progress && ENGINES.has(progress.phase) ? progress : null;
 
+/** Whether a running scan says its sign-in waits for a code a person types
+ *  on the scan's page (SignInCodePrompt). */
+export const waitsForCode = (progress: ScanProgress | null | undefined): boolean =>
+  progress?.waiting_for === "code";
+
 /** What a running scan is doing, in a few words. */
 export function progressTitle(progress: ScanProgress | null | undefined): string {
   if (!progress) return "Scanning…";
+  if (waitsForCode(progress)) return "Waiting for a sign-in code";
   switch (progress.phase) {
     case "starting":
       return "Starting";

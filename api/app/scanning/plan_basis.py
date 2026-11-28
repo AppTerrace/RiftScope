@@ -29,7 +29,12 @@ What is in it, and why:
   ``target_settings``  the target's address and its scan settings (excluded
                        paths, rate ceiling, extra headers, certificate);
   ``credentials``      the kind of login and when it last changed — never the
-                       secret, nor anything derived from it;
+                       secret, nor anything derived from it. Everything a
+                       login carries is saved with it and moves that moment:
+                       its password or token, a refresh token, a signing rule
+                       and its secret, a client certificate and its key
+                       (app/target_auth.py; tests/test_sign_in_settings.py
+                       holds this for each);
   ``network``          whether the project lets scans reach private and
                        metadata addresses;
   ``templates``        which Nuclei template set would run, when the plan

@@ -626,6 +626,9 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/system/scan-presets/{preset_id}"),
         ("POST", "/scans/{scan_id}/reject"),
         ("POST", "/scans/{scan_id}/stop"),
+        # The code a scan that is already running waits for at its sign-in:
+        # it starts nothing the approval did not.
+        ("POST", "/scans/{scan_id}/sign-in-code"),
         ("DELETE", "/schedules/{schedule_id}"),
         ("POST", "/schedules/{schedule_id}/disable"),
         ("POST", "/findings/{finding_id}/false-positive-rule"),

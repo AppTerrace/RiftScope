@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from app.crypto import SecretDecryptError, decrypt_json
 from app.enums import TargetAuthKind
-from app.scanning import login_steps
+from app.scanning import client_cert, login_steps, signing
 from app.scanning.auth import AuthSpec, build_auth_spec, sign_in_hosts
 from app.schemas import TargetAuthIn, TargetAuthOut
 
@@ -37,7 +37,12 @@ _SECRET_FIELD: dict[TargetAuthKind, str] = {
     TargetAuthKind.API_KEY: "key",
     TargetAuthKind.FORM: "password",
     TargetAuthKind.BROWSER: "password",
+    TargetAuthKind.DIGEST: "password",
+    # (Kind "certificate" has none: its certificate and key are kept as any
+    # login's are, below.)
 }
+# What a login keeps of a client certificate, among its secrets.
+_CERTIFICATE_SECRETS = ("client_certificate", "client_key", "client_key_passphrase")
 
 
 def _config_for(body: TargetAuthIn) -> dict:
@@ -60,6 +65,8 @@ def _config_for(body: TargetAuthIn) -> dict:
     elif kind == TargetAuthKind.API_KEY:
         config["name"] = (body.name or "").strip()
         config["location"] = body.location
+    elif kind == TargetAuthKind.DIGEST:
+        config["username"] = body.username
     elif kind == TargetAuthKind.BROWSER:
         config.update(
             {
@@ -68,9 +75,11 @@ def _config_for(body: TargetAuthIn) -> dict:
                 "sign_in_hosts": list(sign_in_hosts(body.sign_in_hosts)),
             }
         )
-        if body.totp_field.strip():
+        if body.totp_field.strip() or body.code_source == "person":
             # A browser finds the field itself: this only says a code is asked.
             config.update({"totp_field": "code", "totp_digits": body.totp_digits})
+        if body.code_source == "person":
+            config["code_source"] = "person"
     elif kind == TargetAuthKind.FORM:
         config.update(
             {
@@ -99,6 +108,23 @@ def _config_for(body: TargetAuthIn) -> dict:
                     "totp_digits": body.totp_digits,
                 }
             )
+            if body.code_source == "person":
+                config["code_source"] = "person"
+        elif body.code_source == "person":
+            raise ValueError("name the field the code a person types goes in")
+    if (body.refresh_url or "").strip():
+        config.update(
+            {
+                "refresh_url": (body.refresh_url or "").strip(),
+                "refresh_format": body.refresh_format,
+                "refresh_field": body.refresh_field.strip() or "refresh_token",
+                "refresh_fields": body.refresh_fields,
+            }
+        )
+        if kind != TargetAuthKind.BROWSER and body.sign_in_hosts:
+            # A refresh address at an identity provider: named as a browser
+            # login's sign-in hosts are.
+            config["sign_in_hosts"] = list(sign_in_hosts(body.sign_in_hosts))
     return config
 
 
@@ -120,15 +146,20 @@ def to_storage(body: TargetAuthIn, target: Holder) -> tuple[TargetAuthKind, dict
     rank = body.rank if body.rank is not None else (target.auth_config or {}).get("rank")
     if isinstance(rank, int):
         config["rank"] = rank
-    field = _SECRET_FIELD[kind]
-    existing = _stored_secret(target) if kind == target.auth_kind else {}
-    if body.secret is not None:
+    field = _SECRET_FIELD.get(kind, "")
+    stored = _stored_secret(target)
+    existing = stored if kind == target.auth_kind else {}
+    secret: dict = {}
+    if not field:
+        pass  # a certificate alone: taken below
+    elif body.secret is not None:
         secret = {field: body.secret}
     elif field in existing:
         secret = {field: existing[field]}
     else:
         raise ValueError("a secret value is required")
-    if config.get("totp_field"):
+    _carried(body, config, secret, stored, existing)
+    if config.get("totp_field") and config.get("code_source") != "person":
         # The second factor's shared secret: a second secret, kept beside the
         # first and, like it, kept as it is when an edit does not send it.
         if body.totp_secret is not None:
@@ -158,6 +189,57 @@ def to_storage(body: TargetAuthIn, target: Holder) -> tuple[TargetAuthKind, dict
     # Validate by building the spec the scanner will actually use.
     build_auth_spec(kind=kind, config=config, secret=secret)
     return kind, config, secret
+
+
+def _carried(body: TargetAuthIn, config: dict, secret: dict, stored: dict, existing: dict) -> None:
+    """What a login may carry beside its kind — a client certificate, a
+    signing rule, a refresh token — into ``config`` (what may be shown) and
+    ``secret`` (what is encrypted). A secret an edit does not send again is
+    the stored one: the certificate's and the signing rule's whatever the
+    login's kind was before, the refresh token's only while the kind stays
+    (it was issued with those credentials)."""
+    given = body.client_certificate
+    if given is not None:
+        if (given.certificate or "").strip() or (given.key or "").strip():
+            secret["client_certificate"] = (given.certificate or "").strip()
+            secret["client_key"] = (given.key or "").strip()
+            secret["client_key_passphrase"] = given.passphrase or ""
+        elif stored.get("client_certificate"):
+            secret.update({k: stored.get(k, "") for k in _CERTIFICATE_SECRETS})
+            if given.passphrase is not None:
+                secret["client_key_passphrase"] = given.passphrase
+        else:
+            raise ValueError("a client certificate and its key are required")
+        try:
+            config["client_certificate"] = client_cert.describe(secret["client_certificate"])
+        except Exception as e:  # not a certificate at all: build_auth_spec says how
+            if not secret["client_certificate"]:
+                raise ValueError(
+                    "a client certificate is a certificate and its private key, both"
+                ) from e
+            raise ValueError(
+                "the client certificate is not PEM: it begins with -----BEGIN CERTIFICATE-----"
+            ) from e
+    if body.signing is not None:
+        key = body.signing.secret
+        if key is None:
+            key = stored.get("signing_secret")
+        if not key:
+            raise ValueError("a signing secret is required")
+        secret["signing_secret"] = key
+        # Stored as the rule reads it: checked, and with nothing in it that
+        # the menu does not have.
+        config["signing"] = signing.rule_from(
+            body.signing.model_dump(exclude={"secret"}), key
+        ).config()
+    if config.get("refresh_url"):
+        token = body.refresh_token
+        if token is None:
+            token = existing.get("refresh_token")
+        if token and token.strip():
+            secret["refresh_token"] = token.strip()
+        # Whether one is kept, for whoever looks at the settings.
+        config["refresh_token_set"] = bool(secret.get("refresh_token"))
 
 
 def _stored_secret(target: Holder) -> dict:

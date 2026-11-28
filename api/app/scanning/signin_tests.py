@@ -265,6 +265,10 @@ def _form_accounts(accounts: Sequence[Account]) -> list[Account]:
         and a.session.spec.username_field
         and a.session.spec.password_field
         and a.name
+        # A sign-in that needs a code a person types is not signed in again
+        # and again by a class: each time would wait for a person, and one
+        # that nobody answered would read as an account that was locked.
+        and not getattr(a.session.spec, "code_from_person", False)
     ]
     return sorted(usable, key=lambda a: (a.own, a.rank))
 

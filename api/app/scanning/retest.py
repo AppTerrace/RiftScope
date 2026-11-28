@@ -633,6 +633,15 @@ def _retest_nuclei(
     """The same for a Nuclei finding: its one template, run again through the
     scope proxy (app/scanning/nuclei_retest.py). What it sent and saw goes to
     ``sent``, whatever the verdict."""
+    spec = getattr(auth_session, "spec", None)
+    if getattr(spec, "client_certificate", None) is not None:
+        # Nuclei makes its own connections and cannot be given the target's
+        # client certificate. Run without it, it would reach nothing — and
+        # "not there any more" would be read off a door that stayed shut.
+        raise RetestInconclusive(
+            "this target's connections present a client certificate, and Nuclei cannot be "
+            "given one: the finding was not looked at again"
+        )
     target_id = target.id
     rate = tsettings.cap_rate(cfg.rate_active)
 

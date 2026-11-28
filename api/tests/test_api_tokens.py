@@ -260,6 +260,9 @@ def test_admin_lists_and_revokes_any_token_others_cannot(client, db, make_user, 
 HUMAN_ONLY = {
     ("POST", "/api/scans/{scan_id}/approve"),
     ("POST", "/api/scans/{scan_id}/reject"),
+    # The code a running scan waits for at its sign-in: one that was sent to
+    # a person is typed by a person.
+    ("POST", "/api/scans/{scan_id}/sign-in-code"),
     ("POST", "/api/targets/{target_id}/verify/letter/approve"),
     ("POST", "/api/projects/{project_id}/verify/letter/{document_id}/approve"),
     ("POST", "/api/ai/proposals/{proposal_id}/approve"),

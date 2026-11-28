@@ -237,7 +237,15 @@ def _spare(accounts: list[Account]) -> Account | None:
     """The account a session of its own is opened for: one that signs in
     through a form (a pasted cookie or key cannot be signed in again), the
     lowest first, and the scan's own only when there is no other."""
-    forms = [a for a in accounts if a.session is not None and a.session.spec.signs_in]
+    # (Not one whose sign-in needs a code a person types: a session opened
+    # beside the run's own would have the run wait for a person again.)
+    forms = [
+        a
+        for a in accounts
+        if a.session is not None
+        and a.session.spec.signs_in
+        and not getattr(a.session.spec, "code_from_person", False)
+    ]
     if not forms:
         return None
     return min(forms, key=lambda a: (a.own, a.rank))
@@ -717,8 +725,15 @@ def check(
             yield default
     account_or_none = _spare([a for a, _session in signed])
     if account_or_none is None or account_or_none.session is None:
+        by_person = any(
+            session.spec.signs_in and getattr(session.spec, "code_from_person", False)
+            for _account, session in signed
+        )
         setup.append(
-            "sign-in and logout were not tested: no account of this target signs in "
+            "sign-in and logout were not tested: the sign-in needs a code a person types, "
+            "and a second session is not opened for a check"
+            if by_person
+            else "sign-in and logout were not tested: no account of this target signs in "
             "through a form (a pasted cookie, header or key cannot be signed in again)"
         )
         return

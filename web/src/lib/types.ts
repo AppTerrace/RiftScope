@@ -213,7 +213,15 @@ export interface Flow {
   created_at: string;
 }
 
-export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form" | "browser";
+export type TargetAuthKind =
+  | "none"
+  | "header"
+  | "cookie"
+  | "api_key"
+  | "form"
+  | "browser"
+  | "digest"
+  | "certificate";
 
 /** A target's auth configuration, with every secret value withheld. */
 export interface TargetAuth {
@@ -589,6 +597,13 @@ export interface ScanProgress {
   budget?: number;
   /** When the run last did anything it reports. */
   active_at?: string;
+  /** A wait for a person: "code" while the sign-in waits for a code someone
+   *  types on the scan's page ("" otherwise), as which account, until when,
+   *  and whether the code typed last for that sign-in was turned down. */
+  waiting_for?: string;
+  waiting_as?: string;
+  waiting_until?: string;
+  waiting_again?: boolean;
 }
 
 export interface ScopedEndpoint {

@@ -54,6 +54,7 @@ from app import flows as target_flows
 from app.ai import composer as ai_composer
 from app.ai import director as ai_director
 from app.ai import redaction as ai_redaction
+from app.config import get_settings
 from app.db import get_sessionmaker
 from app.design import rules as design_rules
 from app.enums import (
@@ -95,6 +96,7 @@ from app.scanning import (
     attacks,
     checkpoints,
     checks,
+    code_wait,
     composed,
     cve_feed,
     cvss4,
@@ -185,6 +187,11 @@ def _show(scan_id: uuid.UUID, live: dict) -> dict:
     live.setdefault("sent", before.get("sent", 0))
     if "budget" in before:
         live.setdefault("budget", before["budget"])
+    # A wait for a code a person types (app/scanning/code_wait.py): what the
+    # run waits for, as whom, until when, and whether the last code was turned
+    # down — empty while it waits for nothing.
+    for key, empty in code_wait.NOT_WAITING.items():
+        live.setdefault(key, before.get(key, empty))
     live["active_at"] = datetime.now(UTC).isoformat()
     _PROGRESS[scan_id] = live
     return live
@@ -738,6 +745,10 @@ def _run_engines(
         proxy_options["excluded_paths"] = excluded_paths
     note_of = getattr(auth, "engine_credentials_note", None)
     credentials_note = str(note_of() or "").strip() if callable(note_of) else ""
+    # What of the login an engine cannot be given at all (a signature per
+    # request, a Digest answer): said whether or not it was handed a header.
+    without_of = getattr(auth, "engines_run_without", None)
+    without_note = str(without_of() or "").strip() if callable(without_of) else ""
 
     raw: list = []
     report: dict = {}
@@ -906,6 +917,8 @@ def _run_engines(
             notes += left_out
             if credentials_note and auth_headers:
                 notes.append(credentials_note)
+            if without_note:
+                notes.append(without_note)
         entry["detail"] = "; ".join(part for part in (result.detail, *notes) if part)
         for rf in result.findings:
             rf.test_class = tc.value
@@ -1392,6 +1405,12 @@ MIN_ENGINE_SECONDS = 30
 # How a stage that was not run says the target had stopped answering, and how
 # many stages in a row may find it so before the run stops asking.
 NOT_ANSWERING = "the target was not answering"
+# …and that it was not run because the target takes no connection without a
+# client certificate, which an engine cannot be given.
+ENGINE_NEEDS_CERTIFICATE = (
+    "this target's connections present a client certificate, and an engine cannot be "
+    "given one: without it an engine would test something else than this scan does"
+)
 SILENT_STAGES_END_THE_RUN = 3
 _NOT_IN_A_PATH = re.compile(r"[\x00-\x20\x7f\x85\u2028\u2029]")
 
@@ -1789,6 +1808,21 @@ def _run_scan(
     cleanup.callback(_note_traffic, scan_id, client)
     # Kept past the run's own end: the failure it ends in is written after.
     _MASKS[scan_id] = client.masked
+    # A sign-in that needs a code a person types waits for it here: the wait
+    # shows on the run's progress, and the code comes from the scan's page.
+    code_seconds = float(get_settings().sign_in_code_wait_seconds)
+
+    def code_from_person(label: str, again: bool) -> str | None:
+        return code_wait.ask(
+            scan_id,
+            label,
+            client.wait_for_code,
+            code_seconds,
+            lambda **state: _touch(scan_id, **state),
+            again=again,
+        )
+
+    client.code_from_person = code_from_person
     if auth_session is not None:
         request_log.check = stage.LOGIN_KEY
         stages.begin(stage.LOGIN_KEY, stage.AUTH)
@@ -1826,7 +1860,7 @@ def _run_scan(
             check_ctx.accounts.append(own)
         for label, rank, name, their in further:
             try:
-                client.sign_in(their, label)
+                client.sign_in(their, label, may_ask=True)
             except AuthError as e:
                 accounts_note.append(f"account '{label}' could not sign in: {str(e)[:160]}")
                 continue
@@ -2492,6 +2526,10 @@ def _run_scan(
         left = client.seconds_left
         if left is not None and left < MIN_ENGINE_SECONDS:
             return limit_met(TimeLimitReached(client.max_seconds)).removeprefix("stopped — ")
+        if client.own_certificate() is not None:
+            # An engine makes its own TLS connections, and the scope proxy it
+            # runs behind cannot present a certificate for it.
+            return ENGINE_NEEDS_CERTIFICATE
         return NOT_ANSWERING if target_silent() else ""
 
     try:

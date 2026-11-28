@@ -15,7 +15,7 @@ the code; each section names the file it is drawn from.
 - [8a. Wrong sign-ins, on purpose](#8a-wrong-sign-ins-on-purpose)
 - [8b. A recorded flow, run again with one thing wrong](#8b-a-recorded-flow-run-again-with-one-thing-wrong)
 - [9. The browser as a witness: script rules and script-sent forms](#9-the-browser-as-a-witness-script-rules-and-script-sent-forms)
-- [10. Signing in with the scan's browser](#10-signing-in-with-the-scans-browser)
+- [10. Signing in](#10-signing-in)
 - [11. ZAP, attacking](#11-zap-attacking)
 - [12. What a finding keeps as proof](#12-what-a-finding-keeps-as-proof)
 
@@ -296,6 +296,14 @@ flowchart LR
 A refusal at any box is logged as a refused request with its reason; a halt
 ends the scan at that point.
 
+What a login carries beside its session (section 10) is applied at the last
+box but one, after the request was vetted and before it leaves, and to the
+target's own origin only: the answer to a Digest challenge, then the signature
+of a signing rule — which adds headers and changes nothing that was checked —
+and, on the connection, the client certificate. The connection still goes to
+the vetted address under the target's name, and the target's own certificate
+is verified as it is without one.
+
 One refusal comes before the policy is asked: where the environment of the
 process that scans names an outbound proxy for the target, the request is not
 sent (`RS_SCAN_ALLOW_ENV_PROXY`). The connection is held to the address the
@@ -321,6 +329,9 @@ found is kept, and the run says what it did not get to:
   until it answers once.
 
 A fourth limit is the scan's own session (`transport.py`, `_session_guard`).
+A token that is within a minute of the expiry it states, or that the target
+stops taking, is first renewed where the login has a refresh address (section
+10); only when that fails does what follows happen.
 A session that is lost and cannot be made again — credentials pasted for the
 target that it no longer takes, a token past the expiry it states, a login
 already repeated five times — ends the asking as a spent budget does: what a
@@ -347,7 +358,9 @@ round trip to the target rather than several:
   its requests down it one after another, as a browser does, instead of opening
   one (and, over HTTPS, negotiating TLS) for every request. The chain above
   still runs before each request. A kept connection is used only for the name
-  it was opened for and only while it leads to the address vetted for the
+  it was opened for — and the client certificate that was presented on it, so
+  one account's connection never carries another's request — and only while it
+  leads to the address vetted for the
   request at hand; a request with a body or a state-changing method (a login,
   a destructive probe) opens its own; and all of them are closed when the run
   ends. A kept connection the target has closed in the meantime is replaced,
@@ -391,10 +404,11 @@ flowchart LR
 |---|---|
 | Is scanning healthy right now? | **Scans** page, the strip above the list; `GET /api/system/scan-monitor` |
 | What is this scan doing? | Scan detail: the stage at work, every stage and how it stands, requests so far |
+| Is it waiting for somebody? | Scan detail, *Sign-in code*: a sign-in that asks for a code a person types stands still until it is typed there (section 10). Lists say "Waiting for a sign-in code" |
 | What did it send? | Scan detail, *Requests* (each request, live, with status and time); click a stage to filter |
 | Where did the time go? Where did it break off? | Scan detail, *Run* (the stored timeline) |
 | What did each check cover? | Scan detail, *Coverage* |
-| Who did what, when? | Audit log: `scan.plan`, `scan.approve`, `scan.queued`, `scan.reject`, `scan.start`, `scan.executed`, `scan.stop`, `scan.blocked`, `scan.killed`, `scan.interrupted` |
+| Who did what, when? | Audit log: `scan.plan`, `scan.approve`, `scan.queued`, `scan.reject`, `scan.start`, `scan.executed`, `scan.stop`, `scan.blocked`, `scan.killed`, `scan.interrupted`, `scan.sign_in_code` (who entered a code, never the code) |
 | Process logs | `riftscope.scan` logs each start and end at INFO: status, seconds, requests, findings, why partial |
 
 ### The monitor endpoint
@@ -459,6 +473,7 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 | Executor could not read the kill switch | `failed`, *Interrupted* | kept |
 | The scan's session was lost for good | `completed`, partial | kept; nothing more is asked |
 | Target answered nothing, or login failed | `failed` | none to keep |
+| A sign-in waited for a code a person types, and none came in time | `failed`, as a login that failed | none to keep |
 | Executor died (killed, crashed, host lost) | `failed`, *Interrupted* | kept, up to the last stage that ended: each stage writes down what it found as it ends (`scan_checkpoints`), and whoever closes the scan out stores it. What the stage at work had found so far is lost |
 | The run's own store failed | `failed` | kept, from the same checkpoints |
 
@@ -1066,7 +1081,194 @@ flowchart TD
 | Signed in or not | the crawl's browser starts each page with what a browser sign-in left in the page's storage (section 10). A target signed in to by a replayed request has a signed-in client and a browser that is a visitor: the views of an account are opened as such only with a browser sign-in |
 | What it does not see | what a script calls only after a click or a form being filled in, and the views nothing on the page names (a menu that is built when it is opened); the fields of a body; the operations of a GraphQL API, which all go to one address |
 
-## 10. Signing in with the scan's browser
+## 10. Signing in
+
+`api/app/scanning/auth.py`, `api/app/scanning/transport.py`,
+`api/app/target_auth.py`
+
+A target has one login, and each of its further accounts (section 8) has one
+of the same shapes. A login is a **method** and, beside it, up to four things
+it **carries**.
+
+| Method | What the scan does |
+|---|---|
+| None | asks as a visitor |
+| Request header, session cookie, API key | sends what was pasted on every request to the target's own origin |
+| Username and password | replays the sign-in — an HTML form or the JSON call a page makes; two pages; a one-time code — and carries the cookie or the bearer token it is answered with |
+| Sign in with a browser | has a browser of its own sign in (below) |
+| HTTP Digest | answers the target's Digest challenge on each request |
+| Client certificate only | presents the certificate, and nothing else |
+
+| Carried beside it | What the scan does |
+|---|---|
+| A client certificate | presents it on every connection to the target's own origin |
+| A signing rule | signs every request to the target's own origin |
+| A refresh address | renews a token before a whole sign-in is tried |
+| A code a person types | waits, at the sign-in, for a person to type the code on the scan's page |
+
+Every secret of these — a password, a pasted token, a refresh token, a
+signing secret, a certificate's key and its passphrase — is kept in one
+encrypted document on the login (`auth_secret_enc`, `app/crypto.py`), comes
+back from no route, and is masked in the request log, in findings and their
+proof, in screenshots and in what a model is shown. What is not secret is
+kept as the login's settings and shown: a signing rule without its key, and
+of a certificate what it says of itself (subject, issuer, end, fingerprint).
+A plan made before any of it changed is stale: a login's fingerprint is its
+method and the moment it was last saved (`plan_basis.py`), and every one of
+these is saved with the login.
+
+Not built: NTLM and Kerberos (below), WebAuthn and passkeys, a CAPTCHA, and a
+proxy or tunnel per target — which would undo the pin of a connection to the
+vetted address (section 3).
+
+### A token renewed
+
+`auth.py` (`AuthSession.refresh`, `refresh_due`), `transport.py`
+(`_session_guard`, `_log_in_again`, `_refresh_context`)
+
+A sign-in that is answered with an access token is often answered with a
+refresh token beside it; a token pasted for the target may be given one too.
+With a **refresh address** set, the scan renews the session with one request
+where it would otherwise sign in again — or, for pasted credentials, where it
+would have ended.
+
+```mermaid
+flowchart TD
+    a["Before a request:<br/>does the token say it ends<br/>within a minute?"] -->|yes| r
+    b["An answer that says<br/>logged out (401, the login page)"] --> r
+    c["The logged-in check<br/>no longer passes"] --> r
+    r["POST the refresh address:<br/>grant_type=refresh_token,<br/>the refresh token, the fields<br/>the settings name"] --> ok{"An access token<br/>in the answer?"}
+    ok -->|yes| n["It is what the scan sends now;<br/>a new refresh token replaces the old;<br/>both are masked, and so are the ones they replaced"]
+    ok -->|no| f["As without a refresh address:<br/>sign in again where the login can,<br/>else the session is lost"]
+    n --> again["The request that showed it<br/>is sent once more<br/>(not one with a body)"]
+```
+
+| What | Holds |
+|---|---|
+| The request | the standard OAuth2 form (`grant_type=refresh_token`), or the same fields as JSON; the refresh token under the name the settings give it. It carries the session's cookies where the address is the target's own, and never the access token it replaces |
+| Where it may go | it is a request of the login: vetted, counted, paced and logged like one. To the target's own host — or, for an address elsewhere (an identity provider), to a sign-in host the login's settings name, over https, and only that one address. The target's extra headers do not go there. For a target reached over https the refresh token is never sent over plain http, wherever the address is |
+| When | a token within 60 seconds of the `exp` it states; an answer that says logged out; a logged-in check that fails. A refresh that renewed nothing is not tried again for the same expiry, and an address that failed twice in a row is not asked until a sign-in brings a new refresh token |
+| A pasted header | goes on as it was written, with the new token where the old one stood (`Bearer <token>`, or the token alone) |
+| A path that answers 401 to everyone | is renewed for once, found to answer the new token the same way, and left alone after that |
+| Not covered | a session renewed by a cookie alone (no refresh token in a body), and a browser sign-in's token |
+
+### A client certificate
+
+`api/app/scanning/client_cert.py`, `transport.py` (`_certificate_for`,
+`KeptConnections`), `render.py`
+
+For a target that takes no connection without a certificate it knows. The
+certificate (PEM, with intermediates), its key and the key's passphrase are
+checked when they are saved: the key must be the certificate's own and the
+certificate must not have ended.
+
+| What | Holds |
+|---|---|
+| Where it is presented | on every connection of the scan's client to the target's own origin — scheme, host and port — over https: its requests, the sign-in, the logged-in check. Nowhere else: not to a sign-in host, not to the same name on another port |
+| The pin | is as it was. The connection goes to the vetted address with the target's name in `Host` and SNI, and the target's own certificate is verified against that name as before |
+| A kept connection | belongs to one certificate. A request that presents another, or none, opens its own |
+| The key | is used in memory. The TLS library reads it through a file that exists in memory only (`memfd`); where that is not to be had, through a file of this user's alone, removed at once |
+| A further account | presents its own certificate where it has one, else the target's — which is how a connection to this target is made at all |
+| Sent as nobody | still presents the target's certificate where it rides beside another method (it opens the door; the method says who came through). Where the certificate *is* the method, a request as nobody leaves it off, and an account without one of its own is not sent with it: otherwise "nobody reaches this" would be asked as the certificate's account. Such a request that gets no answer does not count towards "the target stopped answering" |
+| The scan's browser | presents it too (crawl, script rules, a browser sign-in). The certificate reaches the browser's process on its standard input and is in no file of it |
+| Nuclei and ZAP | are **not started**. An engine makes its own TLS connections through the scope proxy, which cannot present a certificate for it, and without one it would test something else than the scan does. The plan says so before it is approved; the engine's coverage says "not run" with that reason, and the scan is partial for it. A retest of a Nuclei finding on such a target is inconclusive for the same reason, never "fixed" |
+| A TLS probe | (the certificate and protocol checks) presents none: it reads what the target shows before it asks for one |
+
+### HTTP Digest
+
+`api/app/scanning/digest.py`, `transport.py` (`_egress_send`)
+
+A user name and a password that are never sent: the target answers 401 with
+a challenge, and each request answers the challenge with a hash (RFC 7616,
+and RFC 2617 before it). Computed with the standard library.
+
+| What | Holds |
+|---|---|
+| A challenge | is answered by sending the same request once more. The first was turned away before anything was done with it, so one with a body is sent again as well. Both are in the request log |
+| After it | each request carries its answer in advance, with the counter one higher, until the target says the nonce is stale and names a new one |
+| Refused | a 401 to an answer made with the nonce the target itself just named is the target not taking the credentials: it stands, and at the sign-in it fails the scan |
+| Verified | when an answered request is taken. The sign-in asks the logged-in check where there is one, else the target's own address once; an address that never asks leaves the session "not verified", and says so |
+| Supported | MD5, SHA-256, SHA-512-256 and their `-sess` forms; `qop=auth` and none; a hashed user name; `opaque`. Not `auth-int` alone. Held against the examples of RFC 7616 (3.9.1) and RFC 2617; the RFC's own SHA-512-256 example cannot be reproduced by an implementation that follows its text (erratum 4897) |
+| The engines | run without the Digest credentials — they can be handed a header, not a computation — and their coverage says so. The scan's browser's reads carry the answer the client computed for them |
+| NTLM and Kerberos | are not built. Neither can be done with what the project already depends on: NTLM signs a connection rather than a request, which the client's own connections (one per request with a body) do not fit, and Kerberos needs a ticket from a domain. No dependency was added for them |
+
+### A request signed as it leaves
+
+`api/app/scanning/signing.py`, `transport.py` (`_as_sent`)
+
+Some APIs take no request without a signature computed over the request. A
+login may be given a **signing rule**: choices from a fixed menu, not code.
+
+| Setting | Choices |
+|---|---|
+| Algorithm | `hmac-sha256`, `hmac-sha512` |
+| Parts, in the order chosen | `method` (upper case), `path` (as sent), `query` (as sent, without `?`), `body_hash` (SHA-256 of the body, hex), `timestamp`, `nonce` (32 hex digits, new for each request). At least one, each once |
+| Separator | `newline`, `none`, `pipe`, `colon`, `ampersand`, `space` |
+| Signature header | a header name; the signature as `hex` or `base64`, after an optional fixed prefix |
+| Timestamp | its header (required when it is signed), as `unix`, `unix_ms` or `iso8601` |
+| Nonce | its header (required when it is signed) |
+| Body hash header | optional: the body's SHA-256 in a header of its own |
+| Secret | text, or `hex` or `base64` to be decoded into the key. At least 8 bytes |
+
+The signed text is the parts' values joined by the separator; the signature
+is its HMAC under the secret.
+
+| What | Holds |
+|---|---|
+| When | last: after the address, the headers and the body of a request are settled and after it was vetted. The rule adds headers and nothing else, so what the scope checks saw is what is sent. A request that is refused is not signed |
+| Which requests | every request of the scan's client to the target's own origin — checks, crawl, sign-in, each of a pair sent together (its own nonce). Not one sent as nobody, and not one to another origin |
+| Refused when saved | a rule that names nothing to sign; anything outside the menu; a header that routes a request (`Host`); two uses of one header; and a rule whose fixed text holds the secret — as written, as hex or as base64 — since that is the one way such a rule could send it |
+| A further account | signs with its own rule where it has one, else with the target's |
+| The scan's browser | has its reads signed by the client. A write it sends with a body of its own (a recorded flow's) cannot be signed where the rule signs the body: it leaves unsigned, and is counted |
+| The engines | run without the signature, and their coverage says so: what they report is what an unsigned client reaches |
+
+### A sign-in that waits for a person
+
+`api/app/scanning/code_wait.py`, `auth.py` (`person_code`), `transport.py`
+(`wait_for_code`), `render_page.cjs` (`codeFor`), `routers/scans.py`
+(`POST /scans/{id}/sign-in-code`)
+
+A code sent by SMS or e-mail cannot be computed from a secret on file. A
+login whose settings say **the code comes from a person** makes the run stand
+still where the code is asked for, until someone types it on the scan's page.
+
+```mermaid
+sequenceDiagram
+    participant R as The run (executor)
+    participant T as Target
+    participant D as Database
+    participant A as API
+    participant P as A person, on the scan's page
+    R->>T: the user name and the password
+    T-->>R: a page that asks for a code (and the target sends one to the person)
+    R->>D: progress: waiting for a code, as which account, until when
+    A->>D: reads the progress
+    A-->>P: "Waiting for a sign-in code"
+    P->>A: the code (a person who may run scans; never an API token)
+    alt the API runs the scan itself
+        A->>R: handed over in memory
+    else a worker runs it
+        A->>D: left encrypted in scan_code_offers
+        R->>D: the next poll takes it and deletes the row
+    end
+    R->>T: the code
+    T-->>R: the session
+```
+
+| What | Holds |
+|---|---|
+| Which logins | a form or JSON login with a named code field, and a browser login: the scan's browser asks when a page shows a field for a code, or where a recorded login typed one. Only where the settings say so — a page with some field named "code" is not a reason to stop a scan and wait |
+| The wait | is bounded: `RS_SIGN_IN_CODE_WAIT_SECONDS`, ten minutes unless set otherwise. With no code by then the sign-in fails, and the scan fails as with any refused sign-in |
+| A code turned down | where the page asks for the code again (an HTML form shows its field again, or so does a page the scan's browser looks at), the person is asked again, with a new wait, and the scan's page says the last code was not accepted (`waiting_again`). Three codes in all; then the sign-in fails and says so. A JSON login and a recorded login send the one code they were given, and a code computed from a secret is never sent twice |
+| What ends it sooner | what ends a run: the kill switch, a stop of the scan, a withdrawn authorization, an executor that shuts down, and the scan's own time limit, which goes on running. Nothing is sent while it waits |
+| Who may type it | a signed-in person with the right to run scans, of an organization that may see the scan. An API token is refused. A scan that is not waiting takes no code |
+| The code | is never written to the audit log (which says who entered one, and for which account), the request log or the process log. On its way to a worker it stands encrypted in `scan_code_offers` until the worker's next poll, which deletes the row; a row nobody took goes with the scan, or after fifteen minutes. In the run it is held for the login it was typed for, masked in that login's log lines, and dropped |
+| Again | the scan asks again whenever it signs in again: after a lost session, and once for each further account that signs in this way |
+| Left out | the checks that open a second session of an account (session handling, wrong sign-ins, signing in again after a write) leave such an account out, and say so: each would wait for a person, and a wait nobody answered would read as an account that was locked |
+| Not here | *Test login* and a retest do not wait: a login that needs a person says so there. A scheduled scan of such a target needs someone at hand, which its plan says |
+| Not covered | a CAPTCHA (a person would have to be shown the page), a push approval, a passkey |
+
+### Signing in with the scan's browser
 
 `api/app/scanning/auth.py`, `api/app/scanning/transport.py` (`admit_login`),
 `api/app/scanning/render_page.cjs` (`login`), `api/app/scanning/login_steps.py`
@@ -1099,6 +1301,8 @@ sequenceDiagram
 | A sign-in host | is in the login browser's scope only, and only while it signs in. The scan's own scope is unchanged: a check that asks for it is refused |
 | What is written down | the address of each request without its query; never a body. The password, the code and the session are masked everywhere, as for any login |
 | The session | the cookies of the target's own host and a bearer token its pages sent; verified by the logged-in check the scan's client then makes itself |
+| A code | from the secret of an authenticator, typed where a page shows a field for one — or, for a login whose code a person types, asked for at that moment and waited for (above) |
+| A client certificate | the account's own, presented by what sends the browser's requests |
 | A recorded login | plain steps only, checked when it is saved; a step that runs script refuses it; typed secrets are placeholders |
 | Lost | the session is signed in to again, by a new browser, within the same bounds as a form login |
 

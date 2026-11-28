@@ -525,6 +525,9 @@ def _signs_in(client: ScopedHttpClient, account: Account, base_url: str) -> bool
     spec = getattr(account.session, "spec", None)
     if spec is None or not getattr(spec, "is_form", False):
         return None
+    if getattr(spec, "code_from_person", False):
+        # Signing in again would need a person to type a code: not asked.
+        return None
     fresh = AuthSession(spec, base_url)
     try:
         client.sign_in(fresh, f"{account.label} (signing in again)")

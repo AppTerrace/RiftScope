@@ -653,6 +653,26 @@ class ScanLiveProgress(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class ScanCodeOffer(Base):
+    """A code a person typed for a scan that waits for one at its sign-in, on
+    its way to the run (app/scanning/code_wait.py).
+
+    Only for a scan run by another process than the one that took the code:
+    the executor's poll reads the row, hands the code to the run and deletes
+    it. The code is encrypted while it stands here — for the seconds between
+    two polls — and is kept nowhere else: not in the audit log, not in the
+    request log. A row nobody took goes when the scan ends, and after a
+    quarter of an hour whatever became of the scan."""
+
+    __tablename__ = "scan_code_offers"
+
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), primary_key=True
+    )
+    code_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    offered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ScanCheckpoint(Base):
     """What one stage of a running scan found, written as the stage ends.
 

@@ -104,6 +104,12 @@ class TargetAuthKind(StrEnum):
     # Sign in with the scan's own browser (a page built by script, single
     # sign-on), then carry the session it was given.
     BROWSER = "browser"
+    # HTTP Digest: a user name and a password, answered to each challenge of
+    # the target's by a hash (app/scanning/digest.py).
+    DIGEST = "digest"
+    # A client certificate (mutual TLS) and nothing beside it. A certificate
+    # may also ride beside any of the kinds above (app/scanning/client_cert.py).
+    CERTIFICATE = "certificate"
 
 
 class TestClass(StrEnum):

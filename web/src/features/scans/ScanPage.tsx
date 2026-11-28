@@ -32,6 +32,7 @@ import type { ScanPageData, ScanSummary } from "@/lib/types_scans";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { useNow } from "@/lib/useNow";
 import { LiveRun, LiveStages } from "./LiveRun";
+import { SignInCodePrompt } from "./SignInCodePrompt";
 import { checkNames, notInPlan, planFacts } from "./planFacts";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { scanPollInterval, scanStatusLabel } from "./queue";
@@ -168,6 +169,8 @@ export function ScanPage() {
             <PlanUnderReview scan={scan} windowEnd={project.data?.window_end} />
           ) : underWay ? (
             <>
+              {/* A sign-in that waits for a person comes first: the run stands still for it. */}
+              <SignInCodePrompt scan={scan} />
               {scan.status === "queued" ? (
                 <QueuedNotice scan={scan} />
               ) : (

@@ -64,7 +64,7 @@ Start one from **Scans** or from the target's page.
 | **Profile** | *Quick* reports High and Critical findings only. *Full* reports every severity. *Focus* tests the API functions you approved from a specification. |
 | **Intensity** | *Passive* reads the base page: a handful of requests. *Active* (the default) adds error and reflection probes. *Thorough* adds directory enumeration at a higher rate. |
 | **Engines** | Nuclei and ZAP beside the built-in checks, where the license and the installation have them. |
-| **Sign-in** | Set on the target: none, a header, a cookie, an API key, a form login, or a sign-in in a browser. Further accounts let the scan test what one user can see of another's. |
+| **Sign-in** | Set on the target: none, a header, a cookie, an API key, a form login, a sign-in in a browser, HTTP Digest, or a client certificate. Further accounts let the scan test what one user can see of another's. |
 
 A *Focus* scan needs a description of the API: on the target's page, open
 the **Function catalog** and paste or upload one. OpenAPI, Postman, a
@@ -79,6 +79,18 @@ RiftScope then shows the **plan**: the checks it will run, an estimate of the
 requests it will send, and anything it will leave out and why. Nothing has
 been sent at this point.
 
+A sign-in can carry more than its method. Each is a switch under the
+target's **Login**, and each says what it does behind its ⓘ.
+
+| Setting | For |
+|---|---|
+| **Client certificate (mutual TLS)** | A target that takes no connection without a certificate. Choose the certificate and its key as PEM files. Nuclei and ZAP cannot be given a certificate: a scan of such a target does not start them, and its plan and its result say so. |
+| **Sign every request** | An API that checks a signature on each request. Choose what is signed, in which order, and the header it goes in; the secret is never sent. Nuclei and ZAP run without the signature. |
+| **Renew the token with a refresh token** | A token that ends during a scan. The scan renews it at the refresh address before it signs in again. |
+| **The code comes from: a person** | A sign-in that sends a code by SMS or e-mail. See *A scan that waits for a code* below. |
+
+A stored secret is never shown again. Leave its field empty to keep it.
+
 ## 4. Approve it
 
 The plan waits in **Approvals**. Whoever approves it is recorded on the scan.
@@ -91,6 +103,28 @@ checked again at the moment it starts.
 **The kill switch** (on the Scans page) halts all scanning at once. What the
 scans had found is kept. Resuming is for a Lead or an Admin, or whoever
 halted it.
+
+### A scan that waits for a code
+
+A target whose sign-in sends a code to a person makes the scan stop at the
+sign-in and wait. Its page then shows **Sign-in code**, the account it signs
+in as, and the time that is left.
+
+1. Read the code where it was sent (the phone or the mailbox of that
+   account).
+2. Type it under **Sign-in code** and choose **Send code**. This is for a
+   signed-in person who may run scans; an API token cannot do it.
+3. The scan signs in and goes on.
+
+If the target turns the code down, the page asks for the code again and says
+*The last code was not accepted*. Three codes can be tried; then the sign-in
+fails.
+
+The scan waits ten minutes unless your administrator set another time. With
+no code by then the sign-in fails, and the scan with it; **Stop** ends it
+sooner. The code is passed to the scan and is not kept. A scan asks again if
+it has to sign in again, and once for each further account that signs in
+this way — so a scheduled scan of such a target needs someone at hand.
 
 ## 5. Read the result
 

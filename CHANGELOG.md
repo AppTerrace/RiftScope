@@ -175,6 +175,25 @@ built before versions were released is in `README.md`, *Build phases*.
   attached file read, findings exported as SARIF (once an hour per person and
   thing read), and every download of a report, with its version and whether
   it was a draft. A finding's history still shows only what changed.
+- **More ways for a scan to sign in.** A target's login, and each further
+  account's, may now carry a **client certificate** (mutual TLS), a **signing
+  rule** that signs every request (an HMAC over parts you choose, from a
+  fixed menu), and a **refresh address** that renews a token before the scan
+  signs in again. Two methods are new: **HTTP Digest** and a client
+  certificate alone. Every new secret is stored encrypted, never returned,
+  masked wherever the others are, and makes a waiting plan stale when it
+  changes. Nuclei and ZAP are not started against a target with a client
+  certificate, and run without a signature or a Digest answer; the plan and
+  the result say so. NTLM, Kerberos, passkeys, a CAPTCHA and a proxy per
+  target are not built.
+- **A sign-in that needs a person.** A login whose code is sent by SMS or
+  e-mail can say that a person types it. The scan then waits at the sign-in,
+  its page shows **Sign-in code**, and someone who may run scans types the
+  code there (an API token cannot). A code the target turns down is asked for
+  again, and the page says so: three codes in all. The wait is ten minutes
+  unless `RS_SIGN_IN_CODE_WAIT_SECONDS` says otherwise; a Stop, the kill
+  switch and the scan's time limit end it sooner. The code is never logged or
+  kept.
 - **Three more things a scan reports**, each read-only: a session token that
   says it is good for more than a day; a session token kept in the page's
   storage, where any script reads it; a page that is refused to another
