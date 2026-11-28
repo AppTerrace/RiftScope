@@ -1,13 +1,18 @@
 """JavaScript libraries a page loads, by the version they announce, and the
 known vulnerabilities of that version.
 
-A library is identified two ways, neither of which runs it:
+A library is identified three ways, none of which runs it:
 
   - by the URL it is loaded from (``/jquery-1.12.4.min.js``,
     ``/ajax/libs/lodash.js/4.17.15/lodash.min.js``, ``jquery@3.4.1``) — which
     also works for a CDN the scan may not request;
   - by the banner comment the library's build writes into the file, when the
-    file is on the target itself and was fetched (a bundle may hold several).
+    file is on the target itself and was fetched (a bundle may hold several);
+  - by the source map such a file names, when the target serves it: the
+    banners in the original text it carries, and the versions a package
+    manager writes into its paths (:func:`from_source_map`). A library
+    bundled into the application's own file, its banner stripped, is found
+    this way.
 
 The versions are matched against :data:`BUILTIN_FEED`, a short list of
 long-standing flaws in the libraries most often left behind, in the shape of
@@ -20,6 +25,7 @@ page reaches it: a human confirms.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
@@ -489,3 +495,73 @@ def looks_like_source_map(body: str) -> bool:
         and '"version"' in head
         and ('"sources"' in body or '"mappings"' in body)
     )
+
+
+# How much of a source map is read for libraries: so many of its sources, and
+# of the original texts it carries.
+MAX_MAP_SOURCES = 2000
+# A package's version, as npm writes one: three numbers and a pre-release tag.
+_PACKAGE_VERSION = r"(\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.]{1,40})?)"
+# pnpm keeps each package under its name and version (a scope's slash written
+# as "+"), and Yarn's cache names a package's archive the same way. npm and a
+# bundler's own paths say node_modules/<name>/ — a name, and no version.
+_PNPM_PATH = re.compile(
+    r"node_modules/\.pnpm/(@?[a-z0-9][a-z0-9._~-]{0,100}(?:\+[a-z0-9][a-z0-9._~-]{0,100})?)@"
+    + _PACKAGE_VERSION
+    + r"(?=[_(/]|$)"
+)
+# Yarn: <name>-npm-<version>-<checksum, ten hex digits>-<cache key>.zip, or a
+# folder of that name without the cache key when the package is unplugged.
+_YARN_PATH = re.compile(
+    r"\.yarn/(?:cache|unplugged)/([a-z0-9][a-z0-9._~-]{0,100})-npm-"
+    + _PACKAGE_VERSION
+    + r"-[0-9a-f]{10}(?:-[0-9a-f]{6,64}\.zip/|/)"
+)
+
+
+def _package(name: str, version: str, source: str) -> Library:
+    """A package by its npm name, as the library a check knows it as where it
+    knows it ("angular" on npm is AngularJS)."""
+    for lib in _LIBRARIES:
+        if name == lib.name or name in lib.files or name in lib.folders:
+            return Library(lib.name, lib.shown, version, source)
+    return Library(name, name, version, source)
+
+
+def from_source_map(text: str) -> list[Library]:
+    """The libraries a source map says its script was built from, each with
+    its version: from the banner comment in the original text the map
+    carries (``sourcesContent``), or from a package's path where the package
+    manager writes the version into it (pnpm, Yarn). A library named with no
+    version (``node_modules/lodash/lodash.js``) is not one: there is nothing
+    to hold against a list of affected versions. One library is reported
+    once, its banner before its path."""
+    try:
+        doc = json.loads(text)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(doc, dict):
+        return []
+    sources = doc.get("sources")
+    contents = doc.get("sourcesContent")
+    found: dict[str, Library] = {}
+    for body in contents[:MAX_MAP_SOURCES] if isinstance(contents, list) else []:
+        if isinstance(body, str):
+            for lib in from_banner(body):
+                found.setdefault(
+                    lib.name,
+                    Library(
+                        lib.name, lib.shown, lib.version, "the banner comment in its source map"
+                    ),
+                )
+    for path in sources[:MAX_MAP_SOURCES] if isinstance(sources, list) else []:
+        if not isinstance(path, str) or len(path) > 1000:
+            continue
+        lowered = path.replace("\\", "/").lower()
+        m = _PNPM_PATH.search(lowered) or _YARN_PATH.search(lowered)
+        if m is None:
+            continue
+        name = m.group(1).replace("+", "/")
+        lib = _package(name, m.group(2), "a package path in its source map")
+        found.setdefault(lib.name, lib)
+    return list(found.values())

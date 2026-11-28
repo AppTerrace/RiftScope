@@ -642,6 +642,148 @@ def test_an_exposed_source_map_is_reported_and_a_missing_one_is_not() -> None:
     assert _only(_run(TestClass.CLIENT_SCRIPTS, _files(pages))[0]).endpoint == "/maps/app.map"
 
 
+def _bundle_site(jquery: str, lodash_path: str):
+    """An application whose own script bundles jQuery and Lodash, their banners
+    stripped by the minifier, and whose source map the server hands out."""
+    source_map = json.dumps(
+        {
+            "version": 3,
+            "file": "app.3f9a1c2e.js",
+            "sources": [
+                "webpack:///./node_modules/jquery/dist/jquery.js",
+                f"webpack:///./{lodash_path}",
+                "webpack:///./src/main.ts",
+            ],
+            "sourcesContent": [
+                f"/*!\n * jQuery JavaScript Library v{jquery}\n * https://jquery.com/\n */\n"
+                "(function(){})();",
+                "/** lodash, its banner left out of this copy */ var _ = {};",
+                "import $ from 'jquery';\n$('#app').text('hi');",
+            ],
+            "mappings": "AAAA",
+        }
+    )
+    return _files(
+        {
+            "/": _html('<html><script src="/assets/app.3f9a1c2e.js"></script></html>'),
+            "/assets/app.3f9a1c2e.js": _js(
+                "!function(){var a=1}();\n//# sourceMappingURL=app.3f9a1c2e.js.map\n"
+            ),
+            "/assets/app.3f9a1c2e.js.map": (200, {"Content-Type": "application/json"}, source_map),
+        }
+    )
+
+
+def test_a_library_bundled_into_the_applications_own_script_is_read_from_its_source_map() -> None:
+    site = _bundle_site("3.4.1", "node_modules/.pnpm/lodash@4.17.15/node_modules/lodash/lodash.js")
+    found, client = _run(TestClass.CLIENT_SCRIPTS, site)
+    by_param = {f.param: f for f in found}
+    assert set(by_param) == {"js-library:jquery", "js-library:lodash", "source-map"}
+    jquery = by_param["js-library:jquery"]
+    # Filed under the script it is bundled into, as a library read from the
+    # script itself is; its banner in the map is as good as the file's own.
+    assert jquery.title == "Known-vulnerable JavaScript library: jQuery 3.4.1"
+    assert (jquery.endpoint, jquery.confidence, jquery.cwe) == (
+        "/assets/app.*.js",
+        Confidence.HIGH,
+        "CWE-1395",
+    )
+    assert {"CVE-2020-11022", "CVE-2020-11023"} <= set(jquery.cve.split(", "))
+    assert "CVE-2019-11358" not in jquery.cve  # fixed in 3.4.0
+    assert "source map /assets/app.3f9a1c2e.js.map" in jquery.evidence
+    # A version the package manager wrote into a path: the confidence of a
+    # version read from a file's name, a lead until someone confirms it.
+    lodash = by_param["js-library:lodash"]
+    assert (lodash.endpoint, lodash.confidence) == ("/assets/app.*.js", Confidence.MEDIUM)
+    assert {"CVE-2020-8203", "CVE-2021-23337"} <= set(lodash.cve.split(", "))
+    _agrees(jquery)
+    _agrees(lodash)
+    # Plain GETs of the target's own files: the page, the script, its map.
+    assert [(r.method, urlsplit(r.url).path) for r in client.records] == [
+        ("GET", "/"),
+        ("GET", "/assets/app.3f9a1c2e.js"),
+        ("GET", "/assets/app.3f9a1c2e.js.map"),
+    ]
+
+
+def test_a_patched_library_or_one_named_without_a_version_is_not_reported() -> None:
+    site = _bundle_site("3.7.1", "node_modules/lodash/lodash.js")
+    found, _ = _run(TestClass.CLIENT_SCRIPTS, site)
+    assert [f.param for f in found] == ["source-map"]
+
+
+def test_libraries_are_read_from_a_source_map_by_banner_and_by_versioned_path() -> None:
+    def read(sources=(), contents=()):
+        doc = {"version": 3, "sources": list(sources), "mappings": ""}
+        if contents:
+            doc["sourcesContent"] = list(contents)
+        return [(x.name, x.shown, x.version) for x in jslibs.from_source_map(json.dumps(doc))]
+
+    assert read(["../node_modules/.pnpm/@babel+core@7.22.5/node_modules/@babel/core/x.js"]) == [
+        ("@babel/core", "@babel/core", "7.22.5")
+    ]
+    assert read([".yarn/cache/minimist-npm-1.2.5-ced0e1f617-b77b8590.zip/node_modules/x.js"]) == [
+        ("minimist", "minimist", "1.2.5")
+    ]
+    # pnpm writes a package's peers after its version.
+    assert read(["node_modules/.pnpm/angular@1.6.9_jquery@3.4.1/node_modules/angular/a.js"]) == [
+        ("angularjs", "AngularJS", "1.6.9")
+    ]
+    assert read(["webpack:///./node_modules/jquery/dist/jquery.js"]) == []  # a name, no version
+    assert read([f"node_modules/.pnpm/jquery@3.4.{'1' * 5000}/node_modules/jquery/x.js"]) == []
+    # What the original text says of itself outranks a path.
+    both = read(
+        ["node_modules/.pnpm/jquery@3.4.0/node_modules/jquery/dist/jquery.js"],
+        ["/*! jQuery v3.4.1 | (c) JS Foundation and other contributors */"],
+    )
+    assert both == [("jquery", "jQuery", "3.4.1")]
+    assert jslibs.from_source_map("not json") == []
+    assert jslibs.from_source_map('["a list"]') == []
+
+
+def test_a_bundled_package_the_imported_feed_knows_is_matched_against_it() -> None:
+    feed = CveFeed(
+        [
+            {
+                "cve": "CVE-2021-44906",
+                "product": "minimist",
+                "severity": "critical",
+                "cwe": "CWE-1321",
+                "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                "summary": "Minimist before 1.2.6 is vulnerable to prototype pollution.",
+                "version_end_excluding": "1.2.6",
+            }
+        ]
+    )
+    for version, reported in (("1.2.5", True), ("1.2.6", False)):
+        site = _files(
+            {
+                "/": _html('<html><script src="/main.js"></script></html>'),
+                "/main.js": _js("var a;\n//# sourceMappingURL=main.js.map\n"),
+                "/main.js.map": (
+                    200,
+                    {"Content-Type": "application/json"},
+                    json.dumps(
+                        {
+                            "version": 3,
+                            "sources": [
+                                f"node_modules/.pnpm/minimist@{version}/node_modules/minimist/index.js"
+                            ],
+                            "mappings": "",
+                        }
+                    ),
+                ),
+            }
+        )
+        found = run_check(
+            TestClass.CLIENT_SCRIPTS, _client(site), BASE, CheckContext(cve_feed=feed)
+        )
+        hits = [f for f in found if f.param == "js-library:minimist"]
+        assert bool(hits) is reported, version
+        if reported:
+            assert hits[0].cve == "CVE-2021-44906" and hits[0].severity == Severity.CRITICAL
+
+
 def test_scripts_are_read_once_per_run_and_only_so_many() -> None:
     scripts = "".join(
         f'<script src="/js/{i}.js"></script>' for i in range(c.MAX_SCRIPT_FETCHES + 6)
