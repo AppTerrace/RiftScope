@@ -946,20 +946,76 @@ class RequestLog:
         )
 
 
-def live_request_writer(sessionmaker) -> tuple[Callable[[ScanRequest], None], Callable[[], None]]:
-    """A writer that commits each request in its own session, so the log can be
-    watched while the scan's own transaction is still open. Returns (write, close)."""
-    ldb = sessionmaker()
+# The request log is written a few rows at a time: as many as this, or
+# whatever has gathered once this long has passed since the last write. A
+# commit a request was one round trip to the database for every round trip
+# to the target; a scan of 50,000 requests made 50,000 of them. The log is
+# still there to watch while the scan runs, a second behind.
+REQUEST_LOG_BATCH = 25
+REQUEST_LOG_SECONDS = 1.0
 
-    def write(row: ScanRequest) -> None:
+
+def _again(row: ScanRequest) -> ScanRequest:
+    """A fresh row holding what ``row`` holds: one a failed flush left in an
+    unusable state is not added to the session a second time."""
+    return ScanRequest(
+        scan_id=row.scan_id,
+        seq=row.seq,
+        check=row.check,
+        method=row.method,
+        url=row.url,
+        allowed=row.allowed,
+        status=row.status,
+        reasons=row.reasons,
+        elapsed_ms=row.elapsed_ms,
+    )
+
+
+def live_request_writer(sessionmaker) -> tuple[Callable[[ScanRequest], None], Callable[[], None]]:
+    """A writer that commits the requests in a session of its own, a few at a
+    time (``REQUEST_LOG_BATCH``, ``REQUEST_LOG_SECONDS``), so the log can be
+    watched while the scan's own transaction is still open. Returns (write,
+    close); ``close`` writes what is left."""
+    ldb = sessionmaker()
+    pending: list[ScanRequest] = []
+    lock = threading.Lock()
+    last = time.monotonic()
+
+    def flush() -> None:
+        nonlocal last
+        rows, pending[:] = list(pending), []
+        last = time.monotonic()
+        if not rows:
+            return
         try:
-            ldb.add(row)
+            ldb.add_all(rows)
             ldb.commit()
+            return
         except Exception:  # the log must never break the scan
             ldb.rollback()
-            log.exception("could not record scan request %s#%s", row.scan_id, row.seq)
+        # One row the database refuses must not cost the others of its batch:
+        # they are written again one at a time, and the one that fails is
+        # the one left out.
+        for row in rows:
+            try:
+                ldb.add(_again(row))
+                ldb.commit()
+            except Exception:
+                ldb.rollback()
+                log.exception("could not record scan request %s#%s", row.scan_id, row.seq)
 
-    return write, ldb.close
+    def write(row: ScanRequest) -> None:
+        with lock:
+            pending.append(row)
+            if len(pending) >= REQUEST_LOG_BATCH or time.monotonic() - last >= REQUEST_LOG_SECONDS:
+                flush()
+
+    def close() -> None:
+        with lock:
+            flush()
+        ldb.close()
+
+    return write, close
 
 
 # A request the client declined by design, not one the check lost.

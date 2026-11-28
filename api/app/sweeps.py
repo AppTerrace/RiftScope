@@ -70,8 +70,42 @@ def _scan_watch(db: Session) -> int:
     return len(dispatch.reap(get_sessionmaker()))
 
 
+# Rows of the request log removed in one pass, so that a first run on an old
+# installation does not hold a lock for minutes.
+_PRUNE_ROWS = 50_000
+
+
+def _request_log_retention(db: Session) -> dict[str, int]:
+    """Remove the request log of scans that ended more than
+    ``RS_SCAN_REQUEST_LOG_DAYS`` ago. The scan, its coverage, its timeline
+    and its findings' proof stay: only the row a request is gone."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import delete, select
+
+    from app.config import get_settings
+    from app.models import Scan, ScanRequest
+
+    days = get_settings().scan_request_log_days
+    if days <= 0:
+        return {"removed": 0}
+    before = datetime.now(UTC) - timedelta(days=days)
+    old = (
+        select(ScanRequest.id)
+        .join(Scan, Scan.id == ScanRequest.scan_id)
+        .where(Scan.finished_at.is_not(None), Scan.finished_at < before)
+        .limit(_PRUNE_ROWS)
+    )
+    ids = list(db.scalars(old))
+    if ids:
+        db.execute(delete(ScanRequest).where(ScanRequest.id.in_(ids)))
+    db.commit()
+    return {"removed": len(ids)}
+
+
 Job = Callable[[Session], Any]
 JOBS: dict[str, Job] = {
+    "request_log_retention": _request_log_retention,
     "risk_acceptance": _risk_acceptance,
     "suppression_expiry": _suppression_expiry,
     "tracker_sync": _tracker_sync,

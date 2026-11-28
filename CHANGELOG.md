@@ -62,6 +62,15 @@ built before versions were released is in `README.md`, *Build phases*.
   checked again; approving that notes the doubt on the finding and changes
   neither its state nor its rating. Marking a finding a false positive is a
   person's own act.
+- The request log of a scan is written a few rows at a time (a second
+  behind the scan at most) in place of one commit a request, and the log of
+  a scan that ended more than 180 days ago is removed
+  (`RS_SCAN_REQUEST_LOG_DAYS`; `0` keeps it). What a finding keeps as proof
+  is not part of the log and stays.
+- ZAP's spider no longer follows links named for what asking for them does
+  (`/cart/add`, `?delete=1`), which the built-in crawl always left alone. A
+  Nuclei template that writes another site's name into its `Host` header is
+  held back as a template for another host.
 - The "Signed-in user" recipe of *Attack as* runs Thorough's checks at four
   requests a second, not eight: at eight a sign-in in the scan's browser was
   seen to fail.

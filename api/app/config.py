@@ -138,6 +138,11 @@ class Settings(BaseSettings):
     # NO_PROXY), the scan's requests are refused, and say so. True lets a scan
     # go through that proxy knowingly, as it silently did before.
     scan_allow_env_proxy: bool = False
+    # How long the request log of a finished scan is kept, in days (0 keeps
+    # it for good). Every request a scan sends is a row; a year of scans is
+    # tens of millions. What a finding keeps as its proof is not part of the
+    # log and stays with the finding.
+    scan_request_log_days: int = Field(default=180, ge=0, le=3650)
     # Addresses no scan of this installation may reach, whatever a project's
     # Rules of Engagement switches say: networks in CIDR form, separated by
     # commas ("10.0.0.0/8, 192.168.50.0/24, fd00::/8"). A project's switch
