@@ -23,8 +23,8 @@ Four things hold whatever you do:
 | Role | Can |
 |---|---|
 | **Admin** | Everything, including users, licensing and the installation. |
-| **Lead** | Manage projects and targets, verify ownership, run and approve scans, triage findings, accept risk, generate reports, resume after a halt. |
-| **Tester** | Run and approve scans, triage findings, add findings by hand, generate reports. |
+| **Lead** | Manage projects and targets, verify ownership, run and approve scans, triage findings, accept risk, remove a finding a person wrote, generate reports, resume after a halt. |
+| **Tester** | Run and approve scans, triage findings, add findings by hand, edit and add to findings, attach files, import other tools' results, generate reports. |
 | **Developer** | Read findings and reports; work on the findings assigned to them (start fixing, claim the fix). |
 | **Client viewer** | Read the projects, findings and reports of their own organization. Nothing else. |
 
@@ -128,6 +128,69 @@ Each finding keeps the request and the answer that showed it, so that it can
 be shown to the person who has to fix it. A later scan says of each earlier
 finding whether it was **reported again**, is **no longer observed**, or was
 **not checked** this time.
+
+### Writing on a finding
+
+**More → Edit** on a finding's page.
+
+- A finding **a person wrote** (by hand, or imported) can be rewritten: its
+  title, description, evidence, CWE, CVE, OWASP category, address, parameter
+  and severity. A severity that comes from a confirmed CVSS 4.0 vector is
+  changed by confirming another vector.
+- A finding **an engine filed** keeps what the engine observed. You add to
+  it, and may give it a title of your own; the engine's title stays on the
+  finding and in the report.
+- To any finding you add **steps to reproduce**, the **impact**, a
+  **remediation** (reports then print yours in place of the generated advice
+  and say a tester wrote it), **references**, and the **testing-guide case**
+  it belongs to (`WSTG-INPV-05`); the coverage matrix counts the finding for
+  that case.
+
+Every change is listed under **History** with what was changed, and kept in
+the audit log with what each field was and became. Secrets typed into the
+evidence or the steps are masked when they are saved.
+
+**Attachments** on the Details tab takes PNG and JPEG pictures, PDFs, text
+files and HAR recordings, 15 MB each and 20 a finding, each with a caption.
+The technical report prints the pictures as evidence figures. A file is kept
+as it was uploaded, with its SHA-256: nothing inside it is masked, so take
+sessions and passwords out of a recording before you attach it. Whoever may
+read the finding, a client viewer too, may download its attachments.
+
+**Rating → CVSS 3.1 by a tester** opens a calculator. The score is printed
+in reports beside the CVSS 4.0 rating, which stays the finding's severity.
+
+**More → Remove** takes a finding a person wrote out of the lists and the
+reports. A Lead or an Admin does it, signed in, with a reason that the audit
+log keeps. An engine's finding is not removed: mark it a false positive.
+
+### Importing other tools' results
+
+**Import** on a target's **Findings** panel takes one file:
+
+| Tool | File |
+|---|---|
+| Burp Suite | The issues export (XML), with requests and responses in base64. |
+| ZAP | The JSON or the XML report. |
+| Nuclei | JSON lines (`-jsonl`), or the array of `-json-export`. |
+| Nessus | The `.nessus` export. |
+
+The answer counts every result of the file:
+
+- **Imported**: a new finding. It says which tool it came from and who
+  imported it, and counts as a tester's own entry: established, not a lead.
+  The engine has no check to retest it with.
+- **Already known**: the target has a finding at the same address, for the
+  same parameter and weakness. Nothing is added; the finding notes that the
+  tool reported it too.
+- **Not this target's**: the result is on another host. It is not imported,
+  and the hosts are named.
+- **Refused**: the result could not be read as a finding, with the reason.
+  Nessus results rated *None* are the scanner's notes about the host and
+  are refused.
+
+A file over 30 MB or 5,000 results is refused whole. Nothing is sent to the
+target: an import reads the file.
 
 ## 7. Report
 

@@ -141,9 +141,11 @@ export const api = {
   patch: <T>(p: string, b?: unknown) => request<T>("PATCH", p, b),
   /** JSON PUT (distinct from `put`, which is a multipart file upload). */
   putJson: <T>(p: string, b?: unknown) => request<T>("PUT", p, b),
-  del: <T>(p: string) => request<T>("DELETE", p),
+  /** DELETE; `b` is a JSON body where the route asks for one (a reason). */
+  del: <T>(p: string, b?: unknown) => request<T>("DELETE", p, b),
   put: <T>(p: string, f: File, fields?: Record<string, string | string[]>) => upload<T>("PUT", p, f, fields),
-  postFile: <T>(p: string, f: File) => upload<T>("POST", p, f),
+  postFile: <T>(p: string, f: File, fields?: Record<string, string | string[]>) =>
+    upload<T>("POST", p, f, fields),
   /** PUT raw bytes: one piece of a file sent in pieces. */
   putBytes: async <T>(p: string, bytes: Blob) => (await sendBody<T>("PUT", p, bytes, "application/octet-stream")).data,
   /** POST form fields, with no file. */

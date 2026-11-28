@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.responses import JSONResponse
 from sqlalchemy import String, and_, case, cast, func, not_, or_, select
 
-from app import audit, entitlements, notify, sarif, triage
+from app import audit, entitlements, finding_text, notify, sarif, triage
 from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require, require_any
@@ -63,7 +63,7 @@ from app.schemas import (
     RiskAcceptIn,
     SeverityConfirmIn,
 )
-from app.scoping import get_project_or_404, get_target_or_404, visible_projects
+from app.scoping import get_project_or_404, get_target_or_404, is_restricted, visible_projects
 from app.serializers import finding_out, finding_row_out, resolution_guide_out, run_ref_out
 
 router = APIRouter(tags=["findings"])
@@ -340,6 +340,8 @@ def _queue(
                     column.ilike(pattern, escape="\\")
                     for column in (
                         Finding.title,
+                        # The title a person gave an engine's finding.
+                        Finding.title_override,
                         Finding.cwe,
                         Finding.cve,
                         Finding.endpoint,
@@ -645,6 +647,11 @@ def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOu
     out.last_seen_by = run_ref_out(runs.get(finding.last_scan_id) if finding.last_scan_id else None)
     apk = ApkScope(db, {finding.target_id} if finding.engine == ScanEngine.APK else set())
     out.latest_run = latest_run(finding, latest_scans(db, {finding.target_id}), apk)
+    if finding.imported_by and not is_restricted(user):
+        # Who imported it, by name: the team's, not the client's, to read.
+        out.imported_by_name = (
+            db.scalar(select(User.name).where(User.id == finding.imported_by)) or "A team member"
+        )
     return out
 
 
@@ -668,8 +675,22 @@ _HISTORY_DETAILS = frozenset(
         "expired_on",
         "provider",
         "key",
+        # A change to its text, a file attached or removed, a CVSS 3.1 rating
+        # (app/routers/finding_work.py), and another tool's result that named
+        # it (app/routers/finding_import.py).
+        "filename",
+        "caption",
+        "size",
+        "sha256",
+        "vector",
+        "band",
+        "previous",
+        "tool",
     }
 )
+# What a field was and became: for the team. A client viewer is told which
+# fields changed, not what an earlier draft said.
+_HISTORY_TEAM_DETAILS = frozenset({"before", "after"})
 _HISTORY_LIMIT = 200
 
 
@@ -725,7 +746,11 @@ def finding_history(
     out = []
     for e in entries:
         raw = e.details or {}
-        shown: dict[str, object] = {k: v for k, v in raw.items() if k in _HISTORY_DETAILS}
+        shown: dict[str, object] = {
+            k: v
+            for k, v in raw.items()
+            if k in _HISTORY_DETAILS or (k in _HISTORY_TEAM_DETAILS and not is_restricted(user))
+        }
         if "assignee_id" in raw:
             # The person it was given to, by name; "" when it was unassigned.
             shown["assignee"] = name_of(_as_uuid(raw["assignee_id"]))
@@ -841,6 +866,10 @@ def create_manual_finding(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "CVE ids look like CVE-2021-41773"
         )
+    try:
+        case = finding_text.test_case(body.test_case_id)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     unique = hashlib.sha256(f"manual|{target_id}|{body.title}|{uuid.uuid4()}".encode()).hexdigest()
     finding = Finding(
         project_id=target.project_id,
@@ -865,6 +894,12 @@ def create_manual_finding(
         severity_confirmed=bool(body.cvss4_vector),
         priority=triage.propose_priority(severity, body.confidence),
         last_seen_at=datetime.now(UTC),
+        # What a person writes beside the description (app/finding_text.py).
+        steps_to_reproduce=finding_text.mask(body.steps_to_reproduce),
+        impact=body.impact,
+        tester_remediation=body.tester_remediation,
+        tester_references=[r.model_dump() for r in body.tester_references],
+        test_case_id=case,
     )
     db.add(finding)
     db.flush()

@@ -36,6 +36,7 @@ from app.models import (
     AiStep,
     ApkAnalysis,
     Finding,
+    FindingAttachment,
     FindingExchange,
     FindingScreenshot,
     Pentest,
@@ -45,6 +46,7 @@ from app.models import (
     Target,
     User,
 )
+from app.reporting.methodology_text import TITLES as CASE_TITLES
 from app.reporting.mitigation import mitigation_for
 from app.reporting.proof import exchange_dict
 from app.scanning import exchanges, followups
@@ -154,12 +156,36 @@ def _finding_dict(
         }
     return {
         "id": str(f.id),
-        "title": f.title,
+        # The title a reader is shown: a person's, where they gave an
+        # engine's finding one. The engine's own stays beside it.
+        "title": f.title_override or f.title,
+        "engine_title": f.title if f.title_override else "",
         "description": f.description,
         "severity": f.severity.value,
         "confidence": f.confidence.value,
-        "cvss3_score": f.cvss_score,
-        "cvss3_vector": f.cvss_vector,
+        # A person's CVSS 3.1 rating where they gave one, else the engine's.
+        "cvss3_score": f.person_cvss3_score if f.person_cvss3_vector else f.cvss_score,
+        "cvss3_vector": f.person_cvss3_vector or f.cvss_vector,
+        "cvss3_by_person": bool(f.person_cvss3_vector),
+        # What a person added (app/routers/finding_work.py).
+        "steps_to_reproduce": f.steps_to_reproduce,
+        "impact": f.impact,
+        "tester_remediation": f.tester_remediation,
+        "tester_references": [
+            {"title": str(r.get("title") or ""), "url": str(r.get("url") or "")}
+            for r in (f.tester_references or [])
+            if isinstance(r, dict)
+        ],
+        "test_case_id": f.test_case_id,
+        "test_case_titles": CASE_TITLES.get(f.test_case_id, {}) if f.test_case_id else {},
+        # An imported finding's tool, and the tools that reported it too.
+        "source_tool": f.source_tool,
+        "also_reported_by": sorted(
+            {str(e.get("tool")) for e in (f.also_reported_by or []) if isinstance(e, dict)}
+            - {"", "None"}
+        ),
+        # The files a person attached: filled in by :func:`_attach_files`.
+        "attachments": [],
         "cvss4_score": f.cvss4_score,
         "cvss4_vector": f.cvss4_vector,
         "severity_confirmed": f.severity_confirmed,
@@ -239,6 +265,55 @@ def _attach_proof(db: Session, rows: list[dict]) -> None:
             "size": shot.size,
             "data": base64.b64encode(shot.data).decode("ascii"),
         }
+
+
+# Pictures a person attached that a report prints under their finding: this
+# many, each no larger than this. The rest, and files of other kinds, are
+# listed by name and hash.
+MAX_FIGURES = 6
+MAX_FIGURE_BYTES = 4 * 1024 * 1024
+_FIGURE_TYPES = ("image/png", "image/jpeg")
+
+
+def _attach_files(db: Session, rows: list[dict]) -> None:
+    """Give each finding of a report the files a person attached to it: every
+    one by name, size and hash; a picture with its bytes, to be printed as an
+    evidence figure with its caption."""
+    by_id = {uuid.UUID(d["id"]): d for d in rows}
+    if not by_id:
+        return
+    files = db.scalars(
+        select(FindingAttachment)
+        .where(FindingAttachment.finding_id.in_(list(by_id)))
+        .order_by(FindingAttachment.finding_id, FindingAttachment.created_at, FindingAttachment.id)
+    ).all()
+    figures: dict[uuid.UUID, dict] = {}
+    shown: dict[uuid.UUID, int] = {}
+    for file in files:
+        entry = {
+            "filename": file.filename,
+            "content_type": file.content_type,
+            "size": file.size,
+            "sha256": file.sha256,
+            "caption": file.caption,
+            "data": None,
+        }
+        by_id[file.finding_id]["attachments"].append(entry)
+        if (
+            file.content_type in _FIGURE_TYPES
+            and file.size <= MAX_FIGURE_BYTES
+            and shown.get(file.finding_id, 0) < MAX_FIGURES
+        ):
+            shown[file.finding_id] = shown.get(file.finding_id, 0) + 1
+            figures[file.id] = entry
+    if not figures:
+        return
+    for file_id, data in db.execute(
+        select(FindingAttachment.id, FindingAttachment.data).where(
+            FindingAttachment.id.in_(list(figures))
+        )
+    ):
+        figures[file_id]["data"] = base64.b64encode(data).decode("ascii")
 
 
 def _any_login(targets: list[Target]) -> list[Target]:
@@ -919,6 +994,7 @@ def build_dataset(
         d["unconfirmed"] = True
     if with_proof:
         _attach_proof(db, current + unconfirmed)
+        _attach_files(db, current + unconfirmed)
     frameworks = compliance.chosen(project.compliance_frameworks)
     edition = top10.edition_of(project.owasp_top10)
 

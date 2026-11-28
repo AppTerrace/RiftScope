@@ -1289,6 +1289,67 @@ def _fix_panel(ctx: _Ctx, res: dict) -> None:
     _cp(cell).paragraph_format.line_spacing = Pt(9)  # bottom padding of the panel
 
 
+def _person_text(ctx: _Ctx, f: dict) -> None:
+    """What a person added to a finding (app/routers/finding_work.py): the
+    engine's own title where they gave another, impact, steps to reproduce,
+    the testing-guide case, references, and where an imported one came from."""
+    doc, lang = ctx.doc, ctx.lang
+    blocks: list[tuple[str, str]] = []
+    if f.get("source_tool"):
+        said = f"{t(lang, 'tool.' + f['source_tool'])} · {t(lang, 'fld.imported')}"
+        blocks.append((t(lang, "fld.engine"), said))
+    if f.get("also_reported_by"):
+        tools = ", ".join(t(lang, "tool." + tool) for tool in f["also_reported_by"])
+        blocks.append((t(lang, "fld.also_reported"), tools))
+    if f.get("engine_title"):
+        blocks.append((t(lang, "fld.engine_title"), f["engine_title"]))
+    if f.get("impact"):
+        blocks.append((t(lang, "fld.impact"), f["impact"]))
+    if f.get("steps_to_reproduce"):
+        blocks.append((t(lang, "fld.steps_person"), f["steps_to_reproduce"]))
+    if f.get("test_case_id"):
+        titles = f.get("test_case_titles") or {}
+        name = titles.get(lang) or titles.get("en") or ""
+        blocks.append(
+            (t(lang, "fld.test_case"), f["test_case_id"] + (f" · {name}" if name else ""))
+        )
+    refs = f.get("tester_references") or []
+    if refs:
+        lines = [(r["title"] + " · " if r.get("title") else "") + r["url"] for r in refs]
+        blocks.append((t(lang, "fld.references"), "\n".join(lines)))
+    for label, text in blocks:
+        _block_label(doc, label)
+        _body(doc, text, after=4, left=_PAD, right=_PAD)
+
+
+def _person_files(ctx: _Ctx, f: dict) -> None:
+    """The files a person attached: pictures as evidence figures with their
+    captions, every other file by name and hash."""
+    doc, lang = ctx.doc, ctx.lang
+    files = f.get("attachments") or []
+    figures = [a for a in files if a.get("data")]
+    listed = [a for a in files if not a.get("data")]
+    if figures:
+        _block_label(doc, t(lang, "fld.figures"))
+    for n, a in enumerate(figures, start=1):
+        try:
+            doc.add_picture(io.BytesIO(base64.b64decode(a["data"])), width=Twips(W))
+        except Exception:  # noqa: BLE001 — a picture Word cannot place is listed instead
+            listed.append(a)
+            continue
+        caption = t(lang, "att.figure", n=n) + (f" · {a['caption']}" if a["caption"] else "")
+        p = _body(doc, after=6, left=_PAD, right=_PAD)
+        _run(p, caption, size=8.5, bold=True)
+        _run(p, f"  {a['filename']} · SHA-256 {a['sha256']}", size=7, mono=True, colour=MUTED)
+    if listed:
+        _block_label(doc, t(lang, "fld.files"))
+        for a in listed:
+            p = _body(doc, after=2, left=_PAD, right=_PAD)
+            if a["caption"]:
+                _run(p, a["caption"] + " · ", size=8.5)
+            _run(p, f"{a['filename']} · SHA-256 {a['sha256']}", size=7, mono=True, colour=MUTED)
+
+
 def _finding_block(ctx: _Ctx, f: dict) -> None:
     """One finding as a "ticket": dark head, facts grid, description, evidence,
     remediation panel."""
@@ -1306,6 +1367,7 @@ def _finding_block(ctx: _Ctx, f: dict) -> None:
         )
     _block_label(doc, t(lang, "fld.description"))
     _body(doc, f["description"], after=4, left=_PAD, right=_PAD)
+    _person_text(ctx, f)
     if f.get("led_by"):
         _block_label(doc, t(lang, "fld.led_by"))
         _body(doc, f["led_by"], after=4, left=_PAD, right=_PAD)
@@ -1348,6 +1410,7 @@ def _finding_block(ctx: _Ctx, f: dict) -> None:
             doc.add_picture(picture, width=Twips(W))
         except Exception:  # noqa: BLE001, S110 — a picture Word cannot place is left out
             pass
+    _person_files(ctx, f)
 
     res = f.get("resolution")
     if res:

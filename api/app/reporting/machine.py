@@ -29,6 +29,10 @@ def _without_pictures(findings: list[dict]) -> list[dict]:
         shot = f.get("screenshot")
         if shot:
             f = {**f, "screenshot": {k: v for k, v in shot.items() if k != "data"}}
+        if f.get("attachments"):
+            # An attached picture likewise: its name, size and hash, not its bytes.
+            files = [{k: v for k, v in a.items() if k != "data"} for a in f["attachments"]]
+            f = {**f, "attachments": files}
         out.append(f)
     return out
 

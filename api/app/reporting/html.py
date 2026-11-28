@@ -1161,6 +1161,84 @@ _CHECK = (
 )
 
 
+# ── What a person added to a finding (app/routers/finding_work.py) ───────────
+
+
+def _found_by(f: dict, lang: str) -> str:
+    """Who filed the finding: an engine, a person by hand, or a person by
+    importing another tool's result — and the tools that reported it too."""
+    if f.get("source_tool"):
+        said = f"{t(lang, 'tool.' + f['source_tool'])} · {t(lang, 'fld.imported')}"
+    elif f["is_manual"]:
+        said = t(lang, "fld.manual")
+    else:
+        said = t(lang, "engine." + f["engine"])
+    also = ", ".join(t(lang, "tool." + tool) for tool in f.get("also_reported_by") or [])
+    return f"{said} · {t(lang, 'fld.also_reported').lower()} {also}" if also else said
+
+
+def _person_text(f: dict, lang: str, block) -> str:
+    """The engine's own title where a person gave another, then what a person
+    wrote: impact, steps to reproduce, the testing-guide case, references."""
+    out = ""
+    if f.get("engine_title"):
+        out += block(t(lang, "fld.engine_title"), f'<p class="desc">{_e(f["engine_title"])}</p>')
+    if f.get("impact"):
+        out += block(t(lang, "fld.impact"), f'<p class="desc">{_e(f["impact"])}</p>')
+    if f.get("steps_to_reproduce"):
+        out += block(
+            t(lang, "fld.steps_person"), f'<p class="desc">{_e(f["steps_to_reproduce"])}</p>'
+        )
+    if f.get("test_case_id"):
+        titles = f.get("test_case_titles") or {}
+        name = titles.get(lang) or titles.get("en") or ""
+        said = f["test_case_id"] + (f" · {name}" if name else "")
+        out += block(t(lang, "fld.test_case"), f'<p class="desc">{_e(said)}</p>')
+    refs = f.get("tester_references") or []
+    if refs:
+        lines = "".join(
+            f"<div>{_e(r['title'] + ' · ' if r.get('title') else '')}"
+            f'<span class="mono">{_e(r["url"])}</span></div>'
+            for r in refs
+        )
+        out += block(t(lang, "fld.references"), f'<div class="desc">{lines}</div>')
+    return out
+
+
+def _file_size(n: int) -> str:
+    return f"{n / 1024 / 1024:.1f} MB" if n >= 1024 * 1024 else f"{max(1, n // 1024)} KB"
+
+
+def _person_files(f: dict, lang: str, block) -> str:
+    """The files a person attached: pictures as evidence figures with their
+    captions, every other file by name and hash."""
+    files = f.get("attachments") or []
+    figures = [a for a in files if a.get("data")]
+    listed = [a for a in files if not a.get("data")]
+    out = ""
+    if figures:
+        inner = ""
+        for n, a in enumerate(figures, start=1):
+            caption = t(lang, "att.figure", n=n) + (f" · {a['caption']}" if a["caption"] else "")
+            inner += (
+                '<figure style="margin:0 0 9px;break-inside:avoid">'
+                f'<img class="shot" alt="" src="data:{_e(a["content_type"])};base64,{a["data"]}">'
+                f'<figcaption class="desc" style="margin-top:4px"><b>{_e(caption)}</b> '
+                f'<span class="mono">{_e(a["filename"])} · SHA-256 {_e(a["sha256"])}</span>'
+                "</figcaption></figure>"
+            )
+        out += block(t(lang, "fld.figures"), inner)
+    if listed:
+        lines = "".join(
+            f"<div>{_e(a['caption'] + ' · ' if a['caption'] else '')}"
+            f'<span class="mono">{_e(a["filename"])} · {_e(_file_size(a["size"]))} · '
+            f"SHA-256 {_e(a['sha256'])}</span></div>"
+            for a in listed
+        )
+        out += block(t(lang, "fld.files"), f'<div class="desc">{lines}</div>')
+    return out
+
+
 def _finding_detail(f: dict, lang: str) -> str:
     sev = f["severity"]
     cwe = f["cwe"] + (f" · {f['cwe_name']}" if f["cwe_name"] else "")
@@ -1179,12 +1257,7 @@ def _finding_detail(f: dict, lang: str) -> str:
             f"{_fmt_dt(f['last_seen_at'])} · {_plural(lang, f['times_seen'], 'n.time')}",
             False,
         ),
-        (
-            t(lang, "fld.engine"),
-            t(lang, "engine." + f["engine"])
-            + (" · " + t(lang, "fld.manual") if f["is_manual"] else ""),
-            False,
-        ),
+        (t(lang, "fld.engine"), _found_by(f, lang), False),
         (t(lang, "fld.assignee"), f["assignee"] or "—", False),
     ]
     if f["cve"]:
@@ -1215,7 +1288,8 @@ def _finding_detail(f: dict, lang: str) -> str:
         for i in range(10)
     )
     cvss3 = (
-        f'<div class="tic-s2"><span>CVSS 3.x</span><b>{f["cvss3_score"]:.1f}</b></div>'
+        f'<div class="tic-s2"><span>CVSS {"3.1" if f.get("cvss3_by_person") else "3.x"}</span>'
+        f"<b>{f['cvss3_score']:.1f}</b></div>"
         if f["cvss3_score"]
         else ""
     )
@@ -1234,6 +1308,7 @@ def _finding_detail(f: dict, lang: str) -> str:
     body = ""
     if f["description"]:
         body += block(t(lang, "fld.description"), f'<p class="desc">{_e(f["description"])}</p>')
+    body += _person_text(f, lang, block)
     if f.get("led_by"):
         body += block(t(lang, "fld.led_by"), f'<p class="desc">{_e(f["led_by"])}</p>')
     if f["evidence"]:
@@ -1268,6 +1343,7 @@ def _finding_detail(f: dict, lang: str) -> str:
             t(lang, "fld.screenshot"),
             f'<img class="shot" alt="" src="data:{shot["content_type"]};base64,{shot["data"]}">',
         )
+    body += _person_files(f, lang, block)
     if f["trace"]:
         tr = f["trace"]
         cells = [

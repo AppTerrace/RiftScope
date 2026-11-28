@@ -33,9 +33,11 @@ import type { Finding, Priority, RunRef } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { Cvss4Builder } from "./Cvss4Builder";
 import { isAutoRetestable, isRequestParam, runLabel, scoreRating, shownParam } from "./lifecycle";
+import { Cvss31Dialog } from "./PersonPanels";
 import { ProofCard } from "./ProofCard";
 import { remediationQuery } from "./remediation";
 import { useAssignees, useFindingProof, type FindingActions } from "./useFindingActions";
+import { toolName } from "./work";
 
 const PRIORITIES: Priority[] = ["p1", "p2", "p3", "p4"];
 
@@ -351,7 +353,14 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
   const app = f.engine === "apk";
   const latest = app ? "the latest build" : "the latest scan";
   const items: TraceItem[] = [];
-  if (f.is_manual) {
+  if (f.source_tool) {
+    items.push({
+      key: "found",
+      tone: "danger",
+      title: `Imported from ${toolName(f.source_tool)}`,
+      detail: [f.imported_by_name, dateTime(f.created_at)].filter(Boolean).join(" · "),
+    });
+  } else if (f.is_manual) {
     items.push({ key: "found", tone: "danger", title: "Recorded by hand", detail: dateTime(f.created_at) });
   } else if (f.found_by) {
     items.push({
@@ -367,6 +376,14 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
       tone: "danger",
       title: app ? "Found by the app analysis" : "Found by a scan",
       detail: dateTime(f.created_at),
+    });
+  }
+  for (const other of f.also_reported_by ?? []) {
+    items.push({
+      key: `also-${other.tool}`,
+      tone: "neutral",
+      title: `Also reported by ${toolName(other.tool)}`,
+      detail: other.at ? `Imported ${dateTime(other.at)}` : undefined,
     });
   }
   if (f.lead) {
@@ -523,6 +540,8 @@ export function RatingPanel({ a }: { a: FindingActions }) {
   // The engine's own score is the team's working detail, not the client's.
   const team = user?.role !== "ClientViewer";
   const [rating, setRating] = useState(false);
+  const [rating31, setRating31] = useState(false);
+  const own31 = f.person_cvss3_vector ?? "";
   const proposed = f.cvss4_vector || f.cvss4_proposed_vector;
   const scored = !!f.cvss4_vector;
   return (
@@ -531,7 +550,7 @@ export function RatingPanel({ a }: { a: FindingActions }) {
         title="Rating"
         info={
           team
-            ? "The engine scores what it finds with CVSS 3.1. The finding's severity is CVSS 4.0: the engine may propose a vector, and a person rates or confirms it."
+            ? "The engine scores what it finds with CVSS 3.1. The finding's severity is CVSS 4.0: the engine may propose a vector, and a person rates or confirms it. A tester may also rate it with CVSS 3.1: that score is kept beside the others and printed in reports, and does not change the severity."
             : "The finding's severity is CVSS 4.0. A proposed score has not been confirmed by a tester yet."
         }
       />
@@ -565,9 +584,28 @@ export function RatingPanel({ a }: { a: FindingActions }) {
             )}
           </span>
         </Row>
+        {(own31 || a.canTriage) && (
+          <Row label="CVSS 3.1 by a tester">
+            <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+              {own31 ? (
+                <span className="font-medium tabular-nums" title={own31}>
+                  {(f.person_cvss3_score ?? 0).toFixed(1)} {scoreRating(f.person_cvss3_score ?? 0)}
+                </span>
+              ) : (
+                <span className="text-fg-muted">Not rated</span>
+              )}
+              {a.canTriage && (
+                <Button size="sm" aria-label={own31 ? "Change CVSS 3.1" : "Rate with CVSS 3.1"} onClick={() => setRating31(true)}>
+                  {own31 ? "Change" : "Rate"}
+                </Button>
+              )}
+            </span>
+          </Row>
+        )}
         <Row label="Confidence">{CONFIDENCE[f.confidence]}</Row>
       </dl>
       {rating && <RateDialog a={a} onClose={() => setRating(false)} />}
+      {rating31 && <Cvss31Dialog finding={f} onClose={() => setRating31(false)} />}
     </Panel>
   );
 }

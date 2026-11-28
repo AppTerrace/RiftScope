@@ -1140,6 +1140,9 @@ def _finding_is_of(f: Finding, item: Item) -> bool:
     (as far as that source's own weaknesses and marks go), or one of its
     weaknesses whoever filed it — unless a source of the case filed it under
     that number as something its marks say is another case's."""
+    # The case a person said it belongs to (app/routers/finding_work.py).
+    if f.test_case_id and f.test_case_id == item.id:
+        return True
     other = False
     for s in item.sources:
         if s.kind == INPUT:

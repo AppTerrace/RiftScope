@@ -197,6 +197,10 @@ def finding_out(finding, viewer=None):
     out.owasp_2021 = filed.get(top10.Y2021, "")
     out.owasp_2025 = filed.get(top10.Y2025, "")
     out.owasp_api = filed.get(top10.API_2023, "")
+    # Which of its text a person may change (app/finding_text.py).
+    from app import finding_text
+
+    out.editable_fields = list(finding_text.editable_fields(finding))
     fn = finding.catalog_function
     if fn is not None:
         out.trace = FindingTraceOut(
@@ -359,6 +363,8 @@ def finding_row_out(
         last_seen_by=run_ref_out(last_seen_by),
         last_retest_at=finding.last_retest_at,
         retest_reproduced=finding.retest_reproduced,
+        title_override=finding.title_override or "",
+        source_tool=finding.source_tool or "",
     )
 
 

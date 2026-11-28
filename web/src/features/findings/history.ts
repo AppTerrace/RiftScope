@@ -6,6 +6,27 @@ import type { FindingStatus } from "@/lib/types";
 import { scoreRating, statusName as nameOf } from "./lifecycle";
 import type { FindingHistoryEntry } from "./useFindingActions";
 
+/** A finding's fields, as its history names them. */
+const FIELD: Record<string, string> = {
+  title: "title",
+  title_override: "title",
+  description: "description",
+  evidence: "evidence",
+  cwe: "CWE",
+  cve: "CVE",
+  owasp_category: "OWASP category",
+  endpoint: "endpoint",
+  param: "parameter",
+  severity: "severity",
+  steps_to_reproduce: "steps to reproduce",
+  impact: "impact",
+  tester_remediation: "remediation",
+  tester_references: "references",
+  test_case_id: "testing-guide case",
+};
+
+const said = (v: unknown) => (typeof v === "string" && v ? v : "");
+
 export const statusName = (v: unknown) =>
   typeof v === "string" && v in FINDING_STATUS ? nameOf(v as FindingStatus) : String(v ?? "");
 
@@ -71,6 +92,30 @@ export function describe(e: Pick<FindingHistoryEntry, "action" | "details">): { 
       return { title: "Reopened" };
     case "finding.compliance_map":
       return { title: "Compliance mapping applied" };
+    case "finding.edit": {
+      const changed = Array.isArray(d.changed) ? (d.changed as string[]) : [];
+      const names = [...new Set(changed.map((c) => FIELD[c] ?? c))];
+      const before = (d.before ?? {}) as Record<string, unknown>;
+      const after = (d.after ?? {}) as Record<string, unknown>;
+      // The severity is short enough to say; the rest is named.
+      const severity =
+        said(before.severity) && said(after.severity) ? `Severity ${said(before.severity)} to ${said(after.severity)}` : "";
+      return {
+        title: "Text edited",
+        detail: [names.length ? `Changed: ${names.join(", ")}` : "", severity].filter(Boolean).join(" · ") || undefined,
+      };
+    }
+    case "finding.attachment_add":
+      return { title: "File attached", detail: said(d.filename) || undefined };
+    case "finding.attachment_remove":
+      return { title: "Attachment removed", detail: said(d.filename) || undefined };
+    case "finding.cvss31":
+      return said(d.vector)
+        ? {
+            title: "CVSS 3.1 rating saved",
+            detail: typeof d.score === "number" ? `${d.score.toFixed(1)} ${scoreRating(d.score)}` : undefined,
+          }
+        : { title: "CVSS 3.1 rating removed" };
     default:
       return { title: auditActionLabel(e.action) };
   }

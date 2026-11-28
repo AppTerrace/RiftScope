@@ -134,6 +134,36 @@ built before versions were released is in `README.md`, *Build phases*.
   applications, and the periodic security test of Pasal 25. The mapping was
   made by reading the regulation and has not been read by anyone who
   administers it.
+- **A finding you can work on.** *Edit* on a finding changes the text of one
+  a person wrote (title, description, evidence, CWE, CVE, OWASP category,
+  address, parameter, severity). To any finding, an engine's too, you add
+  steps to reproduce, the impact, a remediation of your own (reports print it
+  in place of the generated advice and say a tester wrote it), references,
+  and the testing-guide case it belongs to; an engine's finding also takes a
+  title of your own, and keeps the engine's title, evidence and proof beside
+  it. Every change is in the finding's history and the audit log with what
+  each field was and became. A Lead or an Admin, signed in, removes a finding
+  a person wrote, with a reason; an engine's finding is marked false positive
+  as before, never removed. New permission `findings:delete` (Lead, Admin).
+- **Attachments.** Attach PNG or JPEG pictures, PDFs, text files and HAR
+  recordings to a finding (15 MB a file, 20 a finding), each with a caption.
+  The technical report prints pictures under the finding as evidence figures
+  and lists other files by name and SHA-256. A client viewer reads the
+  attachments of the findings they may read.
+- **A CVSS 3.1 calculator.** *Rating → CVSS 3.1 by a tester* builds a base
+  vector; the server scores it by the specification's equations and rounding.
+  The score is kept beside the engine's own and printed in reports. The
+  finding's severity stays its CVSS 4.0 rating.
+- **Import from Burp Suite, ZAP, Nuclei and Nessus.** *Import* on a target's
+  findings takes a Burp issues export (XML), a ZAP report (JSON or XML),
+  Nuclei JSON lines or a `.nessus` file, and says what became of every
+  result: imported, already known, on another host, or refused and why. A
+  result on a host that is not the target's is not imported. One the target
+  already has, at the same address for the same parameter and weakness, is
+  not added again: the finding notes that the tool reported it too. An
+  imported finding says which tool it came from and who imported it, counts
+  as a tester's own entry, and keeps Burp's request and answer as its proof,
+  masked like the engine's. Nothing is sent to the target.
 - **The application's design document.** A target takes its design document
   (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
   may do what, whose an object is, what a field may hold — each with the

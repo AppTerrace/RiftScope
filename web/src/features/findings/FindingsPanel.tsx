@@ -24,6 +24,7 @@ import { usePagination } from "@/lib/usePagination";
 import { useSort } from "@/lib/useSort";
 import { FindingsTable } from "./FindingsTable";
 import { FINDING_SORT } from "./findingSort";
+import { ImportFindings } from "./ImportFindingsDialog";
 
 const PAGE_SIZE = 25;
 
@@ -78,7 +79,7 @@ export function FindingsPanel({ targetId, app = false }: { targetId: string; app
         (severity === "all" || f.severity === severity) &&
         (status === "all" || f.status === status) &&
         (!q ||
-          [f.title, f.cwe, f.cve, f.endpoint].some((v) =>
+          [f.title, f.title_override ?? "", f.cwe, f.cve, f.endpoint].some((v) =>
             v.toLowerCase().includes(q),
           )),
     );
@@ -101,11 +102,15 @@ export function FindingsPanel({ targetId, app = false }: { targetId: string; app
         eyebrow="Results"
         title="Findings"
         actions={
-          all.length > 0 ? (
-            <Badge tone={open > 0 ? "outline" : "accent"} mono>
-              {open} open
-            </Badge>
-          ) : undefined
+          <>
+            {all.length > 0 && (
+              <Badge tone={open > 0 ? "outline" : "accent"} mono>
+                {open} open
+              </Badge>
+            )}
+            {/* Other tools report on addresses: an app's findings come from its builds. */}
+            {!app && <ImportFindings targetId={targetId} />}
+          </>
         }
       />
       {all.length > 0 && (

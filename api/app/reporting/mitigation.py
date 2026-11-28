@@ -1461,6 +1461,22 @@ def _engine(f: dict, lang: str) -> dict:
     }
 
 
+def _tester(f: dict, lang: str) -> dict:
+    """The fix a tester wrote for this finding, as they wrote it: it stands
+    in place of every generated source, and says whose it is."""
+    return {
+        "source": "tester",
+        "title": t(lang, "mit.tester.title"),
+        "summary": "",
+        "short_term": "",
+        "permanent_fix": f["tester_remediation"],
+        "code_example": "",
+        "code_language": "",
+        "references": [r["url"] for r in f.get("tester_references") or [] if r.get("url")],
+        "action": _first_sentence(f["tester_remediation"]),
+    }
+
+
 def _fallback(f: dict, lang: str) -> dict:
     kind = "informational" if f["severity"] == "info" else "generic"
     return {
@@ -1516,7 +1532,7 @@ def mitigation_for(f: dict, guide: dict | None, lang: str, stack: str = "generic
 
     ``guide`` is the resolution library's entry for the finding's CWE, if any;
     ``stack`` is the target's technology stack, which picks the code example."""
-    m = _choose(f, guide, lang, stack)
+    m = _tester(f, lang) if f.get("tester_remediation") else _choose(f, guide, lang, stack)
     verify = list(m.get("verify") or [])
     # A finding from a built-in check can be re-run on its own: say so last.
     if f.get("test_class") in _RETESTABLE and m["source"] not in ("informational",):
