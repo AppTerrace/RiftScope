@@ -7,20 +7,20 @@ from urllib.parse import urlencode
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app import audit, entitlements
+from app import audit, federation, second_factor
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import client_ip
+from app.federation import FederatedIdentity, SsoRejected
 from app.models import User
-from app.offline.service import LicenseBlock
-from app.rbac import Role
 from app.sessions import issue_session
 
 router = APIRouter(prefix="/auth/oidc", tags=["auth"])
+
+__all__ = ["SsoRejected", "finish_federated_sign_in", "resolve_sso_user", "router"]
 
 
 @lru_cache
@@ -42,83 +42,67 @@ def _login_error(code: str) -> RedirectResponse:
     return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
 
 
-class SsoRejected(Exception):
-    def __init__(self, code: str) -> None:
-        self.code = code
+def identity_from_claims(issuer: str, claims: dict[str, Any]) -> FederatedIdentity:
+    return FederatedIdentity(
+        provider="oidc",
+        issuer=issuer,
+        subject=str(claims.get("sub") or ""),
+        email=str(claims.get("email") or ""),
+        email_verified=claims.get("email_verified") is True,
+        name=str(claims.get("name") or ""),
+        claims=claims,
+    )
 
 
 def resolve_sso_user(db: Session, issuer: str, claims: dict[str, Any], ip: str = "") -> User:
-    """Map verified ID-token claims to a local user. Never elevates privileges."""
-    settings = get_settings()
-    subject = claims.get("sub")
-    if not subject:
-        raise SsoRejected("sso_invalid_token")
+    """Map verified ID-token claims to a local user (app/federation.py). Never
+    elevates privileges, unless the administrator's group mapping says so."""
+    return federation.resolve(db, identity_from_claims(issuer, claims), ip)
 
-    user = db.scalar(select(User).where(User.oidc_issuer == issuer, User.oidc_subject == subject))
-    email = (claims.get("email") or "").strip()
 
-    if user is None and email:
-        # Link to an existing account only when the IdP vouches for the address.
-        if claims.get("email_verified") is not True:
-            raise SsoRejected("sso_email_unverified")
-        user = db.scalar(select(User).where(func.lower(User.email) == email.lower()))
-        if user is not None:
-            if user.oidc_subject is not None:
-                raise SsoRejected("sso_account_conflict")
-            user.oidc_issuer, user.oidc_subject = issuer, subject
-            # From now on this identity signs in as that account: say so.
-            audit.record(
-                db,
-                actor=user,
-                action="user.sso_link",
-                entity_type="user",
-                entity_id=user.id,
-                ip=ip,
-                details={"email": user.email, "issuer": issuer},
-            )
-
-    if user is None:
-        if not settings.oidc_auto_provision or not email:
-            raise SsoRejected("sso_not_provisioned")
-        role = Role(settings.oidc_default_role)
-        if role == Role.CLIENT_VIEWER:
-            # A client viewer is pinned to one organization, and nothing in the
-            # ID token says which. An administrator must create the account
-            # (with its organization) first; SSO then links to it by email.
-            raise SsoRejected("sso_not_provisioned")
-        # Creating users at their first sign-in is a licensed feature, and the
-        # new user takes a tester seat when the default role is a testing one.
-        # Signing in to an account that exists is never gated.
-        if not entitlements.current(db).has(entitlements.Feature.SSO_PROVISIONING):
-            raise SsoRejected("sso_not_provisioned")
-        try:
-            entitlements.assert_user_change(db, role=role, active=True)
-        except LicenseBlock as e:
-            raise SsoRejected("sso_seat_limit") from e
-        user = User(
-            email=email.lower(),
-            name=claims.get("name") or "",
-            role=role,
-            is_active=True,
-            oidc_issuer=issuer,
-            oidc_subject=subject,
-        )
-        db.add(user)
-        # Assign the id and column defaults now: the session token is built from
-        # user.id and user.session_version, which are unset until the INSERT.
-        db.flush()
-        audit.record(
-            db,
-            action="user.create",
-            entity_type="user",
-            entity_id=user.id,
-            ip=ip,
-            details={"email": user.email, "role": user.role.value, "via": "sso_auto_provision"},
-        )
-
-    if not user.is_active:
-        raise SsoRejected("account_disabled")
-    return user
+def finish_federated_sign_in(db: Session, identity: FederatedIdentity, ip: str) -> RedirectResponse:
+    """The end of a sign-in through a provider: the account, then a session —
+    or, for an account with a second factor, a note for the second step and
+    the sign-in page that asks for the code. The caller holds ``db``."""
+    s = get_settings()
+    method = "saml" if identity.provider == "saml" else "sso"
+    ask_for_code = RedirectResponse(
+        f"{s.public_url}/login?{urlencode({'step': 'code'})}",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+    try:
+        user = federation.resolve(db, identity, ip)
+    except federation.SecondStepFirst as first:
+        # Not linked yet, and the account has a second factor: the identity
+        # is linked only when the account's code is right too.
+        db.rollback()
+        link = federation.link_note(identity, first.group)
+        second_factor.issue_pending(ask_for_code, first.user, method, link)
+        return ask_for_code
+    except SsoRejected as e:
+        db.rollback()
+        federation.record_refusal(db, e, identity, ip)
+        db.commit()
+        return _login_error(e.code)
+    if second_factor.enrolled(user):
+        # The provider vouched for the person; the account's own factor is
+        # still asked, so the provider is not a way around it.
+        second_factor.issue_pending(ask_for_code, user, method)
+        db.commit()
+        return ask_for_code
+    response = RedirectResponse(f"{s.public_url}/", status_code=status.HTTP_303_SEE_OTHER)
+    issue_session(response, user)
+    audit.record(
+        db,
+        actor=user,
+        action="auth.login",
+        entity_type="user",
+        entity_id=user.id,
+        ip=ip,
+        details={"email": user.email, "method": method},
+    )
+    db.commit()
+    return response
 
 
 @router.get("/login")
@@ -142,26 +126,10 @@ async def oidc_callback(request: Request) -> RedirectResponse:
     claims = token.get("userinfo") or {}
     issuer = claims.get("iss") or s.oidc_issuer or ""
     ip = client_ip(request)
+    identity = identity_from_claims(issuer, dict(claims))
 
     def finish() -> RedirectResponse:
         with get_sessionmaker()() as db:
-            try:
-                user = resolve_sso_user(db, issuer, dict(claims), ip)
-            except SsoRejected as e:
-                db.rollback()
-                return _login_error(e.code)
-            response = RedirectResponse(f"{s.public_url}/", status_code=status.HTTP_303_SEE_OTHER)
-            issue_session(response, user)
-            audit.record(
-                db,
-                actor=user,
-                action="auth.login",
-                entity_type="user",
-                entity_id=user.id,
-                ip=ip,
-                details={"email": user.email, "method": "sso"},
-            )
-            db.commit()
-            return response
+            return finish_federated_sign_in(db, identity, ip)
 
     return await run_in_threadpool(finish)

@@ -1,5 +1,6 @@
 from sqlalchemy.orm import object_session
 
+from app import second_factor
 from app.enums import LatestRun, TargetType
 from app.models import User
 from app.rbac import permissions_for
@@ -14,18 +15,25 @@ def user_out(user: User) -> UserOut:
         role=user.role,
         is_active=user.is_active,
         has_password=user.password_hash is not None,
-        sso_linked=user.oidc_subject is not None,
+        sso_linked=user.oidc_subject is not None or user.saml_subject is not None,
         last_login_at=user.last_login_at,
         created_at=user.created_at,
         organization_id=user.organization_id,
         organization_name=user.organization.name if user.organization else None,
+        second_factor=second_factor.enrolled(user),
     )
 
 
 def me_out(user: User) -> MeOut:
+    db = object_session(user)
+    enrolled = second_factor.enrolled(user)
     return MeOut(
         **user_out(user).model_dump(),
         permissions=sorted(permissions_for(user.role)),
+        must_enrol_second_factor=second_factor.must_enrol(user),
+        recovery_codes_left=(
+            second_factor.recovery_codes_left(db, user) if enrolled and db is not None else 0
+        ),
     )
 
 

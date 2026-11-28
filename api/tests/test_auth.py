@@ -300,5 +300,8 @@ def test_auth_config_reports_sso_disabled_by_default(client: TestClient) -> None
         "password_login_enabled": True,
         "oidc_enabled": False,
         "oidc_provider_name": "SSO",
+        "saml_enabled": False,
+        "saml_provider_name": "SAML",
     }
     assert client.get("/api/auth/oidc/login").status_code == 404
+    assert client.get("/api/auth/saml/login").status_code == 404

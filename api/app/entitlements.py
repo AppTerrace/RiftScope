@@ -578,6 +578,19 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/auth/login"),
         ("POST", "/auth/logout"),
         ("POST", "/auth/password"),
+        # The second step of a sign-in, a SAML provider's answer, and a
+        # person's own second factor: signing in, never gated.
+        ("POST", "/auth/login/second-factor"),
+        ("POST", "/auth/saml/acs"),
+        ("POST", "/auth/second-factor/enrol"),
+        ("POST", "/auth/second-factor/confirm"),
+        ("POST", "/auth/second-factor/recovery-codes"),
+        ("POST", "/auth/second-factor/disable"),
+        # Account recovery by an admin, as a new password is.
+        ("POST", "/users/{user_id}/second-factor/reset"),
+        # Configuration: which groups give which role. Creating an account at
+        # a first sign-in stays gated where it happens (app/federation.py).
+        ("PUT", "/sign-in/group-mapping"),
         ("POST", "/ai/proposals/{proposal_id}/promote"),
         ("POST", "/ai/proposals/{proposal_id}/reject"),
         ("DELETE", "/tokens/{token_id}"),

@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app import api_tokens
+from app import api_tokens, second_factor
 from app.config import get_settings
 from app.db import get_db
 from app.models import User
@@ -14,8 +14,17 @@ from app.security import decode_session_token
 
 DbSession = Annotated[Session, Depends(get_db)]
 
+# The refusal a session gets everywhere while its account must still set up
+# a second factor; the web app shows the enrolment when it sees this code.
+SECOND_FACTOR_REQUIRED = "second_factor_required"
 
-def get_current_user(request: Request, db: DbSession) -> User:
+
+def get_signed_in_user(request: Request, db: DbSession) -> User:
+    """Whoever this request is authenticated as, by an API token or a session.
+
+    Only the routes that set up a second factor take this directly (and
+    ``/auth/me``); everything else takes :func:`get_current_user`, which also
+    holds an account to the installation's second-factor rule."""
     # API tokens (app/api_tokens.py): `Authorization: Bearer rs_…` authenticates
     # as the token's user. A request that presents one is judged by it alone.
     bearer = api_tokens.bearer_token(request)
@@ -30,6 +39,25 @@ def get_current_user(request: Request, db: DbSession) -> User:
     user = db.get(User, user_id)
     if user is None or not user.is_active or user.session_version != version:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session is no longer valid")
+    return user
+
+
+SignedInUser = Annotated[User, Depends(get_signed_in_user)]
+
+
+def get_current_user(request: Request, user: SignedInUser) -> User:
+    """The signed-in user, held to ``RS_REQUIRE_SECOND_FACTOR``: an account
+    with a password and no second factor can do nothing until it sets one up.
+    An API token is not a sign-in and is not held to it (a new one cannot be
+    made meanwhile: making one needs a session, which this refuses)."""
+    if api_tokens.request_token(request) is None and second_factor.must_enrol(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {
+                "code": SECOND_FACTOR_REQUIRED,
+                "message": "Set up a second factor first: this installation requires one",
+            },
+        )
     return user
 
 
@@ -57,7 +85,7 @@ def require_any(*permissions: Permission) -> Callable[[User], User]:
     return checker
 
 
-def require_human(request: Request, _: CurrentUser) -> None:
+def require_human(request: Request, _: SignedInUser) -> None:
     """A human approves: refuse a request authenticated by an API token.
 
     Applied to every approval and grant route — approving or rejecting a scan

@@ -6,8 +6,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
-from app import audit, entitlements
+from app import audit, entitlements, second_factor
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.models import Organization, User
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
@@ -103,7 +104,10 @@ def create_user(
     return user_row_out(user)
 
 
-def _active_admin_count(db: DbSession) -> int:
+def active_admin_count(db: Session) -> int:
+    """Active administrators. Nothing may take the role from the last one: not
+    an administrator's change here, nor a sign-in's group mapping
+    (app/federation.py)."""
     return (
         db.scalar(
             select(func.count()).select_from(User).where(User.role == Role.ADMIN, User.is_active)
@@ -125,7 +129,7 @@ def update_user(
         and user.is_active
         and ((body.role is not None and body.role != Role.ADMIN) or body.is_active is False)
     )
-    if loses_admin and _active_admin_count(db) <= 1:
+    if loses_admin and active_admin_count(db) <= 1:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot remove the last active admin")
     if user.id == actor.id and (body.is_active is False or body.role not in (None, Role.ADMIN)):
         raise HTTPException(status.HTTP_409_CONFLICT, "You cannot demote or disable yourself")
@@ -246,6 +250,52 @@ def reset_password(
     return PasswordResetOut(password=password)
 
 
+@router.post(
+    "/users/{user_id}/second-factor/reset",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[HumanOnly],
+)
+def reset_second_factor(
+    user_id: uuid.UUID, actor: UserManager, db: DbSession, request: Request
+) -> None:
+    """Take away an account's second factor, for someone who lost their phone
+    and their recovery codes.
+
+    The person signs in with their password alone afterwards, and sets up a
+    new factor from their account (at once, where the installation requires
+    one). Their sessions end, and a lock from failed sign-ins is lifted. A
+    new password (above) leaves the factor in place: losing both is two
+    steps, both an administrator's, both in the audit log. An administrator's
+    own factor is turned off from their account, with their password and a
+    code."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if user.id == actor.id:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Turn your own second factor off from your account"
+        )
+    if not second_factor.enrolled(user) and user.totp_pending_enc is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This account has no second factor")
+    was_locked = user.locked_until is not None and user.locked_until > datetime.now(UTC)
+    had_factor = second_factor.enrolled(user)
+    second_factor.turn_off(db, user)
+    user.failed_logins = 0
+    user.locked_until = None
+    user.session_version += 1
+    audit.record(
+        db,
+        actor=actor,
+        action="user.second_factor_reset",
+        entity_type="user",
+        entity_id=user.id,
+        ip=client_ip(request),
+        # That it happened, never the secret or a code.
+        details={"email": user.email, "had_factor": had_factor, "unlocked": was_locked},
+    )
+    db.commit()
+
+
 _HAS_HISTORY = (
     "This account is recorded on work in RiftScope (projects, targets, scans, findings, "
     "reports or settings), so it cannot be deleted. Disable it instead."
@@ -269,7 +319,7 @@ def delete_user(user_id: uuid.UUID, actor: UserManager, db: DbSession, request: 
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
     if user.id == actor.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "You cannot delete yourself")
-    if user.role == Role.ADMIN and user.is_active and _active_admin_count(db) <= 1:
+    if user.role == Role.ADMIN and user.is_active and active_admin_count(db) <= 1:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot remove the last active admin")
 
     email, role = user.email, user.role

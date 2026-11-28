@@ -65,15 +65,62 @@ class UserOut(BaseModel):
     # The one organization a client viewer may see; null for staff roles.
     organization_id: uuid.UUID | None = None
     organization_name: str | None = None
+    # A code from an authenticator app is asked after the password.
+    second_factor: bool = False
 
 
 class MeOut(UserOut):
     permissions: list[Permission]
+    # The installation requires a second factor and this account has not set
+    # one up: it can do nothing else until it has (app/second_factor.py).
+    must_enrol_second_factor: bool = False
+    recovery_codes_left: int = 0
 
 
 class LoginIn(BaseModel):
     email: Email
     password: str = Field(min_length=1, max_length=1024)
+
+
+class SecondStepOut(BaseModel):
+    """The password was right and the account has a second factor: no session
+    yet. Send a code to POST /api/auth/login/second-factor within a few
+    minutes."""
+
+    second_step: Literal["code"] = "code"
+
+
+class CodeIn(BaseModel):
+    # Six digits from the authenticator app, or a recovery code.
+    code: str = Field(min_length=1, max_length=64)
+
+
+class SecondFactorStartIn(BaseModel):
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class SecondFactorStartOut(BaseModel):
+    """The shared secret of an enrolment, shown this once: as the address an
+    authenticator app takes, and as text to type. It counts once a code from
+    the app is confirmed."""
+
+    secret: str
+    secret_grouped: str
+    uri: str
+
+
+class RecoveryCodesOut(BaseModel):
+    """Ten single-use recovery codes, shown this once; only their hashes are kept."""
+
+    recovery_codes: list[str]
+
+
+class SecondFactorChangeIn(BaseModel):
+    """Turning the factor off or making new recovery codes: the password and
+    a code (from the app, or a recovery code)."""
+
+    password: str = Field(min_length=1, max_length=1024)
+    code: str = Field(min_length=1, max_length=64)
 
 
 class PasswordChangeIn(BaseModel):
@@ -106,6 +153,8 @@ class AuthConfigOut(BaseModel):
     password_login_enabled: bool
     oidc_enabled: bool
     oidc_provider_name: str
+    saml_enabled: bool = False
+    saml_provider_name: str = "SAML"
 
 
 class RoleOut(BaseModel):

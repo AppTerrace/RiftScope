@@ -281,6 +281,16 @@ HUMAN_ONLY = {
     ("DELETE", "/api/users/{user_id}"),
     # A new password, shown once: only a signed-in admin sets one.
     ("POST", "/api/users/{user_id}/reset-password"),
+    # Taking someone's second factor away: a signed-in admin, as above.
+    ("POST", "/api/users/{user_id}/second-factor/reset"),
+    # Which groups of the identity provider give which role: managing users.
+    ("PUT", "/api/sign-in/group-mapping"),
+    # A person's own second factor: set up, confirmed, renewed, turned off by
+    # the person, with their password, never by a token of theirs.
+    ("POST", "/api/auth/second-factor/enrol"),
+    ("POST", "/api/auth/second-factor/confirm"),
+    ("POST", "/api/auth/second-factor/recovery-codes"),
+    ("POST", "/api/auth/second-factor/disable"),
     ("POST", "/api/tokens"),
     ("POST", "/api/schedules/{schedule_id}/approve"),
     # Starting a run under a standing approval is using that approval.

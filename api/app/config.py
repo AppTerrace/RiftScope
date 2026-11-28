@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     password_login_enabled: bool = True
     max_failed_logins: int = 10
     lockout_minutes: int = 15
+    # A second factor (a code from an authenticator app) for every account that
+    # has a password. True: such an account can do nothing but set one up
+    # until it has. Accounts that sign in only through an identity provider
+    # are left to that provider's own second factor. API tokens are not
+    # sign-ins and keep working; a new one is refused until the factor is set
+    # up. Wrong codes count towards the same lock as wrong passwords.
+    require_second_factor: bool = False
 
     # OIDC SSO. Enabled when issuer + client id + secret are all set.
     oidc_issuer: str | None = None
@@ -61,6 +68,35 @@ class Settings(BaseSettings):
     # Unknown SSO users are rejected unless auto-provisioning is turned on.
     oidc_auto_provision: bool = False
     oidc_default_role: str = "Developer"
+
+    # SAML 2.0 single sign-on (app/saml.py): RiftScope asks the identity
+    # provider by a redirect and takes its signed answer posted back. Enabled
+    # when the provider's entity id, its sign-in address (the HTTP-Redirect
+    # binding) and its signing certificate are all set. The roles a person's
+    # groups give are set on the Admin › Sign-in screen, for both providers.
+    saml_idp_entity_id: str | None = None
+    saml_idp_sso_url: str | None = None
+    # The provider's signing certificate, PEM. Several PEM blocks while the
+    # provider changes its certificate: a signature by any of them is taken.
+    saml_idp_certificate: str | None = None
+    # RiftScope's own entity id. Unset: the address of its metadata
+    # (<public url>/api/auth/saml/metadata).
+    saml_sp_entity_id: str | None = None
+    saml_provider_name: str = "SAML"
+    # The attributes read for the e-mail address and the display name, the
+    # first one present winning. Without an address attribute, a NameID that
+    # is an address is used.
+    saml_email_attributes: str = (
+        "email,mail,urn:oid:0.9.2342.19200300.100.1.3,"
+        "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"
+    )
+    saml_name_attributes: str = (
+        "name,displayName,urn:oid:2.16.840.1.113730.3.1.241,"
+        "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name"
+    )
+    # As for OpenID Connect: an unknown person is refused unless this is on.
+    saml_auto_provision: bool = False
+    saml_default_role: str = "Developer"
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
 
@@ -493,6 +529,10 @@ class Settings(BaseSettings):
     @property
     def oidc_enabled(self) -> bool:
         return bool(self.oidc_issuer and self.oidc_client_id and self.oidc_client_secret)
+
+    @property
+    def saml_enabled(self) -> bool:
+        return bool(self.saml_idp_entity_id and self.saml_idp_sso_url and self.saml_idp_certificate)
 
     @property
     def is_development(self) -> bool:

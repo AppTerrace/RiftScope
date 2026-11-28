@@ -24,6 +24,10 @@ dependencies = [
   "cvss>=3.0",
   "openpyxl>=3.1",
   "cryptography>=42",
+  # SAML sign-in (app/saml.py): XML signatures are verified by signxml, the
+  # documents read with lxml. Neither is called unless SAML is configured.
+  "lxml>=5.2.1",
+  "signxml>=5.3",
   # The hosted model (RS_AI_MODE=anthropic). Imported only when that mode is
   # asked for; an air-gapped installation never calls it.
   "anthropic>=1",
