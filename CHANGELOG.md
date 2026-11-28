@@ -161,6 +161,27 @@ built before versions were released is in `README.md`, *Build phases*.
   filed under the category of its weakness, as a built-in check's is.
 
 ### Added
+- **A second factor for your own sign-in.** An account with a password can
+  add a code from an authenticator app (account menu → *Second factor*):
+  the password alone then gives no session, the code is asked next, and ten
+  single-use recovery codes stand in for a lost phone. A code is taken once.
+  Wrong codes count towards the same lock as wrong passwords. An account
+  that has one is asked for its code after single sign-on too. Turning it
+  off takes the password and a code; an administrator resets someone
+  else's from *Admin → Users*, which a new password does not do.
+  `RS_REQUIRE_SECOND_FACTOR=true` makes every account with a password set
+  one up before anything else; its API tokens keep working, and a new one
+  waits.
+- **Roles from the identity provider's groups.** *Admin → Sign-in* maps
+  groups (the `groups` claim, or a name you give) to roles, and a client
+  viewer's or developer's group to its organization. At each sign-in through
+  the provider the role follows the groups; a person in none of them is
+  refused, and the last administrator keeps the role.
+- **SAML 2.0 sign-in** beside OpenID Connect (`RS_SAML_*`, deploy/README.md,
+  *Sign-in*). RiftScope asks the provider and takes its signed answer only:
+  the signature against the configured certificate, the audience, the
+  answer address, the times, the request this browser made, and each answer
+  once. It needs RiftScope on https.
 - **Three more things a scan reports**, each read-only: a session token that
   says it is good for more than a day; a session token kept in the page's
   storage, where any script reads it; a page that is refused to another
@@ -689,6 +710,12 @@ built before versions were released is in `README.md`, *Build phases*.
 - CI asks the advisory databases about the locked dependencies on every push.
 
 ### Upgrading
+- Migration `0075j` (columns on `users`; tables `user_recovery_codes`,
+  `sign_in_settings` and `saml_replay`); the api applies it when it starts.
+  The API now depends on `signxml` (and names `lxml`, which it already
+  installed). A second factor's secret is encrypted with `RS_SECRET_KEY`:
+  changing the key leaves recovery codes working and every authenticator
+  app's codes refused, until an administrator resets the factor.
 - **Scans may send ten times as much as before** where *Request budget*
   (System → Scan configuration) was never changed: the default is now 50,000
   requests a scan. Set a figure there to keep a lower one. Plans made before
