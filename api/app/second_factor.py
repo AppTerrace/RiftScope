@@ -286,3 +286,53 @@ def read_pending(request: Request) -> Pending | None:
 
 def clear_pending(response: Response) -> None:
     response.delete_cookie(PENDING_COOKIE, path=PENDING_PATH)
+
+
+# ── From the server's shell ─────────────────────────────────────────────────
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m app.second_factor reset EMAIL``: take an account's second
+    factor away from the server's shell. For the last administrator, who has
+    nobody to reset theirs, when both the phone and the recovery codes are
+    lost. Whoever runs it holds the server already; it is written to the
+    audit log all the same."""
+    import argparse
+    import sys
+
+    from app import audit
+    from app.db import get_sessionmaker
+
+    parser = argparse.ArgumentParser(prog="python -m app.second_factor")
+    commands = parser.add_subparsers(dest="command", required=True)
+    reset = commands.add_parser("reset", help="take an account's second factor away")
+    reset.add_argument("email")
+    args = parser.parse_args(argv)
+
+    address = args.email.strip().lower()
+    with get_sessionmaker()() as db:
+        user = db.scalar(select(User).where(func.lower(User.email) == address))
+        if user is None:
+            print(f"No account has the address {address}", file=sys.stderr)
+            return 1
+        if not enrolled(user) and user.totp_pending_enc is None:
+            print(f"{user.email} has no second factor", file=sys.stderr)
+            return 1
+        turn_off(db, user)
+        user.failed_logins = 0
+        user.locked_until = None
+        user.session_version += 1
+        audit.record(
+            db,
+            action="user.second_factor_reset",
+            entity_type="user",
+            entity_id=user.id,
+            details={"email": user.email, "via": "command_line"},
+        )
+        db.commit()
+    print(f"The second factor of {address} is reset: sign in with the password, set up a new one")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

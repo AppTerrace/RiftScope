@@ -27,7 +27,11 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 _INVALID = "Invalid email or password"
 _INVALID_CODE = "That code is not right, or it was used already"
-_STEP_EXPIRED = "The sign-in has expired. Enter your password again."
+# The web app goes back to the first step when it sees this code.
+_STEP_EXPIRED = {
+    "code": "second_step_expired",
+    "message": "The sign-in has expired. Start again.",
+}
 _TOO_MANY = "Too many wrong attempts. Try again later."
 
 

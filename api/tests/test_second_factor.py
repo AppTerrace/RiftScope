@@ -339,7 +339,7 @@ def test_the_note_between_the_steps_ends(client, enrolled, make_user, login, db,
     assert _password(admin_client, admin).status_code == 200
     assert admin_client.post(f"/api/users/{user.id}/reset-password").status_code == 200
     r = _code(client, totp.code_for(secret, clock["step"]))
-    assert r.status_code == 401 and "expired" in r.json()["detail"]
+    assert r.status_code == 401 and r.json()["detail"]["code"] == "second_step_expired"
 
 
 def test_a_session_token_is_not_a_note_for_the_second_step(
@@ -452,6 +452,24 @@ def test_a_new_password_from_an_administrator_leaves_the_factor_in_place(
     new = client.post(f"/api/users/{user.id}/reset-password").json()["password"]
     r = _password(_client(), user, new)
     assert r.status_code == 202 and r.json() == {"second_step": "code"}
+
+
+def test_the_last_administrator_is_reset_from_the_servers_shell(
+    client, make_user, login, db, clock, capsys
+) -> None:
+    admin = make_user(Role.ADMIN, email="only-admin@example.test")
+    login(admin)
+    _enrol(client, clock)
+    client.post("/api/auth/logout")
+    assert second_factor.main(["reset", "nobody@example.test"]) == 1
+    assert second_factor.main(["reset", "Only-Admin@example.test"]) == 0
+    assert "is reset" in capsys.readouterr().out
+    assert _password(client, admin).status_code == 200
+    entry = _last(db, "user.second_factor_reset")
+    assert entry.actor_id is None
+    assert entry.details == {"email": admin.email, "via": "command_line"}
+    # Nothing left to take away.
+    assert second_factor.main(["reset", admin.email]) == 1
 
 
 # ── The installation requires a second factor ───────────────────────────────

@@ -88,6 +88,16 @@ CLOCK_SKEW = timedelta(seconds=60)
 _REMEMBER_AT_MOST = timedelta(days=1)
 
 _ID_ATTRIBUTES = ("ID", "Id", "id")
+# The attribute names providers commonly use, when RS_SAML_EMAIL_ATTRIBUTES and
+# RS_SAML_NAME_ATTRIBUTES are unset.
+EMAIL_ATTRIBUTES = (
+    "email,mail,urn:oid:0.9.2342.19200300.100.1.3,"
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"
+)
+NAME_ATTRIBUTES = (
+    "name,displayName,urn:oid:2.16.840.1.113730.3.1.241,"
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name"
+)
 
 
 class SamlError(Exception):
@@ -116,7 +126,7 @@ class SamlAssertion:
 
     @property
     def email(self) -> str:
-        found = self.first(get_settings().saml_email_attributes)
+        found = self.first(get_settings().saml_email_attributes or EMAIL_ATTRIBUTES)
         if found:
             return found
         # No address attribute: a NameID that is an address will do.
@@ -126,7 +136,7 @@ class SamlAssertion:
 
     @property
     def name(self) -> str:
-        return self.first(get_settings().saml_name_attributes)
+        return self.first(get_settings().saml_name_attributes or NAME_ATTRIBUTES)
 
 
 # ── Addresses ───────────────────────────────────────────────────────────────

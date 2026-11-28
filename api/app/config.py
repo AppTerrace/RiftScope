@@ -83,17 +83,12 @@ class Settings(BaseSettings):
     # (<public url>/api/auth/saml/metadata).
     saml_sp_entity_id: str | None = None
     saml_provider_name: str = "SAML"
-    # The attributes read for the e-mail address and the display name, the
-    # first one present winning. Without an address attribute, a NameID that
-    # is an address is used.
-    saml_email_attributes: str = (
-        "email,mail,urn:oid:0.9.2342.19200300.100.1.3,"
-        "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"
-    )
-    saml_name_attributes: str = (
-        "name,displayName,urn:oid:2.16.840.1.113730.3.1.241,"
-        "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name"
-    )
+    # The attributes read for the e-mail address and the display name, comma
+    # separated, the first one present winning. Unset: the usual names
+    # (app/saml.py). Without an address attribute, a NameID that is an
+    # address is used.
+    saml_email_attributes: str | None = None
+    saml_name_attributes: str | None = None
     # As for OpenID Connect: an unknown person is refused unless this is on.
     saml_auto_provision: bool = False
     saml_default_role: str = "Developer"
@@ -403,6 +398,12 @@ class Settings(BaseSettings):
         "ai_reading_model",
         "ai_reading_base_url",
         "ai_reading_api_key",
+        "saml_idp_entity_id",
+        "saml_idp_sso_url",
+        "saml_idp_certificate",
+        "saml_sp_entity_id",
+        "saml_email_attributes",
+        "saml_name_attributes",
         mode="before",
     )
     @classmethod

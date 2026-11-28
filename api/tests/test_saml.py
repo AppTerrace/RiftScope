@@ -120,6 +120,52 @@ def test_switched_off_saml_answers_nothing(client) -> None:
     assert client.post("/api/auth/saml/acs", data={"SAMLResponse": "x"}).status_code == 404
 
 
+def test_a_compose_file_leaves_unset_saml_settings_blank() -> None:
+    """``${RS_SAML_IDP_CERTIFICATE:-}`` arrives as an empty string: no
+    provider, and the usual attribute names, not none."""
+    from app.config import Settings
+
+    s = Settings(
+        saml_idp_entity_id="",
+        saml_idp_sso_url=" ",
+        saml_idp_certificate="",
+        saml_email_attributes="",
+        saml_name_attributes="",
+        _env_file=None,
+    )
+    assert not s.saml_enabled
+    assert s.saml_email_attributes is None and s.saml_name_attributes is None
+
+
+def test_the_compose_files_hand_the_sign_in_settings_to_the_api() -> None:
+    """A variable in .env reaches a container only where the compose file
+    names it."""
+    import pathlib
+
+    import yaml
+
+    names = (
+        "RS_SAML_IDP_ENTITY_ID",
+        "RS_SAML_IDP_SSO_URL",
+        "RS_SAML_IDP_CERTIFICATE",
+        "RS_SAML_SP_ENTITY_ID",
+        "RS_SAML_PROVIDER_NAME",
+        "RS_SAML_EMAIL_ATTRIBUTES",
+        "RS_SAML_NAME_ATTRIBUTES",
+        "RS_SAML_AUTO_PROVISION",
+        "RS_SAML_DEFAULT_ROLE",
+        "RS_REQUIRE_SECOND_FACTOR",
+    )
+    root = pathlib.Path(__file__).resolve().parents[2]
+    for path in ("compose.yaml", "deploy/docker-compose.coolify.yml"):
+        env = yaml.safe_load((root / path).read_text())["services"]["api"]["environment"]
+        for name in names:
+            assert f"${{{name}:-" in str(env.get(name)), f"{path}: {name}"
+    example = (root / ".env.example").read_text()
+    for name in ("RS_SAML_IDP_ENTITY_ID", "RS_SAML_IDP_CERTIFICATE", "RS_REQUIRE_SECOND_FACTOR"):
+        assert name in example, name
+
+
 # ── Answers that are right ──────────────────────────────────────────────────
 
 
