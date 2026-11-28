@@ -171,6 +171,18 @@ def test_a_scan_that_renders_asks_its_browser_about_each_kind_of_page(
             pytest.skip("no browser here")
         found = db.query(Finding).filter(Finding.target_id == target.id, Finding.cwe == "CWE-1321")
         assert [(f.endpoint, f.param) for f in found] == [("/search", "__proto__ (address)")]
+        # The landing page was asked first — where a single-page application
+        # reads its address — and each kind of page once a spelling at most.
+        from collections import Counter
+        from urllib.parse import unquote
+
+        loaded = [
+            unquote(u)
+            for _m, u in app.requests
+            if "__proto__[" in unquote(u) or "constructor[prototype][" in unquote(u)
+        ]
+        assert loaded and urlsplit(loaded[0]).path == "/"
+        assert set(Counter(urlsplit(u).path for u in loaded).values()) <= {1, pp.LOADS_PER_PAGE}
         # Read-only: not one request of the scan was anything but a GET.
         methods = {r.method for r in db.query(ScanRequest).filter(ScanRequest.scan_id == scan.id)}
         assert methods <= {"GET", "HEAD", "OPTIONS"}

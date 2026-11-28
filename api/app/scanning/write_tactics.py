@@ -550,16 +550,26 @@ def param_of(place: Place) -> str:
 
 def planned(checks: Iterable[Any], attack_classes: Iterable[Any]) -> bool:
     """Whether a plan sends these tactics: it includes the injection probes,
-    and it attacks — it holds at least one attack class that is not a flow's.
-    A plan that carries both keys for its input tests or for a listed
-    mutation alone attacks nothing else, and is sent none of this. (Both keys
-    themselves are the transport's to hold: without them no request with a
-    body leaves.)"""
+    and it attacks — it holds at least one attack class that is not a flow's
+    and that this deployment runs. A plan that carries both keys for its
+    input tests or for a listed mutation alone attacks nothing else, and is
+    sent none of this; nor is one whose every class the deployment's Rules of
+    Engagement leave out (a class registered as one that sends nothing:
+    app/scanning/destructive.py). (Both keys themselves are the transport's
+    to hold: without them no request with a body leaves.)"""
     from app.enums import DestructiveClass
+    from app.scanning import destructive
 
     names = {str(getattr(c, "value", c)) for c in checks}
-    attacking = {str(getattr(d, "value", d)) for d in attack_classes}
-    return FAMILY.value in names and bool(attacking - {DestructiveClass.BUSINESS_FLOW.value})
+    attacking: set[DestructiveClass] = set()
+    for named in attack_classes:
+        try:
+            attack = DestructiveClass(str(getattr(named, "value", named)))
+        except ValueError:
+            continue
+        if attack != DestructiveClass.BUSINESS_FLOW and destructive.is_implemented(attack):
+            attacking.add(attack)
+    return FAMILY.value in names and bool(attacking)
 
 
 def _per_place() -> tuple[int, int, int]:
@@ -573,11 +583,12 @@ def _per_place() -> tuple[int, int, int]:
     return fields, body, prompt
 
 
-def request_bound(*, functions: int = 0, page_reads: int = 0) -> int:
+def request_bound(*, functions: int = 0) -> int:
     """The most the state-changing tactics send in one run: the planner's
-    figure. ``functions``: the approved functions that write; ``page_reads``:
-    the pages read for their forms, where no attack class of the plan reads
-    them anyway."""
+    figure. ``functions``: the approved functions that write. The pages
+    whose forms they read are not in it: a plan that sends these tactics
+    runs an attack class too, and the classes' part of the estimate counts
+    one read of each page, which all of them share."""
     from app.scanning import api_attacks
 
     fields, body, prompt = _per_place()
@@ -586,7 +597,6 @@ def request_bound(*, functions: int = 0, page_reads: int = 0) -> int:
         + MAX_BODY_PLACES * body
         + MAX_PROMPT_PLACES * prompt
         + min(max(functions, 0), api_attacks.MAX_WRITE_FUNCTIONS) * PREPARE_REQUESTS
-        + max(page_reads, 0)
     )
 
 

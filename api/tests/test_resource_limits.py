@@ -105,17 +105,24 @@ def test_the_parameter_is_among_the_places_a_check_is_tried_at_whatever_the_boun
 # ── GraphQL: depth and aliases ───────────────────────────────────────────────
 
 
-def _ref(name: str, kind: str = "SCALAR", *, many: bool = False) -> dict:
+def _ref(name: str, kind: str = "SCALAR", *, many: bool = False, bound: str = "") -> dict:
+    """A type reference; ``bound``: the optional whole-number argument a
+    list field takes for how many items it returns."""
     ref: dict = {"kind": kind, "name": name, "ofType": None}
-    return {"kind": "LIST", "name": None, "ofType": ref} if many else ref
+    out = {"kind": "LIST", "name": None, "ofType": ref} if many else ref
+    if bound:
+        number = {"kind": "SCALAR", "name": "Int", "ofType": None}
+        out = {**out, "_args": [{"name": "orderBy", "type": _ref("String")},
+                                {"name": bound, "type": number}]}  # fmt: skip
+    return out
 
 
 def _object(type_name: str, /, **fields: dict) -> dict:
-    return {
-        "name": type_name,
-        "kind": "OBJECT",
-        "fields": [{"name": f, "type": r, "args": []} for f, r in fields.items()],
-    }
+    listed = []
+    for name, ref in fields.items():
+        typed = {k: v for k, v in ref.items() if k != "_args"}
+        listed.append({"name": name, "type": typed, "args": ref.get("_args", [])})
+    return {"name": type_name, "kind": "OBJECT", "fields": listed}
 
 
 FRIENDS = {
@@ -123,7 +130,9 @@ FRIENDS = {
     "mutationType": None,
     "types": [
         _object("Query", me=_ref("User", "OBJECT"), version=_ref("String")),
-        _object("User", name=_ref("String"), friends=_ref("User", "OBJECT", many=True)),
+        _object(
+            "User", name=_ref("String"), friends=_ref("User", "OBJECT", many=True, bound="first")
+        ),
     ],
 }
 POSTS = {
@@ -132,7 +141,9 @@ POSTS = {
     "types": [
         _object("Query", deleteAll=_ref("Post", "OBJECT"), post=_ref("Post", "OBJECT")),
         _object("Post", title=_ref("String"), author=_ref("Author", "OBJECT")),
-        _object("Author", name=_ref("String"), posts=_ref("Post", "OBJECT", many=True)),
+        _object(
+            "Author", name=_ref("String"), posts=_ref("Post", "OBJECT", many=True, bound="limit")
+        ),
     ],
 }
 FLAT = {
@@ -141,6 +152,25 @@ FLAT = {
     "types": [_object("Query", version=_ref("String"), me=_ref("User", "OBJECT")),
               _object("User", name=_ref("String"))],
 }  # fmt: skip
+# The only way to nest runs through a list that takes no argument for how
+# many items it returns: twelve levels of it could be its items to the 12th.
+WIDE = {
+    "queryType": {"name": "Query"},
+    "mutationType": None,
+    "types": [
+        _object("Query", me=_ref("User", "OBJECT")),
+        _object("User", name=_ref("String"), friends=_ref("User", "OBJECT", many=True)),
+    ],
+}
+# …and beside such a list, a field that leads back by one object.
+MIXED = {
+    "queryType": {"name": "Query"},
+    "mutationType": None,
+    "types": [
+        _object("Query", me=_ref("User", "OBJECT")),
+        _object("User", friends=_ref("User", "OBJECT", many=True), manager=_ref("User", "OBJECT")),
+    ],
+}
 
 
 class Endpoint:
@@ -172,8 +202,9 @@ class Endpoint:
             if self.max_aliases and len(aliases) > self.max_aliases:
                 return {"errors": [{"message": "Too many aliases in one query"}], "data": None}
             return {"data": {alias: "Query" for alias in aliases}}
-        names = re.findall(r"[A-Za-z_]\w*", query)
-        depth = query.count("{") - 2  # below the root field
+        bare = re.sub(r"\([^)]*\)", "", query)  # the fields, without their arguments
+        names = re.findall(r"[A-Za-z_]\w*", bare)
+        depth = bare.count("{") - 2  # below the root field
         if self.max_depth and depth > self.max_depth:
             return {"errors": [{"message": f"Query depth limit of {self.max_depth} exceeded"}]}
         node: object = {"__typename": "User"}
@@ -188,14 +219,23 @@ def _graphql(endpoint: Endpoint) -> list:
 
 
 def test_the_queries_that_measure() -> None:
-    assert resource_limits.nesting(FRIENDS) == ("me", ("friends",))
+    assert resource_limits.nesting(FRIENDS) == ("me", ("friends",), ("", "first"), "")
     # Two fields that return each other's type — and never along a field
     # named for what asking for it does.
-    assert resource_limits.nesting(POSTS, graphql_check._ACTS) == ("post", ("author", "posts"))
+    posts = resource_limits.nesting(POSTS, graphql_check._ACTS)
+    assert posts == ("post", ("author", "posts"), ("", "", "limit"), "")
     assert resource_limits.nesting(FLAT) is None
-    deep = resource_limits.depth_query("post", ("author", "posts"))
+    assert posts is not None
+    deep = resource_limits.depth_query(posts)
     assert deep.count("{") == 2 + resource_limits.DEPTH and deep.count("{") == deep.count("}")
-    assert deep.startswith("{ post { author { posts { author {") and "__typename" in deep
+    assert deep.startswith("{ post { author { posts(limit: 1) { author {")
+    # Each level costs the server one object: every list is asked for one item.
+    assert deep.count("posts(limit: 1)") == resource_limits.DEPTH // 2 and "__typename" in deep
+    assert resource_limits.shallow_query(posts) == "{ post { __typename } }"
+    # A list that cannot be asked for fewer items is named, and not nested
+    # along where another way leads back by one object.
+    assert resource_limits.nesting(WIDE) == ("me", ("friends",), ("", ""), "friends")
+    assert resource_limits.nesting(MIXED) == ("me", ("manager",), ("", ""), "")
     wide = resource_limits.alias_query()
     assert wide.count("__typename") == resource_limits.ALIASES == 100
     assert graphql_check.only_queries(json.dumps({"query": deep}))
@@ -215,6 +255,9 @@ def test_an_endpoint_without_limits_answers_both_in_full() -> None:
         q for q in endpoint.asked if "friends" in q or "a0:" in q or q == "{ me { __typename } }"
     ]
     assert len(measured) == resource_limits.GRAPHQL_REQUESTS == 3
+    # The deep one asked the list for one item at each of its twelve levels.
+    [deep] = [q for q in endpoint.asked if "friends" in q]
+    assert deep.count("friends(first: 1)") == resource_limits.DEPTH
 
 
 def test_an_endpoint_that_limits_depth_and_aliases_is_no_finding() -> None:
@@ -233,6 +276,22 @@ def test_a_schema_with_no_way_to_nest_is_asked_about_aliases_alone() -> None:
     endpoint = Endpoint(FLAT, max_aliases=20)
     assert _graphql(endpoint) == []
     assert not any("me {" in q for q in endpoint.asked)  # no deep query was made up
+
+
+def test_a_deep_query_along_a_list_that_cannot_be_asked_for_fewer_items_is_not_sent() -> None:
+    endpoint = Endpoint(WIDE)
+    ctx = CheckContext()
+    found = run_check(TestClass.GRAPHQL, _scripted(endpoint), f"https://{HOST}/", ctx)
+    # The aliases are asked; nothing is nested along the list.
+    assert [f.param for f in found if f.cwe == "CWE-770"] == ["aliases"]
+    assert not any("friends" in q for q in endpoint.asked)
+    # The run says what was not measured, and why.
+    [said] = [x for x in ctx.limits if "was not measured" in x]
+    assert "(friends)" in said and f"power of {resource_limits.DEPTH}" in said
+    # Where another way leads back by one object, that way is measured.
+    mixed = Endpoint(MIXED)
+    assert [f.param for f in _graphql(mixed)] == ["depth", "aliases"]
+    assert not any("friends" in q for q in mixed.asked)
 
 
 def test_a_retest_asks_about_the_one_limit_its_finding_names() -> None:

@@ -20,7 +20,11 @@ endpoint answers one, by POST only with both keys)
     field that leads back to its own type, and one that asks ``__typename``
     under :data:`ALIASES` aliases. Each answered in full where a shallow
     query is answered means the endpoint sets no limit on depth, or on
-    aliases.
+    aliases. The deep query costs the server one object a level: it goes
+    through objects, and asks a list for one item (``first: 1``, ``limit:
+    1``…). Along a list that cannot be asked for fewer items it would ask
+    for that list's items to the power of the depth — a load, not a
+    measure — so it is not sent there, and the run says so.
 
 Nothing is repeated to look for a missing rate limit: how many requests a
 target takes in a minute is found by sending them, and that is load.
@@ -30,7 +34,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from app.enums import Confidence, Severity, TestClass
 from app.scanning import exchanges, places
@@ -244,10 +248,45 @@ def _no_required_argument(field: dict) -> bool:
     return True
 
 
-def _object_fields(types: dict[str, dict], name: str) -> list[tuple[str, str]]:
-    """(field, the object type it returns) for the fields of type ``name``
-    that can be asked without an argument and return an object."""
-    out: list[tuple[str, str]] = []
+def _is_list(ref: Any) -> bool:
+    """Whether a type reference is a list, under any non-null wrapper."""
+    for _ in range(8):
+        if not isinstance(ref, dict) or ref.get("kind") not in ("NON_NULL", "LIST"):
+            return False
+        if ref.get("kind") == "LIST":
+            return True
+        ref = ref.get("ofType")
+    return False
+
+
+def _bound_of(field: dict) -> str:
+    """The argument by which a list field is asked for fewer items — an
+    optional whole number named as a page's size is (``first``, ``limit``,
+    ``take``…) — or "" where it takes none."""
+    for arg in field.get("args") or []:
+        if not isinstance(arg, dict):
+            continue
+        name = str(arg.get("name") or "")
+        if (
+            _NAME.fullmatch(name)
+            and _name_key(name) in PAGE_SIZE_NAMES | {"last", "take"}
+            and _unwrapped(arg.get("type")) == ("SCALAR", "Int")
+        ):
+            return name
+    return ""
+
+
+class _Field(NamedTuple):
+    name: str
+    returns: str  # the object type it returns
+    many: bool  # a list of them
+    bound: str  # the argument it is asked for one item by ("" = none)
+
+
+def _object_fields(types: dict[str, dict], name: str) -> list[_Field]:
+    """The fields of type ``name`` that can be asked without an argument and
+    return an object, or a list of them."""
+    out: list[_Field] = []
     for field in (types.get(name) or {}).get("fields") or []:
         if not isinstance(field, dict):
             continue
@@ -260,15 +299,42 @@ def _object_fields(types: dict[str, dict], name: str) -> list[tuple[str, str]]:
             and returned in types
             and _no_required_argument(field)
         ):
-            out.append((fname, returned))
+            many = _is_list(field.get("type"))
+            out.append(_Field(fname, returned, many, _bound_of(field) if many else ""))
     return out
 
 
-def nesting(schema: Any, acts: re.Pattern[str] | None = None) -> tuple[str, tuple[str, ...]] | None:
-    """A way to nest a query without end: (a field of the query type, the
-    fields that lead from the type it returns back to that type) — one field
-    that returns its own type, or two that return each other's. None where
-    the schema has no such way that can be asked without an argument."""
+class Way(NamedTuple):
+    """A way to nest a query without end: a field of the query type, and the
+    fields that lead from the type it returns back to that type."""
+
+    root: str
+    cycle: tuple[str, ...]
+    # For the root and for each field of the cycle, in that order: the
+    # argument a list is asked for one item by ("" = an object, or a list
+    # that takes no such argument).
+    bounds: tuple[str, ...] = ()
+    # A list of the cycle that takes no such argument: a query nested along
+    # it asks for its items to the power of the depth, and is not sent.
+    wide: str = ""
+
+
+def _way(root: _Field, fields: tuple[_Field, ...]) -> Way:
+    return Way(
+        root.name,
+        tuple(f.name for f in fields),
+        tuple(f.bound for f in (root, *fields)),
+        next((f.name for f in fields if f.many and not f.bound), ""),
+    )
+
+
+def nesting(schema: Any, acts: re.Pattern[str] | None = None) -> Way | None:
+    """A way to nest a query without end — one field that returns its own
+    type, or two that return each other's — that costs the server one object
+    a level: through objects, and through lists asked for one item. Where
+    every way runs through a list that cannot be asked for fewer items, the
+    first such way, with that list named (``wide``). None where the schema
+    has no way at all that can be asked without an argument."""
     if not isinstance(schema, dict):
         return None
     listed = schema.get("types")
@@ -278,34 +344,44 @@ def nesting(schema: Any, acts: re.Pattern[str] | None = None) -> tuple[str, tupl
         if isinstance(t, dict) and t.get("kind") == "OBJECT"
     }
     query = str((schema.get("queryType") or {}).get("name") or "")
-    for root, returned in _object_fields(types, query):
-        if acts is not None and acts.match(root):
+    ways: list[Way] = []
+    for root in _object_fields(types, query):
+        if acts is not None and acts.match(root.name):
             continue  # named for what asking for it does: never asked
-        inner = _object_fields(types, returned)
-        for field, back in inner:
-            if back == returned:
-                return root, (field,)
-        for field, other in inner:
-            for second, back in _object_fields(types, other):
-                if back == returned:
-                    return root, (field, second)
-    return None
+        inner = _object_fields(types, root.returns)
+        ways += [_way(root, (field,)) for field in inner if field.returns == root.returns]
+        for field in inner:
+            ways += [
+                _way(root, (field, second))
+                for second in _object_fields(types, field.returns)
+                if second.returns == root.returns
+            ]
+    return next((way for way in ways if not way.wide), ways[0] if ways else None)
 
 
-def depth_query(root: str, cycle: tuple[str, ...], depth: int = DEPTH) -> str:
-    """``root`` with ``depth`` levels of the cycle's fields below it."""
-    fields = [cycle[i % len(cycle)] for i in range(depth)]
+def _written(name: str, bound: str) -> str:
+    return f"{name}({bound}: 1)" if bound else name
+
+
+def depth_query(way: Way, depth: int = DEPTH) -> str:
+    """The way's root with ``depth`` levels of its cycle below it, each list
+    asked for one item where it takes an argument for that."""
+    bounds = way.bounds or ("",) * (1 + len(way.cycle))
+    levels = [
+        _written(way.cycle[i % len(way.cycle)], bounds[1 + i % len(way.cycle)])
+        for i in range(depth)
+    ]
     return (
-        f"{{ {root} "
-        + "".join(f"{{ {name} " for name in fields)
+        f"{{ {_written(way.root, bounds[0])} "
+        + "".join(f"{{ {level} " for level in levels)
         + "{ __typename } "
         + "} " * depth
         + "}"
     )
 
 
-def shallow_query(root: str) -> str:
-    return f"{{ {root} {{ __typename }} }}"
+def shallow_query(way: Way) -> str:
+    return f"{{ {_written(way.root, (way.bounds or ('',))[0])} {{ __typename }} }}"
 
 
 def alias_query(aliases: int = ALIASES) -> str:
@@ -366,7 +442,7 @@ def depth_finding(
             )
             + "Each level multiplies what the server fetches: a query a few dozen levels "
             "deep, which is as easy to write, can occupy it for minutes. One query was "
-            "sent, once."
+            "sent, once, and it asked for one object a level."
         ),
         severity=Severity.MEDIUM,
         confidence=Confidence.HIGH if full else Confidence.MEDIUM,

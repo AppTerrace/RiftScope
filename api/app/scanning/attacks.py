@@ -70,6 +70,7 @@ from app.enums import Confidence, DestructiveClass, Severity, TestClass
 from app.scanning import attack_values, filters, forms, markup, proof, reflection
 from app.scanning.actions import NOWHERE, action_word
 from app.scanning.answers import Usual as _Usual
+from app.scanning.crawl import path_template
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
     EgressDenied,
@@ -302,6 +303,10 @@ class RunState:
     # an upload form (it sends none of it).
     oob: Any = None
     browser: Any = None
+    # The upload forms a page's script sends that the browser was asked
+    # about in this run, by kind of page and file field: each once, and no
+    # more of them than the plan counts loads of a page for.
+    script_reads: set[tuple[str, str]] = field(default_factory=set)
 
     def claim(self, test_class: Tested, key: tuple[str, ...], limit: int, kind: str = "") -> bool:
         """Whether ``key`` is this class's to attack now: not attacked before
@@ -312,14 +317,17 @@ class RunState:
         if key in seen:
             return False
         if len(seen) >= limit:
-            self.note(
-                test_class,
-                f"more than the {limit} this class attacks in one run were found: the "
-                "rest were left",
-            )
+            self.left_beyond(test_class, limit)
             return False
         seen.add(key)
         return True
+
+    def left_beyond(self, test_class: Tested, limit: int) -> None:
+        """Say that more was found than the class attacks in one run."""
+        self.note(
+            test_class,
+            f"more than the {limit} this class attacks in one run were found: the rest were left",
+        )
 
     def note(self, test_class: Tested, text: str) -> None:
         said = self.notes.setdefault(test_class.value, [])
@@ -1638,11 +1646,19 @@ def check_file_upload_abuse(client: ScopedHttpClient, base_url: str) -> Iterator
                 file_fields[0],
                 charset=forms.page_charset(page),
             )
-        elif len(state.done.get(DestructiveClass.FILE_UPLOAD_ABUSE.value, ())) >= MAX_UPLOAD_FORMS:
-            continue  # the run's allowance of upload forms is spent: no page is loaded for it
         else:
             # No address of its own to post to: a form its page's script
-            # sends. The scan's browser is asked what that script sends.
+            # sends. The scan's browser is asked what that script sends —
+            # once for each kind of page and form, and no more often in a
+            # run than the class attacks forms: the loads the plan counts.
+            read = (path_template(urlsplit(base_url).path or "/"), file_fields[0])
+            if read in state.script_reads:
+                continue
+            attacked = state.done.get(DestructiveClass.FILE_UPLOAD_ABUSE.value, ())
+            if len(state.script_reads) >= MAX_UPLOAD_FORMS or len(attacked) >= MAX_UPLOAD_FORMS:
+                state.left_beyond(DestructiveClass.FILE_UPLOAD_ABUSE, MAX_UPLOAD_FORMS)
+                continue
+            state.script_reads.add(read)
             to = _script_upload(client, state, base_url, form, file_fields[0])
         if to is None or client.would_skip(to.action) is not None:
             continue

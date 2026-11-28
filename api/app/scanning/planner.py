@@ -1151,7 +1151,8 @@ def build_plan(
         notes.append(
             "GraphQL limits: where the schema is known, one query nested "
             f"{resource_limits.DEPTH} levels deep along fields that lead back to their own "
-            f"type, and one that asks __typename under {resource_limits.ALIASES} aliases, "
+            "type — each list asked for one item, and never along a list that cannot be — "
+            f"and one that asks __typename under {resource_limits.ALIASES} aliases, "
             "are each sent once and held against a shallow query — to see whether the "
             "endpoint sets a limit. Queries only; nothing is repeated"
         )
@@ -1174,25 +1175,15 @@ def build_plan(
     if write_tactics.planned(checks, destructive_classes) and not flow_plan:
         # The state-changing tactics of the injection probes
         # (scanning/write_tactics.py): the bodies of requests that write.
-        # Only in a plan that attacks: one that holds both keys for its
-        # input tests or its mutations alone attacks nothing else.
+        # Only in a plan that attacks with a class this deployment runs: one
+        # that holds both keys for its input tests or its mutations alone
+        # attacks nothing else. The classes read each page once between
+        # them, and that is in their part of the estimate.
         write_functions = api_attacks.functions_of(scoped) if scoped else []
-        pages_attacked = (
-            1
-            + len(scoped)
-            + (cfg.crawl_max_pages + crawling.others_cap(cfg.crawl_max_pages) if run_crawl else 0)
-            + len(given_pages)
-        )
         write_bound = write_tactics.request_bound(
             functions=sum(
                 1 for f in write_functions if f.method in ("POST", "PUT", "PATCH") and f.body
             ),
-            # The attack classes read each page once between them, and that
-            # is in their part of the estimate; where none of the plan's is
-            # in this build, these tactics read the pages.
-            page_reads=0
-            if any(destructive_checks.is_implemented(d) for d in destructive_classes)
-            else attacks.page_reads(pages_attacked),
         )
         est += write_bound
         notes.extend(

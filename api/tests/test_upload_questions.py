@@ -213,6 +213,22 @@ def test_what_a_script_sends_that_this_class_does_not_send_is_said() -> None:
         assert not [u for m, u in target.requests if m == "POST"]
 
 
+def test_the_browser_reads_each_kind_of_form_once_and_no_more_than_the_plan_counts() -> None:
+    with serving() as target:
+        client = _client()
+        browser = _Browser(_multipart_request(target))
+        attacks.state_of(client).browser = browser
+        # The same page under another address: its form is read once.
+        _run(client, target.url + "/avatar")
+        _run(client, target.url + "/avatar?from=menu")
+        assert len(browser.asked) == 1
+        # Three more forms whose script sends to the address already attacked:
+        # read until the run has read as many as the plan counts, then said.
+        _run(client, target.url + "/avatars")
+        assert len(browser.asked) == attacks.MAX_UPLOAD_FORMS
+        assert "the rest were left" in destructive.notes(client, UPLOAD)
+
+
 def test_the_plan_counts_the_files_and_says_what_stays() -> None:
     assert attacks.UPLOAD_REQUESTS_PER_FORM == 5 * (1 + 3) + 2
     assert attacks.RUN_BOUND[UPLOAD] == 2 * attacks.UPLOAD_REQUESTS_PER_FORM

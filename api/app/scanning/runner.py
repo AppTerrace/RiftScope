@@ -1913,6 +1913,11 @@ def _run_scan(
         for rf in checks.iter_check(tc, client, target.base_url, base_ctx):
             keep(rf)
             confirm_xss(rf, target.base_url)
+        if tc == TestClass.INPUT_REFLECTION:
+            # The landing page, where a single-page application reads its
+            # address, is the first page asked whether its script lets the
+            # address set a property of every object.
+            prototype_of(target.base_url)
         if tc in checks.HOST_LEVEL_CHECKS:
             return  # host-wide probes: nothing new to ask per endpoint
         given.append(target.base_url)

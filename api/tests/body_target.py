@@ -95,6 +95,25 @@ document.getElementById("avatar").addEventListener("submit", function (event) {
 </script>
 </body></html>"""
 
+# Three such forms on one page, each with a file field of its own name.
+SCRIPT_UPLOADS_MANY = """<!doctype html><html><head><title>Pictures</title></head><body>
+<form id="avatar"><input type="file" name="avatar"><button>Upload</button></form>
+<form id="cover"><input type="file" name="cover"><button>Upload</button></form>
+<form id="banner"><input type="file" name="banner"><button>Upload</button></form>
+</body></html>"""
+
+# A page whose script sends an XML document as it loads (the scan's browser
+# refuses it, and hands back what it held); its twin sends it to the parser
+# that resolves nothing.
+XML_ORDER = """<!doctype html><html><head><title>Order</title></head><body>
+<p>Your order</p>
+<script>
+fetch("/api/xml", {method: "POST", headers: {"Content-Type": "application/xml"},
+  body: "<order><item>kettle</item><qty>2</qty></order>"});
+</script>
+</body></html>"""
+SAFE_XML_ORDER = XML_ORDER.replace("/api/xml", "/api/safe-xml")
+
 POLLUTED_PAGE = """<!doctype html><html><head><title>Search</title></head><body>
 <p id="out"></p>
 <script>
@@ -264,6 +283,12 @@ def _handler(target: Target) -> type[http.server.BaseHTTPRequestHandler]:
                 return self._answer(200, SAFE_PICTURES)
             if path == "/avatar":
                 return self._answer(200, SCRIPT_UPLOADS)
+            if path == "/avatars":
+                return self._answer(200, SCRIPT_UPLOADS_MANY)
+            if path == "/order":
+                return self._answer(200, XML_ORDER)
+            if path == "/safe-order":
+                return self._answer(200, SAFE_XML_ORDER)
             if path == "/search":
                 return self._answer(200, POLLUTED_PAGE.replace("MARK", "search"))
             if path == "/route":

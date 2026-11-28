@@ -25,6 +25,7 @@ from app.scanning import (
 from app.scanning.checks import CheckContext
 from tests.body_target import Target, serving
 from tests.test_attacks import _client
+from tests.test_prototype_page import real_browser  # noqa: F401 — a fixture
 
 FAMILY = TestClass.INJECTION_PROBES.value
 STATE_CHANGING = tactics.STATE_CHANGING
@@ -267,6 +268,37 @@ def test_its_twin_fetches_nothing_and_a_run_without_a_listener_sends_no_such_ent
         _found(quiet, _body(target, "/api/xml", "application/xml"))
         assert len(quiet.ctx.limits) == 1 and "callback listener" in quiet.ctx.limits[0]
         assert not any("/c/" in body for path, body in target.bodies if path == "/api/xml")
+
+
+def test_an_xml_body_a_pages_script_sends_is_handed_back_by_the_browser_and_tested(
+    real_browser,  # noqa: F811
+) -> None:
+    """The scan's browser refuses what a page's script sends by POST and
+    hands back what it held: an XML document among that is a body the
+    tactics send whole. Its twin's server resolves nothing."""
+    with serving() as target:
+        client = _client()
+        browser = real_browser(target, client)
+        seen = []
+        for page in ("/order", "/safe-order"):
+            shown = browser.render(target.url + page)
+            assert shown is not None and shown.error == ""
+            seen += [(m, u, c, b, target.url + page) for m, u, c, b in shown.write_bodies]
+        assert [(u.removeprefix(target.url), c, b) for _m, u, c, b, _p in seen] == [
+            ("/api/xml", "application/xml", "<order><item>kettle</item><qty>2</qty></order>"),
+            ("/api/safe-xml", "application/xml", "<order><item>kettle</item><qty>2</qty></order>"),
+        ]
+        # The browser sent none of it: the pages were asked for, and nothing else.
+        assert target.bodies == [] and {m for m, _u in target.requests} == {"GET"}
+        chosen = write_tactics.choose(client, target.url, seen_bodies=seen)
+        run = tactics.Run(client, CheckContext(), both_keys=True)
+        found = [f for _place, there in write_tactics.run(run, chosen) for f in there]
+        assert [(f.cwe, f.endpoint, f.param) for f in found] == [
+            ("CWE-611", "/api/xml", "XML body")
+        ]
+        # The document was sent as the script sent it, with the entity in it.
+        sent = [body for path, body in target.bodies if path == "/api/xml"]
+        assert "<!DOCTYPE order [" in sent[0] and "<item>&rsxe;</item><qty>2</qty>" in sent[0]
 
 
 # ── a prototype in a JSON body ───────────────────────────────────────────────
@@ -535,8 +567,8 @@ def test_a_function_marked_as_taking_a_prompt_is_asked_in_the_field_a_prompt_goe
 def test_everything_these_tactics_may_send_is_bounded() -> None:
     fields, body, prompt = write_tactics._per_place()
     assert (fields, body, prompt) == (2 + 3, 3 + 1 + 7, 4)
-    bound = write_tactics.request_bound(functions=3, page_reads=5)
-    assert bound == 24 * fields + 8 * body + 4 * prompt + 3 * 4 + 5
+    bound = write_tactics.request_bound(functions=3)
+    assert bound == 24 * fields + 8 * body + 4 * prompt + 3 * 4
     notes = write_tactics.plan_notes(prompts=["POST /api/chat"], listener=True, bound=bound)
     assert f"{bound:,} request(s)" in notes[0] and "EACH REQUEST DOES WHAT" in notes[0]
     assert "POST /api/chat" in notes[1] and "Four requests a function" in notes[1]

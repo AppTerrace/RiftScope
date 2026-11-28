@@ -999,23 +999,26 @@ asked.
 A third question is asked the same way
 (`api/app/scanning/prototype_pollution.py`): **does the page's script let its
 address set a property of every object?** Up to eight pages a run (each kind
-of page once) are loaded twice — with `__proto__[rs…]=1`, then with
-`constructor[prototype][rs…]=1`, in the query and after the `#`, each under a
-made-up name of its own — and the browser says which of those names
-`Object.prototype` holds afterwards. A name that is there is a finding with
-high confidence (prototype pollution in the page); which script of the page
-reads the property is a person's to find. The property is set in the
-scanner's own browser, in a tab that is closed when it has been read.
+of page once, the landing page first) are loaded twice — with
+`__proto__[rs…]=1`, then with `constructor[prototype][rs…]=1`, in the query
+and after the `#`, each under a made-up name of its own — and the browser
+says which of those names `Object.prototype` holds afterwards. A name that is
+there is a finding with high confidence (prototype pollution in the page);
+which script of the page reads the property is a person's to find. The
+property is set in the scanner's own browser, in a tab that is closed when it
+has been read.
 
 ### An upload a page's script sends
 
 `api/app/scanning/attacks.py` (`_script_upload`), `api/app/scanning/render.py` (`capture`)
 
 An upload form with no address of its own is one its page's script sends. The
-upload class (both keys) asks the scan's browser once, as the input tests do
-for a form: the browser chooses a small file of the scan's own in the form
-and submits it, and hands back the request the script made — stopped in the
-browser, like every request that is not a GET. The engine then sends its own
+upload class (both keys) asks the scan's browser once for each kind of page
+and form — for no more forms a run than the class attacks, which is what the
+plan counts — as the input tests do for a form: the browser chooses a small
+file of the scan's own in the form and submits it, and hands back the request
+the script made — stopped in the browser, like every request that is not a
+GET. The engine then sends its own
 files through the scan's client to where the script would have sent one,
 under the part names the script used and with the headers the script added
 (never the browser's cookie). A script that sends the file to another site,
@@ -1193,8 +1196,9 @@ flowchart TD
 ```
 
 **With both keys** (the state-changing tier of the injection probes; only in
-a plan that holds an attack class, so a plan with both keys for its input
-tests or a listed mutation alone sends none of it):
+a plan that holds an attack class the deployment runs, so a plan with both
+keys for its input tests or a listed mutation alone sends none of it, and
+neither does one whose every class the Rules of Engagement leave out):
 
 | Tactic | Where | Sent | What counts as shown |
 |---|---|---|---|
@@ -1225,7 +1229,7 @@ nothing.
 | What | Where | Asked | Reported |
 |---|---|---|---|
 | A list's page size (`limit.page_size`) | a query parameter named `limit`, `per_page`, `size`, `page_size`, `count`, `top` or `first` | as it is, with ten times that size, and once with 100,000: three GETs, one answer each, cut by the client at its usual limit for a body | far more items than its usual page (1,000 or more, or more than is read of an answer): a finding. Ten times the page and all the list has: a lead |
-| GraphQL depth | an endpoint whose schema is known, along a field that leads back to its own type | a shallow query, then one nested 12 deep | answered without an error, as the shallow one: a finding (a lead where the data ended before the depth) |
+| GraphQL depth | an endpoint whose schema is known, along a field that leads back to its own type — through objects, and through lists asked for one item (`first: 1`, `limit: 1`). Along a list that cannot be asked for fewer items, twelve levels would be its items to the twelfth power: not sent, and the stage says so | a shallow query, then one nested 12 deep | answered without an error, as the shallow one: a finding (a lead where the data ended before the depth) |
 | GraphQL aliases | the same endpoint | `__typename` under 100 aliases, once | all 100 answered: a finding |
 
 Nothing is repeated to look for a missing rate limit: that is found by

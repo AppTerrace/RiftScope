@@ -187,9 +187,16 @@ def test_destructive_scan_plans_and_runs_when_authorized(
         plain = client.post(
             f"/api/targets/{target.id}/scans", json={"profile": "full", "intensity": "active"}
         ).json()
-        assert scan["plan"]["estimated_requests"] - plain["plan"][
-            "estimated_requests"
-        ] == attacks.page_reads(1) + sum(attacks.RUN_BOUND.values())
+        # …and the injection probes' tactics that write, which a plan that
+        # attacks sends too (scanning/write_tactics.py).
+        from app.scanning import write_tactics
+
+        assert (
+            scan["plan"]["estimated_requests"] - plain["plan"]["estimated_requests"]
+            == attacks.page_reads(1)
+            + sum(attacks.RUN_BOUND.values())
+            + write_tactics.request_bound()
+        )
 
         assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
         s = _wait(client, scan["id"], seconds=120)

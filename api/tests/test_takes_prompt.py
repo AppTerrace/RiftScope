@@ -260,6 +260,30 @@ def test_the_plan_carries_what_was_marked_and_says_what_will_be_sent(
     assert "once with one that names the callback listener" in "\n".join(with_listener.notes)
 
 
+def test_a_deployment_that_leaves_every_attack_class_out_is_sent_none_of_it(
+    client, make_user, login, make_target, db, monkeypatch
+) -> None:
+    """What a deployment's Rules of Engagement leave out is not sent another
+    way: with every attack class registered as one that sends nothing, a
+    plan with both keys plans, says and counts none of these tactics."""
+    from app.scanning import destructive
+
+    target = make_target(ready=True)
+    login(make_user(Role.LEAD))
+    scoped = _scoped(db, client, target)
+    quiet = build_plan(ScanProfile.FOCUS, ScanIntensity.ACTIVE, target, scoped_endpoints=scoped)
+    for attack in DestructiveClass:
+        monkeypatch.setitem(destructive.DESTRUCTIVE_CHECKS, attack, destructive.not_implemented)
+    left_out = build_plan(
+        ScanProfile.FOCUS, ScanIntensity.ACTIVE, target, scoped_endpoints=scoped, destructive=True
+    )
+    said = "\n".join(left_out.notes)
+    assert "not implemented in this build" in said  # authorized, and said to send nothing
+    assert "Injection probes, with both keys" not in said and "taking a prompt" not in said
+    assert left_out.estimated_requests == quiet.estimated_requests
+    assert not write_tactics.planned([TestClass.INJECTION_PROBES], left_out.destructive_classes)
+
+
 def test_a_plan_with_these_tactics_goes_stale_when_the_attack_values_change(
     client, make_user, login, make_target, db
 ) -> None:
