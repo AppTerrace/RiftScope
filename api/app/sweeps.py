@@ -14,7 +14,9 @@ Once a minute (``MINUTE_JOBS``), because it is cheap and worth doing promptly:
   - scans left "running" by an executor that is gone are closed out as
     interrupted (``app/scanning/monitor.py``). Every executor does this for the
     others; the API does it too, because the executor that is gone may be the
-    only one there was.
+    only one there was;
+  - a retest that is a plan whose scan has ended has its outcome written to
+    its finding (``app/scanning/retest_plans.py``).
 
 A daemon thread does this, started only from the app's startup hook (the test
 client never runs startup, so no thread leaks into tests). Each job is an
@@ -70,6 +72,16 @@ def _scan_watch(db: Session) -> int:
     return len(dispatch.reap(get_sessionmaker()))
 
 
+def _retest_plans(db: Session) -> int:
+    """The retests that are plans (app/scanning/retest_plans.py) whose scan
+    ended without this process having run it — rejected, stopped before it
+    started, run by the worker, closed out by the reaper: what each came to
+    is written to its finding."""
+    from app.scanning import retest_plans
+
+    return retest_plans.settle_ended(db)
+
+
 # Rows of the request log removed in one pass, so that a first run on an old
 # installation does not hold a lock for minutes.
 _PRUNE_ROWS = 50_000
@@ -113,6 +125,7 @@ JOBS: dict[str, Job] = {
 MINUTE_JOBS: dict[str, Job] = {
     "tracker_close_comments": _tracker_close_comments,
     "scan_watch": _scan_watch,
+    "retest_plans": _retest_plans,
 }
 
 

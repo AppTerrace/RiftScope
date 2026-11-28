@@ -78,6 +78,7 @@ from app.scanning.transport import (
     ScopedHttpClient,
     ScopedResponse,
 )
+from app.urls import endpoint_identity
 
 # ── Bounds ───────────────────────────────────────────────────────────────────
 
@@ -282,6 +283,23 @@ class RunState:
     # What the classes learned on the way (app/scanning/facts.py): (kind,
     # value, where), for the run's notes.
     learned: list[tuple[str, str, str]] = field(default_factory=list)
+    # The one place a run is aimed at — the retest of one finding
+    # (app/scanning/retest_plans.py): its path, and the parameter or place
+    # there ("" for a form or a function taken as a whole). None: a run
+    # attacks whatever it comes across, as it always has.
+    aim: tuple[str, str] | None = None
+
+    def aimed_at(self, key: tuple[str, ...]) -> bool:
+        """Whether ``key`` — what a class is about to claim: (method, path),
+        (method, path, parameter), (method, path, kind, name) or (path,) — is
+        the place the run is aimed at. A run aimed at nothing attacks all."""
+        if self.aim is None:
+            return True
+        path, name = self.aim
+        parts = [str(part) for part in key]
+        if path not in {endpoint_identity(part, keep_query=False) for part in parts[:2]}:
+            return False
+        return not name or len(parts) <= 2 or name in parts[2:]
 
     def claim(
         self, test_class: DestructiveClass, key: tuple[str, ...], limit: int, kind: str = ""
@@ -289,7 +307,10 @@ class RunState:
         """Whether ``key`` is this class's to attack now: not attacked before
         in this run, and the run's allowance for the class not yet spent.
         ``kind`` names an allowance of its own beside the class's first (a
-        sign-in function of an API beside a login form)."""
+        sign-in function of an API beside a login form). In a run aimed at
+        one place, nothing else is anybody's to attack."""
+        if not self.aimed_at(key):
+            return False
         seen = self.done.setdefault(f"{test_class.value} {kind}".strip(), set())
         if key in seen:
             return False

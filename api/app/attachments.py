@@ -21,6 +21,8 @@ from app.scanning.normalize import storable
 MAX_BYTES = documents.MAX_BYTES
 # One finding: this many files.
 MAX_PER_FINDING = 20
+# One retest a person did by hand: this many files as its evidence.
+MAX_RETEST_FILES = 5
 MAX_CAPTION = 300
 
 PNG = "image/png"

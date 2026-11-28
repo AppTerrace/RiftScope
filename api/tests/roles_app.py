@@ -93,6 +93,10 @@ class Shop:
     # the accounts it sent a mail to.
     reset_tells: bool = False
     reset_mails: list[str] = field(default_factory=list)
+    # The fixed twin: each page that checked too little checks properly —
+    # /admin/users that it is the admin, /orders/<n> and the export whose
+    # they are. A test turns it on between a scan and a retest.
+    fixed: bool = False
     port: int = 0
     # ── what happened ──
     requests: list[tuple[str, str, str]] = field(default_factory=list)  # method, path, who
@@ -247,11 +251,17 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                 whose = parse_qs(urlsplit(self.path).query).get("user", [""])[0]
                 if whose not in ROLE:
                     return self._page("Not found", "<p>No such page.</p>", 404)
+                if shop.fixed and user is None:
+                    return self._to_login()
+                if shop.fixed and user != whose and ROLE[user or ""] != "admin":
+                    return self._page("Forbidden", "<p>Not for this account.</p>", 403)
                 return self._page(
                     "Export",
                     f"<p>Exported records of {html.escape(whose)}.</p><p>Format: CSV.</p>",
                 )
             if path == "/help":  # linked for the signed-in; meant for everybody
+                if shop.fixed and user is None:
+                    return self._to_login()
                 return self._page("Help", "<p>How to order.</p><p>How to pay.</p>")
             if path in ("/dashboard", "/account"):
                 if user is None:
@@ -263,6 +273,8 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
             if path == "/admin/users":  # checks that somebody is signed in
                 if user is None:
                     return self._to_login()
+                if shop.fixed and ROLE[user] != "admin":
+                    return self._page("Forbidden", "<p>Not for this account.</p>", 403)
                 rows = "".join(f"<li>{name} ({ROLE[name]})</li>" for name in sorted(ROLE))
                 return self._page("Users", f"<ul>{rows}</ul><p>Every account of the shop.</p>")
             if path == "/admin/reports":  # checks that it is the admin
@@ -277,7 +289,8 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                         return self._to_login()
                     number = path.rsplit("/", 1)[1]
                     owner = next((u for u, n in ORDERS.items() if str(n) == number), None)
-                    if owner is None or (checks_owner and owner != user and ROLE[user] != "admin"):
+                    checks = checks_owner or shop.fixed
+                    if owner is None or (checks and owner != user and ROLE[user] != "admin"):
                         return self._page("Not found", "<p>No such page.</p>", 404)
                     return self._page(
                         f"{kind.title()[:-1]} {number}",

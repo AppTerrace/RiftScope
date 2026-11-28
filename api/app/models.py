@@ -955,7 +955,126 @@ class FindingAttachment(Base):
     uploaded_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # The retest a person did by hand that this file is evidence of
+    # (``finding_retests``); null: the finding's own evidence.
+    retest_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("finding_retests.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class RetestRound(Base):
+    """A retest round: findings a person chose to have looked at again
+    together, with who started it and when (app/retests.py). What became of
+    each finding is in its items."""
+
+    __tablename__ = "retest_rounds"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The one target a round was started for; null: a project's findings, or
+    # a hand-picked set.
+    target_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("targets.id", ondelete="SET NULL"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # project | target | findings: how its findings were chosen.
+    scope: Mapped[str] = mapped_column(String(16), nullable=False, default="project")
+    # The states its findings were chosen by ([] for a hand-picked set).
+    statuses: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    started_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class FindingRetest(Base):
+    """One retest of one finding, on record: the engine's (its check run
+    again), a plan's (a scan a person approved, aimed at the finding's place)
+    or a person's (done by hand, with what was done in words and files
+    attached to the finding as its evidence). ``outcome`` is "" until it is
+    known: a plan's, while its scan has not ended."""
+
+    __tablename__ = "finding_retests"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # engine | plan | person
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    # "" (not yet known) | fixed | still_there | inconclusive
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    # A person's: what was done, in words. The engine's and a plan's: why
+    # there was no verdict, where there was none.
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # Who started it, or — a person's — who retested.
+    performed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    round_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("retest_rounds.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # A plan's: the scan that is the retest.
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # The finding's state before the retest and after it ("" while not known).
+    status_before: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    status_after: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RetestRoundItem(Base):
+    """One finding of a retest round, and where its retest stands."""
+
+    __tablename__ = "retest_round_items"
+    __table_args__ = (
+        UniqueConstraint("round_id", "finding_id", name="uq_retest_round_item_finding"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    round_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("retest_rounds.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Who retests it: engine | plan | person.
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    # waiting | running | fixed | still_there | inconclusive | needs_plan |
+    # needs_person
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Why it needs a person, or why its retest gave no verdict.
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # The finding's state when the round began.
+    status_before: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    # The plan made for it, and the record of its retest once there is one.
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    retest_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("finding_retests.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 

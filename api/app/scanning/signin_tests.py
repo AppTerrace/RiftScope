@@ -269,6 +269,27 @@ def _form_accounts(accounts: Sequence[Account]) -> list[Account]:
     return sorted(usable, key=lambda a: (a.own, a.rank))
 
 
+# How the titles of this module's findings begin (held to the code by
+# tests/test_retest_plans.py). A retest plan is aimed at one place, and these
+# tests take the sign-in as a whole: none is made for one of these
+# (app/scanning/retest_plans.py).
+_TITLES = (
+    "Sign-in tells an existing user name",
+    "Sign-in takes longer for a user name",
+    "Sign-in does not limit wrong passwords",
+    "One-time code is not checked",
+    "One-time code can be tried again",
+    "Password reset tells an existing account",
+    "SQL injection in the sign-in's field",
+    "Sign-in field '",
+)
+
+
+def files(title: str) -> bool:
+    """Whether a finding of that title is one of this module's."""
+    return title.startswith(_TITLES)
+
+
 def check(
     client: ScopedHttpClient,
     base_url: str,

@@ -598,6 +598,8 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/findings/{finding_id}/attachments"),
         ("DELETE", "/findings/{finding_id}/attachments/{attachment_id}"),
         ("POST", "/targets/{target_id}/findings/import"),
+        # A retest a person did by hand, on record: triage, in every edition.
+        ("POST", "/findings/{finding_id}/retests"),
         # What a person records of their own testing, like a manual finding.
         ("PUT", "/targets/{target_id}/methodology/{item_id}"),
         ("DELETE", "/targets/{target_id}/methodology/{item_id}"),
@@ -696,6 +698,11 @@ HANDLER_GATED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/scans/{scan_id}/approve"),
         ("POST", "/findings/{finding_id}/retest"),
         ("POST", "/findings/{finding_id}/verify"),
+        # A retest that is a plan asks for the plan's features when it is
+        # made; a round asks for each retest's when its turn comes.
+        ("POST", "/findings/{finding_id}/retest-plan"),
+        ("POST", "/projects/{project_id}/retest-rounds"),
+        ("POST", "/retest-rounds/{round_id}/resume"),
         ("POST", "/projects/{project_id}/targets"),
         ("POST", "/projects/{project_id}/targets/bulk"),
         ("POST", "/organizations"),

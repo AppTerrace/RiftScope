@@ -475,6 +475,12 @@ def reject_scan(
         ip=client_ip(request),
         details={"note": body.note},
     )
+    if (scan.plan or {}).get("retest_of"):
+        # The retest of a finding, not run: said on the finding now.
+        from app.scanning import retest_plans
+
+        db.flush()
+        retest_plans.settle(db, scan)
     db.commit()
     return scan_out(scan)
 

@@ -684,6 +684,24 @@ def _logout_address(session: AuthSession, base_url: str, found: list[str]) -> st
     return ""
 
 
+# The parts of the check, for a retest that asks about one finding
+# (app/scanning/retest_accounts.py): what is read off a session with nothing
+# sent, how a session is renewed at sign-in, whether it ends at logout, and
+# whether the one-time code is waited for.
+READ, RENEWAL, LOGOUT, CODE = "read", "renewal", "logout", "code"
+PARTS = frozenset({READ, RENEWAL, LOGOUT, CODE})
+_PART_OF_TITLE = {
+    "Session is not renewed at sign-in": RENEWAL,
+    "Session is still accepted after logout": LOGOUT,
+    "Signed-in pages are served before the one-time code is given": CODE,
+}
+
+
+def part_of(title: str) -> str:
+    """The part of the check a finding of that title comes from."""
+    return _PART_OF_TITLE.get(title, READ)
+
+
 def check(
     client: ScopedHttpClient,
     base_url: str,
@@ -692,6 +710,7 @@ def check(
     logout_links: list[str] | None = None,
     gaps: list[str] | None = None,
     limits: list[str] | None = None,
+    parts: frozenset[str] = PARTS,
 ) -> Iterator[RawFinding]:
     """The session checks, for the accounts of one run (the scan's own among
     them). ``logout_links`` are logout links the run's crawl came across and
@@ -699,13 +718,14 @@ def check(
     where the target as it is set up gives nothing to test with (no account
     that signs in through a form, no logged-in check, no logout address) —
     that is how every run of it will be — and in ``gaps`` where this run was
-    refused something it asked for."""
+    refused something it asked for. ``parts`` narrows the check to some of
+    its parts (:data:`PARTS`): a retest of one finding asks about that one."""
     said = gaps if gaps is not None else []
     setup = limits if limits is not None else said
     signed = [(a, a.session) for a in accounts if a.session is not None]
     if not signed:
         return
-    for account, session in signed:
+    for account, session in signed if READ in parts else ():
         spec = session.spec
         where = _path(spec.login_url or spec.logged_in_url or base_url)
         yield from _token_findings(account, where)
@@ -715,6 +735,28 @@ def check(
         default = _default_sign_in(account, where)
         if default is not None:
             yield default
+    # Per logged-in check: whether it tells a session from none.
+    tells: dict[str, bool] = {}
+    if parts & {RENEWAL, LOGOUT}:
+        yield from _renewed_and_ended(
+            client, base_url, signed, logout_links, said, setup, parts, tells
+        )
+    if CODE in parts:
+        yield from _waits_for_the_code(client, base_url, signed, said, setup, tells)
+
+
+def _renewed_and_ended(
+    client: ScopedHttpClient,
+    base_url: str,
+    signed: list[tuple[Account, AuthSession]],
+    logout_links: list[str] | None,
+    said: list[str],
+    setup: list[str],
+    parts: frozenset[str],
+    tells: dict[str, bool],
+) -> Iterator[RawFinding]:
+    """With a session of its own for one account: whether signing in renewed
+    it, and whether logging out ends it."""
     account_or_none = _spare([a for a, _session in signed])
     if account_or_none is None or account_or_none.session is None:
         setup.append(
@@ -724,8 +766,6 @@ def check(
         return
     account = account_or_none
     spec = account_or_none.session.spec
-    # Per logged-in check: whether it tells a session from none.
-    tells: dict[str, bool] = {}
     fresh = AuthSession(spec, base_url)
     try:
         client.sign_in(fresh)
@@ -736,8 +776,10 @@ def check(
         )
         return
     finding = _not_renewed(account, fresh, _path(spec.login_url or base_url))
-    if finding is not None:
+    if finding is not None and RENEWAL in parts:
         yield finding
+    if LOGOUT not in parts:
+        return
     logout_url = _logout_address(fresh, base_url, logout_links or [])
     if not spec.logged_in_url:
         setup.append(
@@ -756,6 +798,18 @@ def check(
         finding = _after_logout(client, account, fresh, logout_url)
         if finding is not None:
             yield finding
+
+
+def _waits_for_the_code(
+    client: ScopedHttpClient,
+    base_url: str,
+    signed: list[tuple[Account, AuthSession]],
+    said: list[str],
+    setup: list[str],
+    tells: dict[str, bool],
+) -> Iterator[RawFinding]:
+    """For each account whose login asks for a one-time code on a step of its
+    own: whether it is signed in before the code is given."""
     for candidate, session in signed:
         steps = session.spec
         if (

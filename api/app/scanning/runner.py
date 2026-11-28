@@ -1643,6 +1643,9 @@ def _run_scan(
     # scan's own login. A scan without those checks never touches them.
     further: list[tuple[str, int, str, AuthSession]] = []
     unusable_accounts: list[str] = []
+    # The retest of one finding (app/scanning/retest_plans.py): the plan's
+    # class is aimed at that finding's place and at nothing else.
+    retest_of: dict = scan.plan.get("retest_of") or {}
     asks_as_accounts = (
         any(t in ACCOUNT_TEST_CLASSES for t in baseline_classes)
         or (
@@ -1653,8 +1656,10 @@ def _run_scan(
         )
         or (
             # …or the one that sends the target's sign-in wrong sign-ins: for
-            # the lowest-ranked further account, where there is one.
+            # the lowest-ranked further account, where there is one. (Not in
+            # a retest: those tests take the sign-in as a whole.)
             allow_destructive
+            and not retest_of
             and any(destructive.uses_the_sign_in(d) for d in _destructive_classes(scan))
         )
     )
@@ -2219,7 +2224,7 @@ def _run_scan(
         are: the base URL, each approved function, each page the crawl found.
         A Focus scan gives it its functions and nothing else: not the base
         address, whose forms and links are no part of what was approved."""
-        if not focus_only:
+        if not focus_only and not retest_of:
             yield target.base_url, None
         for ep in scoped:
             path = ep.get("path", "") if isinstance(ep, dict) else str(ep)
@@ -2257,8 +2262,15 @@ def _run_scan(
     attack_state.values = run_values
     # A Focus scan guesses at no sign-in page: the functions approved for it
     # are what it tests (attacks.check_brute_force reads this).
-    if focus_only:
+    if focus_only or retest_of:
         attack_state.looked_for_logins = True
+    aim = retest_of.get("aim") if isinstance(retest_of.get("aim"), dict) else None
+    if aim and aim.get("path"):
+        # Nothing but the finding's place is any class's to attack.
+        attack_state.aim = (
+            endpoint_identity(str(aim["path"]), keep_query=False),
+            str(aim.get("name") or ""),
+        )
     # What the project's Rules of Engagement allow beside both keys.
     attack_state.proof_allowed = allow_destructive and bool(project.allow_proof)
     attack_state.filters_in_scope = allow_destructive and bool(project.filters_in_scope)
@@ -2294,7 +2306,9 @@ def _run_scan(
         places_filled = True
         # A Focus scan's places are its functions': the base address above
         # them is no part of what was approved.
-        addresses: list[tuple[str, tuple[str, ...]]] = [] if focus_only else [(target.base_url, ())]
+        addresses: list[tuple[str, tuple[str, ...]]] = (
+            [] if focus_only or retest_of else [(target.base_url, ())]
+        )
         if crawler is not None:
             addresses += [(pg.url, tuple(pg.params)) for pg in crawler.checkable()]
             # An address that sent the visitor elsewhere is no page, and its
@@ -2314,6 +2328,13 @@ def _run_scan(
             run_places.extend(places.of_address(url, names=names))
             run_places.extend(places.of_path(url))
             answer = check_ctx.pages.get(url)
+            if answer is None and retest_of:
+                # A retest runs no check that would have read the page: it is
+                # read here, for the cookies it sets.
+                try:
+                    answer = check_ctx.pages[url] = client.get(url)
+                except (EgressDenied, RequestFailed):
+                    answer = None
             if answer is not None:
                 run_places.extend(
                     places.of_cookies(
@@ -2944,6 +2965,8 @@ def _run_scan(
                         ):
                             rf.test_class = dc.value
                             keep(rf)
+                    if retest_of:
+                        continue  # the sign-in's own tests are no part of a retest
                     if destructive.tests_sign_ins(dc) and check_ctx.accounts:
                         # …and the target's own sign-in, sent wrong sign-ins
                         # (scanning/signin_tests.py).
