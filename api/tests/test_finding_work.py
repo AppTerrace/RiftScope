@@ -207,6 +207,9 @@ def test_an_engines_finding_takes_what_a_person_adds_and_keeps_what_the_engine_o
     # The list shows the title a person gave it.
     row = client.get(f"/api/targets/{target.id}/findings").json()[0]
     assert row["title_override"] == "The portal can be framed by any site"
+    # The queue finds it by either title, and not by words of neither.
+    for words, found in (("framed by any", 1), ("x-frame-options", 1), ("no such words", 0)):
+        assert len(client.get("/api/findings", params={"q": words}).json()) == found, words
     assert row["title"] == "Missing security header: x-frame-options"
     # Taking the title back shows the engine's again.
     assert client.patch(url, json={"title_override": ""}).json()["title_override"] == ""

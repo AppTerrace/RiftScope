@@ -340,6 +340,8 @@ def _queue(
                     column.ilike(pattern, escape="\\")
                     for column in (
                         Finding.title,
+                        # The title a person gave an engine's finding.
+                        Finding.title_override,
                         Finding.cwe,
                         Finding.cve,
                         Finding.endpoint,
