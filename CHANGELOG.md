@@ -161,6 +161,10 @@ built before versions were released is in `README.md`, *Build phases*.
   filed under the category of its weakness, as a built-in check's is.
 
 ### Added
+- **Resume a scan that broke off.** A scan that failed, was stopped or was
+  halted has a *Resume* button: it plans the checks that did not run to their
+  end, and leaves out those that did (what they found was kept). The plan
+  waits for approval like any other.
 - **The audit log goes to your SIEM as it grows.** Name a collector's HTTP
   input (`RS_AUDIT_FORWARD_URL`, its key in `RS_AUDIT_FORWARD_AUTHORIZATION`)
   and the new entries are pushed to it once a minute, as the lines of the

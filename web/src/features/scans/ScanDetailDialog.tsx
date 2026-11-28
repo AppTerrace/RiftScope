@@ -12,6 +12,7 @@ import type { Project, Scan } from "@/lib/types";
 import type { ScanPageData } from "@/lib/types_scans";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { scanStatusLabel } from "./queue";
+import { ResumeButton } from "./ResumeButton";
 import { PlanAgainButton, PlanDecisionFooter, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
 import { FoundSpecification, InputTestResults, PlannedInputTests, ScanInputs, SeenApi } from "./ScanInputs";
@@ -285,7 +286,8 @@ export function ScanDetailDialog({
             </p>
           )}
           {ran && (
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
+              <ResumeButton scan={scan} />
               <PlanAgainButton scan={scan} />
             </div>
           )}

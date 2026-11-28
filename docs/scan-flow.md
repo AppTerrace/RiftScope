@@ -465,6 +465,16 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 A partial or interrupted scan never makes earlier findings count as "no longer
 observed": coverage marks which checks did not run to their end.
 
+A scan that ended `failed`, `killed` or `cancelled` can be **resumed**
+(`POST /api/scans/{id}/resume`, the scan page's *Resume* button;
+`api/app/routers/scan_resume.py`). That plans a new scan of the same target
+with the same plan, less the checks whose stage ran to its end (done or
+partial, by `Scan.timeline`): they are not sent again, and what they found was
+kept. The sign-in and the crawl run again, because the checks left read what
+they find. The new plan names the scan it resumes and what it leaves out; it
+asks the gate and the license again, carries a fingerprint of the target's
+settings as they are now, and waits for a person's approval like any plan.
+
 ## 7. Rounds: a pentest as a chain of scans
 
 `api/app/pentests.py`, `api/app/scanning/families.py`, `api/app/ai/agents/rounds.py`,

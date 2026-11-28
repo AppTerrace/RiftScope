@@ -35,6 +35,7 @@ import { LiveRun, LiveStages } from "./LiveRun";
 import { checkNames, notInPlan, planFacts } from "./planFacts";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { scanPollInterval, scanStatusLabel } from "./queue";
+import { ResumeButton } from "./ResumeButton";
 import { PlanAgainButton, PlanDecisionFooter, ScanActions } from "./ScanActions";
 import { ScanCompareDialog } from "./ScanCompareDialog";
 import { FoundSpecification, InputTestResults, PlannedInputTests, ScanInputs, SeenApi } from "./ScanInputs";
@@ -143,6 +144,7 @@ export function ScanPage() {
               </Button>
             )}
             <ScanActions scan={scan} />
+            <ResumeButton scan={scan} />
             <PlanAgainButton scan={scan} />
             {(scan.status === "rejected" || scan.status === "blocked") && <PlanAgainLink scan={scan} />}
             <MoreActions scan={scan} />
