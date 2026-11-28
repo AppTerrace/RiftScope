@@ -104,6 +104,20 @@ class Settings(BaseSettings):
     oast_port: int = Field(default=8787, ge=1, le=65_535)
     # How long a scan waits, after its last probe, for a callback to arrive.
     oast_grace_seconds: float = Field(default=6.0, ge=0.0, le=120.0)
+    # Callbacks by DNS (app/oast/dns.py). A zone delegated to the listener,
+    # e.g. oast.example.com: `python -m app.oast` then also answers DNS for
+    # it, a probe hands the target a name under it (<token>.oast.example.com)
+    # instead of the listener's own address, and a lookup of that name is a
+    # callback — heard even from a server that resolves names and may not
+    # connect out. Empty: HTTP callbacks only, as before.
+    oast_dns_zone: str = ""
+    # The address every name under the zone resolves to: the listener's, as
+    # the targets reach it (IPv4). Needed with the zone.
+    oast_dns_answer: str = ""
+    # Where the DNS responder binds. Port 53 is what a delegation points at;
+    # another port serves a forwarder or a test.
+    oast_dns_bind_host: str = "0.0.0.0"  # noqa: S104  (it is there to be reached)
+    oast_dns_port: int = Field(default=53, ge=1, le=65_535)
 
     # ── Rendering crawl (app/scanning/render.py) ────────────────────────────
     # A crawl that renders pages starts Chromium on pages the target wrote.

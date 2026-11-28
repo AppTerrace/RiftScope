@@ -540,3 +540,166 @@ def test_the_plan_says_what_the_check_does(make_target) -> None:
     assert estimate_requests([TestClass.GRAPHQL], wordlists.DEFAULTS, urls=5) == (
         gql.request_bound(len(GRAPHQL_PATHS))
     )
+
+
+# ── A schema kept with the target as a file ──────────────────────────────────
+
+SDL = """
+type Query {
+  user(name: String!): User
+  search(term: String, limit: Int): [Item]
+  item(id: ID!): Item
+  status(kind: Kind!, q: String): String
+  byFilter(filter: FilterInput!, note: String): Item
+  deleteDraft(id: ID!): Boolean
+  version: String
+}
+type Mutation {
+  createUser: User
+  createNote(title: String!): Note
+  createComment(text: String!): Note
+}
+enum Kind { OPEN CLOSED }
+input FilterInput { a: String }
+type User { id: ID }
+type Item { id: ID }
+type Note { id: ID title: String }
+"""
+
+
+class _KeepsItsSchema(Endpoint):
+    """Introspection off, and errors that give nothing away: without a
+    schema from somewhere else there is nothing to ask it."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, introspection=False, **kwargs)
+
+    def _validate(self, query: str):
+        return None
+
+
+def _kept_schema() -> dict:
+    from app.specs import graphql_sdl
+
+    return graphql_sdl.parse(SDL)
+
+
+def test_a_schema_file_stands_in_where_the_endpoint_gives_none() -> None:
+    from app.scanning import graphql_mutations
+
+    # Without one: nothing to work from, and the run says so.
+    bare = _KeepsItsSchema()
+    found, _client, ctx = _run(bare)
+    assert found == [] and _fields_asked(bare) == set()
+    assert any("no field was asked" in g for g in ctx.gaps)
+
+    endpoint = _KeepsItsSchema()
+    found, client, ctx = _run(endpoint, graphql_schema=_kept_schema())
+    by_param = {f.param: f for f in found}
+    # The fields of the file were asked like an endpoint's own…
+    assert set(by_param) == {"user.name", "errors"}
+    assert by_param["user.name"].cwe == "CWE-89" and by_param["user.name"].test_class == "graphql"
+    assert _fields_asked(endpoint) == {"user", "search", "item", "status"}
+    # …by the same rules: no mutation, no field named for what it does, none
+    # that needs an argument this cannot write.
+    sent = " ".join(q for _how, q in endpoint.asked)
+    assert "createUser" not in sent and "createNote" not in sent
+    assert "deleteDraft" not in sent and "byFilter" not in sent
+    # No more is sent than a run without a file may send.
+    assert client.request_count <= gql.request_bound(len(GRAPHQL_PATHS))
+    # It says where the schema came from, and that it may be out of date.
+    assert ctx.graphql["schema_from"] == "file" and ctx.gaps == []
+    assert any("schema file kept with the target" in note for note in ctx.limits)
+    # Introspection is off here: nothing says it is on.
+    assert "introspection" not in by_param
+    # The mutations a later plan could list were noted — names, nothing sent.
+    noted = {(c["test"], c["mutation"]) for c in ctx.graphql[graphql_mutations.KEPT_UNDER]}
+    assert ("stored_markup", "createNote") in noted and not any(
+        m == "createUser" for _t, m in noted
+    )
+
+
+def test_a_sound_endpoint_asked_from_a_schema_file_gets_no_finding() -> None:
+    class Sound(_KeepsItsSchema):
+        def _answer(self, query: str) -> dict:
+            if "__schema" in query:
+                return {"errors": [{"message": "introspection is disabled"}]}
+            if query.replace(" ", "") == "{__typename}":
+                return {"data": {"__typename": "Query"}}
+            found = re.match(r"\{ (\w+)\(", query)
+            if not found:
+                # A list of names, or a field asked without an argument: an
+                # error that says nothing of which names exist.
+                return {"errors": [{"message": "Validation failed."}]}
+            return {"data": {found.group(1): None}}
+
+    endpoint = Sound()
+    found, _client, ctx = _run(endpoint, graphql_schema=_kept_schema())
+    assert found == [] and ctx.gaps == []
+    assert _fields_asked(endpoint) == {"user", "search", "item", "status"}
+
+
+def test_an_endpoint_that_gives_its_schema_is_asked_from_its_own_not_the_file_s() -> None:
+    from app.specs import graphql_sdl
+
+    other = graphql_sdl.parse("type Query { hidden(q: String): String }")
+    endpoint = Endpoint()
+    _found, _client, ctx = _run(endpoint, graphql_schema=other)
+    assert _fields_asked(endpoint) == {"user", "search", "item", "status"}
+    assert "hidden" not in " ".join(q for _how, q in endpoint.asked)
+    assert "schema_from" not in ctx.graphql and ctx.limits == []
+
+
+def test_errors_that_give_names_away_are_still_reported_beside_a_schema_file() -> None:
+    endpoint = Endpoint(introspection=False)
+    found, client, _ctx = _run(endpoint, graphql_schema=_kept_schema())
+    by_param = {f.param: f for f in found}
+    assert {"field-names", "user.name"} <= set(by_param)
+    # One request for the names, and none per field to learn its arguments:
+    # the file says what they are.
+    assert not any("\n" in q for _how, q in endpoint.asked)
+    assert client.request_count <= gql.request_bound(len(GRAPHQL_PATHS))
+
+
+def test_a_listed_mutation_is_sent_as_the_schema_file_has_it_and_only_that_one() -> None:
+    from app.scanning import graphql_mutations
+
+    listed = {
+        "mutations": [
+            {"test": "stored_markup", "mutation": "createNote", "arguments": ["title"]},
+            # Listed, and not what the rules would choose: never sent.
+            {"test": "stored_markup", "mutation": "createUser", "arguments": ["name"]},
+            {"test": "stored_markup", "mutation": "dropEverything", "arguments": ["x"]},
+        ],
+        "pages": [],
+    }
+
+    def mutations_sent(endpoint: Endpoint) -> list[str]:
+        return [q for how, q in endpoint.asked if how == "POST" and q.startswith("mutation")]
+
+    # Both keys, and a schema file: the listed mutation is sent, by name, once.
+    endpoint = _KeepsItsSchema(by="POST")
+    _found, _client, ctx = _run(
+        endpoint, destructive=True, graphql_schema=_kept_schema(), graphql_listed=listed
+    )
+    sent = mutations_sent(endpoint)
+    assert len(sent) == 1 and sent[0].startswith("mutation { createNote(title: ")
+    # What the plan did not list is not sent, though the file has it.
+    assert not any("createComment" in q or "createUser" in q for q in sent)
+    assert ctx.graphql[graphql_mutations.SENT_UNDER] == ["stored_markup createNote.title"]
+    assert any("dropEverything" in note or "createUser" in note for note in ctx.limits)
+
+    # Without the destructive authorization nothing of it leaves, file or not.
+    quiet = _KeepsItsSchema(by="POST")
+    _run(quiet, graphql_schema=_kept_schema(), graphql_listed=listed)
+    assert mutations_sent(quiet) == []
+
+    # Without a schema from anywhere a mutation is never written from a guess.
+    blind = _KeepsItsSchema(by="POST")
+    _found, _client, ctx = _run(blind, destructive=True, graphql_listed=listed)
+    assert mutations_sent(blind) == []
+
+    # A plan that lists nothing sends nothing, whatever the file holds.
+    unlisted = _KeepsItsSchema(by="POST")
+    _run(unlisted, destructive=True, graphql_schema=_kept_schema())
+    assert mutations_sent(unlisted) == []

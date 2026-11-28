@@ -14,7 +14,9 @@ Once a minute (``MINUTE_JOBS``), because it is cheap and worth doing promptly:
   - scans left "running" by an executor that is gone are closed out as
     interrupted (``app/scanning/monitor.py``). Every executor does this for the
     others; the API does it too, because the executor that is gone may be the
-    only one there was.
+    only one there was;
+  - a callback that arrived for a probe after its scan had ended is filed
+    with the place the probe went to (``app/oast/late.py``).
 
 A daemon thread does this, started only from the app's startup hook (the test
 client never runs startup, so no thread leaks into tests). Each job is an
@@ -70,6 +72,12 @@ def _scan_watch(db: Session) -> int:
     return len(dispatch.reap(get_sessionmaker()))
 
 
+def _late_callbacks(db: Session) -> dict[str, int]:
+    from app.oast import late
+
+    return late.sweep(db)
+
+
 Job = Callable[[Session], Any]
 JOBS: dict[str, Job] = {
     "risk_acceptance": _risk_acceptance,
@@ -79,6 +87,7 @@ JOBS: dict[str, Job] = {
 MINUTE_JOBS: dict[str, Job] = {
     "tracker_close_comments": _tracker_close_comments,
     "scan_watch": _scan_watch,
+    "late_callbacks": _late_callbacks,
 }
 
 

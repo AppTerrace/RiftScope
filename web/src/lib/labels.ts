@@ -497,6 +497,9 @@ export const SPEC_FORMAT: Record<SpecFormat, string> = {
   docx: "DOCX",
   pdf: "PDF",
   har: "Recording (HAR)",
+  wsdl: "WSDL (SOAP)",
+  graphql: "GraphQL schema",
+  grpc: "gRPC (.proto)",
 };
 
 

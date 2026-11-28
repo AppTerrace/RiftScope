@@ -208,6 +208,13 @@ def spec_document_out(spec):
     from app.schemas import SpecDocumentOut
 
     fns = spec.functions
+    ingest = spec.ingest if isinstance(spec.ingest, dict) else {}
+
+    def count(key: str) -> int | None:
+        value = ingest.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    warnings = ingest.get("warnings")
     return SpecDocumentOut(
         id=spec.id,
         project_id=spec.project_id,
@@ -220,6 +227,11 @@ def spec_document_out(spec):
         approved_count=sum(1 for f in fns if f.status == CatalogFunctionStatus.APPROVED),
         approved_at=spec.approved_at,
         created_at=spec.created_at,
+        parsed_count=count("parsed"),
+        kept_count=count("kept"),
+        dropped_count=count("dropped"),
+        warnings=[str(w) for w in (warnings if isinstance(warnings, list) else [])[:20]],
+        not_sent_count=sum(1 for f in fns if (f.transport or "http") != "http"),
     )
 
 

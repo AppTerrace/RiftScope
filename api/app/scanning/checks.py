@@ -159,6 +159,11 @@ class CheckContext:
     # one of them stored (``{"mutations", "pages"}``,
     # app/scanning/graphql_mutations.py). Empty: no mutation is sent.
     graphql_listed: dict = dc_field(default_factory=dict, compare=False)
+    # The GraphQL schema kept with the target as a file a person approved
+    # (app/specs/graphql_sdl.py), in the shape an introspection answer has.
+    # The GraphQL check works from it where the endpoint gives no schema of
+    # its own. None: there is none.
+    graphql_schema: Any = dc_field(default=None, compare=False)
     # The network checks (netscan.py). The TCP ports the plan lists; for a
     # target that is a network range, the range; and what host discovery
     # found in it ("live": the hosts) — absent until it has run, which the
@@ -3729,7 +3734,7 @@ def check_input_validation(
     ctx.target_ips.update(callback.ips)
     if oob.unanswered_of(_INPUT_TESTS_OWN):
         oob.wait()
-    for planted, hits in oob.heard(_INPUT_TESTS_OWN):
+    for planted, hits in oob.heard(_INPUT_TESTS_OWN, settled=True, target_ips=ctx.target_ips):
         rf = active_probes._oob_finding(planted, hits, ctx.target_ips)
         rf.test_class = TestClass.INPUT_VALIDATION.value
         yield rf

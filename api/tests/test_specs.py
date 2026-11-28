@@ -419,19 +419,24 @@ def test_postman_urls_methods_and_paths(client, make_user, login, make_target) -
     spec = _ingest_text(client, target.id, "shop.postman_collection.json", json.dumps(collection))
     assert spec["source_format"] == "postman"
     fns = {(f["method"], f["path"]): f for f in spec["functions"]}
+    # A path variable (``:id``) is written ``{id}``: the one form a scan fills
+    # in. Kept as it was written, it was requested as it was written.
     assert set(fns) == {
         ("GET", "/users"),
-        ("GET", "/users/:id"),
+        ("GET", "/users/{id}"),
         ("POST", "/orders"),
         ("GET", "/health"),
         ("GET", "/reports/{{year}}"),
-        ("PUT", "/items/:itemId"),
+        ("PUT", "/items/{itemId}"),
         ("GET", "/"),
-        ("DELETE", "/users/:id"),
+        ("DELETE", "/users/{id}"),
     }
-    one = {(p["name"], p["in"]) for p in fns[("GET", "/users/:id")]["params"]}
+    one = {(p["name"], p["in"]) for p in fns[("GET", "/users/{id}")]["params"]}
     assert one == {("expand", "query"), ("id", "path")}
-    assert fns[("DELETE", "/users/:id")]["source_section"] == "folder"
+    # What a query parameter was written with is kept as its example.
+    by_name = {p["name"]: p for p in fns[("GET", "/users/{id}")]["params"]}
+    assert by_name["expand"]["example"] == "orders"
+    assert fns[("DELETE", "/users/{id}")]["source_section"] == "folder"
 
     # When nothing in the collection is a usable endpoint, that is a 422, not a 500.
     only_bad = {"info": {"name": "x"}, "item": [req("m", "X" * 40, "{{baseUrl}}/a")]}
@@ -725,8 +730,14 @@ def test_the_fields_of_a_request_body_are_read_with_the_rules_stated_for_them() 
         "name": "card_number", "in": "body", "required": False, "type": "string", "secret": True
     }  # fmt: skip
     assert len(order) < 60 and not any(name.count(".") > 2 for name in order)
-    # A body whose fields are not stated — a file — is one parameter, as before.
-    assert by_path["/upload"] == {"body": {"name": "body", "in": "body", "required": True}}
+    # A multipart form keeps its parts as fields — a file one of them, said to
+    # be one — in a place of their own: not a JSON property, not a form field.
+    assert by_path["/upload"] == {
+        "file": {
+            "name": "file", "in": "multipart", "required": False, "type": "string",
+            "format": "binary",
+        }
+    }  # fmt: skip
 
 
 def _recording(host: str) -> dict:

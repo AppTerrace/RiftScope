@@ -916,14 +916,26 @@ export interface Report {
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────
 
-export type SpecFormat = "markdown" | "openapi" | "postman" | "docx" | "pdf" | "har";
+export type SpecFormat =
+  | "markdown"
+  | "openapi"
+  | "postman"
+  | "docx"
+  | "pdf"
+  | "har"
+  | "wsdl"
+  | "graphql"
+  | "grpc";
 export type DataSensitivity = "public" | "internal" | "confidential" | "restricted";
 export type CatalogFunctionStatus = "pending" | "approved" | "excluded";
 
 export interface CatalogParam {
   name: string;
   /** "path", "query", "header" — or, for a field of the request body, "body"
-   *  (a property of a JSON document) or "form". */
+   *  (a property of a JSON document) or "form". Kept and not written into a
+   *  body by the engine yet: "multipart" (a part of a multipart form), "xml"
+   *  (a leaf element of an XML body), "message" (a field of a gRPC message)
+   *  and "argument" (of a GraphQL field). */
   in: string;
   required: boolean;
   /** A body field only: its type and the rules the specification states. */
@@ -953,6 +965,14 @@ export interface CatalogFunction {
   status: CatalogFunctionStatus;
   /** A person said this function, sent by POST, only reads. */
   reads_only?: boolean;
+  /** How it is spoken to: "http", or "grpc" / "graphql" for a function that
+   *  is listed and that the engine does not send as a function. */
+  transport?: string;
+  /** The security schemes its description asks for. */
+  security?: { name: string; kind: string }[];
+  /** What its request is made of beside its parameters: an XML body's
+   *  template, a SOAPAction. */
+  request?: { kind?: string; media?: string; template?: string; headers?: Record<string, string> };
   created_at: string;
 }
 
@@ -968,6 +988,15 @@ export interface SpecDocument {
   approved_count: number;
   approved_at: string | null;
   created_at: string;
+  /** How many functions the description holds, and how many of them the
+   *  catalog kept and dropped. Null: read before the counts were kept. */
+  parsed_count?: number | null;
+  kept_count?: number | null;
+  dropped_count?: number | null;
+  /** What a person should know about how it was read. */
+  warnings?: string[];
+  /** Functions that are listed and that the engine does not send. */
+  not_sent_count?: number;
 }
 
 export interface SpecDocumentDetail extends SpecDocument {

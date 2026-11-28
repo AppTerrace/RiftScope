@@ -81,6 +81,7 @@ from app.scanning.transport import (
     ScanHalted,
     ScopedHttpClient,
 )
+from app.specs import graphql_sdl
 
 log = logging.getLogger("riftscope.retest")
 
@@ -505,10 +506,12 @@ def retest_finding(
         ),
         # A callback has to be heard again for the finding to be seen again.
         oob=(
-            oob_session.from_database(get_sessionmaker(), halted=_halted)
+            oob_session.from_database(get_sessionmaker(), halted=_halted, target_id=target.id)
             if tc == TestClass.OUT_OF_BAND
             else None
         ),
+        # The schema file kept with the target, as the scan that found it had.
+        graphql_schema=graphql_sdl.stored_for(db, target.id) if tc == TestClass.GRAPHQL else None,
     )
     urls = _where_to_ask(db, tc, finding, target)
     budget = _budget(tc, lists, len(urls))
