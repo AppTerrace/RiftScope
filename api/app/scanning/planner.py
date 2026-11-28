@@ -38,6 +38,7 @@ from app.scanning import (
     api_properties,
     api_registration,
     attacks,
+    cache_deception,
     design_checks,
     dom_xss,
     flows,
@@ -49,6 +50,7 @@ from app.scanning import (
     places,
     proof,
     session_checks,
+    signin_flow,
     target_settings,
     xss_confirm,
     zap,
@@ -333,6 +335,12 @@ def estimate_requests(
                 # The browser is asked whether a reflection it finds runs, and
                 # whether a page's own script writes a parameter as markup.
                 total += xss_confirm.request_bound() + dom_xss.request_bound()
+                if TestClass.SECURITY_HEADERS in present:
+                    # …and whether it draws a page that forbids no framing in
+                    # a frame of another origin (scanning/framing.py).
+                    from app.scanning import framing
+
+                    total += framing.request_bound()
         # The per-page checks on what it found, and its discovered parameters.
         total += per_url * (crawl_pages + crawl_others)
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
@@ -907,12 +915,18 @@ def build_plan(
         est += api_properties.note_bound(1 + len(further), functions)
         # …and the rules of the target's design about who may reach what.
         est += design_checks.request_bound(design_rules, 1 + len(further))
+        # …and a few pages of an account asked under a name a cache keeps.
+        est += cache_deception.request_bound(1 + len(further))
     # Of what an earlier run noted of those objects, what this plan sends
     # changed: only with the class that writes as an account, and a further
     # account to write as.
     listed_properties = api_properties.planned(unoffered, functions) if writes_as_accounts else []
+    # The idle-session test: only where the target's settings name a wait.
+    idle_minutes = target_settings.load(target).idle_session_minutes
     if TestClass.SESSION_MANAGEMENT in checks:
-        est += session_checks.request_bound(max([login, *(login_requests(a) for a in further)]))
+        est += session_checks.request_bound(
+            max([login, *(login_requests(a) for a in further)]), idle=bool(idle_minutes)
+        )
     if port_scan:
         # Run with the built-in checks, before the engines: it goes through
         # the scan's own client, not the scope proxy.
@@ -1055,6 +1069,15 @@ def build_plan(
                 "nobody — add accounts under Login to ask as another"
             )
         )
+        notes.append(
+            f"Access matrix: up to {cache_deception.MAX_PAGES} pages of an account are also "
+            "asked for, as that account, under two names a cache would keep (a made-up .css "
+            "under the page's path, and ;.css after it), and — where one is answered with the "
+            "page and nothing forbids a cache to keep it — once more with no session. GET "
+            f"only; at most {cache_deception.request_bound(len(listed)):,} request(s). Where a "
+            "cache is in front of the target it then keeps the page of one of the scan's own "
+            "accounts under a random name, until the cache lets go of it"
+        )
         named_objects = [f for f in functions if f.method == "GET" and f.placeholders]
         if named_objects:
             notes.append(
@@ -1092,6 +1115,32 @@ def build_plan(
             "page of its own, only the steps before it are repeated. Tokens are read "
             "without sending anything"
         )
+        notes.append(
+            "Session handling: the account's first session is asked once beside the second "
+            "(does it still stand, and does a page say so); the identifiers of the run's own "
+            "sessions are read for how they are made, without a request; and where the login "
+            'form has a "remember me" box, the account signs in once more with it ticked and '
+            "the cookie that comes of it is read — that session stays signed in on the target. "
+            "What the scan's browser asked while it signed in (an authorization request) is "
+            "read for a missing state, the implicit flow and a missing code challenge"
+            + (
+                "; with both keys, an authorization endpoint on the target's own host is asked "
+                f"again up to {signin_flow.REQUEST_BOUND} times with its return address at "
+                "another host and at a path beside the client's — by GET, with no session and "
+                "asking for no prompt, so that no code is issued"
+                if destructive
+                else ""
+            )
+        )
+        if idle_minutes:
+            notes.append(
+                f"Session handling: the target's settings name {idle_minutes} minute(s) as the "
+                "time after which an unused session should have ended. One account signs in "
+                "once more when the run begins; nothing is sent with that session, and it is "
+                "asked whether it is still signed in when the run has done everything else. "
+                f"THE RUN DOES NOT WAIT: if it ends in under {idle_minutes} minute(s), the idle "
+                "session is not asked, and the run says so"
+            )
     if accounts_left_out and only_checks is not None:
         notes.append(
             "Access matrix and session handling not included: this target has no login, so "

@@ -494,6 +494,11 @@ class Renderer:
         # Whether a login is under way: only then is a request of the
         # browser's vetted as a login's (any method, the sign-in hosts).
         self._signing_in = False
+        # What the sign-in under way has asked: a trace of where and with
+        # which parameter names (app/scanning/signin_flow.py), and the
+        # authorization requests it made of the target's own host.
+        self._login_trace: list[dict[str, Any]] = []
+        self._login_authorizations: list[str] = []
         # …and whether a recorded flow is being walked: only then is a
         # request of the browser's vetted as a flow's (a method that changes
         # something, for a scan that holds the destructive authorization).
@@ -790,8 +795,32 @@ class Renderer:
             raise
         if isinstance(ident, int):
             self._open[ident] = (logged, method, time.monotonic())
+        if signing_in:
+            self._trace_login(method, url, message)
         self.stats.requests += 1
         self._send({"answer": ident, "allow": True, "url": send_url, "headers": headers})
+
+    def _trace_login(self, method: str, url: str, message: dict) -> None:
+        """Keep one admitted request of a sign-in for its trace: where it
+        went and the names of its parameters (app/scanning/signin_flow.py).
+        Admitted means the target's own host or a sign-in host its login
+        names — nothing else is ever in a trace. An authorization request of
+        the target's own host is also kept whole, in memory, for the one
+        test that asks it again."""
+        from app.scanning import signin_flow
+
+        entry = signin_flow.traced(
+            method, url, str(message.get("type") or ""), message.get("nav") is True
+        )
+        if entry is None or len(self._login_trace) >= signin_flow.MAX_TRACE:
+            return
+        self._login_trace.append(entry)
+        if (
+            signin_flow.is_authorization(entry)
+            and self._same_origin(url)
+            and len(self._login_authorizations) < signin_flow.MAX_KEPT_REQUESTS
+        ):
+            self._login_authorizations.append(url)
 
     def _done(self, message: dict) -> None:
         opened = self._open.pop(message.get("done"), None)  # type: ignore[arg-type]
@@ -852,6 +881,30 @@ class Renderer:
         self.stats.confirm_loads += 1
         self.last_shot = _picture(result.get("shot"))
         return bool(result.get("ran"))
+
+    def framed(self, url: str) -> dict[str, Any] | None:
+        """Load ``url`` inside a frame of a page of another origin and say
+        whether the browser drew it there: ``drew``, the address the frame
+        ended on without its query (``at``), how many form controls the
+        framed document holds (``controls``) and the origin of the page
+        around it (``parent``: "null", no site's). None when the browser
+        could not be asked.
+
+        The page around the frame is written into an empty tab by the
+        browser's driver: nothing is fetched for it and nothing is sent
+        anywhere for it. Only the frame's document is fetched, through the
+        scan's client like any other request of a page
+        (app/scanning/framing.py)."""
+        result = self._ask_browser({"cmd": "framed", "url": url})
+        if not isinstance(result, dict) or result.get("error"):
+            return None
+        self.stats.confirm_loads += 1
+        return {
+            "drew": result.get("drew") is True,
+            "at": str(result.get("at") or "")[:300],
+            "controls": int(result.get("controls") or 0),
+            "parent": str(result.get("parent") or "")[:80],
+        }
 
     def shown(self, url: str, markers: list[str], endpoint_path: str) -> dict[str, str] | None:
         """Draw ``url`` as a visitor's browser does and say which of
@@ -949,6 +1002,7 @@ class Renderer:
 
         None once the browser has failed."""
         self._signing_in = True
+        self._login_trace, self._login_authorizations = [], []
         try:
             result = self._ask_browser(
                 {
@@ -969,6 +1023,10 @@ class Renderer:
         if not isinstance(result, dict):
             return None
         self.stats.login_loads += 1
+        # What the login asked, as the scan's client saw it: written here,
+        # where each request was vetted, not by the page or the browser.
+        result["trace"] = list(self._login_trace)
+        result["authorization_requests"] = list(self._login_authorizations)
         return result
 
     def walk(self, steps: list[dict[str, str]], spec: Any = None) -> dict[str, Any] | None:

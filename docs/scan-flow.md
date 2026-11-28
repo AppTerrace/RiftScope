@@ -228,7 +228,9 @@ an analysed mobile app names — gives each class the functions as well
 and attacked like a form's field, a function that signs in is sent the
 default passwords, and a fifth class, *API access control*, asks each
 function that is read with the scan's session, without it, for the object
-numbers after the first, and once with the scan's token forged; an object
+numbers after the first, and once with the scan's token forged — and, where
+that token is a signed one, signed in the further ways section 8 lists
+(`api/app/scanning/token_attacks.py`); an object
 whose address says it takes a write is sent back as it was read, with no
 session, and where that is taken a marker in one text proves it and is
 removed. That class is
@@ -683,6 +685,39 @@ owner's page is read twice, what the owner's home page has too is taken off,
 and the asker's answer must be served and hold four fifths of what is left —
 and an address that does not exist must not get it too.
 
+### A page under a name a cache would keep
+
+`api/app/scanning/cache_deception.py` — inside the access matrix, GET only.
+
+```mermaid
+flowchart TD
+    P["A page of an account, a few a run"] --> O["Read once more as its owner,<br/>and asked as nobody, who must not get it"]
+    O --> N["Asked as its owner under two names:<br/>&lt;path&gt;/riftscope-&lt;random&gt;.css and &lt;path&gt;;.css"]
+    N -- "not the page, or the answer forbids a cache<br/>(no-store, private, a cookie set, Vary: Cookie)" --> X[Nothing]
+    N -- "the owner's page, nothing forbids keeping it" --> A["The same address, asked as nobody"]
+    A -- "the page's own content" --> F["Finding: served to a visitor"]
+    A -- "not the page — and the answer says keep<br/>(public, max-age, Expires) or shows a cache" --> L[Lead]
+```
+
+"The owner's page" is the access matrix's own rule above, never a status
+alone. Where a cache is in front of the target, it then keeps the page of one
+of the scan's *own* accounts under a random name nobody else knows; the plan
+says so. No other account's page is ever asked for under such a name.
+
+### How long a session lasts, and what names it
+
+`api/app/scanning/session_lifetime.py` — part of session handling, read-only.
+
+| What | How it is asked | A finding |
+|---|---|---|
+| Two sessions at once | the spare sign-in is a second session of one account: the first is asked the logged-in check with what it holds | the first still stands and no page read says so — information. Nothing where the application ends the earlier session, or shows the other one |
+| An idle session | only where the target's scan settings name a wait (60 minutes at most): one account signs in once more when the run begins, nothing is sent with that session, and it is asked when the run has done everything else | still signed in after the stated wait; the finding says how long. **A run never waits**: one that ends sooner asks nothing and says so, and the session check is then not complete |
+| A session after a password change | only between the change and the restore of the one test that changes a password — the object-write test above, both keys: the session the account had opened before is asked | it is still signed in |
+| How an identifier is made | nothing is sent: the identifiers of the sessions the run made anyway (its own, the spare ones, the further accounts') are compared | they count upwards, differ in a few characters, or decode (base64, hex) to the account's name or the time. Random values of the usual shapes report nothing; a signed token is not an identifier |
+| The "remember me" cookie | where the login form has such a box and the run signs in with a form: one more sign-in with it ticked; that session stays signed in | the cookie carries the password or the user name in a readable form, or lacks a flag the session cookie has |
+
+Evidence names cookies, flags and lengths, never a value.
+
 ### The same, for the objects of an API
 
 `api/app/scanning/api_objects.py`
@@ -714,6 +749,34 @@ sequenceDiagram
 | A password | is sent as another account only where both accounts sign in with a form and their passwords differ; that the owner still signs in is asked before and after, and the password is set back |
 | A DELETE | is sent as another account only for an object the run made itself, by an approved POST as its owner |
 | The plan | names the accounts and lists the functions; add or change an account and it is planned again |
+
+### A token the server did not sign
+
+`api/app/scanning/token_attacks.py` — part of the class *API access control*,
+both keys, where the scan's session is a signed token (a JSON Web Token).
+Every request is a GET to one function the scan's own session is served and
+a caller without a token is refused.
+
+```mermaid
+flowchart TD
+    R["The scan's token, random bytes for a signature"] -- served --> U["Nothing verifies it:<br/>the class's own finding, and no more is sent"]
+    R -- refused --> A
+    A["Algorithm confusion: where the token is signed with a key pair<br/>and the target publishes its keys (asked by GET on its own host),<br/>re-signed HS256 with the public key — as PEM, PEM without its last<br/>line break, the older RSA PEM, and DER"] --> K["kid: a path to a file that holds nothing (/dev/null),<br/>signed with an empty secret"]
+    K --> J["jwk: a key pair made for the test,<br/>its public half in the token's header"]
+    J --> L["jku, x5u: an address of the callback listener —<br/>heard there is a lead; the listener serves no key"]
+    L --> S{"The run knows a way to sign<br/>that the target takes?<br/>One of the above, or a well-known secret"}
+    S -- no --> N["Said: an expired token and a changed claim were not tried"]
+    S -- yes --> E["Expired: exp an hour in the past"]
+    E --> C["Another account: sub, user, id, role as a further account's token has them —<br/>judged by that account's own answer"]
+```
+
+| What | Holds |
+|---|---|
+| A forgery is taken | when the function answers it as it answers the real token (the answers are compared) **and** refuses the same header with random bytes for a signature. A status alone is never the proof |
+| kid | holds a path to an empty file and nothing else: no query, no command. A token signed with nothing that is taken whatever its kid says is the empty secret the session check reports, not this |
+| jku and x5u | the listener answers two bytes to everyone and serves no key set — it was not changed for this. So a callback shows that the server fetches what a token names; that a token signed with such a key is taken is not shown, and the finding is a lead |
+| A changed claim | needs a further account whose session is a token of the same kind. The forged token is served what that account is served at a function where the scan's own token is not; what the answer held is compared and not kept |
+| Not tried | SQL or a command in kid; a key guessed beyond the short list of well-known secrets; a token of an account the target was not given |
 
 ### What the design says, asked exactly
 
@@ -924,6 +987,20 @@ the request its script makes of a form. For both the scan's browser is asked
 — and for neither does it send anything. What reaches the target is sent by
 the scan's one client, as section 3 has it.
 
+The browser is a witness to one more thing (`api/app/scanning/framing.py`):
+whether a page that sets neither `X-Frame-Options` nor a `frame-ancestors`
+is in fact drawn inside a frame of another site. In a scan that renders, up
+to three such pages are each loaded in a frame of a page the browser's
+driver writes into an empty tab — fetched from nowhere, of no site's origin,
+so that to the framed page it is another site. Only the framed document is
+fetched, through the scan's client. Chromium refuses a page that forbids
+framing; one it draws is a finding of the security-headers check, filed
+where the missing header is, and rated above Low only where the framed page
+holds form controls and the session cookie is one a browser sends into a
+cross-site frame (`SameSite=None`). A policy that names everybody
+(`frame-ancestors *`) is left to the headers check: `*` does not name a page
+of no site.
+
 ```mermaid
 sequenceDiagram
     participant E as Input tests
@@ -1062,6 +1139,36 @@ sequenceDiagram
 | The session | the cookies of the target's own host and a bearer token its pages sent; verified by the logged-in check the scan's client then makes itself |
 | A recorded login | plain steps only, checked when it is saved; a step that runs script refuses it; typed secrets are placeholders |
 | Lost | the session is signed in to again, by a new browser, within the same bounds as a form login |
+
+### What the sign-in asked: an authorization request, read
+
+`api/app/scanning/signin_flow.py`, `api/app/scanning/render.py`
+(`_trace_login`)
+
+A browser login often passes through a single sign-on. Each of its requests
+is vetted by the scan's client, and there — not in the page, not in the
+browser — a **trace** is written: where the request went, without its query,
+and the *names* of the query's parameters. No value is kept, but for what
+`response_type` asks for, as words of the protocol (`code`, `token`,
+`id_token`). Only requests to the target's own host and to the sign-in hosts
+the login names are admitted, so nothing else is in a trace.
+
+| Read off the trace (session handling, nothing sent) | A lead where |
+|---|---|
+| An authorization request — one with `response_type` and `client_id` | it carries neither `state` nor `code_challenge`: nothing ties the answer to the browser that asked |
+| | its `response_type` asks for a token: the implicit flow |
+| | it asks for a code without `code_challenge`, and the page's own script then sends a POST to a token endpoint: a client that runs in the browser, without PKCE |
+
+With both keys, and only where the authorization endpoint is on the target's
+own host, the request is asked twice more — by GET, **with no session** and
+with `prompt=none`, so that no code can be issued, and with a state of the
+scan's own: once with `redirect_uri` at another host (the callback
+listener's where one is configured, else a name that cannot exist), once at
+a path beside the client's. A redirect that leaves for the address it was
+handed is the finding (another host) or a lead (a path beside the
+client's); it is judged by where the redirect leads and is never followed.
+An endpoint that shows its own login to a request without a session says
+nothing either way.
 
 ### What the page kept in its storage
 

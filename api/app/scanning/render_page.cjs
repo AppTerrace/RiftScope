@@ -9,6 +9,7 @@
 //
 //   in:   {"cmd":"render","url":"…"}   {"cmd":"quit"}
 //         {"cmd":"confirm","url":"…","token":123456}
+//         {"cmd":"framed","url":"…"}
 //         {"cmd":"capture","url":"…","fields":["…"],"values":{"…":"…"},"submit":true}
 //         {"cmd":"probe","url":"…","fields":["…"],"values":{"…":"…"},"cases":[{"name":"…","value":"…"}]}
 //         {"cmd":"login","url":"…","username":"…","password":"…","code":"…","hosts":["…"],"steps":[…]}
@@ -1351,6 +1352,66 @@ async function confirm(context, url, token, view = false) {
   return { ...result, requests: page.requests.length, refused: page.refused };
 }
 
+// Load one address inside a frame of a page of another origin, and say
+// whether the browser drew it there. The page around the frame is text this
+// process writes into an empty tab: nothing is fetched for it, and its origin
+// is no site's — so to the framed document it is another site, as an
+// attacker's page would be. Only the frame's document is fetched, asked of
+// the scan like any other; none of its scripts, styles or images. A page
+// that forbids framing (X-Frame-Options, frame-ancestors) is refused by
+// Chromium itself, which shows its own error document in the frame instead.
+async function framed(context, url) {
+  tally = freshTally(config.maxConfirmRequests, new Set(["document"]));
+  const page = tally;
+  const result = { url, drew: false, at: "", parent: "", controls: 0, error: "" };
+  const tab = await openTab(context);
+  tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  try {
+    await tab.setContent(
+      '<!doctype html><title>RiftScope frame test</title><iframe id="rs-frame" width="800" height="600"></iframe>',
+    );
+    result.parent = await tab.evaluate(() => String(window.origin)).catch(() => "");
+    const arrived = tab
+      .waitForEvent("framenavigated", {
+        predicate: (frame) => frame !== tab.mainFrame(),
+        timeout: config.pageTimeoutMs,
+      })
+      .catch(() => null);
+    await tab.evaluate((address) => {
+      document.getElementById("rs-frame").src = address;
+    }, url);
+    await arrived;
+    await settle(tab, config.settleMs);
+    await tab.waitForTimeout(config.confirmWaitMs);
+    const frame = tab.frames().find((one) => one !== tab.mainFrame());
+    let at = null;
+    try {
+      at = frame ? new URL(frame.url()) : null;
+    } catch {
+      at = null;
+    }
+    if (frame && at !== null && at.origin === ORIGIN) {
+      // The frame holds a document of the target: what is in it?
+      const seen = await frame
+        .evaluate(() => ({
+          nodes: document.querySelectorAll("body *").length,
+          text: ((document.body && document.body.innerText) || "").trim().length,
+          controls: document.querySelectorAll("form, button, input, select, textarea").length,
+        }))
+        .catch(() => null);
+      result.at = at.origin + at.pathname;
+      result.drew = !!seen && (seen.nodes > 0 || seen.text > 0);
+      result.controls = seen ? seen.controls : 0;
+    }
+  } catch (error) {
+    result.error = String(error.message || error).split("\n")[0].slice(0, 300);
+  } finally {
+    tally = null;
+    await tab.close().catch(() => {});
+  }
+  return { ...result, requests: page.requests.length, refused: page.refused };
+}
+
 // In the page: which of the marked values the scan stored stand in the
 // document as markup — the element named "x" each was sent with is an
 // element here, directly after the text of its marker and holding the
@@ -1670,6 +1731,8 @@ async function render(context, url, wanted = {}) {
       busy = busy.then(async () =>
         out({ result: await confirm(context, message.url, message.token, message.view === true) }),
       );
+    } else if (message.cmd === "framed") {
+      busy = busy.then(async () => out({ result: await framed(context, message.url) }));
     } else if (message.cmd === "capture") {
       busy = busy.then(async () => out({ result: await capture(context, message.url, message) }));
     } else if (message.cmd === "login") {

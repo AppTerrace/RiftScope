@@ -1594,6 +1594,28 @@ def _run_scan(
                 accounts_note.append(f"account '{label}' was not signed in: {e.reached}")
                 break
             check_ctx.accounts.append(Account(label, rank, their, name=name))
+    # Where the target's settings name a wait: a session is made now and left
+    # alone, and asked whether it still stands when the run has done
+    # everything else (scanning/session_lifetime.py). Nothing waits for it.
+    idle_said: list[str] = []
+    leaves_idle = bool(
+        tsettings.idle_session_minutes
+        and check_ctx.accounts
+        and TestClass.SESSION_MANAGEMENT in baseline_classes
+    )
+    if leaves_idle:
+        from app.scanning import session_lifetime
+
+        try:
+            session_lifetime.note_idle(
+                client,
+                target.base_url,
+                check_ctx.accounts,
+                tsettings.idle_session_minutes,
+                said=idle_said,
+            )
+        except RequestBudgetExhausted as e:
+            idle_said.append(f"an idle session was not left: {e.reached}")
 
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
@@ -1853,6 +1875,29 @@ def _run_scan(
         except Exception:
             log.exception("asking the browser about a page's script failed in scan %s", scan_id)
 
+    def framed_pages(urls: list[str]) -> None:
+        """Where the crawl rendered pages and its browser is still there: a
+        page whose answer forbids no framing is loaded in a frame of a page
+        of another origin, and the browser says whether it drew
+        (scanning/framing.py). A halt or a spent budget ends the asking."""
+        if renderer is None or not renderer.alive:
+            return
+        from app.scanning import framing
+
+        try:
+            for rf in framing.check(renderer, urls, check_ctx.pages, auth_session):
+                # Where the check has the missing header on file for this
+                # page, what the browser saw is written into that finding.
+                on_file = next((old for old, _f in raw_pairs if framing.same_place(old, rf)), None)
+                if on_file is not None:
+                    framing.apply(on_file, rf)
+                else:
+                    keep(rf)
+        except (ScanHalted, RequestBudgetExhausted):
+            raise
+        except Exception:
+            log.exception("asking the browser to frame a page failed in scan %s", scan_id)
+
     def dom_xss_of_views() -> None:
         """…and about the views an application drawn in the browser keeps in
         the fragment: each with the parameters it was seen to hand on to the
@@ -1909,6 +1954,8 @@ def _run_scan(
                 dom_xss_of(page.url, tuple(page.params), reflected)
         if tc == TestClass.INPUT_REFLECTION:
             dom_xss_of_views()
+        if tc == TestClass.SECURITY_HEADERS:
+            framed_pages(given)
         if tc == TestClass.OPEN_REDIRECT and crawler is not None:
             # An address that sent the visitor elsewhere is no page, so the
             # loop above never came to it — and it is the first to ask
@@ -2673,6 +2720,22 @@ def _run_scan(
                             client, target.base_url, api_functions, check_ctx.accounts
                         ):
                             keep(rf)
+                        # …and the scan's own token, signed in the ways a
+                        # backend should refuse (scanning/token_attacks.py).
+                        from app.scanning import token_attacks
+
+                        for rf in token_attacks.check(
+                            client,
+                            target.base_url,
+                            api_functions,
+                            check_ctx.accounts,
+                            # A callback address for the one token that
+                            # names where its keys are: the run's own
+                            # session of them, or one made for this.
+                            oob=check_ctx.oob
+                            or oob_session.from_database(get_sessionmaker(), halted=halted_now),
+                        ):
+                            keep(rf)
                         # …and the properties this plan lists, sent changed
                         # (scanning/api_properties.py).
                         for rf in api_properties.check(
@@ -2960,6 +3023,33 @@ def _run_scan(
                 attack_report.setdefault(
                     dc.value, {"available": True, "requests": 0, "detail": f"not run — {why}"}
                 )
+
+    if leaves_idle:
+        # The session left alone since the run began is asked now, once, and
+        # its requests and what it could not ask are the session check's.
+        from app.scanning import session_lifetime
+
+        idle_key = TestClass.SESSION_MANAGEMENT.value
+        request_log.check = idle_key
+        check_began = getattr(client, "exchange_seq", 0)
+        before = client.request_count
+        try:
+            if halted:
+                idle_said.append("the idle session was not asked: the run was stopped")
+            else:
+                for rf in session_lifetime.ask_idle(client, said=idle_said):
+                    keep(rf)
+        except (ScanHalted, RequestBudgetExhausted):
+            idle_said.append(
+                "the idle session was not asked: the run was stopped, or had sent all it may"
+            )
+        except Exception:  # one broken test must not cost the run what it found
+            log.exception("asking the idle session failed in scan %s", scan.id)
+            idle_said.append("the idle session could not be asked")
+        check_requests[idle_key] = check_requests.get(idle_key, 0) + client.request_count - before
+        if idle_said:
+            was = check_detail.get(idle_key, "")
+            check_detail[idle_key] = (f"{was}; " if was else "Incomplete — ") + "; ".join(idle_said)
 
     # What is left is the run's own work: fit what was found to the profile,
     # fold duplicates, and store it.

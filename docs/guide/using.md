@@ -65,6 +65,7 @@ Start one from **Scans** or from the target's page.
 | **Intensity** | *Passive* reads the base page: a handful of requests. *Active* (the default) adds error and reflection probes. *Thorough* adds directory enumeration at a higher rate. |
 | **Engines** | Nuclei and ZAP beside the built-in checks, where the license and the installation have them. |
 | **Sign-in** | Set on the target: none, a header, a cookie, an API key, a form login, or a sign-in in a browser. Further accounts let the scan test what one user can see of another's. |
+| **Idle session** | Set on the target, under *Scan settings*: after how many minutes a session nobody uses should have ended (60 at most; empty = not tested). The scan signs one account in once more when it begins, sends nothing with that session, and asks it when everything else is done. It never waits: a scan that ends sooner says that the idle session was not asked. |
 
 RiftScope then shows the **plan**: the checks it will run, an estimate of the
 requests it will send, and anything it will leave out and why. Nothing has
