@@ -707,9 +707,20 @@ _SEGMENT_PARAM = re.compile(r"^path segment (?P<n>\d{1,3})$")
 # …and at a body's field, which a retest cannot rebuild: the body it was
 # sent in is the function's, and is read from a plan.
 _BODY_PARAM = re.compile(r" \((?:JSON field|form field|multipart field)\)$")
+# …at a body as a whole or at the field a prompt goes in, which were found
+# by a request that changes something (app/scanning/write_tactics.py): a
+# retest sends none.
+_WRITTEN_PARAM = re.compile(r"^(?:XML body|JSON body)$| \(prompt\)$")
+# …and what the scan's browser was a witness of, which a retest has none to
+# ask (app/scanning/prototype_pollution.py).
+_BROWSER_PARAM = re.compile(r"^__proto__ \(address\)$")
 # Findings of the tactics that are new to query parameters, by their titles:
 # the page's own check asks another question and would not see them.
-_QUERY_TACTIC_TITLES = ("Open redirect behind an allow-list", "takes query operators")
+_QUERY_TACTIC_TITLES = (
+    "Open redirect behind an allow-list",
+    "takes query operators",
+    "serves as many items as",
+)
 
 
 def _place_of(
@@ -721,10 +732,17 @@ def _place_of(
     if tc not in place_probes.CHECKS or not urls:
         return None
     param = finding.param or ""
-    if _BODY_PARAM.search(param):
+    if _BODY_PARAM.search(param) or _WRITTEN_PARAM.search(param):
         raise RetestInconclusive(
-            "not started: this was found in the body of a function a person marked as only "
-            "reading, which a retest does not rebuild — a scan scoped to that function asks again"
+            "not started: this was found in the body of a request — of a function a person "
+            "marked as only reading, or of one that changes something — which a retest does "
+            "not rebuild and does not send — a scan scoped to that function, or one with "
+            "both keys, asks again"
+        )
+    if _BROWSER_PARAM.search(param):
+        raise RetestInconclusive(
+            "not started: this was seen in the scan's browser, which a retest does not "
+            "start — the next scan that renders its pages asks again"
         )
     url = urls[0]
     if segment := _SEGMENT_PARAM.match(param):

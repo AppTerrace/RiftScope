@@ -1051,6 +1051,8 @@ export interface CatalogFunction {
   /** What its request is made of beside its parameters: an XML body's
    *  template, a SOAPAction. */
   request?: { kind?: string; media?: string; template?: string; headers?: Record<string, string> };
+  /** A person said this function hands what it is sent to a language model. */
+  takes_prompt?: boolean;
   created_at: string;
 }
 

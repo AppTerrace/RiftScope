@@ -1389,6 +1389,29 @@ def _token_verify(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _xxe(f: dict, lang: str, stack: str) -> dict:
+    """An XML parser that resolves external entities: in a function's body,
+    or in whatever opens an uploaded file."""
+    uploaded = (f.get("title") or "").startswith("Uploaded")
+    return _advice(
+        "xxe",
+        lang,
+        short_key=f"mit.xxe.short_{'upload' if uploaded else 'body'}",
+        references=[
+            f"{_OWASP_CS}/XML_External_Entity_Prevention_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/611.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -X POST {shlex.quote(_page(f))} -H 'Content-Type: application/xml' "
+                '--data-binary \'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY e SYSTEM '
+                '"file:///etc/hostname">]><r>&e;</r>\'',
+                t(lang, "mit.xxe.expect"),
+            )
+        ],
+    )
+
+
 def _concurrent(f: dict, lang: str, stack: str) -> dict:
     return _advice(
         "concurrent",
@@ -1550,10 +1573,160 @@ def _framed(f: dict, lang: str, stack: str) -> dict:
     return advice
 
 
+def _prototype(f: dict, lang: str, stack: str) -> dict:
+    """A prototype a visitor can write into: in the page, or on the server."""
+    in_page = (f.get("title") or "").startswith("Page's own script")
+    where = "page" if in_page else "server"
+    # In the page there is nothing a command line can ask: a browser is the
+    # witness, and the step says what to look at in one.
+    run = (
+        ""
+        if in_page
+        else f"curl -s -X POST {shlex.quote(_page(f))} -H 'Content-Type: application/json' "
+        '-d \'{"__proto__":{"rstest":"1"}}\''
+    )
+    return _advice(
+        "prototype",
+        lang,
+        short_key=f"mit.prototype.short_{where}",
+        references=[
+            f"{_OWASP_CS}/Prototype_Pollution_Prevention_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/1321.html",
+        ],
+        verify=[_step(run, t(lang, f"mit.prototype.expect_{where}"))],
+    )
+
+
+def _limits(f: dict, lang: str, stack: str) -> dict:
+    """A list without a ceiling, or a GraphQL endpoint without limits."""
+    graphql = (f.get("title") or "").startswith("GraphQL")
+    param = f.get("param") or "limit"
+    run = (
+        f"curl -s -X POST {shlex.quote(_page(f))} -H 'Content-Type: application/json' "
+        '-d \'{"query":"{ a1: __typename a2: __typename }"}\''
+        if graphql
+        else "curl -s " + shlex.quote(_with_query(f, param, "100000")) + " | wc -c"
+    )
+    return _advice(
+        "limits",
+        lang,
+        short_key=f"mit.limits.short_{'graphql' if graphql else 'page'}",
+        references=[
+            "https://owasp.org/API-Security/editions/2023/en/"
+            "0xa4-unrestricted-resource-consumption/",
+            "https://cwe.mitre.org/data/definitions/770.html",
+        ],
+        verify=[_step(run, t(lang, f"mit.limits.expect_{'graphql' if graphql else 'page'}"))],
+        param=param,
+    )
+
+
+def _serialized(f: dict, lang: str, stack: str) -> dict:
+    """A serialized object handed to the visitor."""
+    name = (f.get("param") or "").rsplit(" (", 1)[0] or "value"
+    return _advice(
+        "serialized",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Deserialization_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/502.html",
+        ],
+        verify=[_step(f"curl -sI {shlex.quote(_page(f))}", t(lang, "mit.serialized.expect"))],
+        name=name,
+    )
+
+
+def _storage(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "storage",
+        lang,
+        references=[
+            f"{_WSTG}/02-Configuration_and_Deployment_Management_Testing/11-Test_Cloud_Storage",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -Eo "
+                "'[a-z0-9.-]+\\.(amazonaws\\.com|googleapis\\.com|core\\.windows\\.net)'",
+                t(lang, "mit.storage.expect"),
+            )
+        ],
+    )
+
+
+def _dangling(f: dict, lang: str, stack: str) -> dict:
+    host = f.get("param") or "the name"
+    return _advice(
+        "dangling",
+        lang,
+        references=[
+            f"{_WSTG}/02-Configuration_and_Deployment_Management_Testing/"
+            "10-Test_for_Subdomain_Takeover",
+        ],
+        verify=[_step(f"dig +short CNAME {shlex.quote(host)}", t(lang, "mit.dangling.expect"))],
+        host=host,
+    )
+
+
+def _prompt(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "prompt",
+        lang,
+        references=[
+            "https://genai.owasp.org/llmrisk/llm01-prompt-injection/",
+            "https://cwe.mitre.org/data/definitions/1427.html",
+        ],
+        verify=[_step("", t(lang, "mit.prompt.expect"))],
+    )
+
+
+def _upload_kept(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "uploadkept",
+        lang,
+        references=[
+            f"{_OWASP_CS}/File_Upload_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/434.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' -F "
+                f"{shlex.quote((f.get('param') or 'file') + '=@test.php')} "
+                f"{shlex.quote(_page(f))}",
+                t(lang, "mit.uploadkept.expect"),
+            )
+        ],
+    )
+
+
 # What the built-in checks title their findings, mapped to the playbook for it.
 # Titles are stable engine output; a manual finding worded the same way gets the
 # same advice, which is what its author would want.
 _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
+    (
+        re.compile(
+            r"^(XML body of .+ (resolves an external entity|makes the server fetch)"
+            r"|Uploaded (SVG|XML) file makes the server fetch)",
+            re.I,
+        ),
+        _xxe,
+    ),
+    (
+        re.compile(
+            r"^(Page's own script lets its address set properties"
+            r"|JSON body of .+ (sets a property on every object|may reach the prototype))",
+            re.I,
+        ),
+        _prototype,
+    ),
+    (
+        re.compile(r"^(List at .+ serves as many items|GraphQL endpoint sets no limit on)", re.I),
+        _limits,
+    ),
+    (re.compile(r"^The (cookie|hidden field|parameter) '.+' holds an? ", re.I), _serialized),
+    (re.compile(r"^Cloud storage addresses named by", re.I), _storage),
+    (re.compile(r"^Host name '.+' named by the site does not resolve", re.I), _dangling),
+    (re.compile(r"^AI feature at .+ follows (instructions hidden|an instruction)", re.I), _prompt),
+    (re.compile(r"^Upload takes files with a script's name; where they went", re.I), _upload_kept),
     (re.compile(r"^Version disclosure in ", re.I), _banner),
     (re.compile(r"^Cookie set without ", re.I), _cookie),
     (re.compile(r"^(Permissive CORS policy|CORS policy trusts|CORS origin check)", re.I), _cors),

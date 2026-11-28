@@ -145,19 +145,22 @@ def test_rendering_is_planned_with_a_crawl_where_a_browser_is(make_target) -> No
     # browser is asked whether a reflection the scan finds runs.
     assert any(n.startswith("Reflected XSS is confirmed in that browser") for n in plan.notes)
     # …and whether a page's own script writes a parameter into the page.
-    from app.scanning import dom_xss
+    from app.scanning import dom_xss, prototype_pollution
 
     assert any(n.startswith("DOM-based XSS is looked for there too") for n in plan.notes)
     # …and whether a page that forbids no framing is drawn in a frame.
     from app.scanning import framing
 
     assert any(n.startswith("Framing is tried in that browser") for n in plan.notes)
+    # …and whether it lets its address set a property of every object.
+    assert any(n.startswith("Prototype pollution in the page") for n in plan.notes)
     assert plan.estimated_requests == plain.estimated_requests + (
         plan.crawl_max_pages * render.MAX_REQUESTS_PER_PAGE
         + render.MAX_ROUTE_REQUESTS
         + xss_confirm.request_bound()
         + dom_xss.request_bound()
         + framing.request_bound()
+        + prototype_pollution.request_bound()
     )
     # Without the reflection check there is nothing to confirm.
     headers_only = build_plan(

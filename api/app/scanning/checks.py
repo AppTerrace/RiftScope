@@ -33,7 +33,9 @@ from app.scanning import (
     markup,
     netscan,
     reflection,
+    serialized,
     session_checks,
+    storage_names,
 )
 from app.scanning.actions import action_word, sends_a_message
 from app.scanning.auth import split_set_cookie
@@ -214,6 +216,10 @@ class CheckContext:
     # not complete, and says why — but the run was refused nothing, and is
     # not called cut short for it. (``gaps`` is for what a run was refused.)
     limits: list[str] = dc_field(default_factory=list, compare=False)
+    # The cloud storage addresses the pages and scripts of this run named
+    # (app/scanning/storage_names.py): by address, the service and where it
+    # was named. Kept as facts of the run.
+    storage: dict = dc_field(default_factory=dict, compare=False)
 
 
 # How often a page that does not answer is asked for in one run (the planner's
@@ -2682,10 +2688,27 @@ def check_page_content(
     ctype = resp.headers.get("content-type", "")
     body = resp.text or ""
     is_html = markup.looks_like_html(ctype, body)
+    # A serialized object of the application's own language in a cookie the
+    # page sets or a parameter of its address: recognised by how it begins,
+    # and filed as a lead (scanning/serialized.py). Nothing is sent for it.
+    set_cookies = "\n".join(r.headers.get("set-cookie", "") for r in landing.chain)
+    yield from serialized.findings(
+        endpoint, serialized.held_by(base_url, set_cookies, [], []), ctx.once
+    )
 
     if is_html:
         _body_not_whole(ctx, page_url)
         doc = markup.parse(body)
+        # …and in a hidden field of the page, or a parameter of a link on it.
+        hidden = [
+            (name, value)
+            for form in doc.forms
+            for name, kind, value in form.inputs
+            if kind == "hidden" and name
+        ]
+        yield from serialized.findings(
+            endpoint, serialized.held_by(page_url, "", hidden, doc.links), ctx.once
+        )
         page = urlsplit(base_url)
         # The policy may be given in the page instead of on the response;
         # browsers honour upgrade-insecure-requests from either.
@@ -3313,6 +3336,19 @@ def check_client_scripts(
                     (named.name, where),
                     (named, (parts.path or "/") if own else _without_query(target)),
                 )
+        # Where the site keeps its things, as the page and the target's own
+        # scripts name it: storage addresses, and names of the target's own
+        # domain that lead nowhere (scanning/storage_names.py). Read from
+        # what this run already holds; nothing is asked of another host.
+        # A site's pages share their scripts: each file is read through once
+        # a run, at the first page that loads it.
+        read_here: list[tuple[str, str]] = []
+        for address in visited:
+            script = ctx.scripts.get(address)
+            if script is not None and f"storage-read:{address}" not in ctx.once:
+                ctx.once.add(f"storage-read:{address}")
+                read_here.append((urlsplit(address).path or "/", script.text or ""))
+        yield from storage_names.check(client, landing.url, endpoint, body, doc, read_here, ctx)
 
     for (_name, where), (lib, address) in sorted(libraries.items()):
         hits = _vulnerabilities(lib, ctx.cve_feed)

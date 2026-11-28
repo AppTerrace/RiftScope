@@ -1760,6 +1760,8 @@ class CatalogFunctionOut(BaseModel):
     # What its request is made of beside its parameters (an XML body's
     # template, a SOAPAction).
     request: dict = Field(default_factory=dict)
+    # A person said this function hands what it is sent to a language model.
+    takes_prompt: bool = False
     created_at: datetime
 
 
@@ -1913,6 +1915,9 @@ class CatalogFunctionUpdateIn(BaseModel):
     # A person's word that a function sent by POST only reads: the read-only
     # probes may then send it a body without the destructive authorization.
     reads_only: bool | None = None
+    # A person's word that a function takes a prompt: a scan with both keys
+    # then sends it the fixed instructions of app/scanning/prompt_canary.py.
+    takes_prompt: bool | None = None
 
 
 class CatalogApproveIn(BaseModel):

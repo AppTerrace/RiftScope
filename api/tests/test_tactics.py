@@ -298,9 +298,10 @@ def test_the_places_chosen_for_a_check_are_those_its_tactics_fit() -> None:
         # title or a textarea; and where a database complained, the place as
         # it is, one quote, two quotes).
         ({TestClass.INPUT_REFLECTION}, 1, 9 * 5),
-        # The injection probes: a template and two paths beyond the query,
-        # and a query operator at two query parameters.
-        ({TestClass.INJECTION_PROBES}, 1, 9 * 3 + 2 * 5),
+        # The injection probes: a template and two paths beyond the query;
+        # and at two query parameters a query operator and — where one sets
+        # the size of a page — the three requests that measure it.
+        ({TestClass.INJECTION_PROBES}, 1, 9 * 3 + 2 * (5 + 3)),
         ({TestClass.OPEN_REDIRECT}, 1, 2 * 2),
     ],
 )

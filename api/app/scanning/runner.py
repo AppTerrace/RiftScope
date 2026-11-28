@@ -117,6 +117,7 @@ from app.scanning import (
     nuclei,
     place_probes,
     places,
+    prototype_pollution,
     ranking,
     render,
     seen_api,
@@ -124,6 +125,7 @@ from app.scanning import (
     tactics,
     target_settings,
     wordlists,
+    write_tactics,
     xss_confirm,
     zap,
 )
@@ -2185,6 +2187,39 @@ def _run_scan(
         except Exception:
             log.exception("asking the browser to frame a page failed in scan %s", scan_id)
 
+    # Kinds of page the browser was asked whether an address can set a
+    # property of every object on (prototype_pollution.py), in this run.
+    prototype_pages: set[str] = set()
+    # What a check says of a run beside its findings, by check: for its
+    # stage's detail where nothing made it incomplete.
+    said_beside: dict[str, str] = {}
+    # The places the state-changing tactics of the injection probes wrote to
+    # in this run (scanning/write_tactics.py): [path, what a finding there is
+    # filed under], for the check's coverage.
+    written_at: list[list[str]] = []
+
+    def prototype_of(page_url: str) -> None:
+        """Where the crawl rendered pages, its browser loads a page with a
+        property for the prototype of every object in its address, and says
+        whether the prototype then holds it: each kind of page once, a few a
+        run. A halt or a spent budget ends the asking."""
+        kind = path_template(urlsplit(page_url).path or "/")
+        if (
+            renderer is None
+            or not renderer.alive
+            or kind in prototype_pages
+            or len(prototype_pages) >= prototype_pollution.MAX_PAGES
+        ):
+            return
+        prototype_pages.add(kind)
+        try:
+            for rf in prototype_pollution.check_client(renderer, page_url):
+                keep(rf)
+        except (ScanHalted, RequestBudgetExhausted):
+            raise
+        except Exception:
+            log.exception("asking the browser about a page's prototype failed in scan %s", scan_id)
+
     def dom_xss_of_views() -> None:
         """…and about the views an application drawn in the browser keeps in
         the fragment: each with the parameters it was seen to hand on to the
@@ -2216,6 +2251,11 @@ def _run_scan(
             for rf in checks.iter_check(tc, client, target.base_url, base_ctx):
                 keep(rf)
                 confirm_xss(rf, target.base_url)
+            if tc == TestClass.INPUT_REFLECTION:
+                # The landing page, where a single-page application reads its
+                # address, is the first page asked whether its script lets the
+                # address set a property of every object.
+                prototype_of(target.base_url)
         if tc in checks.HOST_LEVEL_CHECKS:
             return  # host-wide probes: nothing new to ask per endpoint
         if not focus_only:
@@ -2246,6 +2286,9 @@ def _run_scan(
                 # …and what the server does not write back, the page's own
                 # script may: asked of the browser, where there is one.
                 dom_xss_of(page.url, tuple(page.params), reflected)
+                # …as is whether its script lets the address set a property
+                # of every object (scanning/prototype_pollution.py).
+                prototype_of(page.url)
         if tc == TestClass.INPUT_REFLECTION:
             dom_xss_of_views()
         if tc == TestClass.SECURITY_HEADERS:
@@ -2301,6 +2344,51 @@ def _run_scan(
                 )
             if asked_of:
                 given.extend(dict.fromkeys(pl.url for pl in asked_of))
+        if (
+            tc == write_tactics.FAMILY
+            and allow_destructive
+            and write_tactics.planned([tc], _destructive_classes(scan))
+        ):
+            # …and, with both keys, the bodies of requests that change
+            # something: a form's fields, a JSON or an XML body, a function
+            # a person marked as taking a prompt (scanning/write_tactics.py).
+            written = write_tactics.choose(
+                client,
+                target.base_url,
+                pages=[url for url, _func_id in attack_pages()],
+                functions=api_functions,
+                seen_bodies=crawler.seen_bodies if crawler is not None else (),
+                seen_fields=[p for p in places_of_run() if p.source == places.BROWSER],
+                hints=rank_hints,
+            )
+            for place, why in written.left:
+                covered.say(tc.value, place, ledger.NOT_SENT, why)
+            covered.expect(tc.value, written.places)
+            try:
+                sent_before = client.request_count
+                for place, found_there in write_tactics.run(tactic_run, written):
+                    for rf in found_there:
+                        keep(rf, uuid.UUID(place.function_id) if place.function_id else None)
+                    covered.say(
+                        tc.value,
+                        place,
+                        ledger.FINDING
+                        if found_there
+                        else ledger.CLEAN
+                        if client.request_count > sent_before
+                        else ledger.CUT_SHORT,
+                    )
+                    if client.request_count > sent_before:
+                        # Written to: what a later reading of this run's
+                        # coverage takes for "asked about again".
+                        written_at.append([place.path, write_tactics.param_of(place)])
+                    sent_before = client.request_count
+                for rf in write_tactics.finish(tactic_run, written):
+                    keep(rf)
+            finally:
+                # What these tactics say beside their findings: a function
+                # sent back what it held, or one that could not be.
+                said_beside[tc.value] = write_tactics.said(client)
         if tc == TestClass.INPUT_REFLECTION and renderer is not None and writer is None:
             # The browser was kept for this check; nothing after it needs one
             # — but a model's request whose oracle is the browser itself.
@@ -2358,6 +2446,8 @@ def _run_scan(
     # What the project's Rules of Engagement allow beside both keys.
     attack_state.proof_allowed = allow_destructive and bool(project.allow_proof)
     attack_state.filters_in_scope = allow_destructive and bool(project.filters_in_scope)
+    # The callback listener, for the files the upload class hands the target.
+    attack_state.oob = check_ctx.oob if allow_destructive else None
     # Which of the run's allowed moves comes first: the engine's own order,
     # or — where the AI level says so — a model's (ai/director.py).
     director.masks_with(client.masked)
@@ -2774,7 +2864,11 @@ def _run_scan(
                         failed=tc.value in check_failed, detail=check_detail.get(tc.value, "")
                     ),
                     requests=check_requests[tc.value],
-                    detail=check_detail.get(tc.value, "")
+                    detail="; ".join(
+                        said
+                        for said in (check_detail.get(tc.value, ""), said_beside.get(tc.value, ""))
+                        if said
+                    )
                     or ("" if tc in checks.HOST_LEVEL_CHECKS else _templated_note(templated)),
                 )
                 checkpoint(tc.value)
@@ -2971,9 +3065,40 @@ def _run_scan(
                                 request_timeout=timeout,
                             )
                         continue
-                    for url, func_id in attack_pages():
-                        for rf in destructive.run_destructive_check(dc, client, url):
-                            keep(rf, func_id)
+                    upload_browser: render.Renderer | None = None
+                    if (
+                        dc == DestructiveClass.FILE_UPLOAD_ABUSE
+                        and destructive._built_in(dc)
+                        and scan.plan.get("crawl_render")
+                        and render.available()
+                    ):
+                        # An upload form its page's script sends: a browser to
+                        # see what the script sends (it sends none of it), for
+                        # this class alone. One that does not start costs
+                        # those forms, which the class then says, and nothing
+                        # else.
+                        upload_browser = render.Renderer(
+                            client,
+                            target.base_url,
+                            user_agent=user_agent,
+                            verify_tls=not tsettings.accept_invalid_certificate,
+                            halt_check=halted_now,
+                            request_timeout=timeout,
+                        )
+                        cleanup.callback(upload_browser.close)
+                        try:
+                            upload_browser.start()
+                            attack_state.browser = upload_browser
+                        except render.RenderUnavailable:
+                            upload_browser = None
+                    try:
+                        for url, func_id in attack_pages():
+                            for rf in destructive.run_destructive_check(dc, client, url):
+                                keep(rf, func_id)
+                    finally:
+                        if upload_browser is not None:
+                            attack_state.browser = None
+                            upload_browser.close()
                     # …and each approved function as what it is: a function of
                     # an API, the placeholders of its path filled in.
                     for function in api_functions:
@@ -3429,6 +3554,11 @@ def _run_scan(
         }
         if tc.value in check_failed:
             coverage[tc.value]["failed"] = True
+        if tc == write_tactics.FAMILY and written_at:
+            # The bodies and fields its state-changing tactics wrote to: a
+            # finding of theirs was asked about again only by a run that
+            # wrote to the same place (app/findings_scope.py).
+            coverage[tc.value]["written"] = written_at[: write_tactics.MAX_WRITTEN]
         if tc == TestClass.INPUT_VALIDATION:
             # Each test and how the server answered it, for the scan's view;
             # and, per field ("path name"), the tests that were sent and
@@ -3584,6 +3714,9 @@ def _run_scan(
         if rf.param.startswith("secret:"):
             # Its kind and where it stands: never the value.
             notes.add(facts.CREDENTIAL, rf.param[len("secret:") :], rf.endpoint, "client scripts")
+    for address, (service, where) in check_ctx.storage.items():
+        # Where the application keeps files, as its pages name it.
+        notes.add(facts.STORAGE, f"{service}: {address}", where, "client scripts")
     if crawler is not None:
         for address in crawler.mined.endpoints:
             page = crawler.pages.get(address.split("?", 1)[0])

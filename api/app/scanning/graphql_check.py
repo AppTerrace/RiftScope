@@ -64,7 +64,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
 from app.enums import Confidence, Severity
-from app.scanning import exchanges, graphql_mutations, reflection
+from app.scanning import exchanges, graphql_mutations, reflection, resource_limits
 from app.scanning.normalize import RawFinding
 
 if TYPE_CHECKING:
@@ -128,9 +128,63 @@ _STACK = re.compile(r'"(?:stacktrace|stackTrace|stack_trace)"\s*:|\bat [\w$.]+\(
 def request_bound(paths: int) -> int:
     """The most one run sends: each path by GET and by POST; the schema, or
     without one the two lists of names and each field's arguments; each field
-    as intended and with each probed argument; the batch; and the endpoint and
-    the usual addresses of a console, each asked for once as a page."""
-    return 2 * paths + 1 + 2 + MAX_FIELDS * (2 + MAX_ARGS) + 1 + 1 + len(CONSOLE_PATHS)
+    as intended and with each probed argument; the batch; the endpoint and
+    the usual addresses of a console, each asked for once as a page; and the
+    three queries that measure its limits (a shallow one, a deep one, one
+    with many aliases)."""
+    return (
+        2 * paths
+        + 1
+        + 2
+        + MAX_FIELDS * (2 + MAX_ARGS)
+        + 1
+        + 1
+        + len(CONSOLE_PATHS)
+        + resource_limits.GRAPHQL_REQUESTS
+    )
+
+
+def _limits(
+    endpoint: _Endpoint, schema: dict, only: set[str], ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """One query nested deep along fields that lead back to their own type,
+    and one that asks one cheap field under many aliases: each a finding
+    where it is answered in full, as a shallow query is."""
+    path = endpoint.path
+    if not only or "depth" in only:
+        way = resource_limits.nesting(schema, _ACTS)
+        if way is not None and way.wide:
+            # Nested along a list that cannot be asked for fewer items, the
+            # query would ask for its items to the power of the depth: not
+            # sent. A person may try it, with care.
+            ctx.limits.append(
+                f"how deep a query may nest was not measured at {path}: every way to nest "
+                f"one runs through a list that cannot be asked for fewer items ({way.wide}), "
+                f"and {resource_limits.DEPTH} levels of it could make the server build that "
+                f"list's items to the power of {resource_limits.DEPTH}"
+            )
+        elif way is not None:
+            root, cycle = way.root, way.cycle
+            _resp, shallow = endpoint.ask(resource_limits.shallow_query(way))
+            if resource_limits.answered(shallow, root):
+                resp, deep = endpoint.ask(resource_limits.depth_query(way))
+                if resp is not None and resource_limits.answered(deep, root):
+                    finding = resource_limits.depth_finding(
+                        path,
+                        endpoint.how,
+                        root,
+                        cycle,
+                        resource_limits.depth_reached(deep, root, cycle),
+                        resp.status,
+                    )
+                    finding.proof = exchanges.proof(resp, "the deep query, answered")
+                    yield finding
+    if not only or "aliases" in only:
+        resp, data = endpoint.ask(resource_limits.alias_query())
+        if resp is not None and resource_limits.aliases_answered(data):
+            finding = resource_limits.alias_finding(path, endpoint.how, resp.status)
+            finding.proof = exchanges.proof(resp, "every alias, answered")
+            yield finding
 
 
 class _Endpoint:
@@ -861,6 +915,11 @@ def check_graphql(
                     f"{batch.status if batch is not None else '?'}; two answers came back."
                 ),
             )
+    if isinstance(schema, dict):
+        # Whether the endpoint sets a limit on how deep a query nests and on
+        # how many aliases it holds: one query each, measured against a
+        # shallow one (app/scanning/resource_limits.py). Queries only.
+        yield from _limits(endpoint, schema, only, ctx)
     listed = ctx.graphql_listed.get("mutations") if not only else None
     if listed:
         if not isinstance(in_hand, dict):

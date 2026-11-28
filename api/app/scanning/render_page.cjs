@@ -460,15 +460,17 @@ async function serve(route) {
   if (!SAFE.has(method)) {
     if (page.writes.length < 50) {
       // Refused, like every request that is not a GET. What it would have
-      // sent is handed to the scan with it, where it is a JSON document or
-      // a form: its fields are places a value can be put in. The scan keeps
-      // it in memory for this run and stores none of it.
+      // sent is handed to the scan with it, where it is a JSON document, a
+      // form or an XML document: its fields — or the document as a whole —
+      // are places a value can be put in. The scan keeps it in memory for
+      // this run and stores none of it.
       const kept = { method, url };
       const sent = request.postData();
       const kind = String(request.headers()["content-type"] || "").split(";")[0].trim().toLowerCase();
       if (
         typeof sent === "string" && sent.length > 1 && sent.length <= 20000 &&
-        (kind === "application/json" || kind === "application/x-www-form-urlencoded")
+        (kind === "application/json" || kind === "application/x-www-form-urlencoded" ||
+          /^(application|text)\/([\w.+-]*\+)?xml$/.test(kind))
       ) {
         kept.body = sent;
         kept.ctype = kind;
@@ -480,7 +482,13 @@ async function serve(route) {
       // The request a submitted form's script made: kept as it stands, and
       // stopped here like every other one that is not a GET.
       const headers = await request.allHeaders().catch(() => request.headers());
-      const body = request.postData();
+      let body = request.postData();
+      if (typeof body !== "string") {
+        // A body that holds a file is not text: read as bytes, for the names
+        // of its parts.
+        const raw = request.postDataBuffer();
+        body = raw ? raw.toString("latin1") : "";
+      }
       page.captured = {
         method,
         url,
@@ -1337,6 +1345,25 @@ async function capture(context, url, wanted) {
         result.not_typed.push(name);
       }
     }
+    if (wanted.file && typeof wanted.file.text === "string") {
+      // A form that sends a file: one of the scan's own small files is
+      // chosen in its file field, as a visitor chooses one. It goes nowhere
+      // from here — the request that would carry it is stopped like any
+      // other — and the scan sends its own files itself.
+      const picker = form.locator('input[type="file"]').first();
+      result.file_field = await picker.getAttribute("name", { timeout: 2000 }).catch(() => null);
+      result.file_set = await picker
+        .setInputFiles(
+          {
+            name: String(wanted.file.name || "rs.txt").slice(0, 120),
+            mimeType: String(wanted.file.mime || "text/plain").slice(0, 120),
+            buffer: Buffer.from(wanted.file.text.slice(0, 4000), "utf8"),
+          },
+          { timeout: 3000 },
+        )
+        .then(() => true)
+        .catch(() => false);
+    }
     const read = await tab.evaluate(readForm);
     if (read) {
       result.html = read.html;
@@ -1371,7 +1398,10 @@ async function capture(context, url, wanted) {
 // (#/search?q=…). Such a view is drawn from what the application's own API
 // answers, so its scripts' reads are let through as well — more of them,
 // and given time to come back.
-async function confirm(context, url, token, view = false) {
+// ``holds``: names the scan put in the address as properties for the
+// prototype of every object (__proto__[name]=1). Which of them the prototype
+// has once the page's scripts have run is said beside ``ran``.
+async function confirm(context, url, token, view = false, holds = null) {
   tally = view
     ? freshTally(config.maxViewConfirmRequests || config.maxConfirmRequests, null)
     : freshTally(config.maxConfirmRequests, new Set(["document", "script"]));
@@ -1398,6 +1428,12 @@ async function confirm(context, url, token, view = false) {
     // An event handler (onerror, onfocus) fires a moment after the load.
     await tab.waitForTimeout(config.confirmWaitMs);
     result.ran = await tab.evaluate((wanted) => window.__rsx === wanted, token);
+    if (Array.isArray(holds)) {
+      result.held = await tab.evaluate(
+        (names) => names.filter((name) => Object.prototype.hasOwnProperty.call(Object.prototype, name)),
+        holds.map(String).slice(0, 8),
+      );
+    }
     if (result.ran) result.shot = await shot(tab);
   } catch (error) {
     result.error = String(error.message || error).split("\n")[0].slice(0, 300);
@@ -1819,7 +1855,7 @@ async function render(context, url, wanted = {}) {
       busy = busy.then(async () => out({ result: await render(context, message.url, message) }));
     } else if (message.cmd === "confirm") {
       busy = busy.then(async () =>
-        out({ result: await confirm(context, message.url, message.token, message.view === true) }),
+        out({ result: await confirm(context, message.url, message.token, message.view === true, message.holds || null) }),
       );
     } else if (message.cmd === "framed") {
       busy = busy.then(async () => out({ result: await framed(context, message.url) }));

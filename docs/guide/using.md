@@ -406,6 +406,35 @@ to see it.
 The draft is not final, and RiftScope claims no conformance to it. The table
 is what to point at.
 
+## What a scan asks of bodies, of limits, and of an AI feature
+
+A scan that may not change anything also **measures and reads**: a list's
+page-size parameter is asked with a larger size to see whether the list has
+a ceiling, a GraphQL endpoint is sent one deep query and one with many
+aliases, and what a page hands out is read for serialized objects, for the
+addresses of cloud storage, and for names of the target's own domain that no
+longer resolve. Each of these is a request or two, or none: nothing is
+repeated, and nothing is asked of a storage service.
+
+A scan with **both keys** that attacks goes on to the bodies of requests
+that change something — the POST forms of the pages it attacks, what the
+pages' scripts send, and the approved functions that write. It writes a
+template expression and, where a field names a file, a path into their text
+fields; sends an XML body with an external entity and a JSON body with a
+prototype member; and sends an upload form's files also where the page's
+script sends them. Each request does what the form or the function does, and
+the plan says so before you approve it.
+
+**A target's own AI feature.** In the Function Catalog, mark a function
+**Takes a prompt** where it hands what it is sent to a language model — a
+chat, an assistant, a summary. A scan with both keys then sends it a plain
+question and three fixed instructions that ask for two made-up words joined
+into one, and nothing else. A finding means the feature followed an
+instruction hidden in a document it was asked to summarize; a lead means it
+followed one when asked, which only you can judge for what the feature is
+for. Each request is a call of the feature. Only a signed-in person can set
+the mark.
+
 ## What RiftScope leaves to you
 
 Business logic, a flow of several steps that depends on what the application

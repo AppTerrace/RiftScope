@@ -320,6 +320,25 @@ built before versions were released is in `README.md`, *Build phases*.
   that forbids no framing inside a frame of another origin, and says whether
   its browser drew it. Each has its own advice in reports, in English and
   Indonesian. `docs/scan-flow.md`, sections 8, 9 and 10, says what each sends.
+- **Tests of what an application does with input and what it serves.** A
+  scan now measures whether a list has a ceiling on its page size and whether
+  a GraphQL endpoint limits depth and aliases — one request each, nothing
+  repeated — and reads what a page hands out for serialized objects (Java,
+  PHP, Python, an ASP.NET ViewState without a MAC), for the addresses of
+  cloud storage, and for names of the target's own domain that no longer
+  resolve. Where it renders pages, its browser says whether a page's script
+  lets its address set a property of every object (prototype pollution).
+  With both keys, a scan that attacks also tests the bodies of requests that
+  write: template injection and path traversal in their fields, an external
+  entity in an XML body or in an uploaded SVG or XML file, a prototype member
+  in a JSON body, and uploads a page's script sends. An upload that is taken
+  and not found served again is now reported as a lead. The plan counts
+  every request and says what stays on the target.
+- **A target's own AI feature.** A function of the Function Catalog can be
+  marked **Takes a prompt**. A scan with both keys sends it three fixed
+  instructions that ask for a made-up word and nothing else, and reports
+  whether one was followed — as a finding where it was hidden in a document
+  the feature was asked to summarize.
 - **The application's design document.** A target takes its design document
   (an FSD): PDF, Word, Markdown or text. RiftScope reads it into rules — who
   may do what, whose an object is, what a field may hold — each with the

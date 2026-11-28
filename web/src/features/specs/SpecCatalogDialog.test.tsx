@@ -214,3 +214,49 @@ describe("SpecCatalogDialog · what reading a description came to", () => {
     expect(screen.queryByText(/told by what it holds/)).not.toBeInTheDocument();
   });
 });
+
+describe("SpecCatalogDialog · functions that take a prompt", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lets a function be marked as taking a prompt, but never a DELETE", async () => {
+    const sent = serve([
+      fn({ id: "f1", path: "/api/chat" }),
+      fn({ id: "f2", method: "GET", path: "/api/ask" }),
+      fn({ id: "f3", method: "DELETE", path: "/api/chats/{id}" }),
+    ]);
+    open(["scans:run"]);
+
+    const row = (await screen.findByText("/api/chat")).closest("tr")!;
+    const mark = within(row).getByRole("button", { name: "Takes a prompt" });
+    expect(mark).toHaveAttribute("aria-pressed", "false");
+    // A question may be asked by GET too; a DELETE is never sent anything.
+    expect(
+      within(screen.getByText("/api/ask").closest("tr")!).getByRole("button", { name: "Takes a prompt" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByText("/api/chats/{id}").closest("tr")!).queryByRole("button", { name: "Takes a prompt" }),
+    ).not.toBeInTheDocument();
+    // What marking it does is one click away, not a paragraph on the screen.
+    expect(screen.queryByText(/three fixed instructions/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "About functions that take a prompt" })).toBeInTheDocument();
+
+    await userEvent.click(mark);
+    await vi.waitFor(() => expect(sent).toEqual([{ path: "/functions/f1", body: { takes_prompt: true } }]));
+    const after = (await screen.findByText("/api/chat")).closest("tr")!;
+    await vi.waitFor(() =>
+      expect(within(after).getByRole("button", { name: "Takes a prompt" })).toHaveAttribute("aria-pressed", "true"),
+    );
+    // The other mark of the same function is its own.
+    expect(within(after).getByRole("button", { name: "Only reads" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows the mark, and no way to change it, to someone who cannot run scans", async () => {
+    serve([fn({ path: "/api/chat", takes_prompt: true }), fn({ id: "f4", path: "/api/orders" })]);
+    open([]);
+    const marked = (await screen.findByText("/api/chat")).closest("tr")!;
+    expect(within(marked).getByText("Takes a prompt")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Takes a prompt" })).not.toBeInTheDocument();
+    const plain = screen.getByText("/api/orders").closest("tr")!;
+    expect(within(plain).queryByText("Takes a prompt")).not.toBeInTheDocument();
+  });
+});

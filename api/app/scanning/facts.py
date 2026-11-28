@@ -21,6 +21,8 @@ with the scan that first saw it and the one that saw it last.
     credential   a credential-shaped string in a script or a file: its kind
                  and where it stands — never the value
     proof        a fact read to show impact (app/scanning/proof.py)
+    storage      a bucket or a container of a storage service that the
+                 target's pages or scripts name (app/scanning/storage_names.py)
 
 A value is what a person may read on a screen: it is masked by the run's
 scrubber before it is stored, a credential is its kind and its place only,
@@ -51,8 +53,10 @@ REDIRECTS = "redirects"
 ENDPOINT = "endpoint"
 CREDENTIAL = "credential"
 PROOF = "proof"
+STORAGE = "storage"
 KINDS = (
     TECHNOLOGY, DATABASE, FILTER, REFLECTS, EVALUATES, REDIRECTS, ENDPOINT, CREDENTIAL, PROOF,
+    STORAGE,
 )  # fmt: skip
 
 MAX_VALUE = 300

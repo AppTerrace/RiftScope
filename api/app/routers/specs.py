@@ -464,6 +464,34 @@ def update_function(
             ip=client_ip(request),
             details={"method": fn.method, "path": fn.path, "to": bool(fields["reads_only"])},
         )
+    prompting = "takes_prompt" in fields and bool(fields["takes_prompt"]) != bool(fn.takes_prompt)
+    if prompting:
+        if api_tokens.request_token(request) is not None:
+            # Saying a function takes a prompt has a scan with both keys send
+            # it instructions: what is sent where is a person's to say.
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "This action needs a signed-in person: API tokens cannot approve or grant",
+            )
+        if fields["takes_prompt"] and fn.method not in ("GET", "POST", "PUT", "PATCH"):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Only a function sent by GET, POST, PUT or PATCH can be marked as one that "
+                "takes a prompt: nothing is sent to any other",
+            )
+        fn.takes_prompt_by = actor.id if fields["takes_prompt"] else None
+        fn.takes_prompt_at = datetime.now(UTC) if fields["takes_prompt"] else None
+        audit.record(
+            db,
+            actor=actor,
+            action="function.takes_prompt",
+            entity_type="function",
+            entity_id=fn.id,
+            project_id=fn.project_id,
+            target_id=fn.target_id,
+            ip=client_ip(request),
+            details={"method": fn.method, "path": fn.path, "to": bool(fields["takes_prompt"])},
+        )
     before = fn.status
     for key, value in fields.items():
         setattr(fn, key, clean_text(value) if isinstance(value, str) else value)

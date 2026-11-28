@@ -127,9 +127,12 @@ class Tactic:
     tier: str
     requests_per_place: int
     run: Callable[[Run, Place], Outcome]
+    # Which places of its kinds it is for, where it is not for all of them:
+    # a parameter that sets a page's size, a body that is an XML document.
+    wants: Callable[[Place], bool] | None = None
 
     def fits(self, place: Place) -> bool:
-        return place.kind in self.kinds
+        return place.kind in self.kinds and (self.wants is None or self.wants(place))
 
     def allowed(self, run: Run, place: Place) -> str:
         """Why this tactic is not run at ``place`` in this run ("" = it is)."""
@@ -161,6 +164,7 @@ def tactic(
     kinds: frozenset[str] | set[str],
     tier: str = READ_ONLY,
     requests: int,
+    wants: Callable[[Place], bool] | None = None,
 ) -> Callable[[Callable[[Run, Place], Outcome]], Callable[[Run, Place], Outcome]]:
     """Declare a tactic."""
 
@@ -168,7 +172,7 @@ def tactic(
         if key in REGISTRY:
             raise ValueError(f"tactic {key} is declared twice")
         REGISTRY[key] = Tactic(
-            key, family.value, weakness, says, frozenset(kinds), tier, requests, fn
+            key, family.value, weakness, says, frozenset(kinds), tier, requests, fn, wants
         )
         return fn
 
@@ -222,8 +226,9 @@ def catalog() -> list[dict[str, Any]]:
 
 # What the checks of a page do for its query parameters (checks.py,
 # active_probes.py) is not done a second time here: these fit every kind of
-# place but that one.
-_NOT_THE_QUERY = frozenset(places.KINDS) - {places.QUERY}
+# place but that one — and but a body as a whole, which is a document and
+# not a value in one.
+_NOT_THE_QUERY = frozenset(places.KINDS) - {places.QUERY, places.BODY}
 
 
 def _unattacked(run: Run, place: Place) -> Any:
@@ -646,3 +651,14 @@ def _same(a: Any, b: Any) -> bool:
         return True
     la, lb = len(ta), len(tb)
     return abs(la - lb) <= int(0.02 * max(la, lb))
+
+
+# The tactics declared in modules of their own are registered when those
+# modules are read: with this one, whichever is read first.
+from app.scanning import (  # noqa: E402, F401
+    prompt_canary,
+    prototype_pollution,
+    resource_limits,
+    write_tactics,
+    xml_entities,
+)
