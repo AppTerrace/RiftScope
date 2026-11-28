@@ -20,6 +20,12 @@ import { BootScreen, ProtectedRoute } from "@/routes/ProtectedRoute";
 // design system) are fetched when first opened, not with the first load. The
 // shell shows them under its Suspense (components/layout/AppShell.tsx).
 const ApiTokensPage = lazyPage(() => import("@/features/account/ApiTokensPage").then((m) => m.ApiTokensPage));
+const SecondFactorPage = lazyPage(() =>
+  import("@/features/account/SecondFactorPage").then((m) => m.SecondFactorPage),
+);
+const SignInSettingsPage = lazyPage(() =>
+  import("@/features/auth/SignInSettingsPage").then((m) => m.SignInSettingsPage),
+);
 const AuditPage = lazyPage(() => import("@/features/audit/AuditPage").then((m) => m.AuditPage));
 const SuppressionRulesPage = lazyPage(() =>
   import("@/features/findings/SuppressionRulesPage").then((m) => m.SuppressionRulesPage),
@@ -193,6 +199,14 @@ export function App() {
             }
           />
           <Route
+            path="sign-in"
+            element={
+              <ProtectedRoute permission="users:manage">
+                <SignInSettingsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="audit"
             element={
               <ProtectedRoute permission="audit:read">
@@ -271,6 +285,7 @@ export function App() {
             that listed them across projects is gone; its address leads here. */}
         <Route path="mobile" element={<Navigate to="/targets" replace />} />
         <Route path="account/tokens" element={<ApiTokensPage />} />
+        <Route path="account/second-factor" element={<SecondFactorPage />} />
         <Route
           path="gallery"
           element={

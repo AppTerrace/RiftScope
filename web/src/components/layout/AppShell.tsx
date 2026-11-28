@@ -1,5 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ChevronDown, ChevronRight, Info, KeyRound, Keyboard, LockKeyhole, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Info, KeyRound, Keyboard, LockKeyhole, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, ShieldCheck, Sun, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
@@ -494,10 +494,15 @@ export function AppShell() {
                 <DropdownMenuItem onSelect={() => navigate("/account/tokens")}>
                   <KeyRound /> API tokens
                 </DropdownMenuItem>
-                {/* An SSO-only account has no password here to change. */}
+                {/* An SSO-only account has no password here to change, and no second factor of ours. */}
                 {user?.has_password && (
                   <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>
                     <LockKeyhole /> Change password
+                  </DropdownMenuItem>
+                )}
+                {user?.has_password && (
+                  <DropdownMenuItem onSelect={() => navigate("/account/second-factor")}>
+                    <ShieldCheck /> Second factor
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem onSelect={() => setHelpOpen(true)} shortcut={<Kbd>?</Kbd>}>

@@ -76,6 +76,37 @@ describe("auditSentence", () => {
     expect(sentenceText(s)).toBe("Maya Okafor wordlist bulk add");
   });
 
+  it("tells the second factor and the roles that groups give, never a code", () => {
+    const text = (over: Partial<NamedAuditEntry>) => sentenceText(auditSentence(entry({ entity_type: "user", entity_id: "u1", ...over })));
+    expect(text({ action: "auth.login", details: { method: "password", second_factor: "totp" } })).toBe(
+      "Maya Okafor signed in with a password and a code",
+    );
+    expect(text({ action: "auth.login", details: { method: "saml", second_factor: "recovery_code" } })).toBe(
+      "Maya Okafor signed in with SAML and a recovery code",
+    );
+    expect(text({ action: "auth.second_factor_failed", actor_name: "", actor_email: "", details: { email: "ana@example.test" } })).toBe(
+      "ana@example.test entered a wrong second-factor code",
+    );
+    expect(text({ action: "user.second_factor_reset", entity_name: "Ana", details: { unlocked: true } })).toBe(
+      "Maya Okafor reset the second factor of Ana and lifted its lock",
+    );
+    expect(
+      text({
+        action: "user.role_change",
+        actor_name: "",
+        actor_email: "",
+        entity_name: "Ana",
+        details: { from: "Tester", to: "Lead", via: "group_mapping", group: "rs-leads" },
+      }),
+    ).toBe("RiftScope made Ana Lead (was Tester) by the group rs-leads");
+    expect(text({ action: "user.role_kept", actor_name: "", actor_email: "", entity_name: "Maya", details: { reason: "last_admin" } })).toBe(
+      "RiftScope kept Maya an administrator: the last active one, whatever the groups say",
+    );
+    expect(
+      text({ action: "auth.login_refused", actor_name: "", actor_email: "", details: { email: "ana@example.test", reason: "sso_no_group" } }),
+    ).toBe("ana@example.test was refused at sign-in: in none of the mapped groups");
+  });
+
   it("reads entries recorded when projects were engagements", () => {
     const s = auditSentence(entry({ action: "engagement.close", entity_type: "engagement", entity_id: "p1", entity_name: "Depot review" }));
     expect(sentenceText(s)).toBe("Maya Okafor closed Depot review");

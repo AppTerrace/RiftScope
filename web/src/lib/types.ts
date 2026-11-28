@@ -13,16 +13,86 @@ export interface User {
   /** The one organization a client viewer may see; null for staff roles. */
   organization_id: string | null;
   organization_name: string | null;
+  /** A code from an authenticator app is asked after the password. */
+  second_factor?: boolean;
 }
 
 export interface Me extends User {
   permissions: string[];
+  /** The installation requires a second factor and this account, which has a
+   *  password, has none yet: it can do nothing else until it sets one up. */
+  must_enrol_second_factor?: boolean;
+  /** Unused recovery codes of the second factor. */
+  recovery_codes_left?: number;
 }
 
 export interface AuthConfig {
   password_login_enabled: boolean;
   oidc_enabled: boolean;
   oidc_provider_name: string;
+  saml_enabled?: boolean;
+  saml_provider_name?: string;
+}
+
+/** `POST /auth/login` for an account with a second factor: no session yet. */
+export interface SecondStep {
+  second_step: "code";
+}
+
+/** The shared secret of an enrolment, shown once. */
+export interface SecondFactorStart {
+  secret: string;
+  secret_grouped: string;
+  uri: string;
+}
+
+export interface RecoveryCodes {
+  recovery_codes: string[];
+}
+
+export interface GroupRole {
+  group: string;
+  role: Role;
+  organization_id: string | null;
+  organization_name?: string | null;
+}
+
+export interface GroupMapping {
+  enabled: boolean;
+  claim: string;
+  entries: GroupRole[];
+}
+
+/** Admin › Sign-in (`GET /sign-in/settings`): what the environment sets, and
+ *  the group mapping set here. */
+export interface SignInSettings {
+  password_login_enabled: boolean;
+  require_second_factor: boolean;
+  max_failed_logins: number;
+  lockout_minutes: number;
+  local_accounts: number;
+  local_accounts_with_second_factor: number;
+  oidc: {
+    enabled: boolean;
+    provider_name: string;
+    issuer: string | null;
+    callback_url: string;
+    auto_provision: boolean;
+    default_role: string;
+  };
+  saml: {
+    enabled: boolean;
+    provider_name: string;
+    idp_entity_id: string | null;
+    idp_sso_url: string | null;
+    certificates: { subject: string; not_after: string; sha256: string }[];
+    sp_entity_id: string;
+    acs_url: string;
+    metadata_url: string;
+    auto_provision: boolean;
+    default_role: string;
+  };
+  group_mapping: GroupMapping;
 }
 
 export interface RoleInfo {
