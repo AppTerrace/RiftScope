@@ -561,8 +561,11 @@ approved scan, a schedule) is checked again when it starts.
   request headers, are handed an address of RiftScope's **callback listener**
   (`api/app/oast`, `python -m app.oast`); a request arriving there shows
   server-side request forgery that the response itself never would. Planned
-  only while `RS_OAST_PUBLIC_URL` is set and the listener is running; HTTP
-  only, no DNS (`deploy/README.md`, "Callback listener"). The input tests
+  only while `RS_OAST_PUBLIC_URL` is set and the listener is running. With
+  a delegated zone (`RS_OAST_DNS_ZONE`) the listener answers DNS too, and a
+  lookup of a probe's name is a callback — filed as a lead unless the request
+  came as well; a callback that arrives after the scan is filed by the
+  housekeeping pass (`deploy/README.md`, "Callback listener"). The input tests
   hand the same listener's address to a form field that asks for a web
   address (a picture's link, a webhook), in the form's valid submission.
 - **GraphQL fields** *(done)*: where a GraphQL endpoint gives its schema, the

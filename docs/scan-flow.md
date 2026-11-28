@@ -118,7 +118,13 @@ scope proxy. The parameter names the crawl saw on a page go to that page's
 checks; the **injection probes** and the **out-of-band** check
 (`api/app/scanning/active_probes.py`) ask about exactly those. The out-of-band
 check's last probe is given a few seconds for its callback
-(`api/app/oast`) before the check ends.
+(`api/app/oast`) before the check ends. Where the listener also answers DNS
+for a zone, the address carries a name of its own, and a lookup of that name
+is a callback too: alone it is a lead, with the request it is the finding. A
+callback that comes after the run has ended is matched to its probe by the
+API's housekeeping pass (`api/app/oast/late.py`) for as long as callbacks are
+kept, and filed at the place the address was handed over, with evidence that
+says it came late.
 
 Every page the crawl reads also adds to the scan's **input inventory**
 (`api/app/scanning/inputs.py`): each control a visitor fills in, with the
@@ -221,6 +227,19 @@ and the button it is sent with, with the page's cookies, `Origin` and
 `Referer` — one field holding what the class writes. With both keys Nuclei
 also runs the templates that send POST, PUT, PATCH or DELETE and those marked
 `intrusive`.
+
+The functions come from a description of the API a person uploaded and
+approved (`api/app/specs`): OpenAPI, Postman, a browser's recording, a
+description written for people (Markdown, Word, PDF), a SOAP service's WSDL.
+A function's path is stored relative to the target's base URL — an OpenAPI
+document's `servers` path or a WSDL's address path joined to its own, never
+its host — and its role is what the description says of the function itself,
+never the heading of the section it stands in. A gRPC `.proto` file and a
+GraphQL schema file are read into the catalog too, as functions marked *not
+sent*: they cannot be approved, so no scan is scoped to them. (An approved
+GraphQL schema file is what the GraphQL check works from where the endpoint
+gives no schema of its own; the queries it asks and the mutations a plan may
+list are bounded exactly as with the endpoint's own schema.)
 
 A scan that is scoped to approved functions — a Focus scan, as of the paths
 an analysed mobile app names — gives each class the functions as well

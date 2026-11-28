@@ -123,6 +123,10 @@ services:
       # The callback listener's address as targets reach it (out-of-band
       # checks); unset, none is planned.
       RS_OAST_PUBLIC_URL: "${RS_OAST_PUBLIC_URL:-}"
+      # Callbacks by DNS: the zone delegated to that listener and the address
+      # its names resolve to (deploy/README.md, "Callback listener").
+      RS_OAST_DNS_ZONE: "${RS_OAST_DNS_ZONE:-}"
+      RS_OAST_DNS_ANSWER: "${RS_OAST_DNS_ANSWER:-}"
     volumes:
       - offline-data:/data/offline
     expose:
