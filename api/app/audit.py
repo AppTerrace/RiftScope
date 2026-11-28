@@ -10,7 +10,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import ColumnElement, String, Text, cast, func, literal_column, select
@@ -92,6 +92,98 @@ def record(
     # A change to the scan configuration leaves a version when this commits.
     scan_config_history.note_audit(db, entry)
     return entry
+
+
+# Reads of weight, as the log records them: a finding opened, its proof or an
+# attached file read, findings taken away as a file, a report downloaded. A
+# read is a line of the log like any act, and is left out of a finding's
+# history, which is about what changed.
+READ_ACTIONS = frozenset(
+    {
+        "finding.read",
+        "finding.proof_read",
+        "finding.attachment_read",
+        "findings.export",
+        "report.download",
+    }
+)
+# The same reader reading the same thing again within this long is not written
+# again: the log says who saw what without a line for every page view.
+READ_EVERY = timedelta(hours=1)
+
+
+def record_read(
+    db: Session,
+    *,
+    actor: User | None,
+    action: str,
+    entity_type: str,
+    entity_id: str | uuid.UUID,
+    project_id: uuid.UUID | None = None,
+    target_id: uuid.UUID | None = None,
+    ip: str = "",
+    details: dict[str, Any] | None = None,
+    every: timedelta | None = READ_EVERY,
+) -> bool:
+    """Write that ``actor`` read something of weight, and commit. Not written
+    where the same reader read the same thing in the last ``every`` (None:
+    written each time). Returns whether a line was written."""
+    if actor is None:
+        return False
+    if every is not None:
+        seen = db.scalar(
+            select(AuditLog.id)
+            .where(
+                AuditLog.action == action,
+                AuditLog.actor_id == actor.id,
+                AuditLog.entity_type == entity_type,
+                AuditLog.entity_id == str(entity_id),
+                AuditLog.created_at >= datetime.now(UTC) - every,
+            )
+            .limit(1)
+        )
+        if seen is not None:
+            return False
+    record(
+        db,
+        actor=actor,
+        action=action,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        project_id=project_id,
+        target_id=target_id,
+        ip=ip,
+        details=details,
+    )
+    db.commit()
+    return True
+
+
+def export_line(e: AuditLog) -> dict[str, Any]:
+    """One entry as the export and the forwarder hand it over: the record,
+    with the hash of the entry before it and its own.
+
+    Whoever holds the lines can check the chain without this installation:
+    an entry's ``hash`` is the SHA-256 (hex) of its ``prev_hash``, a newline,
+    and its fields as compact JSON with sorted keys — ``at`` named
+    ``created_at`` and ``project_id`` named ``engagement_id``, the rest as
+    they are, ``id``, ``prev_hash`` and ``hash`` left out. The first entry's
+    ``prev_hash`` is ``genesis``. docs/guide/install.md shows it in code."""
+    return {
+        "id": e.id,
+        "at": e.created_at.astimezone(UTC).isoformat(),
+        "actor_id": str(e.actor_id) if e.actor_id else None,
+        "actor_email": e.actor_email,
+        "action": e.action,
+        "entity_type": e.entity_type,
+        "entity_id": e.entity_id,
+        "project_id": str(e.project_id) if e.project_id else None,
+        "target_id": str(e.target_id) if e.target_id else None,
+        "ip": e.ip,
+        "details": e.details,
+        "prev_hash": e.prev_hash,
+        "hash": e.hash,
+    }
 
 
 # The columns _content reads; verify_chain fetches only these plus the hashes.

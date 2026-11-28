@@ -540,7 +540,16 @@ def list_scan_findings(scan_id: uuid.UUID, user: Reader, db: DbSession) -> list[
 
 
 def _sarif(
-    db: DbSession, findings: list[Finding], min_severity: Severity, name: str
+    db: DbSession,
+    findings: list[Finding],
+    min_severity: Severity,
+    name: str,
+    *,
+    reader: User,
+    request: Request,
+    of: tuple[str, uuid.UUID],
+    project_id: uuid.UUID | None,
+    target_id: uuid.UUID | None,
 ) -> JSONResponse:
     from app.config import get_settings
 
@@ -552,6 +561,18 @@ def _sarif(
     )
     document = sarif.build(
         findings, targets, public_url=get_settings().public_url, min_severity=min_severity
+    )
+    # Findings taken away as a file: who took which, once an hour each.
+    audit.record_read(
+        db,
+        actor=reader,
+        action="findings.export",
+        entity_type=of[0],
+        entity_id=of[1],
+        project_id=project_id,
+        target_id=target_id,
+        ip=client_ip(request),
+        details={"format": "sarif", "findings": len(document["runs"][0]["results"])},
     )
     return JSONResponse(
         document,
@@ -565,6 +586,7 @@ def scan_findings_sarif(
     scan_id: uuid.UUID,
     user: Reader,
     db: DbSession,
+    request: Request,
     min_severity: Severity = Severity.INFO,
 ) -> JSONResponse:
     """The findings one scan run produced or re-observed, as SARIF 2.1.0 — for
@@ -580,7 +602,17 @@ def scan_findings_sarif(
         stmt = select(Finding).where(
             (Finding.first_scan_id == scan.id) | (Finding.last_scan_id == scan.id)
         )
-    return _sarif(db, list(db.scalars(stmt)), min_severity, f"riftscope-scan-{scan.id}")
+    return _sarif(
+        db,
+        list(db.scalars(stmt)),
+        min_severity,
+        f"riftscope-scan-{scan.id}",
+        reader=user,
+        request=request,
+        of=("scan", scan.id),
+        project_id=scan.project_id,
+        target_id=scan.target_id,
+    )
 
 
 @router.get("/targets/{target_id}/findings.sarif")
@@ -588,16 +620,27 @@ def target_findings_sarif(
     target_id: uuid.UUID,
     user: Reader,
     db: DbSession,
+    request: Request,
     min_severity: Severity = Severity.INFO,
     unresolved: bool = True,
 ) -> JSONResponse:
     """A target's findings as SARIF 2.1.0: those that still need work, or with
     ``unresolved=false`` all of them (the decided ones marked as suppressed)."""
-    get_target_or_404(db, user, target_id)
+    target = get_target_or_404(db, user, target_id)
     stmt = select(Finding).where(Finding.target_id == target_id)
     if unresolved:
         stmt = stmt.where(Finding.status.in_(UNRESOLVED))
-    return _sarif(db, list(db.scalars(stmt)), min_severity, f"riftscope-target-{target_id}")
+    return _sarif(
+        db,
+        list(db.scalars(stmt)),
+        min_severity,
+        f"riftscope-target-{target_id}",
+        reader=user,
+        request=request,
+        of=("target", target_id),
+        project_id=target.project_id,
+        target_id=target_id,
+    )
 
 
 @router.get("/assignees", response_model=list[AssigneeOut])
@@ -635,8 +678,9 @@ def _get_finding(
 
 
 @router.get("/findings/{finding_id}", response_model=FindingOut)
-def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOut:
+def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession, request: Request) -> FindingOut:
     finding = _get_finding(db, user, finding_id)
+    _read(db, user, request, finding, "finding.read")
     out = finding_out(finding, viewer=user)
     target = db.get(Target, finding.target_id)
     if target is not None:
@@ -653,6 +697,29 @@ def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOu
             db.scalar(select(User.name).where(User.id == finding.imported_by)) or "A team member"
         )
     return out
+
+
+def _read(
+    db: DbSession,
+    user: User,
+    request: Request,
+    finding: Finding,
+    action: str,
+    details: dict | None = None,
+) -> None:
+    """That ``user`` read ``finding`` (or its proof): a line of the audit log,
+    once an hour per reader (app/audit.py, ``record_read``)."""
+    audit.record_read(
+        db,
+        actor=user,
+        action=action,
+        entity_type="finding",
+        entity_id=finding.id,
+        project_id=finding.project_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details=details,
+    )
 
 
 # What a finding's history shows of an audit entry's details: what moved and
@@ -722,6 +789,8 @@ def finding_history(
                 AuditLog.project_id == finding.project_id,
                 AuditLog.entity_type == "finding",
                 AuditLog.entity_id == str(finding.id),
+                # What changed, not who read it.
+                AuditLog.action.not_in(audit.READ_ACTIONS),
             )
             .order_by(AuditLog.id.desc())
             .limit(_HISTORY_LIMIT)
@@ -782,10 +851,13 @@ def _exchanges(db: DbSession, finding_id: uuid.UUID) -> list[FindingExchange]:
 
 
 @router.get("/findings/{finding_id}/proof", response_model=FindingProofOut)
-def get_finding_proof(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingProofOut:
+def get_finding_proof(
+    finding_id: uuid.UUID, user: Reader, db: DbSession, request: Request
+) -> FindingProofOut:
     """The requests and answers that showed the finding, as the scan sent and
     got them — masked — and whether a screenshot was kept."""
     finding = _get_finding(db, user, finding_id)
+    _read(db, user, request, finding, "finding.proof_read")
     rows = []
     for row in _exchanges(db, finding.id):
         out = FindingExchangeOut.model_validate(row)
@@ -810,12 +882,15 @@ def get_finding_steps(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Fin
 
 
 @router.get("/findings/{finding_id}/proof.har")
-def get_finding_proof_har(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Response:
+def get_finding_proof_har(
+    finding_id: uuid.UUID, user: Reader, db: DbSession, request: Request
+) -> Response:
     """The same as an HTTP Archive, for a proxy or a browser's developer tools."""
     finding = _get_finding(db, user, finding_id)
     rows = _exchanges(db, finding.id)
     if not rows:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No request was kept for this finding")
+    _read(db, user, request, finding, "finding.proof_read")
     return JSONResponse(
         exchanges.har(rows),
         headers={
@@ -826,12 +901,15 @@ def get_finding_proof_har(finding_id: uuid.UUID, user: Reader, db: DbSession) ->
 
 
 @router.get("/findings/{finding_id}/screenshot")
-def get_finding_screenshot(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Response:
+def get_finding_screenshot(
+    finding_id: uuid.UUID, user: Reader, db: DbSession, request: Request
+) -> Response:
     """What the scan's browser showed when it witnessed the finding."""
     finding = _get_finding(db, user, finding_id)
     shot = db.scalar(select(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
     if shot is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No screenshot was kept for this finding")
+    _read(db, user, request, finding, "finding.proof_read")
     return Response(
         shot.data,
         media_type=shot.content_type,

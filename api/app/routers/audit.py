@@ -258,25 +258,7 @@ def export_audit(
     def lines() -> Iterable[bytes]:
         for e in rows:
             yield (
-                json.dumps(
-                    {
-                        "id": e.id,
-                        "at": e.created_at.isoformat(),
-                        "actor_id": str(e.actor_id) if e.actor_id else None,
-                        "actor_email": e.actor_email,
-                        "action": e.action,
-                        "entity_type": e.entity_type,
-                        "entity_id": e.entity_id,
-                        "project_id": str(e.project_id) if e.project_id else None,
-                        "target_id": str(e.target_id) if e.target_id else None,
-                        "ip": e.ip,
-                        "details": e.details,
-                        "prev_hash": e.prev_hash,
-                        "hash": e.hash,
-                    },
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ).encode()
+                json.dumps(audit_svc.export_line(e), sort_keys=True, separators=(",", ":")).encode()
                 + b"\n"
             )
 

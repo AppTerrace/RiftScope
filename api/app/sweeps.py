@@ -16,7 +16,9 @@ Once a minute (``MINUTE_JOBS``), because it is cheap and worth doing promptly:
     others; the API does it too, because the executor that is gone may be the
     only one there was;
   - a callback that arrived for a probe after its scan had ended is filed
-    with the place the probe went to (``app/oast/late.py``).
+    with the place the probe went to (``app/oast/late.py``);
+  - the audit log's new entries are pushed to the operator's collector, where
+    one is configured (``app/audit_forward.py``).
 
 A daemon thread does this, started only from the app's startup hook (the test
 client never runs startup, so no thread leaks into tests). Each job is an
@@ -118,10 +120,19 @@ JOBS: dict[str, Job] = {
     "suppression_expiry": _suppression_expiry,
     "tracker_sync": _tracker_sync,
 }
+
+
+def _audit_forward(db: Session) -> dict[str, Any]:
+    from app import audit_forward
+
+    return audit_forward.forward(db)
+
+
 MINUTE_JOBS: dict[str, Job] = {
     "tracker_close_comments": _tracker_close_comments,
     "scan_watch": _scan_watch,
     "late_callbacks": _late_callbacks,
+    "audit_forward": _audit_forward,
 }
 
 

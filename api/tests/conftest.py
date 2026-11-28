@@ -68,7 +68,9 @@ _ALL_TABLES = (
     # checks said of each package hangs off nothing either.
     "definition_package_status, "
     # What the callback listener heard, and its own heartbeat (app/oast).
-    "oob_hits, oob_listener"
+    "oob_hits, oob_listener, "
+    # How far the audit log was pushed: its ids start again with the log's.
+    "audit_forward_state"
 )
 
 

@@ -1676,6 +1676,31 @@ class DefinitionPackage(TimestampMixin, Base):
     installed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
+class AuditForwardState(Base):
+    """How far the audit log has been pushed to the operator's collector
+    (app/audit_forward.py). One row.
+
+    ``last_id`` is the newest entry the collector took; it moves only after
+    the collector answered 2xx, so an entry is sent at least once and in
+    order. ``destination`` is a hash of the collector's address, never the
+    address (which can hold a key): another address starts again."""
+
+    __tablename__ = "audit_forward_state"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_audit_forward_state_single"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1, autoincrement=False)
+    destination: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    last_id: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    sent: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    # Pushes that failed in a row: what the wait before the next one grows with.
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
 class DefinitionUpdateState(Base):
     """How this install checks the vendor's Update Server for definitions, and
     what the last check did (app/offline/agent.py). One row.

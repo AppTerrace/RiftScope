@@ -123,6 +123,48 @@ forbids that; scans then say that their browser did not start.
 Each of these is described in full in `deploy/README.md`, *Backup, restore and
 upgrade*.
 
+## Send the audit log to a SIEM
+
+The audit log records every plan, approval, start, stop and decision, and who
+opened which finding, read its proof or an attached file, exported findings or
+downloaded a report (once an hour per person and thing read; every download
+of a report). To keep a copy where RiftScope cannot change it, name your
+collector's HTTP input:
+
+```bash
+RS_AUDIT_FORWARD_URL=https://siem.example.com:8088/services/collector/raw
+RS_AUDIT_FORWARD_AUTHORIZATION="Splunk <token>"
+```
+
+Once a minute the new entries are POSTed there as lines of JSON
+(`application/x-ndjson`), oldest first, the same lines
+`GET /api/audit/export` hands over. An entry is sent again until the
+collector answers 2xx, so none is lost and none arrives out of order; a
+collector that fails is asked again after a wait that doubles, up to an hour.
+The system check says how it stands. A redirect is not followed. A key that
+goes in another header: `RS_AUDIT_FORWARD_HEADER=X-Api-Key`. A collector inside
+the network over plain HTTP: `RS_AUDIT_FORWARD_ALLOW_HTTP=true`. A private CA:
+`RS_AUDIT_FORWARD_CA_FILE`. A collector named for the first time gets the
+whole log; `RS_AUDIT_FORWARD_START=now` starts it at the newest entry.
+
+The collector can check that nothing was changed or left out. Each line holds
+`prev_hash` and `hash`; the first entry's `prev_hash` is `genesis`:
+
+```python
+import hashlib, json
+
+def check(lines):  # the lines, oldest first, as parsed JSON
+    previous = "genesis"
+    for line in lines:
+        fields = {k: line[k] for k in ("actor_id", "actor_email", "action",
+                  "entity_type", "entity_id", "target_id", "ip", "details")}
+        fields["created_at"], fields["engagement_id"] = line["at"], line["project_id"]
+        body = json.dumps(fields, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(f"{previous}\n{body}".encode()).hexdigest()
+        assert line["prev_hash"] == previous and line["hash"] == digest, line["id"]
+        previous = line["hash"]
+```
+
 ## If something is wrong
 
 | What you see | Where to look |

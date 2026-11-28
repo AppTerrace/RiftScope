@@ -397,9 +397,12 @@ def _draft_name(filename: str) -> str:
 
 
 @router.get("/reports/{report_id}/download")
-def download_report(report_id: uuid.UUID, user: Reader, db: DbSession) -> Response:
+def download_report(
+    report_id: uuid.UUID, user: Reader, db: DbSession, request: Request
+) -> Response:
     """The report's file. Until it is released, a PDF or Word report is handed
-    out with "Draft" on every page and in its name."""
+    out with "Draft" on every page and in its name. Each download is written
+    to the audit log: who took which version, and whether it was a draft."""
     report = _get_report(db, user, report_id, with_data=True)
     content, filename = report.data, report.filename
     if report.released_at is None:
@@ -407,6 +410,24 @@ def download_report(report_id: uuid.UUID, user: Reader, db: DbSession) -> Respon
         if marked is not None:
             content = marked
         filename = _draft_name(filename)
+    audit.record_read(
+        db,
+        actor=user,
+        action="report.download",
+        entity_type="report",
+        entity_id=report.id,
+        project_id=report.project_id,
+        ip=client_ip(request),
+        details={
+            "kind": report.kind.value,
+            "format": report.format.value,
+            "lang": report.lang.value,
+            "version": report.version,
+            "draft": report.released_at is None,
+            "filename": filename,
+        },
+        every=None,
+    )
     return Response(
         content=content,
         media_type=report.content_type,

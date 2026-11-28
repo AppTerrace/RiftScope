@@ -341,6 +341,24 @@ class Settings(BaseSettings):
     # relay that speaks implicit TLS on a port of its own.
     smtp_implicit_tls: bool | None = None
 
+    # The audit log, pushed as it grows to a collector the operator names — a
+    # SIEM's HTTP input (app/audit_forward.py). Each entry goes once, in order,
+    # as a line of JSON with its hashes, in lots of ``audit_forward_batch``.
+    # Unset: nothing is pushed (GET /api/audit/export still hands it over).
+    audit_forward_url: str = ""
+    # The header the collector reads its key from, and its whole value
+    # ("Bearer …", "Splunk …"). Kept out of every log, answer and record.
+    audit_forward_header: str = "Authorization"
+    audit_forward_authorization: str = ""
+    audit_forward_batch: int = Field(default=500, ge=1, le=5000)
+    # A collector inside the network may speak plain HTTP; say so to allow it.
+    audit_forward_allow_http: bool = False
+    # A CA bundle for a collector whose certificate a private CA signed.
+    audit_forward_ca_file: str = ""
+    # Where a collector named for the first time starts: "beginning" (the whole
+    # log, which lets it check the chain from its first entry) or "now".
+    audit_forward_start: str = "beginning"
+
     # Background workers (notification sender, hourly sweep). They start only
     # from the app's startup hook; set false to keep this process from running
     # them (e.g. a second replica).

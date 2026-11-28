@@ -161,6 +161,16 @@ built before versions were released is in `README.md`, *Build phases*.
   filed under the category of its weakness, as a built-in check's is.
 
 ### Added
+- **The audit log goes to your SIEM as it grows.** Name a collector's HTTP
+  input (`RS_AUDIT_FORWARD_URL`, its key in `RS_AUDIT_FORWARD_AUTHORIZATION`)
+  and the new entries are pushed to it once a minute, as the lines of the
+  export with their hashes; an entry is sent again until the collector takes
+  it. The system check says how it stands. The install guide shows how the
+  collector checks the chain.
+- **Who read what is in the audit log**: a finding opened, its proof or an
+  attached file read, findings exported as SARIF (once an hour per person and
+  thing read), and every download of a report, with its version and whether
+  it was a draft. A finding's history still shows only what changed.
 - **Three more things a scan reports**, each read-only: a session token that
   says it is good for more than a day; a session token kept in the page's
   storage, where any script reads it; a page that is refused to another

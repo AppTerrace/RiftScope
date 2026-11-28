@@ -358,11 +358,27 @@ async def add_attachment(
 
 @router.get("/findings/{finding_id}/attachments/{attachment_id}")
 def download_attachment(
-    finding_id: uuid.UUID, attachment_id: uuid.UUID, user: Reader, db: DbSession
+    finding_id: uuid.UUID,
+    attachment_id: uuid.UUID,
+    user: Reader,
+    db: DbSession,
+    request: Request,
 ) -> Response:
-    """One attached file, as it was uploaded: scoped as the finding is."""
+    """One attached file, as it was uploaded: scoped as the finding is. Who
+    read which file is written to the audit log, once an hour each."""
     finding = _get_finding(db, user, finding_id)
     row = _attachment(db, finding, attachment_id)
+    audit.record_read(
+        db,
+        actor=user,
+        action="finding.attachment_read",
+        entity_type="finding_attachment",
+        entity_id=row.id,
+        project_id=finding.project_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details={"finding_id": str(finding.id), "filename": row.filename, "sha256": row.sha256},
+    )
     db.refresh(row, attribute_names=["data"])
     return Response(
         content=row.data,
