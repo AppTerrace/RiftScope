@@ -514,7 +514,7 @@ def _default_sign_in(account: Account, where: str) -> RawFinding | None:
             "is used, whoever tries the obvious is signed in as it. The password is not "
             "shown here."
         ),
-        severity=Severity.HIGH,
+        severity=Severity.CRITICAL,
         confidence=Confidence.HIGH,
         cwe="CWE-1392",
         owasp_category="A07:2021",

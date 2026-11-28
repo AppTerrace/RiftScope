@@ -1159,7 +1159,7 @@ def _neighbours(
             + " Whoever has any account can then read every account's, one number at a time. "
             "What the neighbouring objects held was compared and not kept."
         ),
-        severity=Severity.HIGH,
+        severity=Severity.MEDIUM,
         confidence=Confidence.HIGH if owners else Confidence.LOW,
         cwe="CWE-639",
         owasp_category="A01:2021",

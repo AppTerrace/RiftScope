@@ -864,7 +864,7 @@ def _password_as_other(
                 f"the password of '{other.label}'."
             )
         ),
-        severity=Severity.CRITICAL,
+        severity=Severity.HIGH,
         confidence=Confidence.HIGH,
         cwe="CWE-639",
         owasp_category="A01:2021",

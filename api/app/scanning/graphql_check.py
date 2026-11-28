@@ -279,7 +279,7 @@ def consoles(client: ScopedHttpClient, base_url: str, endpoint_path: str) -> Ite
             confidence=Confidence.HIGH,
             cwe="CWE-489",
             owasp_category="A05:2021",
-            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+            cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
             endpoint=path,
             param="graphql-console",
             evidence=(
