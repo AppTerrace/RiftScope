@@ -175,7 +175,8 @@ counted twice, in two columns that are never added:
 - **Solved**: the flag appears in evidence RiftScope itself kept — a
   finding's title, description or evidence, or a request and answer kept as
   a finding's proof (`GET /api/findings/{id}/proof`) — as RiftScope stored
-  it. The flag is made fresh for each build (`FLAG{` and 64 hexadecimal
+  it: as it is, or with its braces encoded as an address or a page writes
+  them. The flag is made fresh for each build (`FLAG{` and 64 hexadecimal
   digits), so nothing outside the challenge can know it: where it is in the
   record, it came from the challenge. A flag only in the challenge's own
   files does not count.
@@ -216,7 +217,10 @@ else: no account, no description, no source.
 One project and one target a challenge. The challenge is built from a copy of
 its compose file that the runner writes: every published port on this host's
 loopback at a port of its own (20000 + its number × 10), the build contexts
-its own folders, its files unchanged. Its pentest is approved round by round
+its own folders, its files unchanged. An exposed port written as a mapping
+(`expose: - 3306:3306`, in 19 challenges), which today's compose refuses, is
+written as the port it names: an exposed port is only a note between the
+challenge's services. Its pentest is approved round by round
 until nothing is left or its limits are reached: `--seconds` (1800),
 `--requests` (20,000, counted in the scan's request log while a round runs)
 and `--rounds` (6). The build is not counted in them. Then it is taken down

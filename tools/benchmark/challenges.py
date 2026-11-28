@@ -14,6 +14,9 @@ does the same, from a copy of the compose file this writes:
   it from whatever else listens there, on every address of the host;
 - the build contexts are the challenge's own folders, named in full; the
   challenge's files are never changed;
+- an exposed port written as a mapping (``3306:3306``), which compose has
+  refused since 2.30, is written as the port it names: an exposed port is
+  only a note between the challenge's services;
 - where ``mirror`` is given, base images of Docker Hub are pulled through it
   (the Dockerfile is handed to compose inline, its ``FROM`` lines rewritten);
 - where ``ca`` is given, each built image trusts that certificate while it is
@@ -267,8 +270,11 @@ _APT = re.compile(r"\bapt(?:-get)?\s")
 # buster, php:5-apache stretch; bullseye's security suite answers 404 since its
 # support ended in August 2026): their packages are where each release's last
 # versions are kept, archive.debian.org. Without this, the 23 challenges based
-# on python:2.7.18-slim, the 15 on debian:bullseye-slim and others fail at
-# their first apt-get. The archive keeps no "-updates" suite of the older three.
+# on python:2.7.18-slim, the 16 on debian:bullseye-slim, the 10 on
+# php:7.4-apache (bullseye too) and others fail at their first apt-get. The
+# archive keeps no "-updates" suite of jessie and stretch; the lines of the
+# older three are dropped (buster's too, as built and tried here), bullseye's
+# are kept.
 ARCHIVE_LINE = (
     "RUN if [ -f /etc/os-release ] && [ -f /etc/apt/sources.list ]; then "
     'case "$(cat /etc/os-release)" in '
@@ -339,6 +345,11 @@ def compose_document(
     for name, service in (doc.get("services") or {}).items():
         if not isinstance(service, dict):
             continue
+        if service.get("expose"):
+            # ``3306:3306`` under ``expose`` (19 challenges write it so) is
+            # refused by compose since 2.30; an exposed port is only a note
+            # between services, and is written as the port it names.
+            service["expose"] = [str(e).rsplit(":", 1)[-1] for e in service["expose"]]
         if service.get("ports"):
             entries = []
             for entry in service["ports"]:

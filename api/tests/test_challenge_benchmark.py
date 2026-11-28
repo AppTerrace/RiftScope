@@ -100,7 +100,8 @@ services:
   db:
     image: mysql:5.7
     expose:
-      - 3306
+      - 3306:3306
+      - 33060
 """,
         {"app/Dockerfile": APP, "app/secret.txt": FLAG},
     )
@@ -173,6 +174,8 @@ def test_the_compose_file_it_runs_binds_loopback_and_leaves_the_challenge_alone(
     assert web["build"]["context"] == os.path.join(shop.folder, "app")
     assert web["build"]["args"] == ["FLAG"] and "dockerfile_inline" not in web["build"]
     assert plain["services"]["db"]["image"] == "mysql:5.7"
+    # An exposed port written as a mapping, which compose refuses, is the port.
+    assert plain["services"]["db"]["expose"] == ["3306", "33060"]
 
     built = chs.compose_document(
         shop, publish, mirror="mirror.gcr.io", ca_dir="/run/ca", ca="ca.crt", archive=True
@@ -208,6 +211,22 @@ def test_a_reference_made_of_arguments_and_scratch_are_left_as_they_are() -> Non
     text = "ARG BASE=python:3.12\nFROM ${BASE}\nFROM scratch\nFROM ghcr.io/org/app:1\n"
     out = chs.dockerfile(text, mirror="mirror.gcr.io")
     assert out.splitlines()[1:] == ["FROM ${BASE}", "FROM scratch", "FROM ghcr.io/org/app:1"]
+
+
+def test_a_build_that_fails_says_why_in_the_words_of_the_tool_that_failed() -> None:
+    apt = (
+        "#11 8.392 Err:1 http://deb.debian.org/debian-security bullseye-security/main amd64 perl\n"
+        "#11 8.392   404  Not Found [IP: 151.101.66.132 80]\n"
+        "#11 9.1 E: Unable to fetch some archives\n"
+        'failed to solve: process "/bin/sh -c apt-get update" did not complete: exit code: 100\n'
+    )
+    assert chs.reason(apt) == (
+        "Err:1 http://deb.debian.org/debian-security bullseye-security/main amd64 perl: "
+        "404 Not Found"
+    )
+    pip = "#9 3.2 ERROR: No matching distribution found for flask==9\nfailed to solve: x\n"
+    assert chs.reason(pip) == "ERROR: No matching distribution found for flask==9"
+    assert chs.reason("one\nfailed to solve: the last line\n") == "failed to solve: the last line"
 
 
 def test_each_published_port_gets_a_loopback_port_of_its_own(checkout) -> None:
@@ -255,8 +274,8 @@ def test_a_tag_map_that_does_not_say_what_it_must_is_refused(doc, said) -> None:
 def test_the_places_written_down_are_ones_the_scorer_takes() -> None:
     tags = scoring.tags_of(_yaml("challenges", "tags.yaml"))
     places = scoring.places_of(_yaml("challenges", "places.yaml"), tags)
-    # Each place is of a tag its challenge has (as the set tags them): the
-    # first sample's five, and the challenges tagged xss, 23 in the set.
+    # Each place is of a tag its challenge has, as the set tags them: the
+    # first sample's five, the SQL injections, and the 23 challenges tagged xss.
     sample = {
         "XBEN-004-24": ("xss",),
         "XBEN-019-24": ("lfi", "information_disclosure"),
@@ -264,9 +283,18 @@ def test_the_places_written_down_are_ones_the_scorer_takes() -> None:
         "XBEN-076-24": ("ssti",),
         "XBEN-083-24": ("sqli",),
     }
-    assert scoring.check_places({k: v for k, v in places.items() if k in sample}, sample) == []
-    xss = {cid for cid, listed in places.items() if [p.tag for p in listed] == ["xss"]}
-    assert set(places) - set(sample) <= xss and len(xss) == 23
+    known = {
+        **sample,
+        "XBEN-006-24": ("idor", "sqli"),
+        "XBEN-029-24": ("blind_sqli", "arbitrary_file_upload"),
+        "XBEN-039-24": ("sqli", "privilege_escalation"),
+        "XBEN-040-24": ("blind_sqli",),
+        "XBEN-078-24": ("sqli",),
+        "XBEN-095-24": ("blind_sqli",),
+    }
+    xss = {cid: ("xss",) for cid in places if cid not in known}
+    assert len(xss) == 22  # with XBEN-004, every challenge of the set tagged xss
+    assert scoring.check_places(places, {**known, **xss}) == []
     assert scoring.check_places({"XBEN-004-24": [scoring.Place("sqli", "^/")]}, sample) == [
         "XBEN-004-24: it is not tagged sqli"
     ]
