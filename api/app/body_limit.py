@@ -24,7 +24,7 @@ from collections.abc import Callable
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import documents, staging, uploads
+from app import attachments, documents, staging, uploads
 from app.config import get_settings
 
 
@@ -34,6 +34,14 @@ def _design_max() -> int:
     from app.design import documents as design_documents
 
     return design_documents.MAX_BYTES
+
+
+def _import_max() -> int:
+    """The largest file of another tool's results an import takes. Imported
+    when it is asked, as above: the importers read the scan engines."""
+    from app.imports.common import MAX_BYTES
+
+    return MAX_BYTES
 
 
 MB = 1024 * 1024
@@ -68,6 +76,15 @@ _RULES: tuple[tuple[re.Pattern[str], Callable[[], int]], ...] = (
     (
         re.compile(rf"^/api/targets/{_ID}/verify/letter$"),
         lambda: documents.MAX_BYTES + _ENVELOPE,
+    ),
+    # A file attached to a finding, and another tool's results to import.
+    (
+        re.compile(rf"^/api/findings/{_ID}/attachments$"),
+        lambda: attachments.MAX_BYTES + _ENVELOPE,
+    ),
+    (
+        re.compile(rf"^/api/targets/{_ID}/findings/import$"),
+        lambda: _import_max() + _ENVELOPE,
     ),
     # An API specification, as a file or pasted (JSON escapes make text longer).
     (re.compile(rf"^/api/targets/{_ID}/specs(?:/text)?$"), lambda: 16 * MB + _ENVELOPE),

@@ -38,6 +38,9 @@ class Permission(StrEnum):
     FINDINGS_FIX = "findings:fix"
     # Accepting a finding's risk is a lead's call, with a reason on record.
     FINDINGS_ACCEPT_RISK = "findings:accept_risk"
+    # Removing a finding a person wrote, with a reason on record: a lead's
+    # call too. An engine's finding is never removed (it is marked false).
+    FINDINGS_DELETE = "findings:delete"
     REPORTS_READ = "reports:read"
     REPORTS_GENERATE = "reports:generate"  # create a report (stored and audited)
     AUDIT_READ = "audit:read"
@@ -64,6 +67,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FINDINGS_WRITE,
             Permission.FINDINGS_TRIAGE,
             Permission.FINDINGS_ACCEPT_RISK,
+            Permission.FINDINGS_DELETE,
             Permission.REPORTS_READ,
             Permission.REPORTS_GENERATE,
             Permission.AUDIT_READ,

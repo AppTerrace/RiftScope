@@ -590,6 +590,14 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/findings/{finding_id}/confirm-severity"),
         ("POST", "/findings/{finding_id}/risk-accept"),
         ("POST", "/targets/{target_id}/findings"),
+        # A finding a person works on, and other tools' results imported as a
+        # person's entries: triage, in every edition.
+        ("PATCH", "/findings/{finding_id}/text"),
+        ("DELETE", "/findings/{finding_id}"),
+        ("PUT", "/findings/{finding_id}/cvss31"),
+        ("POST", "/findings/{finding_id}/attachments"),
+        ("DELETE", "/findings/{finding_id}/attachments/{attachment_id}"),
+        ("POST", "/targets/{target_id}/findings/import"),
         # What a person records of their own testing, like a manual finding.
         ("PUT", "/targets/{target_id}/methodology/{item_id}"),
         ("DELETE", "/targets/{target_id}/methodology/{item_id}"),

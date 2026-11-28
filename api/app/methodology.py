@@ -648,6 +648,9 @@ def _finding_is_of(f: Finding, item: Item) -> bool:
     go)."""
     if f.cwe and f.cwe in item.cwes:
         return True
+    # The case a person said it belongs to (app/routers/finding_work.py).
+    if f.test_case_id and f.test_case_id == item.id:
+        return True
     for s in item.sources:
         if s.kind == INPUT:
             # An input-test finding names the tests behind it in its evidence.

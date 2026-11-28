@@ -1,0 +1,71 @@
+<?xml version="1.0"?>
+<OWASPZAPReport programName="ZAP" version="2.17.0" generated="Fri, 27 Nov 2026 10:20:31">
+  <site name="https://api.example.test" host="api.example.test" port="443" ssl="true">
+    <alerts>
+      <alertitem>
+        <pluginid>40012</pluginid>
+        <alertRef>40012</alertRef>
+        <alert>Cross Site Scripting (Reflected)</alert>
+        <name>Cross Site Scripting (Reflected)</name>
+        <riskcode>3</riskcode>
+        <confidence>2</confidence>
+        <riskdesc>High (Medium)</riskdesc>
+        <confidencedesc>Medium</confidencedesc>
+        <desc>&lt;p&gt;Cross-site Scripting (XSS) is an attack technique that involves echoing attacker-supplied code into a user's browser instance.&lt;/p&gt;</desc>
+        <instances>
+          <instance>
+            <uri>https://api.example.test/search?q=%3C%2Fh1%3E%3CscrIpt%3Ealert%281%29%3B%3C%2FscRipt%3E</uri>
+            <method>GET</method>
+            <param>q</param>
+            <attack>&lt;/h1&gt;&lt;scrIpt&gt;alert(1);&lt;/scRipt&gt;</attack>
+            <evidence>&lt;/h1&gt;&lt;scrIpt&gt;alert(1);&lt;/scRipt&gt;</evidence>
+            <otherinfo></otherinfo>
+          </instance>
+        </instances>
+        <count>1</count>
+        <solution>&lt;p&gt;Use a vetted library or framework that does not allow this weakness to occur.&lt;/p&gt;</solution>
+        <otherinfo></otherinfo>
+        <reference>&lt;p&gt;https://owasp.org/www-community/attacks/xss/&lt;/p&gt;</reference>
+        <cweid>79</cweid>
+        <wascid>8</wascid>
+        <sourceid>12</sourceid>
+      </alertitem>
+      <alertitem>
+        <pluginid>10038</pluginid>
+        <alertRef>10038-1</alertRef>
+        <alert>Content Security Policy (CSP) Header Not Set</alert>
+        <name>Content Security Policy (CSP) Header Not Set</name>
+        <riskcode>2</riskcode>
+        <confidence>3</confidence>
+        <riskdesc>Medium (High)</riskdesc>
+        <confidencedesc>High</confidencedesc>
+        <desc>&lt;p&gt;Content Security Policy (CSP) is an added layer of security.&lt;/p&gt;</desc>
+        <instances>
+          <instance>
+            <uri>https://api.example.test/account/settings</uri>
+            <method>GET</method>
+            <param></param>
+            <attack></attack>
+            <evidence></evidence>
+            <otherinfo></otherinfo>
+          </instance>
+          <instance>
+            <uri>https://api.example.test/</uri>
+            <method>GET</method>
+            <param></param>
+            <attack></attack>
+            <evidence></evidence>
+            <otherinfo></otherinfo>
+          </instance>
+        </instances>
+        <count>2</count>
+        <solution>&lt;p&gt;Configure the server to set the Content-Security-Policy header.&lt;/p&gt;</solution>
+        <otherinfo></otherinfo>
+        <reference>&lt;p&gt;https://developer.mozilla.org/en-US/docs/Web/Security/CSP/Introducing_Content_Security_Policy&lt;/p&gt;</reference>
+        <cweid>693</cweid>
+        <wascid>15</wascid>
+        <sourceid>1</sourceid>
+      </alertitem>
+    </alerts>
+  </site>
+</OWASPZAPReport>

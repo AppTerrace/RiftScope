@@ -8,6 +8,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -1199,6 +1200,37 @@ class RunRefOut(BaseModel):
     finished_at: datetime | None = None
 
 
+def _http_url(value: str) -> str:
+    value = value.strip()
+    if not value.lower().startswith(("http://", "https://")) or any(c.isspace() for c in value):
+        raise ValueError("A reference's address starts with http:// or https://")
+    return value
+
+
+class FindingReference(BaseModel):
+    """A reference a person names for a finding: a title and an address."""
+
+    title: str = Field(default="", max_length=200)
+    url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("url")
+    @classmethod
+    def _address(cls, v: str) -> str:
+        return _http_url(v)
+
+    @field_validator("title")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+
+class AlsoReportedOut(BaseModel):
+    """Another tool whose imported result named a finding the target had."""
+
+    tool: str
+    at: str = ""
+
+
 class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -1260,6 +1292,29 @@ class FindingOut(BaseModel):
     # The compliance controls a person mapped this finding to (empty until
     # someone has), resolved against the catalog.
     compliance: list[ComplianceControlOut] = Field(default_factory=list)
+    # What a person added (app/routers/finding_work.py). ``title`` stays the
+    # title the finding was filed under; ``title_override`` is the one a
+    # person gave an engine's finding, shown in its place where set.
+    title_override: str = ""
+    steps_to_reproduce: str = ""
+    impact: str = ""
+    tester_remediation: str = ""
+    tester_references: list[FindingReference] = Field(default_factory=list)
+    # The testing-guide case it belongs to (app/methodology.py), or "".
+    test_case_id: str = ""
+    # A CVSS 3.1 rating a person gave it; ``cvss_vector`` is the engine's own.
+    person_cvss3_vector: str = ""
+    person_cvss3_score: float = 0.0
+    # An imported finding: the tool whose result it is, and who imported it
+    # (a name; "" for a client viewer).
+    source_tool: str = ""
+    imported_by_name: str = ""
+    # Other tools whose imported results named this finding too.
+    also_reported_by: list[AlsoReportedOut] = Field(default_factory=list)
+    # Which of its text a person with the right to may change
+    # (PATCH /findings/{id}/text): everything a person wrote, or only what a
+    # person adds to an engine's finding.
+    editable_fields: list[str] = Field(default_factory=list)
 
     @field_validator("compliance", mode="before")
     @classmethod
@@ -1387,6 +1442,10 @@ class FindingRowOut(BaseModel):
     # issue (null: never retested, or no verdict).
     last_retest_at: datetime | None = None
     retest_reproduced: bool | None = None
+    # A title a person gave an engine's finding ("" shows ``title``), and the
+    # tool an imported finding came from ("" = not imported).
+    title_override: str = ""
+    source_tool: str = ""
 
 
 class FindingViewsOut(BaseModel):
@@ -1445,6 +1504,126 @@ class ManualFindingIn(BaseModel):
     param: str = Field(default="", max_length=200)
     evidence: str = Field(default="", max_length=5000)
     cvss4_vector: str = Field(default="", max_length=120)
+    # What a person writes beside the description (optional at creation; the
+    # same fields as FindingEditIn).
+    steps_to_reproduce: str = Field(default="", max_length=10000)
+    impact: str = Field(default="", max_length=5000)
+    tester_remediation: str = Field(default="", max_length=5000)
+    tester_references: list[FindingReference] = Field(default_factory=list, max_length=20)
+    test_case_id: str = Field(default="", max_length=32)
+
+
+class FindingEditIn(BaseModel):
+    """A change to a finding's text (PATCH /findings/{id}/text). Only the
+    fields sent are changed.
+
+    The first group is what a person wrote and may rewrite: accepted for a
+    finding a person entered by hand or imported, refused for one an engine
+    filed. The second group is what a person adds to any finding."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    description: str | None = Field(default=None, max_length=5000)
+    evidence: str | None = Field(default=None, max_length=5000)
+    cwe: str | None = Field(default=None, max_length=32)
+    cve: str | None = Field(default=None, max_length=200)
+    owasp_category: str | None = Field(default=None, max_length=32)
+    endpoint: str | None = Field(default=None, max_length=2048)
+    param: str | None = Field(default=None, max_length=200)
+    severity: Severity | None = None
+
+    # An engine's finding only: a title shown in place of the engine's.
+    title_override: str | None = Field(default=None, max_length=300)
+    steps_to_reproduce: str | None = Field(default=None, max_length=10000)
+    impact: str | None = Field(default=None, max_length=5000)
+    tester_remediation: str | None = Field(default=None, max_length=5000)
+    tester_references: list[FindingReference] | None = Field(default=None, max_length=20)
+    test_case_id: str | None = Field(default=None, max_length=32)
+
+    @field_validator("title", "title_override")
+    @classmethod
+    def _title_is_one_line(cls, v: str | None, info: ValidationInfo) -> str | None:
+        if v is None:
+            return None
+        v = " ".join(v.split())
+        if not v and info.field_name == "title":
+            raise ValueError("A finding has a title")
+        return v
+
+
+class FindingRemoveIn(BaseModel):
+    # Why the finding is removed, on record: never left blank.
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_said(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Say why the finding is removed")
+        return v
+
+
+class Cvss31In(BaseModel):
+    """A CVSS 3.1 base vector a person rates a finding with; "" takes the
+    rating back."""
+
+    vector: str = Field(default="", max_length=100)
+
+
+class Cvss31Out(BaseModel):
+    """What a CVSS 3.1 base vector scores (POST /cvss31/score)."""
+
+    vector: str
+    score: float
+    severity: Severity
+
+
+class FindingAttachmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    finding_id: _uuid.UUID
+    filename: str
+    content_type: str
+    size: int
+    sha256: str
+    caption: str
+    created_at: datetime
+    # Who attached it, by name ("" for a client viewer).
+    uploaded_by_name: str = ""
+
+
+class ImportExampleOut(BaseModel):
+    """One result of an imported file, named: its title, where it is and, for
+    one that was not imported, why."""
+
+    title: str
+    where: str = ""
+    why: str = ""
+    finding_id: _uuid.UUID | None = None
+
+
+class FindingImportOut(BaseModel):
+    """What an import did (POST /targets/{id}/findings/import): how many
+    results the file held and where each went, with up to twenty examples of
+    each kind."""
+
+    tool: str
+    filename: str
+    sha256: str
+    parsed: int
+    imported: int
+    already_known: int
+    not_this_target: int
+    refused: int
+    imported_examples: list[ImportExampleOut] = Field(default_factory=list)
+    already_known_examples: list[ImportExampleOut] = Field(default_factory=list)
+    not_this_target_examples: list[ImportExampleOut] = Field(default_factory=list)
+    refused_examples: list[ImportExampleOut] = Field(default_factory=list)
+    # The hosts the file named that are not this target's, most frequent first.
+    other_hosts: list[str] = Field(default_factory=list)
 
 
 # ── Phase 4: Focus Scan — spec ingest & Function Catalog ─────────────────────

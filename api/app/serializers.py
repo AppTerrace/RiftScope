@@ -183,6 +183,10 @@ def finding_out(finding, viewer=None):
         triage.ALLOWED_TRANSITIONS.get(finding.status, set()), key=lambda s: order[s]
     )
     out.lead = triage.is_lead(finding.status, finding.confidence, finding.is_manual)
+    # Which of its text a person may change (app/finding_text.py).
+    from app import finding_text
+
+    out.editable_fields = list(finding_text.editable_fields(finding))
     fn = finding.catalog_function
     if fn is not None:
         out.trace = FindingTraceOut(
@@ -344,6 +348,8 @@ def finding_row_out(
         last_seen_by=run_ref_out(last_seen_by),
         last_retest_at=finding.last_retest_at,
         retest_reproduced=finding.retest_reproduced,
+        title_override=finding.title_override or "",
+        source_tool=finding.source_tool or "",
     )
 
 

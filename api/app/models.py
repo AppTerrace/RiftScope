@@ -860,7 +860,90 @@ class Finding(TimestampMixin, Base):
         ForeignKey("suppression_rules.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
+    # What a person adds to a finding (app/routers/finding_work.py). On an
+    # engine's finding these stand beside what the engine observed, which
+    # nobody rewrites: its title, evidence and proof stay as they were filed.
+    # A title a person gives an engine's finding; "" shows the engine's own.
+    title_override: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
+    steps_to_reproduce: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+    impact: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # A fix a tester wrote. Where set, reports print it in place of the
+    # generated advice and say who it is by (app/reporting/mitigation.py).
+    tester_remediation: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+    # ``{"title", "url"}`` each; a short list.
+    tester_references: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    # The testing-guide case it belongs to: an id of app/methodology.py's
+    # CATALOG ("WSTG-INPV-05"), or "".
+    test_case_id: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="", server_default=""
+    )
+    # A CVSS 3.1 rating a person gave it. The engine's own vector
+    # (``cvss_vector``) follows the engine and is left as it is.
+    person_cvss3_vector: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="", server_default=""
+    )
+    person_cvss3_score: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0"
+    )
+    # An imported finding (app/imports/): the tool whose result it is ("burp",
+    # "zap", "nuclei", "nessus") and who imported it. It is a person's entry
+    # (``is_manual``), never one the engine established.
+    source_tool: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="", server_default=""
+    )
+    imported_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # Other tools whose imported results named this same finding:
+    # ``{"tool", "at", "by"}`` each, one entry a tool.
+    also_reported_by: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+
     assignee: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[assignee_id])
+
+    @property
+    def shown_title(self) -> str:
+        """The title a reader is shown: a person's, where they gave one."""
+        return self.title_override or self.title
+
+    @property
+    def cvss3_shown_score(self) -> float:
+        """The CVSS 3.x score a reader is shown: a person's, where they rated it."""
+        return self.person_cvss3_score if self.person_cvss3_vector else self.cvss_score
+
+
+class FindingAttachment(Base):
+    """A file a person attached to a finding as evidence: a screenshot, a
+    document, a recording of traffic. Stored as the project's documents are
+    (bytes and their SHA-256), never changed once written."""
+
+    __tablename__ = "finding_attachments"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    caption: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
+    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    uploaded_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class FindingExchange(Base):
