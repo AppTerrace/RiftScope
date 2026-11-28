@@ -853,6 +853,26 @@ class Renderer:
         self.last_shot = _picture(result.get("shot"))
         return bool(result.get("ran"))
 
+    def holds(self, url: str, names: list[str]) -> list[str] | None:
+        """Load ``url`` and say which of ``names`` the prototype of every
+        object holds once the page's scripts have run: the scan put each in
+        the address as ``__proto__[name]=1`` (app/scanning/
+        prototype_pollution.py). None when the browser could not load the
+        page. Loaded as :meth:`confirm` loads a page: only the document and
+        its own scripts are fetched, each asked of the scan's client. The
+        property is set in the scan's own browser, in a tab that is closed
+        when it has been read."""
+        wanted = [str(n) for n in names if re.fullmatch(r"rs[a-z][0-9a-f]{8}", str(n))][:8]
+        if not wanted:
+            return []
+        result = self._ask_browser({"cmd": "confirm", "url": url, "token": 0, "holds": wanted})
+        self.last_shot = None
+        if not isinstance(result, dict) or result.get("error"):
+            return None
+        self.stats.confirm_loads += 1
+        held = result.get("held")
+        return [name for name in wanted if isinstance(held, list) and name in held]
+
     def shown(self, url: str, markers: list[str], endpoint_path: str) -> dict[str, str] | None:
         """Draw ``url`` as a visitor's browser does and say which of
         ``markers`` — marked values the scan stored through a mutation
@@ -902,11 +922,18 @@ class Renderer:
         values: dict[str, str] | None = None,
         *,
         submit: bool = False,
+        file: dict[str, str] | None = None,
     ) -> dict[str, Any] | None:
         """Load ``url``, find the form that holds ``fields``, type ``values``
         into it and — with ``submit`` — submit it; hand back the form as it
         then stands (``html``, and what each field holds: ``typed``) and the
         request its script made (``request``: method, url, headers, body).
+
+        ``file``: for a form that sends a file — a small file of the scan's
+        own (``name``, ``mime``, ``text``) is chosen in the form's file field
+        before it is submitted, as a visitor chooses one; ``file_field`` then
+        says what that field is called. The file goes nowhere from the
+        browser: the request that would carry it is stopped like any other.
 
         That request is not sent. The browser sends nothing that is not a
         GET, and this is no exception: it is stopped where every other is,
@@ -917,15 +944,20 @@ class Renderer:
 
         None once the browser has failed, or when the page could not be
         loaded or shows no such form."""
-        result = self._ask_browser(
-            {
-                "cmd": "capture",
-                "url": url,
-                "fields": [str(f) for f in fields][:60],
-                "values": {str(k): str(v) for k, v in (values or {}).items()},
-                "submit": bool(submit),
+        command: dict[str, Any] = {
+            "cmd": "capture",
+            "url": url,
+            "fields": [str(f) for f in fields][:60],
+            "values": {str(k): str(v) for k, v in (values or {}).items()},
+            "submit": bool(submit),
+        }
+        if file is not None:
+            command["file"] = {
+                "name": str(file.get("name") or "rs.txt")[:120],
+                "mime": str(file.get("mime") or "text/plain")[:120],
+                "text": str(file.get("text") or "")[:4000],
             }
-        )
+        result = self._ask_browser(command)
         if not isinstance(result, dict):
             return None
         self.stats.capture_loads += 1

@@ -296,6 +296,13 @@ class ApiFunction:
     # A person said this function, sent by POST, only reads: the read-only
     # probes may send it a body without the destructive authorization.
     reads_only: bool = False
+    # The media type its specification states for a body whose fields the
+    # catalog does not hold ("" = none stated, or one whose fields it holds):
+    # an XML body is sent whole (app/scanning/xml_entities.py).
+    media: str = ""
+    # A person said this function hands what it is sent to a language model
+    # (app/scanning/prompt_canary.py).
+    takes_prompt: bool = False
 
     @property
     def placeholders(self) -> tuple[str, ...]:
@@ -343,6 +350,8 @@ def functions_of(scoped: Sequence[Any]) -> list[ApiFunction]:
         )
         bodies = ep.get("bodies")
         bodies = bodies if isinstance(bodies, Mapping) else {}
+        media = ep.get("media")
+        media = media if isinstance(media, Mapping) else {}
         for method in methods:
             if method not in _METHODS or (method, path) in seen:
                 continue
@@ -365,6 +374,8 @@ def functions_of(scoped: Sequence[Any]) -> list[ApiFunction]:
                     tuple(fields) if method in _SENDABLE_WRITES else (),
                     readable=_READS in methods,
                     reads_only=method == "POST" and "POST" in (ep.get("reads_only") or ()),
+                    media=str(media.get(method) or "")[:100] if method in _SENDABLE_WRITES else "",
+                    takes_prompt=method != "DELETE" and method in (ep.get("takes_prompt") or ()),
                 )
             )
     return out
@@ -448,7 +459,7 @@ def sample(name: str) -> str:
 
 
 def _left_alone(
-    client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: DestructiveClass
+    client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: attacks.Tested
 ) -> bool:
     """Whether ``fn`` is not to be asked for at all: under an excluded path,
     or named for what asking for it does."""
@@ -465,7 +476,7 @@ def _left_alone(
     return False
 
 
-def _note_writes(client: ScopedHttpClient, fn: ApiFunction, test_class: DestructiveClass) -> None:
+def _note_writes(client: ScopedHttpClient, fn: ApiFunction, test_class: attacks.Tested) -> None:
     """Says once per run and class that the functions that write were left."""
     state = attacks.state_of(client)
     left = state.done.setdefault(f"{test_class.value} left", set())
@@ -1398,7 +1409,7 @@ def _held(client: ScopedHttpClient, fn: ApiFunction, url: str) -> dict[str, Any]
 
 
 def _writable(
-    client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: DestructiveClass
+    client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: attacks.Tested
 ) -> _Write | None:
     """``fn`` ready to be written to, or None when it is not sent: a DELETE,
     a body the specification does not state, a path that names an object, a
@@ -1454,7 +1465,7 @@ def _writable(
     return write
 
 
-def _put_back(client: ScopedHttpClient, write: _Write, test_class: DestructiveClass) -> None:
+def _put_back(client: ScopedHttpClient, write: _Write, test_class: attacks.Tested) -> None:
     """Send the function the body its path first showed, where a test may
     have changed it and the path could be read."""
     if not write.changed:

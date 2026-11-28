@@ -1474,6 +1474,8 @@ class CatalogFunctionOut(BaseModel):
     status: CatalogFunctionStatus
     # A person said this function, sent by POST, only reads.
     reads_only: bool = False
+    # A person said this function hands what it is sent to a language model.
+    takes_prompt: bool = False
     created_at: datetime
 
 
@@ -1617,6 +1619,9 @@ class CatalogFunctionUpdateIn(BaseModel):
     # A person's word that a function sent by POST only reads: the read-only
     # probes may then send it a body without the destructive authorization.
     reads_only: bool | None = None
+    # A person's word that a function takes a prompt: a scan with both keys
+    # then sends it the fixed instructions of app/scanning/prompt_canary.py.
+    takes_prompt: bool | None = None
 
 
 class CatalogApproveIn(BaseModel):

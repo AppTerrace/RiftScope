@@ -1158,6 +1158,16 @@ class CatalogFunction(TimestampMixin, Base):
     )
     reads_only_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     reads_only_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A person's word that this function hands what it is sent to a language
+    # model (a chat, an assistant, a "summarize this"): a scan that carries
+    # both keys then sends it three fixed instructions that ask for a made-up
+    # word and nothing else (app/scanning/prompt_canary.py). False for every
+    # function nobody said it of.
+    takes_prompt: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    takes_prompt_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    takes_prompt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     spec: Mapped[SpecDocument] = relationship(back_populates="functions")
 

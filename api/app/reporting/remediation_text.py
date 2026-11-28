@@ -23,6 +23,297 @@ STRINGS: dict[str, dict[str, str]] = {
     "res.verify": {"en": "Verify the fix", "id": "Verifikasi perbaikan"},
     "res.expect": {"en": "Expect", "id": "Hasil yang diharapkan"},
     "res.engine_advice": {"en": "Scan engine's advice", "id": "Saran mesin pemindai"},
+    # ── XML external entities ────────────────────────────────────────────────
+    "mit.xxe.title": {
+        "en": "Stop the XML parser from resolving external entities",
+        "id": "Hentikan parser XML menyelesaikan entitas eksternal",
+    },
+    "mit.xxe.short_body": {
+        "en": "At the gateway, refuse a request body that holds <!DOCTYPE or <!ENTITY where "
+        "the format does not need one.",
+        "id": "Di gateway, tolak isi permintaan yang memuat <!DOCTYPE atau <!ENTITY bila "
+        "formatnya tidak memerlukannya.",
+    },
+    "mit.xxe.short_upload": {
+        "en": "Refuse uploaded SVG and XML files that hold <!DOCTYPE or <!ENTITY until "
+        "whatever opens them is fixed, and let that process reach no address outside the "
+        "host.",
+        "id": "Tolak berkas SVG dan XML unggahan yang memuat <!DOCTYPE atau <!ENTITY sampai "
+        "komponen yang membukanya diperbaiki, dan jangan izinkan proses itu menjangkau alamat "
+        "di luar host.",
+    },
+    "mit.xxe.permanent": {
+        "en": "Switch off document type declarations and external entities in the XML "
+        "parser — most libraries have one setting for each (disallow-doctype-decl, "
+        "external-general-entities, resolve_entities=False) — or use a parser that refuses "
+        "them by default. This holds for every component that opens XML: an importer, a "
+        "thumbnailer, a document converter.",
+        "id": "Matikan deklarasi tipe dokumen dan entitas eksternal pada parser XML — "
+        "kebanyakan pustaka punya satu pengaturan untuk masing-masing (disallow-doctype-decl, "
+        "external-general-entities, resolve_entities=False) — atau gunakan parser yang "
+        "menolaknya secara bawaan. Ini berlaku untuk setiap komponen yang membuka XML: "
+        "pengimpor, pembuat gambar mini, pengonversi dokumen.",
+    },
+    "mit.xxe.action": {
+        "en": "Disable DTDs and external entities in the XML parser.",
+        "id": "Nonaktifkan DTD dan entitas eksternal pada parser XML.",
+    },
+    "mit.xxe.expect": {
+        "en": "The document is refused, or the entity is not replaced: the host's name is "
+        "not in the answer.",
+        "id": "Dokumen ditolak, atau entitas tidak diganti: nama host tidak muncul dalam jawaban.",
+    },
+    # ── Prototype pollution ──────────────────────────────────────────────────
+    "mit.prototype.title": {
+        "en": "Stop a visitor's input from reaching the prototype of every object",
+        "id": "Cegah masukan pengunjung mencapai prototipe semua objek",
+    },
+    "mit.prototype.short_page": {
+        "en": "Freeze the prototype early in the page (Object.freeze(Object.prototype)) "
+        "where its scripts allow it, and add a content security policy that refuses inline "
+        "script, so that a polluted property cannot become running script.",
+        "id": "Bekukan prototipe di awal halaman (Object.freeze(Object.prototype)) bila "
+        "skripnya memungkinkan, dan tambahkan content security policy yang menolak skrip "
+        "inline, agar properti yang tercemar tidak dapat menjadi skrip yang berjalan.",
+    },
+    "mit.prototype.short_server": {
+        "en": "Refuse a request body that holds the keys __proto__, constructor or "
+        "prototype at the gateway or in a first middleware, and restart the process to clear "
+        "what was already set.",
+        "id": "Tolak isi permintaan yang memuat kunci __proto__, constructor, atau prototype "
+        "di gateway atau di middleware pertama, dan mulai ulang proses untuk menghapus yang "
+        "sudah telanjur diatur.",
+    },
+    "mit.prototype.permanent": {
+        "en": "Do not copy keys from input into an object as they come. Validate input "
+        "against a schema that lists the fields it may hold, copy into objects made with "
+        "Object.create(null) or into a Map, and update the merge, clone, path-setting or "
+        "query-string library to a release that refuses those keys. On Node.js, start with "
+        "--disable-proto=delete.",
+        "id": "Jangan salin kunci dari masukan ke objek begitu saja. Validasi masukan dengan "
+        "skema yang mencantumkan field yang boleh ada, salin ke objek yang dibuat dengan "
+        "Object.create(null) atau ke Map, dan perbarui pustaka merge, clone, penyetel path, "
+        "atau query-string ke rilis yang menolak kunci tersebut. Pada Node.js, jalankan "
+        "dengan --disable-proto=delete.",
+    },
+    "mit.prototype.action": {
+        "en": "Refuse the keys __proto__, constructor and prototype in input.",
+        "id": "Tolak kunci __proto__, constructor, dan prototype pada masukan.",
+    },
+    "mit.prototype.expect_page": {
+        "en": "Open the page with ?__proto__[rstest]=1 in its address and evaluate "
+        "({}).rstest in the browser's console: it is undefined.",
+        "id": "Buka halaman dengan ?__proto__[rstest]=1 pada alamatnya dan evaluasi "
+        "({}).rstest di konsol peramban: hasilnya undefined.",
+    },
+    "mit.prototype.expect_server": {
+        "en": "The body is refused (a 4xx answer), and a later answer carries no property rstest.",
+        "id": "Isi permintaan ditolak (jawaban 4xx), dan jawaban berikutnya tidak memuat "
+        "properti rstest.",
+    },
+    # ── Resource limits ──────────────────────────────────────────────────────
+    "mit.limits.title": {
+        "en": "Set a ceiling on what one request may ask for",
+        "id": "Tetapkan batas atas untuk apa yang boleh diminta satu permintaan",
+    },
+    "mit.limits.short_page": {
+        "en": "Cap '{param}' at the gateway or in a first middleware: a larger value is cut "
+        "to the largest page size, or refused.",
+        "id": "Batasi '{param}' di gateway atau di middleware pertama: nilai yang lebih "
+        "besar dipotong ke ukuran halaman terbesar, atau ditolak.",
+    },
+    "mit.limits.short_graphql": {
+        "en": "Refuse queries past a size at the gateway (bytes, and a count of opening "
+        "braces and of aliases) until limits are set in the GraphQL server itself.",
+        "id": "Tolak kueri yang melampaui ukuran tertentu di gateway (byte, serta jumlah "
+        "kurung kurawal pembuka dan alias) sampai batas ditetapkan di server GraphQL itu "
+        "sendiri.",
+    },
+    "mit.limits.permanent": {
+        "en": "Give every list a default and a largest page size on the server, with a "
+        "LIMIT in every list query, and page through the rest with a cursor. For GraphQL, "
+        "validate before running: a maximum depth, a maximum number of aliases and fields, "
+        "and a cost budget for a query. Count attempts by what a request asks, not by "
+        "request.",
+        "id": "Beri setiap daftar ukuran halaman bawaan dan terbesar di server, dengan "
+        "LIMIT pada setiap kueri daftar, dan telusuri sisanya dengan kursor. Untuk GraphQL, "
+        "validasi sebelum menjalankan: kedalaman maksimum, jumlah maksimum alias dan field, "
+        "serta anggaran biaya per kueri. Hitung percobaan berdasarkan apa yang diminta, "
+        "bukan per permintaan.",
+    },
+    "mit.limits.action": {
+        "en": "Enforce a maximum page size, query depth and alias count on the server.",
+        "id": "Terapkan ukuran halaman, kedalaman kueri, dan jumlah alias maksimum di server.",
+    },
+    "mit.limits.expect_page": {
+        "en": "The answer is no larger than the largest page allows, or the value is "
+        "refused with a 4xx answer.",
+        "id": "Jawaban tidak lebih besar dari yang diizinkan halaman terbesar, atau nilainya "
+        "ditolak dengan jawaban 4xx.",
+    },
+    "mit.limits.expect_graphql": {
+        "en": "A query past the limit (more aliases, deeper nesting) is answered with an "
+        "error and no data.",
+        "id": "Kueri yang melewati batas (alias lebih banyak, sarang lebih dalam) dijawab "
+        "dengan galat dan tanpa data.",
+    },
+    # ── Serialized objects ───────────────────────────────────────────────────
+    "mit.serialized.title": {
+        "en": "Stop handing the visitor a serialized object in '{name}'",
+        "id": "Berhenti memberikan objek terserialisasi kepada pengunjung di '{name}'",
+    },
+    "mit.serialized.short": {
+        "en": "Sign the value and verify the signature before it is read (for ASP.NET: "
+        "keep enableViewStateMac on and the machine key secret), and reject a value whose "
+        "signature does not match.",
+        "id": "Tanda tangani nilainya dan verifikasi tanda tangan sebelum dibaca (untuk "
+        "ASP.NET: biarkan enableViewStateMac aktif dan rahasiakan machine key), dan tolak "
+        "nilai yang tanda tangannya tidak cocok.",
+    },
+    "mit.serialized.permanent": {
+        "en": "Keep the state on the server and give the visitor an identifier, or exchange "
+        "plain data (JSON) checked against a schema instead of a native serialized object. "
+        "Where a native format must stay, restrict the classes the deserializer may create.",
+        "id": "Simpan state di server dan beri pengunjung sebuah pengenal, atau pertukarkan "
+        "data biasa (JSON) yang diperiksa dengan skema alih-alih objek terserialisasi "
+        "bawaan. Bila format bawaan harus dipertahankan, batasi kelas yang boleh dibuat "
+        "deserializer.",
+    },
+    "mit.serialized.action": {
+        "en": "Replace the serialized object in '{name}' with signed, plain data.",
+        "id": "Ganti objek terserialisasi di '{name}' dengan data biasa yang ditandatangani.",
+    },
+    "mit.serialized.expect": {
+        "en": "The page no longer hands out the serialized value, or the value carries a "
+        "signature that is checked.",
+        "id": "Halaman tidak lagi memberikan nilai terserialisasi, atau nilainya membawa "
+        "tanda tangan yang diperiksa.",
+    },
+    # ── Storage addresses ────────────────────────────────────────────────────
+    "mit.storage.title": {
+        "en": "Check each storage address the site names",
+        "id": "Periksa setiap alamat penyimpanan yang disebut situs",
+    },
+    "mit.storage.short": {
+        "en": "For each bucket or container: confirm it still exists and is yours, and "
+        "that it neither lists its contents nor takes a write from an anonymous caller.",
+        "id": "Untuk setiap bucket atau kontainer: pastikan masih ada dan milik Anda, serta "
+        "tidak menampilkan daftar isinya maupun menerima penulisan dari pemanggil anonim.",
+    },
+    "mit.storage.permanent": {
+        "en": "Block public access at the account level and grant read only to the objects "
+        "that need it. Remove from pages and scripts the addresses that are no longer used, "
+        "and keep an inventory of storage that is named in public.",
+        "id": "Blokir akses publik di tingkat akun dan beri izin baca hanya pada objek yang "
+        "memerlukannya. Hapus dari halaman dan skrip alamat yang tidak lagi dipakai, dan "
+        "simpan inventaris penyimpanan yang disebut di muka umum.",
+    },
+    "mit.storage.action": {
+        "en": "Review the access settings of each storage address named.",
+        "id": "Tinjau pengaturan akses setiap alamat penyimpanan yang disebut.",
+    },
+    "mit.storage.expect": {
+        "en": "Only the storage addresses still in use are named.",
+        "id": "Hanya alamat penyimpanan yang masih dipakai yang disebut.",
+    },
+    # ── Names that lead nowhere ──────────────────────────────────────────────
+    "mit.dangling.title": {
+        "en": "Find out what {host} points at, and remove the record or the reference",
+        "id": "Cari tahu ke mana {host} mengarah, lalu hapus record atau rujukannya",
+    },
+    "mit.dangling.short": {
+        "en": "Look up the name's record now. Where it is an alias of a resource that is "
+        "gone, remove the record today — or claim the resource again before someone else "
+        "does.",
+        "id": "Periksa record nama itu sekarang. Bila ia alias dari sumber daya yang sudah "
+        "tidak ada, hapus record-nya hari ini — atau klaim kembali sumber daya itu sebelum "
+        "orang lain melakukannya.",
+    },
+    "mit.dangling.permanent": {
+        "en": "Keep an inventory of DNS records that point outside the organization, and "
+        "remove a record before the thing it points at is deleted, not after. Remove the "
+        "reference from the page where the name is simply gone.",
+        "id": "Simpan inventaris record DNS yang mengarah ke luar organisasi, dan hapus "
+        "record sebelum hal yang ditujunya dihapus, bukan sesudahnya. Hapus rujukan dari "
+        "halaman bila namanya memang sudah tidak ada.",
+    },
+    "mit.dangling.action": {
+        "en": "Remove the dangling DNS record or the reference to {host}.",
+        "id": "Hapus record DNS yang menggantung atau rujukan ke {host}.",
+    },
+    "mit.dangling.expect": {
+        "en": "No alias of a resource that no longer exists: the name resolves to "
+        "something you run, or is no longer referenced.",
+        "id": "Tidak ada alias ke sumber daya yang sudah tidak ada: nama itu mengarah ke "
+        "sesuatu yang Anda jalankan, atau tidak lagi dirujuk.",
+    },
+    # ── A target's own AI feature ────────────────────────────────────────────
+    "mit.prompt.title": {
+        "en": "Do not let text the model is given decide what the feature does",
+        "id": "Jangan biarkan teks yang diberikan ke model menentukan apa yang dilakukan fitur",
+    },
+    "mit.prompt.short": {
+        "en": "Take away what the feature does not need: tools it may call, data it may "
+        "read, and anything of its answer that is acted on without a person or a check in "
+        "code.",
+        "id": "Cabut apa yang tidak dibutuhkan fitur: alat yang boleh dipanggilnya, data "
+        "yang boleh dibacanya, dan bagian jawabannya yang ditindaklanjuti tanpa orang atau "
+        "pemeriksaan dalam kode.",
+    },
+    "mit.prompt.permanent": {
+        "en": "Treat the model's answer as untrusted and its input as able to instruct it. "
+        "Keep the feature's own instructions apart from the visitor's text, mark text that "
+        "is data as data, and decide in code — not in the prompt — what the feature may do, "
+        "for whom, and what of its answer is shown or acted on. Give it no tool and no data "
+        "the asking account may not use itself.",
+        "id": "Perlakukan jawaban model sebagai tidak tepercaya dan masukannya sebagai "
+        "sesuatu yang dapat memberi perintah. Pisahkan instruksi fitur dari teks pengunjung, "
+        "tandai teks yang berupa data sebagai data, dan putuskan di dalam kode — bukan di "
+        "prompt — apa yang boleh dilakukan fitur, untuk siapa, dan bagian jawabannya yang "
+        "ditampilkan atau ditindaklanjuti. Jangan beri alat atau data yang tidak boleh "
+        "dipakai sendiri oleh akun yang bertanya.",
+    },
+    "mit.prompt.action": {
+        "en": "Enforce in code what the AI feature may do; do not rely on its prompt.",
+        "id": "Terapkan dalam kode apa yang boleh dilakukan fitur AI; jangan andalkan prompt.",
+    },
+    "mit.prompt.expect": {
+        "en": "Run a scan with both keys again: an instruction inside a document the "
+        "feature is asked to summarize is no longer followed. What the feature may do is "
+        "bounded in code whatever it is told.",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci: instruksi di dalam dokumen yang "
+        "diminta untuk diringkas tidak lagi diikuti. Apa yang boleh dilakukan fitur dibatasi "
+        "dalam kode apa pun yang diperintahkan kepadanya.",
+    },
+    # ── An upload taken, and not found again ─────────────────────────────────
+    "mit.uploadkept.title": {
+        "en": "Refuse uploads by type, and find the files that were taken",
+        "id": "Tolak unggahan berdasarkan tipe, dan temukan berkas yang telah diterima",
+    },
+    "mit.uploadkept.short": {
+        "en": "Find where the uploaded files went and remove them. Make sure that folder "
+        "is not served by the web server and that nothing in it is run.",
+        "id": "Temukan ke mana berkas unggahan itu pergi dan hapus. Pastikan folder itu "
+        "tidak disajikan server web dan tidak ada isinya yang dijalankan.",
+    },
+    "mit.uploadkept.permanent": {
+        "en": "Allow only the file types the function needs, decided from the file itself "
+        "and not from its name; give the stored file a name of the server's own; cap its "
+        "size; and keep uploads outside the web root or in object storage served from "
+        "another domain.",
+        "id": "Izinkan hanya tipe berkas yang dibutuhkan fungsi, ditentukan dari isi berkas "
+        "dan bukan dari namanya; beri berkas tersimpan nama buatan server; batasi ukurannya; "
+        "dan simpan unggahan di luar web root atau di object storage yang disajikan dari "
+        "domain lain.",
+    },
+    "mit.uploadkept.action": {
+        "en": "Allowlist upload types and store uploads outside the web root.",
+        "id": "Buat daftar izin tipe unggahan dan simpan unggahan di luar web root.",
+    },
+    "mit.uploadkept.expect": {
+        "en": "A 4xx answer: a file named as a script is refused.",
+        "id": "Jawaban 4xx: berkas bernama skrip ditolak.",
+    },
     # ── Shared verification steps ────────────────────────────────────────────
     "mit.verify.retest": {
         "en": "Use Retest on the finding. RiftScope re-runs this one check and closes the "

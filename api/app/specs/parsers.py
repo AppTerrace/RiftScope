@@ -190,6 +190,9 @@ def _fit_params(params: list[dict]) -> list[dict]:
         fitted = {"name": name, "in": where, "required": bool(p.get("required"))}
         if where in BODY_PLACES and not (where == IN_BODY and name == "body" and "type" not in p):
             _fit_field(p, fitted)
+        elif where == IN_BODY and _XML_MEDIA.match(_media_kind(p.get("media"))):
+            # A body whose fields are not stated, and that is stated as XML.
+            fitted["media"] = _media_kind(p.get("media"))
         out.append(fitted)
         if len(out) >= MAX_PARAMS:
             break
@@ -319,6 +322,14 @@ def _openapi_params(raw: list) -> list[dict]:
 
 
 _UNKNOWN_BODY = {"name": "body", "in": IN_BODY, "required": True}
+# A body that is an XML document: its media type is kept with the body
+# ("media"), since its fields are not.
+_XML_MEDIA = re.compile(r"^(?:application|text)/(?:[\w.+-]{0,60}\+)?xml$")
+
+
+def _media_kind(media: object) -> str:
+    """A media type as it is compared: without its parameters, lower-case."""
+    return _scalar(media).split(";")[0].strip().lower()[:100]
 
 
 def _resolved(schema: object, doc: dict, seen: frozenset[str] = frozenset()) -> dict:
@@ -451,13 +462,27 @@ def _openapi_body(op: dict, doc: dict, own: list) -> list[dict]:
                     fields = _schema_fields(raw.get("schema"), doc, where)
                     if fields:
                         return fields
+            # No JSON and no form: where the body is stated as XML, its media
+            # type is kept — the document is then known for what it is, though
+            # not field by field.
+            xml = next((k for m in list(content)[:20] if _XML_MEDIA.match(k := _media_kind(m))), "")
+            if xml:
+                return [{**_UNKNOWN_BODY, "media": xml}]
         return [dict(_UNKNOWN_BODY)]
     fields = []
+    consumed = [_media_kind(m) for m in (op.get("consumes") or doc.get("consumes") or [])[:20]]
+    xml_only = next((k for k in consumed if _XML_MEDIA.match(k)), "")
+    if any(k == "application/json" or k.endswith("+json") for k in consumed):
+        xml_only = ""
     for p in own:
         if not isinstance(p, dict):
             continue
         where = _scalar(p.get("in"))
         if where == "body":  # Swagger 2: one parameter, its schema the body's
+            if xml_only:
+                # Taken as XML and as nothing else: its fields are not sent
+                # as the fields of a JSON document.
+                return [{**_UNKNOWN_BODY, "media": xml_only}]
             return _schema_fields(p.get("schema"), doc, IN_BODY) or [dict(_UNKNOWN_BODY)]
         if where == "formData":
             if _scalar(p.get("type")) == "file":
@@ -653,6 +678,11 @@ def _postman_body(body: object) -> list[dict]:
             fields = _json_fields(doc)
             if fields:
                 return fields
+        options = body.get("options")
+        said = options.get("raw") if isinstance(options, dict) else None
+        language = _scalar(said.get("language")) if isinstance(said, dict) else ""
+        if language.lower() == "xml" or raw.lstrip()[:5].lower() == "<?xml":
+            return [{**_UNKNOWN_BODY, "media": "application/xml"}]
         return [dict(_UNKNOWN_BODY)]
     if mode == "urlencoded":
         pairs = body.get("urlencoded")
@@ -799,6 +829,8 @@ def _har_body(post: object) -> list[dict]:
             if name
         ]
         return fields or [dict(_UNKNOWN_BODY)]
+    if _XML_MEDIA.match(kind):
+        return [{**_UNKNOWN_BODY, "media": kind}]
     return [dict(_UNKNOWN_BODY)] if kind or text else []
 
 

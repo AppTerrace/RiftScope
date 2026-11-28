@@ -48,8 +48,11 @@ from app.scanning import (
     place_probes,
     places,
     proof,
+    prototype_pollution,
+    resource_limits,
     session_checks,
     target_settings,
+    write_tactics,
     xss_confirm,
     zap,
     zap_rules,
@@ -333,6 +336,9 @@ def estimate_requests(
                 # The browser is asked whether a reflection it finds runs, and
                 # whether a page's own script writes a parameter as markup.
                 total += xss_confirm.request_bound() + dom_xss.request_bound()
+                # …and whether a page's script lets its address set a
+                # property of every object.
+                total += prototype_pollution.request_bound()
         # The per-page checks on what it found, and its discovered parameters.
         total += per_url * (crawl_pages + crawl_others)
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
@@ -1141,6 +1147,52 @@ def build_plan(
                 held_back=mutations_held_back,
             )
         )
+        notes.append(
+            "GraphQL limits: where the schema is known, one query nested "
+            f"{resource_limits.DEPTH} levels deep along fields that lead back to their own "
+            f"type, and one that asks __typename under {resource_limits.ALIASES} aliases, "
+            "are each sent once and held against a shallow query — to see whether the "
+            "endpoint sets a limit. Queries only; nothing is repeated"
+        )
+    if TestClass.INJECTION_PROBES in checks:
+        notes.append(
+            "Page sizes: a list's page-size parameter (limit, per_page, size, page_size, "
+            "count, top, first) is asked as it is, with ten times that size, and once with "
+            f"{resource_limits.MOST:,}, and the items in each answer are counted — three "
+            "GETs a parameter, one answer each, cut by the scanner at its usual limit for a "
+            "body. Nothing is repeated to look for a rate limit"
+        )
+    if write_tactics.planned(checks, destructive_classes) and not flow_plan:
+        # The state-changing tactics of the injection probes
+        # (scanning/write_tactics.py): the bodies of requests that write.
+        # Only in a plan that attacks: one that holds both keys for its
+        # input tests or its mutations alone attacks nothing else.
+        write_functions = api_attacks.functions_of(scoped) if scoped else []
+        pages_attacked = (
+            1
+            + len(scoped)
+            + (cfg.crawl_max_pages + crawling.others_cap(cfg.crawl_max_pages) if run_crawl else 0)
+            + len(given_pages)
+        )
+        write_bound = write_tactics.request_bound(
+            functions=sum(
+                1 for f in write_functions if f.method in ("POST", "PUT", "PATCH") and f.body
+            ),
+            # The attack classes read each page once between them, and that
+            # is in their part of the estimate; where none of the plan's is
+            # in this build, these tactics read the pages.
+            page_reads=0
+            if any(destructive_checks.is_implemented(d) for d in destructive_classes)
+            else attacks.page_reads(pages_attacked),
+        )
+        est += write_bound
+        notes.extend(
+            write_tactics.plan_notes(
+                prompts=[f"{f.method} {f.path}" for f in write_functions if f.takes_prompt],
+                listener=oob_available,
+                bound=write_bound,
+            )
+        )
     if run_inputs:
         posted = sum(1 for f in input_plan.get("forms") or [] if input_tests.is_post(f))
         own_values = sum(
@@ -1317,6 +1369,14 @@ def build_plan(
                 "parameter each was seen to pass on, to see whether the page's own script "
                 "writes it into the document. GET only, in the scanner's browser"
             )
+            notes.append(
+                "Prototype pollution in the page is looked for there as well: up to "
+                f"{prototype_pollution.MAX_PAGES} pages (each kind of page once) are loaded "
+                f"{prototype_pollution.LOADS_PER_PAGE} times with __proto__[…]=1 — then "
+                "constructor[prototype][…]=1 — in the query and after the #, and the browser "
+                "is asked whether every object then has that property. GET only; the "
+                "property is set in the scanner's browser and nowhere else"
+            )
     elif render and run_crawl:
         notes.append("Crawl: pages are not rendered — no browser is installed on this host")
     elif render and not crawl:
@@ -1393,6 +1453,10 @@ def build_plan(
             )
             if proves:
                 attack += proof.MAX_PROOFS_PER_RUN * proof.REQUESTS
+            if run_render and DestructiveClass.FILE_UPLOAD_ABUSE in runnable:
+                # An upload form its page's script sends is read in the scan's
+                # browser: one load of its page a form, and what that asks for.
+                attack += attacks.MAX_UPLOAD_FORMS * rendering.MAX_REQUESTS_PER_PAGE
             notes.append(
                 f"Destructive: {len(runnable)} authorized attack class(es) — "
                 + ", ".join(d.value.replace("_", " ") for d in runnable)
