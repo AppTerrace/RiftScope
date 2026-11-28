@@ -284,7 +284,7 @@ def test_objects_served_to_any_account_by_number_are_found_and_owned_ones_are_no
     f = found[0]
     assert f.title == "Objects of other accounts are served by number ('id')"
     # The objects say whose they are, and they are not all the caller's.
-    assert (f.severity, f.confidence) == (Severity.HIGH, Confidence.HIGH)
+    assert (f.severity, f.confidence) == (Severity.MEDIUM, Confidence.HIGH)
     assert "email" in f.evidence and "user_id" in f.evidence
     # Field names, never what was in them.
     for person in ("ada@example.test", "ben@example.test", "5550102", "Ben"):

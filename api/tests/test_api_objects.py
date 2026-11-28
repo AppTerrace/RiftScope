@@ -193,7 +193,7 @@ def test_a_password_set_by_another_account_is_found_and_set_back(api) -> None:
     takeover = [f for f in found if "password" in f.title]
     (finding,) = takeover
     assert finding.title == "API function lets one account set another account's password"
-    assert (finding.severity, finding.cwe) == (Severity.CRITICAL, "CWE-639")
+    assert (finding.severity, finding.cwe) == (Severity.HIGH, "CWE-639")
     assert finding.endpoint == "/users/{username}/password"
     assert "Set back; the account signs in again." in finding.evidence
     # Neither password is in what is written of it.

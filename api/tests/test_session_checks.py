@@ -320,7 +320,7 @@ def test_an_account_given_with_a_default_password_is_said_without_a_request() ->
     assert found is not None and found.title == "Account signs in with a default password"
     assert (found.cwe, found.severity, found.confidence) == (
         "CWE-1392",
-        Severity.HIGH,
+        Severity.CRITICAL,
         Confidence.HIGH,
     )
     assert (found.endpoint, found.param) == ("/login.php", "username")
