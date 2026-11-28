@@ -354,6 +354,17 @@ def test_a_session_token_is_not_a_note_for_the_second_step(
     assert _code(forged, totp.code_for(secret, clock["step"])).status_code == 401
 
 
+def test_a_password_step_stops_counting_once_password_sign_in_is_off(
+    client, enrolled, clock, monkeypatch
+) -> None:
+    user, secret, _ = enrolled
+    assert _password(client, user).status_code == 202
+    monkeypatch.setattr(get_settings(), "password_login_enabled", False)
+    r = _code(client, totp.code_for(secret, clock["step"]))
+    assert r.status_code == 401 and r.json()["detail"]["code"] == "second_step_expired"
+    assert client.get("/api/auth/me").status_code == 401
+
+
 # ── Turning it off, new recovery codes, an administrator's reset ────────────
 
 

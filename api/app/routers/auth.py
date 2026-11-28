@@ -216,6 +216,9 @@ def login_second_factor(body: CodeIn, request: Request, response: Response, db: 
     expired = HTTPException(status.HTTP_401_UNAUTHORIZED, _STEP_EXPIRED)
     if pending is None:
         raise expired
+    if pending.method == "password" and not get_settings().password_login_enabled:
+        # Switched off since the password was taken: that first step no longer counts.
+        raise expired
     user = db.get(User, pending.user_id)
     if (
         user is None
