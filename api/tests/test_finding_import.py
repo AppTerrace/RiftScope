@@ -622,9 +622,16 @@ def test_who_may_import_into_which_target(client, db, make_user, login, make_tar
     assert _findings(db, other) == {}
     assert db.scalars(select(AuditLog).where(AuditLog.action == "finding.import")).all() == []
     # Into their own organization's target they may.
-    assert _ok(client, target, BURP)["imported"] == 3
+    out = _ok(client, target, BURP)
+    assert out["imported"] == 3
     client.post("/api/auth/logout")
     assert _import(client, target, BURP).status_code == 401
+
+    # The client reads an imported finding and which tool it came from, not
+    # who on the team imported it.
+    login(make_user(Role.CLIENT_VIEWER, email="reads@client.test", organization_id=org.id))
+    shown = client.get(f"/api/findings/{out['imported_examples'][0]['finding_id']}").json()
+    assert shown["source_tool"] == "burp" and shown["imported_by_name"] == ""
 
 
 def test_a_pipeline_imports_with_a_token_and_the_record_says_so(

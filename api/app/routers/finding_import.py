@@ -25,6 +25,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi import status as http
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_, or_, select
 
 from app import audit, finding_text, imports, triage, uploads
@@ -158,10 +159,22 @@ async def import_findings(
         file, imports.MAX_BYTES, f"The file exceeds {imports.MAX_BYTES // uploads.MB} MB"
     )
     filename = storable(file.filename or "").strip()[:255] or "import"
+    # Parsing is work, and what is parsed is whatever was uploaded: off the
+    # event loop, with the storing that follows it.
+    return await run_in_threadpool(_import, db, target, actor, data, filename, client_ip(request))
+
+
+def _import(
+    db: DbSession, target: Target, actor: User, data: bytes, filename: str, ip: str
+) -> FindingImportOut:
     try:
         parsed = imports.read(data)
     except imports.ImportRefused as e:
         raise HTTPException(http.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    # One import of a target at a time: two at once would each add what the
+    # other was adding. A scan's own writes to the target's findings are not
+    # held up by this lock.
+    db.execute(select(Target.id).where(Target.id == target.id).with_for_update(key_share=True))
 
     tool = parsed.tool
     own = _own_hosts(target)
@@ -226,7 +239,7 @@ async def import_findings(
         entity_id=target.id,
         project_id=target.project_id,
         target_id=target.id,
-        ip=client_ip(request),
+        ip=ip,
         details={
             "tool": tool,
             "filename": filename,

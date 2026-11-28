@@ -776,6 +776,39 @@ def test_a_finding_nobody_added_to_is_printed_as_before(
     assert "Written by the tester" not in page
 
 
+def test_the_pdf_of_the_technical_report_carries_the_figure_and_what_was_written(
+    client, db, make_user, login, make_target
+) -> None:
+    import pypdf
+
+    from app.reporting import pdf
+
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER))
+    made = _manual(
+        client,
+        target,
+        impact="Every order of every customer.",
+        steps_to_reproduce="Ask for order 8 as customer 7.",
+        tester_remediation="Check the owner of the order against the session.",
+    )
+    assert _attach(client, made["id"], "order-8.png", _png(40, 30), "Order 8").status_code == 201
+    _, page, _ = _report(db, target)
+    document = pypdf.PdfReader(io.BytesIO(pdf.html_to_pdf(page)))
+    text = " ".join((p.extract_text() or "") for p in document.pages)
+    text = " ".join(text.split())
+    for said in (
+        "Every order of every customer.",
+        "Ask for order 8 as customer 7.",
+        "Check the owner of the order against the session.",
+        "Order 8",
+        "order-8.png",
+    ):
+        assert said in text, said
+    # The picture itself is in the document, not only its name.
+    assert sum(len(p.images) for p in document.pages) >= 1
+
+
 def test_a_report_prints_so_many_figures_and_lists_the_rest(
     client, db, make_user, login, make_target, monkeypatch
 ) -> None:
