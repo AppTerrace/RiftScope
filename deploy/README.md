@@ -621,6 +621,9 @@ attribute that lists a person's groups, and an ordered list of group → role
 (and organization, for a client viewer or a pinned developer). At each
 sign-in through the provider the first matching row decides; in none of the
 groups, the person is refused. The last active administrator keeps the role.
+The provider must put the groups in the ID token or the assertion: some send
+the claim only for a scope of its own (`RS_OIDC_SCOPES="openid email profile
+groups"`), and Entra ID only once its application is set to emit them.
 
 ## Backup, restore and upgrade
 

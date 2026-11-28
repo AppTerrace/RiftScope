@@ -1,5 +1,6 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { takeSsoReturn } from "@/lib/nav";
@@ -52,7 +53,10 @@ function accepted(body: unknown): Response {
 }
 
 describe("LoginPage · a second factor", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  });
 
   it("asks for the code after the password, and signs in only once it is right", async () => {
     const bodies: unknown[] = [];
@@ -76,6 +80,26 @@ describe("LoginPage · a second factor", () => {
     await userEvent.click(screen.getByRole("button", { name: "Verify" }));
     await vi.waitFor(() => expect(bodies).toEqual([{ code: "123456" }]));
     expect(calls).toEqual(["GET /auth/config", "POST /auth/login", "POST /auth/login/second-factor"]);
+  });
+
+  it("goes on to the page kept before the identity provider, once the code is right", async () => {
+    stubApi((method, path) => {
+      if (path === "/auth/config") return CONFIG;
+      if (method === "POST" && path === "/auth/login/second-factor") return ME;
+      return undefined;
+    });
+    sessionStorage.setItem("rs-sso-return", "/findings?sev=high");
+    renderApp(
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/findings" element={<p>The findings</p>} />
+      </Routes>,
+      { url: "/login?step=code" },
+    );
+    await userEvent.type(screen.getByLabelText("Code"), "123456");
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("The findings")).toBeInTheDocument();
+    expect(sessionStorage.getItem("rs-sso-return")).toBeNull();
   });
 
   it("starts at the code when the identity provider sent the browser back for it", async () => {

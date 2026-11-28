@@ -49,6 +49,8 @@ services:
       RS_OIDC_CLIENT_ID: ${RS_OIDC_CLIENT_ID:-}
       RS_OIDC_CLIENT_SECRET: ${RS_OIDC_CLIENT_SECRET:-}
       RS_OIDC_PROVIDER_NAME: ${RS_OIDC_PROVIDER_NAME:-SSO}
+      # Some providers send the groups claim only for a scope of its own.
+      RS_OIDC_SCOPES: ${RS_OIDC_SCOPES:-openid email profile}
       # Unknown SSO users are refused unless this is on; the role they then get.
       RS_OIDC_AUTO_PROVISION: ${RS_OIDC_AUTO_PROVISION:-false}
       RS_OIDC_DEFAULT_ROLE: ${RS_OIDC_DEFAULT_ROLE:-Developer}

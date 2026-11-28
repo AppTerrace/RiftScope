@@ -8,7 +8,7 @@ import { Button, Field, InfoTip, Input, Skeleton } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import type { AuthConfig, Me, SecondStep } from "@/lib/types";
 import { useDocumentTitle } from "@/lib/useDocumentTitle";
-import { returnPath, stashSsoReturn } from "@/lib/nav";
+import { returnPath, stashSsoReturn, takeSsoReturn } from "@/lib/nav";
 import { useAuth } from "./useAuth";
 
 const SSO_ERRORS: Record<string, string> = {
@@ -61,13 +61,16 @@ export function LoginPage() {
   // browser back here with ?step=code. No session exists until it passes.
   const [step, setStep] = useState<"password" | "code">(params.get("step") === "code" ? "code" : "password");
   const [code, setCode] = useState("");
+  // Sent back here by the identity provider: the page kept before leaving is
+  // where to go once the code is right (useSsoReturn reads it only at "/").
+  const [fromProvider] = useState(() => params.get("step") === "code");
 
-  async function signedIn() {
+  async function signedIn(kept: string | null = null) {
     // Whatever an earlier session cached (it may have been someone else's, ended
     // by expiry rather than sign-out) must not show under this account.
     qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" && q.queryKey[0] !== "auth-config" });
     await refetch();
-    navigate(returnPath(location.state), { replace: true });
+    navigate(kept ?? returnPath(location.state), { replace: true });
   }
 
   async function onSubmit(e: FormEvent) {
@@ -96,7 +99,8 @@ export function LoginPage() {
     setError(null);
     try {
       await api.post<Me>("/auth/login/second-factor", { code });
-      await signedIn();
+      // Taken before the session is read again, which would otherwise spend it.
+      await signedIn(fromProvider ? takeSsoReturn() : null);
     } catch (err) {
       const refused = refusalCode(err);
       if (refused === "second_step_expired" || SSO_ERRORS[refused]) {

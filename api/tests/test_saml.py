@@ -155,6 +155,8 @@ def test_the_compose_files_hand_the_sign_in_settings_to_the_api() -> None:
         "RS_SAML_AUTO_PROVISION",
         "RS_SAML_DEFAULT_ROLE",
         "RS_REQUIRE_SECOND_FACTOR",
+        # The groups claim of some OpenID Connect providers needs a scope of its own.
+        "RS_OIDC_SCOPES",
     )
     root = pathlib.Path(__file__).resolve().parents[2]
     for path in ("compose.yaml", "deploy/docker-compose.coolify.yml"):

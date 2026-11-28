@@ -107,6 +107,7 @@ services:
       RS_OIDC_CLIENT_ID: "${RS_OIDC_CLIENT_ID:-}"
       RS_OIDC_CLIENT_SECRET: "${RS_OIDC_CLIENT_SECRET:-}"
       RS_OIDC_PROVIDER_NAME: "${RS_OIDC_PROVIDER_NAME:-SSO}"
+      RS_OIDC_SCOPES: "${RS_OIDC_SCOPES:-openid email profile}"
       RS_OIDC_AUTO_PROVISION: "${RS_OIDC_AUTO_PROVISION:-false}"
       RS_OIDC_DEFAULT_ROLE: "${RS_OIDC_DEFAULT_ROLE:-Developer}"
       # Single sign-on (SAML 2.0); on when the first three are set.
