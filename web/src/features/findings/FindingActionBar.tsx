@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Ellipsis, RotateCw } from "lucide-react";
+import { ClipboardCheck, Ellipsis, ListChecks, RotateCw } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -16,12 +16,14 @@ import {
   Input,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { UNRESOLVED_STATUSES } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { FindingStatus } from "@/lib/types";
 import { AssignDialog } from "./AssignDialog";
 import { EditFindingDialog, RemoveFindingDialog } from "./EditFindingDialog";
 import { FalsePositiveDialog } from "./FalsePositiveDialog";
 import { TextArea } from "./fields";
+import { RetestDialog } from "./RetestDialog";
 import {
   actionLabel,
   findingPath,
@@ -60,10 +62,11 @@ function otherMoves(a: FindingActions, step: NextStep | null): FindingStatus[] {
 }
 
 /** The finding's actions: ONE main button for the step suggested where it is
- *  (the triage decisions are the Triage area's), "Retest this check" where its
- *  check can be re-run, and the rest under More. The person fixing a finding
- *  starts the fix and claims it; on a finding not started they may claim it
- *  straight away. */
+ *  (the triage decisions are the Triage area's), the retest its kind takes —
+ *  "Retest this check" where its check can be re-run, "Plan a retest" where
+ *  it was found by changing the target — and the rest under More, a retest
+ *  recorded by hand among them. The person fixing a finding starts the fix
+ *  and claims it; on a finding not started they may claim it straight away. */
 export function FindingActionBar({ a }: { a: FindingActions }) {
   const f = a.finding;
   const qc = useQueryClient();
@@ -73,7 +76,13 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
   const [marking, setMarking] = useState(false);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [recording, setRecording] = useState(false);
   const { can } = useAuth();
+  // A plan of its retest, beside the main step, while it is open.
+  const canPlan =
+    a.retestKind === "plan" && a.canRun && !a.pendingPlan && UNRESOLVED_STATUSES.includes(f.status) && step?.kind !== "plan";
+  // A retest done by hand can be recorded for any finding, by those who triage.
+  const canRecord = a.canTriage && step?.kind !== "record";
   // Its text is changed by those who may write findings. Only a finding a
   // person wrote is removed, and by a Lead or an Admin.
   const canEdit = can("findings:write") && (f.editable_fields ?? []).length > 0;
@@ -94,6 +103,8 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
   function run(s: NextStep) {
     if (s.kind === "assign") setAssigning(true);
     else if (s.kind === "retest") a.retest.mutate();
+    else if (s.kind === "plan") a.planRetest.mutate();
+    else if (s.kind === "record") setRecording(true);
     else take(s.to);
   }
 
@@ -113,7 +124,7 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
     }
   };
 
-  const busy = a.patch.isPending || a.decide.isPending || a.rerunning;
+  const busy = a.patch.isPending || a.decide.isPending || a.rerunning || a.planRetest.isPending;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -133,6 +144,7 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
             <DropdownMenuItem onSelect={() => setMarking(true)}>Apply to matching findings…</DropdownMenuItem>
           )}
           {(others.length > 0 || (a.canTriage && f.status === "false_positive")) && <DropdownMenuSeparator />}
+          {canRecord && <DropdownMenuItem onSelect={() => setRecording(true)}>Record retest…</DropdownMenuItem>}
           {canEdit && <DropdownMenuItem onSelect={() => setEditing(true)}>Edit…</DropdownMenuItem>}
           <DropdownMenuItem onSelect={() => void ticket()}>Copy as ticket</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void copyLink()}>Copy link</DropdownMenuItem>
@@ -149,6 +161,11 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
           <RotateCw /> Retest this check
         </Button>
       )}
+      {canPlan && (
+        <Button loading={a.planRetest.isPending} disabled={busy} onClick={() => a.planRetest.mutate()}>
+          <ListChecks /> Plan a retest
+        </Button>
+      )}
       {claimToo && (
         <Button loading={a.decide.isPending} disabled={busy} onClick={a.claimNow}>
           Claim fix
@@ -157,13 +174,23 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
       {step && (
         <Button
           variant="primary"
-          loading={step.kind === "retest" ? a.retest.isPending : a.patch.isPending}
+          loading={
+            step.kind === "retest" ? a.retest.isPending : step.kind === "plan" ? a.planRetest.isPending : a.patch.isPending
+          }
           disabled={busy}
           onClick={() => run(step)}
         >
           {step.kind === "retest" ? (
             <>
               <RotateCw /> Retest this check
+            </>
+          ) : step.kind === "plan" ? (
+            <>
+              <ListChecks /> Plan a retest
+            </>
+          ) : step.kind === "record" ? (
+            <>
+              <ClipboardCheck /> Record retest…
             </>
           ) : step.kind === "assign" ? (
             "Assign to a developer"
@@ -179,6 +206,7 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
       )}
       {editing && <EditFindingDialog finding={f} onClose={() => setEditing(false)} />}
       {removing && <RemoveFindingDialog finding={f} onClose={() => setRemoving(false)} />}
+      {recording && <RetestDialog finding={f} onClose={() => setRecording(false)} />}
     </div>
   );
 }

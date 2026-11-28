@@ -37,6 +37,7 @@ import { IssueTrackerCard } from "./IssueTrackerCard";
 import { actionLabel, nextStep, showsTriage } from "./lifecycle";
 import { AttachmentsPanel, WrittenPanel } from "./PersonPanels";
 import { RemediationCard } from "./RemediationCard";
+import { RetestsPanel } from "./RetestsPanel";
 import { StatusPath } from "./StatusPath";
 import { TriagePanel } from "./TriagePanel";
 import { useFinding, useFindingActions, useFindingHistory, type FindingActions } from "./useFindingActions";
@@ -89,6 +90,8 @@ function nextName(a: FindingActions): string | null {
   const step = nextStep(f, a);
   if (!step) return null;
   if (step.kind === "retest") return "Retest this check";
+  if (step.kind === "plan") return "Plan a retest";
+  if (step.kind === "record") return "Record retest";
   if (step.kind === "assign") return "Assign";
   return actionLabel(f.status, step.to);
 }
@@ -171,7 +174,8 @@ function FindingView({ finding: f }: { finding: Finding }) {
             <IssueTrackerCard finding={f} />
             <FalsePositiveMemory finding={f} />
           </TabsContent>
-          <TabsContent value="history" className="mt-4">
+          <TabsContent value="history" className="mt-4 space-y-4">
+            <RetestsPanel finding={f} />
             <FindingHistory finding={f} />
           </TabsContent>
         </Tabs>

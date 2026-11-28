@@ -1431,6 +1431,11 @@ class FindingOut(BaseModel):
     retest_reproduced: bool | None
     # What the last retest saw (a Nuclei finding's request and answer), or "".
     retest_evidence: str = ""
+    # Who retests it (app/retests.py ``how``): "engine" at the press of a
+    # button, "plan" a person approves, or "person" by hand — and, for a
+    # person's, why the engine cannot.
+    retest_kind: str = ""
+    retest_reason: str = ""
     risk_accepted_until: date | None
     risk_accepted_by: _uuid.UUID | None
     # The client's person the risk was accepted on behalf of, as stated to
@@ -1763,6 +1768,8 @@ class FindingAttachmentOut(BaseModel):
     created_at: datetime
     # Who attached it, by name ("" for a client viewer).
     uploaded_by_name: str = ""
+    # The retest by hand this file is evidence of (null: the finding's own).
+    retest_id: _uuid.UUID | None = None
 
 
 class ImportExampleOut(BaseModel):
@@ -3221,3 +3228,116 @@ class DesignCompareOut(BaseModel):
     # the rules that cannot be tested without one.
     roles_without_account: list[dict[str, Any]] = Field(default_factory=list)
     scanned: bool = False
+
+
+# ── Retests on record, and retest rounds (app/retests.py) ────────────────────
+
+
+class RetestOptionsOut(BaseModel):
+    """How one finding is retested: by the engine at the press of a button,
+    by a plan a person approves, or by a person."""
+
+    # engine | plan | person
+    kind: str
+    # Why the engine cannot, where it is a person's ("" otherwise).
+    reason: str = ""
+    # The finding's retest plan that has not ended, where it has one.
+    pending_scan_id: _uuid.UUID | None = None
+    # Whether a retest by hand may close it, and reopen it, from where it is.
+    can_close: bool = False
+    can_reopen: bool = False
+
+
+class RetestOut(BaseModel):
+    """One retest of one finding, as it is on record."""
+
+    id: _uuid.UUID
+    finding_id: _uuid.UUID
+    # engine | plan | person
+    kind: str
+    # "" (a plan whose scan has not ended) | fixed | still_there | inconclusive
+    outcome: str
+    # A person's: what was done. Otherwise: why there was no verdict.
+    note: str = ""
+    # Who retested, or started it, by name ("" for a client viewer).
+    performed_by_name: str = ""
+    round_id: _uuid.UUID | None = None
+    scan_id: _uuid.UUID | None = None
+    status_before: str = ""
+    status_after: str = ""
+    created_at: datetime
+    finished_at: datetime | None = None
+    attachments: list[FindingAttachmentOut] = Field(default_factory=list)
+
+
+class RetestRoundIn(BaseModel):
+    """Which findings a round is of: a hand-picked set, or those of the
+    project (of one target of it, of one report of it) in the states named.
+    Named no states, a round takes the findings whose fix is claimed — over a
+    report, every finding of it still open (app/retests.py
+    ``default_statuses``)."""
+
+    name: str = Field(default="", max_length=200)
+    target_id: _uuid.UUID | None = None
+    report_id: _uuid.UUID | None = None
+    finding_ids: list[_uuid.UUID] = Field(default_factory=list, max_length=200)
+    statuses: list[FindingStatus] | None = Field(default=None, min_length=1, max_length=11)
+
+
+class RetestRoundItemOut(BaseModel):
+    finding_id: _uuid.UUID
+    target_id: _uuid.UUID
+    target_label: str = ""
+    title: str
+    severity: Severity
+    cwe: str = ""
+    endpoint: str = ""
+    param: str = ""
+    # engine | plan | person
+    kind: str
+    # waiting | running | fixed | still_there | inconclusive | needs_plan |
+    # needs_person
+    state: str
+    # Why it needs a person, or why its retest gave no verdict.
+    reason: str = ""
+    # The finding's state when the round began, and now.
+    status_before: str = ""
+    status_now: str = ""
+    # The plan made for it, where it needs one.
+    scan_id: _uuid.UUID | None = None
+    scan_status: str = ""
+    # The record of its retest, once there is one.
+    retest: RetestOut | None = None
+    # When its state last changed.
+    updated_at: datetime | None = None
+
+
+class RetestRoundRowOut(BaseModel):
+    id: _uuid.UUID
+    project_id: _uuid.UUID
+    target_id: _uuid.UUID | None = None
+    target_label: str = ""
+    # The report it was started over, where it was: its title and date.
+    report_id: _uuid.UUID | None = None
+    report_title: str = ""
+    report_created_at: datetime | None = None
+    name: str = ""
+    # project | target | report | findings
+    scope: str
+    statuses: list[str] = Field(default_factory=list)
+    # Who started it, by name ("" for a client viewer), and when.
+    started_by_name: str = ""
+    created_at: datetime
+    # How many findings stand in each state, and whether nothing is left to do.
+    counts: dict[str, int] = Field(default_factory=dict)
+    total: int = 0
+    over: bool = False
+    # When the last of its findings was settled, once nothing is left to do.
+    ended_at: datetime | None = None
+
+
+class RetestRoundOut(RetestRoundRowOut):
+    """A round with everything a report of it needs."""
+
+    project_name: str = ""
+    items: list[RetestRoundItemOut] = Field(default_factory=list)

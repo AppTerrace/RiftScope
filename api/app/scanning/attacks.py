@@ -79,6 +79,7 @@ from app.scanning.transport import (
     ScopedHttpClient,
     ScopedResponse,
 )
+from app.urls import endpoint_identity
 
 # Whose turn it is in what a run remembers: an attack class — or the check
 # whose state-changing tactics write to the same forms and functions
@@ -307,12 +308,32 @@ class RunState:
     # about in this run, by kind of page and file field: each once, and no
     # more of them than the plan counts loads of a page for.
     script_reads: set[tuple[str, str]] = field(default_factory=set)
+    # The one place a run is aimed at — the retest of one finding
+    # (app/scanning/retest_plans.py): its path, and the parameter or place
+    # there ("" for a form or a function taken as a whole). None: a run
+    # attacks whatever it comes across, as it always has.
+    aim: tuple[str, str] | None = None
+
+    def aimed_at(self, key: tuple[str, ...]) -> bool:
+        """Whether ``key`` — what a class is about to claim: (method, path),
+        (method, path, parameter), (method, path, kind, name) or (path,) — is
+        the place the run is aimed at. A run aimed at nothing attacks all."""
+        if self.aim is None:
+            return True
+        path, name = self.aim
+        parts = [str(part) for part in key]
+        if path not in {endpoint_identity(part, keep_query=False) for part in parts[:2]}:
+            return False
+        return not name or len(parts) <= 2 or name in parts[2:]
 
     def claim(self, test_class: Tested, key: tuple[str, ...], limit: int, kind: str = "") -> bool:
         """Whether ``key`` is this class's to attack now: not attacked before
         in this run, and the run's allowance for the class not yet spent.
         ``kind`` names an allowance of its own beside the class's first (a
-        sign-in function of an API beside a login form)."""
+        sign-in function of an API beside a login form). In a run aimed at
+        one place, nothing else is anybody's to attack."""
+        if not self.aimed_at(key):
+            return False
         seen = self.done.setdefault(f"{test_class.value} {kind}".strip(), set())
         if key in seen:
             return False

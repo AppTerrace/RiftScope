@@ -18,7 +18,9 @@ Once a minute (``MINUTE_JOBS``), because it is cheap and worth doing promptly:
   - a callback that arrived for a probe after its scan had ended is filed
     with the place the probe went to (``app/oast/late.py``);
   - the audit log's new entries are pushed to the operator's collector, where
-    one is configured (``app/audit_forward.py``).
+    one is configured (``app/audit_forward.py``);
+  - a retest that is a plan whose scan has ended has its outcome written to
+    its finding (``app/scanning/retest_plans.py``).
 
 A daemon thread does this, started only from the app's startup hook (the test
 client never runs startup, so no thread leaks into tests). Each job is an
@@ -72,6 +74,16 @@ def _scan_watch(db: Session) -> int:
 
     # Its own sessions: it commits what it closes, then announces each scan.
     return len(dispatch.reap(get_sessionmaker()))
+
+
+def _retest_plans(db: Session) -> int:
+    """The retests that are plans (app/scanning/retest_plans.py) whose scan
+    ended without this process having run it — rejected, stopped before it
+    started, run by the worker, closed out by the reaper: what each came to
+    is written to its finding."""
+    from app.scanning import retest_plans
+
+    return retest_plans.settle_ended(db)
 
 
 # Rows of the request log removed in one pass, so that a first run on an old
@@ -133,6 +145,7 @@ MINUTE_JOBS: dict[str, Job] = {
     "scan_watch": _scan_watch,
     "late_callbacks": _late_callbacks,
     "audit_forward": _audit_forward,
+    "retest_plans": _retest_plans,
 }
 
 

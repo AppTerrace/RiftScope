@@ -49,7 +49,7 @@ import hashlib
 import hmac
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -713,6 +713,35 @@ def _logout_address(session: AuthSession, base_url: str, found: list[str]) -> st
     return ""
 
 
+# The parts of the check, for a retest that asks about one finding
+# (app/scanning/retest_accounts.py): what is read off a session with nothing
+# sent (and the sign-in the browser traced), how a session is renewed at
+# sign-in (and what a second session shows: concurrent sessions, the
+# remember-me cookie), whether it ends at logout, and whether the one-time
+# code is waited for.
+READ, RENEWAL, LOGOUT, CODE = "read", "renewal", "logout", "code"
+PARTS = frozenset({READ, RENEWAL, LOGOUT, CODE})
+_PART_OF_TITLE = {
+    "Session is not renewed at sign-in": RENEWAL,
+    "Session is still accepted after logout": LOGOUT,
+    "Signed-in pages are served before the one-time code is given": CODE,
+    "Earlier session stays signed in after another sign-in, and no page says so": RENEWAL,
+    "Remember-me cookie holds the account's password": RENEWAL,
+    "Remember-me cookie holds the account's name in a readable form": RENEWAL,
+    "Remember-me cookie is set without a flag the session cookie has": RENEWAL,
+    # How identifiers are made needs two of them: the second sign-in gives one.
+    "Session identifier counts upwards from one sign-in to the next": RENEWAL,
+    "Session identifier differs in only a few characters between sign-ins": RENEWAL,
+    "Session identifier holds the account's name": RENEWAL,
+    "Session identifier holds the time it was made": RENEWAL,
+}
+
+
+def part_of(title: str) -> str:
+    """The part of the check a finding of that title comes from."""
+    return _PART_OF_TITLE.get(title, READ)
+
+
 def check(
     client: ScopedHttpClient,
     base_url: str,
@@ -721,17 +750,19 @@ def check(
     logout_links: list[str] | None = None,
     gaps: list[str] | None = None,
     limits: list[str] | None = None,
+    parts: frozenset[str] = PARTS,
     ran: set[str] | None = None,
 ) -> Iterator[RawFinding]:
     """The session checks, for the accounts of one run (the scan's own among
-    them). ``ran`` is told the parts that run only where the target offers
-    them: ``remember_me`` and ``sign_in_flow`` (app/methodology.py).
-    ``logout_links`` are logout links the run's crawl came across and left
-    alone. What could not be tested is said, with why: in ``limits``
+    them). ``logout_links`` are logout links the run's crawl came across and
+    left alone. What could not be tested is said, with why: in ``limits``
     where the target as it is set up gives nothing to test with (no account
     that signs in through a form, no logged-in check, no logout address) —
     that is how every run of it will be — and in ``gaps`` where this run was
-    refused something it asked for."""
+    refused something it asked for. ``parts`` narrows the check to some of
+    its parts (:data:`PARTS`): a retest of one finding asks about that one.
+    ``ran`` is told the parts that run only where the target offers them:
+    ``remember_me`` and ``sign_in_flow`` (app/methodology.py)."""
     said = gaps if gaps is not None else []
     setup = limits if limits is not None else said
     signed = [(a, a.session) for a in accounts if a.session is not None]
@@ -740,29 +771,30 @@ def check(
     from app.oast import tokens
     from app.scanning import session_lifetime, signin_flow
 
-    # What the scan's browser asked while it signed in: read, nothing sent —
-    # and, for a scan that holds both keys, the one endpoint of the target's
-    # own asked again with another return address (signin_flow.py).
-    asked_again = False
-    for traced, signed_in in signed:
-        if ran is not None and any(
-            signin_flow.is_authorization(entry)
-            for entry in getattr(signed_in, "sign_in_trace", None) or []
-        ):
-            ran.add("sign_in_flow")
-        yield from signin_flow.read(traced, base_url)
-        if not asked_again and getattr(signed_in, "authorization_requests", None):
-            asked_again = True
-            yield from signin_flow.ask_again(
-                client, base_url, traced, listener=tokens.public_url(), said=said
-            )
+    if READ in parts:
+        # What the scan's browser asked while it signed in: read, nothing sent
+        # — and, for a scan that holds both keys, the one endpoint of the
+        # target's own asked again with another return address (signin_flow.py).
+        asked_again = False
+        for traced, signed_in in signed:
+            if ran is not None and any(
+                signin_flow.is_authorization(entry)
+                for entry in getattr(signed_in, "sign_in_trace", None) or []
+            ):
+                ran.add("sign_in_flow")
+            yield from signin_flow.read(traced, base_url)
+            if not asked_again and getattr(signed_in, "authorization_requests", None):
+                asked_again = True
+                yield from signin_flow.ask_again(
+                    client, base_url, traced, listener=tokens.public_url(), said=said
+                )
     # The identifiers of the sessions this run holds, for what they show of
     # how they are made (session_lifetime.py): the accounts' own, the one
     # left idle since the run began, and the spare ones made below.
     held = [h for a, s in signed for h in session_lifetime.held_by(a.label, a.name, s)]
     own_spec = signed[0][1].spec
     made_at = _path(own_spec.login_url or own_spec.logged_in_url or base_url)
-    for account, session in signed:
+    for account, session in signed if READ in parts else ():
         spec = session.spec
         where = _path(spec.login_url or spec.logged_in_url or base_url)
         yield from _token_findings(account, where)
@@ -772,6 +804,40 @@ def check(
         default = _default_sign_in(account, where)
         if default is not None:
             yield default
+    # Per logged-in check: whether it tells a session from none.
+    tells: dict[str, bool] = {}
+    stopped = False
+    if parts & {RENEWAL, LOGOUT}:
+        stopped = yield from _renewed_and_ended(
+            client, base_url, signed, logout_links, said, setup, parts, tells, held, ran
+        )
+    if parts & {READ, RENEWAL}:
+        yield from session_lifetime.identifiers(held, made_at)
+    # No account to sign in again with, or a second sign-in refused: the
+    # one-time code is left alone too, as a run has always left it.
+    if CODE in parts and not stopped:
+        yield from _waits_for_the_code(client, base_url, signed, said, setup, tells)
+
+
+def _renewed_and_ended(
+    client: ScopedHttpClient,
+    base_url: str,
+    signed: list[tuple[Account, AuthSession]],
+    logout_links: list[str] | None,
+    said: list[str],
+    setup: list[str],
+    parts: frozenset[str],
+    tells: dict[str, bool],
+    held: list[Any],
+    ran: set[str] | None,
+) -> Generator[RawFinding, None, bool]:
+    """With a session of its own for one account: whether signing in renewed
+    it, what the account's two sessions show (does the first still stand;
+    what a remember-me box adds), and whether logging out ends it. Returns
+    whether it stopped before signing in again (no account to sign in with,
+    or the sign-in refused). The sessions it opens join ``held``."""
+    from app.scanning import session_lifetime
+
     account_or_none = _spare([a for a, _session in signed])
     if account_or_none is None or account_or_none.session is None:
         by_person = any(
@@ -785,14 +851,11 @@ def check(
             else "sign-in and logout were not tested: no account of this target signs in "
             "through a form (a pasted cookie, header or key cannot be signed in again)"
         )
-        yield from session_lifetime.identifiers(held, made_at)
-        return
+        return True
     account = account_or_none
     idle = session_lifetime.idle_session(client)
     held += session_lifetime.held_by(f"{account.label} (left idle)", account.name, idle)
     spec = account_or_none.session.spec
-    # Per logged-in check: whether it tells a session from none.
-    tells: dict[str, bool] = {}
     fresh = AuthSession(spec, base_url)
     try:
         client.sign_in(fresh)
@@ -801,38 +864,55 @@ def check(
             f"a second sign-in as '{account.label}' was refused ({str(e)[:120]}): how the "
             "session is renewed and ended was not tested"
         )
-        yield from session_lifetime.identifiers(held, made_at)
-        return
+        return True
     held += session_lifetime.held_by(f"{account.label} (a second sign-in)", account.name, fresh)
     finding = _not_renewed(account, fresh, _path(spec.login_url or base_url))
-    if finding is not None:
+    if finding is not None and RENEWAL in parts:
         yield finding
-    # The account now has two sessions: does the first still stand, and does
-    # anything say so (session_lifetime.py)?
-    finding = session_lifetime.concurrent(client, account, fresh, tells)
-    if finding is not None:
-        yield finding
-    logout_url = _logout_address(fresh, base_url, logout_links or [])
-    if not spec.logged_in_url:
-        setup.append(
-            f"whether a session of '{account.label}' ends at logout was not tested: the "
-            "account has no logged-in check, so nothing tells a signed-in page from a "
-            "public one"
-        )
-    elif not logout_url:
-        setup.append(
-            "whether a session ends at logout was not tested: no logout address is known "
-            "(set one in the account's login settings, or let a crawl find the link)"
-        )
-    elif not _check_tells(client, fresh, tells):
-        setup.append(_PUBLIC_CHECK.format(label=account.label))
-    else:
-        finding = _after_logout(client, account, fresh, logout_url)
+    if RENEWAL in parts:
+        # The account now has two sessions: does the first still stand, and
+        # does anything say so (session_lifetime.py)?
+        finding = session_lifetime.concurrent(client, account, fresh, tells)
         if finding is not None:
             yield finding
-    # A sign-in with "remember me" ticked, where the form has such a box.
-    yield from session_lifetime.remember_me(client, base_url, account, fresh, said=said, ran=ran)
-    yield from session_lifetime.identifiers(held, made_at)
+    if LOGOUT in parts:
+        logout_url = _logout_address(fresh, base_url, logout_links or [])
+        if not spec.logged_in_url:
+            setup.append(
+                f"whether a session of '{account.label}' ends at logout was not tested: the "
+                "account has no logged-in check, so nothing tells a signed-in page from a "
+                "public one"
+            )
+        elif not logout_url:
+            setup.append(
+                "whether a session ends at logout was not tested: no logout address is "
+                "known (set one in the account's login settings, or let a crawl find the "
+                "link)"
+            )
+        elif not _check_tells(client, fresh, tells):
+            setup.append(_PUBLIC_CHECK.format(label=account.label))
+        else:
+            finding = _after_logout(client, account, fresh, logout_url)
+            if finding is not None:
+                yield finding
+    if RENEWAL in parts:
+        # A sign-in with "remember me" ticked, where the form has such a box.
+        yield from session_lifetime.remember_me(
+            client, base_url, account, fresh, said=said, ran=ran
+        )
+    return False
+
+
+def _waits_for_the_code(
+    client: ScopedHttpClient,
+    base_url: str,
+    signed: list[tuple[Account, AuthSession]],
+    said: list[str],
+    setup: list[str],
+    tells: dict[str, bool],
+) -> Iterator[RawFinding]:
+    """For each account whose login asks for a one-time code on a step of its
+    own: whether it is signed in before the code is given."""
     for candidate, session in signed:
         steps = session.spec
         if (

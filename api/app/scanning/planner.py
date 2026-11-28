@@ -584,6 +584,10 @@ class ScanPlan:
     # A Focus scan that stays on its approved functions: the base address is
     # not checked, nothing is taken from its pages, no sign-in page is guessed.
     focus_only: bool = False
+    # The one finding this plan retests (app/scanning/retest_plans.py), and
+    # the place its class is aimed at: ``{"finding_id", "title", "class",
+    # "endpoint", "param", "aim": {"path", "name"}}``. Empty for any other plan.
+    retest_of: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {
@@ -638,6 +642,7 @@ class ScanPlan:
             **({"focus_only": True} if self.focus_only else {}),
             **({"account_functions": self.account_functions} if self.account_functions else {}),
             **({"graphql_mutations": self.graphql_mutations} if self.graphql_mutations else {}),
+            **({"retest_of": self.retest_of} if self.retest_of else {}),
             # Only where it is so: a plan without it reads as it always has.
             **(
                 {
@@ -895,6 +900,7 @@ def build_plan(
     model_requests: bool = False,
     design_rules: Sequence[Mapping[str, Any]] = (),
     focus_only: bool = True,
+    retest_of: Mapping[str, Any] | None = None,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -942,7 +948,13 @@ def build_plan(
     ``pages`` are then also the ones read again for a value one of them
     stored — or ``graphql_pages`` where those are given: a plan that
     crawls is handed no ``pages``, and still has to say which pages it reads
-    again."""
+    again.
+
+    ``retest_of`` makes the plan the retest of one finding
+    (app/scanning/retest_plans.py): its class is aimed at the finding's place
+    — the ``pages`` given are the only pages it is given, not the base address
+    beside them — and the tests of the target's own sign-in, which take the
+    sign-in as a whole, are not part of it."""
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
@@ -1075,8 +1087,10 @@ def build_plan(
     # …and so does the class that sends the target's own sign-in wrong
     # sign-ins (scanning/signin_tests.py): for the lowest-ranked further
     # account, or the scan's own where there is none.
-    tests_sign_ins = signs_in and any(
-        destructive_checks.uses_the_sign_in(d) for d in destructive_classes
+    tests_sign_ins = (
+        signs_in
+        and not retest_of
+        and any(destructive_checks.uses_the_sign_in(d) for d in destructive_classes)
     )
     # The functions whose objects the account checks ask for: those the scan
     # is scoped to, or — in a round of a pentest that is scoped to none —
@@ -1722,7 +1736,8 @@ def build_plan(
             # each page once between them; beyond that a class is bounded for
             # the whole run, however many pages there are.
             attacked = (
-                1
+                # (A retest is given its pages and not the base address.)
+                (0 if retest_of and not scoped else 1)
                 + len(scoped)
                 + (crawl_pages + crawling.others_cap(crawl_pages) if run_crawl else 0)
                 + len(given_pages)
@@ -1873,13 +1888,31 @@ def build_plan(
                         "are not signed in: only the registration's answer is read"
                     )
                 )
-            if any(destructive_checks.tests_sign_ins(d) for d in runnable):
+            if retest_of:
+                aim = retest_of.get("aim") or {}
+                notes.append(
+                    f'RETEST of one finding — "{str(retest_of.get("title", ""))[:160]}": the '
+                    "class is aimed at the place it was found at, "
+                    + str(aim.get("path") or retest_of.get("endpoint") or "")
+                    + (f" ({aim.get('name')})" if aim.get("name") else "")
+                    + ", and attacks nothing else it comes across. The base address, guessed "
+                    "sign-in pages and the tests of the target's own sign-in are not part of "
+                    "it. When the scan ends, the finding is closed where the class attacked "
+                    "that place and no longer found it, and reopened where it did"
+                )
+            if not retest_of and any(destructive_checks.tests_sign_ins(d) for d in runnable):
                 notes.append(_sign_in_tests_note(target, further, tsettings, signs_in))
-            if any(destructive_checks.tests_sign_in_sql(d) for d in runnable):
+            if not retest_of and any(destructive_checks.tests_sign_in_sql(d) for d in runnable):
                 sql_note = _sign_in_sql_note(target, further, signs_in)
                 if sql_note:
                     notes.append(sql_note)
-            if given_pages:
+            if given_pages and retest_of:
+                notes.append(
+                    "Destructive: read to find the place — "
+                    + ", ".join(str(p["path"]) for p in given_pages[:6])
+                    + ". Nothing is crawled"
+                )
+            elif given_pages:
                 shown = ", ".join(str(p["path"]) for p in given_pages[:6])
                 notes.append(
                     f"Destructive: {len(given_pages)} page(s) from an earlier round of this "
@@ -2033,6 +2066,7 @@ def build_plan(
         flow=flow_plan,
         account_functions=[] if scoped else for_accounts,
         graphql_mutations=listed_mutations,
+        retest_of=dict(retest_of) if retest_of else {},
     )
 
 

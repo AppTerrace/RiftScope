@@ -60,6 +60,15 @@ export function describe(e: Pick<FindingHistoryEntry, "action" | "details">): { 
         detail: d.status ? `Now ${statusName(d.status)}` : undefined,
       };
     }
+    case "finding.retest_by_hand": {
+      const came = d.outcome === "fixed" ? "fixed" : d.outcome === "still_there" ? "still there" : "could not tell";
+      return {
+        title: `Retested by hand: ${came}`,
+        detail: d.from !== d.to && d.to ? `Now ${statusName(d.to)}` : undefined,
+      };
+    }
+    case "finding.retest_plan":
+      return { title: "Retest planned", detail: "A scan aimed at where it was found, waiting for approval" };
     case "finding.risk_accept":
       return {
         title: "Risk accepted",

@@ -293,6 +293,16 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return did("started a retest of ", thing);
     case "finding.retest_done":
       return { who: "A retest", did: [d.reproduced ? "found " : "no longer found ", ...thing] };
+    case "finding.retest_by_hand": {
+      const came = str(d.outcome) === "fixed" ? "fixed" : str(d.outcome) === "still_there" ? "still there" : "could not tell";
+      return did("retested ", thing, ` by hand: ${came}`);
+    }
+    case "finding.retest_plan":
+      return did("planned a retest of ", thing);
+    case "retest_round.start":
+      return did(`started a retest round of ${plural(num(d.findings), "finding")} in `, project(e) ?? thing);
+    case "retest_round.resume":
+      return did("took up a retest round again in ", project(e) ?? thing);
     case "finding.issue_create":
       return did("created an issue for ", thing);
     case "finding.issue_unlink":

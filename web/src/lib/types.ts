@@ -425,6 +425,10 @@ export type FindingStatus =
   | "false_positive"
   | "remediated";
 
+/** Who retests a finding: the engine by itself, a plan a person approves (a
+ *  class that changes the target), or a person by hand. */
+export type RetestKind = "engine" | "plan" | "person";
+
 export type Priority = "p1" | "p2" | "p3" | "p4";
 export type ResolutionStack =
   | "generic"
@@ -865,6 +869,11 @@ export interface Finding {
   /** What the last retest or verification saw — for a Nuclei finding the
    *  request and the answer, credentials masked — or "". */
   retest_evidence?: string;
+  /** Who retests it: the engine at the press of a button, a plan a person
+   *  approves, or a person by hand — and, for a person's, why the engine
+   *  cannot (api/app/retests.py `how`). */
+  retest_kind?: RetestKind | "";
+  retest_reason?: string;
   risk_accepted_until: string | null;
   risk_accepted_by: string | null;
   /** The client's person the risk was accepted on behalf of, as stated to

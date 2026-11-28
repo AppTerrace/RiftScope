@@ -22,6 +22,23 @@ shared with everything else this process sends there
 (app/scanning/target_rate.py), a request budget, the finding's own parameter
 or path rather than the whole probe list, no database connection kept while it
 is out on the network, and not at the same time as a scan of the same target.
+
+Three kinds of finding are retested here, each its own way:
+
+  - one of a **read-only built-in check**, or of a **Nuclei template**: the
+    check, or the template, run again where the finding was seen;
+  - one of a check that **asks as an account** (the access matrix, the
+    session check): the accounts the finding names are signed in and exactly
+    what the finding was filed for is asked again
+    (app/scanning/retest_accounts.py). An account that can no longer sign in
+    makes the retest inconclusive, and it says which;
+  - a **passive ZAP alert** whose rule one of RiftScope's own checks also
+    covers (``runner._ZAP_REPEATS``: headers, cookies, CORS, banners): that
+    built-in check, run at the finding's address, without ZAP.
+
+A finding of a class that changes the target is not retested here: its retest
+is a plan a person approves (app/scanning/retest_plans.py). One a person
+wrote or imported is retested by a person (app/retests.py).
 """
 
 from __future__ import annotations
@@ -40,20 +57,34 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app import audit, entitlements
+from app import audit, entitlements, target_identities
 from app.db import get_sessionmaker
 from app.enums import (
     ACCOUNT_TEST_CLASSES,
     BASELINE_TEST_CLASSES,
+    NETWORK_TEST_CLASSES,
+    CatalogFunctionStatus,
+    DestructiveClass,
     FindingStatus,
+    ScanEngine,
     ScanStatus,
     TestClass,
 )
 from app.gate import TargetNotActionable, assert_actionable
-from app.models import Finding, FindingExchange, Project, Scan, ScanRequest, Target
+from app.models import (
+    CatalogFunction,
+    Finding,
+    FindingExchange,
+    FindingRetest,
+    Project,
+    Scan,
+    ScanRequest,
+    Target,
+)
 from app.oast import session as oob_session
 from app.scanning import (
     active_probes,
+    api_attacks,
     checks,
     cve_feed,
     graphql_mutations,
@@ -64,13 +95,16 @@ from app.scanning import (
     places,
     planner,
     products,
+    retest_accounts,
     runner,
     target_rate,
     target_settings,
     wordlists,
+    zap,
 )
 from app.scanning import exchanges as exchange_proof
 from app.scanning import settings as scan_settings
+from app.scanning.auth import AuthError
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.runner import _build_auth_session, build_context
 from app.scanning.transport import (
@@ -86,17 +120,22 @@ from app.specs import graphql_sdl
 
 log = logging.getLogger("riftscope.retest")
 
-# The checks a retest can run again for one finding. Not the ones that ask as
-# an account: what they find rests on the target's accounts and on what each
-# is shown, which one finding's retest does not set up — it would send
-# nothing and call the finding gone. They are looked for again by a scan.
-_BASELINE_VALUES = {t.value for t in BASELINE_TEST_CLASSES} - {
-    t.value for t in ACCOUNT_TEST_CLASSES
-}
+# The checks a retest runs again for one finding as a scan runs them. Not the
+# ones that ask as an account: run as a scan runs them they crawl the site as
+# every account. Their findings are asked again one question at a time
+# (app/scanning/retest_accounts.py).
+_ACCOUNT_VALUES = {t.value for t in ACCOUNT_TEST_CLASSES}
+_BASELINE_VALUES = {t.value for t in BASELINE_TEST_CLASSES} - _ACCOUNT_VALUES
 
 # The most one retest sends, whatever its check would ask for: a retest is one
 # finding looked at again, not a scan.
 MAX_REQUESTS = 60
+# …and a retest that signs in several accounts first: their logins, and the
+# question (a page listed with forty others is the largest).
+MAX_ACCOUNT_REQUESTS = 150
+# ZAP's passive rules about a cookie's flags, by the flag each is about: the
+# built-in check files one finding for every flag a cookie lacks.
+_ZAP_COOKIE_FLAG = {"10010": "HttpOnly", "10011": "Secure", "10054": "SameSite"}
 # On top of the check's own estimate: a login, and logging in again once.
 _SESSION_ALLOWANCE = 8
 # The checks that probe for one parameter at a time.
@@ -140,13 +179,74 @@ _IN_FLIGHT_LOCK = threading.Lock()
 _NOTE_RE = re.compile(r"(?m)^\[retest [^\]\n]*\][^\n]*\n?")
 
 
+def zap_rule(finding: Finding) -> tuple[TestClass, str, str] | None:
+    """For a passive ZAP alert whose rule a built-in check also covers
+    (``runner._ZAP_REPEATS``): that check, what of it the alert is about (a
+    header's name, or ""), and the cookie flag where the rule is about one.
+    None for every other finding."""
+    param = finding.param or ""
+    if finding.test_class != TestClass.ZAP.value or not param.startswith("zap-"):
+        return None
+    number = param.removeprefix("zap-").split("-")[0]
+    repeats = runner._ZAP_REPEATS.get(number)
+    if repeats is None:
+        return None
+    check, about = repeats
+    return TestClass(check), about, _ZAP_COOKIE_FLAG.get(number, "")
+
+
+def is_two_key(finding: Finding) -> bool:
+    """Whether the finding was found by sending what changes the target: a
+    destructive class, or a GraphQL mutation."""
+    tc = finding.test_class or ""
+    return tc in {d.value for d in DestructiveClass} or (
+        tc == TestClass.GRAPHQL.value
+        and (finding.param or "").startswith(graphql_mutations.PARAM_PREFIX)
+    )
+
+
+def why_not(finding: Finding) -> str:
+    """Why the engine cannot retest this finding by itself ("" = it can)."""
+    tc = finding.test_class or ""
+    if finding.is_manual:
+        return (
+            "another tool reported this finding and a person imported it: a person retests it"
+            if finding.source_tool
+            else "a person wrote this finding: a person retests it"
+        )
+    if finding.engine == ScanEngine.APK:
+        return "found by analysing an uploaded app: upload the new build to have it looked at"
+    if is_two_key(finding):
+        return "found by sending what changes the target: its retest is a plan a person approves"
+    if tc in _ACCOUNT_VALUES:
+        if retest_accounts.kind_of(finding):
+            return ""
+        return "this kind of access finding has no question the engine asks again by itself"
+    if tc == TestClass.ZAP.value:
+        if zap_rule(finding) is not None:
+            return ""
+        if zap.was_attack(finding.param or ""):
+            return "found by ZAP's active scan, which a retest does not run"
+        return (
+            "ZAP's rule for this alert has no check of RiftScope's own to judge it by: a "
+            "scan with ZAP asks again"
+        )
+    if tc == TestClass.INPUT_VALIDATION.value:
+        return "found by an approved set of input tests: a scan that runs them again asks"
+    if tc in {t.value for t in NETWORK_TEST_CLASSES}:
+        return "found by a port scan: a scan that lists the port asks again"
+    if tc in _BASELINE_VALUES or nuclei_retest.is_retestable(finding):
+        return ""
+    return "nothing on record says which check found this"
+
+
 def is_retestable(finding: Finding) -> bool:
-    """A finding of a built-in check, whose check is run again, or of a Nuclei
-    template, which is (app/scanning/nuclei_retest.py). Not a manual finding,
-    and not ZAP's: its passive scan has no one check to run for one finding."""
-    if not finding.test_class:
-        return False
-    return finding.test_class in _BASELINE_VALUES or nuclei_retest.is_retestable(finding)
+    """Whether the engine retests this finding by itself: one of a built-in
+    check that only reads, of a check that asks as an account, of a Nuclei
+    template (app/scanning/nuclei_retest.py), or a passive ZAP alert one of
+    the built-in checks covers. Not one a person wrote, and not one found by
+    sending what changes the target."""
+    return not why_not(finding)
 
 
 class RetestInconclusive(Exception):
@@ -181,7 +281,7 @@ def features_needed(finding: Finding, target: Target) -> list[entitlements.Featu
     traffic to its target needs, and the Nuclei engine where that is what
     runs."""
     needed = entitlements.target_features(target)
-    if nuclei_retest.is_retestable(finding):
+    if finding.test_class == TestClass.NUCLEI.value and nuclei_retest.is_retestable(finding):
         needed.append(entitlements.Feature.SCAN_NUCLEI)
     return needed
 
@@ -473,6 +573,13 @@ def retest_finding(
             "not started: this was found by sending a GraphQL mutation, which a retest "
             "does not send — a round of the pentest that lists the mutation asks again"
         )
+    if is_two_key(finding):
+        # What changes the target is sent only by a scan a person approved
+        # with both keys (app/scanning/retest_plans.py), never from here.
+        raise RetestInconclusive(
+            "not started: this was found by sending what changes the target: its retest "
+            "is a plan a person approves"
+        )
 
     ctx = build_context(target, project)
     # A finding behind the login only reproduces with the session applied.
@@ -486,6 +593,26 @@ def retest_finding(
         return _retest_nuclei(
             db, finding, target, ctx, auth_session, cfg, tsettings, release=release, sent=sent
         )
+    if tc in ACCOUNT_TEST_CLASSES:
+        return _retest_as_accounts(
+            db, finding, target, ctx, auth_session, cfg, tsettings, release=release, sent=sent
+        )
+
+    rules = header_rules.load(db)
+    same: Callable[[NormalizedFinding], bool] = lambda n: _is_the_finding(tc, n, finding)  # noqa: E731
+    if tc == TestClass.ZAP:
+        # A passive ZAP alert: the built-in check that reads the same thing
+        # of the same answer is run in ZAP's place, and judges.
+        covered = zap_rule(finding)
+        if covered is None:
+            raise RetestInconclusive(f"not started: {why_not(finding)}")
+        tc, about, flag = covered
+        if tc == TestClass.SECURITY_HEADERS and not any(r.header.lower() == about for r in rules):
+            raise RetestInconclusive(
+                f"not started: the header rule for {about} is switched off in Scan "
+                "configuration, so the built-in check would not ask about it"
+            )
+        same = lambda n: _is_zaps(n, tc, about, flag)  # noqa: E731
 
     # The same probe lists and header rules the scans use. With the built-in
     # defaults instead, a finding from an operator-added path or an edited rule
@@ -494,7 +621,7 @@ def retest_finding(
     lists = _narrowed(tc, finding, wordlists.load(db))
     check_ctx = checks.CheckContext(
         wordlists=lists,
-        header_rules=header_rules.load(db),
+        header_rules=rules,
         cve_matcher=feed.match if feed is not None else None,
         authenticated=auth_session is not None,
         cve_feed=feed,
@@ -541,7 +668,7 @@ def retest_finding(
     def take(raw: RawFinding) -> None:
         n = normalize(raw, str(target_id))
         seen.append(n)
-        if not shown and _is_the_finding(tc, n, finding):
+        if not shown and same(n):
             shown.extend(
                 raw.proof
                 or exchange_proof.observed(list(client.exchanges), raw.endpoint, raw.param)
@@ -590,7 +717,7 @@ def retest_finding(
                 for position, p in enumerate(kept[:2])
             ]
 
-    if any(_is_the_finding(tc, n, finding) for n in seen):
+    if any(same(n) for n in seen):
         return True
     if spent:
         raise RetestInconclusive(
@@ -799,6 +926,199 @@ def _is_the_finding(tc: TestClass, seen: NormalizedFinding, finding: Finding) ->
     )
 
 
+def _is_zaps(seen: NormalizedFinding, tc: TestClass, about: str, flag: str) -> bool:
+    """Whether what a built-in check reported now is what a ZAP alert said:
+    the same check's finding about the same header (as a scan tells the two
+    to be one, ``runner._without_zaps_repeats``) — and, for a cookie's flag,
+    one that says a cookie lacks that flag."""
+    if seen.test_class != tc.value or about not in seen.title.lower():
+        return False
+    return not flag or bool(re.search(rf"lacks [^;\n]*\b{flag}\b", seen.evidence))
+
+
+# ── A finding of a check that asks as an account ─────────────────────────────
+
+
+def _functions_of(db: Session, target: Target) -> list[api_attacks.ApiFunction]:
+    """The target's approved functions, as a run is handed them."""
+    from app.scanning.focus import focus_scope_endpoints
+
+    ids = list(
+        db.scalars(
+            select(CatalogFunction.id).where(
+                CatalogFunction.target_id == target.id,
+                CatalogFunction.status == CatalogFunctionStatus.APPROVED,
+            )
+        )
+    )
+    return api_attacks.functions_of(focus_scope_endpoints(db, target, ids)) if ids else []
+
+
+def _retest_as_accounts(
+    db: Session,
+    finding: Finding,
+    target: Target,
+    ctx: Any,
+    auth_session: Any | None,
+    cfg: Any,
+    tsettings: Any,
+    *,
+    release: bool,
+    sent: Sent | None,
+) -> bool:
+    """The same for a finding of the access matrix or the session check: the
+    accounts it names are signed in — the target's own, and its further
+    accounts — and what it was filed for is asked again
+    (app/scanning/retest_accounts.py), through the one client, under the
+    target's rate and a budget. An account the finding names that can no
+    longer sign in leaves nothing to compare: inconclusive, and it says
+    which."""
+    if auth_session is None:
+        raise RetestInconclusive(
+            "not started: this was found by asking as the target's accounts, and the target "
+            "has no login now"
+        )
+    identities = target_identities.all_for(db, target.id)
+    held, _unusable = target_identities.sessions(db, target)
+    usable = {identity.label for identity, _session in held}
+    named = retest_accounts.named_in(finding, [i.label for i in identities])
+    gone = [label for label in named if label not in usable]
+    if gone:
+        raise RetestInconclusive(
+            f"not started: account '{gone[0]}', which this finding names, has no login "
+            "that can be used now"
+        )
+    everyone = retest_accounts.signs_in_all(finding)
+    wanted = [(i, s) for i, s in held if everyone or i.label in named]
+    # Whose sign-in the answer rests on: the ones the finding names, or —
+    # where it names none — every account the question is put to.
+    needed = set(named) or {i.label for i, _s in wanted}
+    kind = retest_accounts.kind_of(finding)
+    rules: list[dict[str, Any]] = []
+    functions: list[api_attacks.ApiFunction] = []
+    if kind == retest_accounts.RULE:
+        from app.design import rules as design_rules
+
+        rules = design_rules.for_run(db, target.id)
+    if kind in (retest_accounts.RULE, retest_accounts.OBJECT):
+        functions = _functions_of(db, target)
+    observed = observed_url(db, finding, target) if finding.endpoint.startswith("/") else ""
+    # (An account's login is kept in the shape of a target's.)
+    their: list[Any] = [i for i, _s in wanted]
+    logins = [planner.login_requests(target), *(planner.login_requests(i) for i in their)]
+    budget = min(
+        MAX_ACCOUNT_REQUESTS,
+        sum(logins)
+        + _SESSION_ALLOWANCE
+        + retest_accounts.request_bound(finding, 1 + len(wanted), max(logins)),
+    )
+    own = target_identities.own_account(target, auth_session)
+    others = [(i.label, target_identities.account_of(i, s), s) for i, s in wanted]
+    target_id, base_url = target.id, target.base_url
+    if release:
+        db.commit()
+
+    client = ScopedHttpClient(
+        ctx,
+        rate_limiter=target_rate.limiter(target_id, tsettings.cap_rate(cfg.rate_active)),
+        halt_check=_halted,
+        auth=auth_session,
+        timeout=cfg.request_timeout_seconds,
+        user_agent=cfg.user_agent,
+        max_requests=budget,
+        **tsettings.client_options(),
+    )
+    again: RawFinding | None = None
+    with _IN_FLIGHT_LOCK:
+        _IN_FLIGHT[target_id] += 1
+    try:
+        try:
+            client.prepare()
+        except AuthError as e:
+            raise RetestInconclusive(
+                "the target's own account could not sign in "
+                f"({client.masked(str(e))[:160]}): nothing was asked"
+            ) from e
+        accounts = [own] if own is not None else []
+        for label, account, session in others:
+            try:
+                client.sign_in(session, label)
+            except AuthError as e:
+                if label in needed:
+                    raise RetestInconclusive(
+                        f"account '{label}' could not sign in "
+                        f"({client.masked(str(e))[:160]}): nothing was asked as it"
+                    ) from e
+                continue
+            accounts.append(account)
+        try:
+            found = retest_accounts.ask(
+                client,
+                base_url,
+                finding,
+                accounts,
+                observed=observed,
+                rules=rules,
+                functions=functions,
+            )
+        except retest_accounts.CouldNotLook as e:
+            raise RetestInconclusive(client.masked(str(e))[:400]) from e
+        again = next(
+            (raw for raw in found if _same_account_finding(raw, finding, str(target_id))), None
+        )
+    except RequestBudgetExhausted as e:
+        raise RetestInconclusive(
+            f"the retest's budget of {budget} requests was reached before the question "
+            "had been asked"
+        ) from e
+    finally:
+        with _IN_FLIGHT_LOCK:
+            _IN_FLIGHT[target_id] -= 1
+            if _IN_FLIGHT[target_id] <= 0:
+                del _IN_FLIGHT[target_id]
+        if sent is not None:
+            sent.note(client.records, [observed or base_url], budget)
+            kept = (again.proof if again is not None else []) or exchange_proof.observed(
+                list(client.exchanges), finding.endpoint
+            )
+            sent.exchanges = [
+                exchange_proof.stored(
+                    exchange_proof.Proof(p.exchange, exchange_proof.RETEST, p.note, p.around),
+                    client.masked,
+                    position,
+                )
+                for position, p in enumerate(kept[:2])
+            ]
+        client.close()
+
+    if again is not None:
+        return True
+    unanswered = [r for r in client.records if not r.got_answer]
+    if unanswered or not client.records:
+        why = "; ".join(unanswered[0].reasons)[:200] if unanswered else "no request was sent"
+        raise RetestInconclusive(
+            f"{len(unanswered)} of {len(client.records)} retest request(s) got no response ({why})"
+        )
+    statuses = [r.status for r in client.records if r.allowed and r.status is not None]
+    if statuses and all(_unavailable(s) for s in statuses):
+        raise RetestInconclusive(
+            f"every request was answered HTTP {statuses[0]}: the target is refusing requests "
+            "or is down, which says nothing about the finding"
+        )
+    return False
+
+
+def _same_account_finding(raw: RawFinding, finding: Finding, target_id: str) -> bool:
+    """Whether what the question found now is the finding: by fingerprint,
+    or — the question having been about this one finding — the same title at
+    the same place (who was answered may be another account than before,
+    which changes the weakness it is filed under and nothing else)."""
+    n = normalize(raw, target_id)
+    return n.fingerprint == finding.fingerprint or (
+        n.endpoint == finding.endpoint and n.title == finding.title
+    )
+
+
 # ── The background job ───────────────────────────────────────────────────────
 
 
@@ -827,10 +1147,14 @@ def _finish(
     sent: Sent,
     *,
     verify: bool = False,
+    started_by: uuid.UUID | None = None,
+    round_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Write the retest's verdict to the finding — unless somebody has decided
     about it meanwhile — and its own account of itself to the audit log, in
-    one transaction.
+    one transaction. A retest (not a look that decides nothing) also leaves a
+    record of its own (``finding_retests``): who started it, what it found,
+    and where it left the finding.
 
     ``verify`` is a look at a finding nobody has asked to have closed: the
     verdict, when it was looked at and what was seen are written, and the
@@ -886,6 +1210,21 @@ def _finish(
             out["applied"] = True
         out["status"] = finding.status.value
         out.update(sent.as_dict())
+        if not verify:
+            record = FindingRetest(
+                finding_id=finding.id,
+                kind="engine",
+                outcome={"reproduced": "still_there"}.get(verdict, verdict),
+                note=reason[:600],
+                performed_by=started_by,
+                round_id=round_id,
+                status_before=prior_status.value,
+                status_after=finding.status.value,
+                finished_at=datetime.now(UTC),
+            )
+            db.add(record)
+            db.flush()
+            out["retest_id"] = str(record.id)
         db.flush()
         # Row first, the audit log's lock last, as everywhere.
         audit.record(
@@ -901,8 +1240,63 @@ def _finish(
     return out
 
 
+def run(
+    finding_id: uuid.UUID,
+    prior_status: FindingStatus,
+    sessionmaker: Callable[[], Session],
+    *,
+    verify: bool = False,
+    started_by: uuid.UUID | None = None,
+    round_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """Retest one finding that has been moved to "retest", here and now, and
+    write what came of it (:func:`_finish`). Returns that account — with
+    ``applied`` False where nothing was written to the finding (a person
+    decided about it meanwhile, or it is gone) — and never raises."""
+    reproduced: bool | None = None
+    reason = ""
+    sent = Sent()
+    try:
+        with sessionmaker() as db:
+            finding = db.get(Finding, finding_id)
+            if finding is None or finding.status != FindingStatus.RETEST:
+                return {"verdict": "inconclusive", "applied": False, "skipped": True}
+            reproduced = retest_finding(db, finding, release=True, sent=sent)
+    except RetestInconclusive as e:
+        reason = str(e)
+    except ScanHalted:
+        reason = (
+            "the retest was halted before it finished (the kill switch, or the service "
+            "shutting down)"
+        )
+    except Exception as e:  # never crash the thread; never lose why
+        log.exception("retest of finding %s failed", finding_id)
+        reason = f"the retest stopped on an internal error ({type(e).__name__}: {str(e)[:200]})"
+    try:
+        return _finish(
+            sessionmaker,
+            finding_id,
+            prior_status,
+            reproduced,
+            reason,
+            sent,
+            verify=verify,
+            started_by=started_by,
+            round_id=round_id,
+        )
+    except Exception:
+        log.exception("could not record the retest of finding %s", finding_id)
+        return {"verdict": "inconclusive", "applied": False, "reason": reason}
+
+
 def launch_retest(
-    finding_id, prior_status: FindingStatus, sessionmaker, on_done=None, *, verify: bool = False
+    finding_id,
+    prior_status: FindingStatus,
+    sessionmaker,
+    on_done=None,
+    *,
+    verify: bool = False,
+    started_by: uuid.UUID | None = None,
 ):
     """Run a retest in the background. Sets REOPENED/CLOSED, or — with no
     verdict, or when asked only to ``verify`` — puts the finding back where it
@@ -915,34 +1309,11 @@ def launch_retest(
     found is in its own audit entry (:data:`RESULT_ACTION`)."""
 
     def _job() -> None:
-        reproduced: bool | None = None
-        reason = ""
-        sent = Sent()
-        try:
-            with sessionmaker() as db:
-                finding = db.get(Finding, finding_id)
-                if finding is None or finding.status != FindingStatus.RETEST:
-                    return
-                reproduced = retest_finding(db, finding, release=True, sent=sent)
-        except RetestInconclusive as e:
-            reason = str(e)
-        except ScanHalted:
-            reason = (
-                "the retest was halted before it finished (the kill switch, or the service "
-                "shutting down)"
-            )
-        except Exception as e:  # never crash the thread; never lose why
-            log.exception("retest of finding %s failed", finding_id)
-            reason = f"the retest stopped on an internal error ({type(e).__name__}: {str(e)[:200]})"
-        applied = False
-        try:
-            applied = bool(
-                _finish(
-                    sessionmaker, finding_id, prior_status, reproduced, reason, sent, verify=verify
-                )["applied"]
-            )
-        except Exception:
-            log.exception("could not record the retest of finding %s", finding_id)
+        done = run(finding_id, prior_status, sessionmaker, verify=verify, started_by=started_by)
+        if done.get("skipped"):
+            return  # not in "retest" any more: nothing was asked
+        applied = bool(done.get("applied"))
+        reproduced = {"reproduced": True, "fixed": False}.get(str(done.get("verdict")))
         if on_done is not None:
             try:
                 on_done(finding_id, reproduced if applied else None)

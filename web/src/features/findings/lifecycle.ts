@@ -2,7 +2,7 @@
    the finding's page and its dialog all say it. Pure functions, no requests. */
 import { dayDate, isNetworkFinding } from "@/lib/format";
 import { FINDING_STATUS, RETESTABLE_TEST_CLASSES } from "@/lib/labels";
-import type { Finding, FindingRow, FindingStatus, LatestRun, RunRef, ScanProfile } from "@/lib/types";
+import type { Finding, FindingRow, FindingStatus, LatestRun, RetestKind, RunRef, ScanProfile } from "@/lib/types";
 import { toolName } from "./work";
 
 /** The lifecycle the API enforces (api/app/triage.py, ALLOWED_TRANSITIONS).
@@ -71,14 +71,23 @@ export function pathIndex(status: FindingStatus): number {
   return PATH.findIndex((s) => s.status === (status === "remediated" ? "closed" : status));
 }
 
-/** Whether the scanner can re-run the check behind this finding. Mirrors the
- *  API's `is_retestable`: a built-in check, or a Nuclei finding that names its
- *  template (which is run again, alone). Everything else — a manual finding,
- *  one of ZAP's — is retested by hand and closed manually. */
-export function isAutoRetestable(f: Pick<Finding, "is_manual" | "test_class" | "param">): boolean {
-  if (f.is_manual) return false;
-  if (f.test_class === "nuclei") return !!f.param;
-  return (RETESTABLE_TEST_CLASSES as string[]).includes(f.test_class);
+type Retestable = Pick<Finding, "is_manual" | "test_class" | "param"> & { retest_kind?: RetestKind | "" };
+
+/** Who retests this finding: the engine by itself, a plan a person approves,
+ *  or a person by hand. The finding says so itself (`retest_kind`, from the
+ *  API's `how`); a list row, which does not, is judged as the API judged
+ *  before: a built-in check, or a Nuclei finding that names its template, is
+ *  the engine's — everything else a person's. */
+export function retestKind(f: Retestable): RetestKind {
+  if (f.retest_kind) return f.retest_kind;
+  if (f.is_manual) return "person";
+  if (f.test_class === "nuclei") return f.param ? "engine" : "person";
+  return (RETESTABLE_TEST_CLASSES as string[]).includes(f.test_class) ? "engine" : "person";
+}
+
+/** Whether the scanner re-runs the check behind this finding by itself. */
+export function isAutoRetestable(f: Retestable): boolean {
+  return retestKind(f) === "engine";
 }
 
 /** The name of the action that moves a finding from `from` to `to`: one name
@@ -118,7 +127,11 @@ export type NextStep =
   /** Choose who fixes it, and move it to Assigned. */
   | { kind: "assign" }
   /** Re-run its check, which closes or reopens it. */
-  | { kind: "retest" };
+  | { kind: "retest" }
+  /** Plan its retest: a scan a person approves, whose end closes or reopens it. */
+  | { kind: "plan" }
+  /** Record a retest done by hand, whose outcome closes or reopens it. */
+  | { kind: "record" };
 
 export interface Abilities {
   canTriage: boolean;
@@ -129,6 +142,8 @@ export interface Abilities {
   /** The server refused to re-run the check (the target can no longer be
    *  scanned): the fix is verified by hand instead. */
   autoRefused?: boolean;
+  /** A retest plan of it waits for approval or runs: nothing more to start. */
+  pendingPlan?: boolean;
 }
 
 /** Whether this person may move `f` to `to`: a step its status allows, and
@@ -148,14 +163,13 @@ export function mayMove(
  *  retest that is running, or not this person's to take). The triage
  *  decisions (Confirm, Mark false positive, Assign) are not a next step: the
  *  finding's Triage area holds them. Starting the fix and claiming it are the
- *  next step of the person the finding is assigned to. */
-export function nextStep(
-  f: Pick<Finding, "status" | "allowed_transitions" | "is_manual" | "test_class" | "param">,
-  abilities: Abilities,
-): NextStep | null {
-  const { canTriage, canRun, fixer = false, autoRefused = false } = abilities;
+ *  next step of the person the finding is assigned to. A claimed fix is
+ *  retested as the finding is: by the engine, by a plan, or by hand. */
+export function nextStep(f: Retestable & Pick<Finding, "status" | "allowed_transitions">, abilities: Abilities): NextStep | null {
+  const { canTriage, canRun, fixer = false, autoRefused = false, pendingPlan = false } = abilities;
   const may = (to: FindingStatus) => mayMove(f, to, abilities);
-  const auto = isAutoRetestable(f) && !autoRefused;
+  const kind = retestKind(f);
+  const auto = kind === "engine" && !autoRefused;
   switch (f.status) {
     case "reopened":
     case "assigned":
@@ -164,10 +178,14 @@ export function nextStep(
       return fixer && may("fix_claimed") ? { kind: "status", to: "fix_claimed" } : null;
     case "fix_claimed":
       if (auto) return canRun ? { kind: "retest" } : null;
-      return canTriage && may("retest") ? { kind: "status", to: "retest" } : null;
+      // Its plan waits for approval: the plan's end moves it.
+      if (kind === "plan" && pendingPlan) return null;
+      if (kind === "plan" && canRun) return { kind: "plan" };
+      return canTriage ? { kind: "record" } : null;
     case "retest":
-      // An automated retest is running: its result moves the finding.
-      return !auto && canTriage && may("closed") ? { kind: "status", to: "closed" } : null;
+      // An automated retest is running: its result moves the finding. One
+      // sent to a manual retest waits for that retest's record.
+      return !auto && canTriage ? { kind: "record" } : null;
     default:
       return null;
   }
@@ -184,10 +202,7 @@ export function pathPlace(status: FindingStatus): { index: number; total: number
  *  finding it only looks again ("verify": nothing is decided), otherwise the
  *  result closes or reopens it ("retest"). Null where the check cannot be
  *  re-run, or not by this person. */
-export function checkRerun(
-  f: Pick<Finding, "status" | "is_manual" | "test_class" | "param">,
-  canRun: boolean,
-): "retest" | "verify" | null {
+export function checkRerun(f: Retestable & Pick<Finding, "status">, canRun: boolean): "retest" | "verify" | null {
   if (!canRun || !isAutoRetestable(f)) return null;
   if (f.status === "open") return "verify";
   return ["confirmed", "assigned", "in_progress", "fix_claimed", "reopened"].includes(f.status) ? "retest" : null;

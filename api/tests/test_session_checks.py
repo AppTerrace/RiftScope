@@ -182,6 +182,49 @@ def test_signed_in_before_the_one_time_code() -> None:
         assert found == [] and gaps == []
 
 
+def test_a_refused_second_sign_in_leaves_the_one_time_code_alone(monkeypatch) -> None:
+    """Refused a second sign-in, a run tries no other: how the session is
+    renewed and ended, and whether the one-time code is waited for, are not
+    asked, and it says why. (A retest of one finding asks its own part:
+    app/scanning/retest_accounts.py.)"""
+    with serving(Shop(code_enforced=False)) as shop:
+        client = _client(shop, _session(shop, "admin"))
+        carol = _session(shop, "carol")
+        client.sign_in(carol, "carol")
+        accounts = [
+            Account("primary", 100, client.auth, own=True, name="admin"),
+            Account("carol", 10, carol, name="carol"),
+        ]
+        # Her password was changed since she signed in.
+        before = PASSWORDS["carol"]
+        monkeypatch.setitem(PASSWORDS, "carol", "changed-since")
+        gaps: list[str] = []
+        found = list(
+            session_checks.check(
+                client,
+                shop.url + "/",
+                accounts,
+                logout_links=[f"{shop.url}/logout"],
+                gaps=gaps,
+            )
+        )
+        assert [f for f in found if f.cwe == "CWE-304"] == []
+        assert any("a second sign-in as 'carol' was refused" in g for g in gaps)
+        assert shop.wrong_passwords == {"carol": 1}
+        # Asked for the code part alone (a retest's), it is asked.
+        monkeypatch.setitem(PASSWORDS, "carol", before)
+        found = list(
+            session_checks.check(
+                client,
+                shop.url + "/",
+                accounts,
+                gaps=gaps,
+                parts=frozenset({session_checks.CODE}),
+            )
+        )
+        assert [f.cwe for f in found] == ["CWE-304"]
+
+
 def test_what_cannot_be_told_is_said_and_nothing_is_guessed() -> None:
     with serving(Shop(logout_ends=False)) as shop:
         # No logged-in check: nothing tells a signed-in page from a public one.

@@ -5,6 +5,7 @@ import { Paperclip, Trash2 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import {
+  Badge,
   Button,
   Dialog,
   DialogClose,
@@ -193,6 +194,11 @@ export function AttachmentsPanel({ finding: f }: { finding: Finding }) {
                   </span>
                 )}
                 <div className="min-w-0 flex-1">
+                  {a.retest_id && (
+                    <Badge tone="outline" className="mb-0.5">
+                      Retest evidence
+                    </Badge>
+                  )}
                   {a.caption && <p className="text-sm break-words text-fg">{a.caption}</p>}
                   <a
                     href={attachmentPath(a)}

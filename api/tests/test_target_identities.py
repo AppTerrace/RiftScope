@@ -273,8 +273,9 @@ def test_a_scan_asks_as_each_account_and_as_nobody(
             cwe="CWE-862",
         )
         assert could_reobserve(row, elsewhere) is False
-        # One finding's retest has neither the accounts nor what each is shown.
-        assert retest.is_retestable(by[("/admin/users", "CWE-862")]) is False
+        # One finding's retest signs in the accounts it names and asks what it
+        # was filed for again (tests/test_retest_accounts.py).
+        assert retest.is_retestable(by[("/admin/users", "CWE-862")]) is True
 
         # The request log shows nobody's session, password or user's cookie.
         logged = " ".join(r.url for r in db.query(ScanRequest).filter_by(scan_id=row.id))

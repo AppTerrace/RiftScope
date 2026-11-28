@@ -217,7 +217,12 @@ def generate(
             }
             body = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
         else:
-            body = machine.json_bytes(data)
+            # The JSON export alone carries the project's retest rounds, each
+            # as its own page gives it (app/retest_view.py).
+            from app import retest_view
+
+            rounds = retest_view.report_section(db, project, generated_by, target_ids)
+            body = machine.json_bytes({**data, "retest_rounds": scrub(rounds)})
     elif fmt == ReportFormat.SARIF:
         body = machine.sarif_bytes(data)
     elif fmt == ReportFormat.CSV:

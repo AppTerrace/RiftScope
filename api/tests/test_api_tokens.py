@@ -274,6 +274,9 @@ HUMAN_ONLY = {
     # Approving an engagement approves every round that stays inside it.
     ("POST", "/api/pentests/{pentest_id}/engagement/approve"),
     ("POST", "/api/findings/{finding_id}/risk-accept"),
+    # Not an approval, but a statement under a person's name that they
+    # retested a finding by hand, and it moves the finding.
+    ("POST", "/api/findings/{finding_id}/retests"),
     # Not an approval, but it cannot be undone: removing a finding a person
     # wrote takes a signed-in Lead or Admin and a reason.
     ("DELETE", "/api/findings/{finding_id}"),

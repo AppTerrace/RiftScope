@@ -31,6 +31,8 @@ export interface FindingAttachment {
   created_at: string;
   /** Who attached it, by name; "" for a client viewer. */
   uploaded_by_name: string;
+  /** The retest by hand it is evidence of; null for the finding's own. */
+  retest_id?: string | null;
 }
 
 /** What the API accepts as an attachment, for the file chooser. The server

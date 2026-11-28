@@ -753,6 +753,8 @@ _HISTORY_DETAILS = frozenset(
         "band",
         "previous",
         "tool",
+        # A retest a person did by hand: what it came to (app/retests.py).
+        "outcome",
     }
 )
 # What a field was and became: for the team. A client viewer is told which
@@ -1223,11 +1225,10 @@ def _start_retest(
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     finding = _get_finding(db, actor, finding_id, to_change=True)
-    if finding.is_manual or not retest_mod.is_retestable(finding):
+    if why := retest_mod.why_not(finding):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            "This finding has no automated check to retest (a manual finding, or one of "
-            "an engine that has no check to run for one finding)",
+            f"The engine has no automated check to retest this finding by itself: {why}",
         )
     if not triage.is_active(finding.status):
         raise HTTPException(status.HTTP_409_CONFLICT, "Only an open finding can be retested")
@@ -1294,7 +1295,12 @@ def _start_retest(
             adb.commit()
 
     retest_mod.launch_retest(
-        finding.id, prior, get_sessionmaker(), on_done=_audit_done, verify=verify
+        finding.id,
+        prior,
+        get_sessionmaker(),
+        on_done=_audit_done,
+        verify=verify,
+        started_by=actor_id,
     )
     return finding_out(db.get(Finding, finding.id))
 

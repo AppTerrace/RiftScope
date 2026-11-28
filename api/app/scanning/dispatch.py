@@ -105,7 +105,16 @@ def _notify_finished(db: Session, scan: Scan) -> None:
     notify.scan_finished(db, scan)
 
 
-FINISH_HOOKS: list[Callable[[Session, Scan], None]] = [_notify_finished]
+def _settle_retest(db: Session, scan: Scan) -> None:
+    """Where the run was the retest of a finding (a plan a person approved,
+    app/scanning/retest_plans.py): write what it came to on the finding."""
+    if (scan.plan or {}).get("retest_of"):
+        from app.scanning import retest_plans
+
+        retest_plans.settle(db, scan)
+
+
+FINISH_HOOKS: list[Callable[[Session, Scan], None]] = [_settle_retest, _notify_finished]
 
 SessionFactory = sessionmaker[Session]
 

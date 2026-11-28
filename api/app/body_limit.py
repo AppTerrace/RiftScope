@@ -82,6 +82,11 @@ _RULES: tuple[tuple[re.Pattern[str], Callable[[], int]], ...] = (
         re.compile(rf"^/api/findings/{_ID}/attachments$"),
         lambda: attachments.MAX_BYTES + _ENVELOPE,
     ),
+    # A retest a person did by hand, with the files that are its evidence.
+    (
+        re.compile(rf"^/api/findings/{_ID}/retests$"),
+        lambda: attachments.MAX_RETEST_FILES * attachments.MAX_BYTES + _ENVELOPE,
+    ),
     (
         re.compile(rf"^/api/targets/{_ID}/findings/import$"),
         lambda: _import_max() + _ENVELOPE,

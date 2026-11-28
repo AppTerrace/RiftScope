@@ -98,6 +98,10 @@ class Target:
     # site's own pages (``Origin`` and ``Referer``), as a framework's guard
     # against forged requests asks.
     checks_origin: bool = False
+    # The fixed twin: /item, /search and /lookup do as their sound neighbours
+    # do — the value goes into the query as a parameter, and is shown and not
+    # run. A test turns it on between a scan and a retest.
+    fixed: bool = False
     # ── what happened ──
     requests: list[tuple[str, str]] = field(default_factory=list)
     deleted: int = 0
@@ -180,6 +184,9 @@ def _handler(target: Target) -> type[http.server.BaseHTTPRequestHandler]:
                 return self._answer(200, INDEX)
             if path == "/preferences":
                 return self._answer(200, PREFERENCES)
+            if path == "/item" and target.fixed:
+                rows = self._rows("SELECT name FROM items WHERE id = ?", (qs.get("id", ""),))
+                return None if rows is None else self._page(f"<ul>\n{rows}\n</ul>")
             if path == "/item":  # a number pasted into the query
                 rows = self._rows(f"SELECT name FROM items WHERE id = {qs.get('id', '')}")  # noqa: S608
                 return None if rows is None else self._page(f"<ul>\n{rows}\n</ul>")
@@ -201,7 +208,11 @@ def _handler(target: Target) -> type[http.server.BaseHTTPRequestHandler]:
                 return self._page("<p>In stock</p>")
             if path == "/search":  # text pasted between wildcards, and shown again
                 q = qs.get("q", "")
-                rows = self._rows(f"SELECT name FROM items WHERE name LIKE '%{q}%'")  # noqa: S608
+                rows = (
+                    self._rows("SELECT name FROM items WHERE name LIKE ?", (f"%{q}%",))
+                    if target.fixed
+                    else self._rows(f"SELECT name FROM items WHERE name LIKE '%{q}%'")  # noqa: S608
+                )
                 if rows is None:
                     return None
                 return self._page(f"<p>Results for {html.escape(q)}</p>\n<ul>\n{rows}\n</ul>")
@@ -264,6 +275,8 @@ def _handler(target: Target) -> type[http.server.BaseHTTPRequestHandler]:
                     target.trapped += 1  # a robot: thanked, and nothing is kept
                     return self._page("<p>Thanks</p>")
                 return self._page("<p>Saved</p>")
+            if path == "/lookup" and target.fixed:
+                return self._page(f"<pre>looking up {html.escape(form.get('host', ''))}</pre>")
             if path == "/lookup":  # a value handed to a shell, its output shown
                 out = self._shell(f"echo looking up {form.get('host', '')}")
                 return self._page(f"<pre>{html.escape(out)}</pre>")

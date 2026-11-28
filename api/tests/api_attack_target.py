@@ -73,6 +73,10 @@ class Api:
     # not signed is taken.
     checks_signature: bool = True
     takes_unsigned: bool = False
+    # The fixed twin: /api/users/{id} hands an account its own object only,
+    # and /api/items/{id} passes its value as a parameter. A test turns it on
+    # between a scan and a retest.
+    fixed: bool = False
     # ── what happened ──
     requests: list[tuple[str, str]] = field(default_factory=list)
     logins: list[tuple[str, str]] = field(default_factory=list)
@@ -167,6 +171,8 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
             query = parse_qs(parts.query, keep_blank_values=True)
             match segments:
                 # ── a value pasted into SQL, and the same passed as a parameter ──
+                case ["api", "items", value] if api.fixed:
+                    self._one(self._rows("SELECT id, name FROM items WHERE id = ?", (value,)))
                 case ["api", "items", value]:
                     rows = self._rows(f"SELECT id, name FROM items WHERE id = {value}")  # noqa: S608
                     self._one(rows)
@@ -209,6 +215,8 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                     # Signed in is enough: any account's object by its number.
                     if self._caller() is None:
                         self._answer(401, {"error": "sign in first"})
+                    elif api.fixed and str(self._caller()) != number:
+                        self._answer(403, {"error": "not yours"})
                     else:
                         self._object(USERS, number)
                 case ["api", "safe-users", number]:
