@@ -2707,6 +2707,63 @@ approved scan, a schedule) is checked again when it starts.
     made: every test of the composer uses a stand-in that answers from a
     script.
 
+- **A higher account's functions, sent as a lower account** *(done)*: a
+  client's pentest found what RiftScope had not — an account with the
+  ordinary role made a new account with the superadmin role, and removed
+  other superadmins (CVSS 8.8). No test sent what the pentester sent: a
+  request only a higher account should make, sent again with a lower
+  account's session. The access matrix asks pages, the test of who a function
+  answers skips writes, and the removal test never removes an account. Part
+  of the class *API access control* (`api/app/scanning/function_writes.py`),
+  both keys. Plan and progress in
+  `docs/plan-2026-12-03-function-level-writes.md`, flow in
+  `docs/scan-flow.md`, section 8a ("A higher account's functions, sent as a
+  lower account").
+  - **Where it runs.** A Focus scan of approved functions, of a target with
+    two accounts of different rank. A collection is sent where it has a
+    function that makes one (`POST /users`, or a word that names making:
+    `/users/add`, `/user/tambah`), one that removes one by its identifier
+    (`DELETE /users/{id}`, `/user/hapus/{id}`) and one that reads them back;
+    and where it is a collection of accounts (its path names them, or the
+    body takes a password) or the catalog marks its function that makes for
+    an administrative role. One that cannot be removed or read back is not
+    sent, and the run says why.
+  - **What makes the top account higher** is read from the target's own
+    data: the top's and the lower account's own entries in the list, and
+    the fields that tell them apart and say what an account may do (`role`,
+    `level_id`, `is_admin`, `hak_akses`) — failing that, the highest of the
+    specification's choices. Never an id, an owner, a secret, a time or a
+    name.
+  - **The steps.** The top account makes one (the control). Each lower
+    account, the lowest first and two at most, makes one asking for the
+    top's values, read back as the top account; for a collection of
+    accounts the lowest then removes the control, and after it a call with
+    no session. A lower account given the top's role is the finding
+    (CWE-269, 8.8); one that makes accounts at all, or takes a function
+    marked for a higher role, is filed beside it (CWE-862); one that removes
+    an account the top made, or a call with no session that does, too
+    (CWE-862, CWE-306). Coverage counts it toward WSTG-IDNT-03, ATHZ-02,
+    ATHZ-03 and API5:2023; a finding's retest is the collection's
+    functions.
+  - **What it leaves**: ACCOUNTS ARE MADE ON THE TARGET, one of them with the
+    top account's role, and each is removed again by the top account and
+    read again. ONE THAT COULD NOT BE REMOVED STAYS: the run and the
+    finding name it in capitals. Each has a made-up name (`riftscope…`), an
+    address at `example.invalid` and a random password that is masked in
+    every proof and kept nowhere. Nothing that was there before is changed
+    or removed.
+  - **Also fixed**: a Focus scope kept one role a path, its first method's,
+    so a `POST` the specification marks for `admin` beside a `GET` for every
+    account read as for every account. Each method that differs now keeps
+    its own (`scanning/focus.py`, `roles`).
+  - **Bounds**: four collections a run, 30 requests each; in the class's
+    estimate.
+  - **Not built**: a function that makes something other than an account
+    and is marked for no role (counted, not sent: nothing says it is not
+    for everyone); design rules on functions that write; reading back from
+    an HTML page; a collection under another object (`/orgs/{org}/users`);
+    changing the role of an existing account as a lower account.
+
 ## Repository layout
 
 ```

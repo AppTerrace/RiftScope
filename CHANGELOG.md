@@ -171,8 +171,32 @@ built before versions were released is in `README.md`, *Build phases*.
   do something it does, in English and Bahasa Indonesia.
 - A finding of ZAP or Nuclei that names a weakness and no OWASP category is
   filed under the category of its weakness, as a built-in check's is.
+- **A function keeps the role its specification gives it** in a Focus scan,
+  where the other methods of its path are for someone else: a `POST` marked
+  for `admin` beside a `GET` for every account used to read as for every
+  account.
 
 ### Added
+- **A lower account is sent a higher account's functions that make and
+  remove accounts.** A pentest found an ordinary account that could make a
+  superadmin and remove other superadmins; no scan sent that. Now, in a
+  Focus scan with both keys of *API access control* and two accounts of
+  different rank, a function that makes accounts — or one the catalog marks
+  for an administrative role — whose collection can also be removed from
+  and read back is sent: first by the highest-ranked account, then by up to
+  two lower accounts asking for its role, each read back as the
+  highest-ranked account; for a collection of accounts the lowest account,
+  and then a call with no session, are sent the function that removes. The
+  role is read from the target's own accounts, or from the specification's
+  choices. **Accounts are made on the target**, one of them with the highest
+  account's role, and each is removed again; one that could not be removed
+  stays, and the run and the finding name it in capitals. The plan says so
+  before anyone approves it. New findings: a lower account that makes an
+  account with a higher role (CWE-269, 8.8), takes a function for a higher
+  role or makes accounts (CWE-862), or removes an account — with or without
+  a session (CWE-862, CWE-306). Each has advice in English and Bahasa
+  Indonesia, counts toward WSTG-IDNT-03, ATHZ-02, ATHZ-03 and API5:2023, and
+  is retested with its collection's functions.
 - **Cross-domain policy files are read.** A scan asks for crossdomain.xml
   and clientaccesspolicy.xml with the site's other well-known files, and
   reports a policy that lets any domain read the site's answers.
