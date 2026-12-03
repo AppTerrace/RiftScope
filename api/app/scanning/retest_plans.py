@@ -85,6 +85,7 @@ from app.scanning import (
     api_objects,
     api_properties,
     destructive,
+    function_writes,
     killswitch,
     plan_basis,
     signin_tests,
@@ -206,6 +207,18 @@ def _function_ids(db: Session, target: Target, finding: Finding) -> list[uuid.UU
     here = [fid for fid, fpath, _method in approved if fpath == path]
     if not here:
         return []
+    if finding.title in function_writes.TITLES:
+        # A higher account's function sent as a lower one: the run makes an
+        # account, reads it back and removes it, so the retest needs every
+        # function of the collection that does one of those.
+        method = (finding.param or "POST").split(" ", 1)[0]
+        collection = function_writes.collection_of(method, path)
+        mine = [
+            fid
+            for fid, fpath, fmethod in approved
+            if collection and function_writes.collection_of(fmethod, fpath) == collection
+        ]
+        return list(dict.fromkeys([*here, *mine]))
     split = api_objects._split(path)
     collection = split[0] if split is not None else ""
     lists = [

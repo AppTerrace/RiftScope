@@ -135,6 +135,17 @@ REGISTRATION_REQUESTS = MAX_REGISTRATIONS * 6
 MAX_PROPERTY_FUNCTIONS = 6
 MAX_PROPERTIES_PER_FUNCTION = 3
 PROPERTY_REQUESTS = 4 + MAX_PROPERTIES_PER_FUNCTION * 4
+# Collections one run sends as a lower account, to see whether it makes an
+# account with a higher role or removes one (app/scanning/function_writes.py),
+# the lower accounts that make one each, and what one collection takes at
+# most: the list read, and searched for two accounts it did not show (3); the
+# control made, sent again without the privilege fields, read back twice (4);
+# each lower account the same, and what it made removed and read twice (7
+# each); the removal as two askers, each read twice (6); the control removed
+# and read twice (3).
+MAX_ROLE_COLLECTIONS = 4
+MAX_ROLE_ASKERS = 2
+ROLE_REQUESTS = 3 + 4 + MAX_ROLE_ASKERS * 7 + 6 + 3
 
 # Functions that write which one run sends, the rules of one function's body
 # it breaks, and the text fields of one the injection classes write into.
@@ -173,6 +184,7 @@ RUN_BOUND: dict[DestructiveClass, int] = {
         + MAX_OBJECT_WRITES * (OBJECT_WRITE_REQUESTS + OBJECT_REMOVE_REQUESTS)
         + MAX_PROPERTY_FUNCTIONS * PROPERTY_REQUESTS
         + REGISTRATION_REQUESTS
+        + MAX_ROLE_COLLECTIONS * ROLE_REQUESTS
     ),
     DestructiveClass.API_INPUT_VALIDATION: (
         MAX_WRITE_FUNCTIONS * WRITE_REQUESTS_PER_FUNCTION
@@ -222,7 +234,17 @@ EFFECTS: dict[DestructiveClass, str] = {
         f"{MAX_REGISTRATIONS - 1} more with a property the registration does not offer "
         f"(admin, role) — UP TO {MAX_REGISTRATIONS} ACCOUNTS ARE MADE AND STAY ON THE "
         "TARGET, ONE OF THEM AN ADMINISTRATOR IF THE PROPERTY IS TAKEN; the run cannot "
-        "remove them, and names each"
+        "remove them, and names each. Where the target has accounts of different rank: a "
+        "function that makes accounts — or one the catalog marks for an administrative "
+        "role — whose collection has an approved function that removes and one that reads "
+        f"(up to {MAX_ROLE_COLLECTIONS} collections) is sent by the highest-ranked account "
+        f"for an account with its own role, then by up to {MAX_ROLE_ASKERS} lower accounts "
+        "asking for that role, each read back as the highest-ranked account; for a "
+        "collection of accounts, the lowest account and then a call with no session are "
+        "sent the function that removes, for the account the highest-ranked one made. "
+        "ACCOUNTS ARE MADE ON THE TARGET, ONE OF THEM WITH THE HIGHEST ACCOUNT'S ROLE, and "
+        "each is removed again by the highest-ranked account: ONE THAT COULD NOT BE REMOVED "
+        "STAYS, and the run names it. Nothing that was there before is changed or removed"
     ),
     DestructiveClass.API_INPUT_VALIDATION: (
         "each function that writes and whose specification states its body (POST, PUT, "
@@ -385,6 +407,10 @@ def functions_of(scoped: Sequence[Any]) -> list[ApiFunction]:
         bodies = bodies if isinstance(bodies, Mapping) else {}
         media = ep.get("media")
         media = media if isinstance(media, Mapping) else {}
+        # Who each method is for, where it is not who the path's first is for
+        # (scanning/focus.py); a plan from before carries one for the path.
+        roles = ep.get("roles")
+        roles = roles if isinstance(roles, Mapping) else {}
         for method in methods:
             if method not in _METHODS or (method, path) in seen:
                 continue
@@ -402,7 +428,7 @@ def functions_of(scoped: Sequence[Any]) -> list[ApiFunction]:
                     method,
                     path,
                     query if method == _READS else (),
-                    str(ep.get("role") or ""),
+                    str(roles.get(method, ep.get("role")) or ""),
                     str(ep.get("function_id") or ""),
                     tuple(fields) if method in _SENDABLE_WRITES else (),
                     readable=_READS in methods,

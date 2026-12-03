@@ -111,6 +111,7 @@ from app.scanning import (
     flows,
     focus,
     followups,
+    function_writes,
     graphql_mutations,
     header_rules,
     input_tests,
@@ -3276,6 +3277,14 @@ def _run_scan(
                         ):
                             rf.test_class = dc.value
                             keep(rf)
+                        # …and a function only a higher account should call —
+                        # one that makes accounts, or removes one — sent as a
+                        # lower account (scanning/function_writes.py).
+                        for rf in function_writes.check(
+                            client, target.base_url, api_functions, check_ctx.accounts
+                        ):
+                            rf.test_class = dc.value
+                            keep(rf, function_writes.function_id(rf, api_functions))
                     if dc == DestructiveClass.API_INPUT_VALIDATION and api_functions:
                         # …and the functions that write where their path
                         # names an object, for an object of the scan's own

@@ -71,6 +71,7 @@ EXPECTED: dict[str, tuple[str, ...]] = {
     ),
     "WSTG-ATHZ-03": (
         "attack:api_access_control/registration:partly:915",
+        "attack:api_access_control/function_writes:partly:269",
         "attack:api_access_control/properties:partly:915",
         "check:access_matrix:partly:862",
         "model:property_not_offered:partly:915",
@@ -176,6 +177,22 @@ EXPECTED: dict[str, tuple[str, ...]] = {
     "WSTG-ATHN-06": ("check:page_content:full:525", "check:access_matrix:partly:524"),
     "WSTG-CONF-10": ("check:client_scripts:partly:610",),
     "WSTG-CONF-11": ("check:client_scripts:partly:200~cloud storage",),
+    # What a client's pentest found on 3 December and no test sent: a higher
+    # account's function that makes or removes accounts, as a lower account.
+    "WSTG-IDNT-03": ("attack:api_access_control/function_writes:partly:269",),
+    "WSTG-ATHZ-02": (
+        "attack:api_access_control/unauthenticated:partly:306",
+        "attack:api_access_control/object_writes:partly:862",
+        "attack:api_access_control/function_writes:partly:862,306",
+        "check:access_matrix:partly:862",
+        "design:permission:partly:285,306",
+    ),
+    "API5:2023": (
+        "attack:api_access_control/unauthenticated:partly:306",
+        "attack:api_access_control/function_writes:partly:269,862,306",
+        "check:access_matrix:partly:862",
+        "design:permission:partly:285,306",
+    ),
 }
 
 
@@ -225,7 +242,6 @@ def test_the_cases_nothing_tests_are_a_persons() -> None:
             "INFO-10",
             "CONF-09",
             "IDNT-02",
-            "IDNT-03",
             "IDNT-05",
             "ATHN-07",
             "ATHN-08",

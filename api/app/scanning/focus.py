@@ -89,6 +89,12 @@ def focus_scope_endpoints(db: Session, target: Target, function_ids: list[uuid.U
             entry["reads_only"].append("POST")
         if fn.method not in entry["methods"]:
             entry["methods"].append(fn.method)
+        # A method the specification says is for someone other than the
+        # path's first (POST /users for "admin" beside GET /users for every
+        # account): who it is for (scanning/function_writes.py). Absent where
+        # every method of the path is for the same.
+        if (fn.role_required or "") != entry["role"]:
+            entry.setdefault("roles", {}).setdefault(fn.method, fn.role_required or "")
         fields = [
             dict(p)
             for p in fn.params or []

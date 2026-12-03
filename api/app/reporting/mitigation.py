@@ -1130,6 +1130,46 @@ def _object(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _function_level(f: dict, lang: str, stack: str) -> dict:
+    """A higher account's function — one that makes accounts, or removes one
+    — taken from a lower account or with no session
+    (app/scanning/function_writes.py). What is sent again is the same call,
+    as an ordinary account."""
+    title = (f.get("title") or "").lower()
+    method, _, field = (f.get("param") or "POST").partition(" ")
+    method = method.upper() or "POST"
+    removes = "remove" in title
+    without = f.get("cwe") == "CWE-306"
+    path = re.sub(r"\{([^{}/]+)\}", r"<\1>", f.get("endpoint") or "/")
+    url = shlex.quote(_root(f) + path)
+    session = "" if without else "-H 'Authorization: Bearer <a session of an ordinary account>' "
+    if removes:
+        asked = f"-X {method} " if method != "GET" else ""
+        run = _status(_root(f) + path, asked + session)
+        expect = "mit.function.expect_remove_nobody" if without else "mit.function.expect_remove"
+    else:
+        role = field if field and field != "POST" else "<the field that names a role>"
+        run = (
+            f"curl -s -X POST {url} {session}-H 'Content-Type: application/json' "
+            f'-d \'{{"<the fields the function takes>": "…", "{role}": '
+            '"<the highest role>"}\''
+        )
+        expect = "mit.function.expect_make"
+    return _advice(
+        "function",
+        lang,
+        short_key="mit.function.short_remove" if removes else None,
+        references=[
+            f"{_OWASP_CS}/Authorization_Cheat_Sheet.html",
+            "https://owasp.org/API-Security/editions/2023/en/"
+            "0xa5-broken-function-level-authorization/",
+            f"{_WSTG}/05-Authorization_Testing/03-Testing_for_Privilege_Escalation",
+        ],
+        verify=[_step(run, t(lang, expect))],
+        place=f"{method} {path}",
+    )
+
+
 def _properties(f: dict, lang: str, stack: str) -> dict:
     """A function that set properties its specification does not offer: what
     is sent again is the write, by an ordinary account, for its own object."""
@@ -1763,6 +1803,15 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
         _object,
     ),
     (re.compile(r"^API function sets properties its specification does not", re.I), _properties),
+    (
+        re.compile(
+            r"^API function (lets a lower account (make|remove) an account"
+            r"|(for a higher role|that makes accounts) is taken from a lower account"
+            r"|removes an account without a session)",
+            re.I,
+        ),
+        _function_level,
+    ),
     (
         re.compile(
             r"^(Flow completes with a (step left out|settled value changed)"

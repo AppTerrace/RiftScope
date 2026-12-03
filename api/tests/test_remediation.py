@@ -453,6 +453,47 @@ ACCOUNT_CHECKS = [
         cwe="CWE-915",
         test_class="api_access_control",
     ),
+    # A higher account's functions that write, sent as a lower account
+    # (app/scanning/function_writes.py).
+    _finding(
+        "API function lets a lower account make an account with a higher role",
+        param="POST role",
+        endpoint="/api/users",
+        cwe="CWE-269",
+        severity="high",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API function for a higher role is taken from a lower account",
+        param="POST",
+        endpoint="/api/articles",
+        cwe="CWE-862",
+        severity="high",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API function that makes accounts is taken from a lower account",
+        param="POST",
+        endpoint="/api/members",
+        cwe="CWE-862",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API function lets a lower account remove an account",
+        param="DELETE id",
+        endpoint="/api/users/{id}",
+        cwe="CWE-862",
+        severity="high",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API function removes an account without a session",
+        param="DELETE id",
+        endpoint="/api/users/{id}",
+        cwe="CWE-306",
+        severity="critical",
+        test_class="api_access_control",
+    ),
     # A recorded flow run with one thing wrong (app/scanning/flows.py).
     _finding(
         "Flow completes with a step left out",
