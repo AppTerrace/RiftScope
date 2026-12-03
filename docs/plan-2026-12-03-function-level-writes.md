@@ -154,7 +154,7 @@ a finding of it is not called fixed for that.
 | Title | CWE | Severity | Confidence | CVSS 3.1 |
 |---|---|---|---|---|
 | API function lets a lower account make an account with a higher role | 269 | High | High (Medium where the top's values came from the specification, not the accounts' own entries) | `AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H` (8.8) |
-| API function for a higher role is taken from a lower account | 862 | High | Medium | `AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N` (6.5) |
+| API function for a higher role is taken from a lower account | 862 | Medium | Medium | `AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N` (6.5) |
 | API function that makes accounts is taken from a lower account | 862 | Medium | Low | `AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N` (4.3) |
 | API function lets a lower account remove an account | 862 | High | High | `AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H` (8.1) |
 | API function removes an account without a session | 306 | Critical | High | `AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H` (9.1) |
@@ -291,6 +291,11 @@ changed:
   could not make the control.
 - **The bound** is 30 requests a collection, not 26: the list is also
   searched for the accounts' own entries, and what is made is read twice.
+- **A function for a higher role, taken from a lower account, is Medium**,
+  as its vector scores (6.5), not High as section 2.5 first said: a write
+  the caller should not make, and nothing shown read or put out of reach.
+  The suite holds every written-out severity to its vector
+  (`tests/test_severity_matches_vector.py`).
 - **Who a method is for** (section 5): found by the end-to-end test — the
   Focus scope lost a `POST`'s own role beside a `GET`. Fixed in
   `scanning/focus.py` and `api_attacks.functions_of`.

@@ -1255,7 +1255,9 @@ def _taken_marked(
             "the caller is signed in, not that the caller holds the role it is for."
             + _not_given(asked, attempt, shown)
         ),
-        severity=Severity.HIGH,
+        # A write the caller should not make (I:H); nothing shows it read
+        # anything, or put anything out of reach: 6.5, Medium.
+        severity=Severity.MEDIUM,
         confidence=Confidence.MEDIUM,
         cwe="CWE-862",
         owasp_category="A01:2021",

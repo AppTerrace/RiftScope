@@ -468,7 +468,7 @@ ACCOUNT_CHECKS = [
         param="POST",
         endpoint="/api/articles",
         cwe="CWE-862",
-        severity="high",
+        severity="medium",
         test_class="api_access_control",
     ),
     _finding(

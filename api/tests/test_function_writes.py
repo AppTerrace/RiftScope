@@ -221,7 +221,7 @@ def test_a_function_marked_for_an_administrator_taken_from_a_lower_account(api) 
     assert marked.title == FW.TITLE_MARKED
     assert (marked.cwe, marked.severity, marked.confidence) == (
         "CWE-862",
-        Severity.HIGH,
+        Severity.MEDIUM,
         Confidence.MEDIUM,
     )
     assert (marked.endpoint, marked.param) == ("/articles", "POST")
