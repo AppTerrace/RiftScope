@@ -86,6 +86,9 @@ _API_OURS = {
     862: "API5:2023",
     863: "API5:2023",
     306: "API5:2023",
+    # A lower account that makes an account of a higher role: the function
+    # was not the caller's to call (app/scanning/function_writes.py).
+    269: "API5:2023",
     287: "API2:2023",
     347: "API2:2023",
     321: "API2:2023",

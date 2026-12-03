@@ -385,14 +385,12 @@ LEFT: dict[str, dict[str, str]] = {
     ),
     "WSTG-CONF-10": _t(
         "Whether a name that points at a service nobody holds can be claimed: a scan looks up the names under the target's own domain that its pages and scripts lead to (20 at most) and reports one that does not resolve; it asks no hosting provider.",
-        'Apakah nama yang menunjuk ke layanan yang tidak dimiliki siapa pun dapat diklaim: pemindaian mencari nama di bawah domain target sendiri yang dituju halaman dan skripnya (paling banyak 20) dan melaporkan nama yang tidak dapat diresolusi; pemindaian tidak bertanya kepada penyedia hosting mana pun.',
+        "Apakah nama yang menunjuk ke layanan yang tidak dimiliki siapa pun dapat diklaim: pemindaian mencari nama di bawah domain target sendiri yang dituju halaman dan skripnya (paling banyak 20) dan melaporkan nama yang tidak dapat diresolusi; pemindaian tidak bertanya kepada penyedia hosting mana pun.",
     ),
-
     "WSTG-CONF-11": _t(
-        'What each storage bucket lets anyone read or write: a scan lists the storage addresses the pages and scripts name, and asks nothing of them.',
-        'Apa yang boleh dibaca atau ditulis siapa pun di setiap bucket penyimpanan: pemindaian mendaftar alamat penyimpanan yang disebut halaman dan skrip, dan tidak menanyakan apa pun kepadanya.',
+        "What each storage bucket lets anyone read or write: a scan lists the storage addresses the pages and scripts name, and asks nothing of them.",
+        "Apa yang boleh dibaca atau ditulis siapa pun di setiap bucket penyimpanan: pemindaian mendaftar alamat penyimpanan yang disebut halaman dan skrip, dan tidak menanyakan apa pun kepadanya.",
     ),
-
     "WSTG-IDNT-01": _t(
         "Compare what each role is meant to do with what it can do, for the roles and functions no design rule names and for functions that write: a scan asks the permission rules of an approved design document as each account, with GET, and for a higher account's pages as a lower one.",
         "Bandingkan apa yang semestinya dilakukan setiap peran dengan apa yang dapat dilakukannya, untuk peran dan fungsi yang tidak disebut aturan desain mana pun dan untuk fungsi yang menulis: pemindaian menanyakan aturan izin dari dokumen desain yang disetujui sebagai tiap akun, dengan GET, dan meminta halaman akun lebih tinggi sebagai akun lebih rendah.",
@@ -403,8 +401,20 @@ LEFT: dict[str, dict[str, str]] = {
         "diperiksa.",
     ),
     "WSTG-IDNT-03": _t(
-        "Who can create, change and remove accounts, and whether that is checked.",
-        "Siapa yang dapat membuat, mengubah, dan menghapus akun, dan apakah itu diperiksa.",
+        "Who can create, change and remove accounts, and whether that is checked: with the "
+        "destructive authorization and approved functions that make, read and remove "
+        "accounts, a scan sends the one that makes an account as a lower account asking for "
+        "the highest account's role, and the one that removes an account as a lower account "
+        "and with no session — only for accounts it made itself. Changing the role of an "
+        "account that exists, a page's form that makes accounts, and roles the scan has no "
+        "account for are left.",
+        "Siapa yang dapat membuat, mengubah, dan menghapus akun, dan apakah itu diperiksa: "
+        "dengan otorisasi destruktif dan fungsi yang disetujui untuk membuat, membaca, dan "
+        "menghapus akun, pemindaian mengirim fungsi pembuat akun sebagai akun lebih rendah "
+        "sambil meminta peran akun tertinggi, dan fungsi penghapus akun sebagai akun lebih "
+        "rendah dan tanpa sesi — hanya untuk akun yang dibuatnya sendiri. Mengubah peran "
+        "akun yang sudah ada, formulir halaman yang membuat akun, dan peran yang akunnya "
+        "tidak diberikan kepada pemindaian masih harus diuji.",
     ),
     "WSTG-IDNT-04": _t(
         "Registration, and any sign-in or reset form but the ones the target was set up "
@@ -448,7 +458,6 @@ LEFT: dict[str, dict[str, str]] = {
         "What someone who takes a remember-me cookie can do with it: where the login form offers the box, a scan signs in once more with it ticked and reads whether the cookie holds the password or the account's name, and whether it lacks a flag the session cookie has.",
         "Apa yang dapat dilakukan orang yang mengambil cookie 'ingat saya': bila formulir masuk menawarkan kotaknya, pemindaian masuk sekali lagi dengan kotak dicentang dan membaca apakah cookie memuat kata sandi atau nama akun, dan apakah cookie tidak memiliki tanda yang dimiliki cookie sesi.",
     ),
-
     "WSTG-ATHN-07": _t(
         "Try weak passwords where one is set: a scan never sets a password.",
         "Coba kata sandi lemah di tempat kata sandi ditetapkan: pemindaian tidak pernah "
@@ -472,12 +481,12 @@ LEFT: dict[str, dict[str, str]] = {
         "Parameter yang menyebut berkas di badan permintaan yang menulis, dan pengodean yang lolos dari filter: pemindaian menulis dua path buktinya ke parameter kueri, path, cookie, dan beberapa header, dengan GET.",
     ),
     "WSTG-ATHZ-02": _t(
-        "Roles the scan was given no account for, and what a role may do in the pages rather than see: a scan asks, with GET, for the pages a higher account is linked to as each lower one, and sends no page's form as another role. With the destructive authorization and approved functions it sends a function that writes to a higher account's object as a lower one.",
-        "Peran yang akunnya tidak diberikan kepada pemindaian, dan apa yang boleh dilakukan suatu peran di halaman, bukan hanya dilihatnya: pemindaian meminta, dengan GET, halaman yang ditautkan bagi akun lebih tinggi sebagai tiap akun di bawahnya, dan tidak mengirim formulir halaman sebagai peran lain. Dengan otorisasi destruktif dan fungsi yang disetujui, pemindaian mengirim fungsi yang menulis ke objek akun lebih tinggi sebagai akun lebih rendah.",
+        "Roles the scan was given no account for, and what a role may do in the pages rather than see: a scan asks, with GET, for the pages a higher account is linked to as each lower one, and sends no page's form as another role. With the destructive authorization and approved functions it sends a function that writes to a higher account's object as a lower one, and a higher account's function that makes or removes accounts as a lower one, for accounts it made itself.",
+        "Peran yang akunnya tidak diberikan kepada pemindaian, dan apa yang boleh dilakukan suatu peran di halaman, bukan hanya dilihatnya: pemindaian meminta, dengan GET, halaman yang ditautkan bagi akun lebih tinggi sebagai tiap akun di bawahnya, dan tidak mengirim formulir halaman sebagai peran lain. Dengan otorisasi destruktif dan fungsi yang disetujui, pemindaian mengirim fungsi yang menulis ke objek akun lebih tinggi sebagai akun lebih rendah, serta fungsi akun lebih tinggi yang membuat atau menghapus akun sebagai akun lebih rendah, untuk akun yang dibuatnya sendiri.",
     ),
     "WSTG-ATHZ-03": _t(
-        "Whether a user can give themselves a higher role through a page's form — a profile, a setting: a scan sends a role or another property only to approved API functions, at registration and where an object shows a property its write does not offer.",
-        "Apakah pengguna dapat memberi dirinya peran lebih tinggi melalui formulir halaman — profil, pengaturan: pemindaian mengirim peran atau properti lain hanya ke fungsi API yang disetujui, saat pendaftaran dan bila objek menampilkan properti yang tidak ditawarkan fungsi tulisnya.",
+        "Whether a user can give themselves a higher role through a page's form — a profile, a setting: a scan sends a role or another property only to approved API functions, at registration, where an object shows a property its write does not offer, and where a lower account makes an account with the highest account's role.",
+        "Apakah pengguna dapat memberi dirinya peran lebih tinggi melalui formulir halaman — profil, pengaturan: pemindaian mengirim peran atau properti lain hanya ke fungsi API yang disetujui, saat pendaftaran, bila objek menampilkan properti yang tidak ditawarkan fungsi tulisnya, dan bila akun lebih rendah membuat akun dengan peran akun tertinggi.",
     ),
     "WSTG-ATHZ-04": _t(
         "Objects named in forms and in requests a script sends, and objects neither account "
@@ -491,9 +500,8 @@ LEFT: dict[str, dict[str, str]] = {
     ),
     "WSTG-SESS-01": _t(
         "How unpredictable the identifier is beyond what two samples show, and what a holder can change in a token: a scan reads a token's algorithm, its expiry and whether a well-known secret signs it, compares the identifiers of two sign-ins (counting, alike, holding the account's name or the time), and, with the destructive authorization and a bearer token, sends the scan's own token with its key confused, its kid or embedded key replaced and its account claim changed.",
-        'Seberapa sulit pengenal ditebak di luar apa yang ditunjukkan dua sampel, dan apa yang dapat diubah pemegang token: pemindaian membaca algoritma token, masa berlakunya, dan apakah token ditandatangani dengan rahasia yang umum dikenal, membandingkan pengenal dari dua kali masuk (berurutan, mirip, memuat nama akun atau waktu), dan, dengan otorisasi destruktif dan token bearer, mengirim token pemindaian sendiri dengan kunci yang dikacaukan, kid atau kunci tertanam yang diganti, dan klaim akun yang diubah.',
+        "Seberapa sulit pengenal ditebak di luar apa yang ditunjukkan dua sampel, dan apa yang dapat diubah pemegang token: pemindaian membaca algoritma token, masa berlakunya, dan apakah token ditandatangani dengan rahasia yang umum dikenal, membandingkan pengenal dari dua kali masuk (berurutan, mirip, memuat nama akun atau waktu), dan, dengan otorisasi destruktif dan token bearer, mengirim token pemindaian sendiri dengan kunci yang dikacaukan, kid atau kunci tertanam yang diganti, dan klaim akun yang diubah.",
     ),
-
     "WSTG-SESS-02": _t(
         "A cookie's Domain, Path and lifetime, and cookies set anywhere but on the first pages and at sign-in: a scan reads Secure, HttpOnly, SameSite and the __Host- prefix of those.",
         "Domain, Path, dan masa berlaku cookie, serta cookie yang ditetapkan di luar halaman pertama dan proses masuk: pemindaian membaca Secure, HttpOnly, SameSite, dan awalan __Host- dari cookie tersebut.",
@@ -508,9 +516,8 @@ LEFT: dict[str, dict[str, str]] = {
     ),
     "WSTG-SESS-05": _t(
         "Forms a plan of input tests did not include, and requests a page's script sends: a scan sends the planned forms without their token and as another site would, and reads a sign-in through an identity provider, where its browser traced one, for an authorization request with neither state nor a code challenge.",
-        'Formulir yang tidak termasuk dalam rencana uji masukan, dan permintaan yang dikirim skrip halaman: pemindaian mengirim formulir yang direncanakan tanpa tokennya dan seperti situs lain mengirimnya, dan membaca proses masuk melalui penyedia identitas, bila perambannya menelusurinya, untuk permintaan otorisasi tanpa state maupun code challenge.',
+        "Formulir yang tidak termasuk dalam rencana uji masukan, dan permintaan yang dikirim skrip halaman: pemindaian mengirim formulir yang direncanakan tanpa tokennya dan seperti situs lain mengirimnya, dan membaca proses masuk melalui penyedia identitas, bila perambannya menelusurinya, untuk permintaan otorisasi tanpa state maupun code challenge.",
     ),
-
     "WSTG-SESS-06": _t(
         "A logout that is a button or a script's request, and every other place the "
         "session lives (a refresh token, a second cookie): a scan follows a logout link "
@@ -521,9 +528,8 @@ LEFT: dict[str, dict[str, str]] = {
     ),
     "WSTG-SESS-07": _t(
         "How long an idle session lasts beyond what one run waits: a scan reads whether a token carries an expiry and how long it says it is good for; where the target's settings state an idle time (60 minutes at most), it asks a session left unused since the run began when the run ends; with the destructive authorization, it sends a token whose expiry is past.",
-        'Berapa lama sesi yang diam bertahan di luar waktu tunggu satu pemindaian: pemindaian membaca apakah token memiliki masa berlaku dan berapa lama token menyatakan dirinya berlaku; bila pengaturan target menyebut waktu diam (paling lama 60 menit), pemindaian menanyakan sesi yang tidak dipakai sejak pemindaian dimulai saat pemindaian berakhir; dengan otorisasi destruktif, pemindaian mengirim token yang masa berlakunya sudah lewat.',
+        "Berapa lama sesi yang diam bertahan di luar waktu tunggu satu pemindaian: pemindaian membaca apakah token memiliki masa berlaku dan berapa lama token menyatakan dirinya berlaku; bila pengaturan target menyebut waktu diam (paling lama 60 menit), pemindaian menanyakan sesi yang tidak dipakai sejak pemindaian dimulai saat pemindaian berakhir; dengan otorisasi destruktif, pemindaian mengirim token yang masa berlakunya sudah lewat.",
     ),
-
     "WSTG-SESS-08": _t(
         "Whether one flow's session variable is trusted by another.",
         "Apakah variabel sesi satu alur dipercaya oleh alur lain.",
@@ -791,16 +797,18 @@ LEFT: dict[str, dict[str, str]] = {
     ),
     "API4:2023": _t(
         "Upload sizes and how many calls a caller may make, which take load to measure: a scan asks a list's page-size parameter for far more items (three GETs), and sends a GraphQL endpoint one deep query, one with many aliases and many queries in one request.",
-        'Ukuran unggahan dan berapa banyak panggilan yang boleh dibuat, yang perlu beban untuk diukur: pemindaian meminta parameter ukuran halaman sebuah daftar untuk jauh lebih banyak item (tiga GET), dan mengirim ke endpoint GraphQL satu kueri dalam, satu dengan banyak alias, dan banyak kueri dalam satu permintaan.',
+        "Ukuran unggahan dan berapa banyak panggilan yang boleh dibuat, yang perlu beban untuk diukur: pemindaian meminta parameter ukuran halaman sebuah daftar untuk jauh lebih banyak item (tiga GET), dan mengirim ke endpoint GraphQL satu kueri dalam, satu dengan banyak alias, dan banyak kueri dalam satu permintaan.",
     ),
-
     "API5:2023": _t(
         "Functions that act rather than serve an object, called as a lower role: a scan "
-        "compares a signed-in caller with none, and asks for a higher account's objects "
-        "as a lower one.",
+        "compares a signed-in caller with none, asks for a higher account's objects as a "
+        "lower one, and — with the destructive authorization — sends a function that makes "
+        "or removes accounts as a lower account. Other functions that act are left.",
         "Fungsi yang bertindak, bukan menyajikan objek, dipanggil sebagai peran lebih "
-        "rendah: pemindaian membandingkan pemanggil yang masuk dengan yang tidak, dan "
-        "meminta objek akun lebih tinggi sebagai akun lebih rendah.",
+        "rendah: pemindaian membandingkan pemanggil yang masuk dengan yang tidak, meminta "
+        "objek akun lebih tinggi sebagai akun lebih rendah, dan — dengan otorisasi "
+        "destruktif — mengirim fungsi yang membuat atau menghapus akun sebagai akun lebih "
+        "rendah. Fungsi lain yang bertindak masih harus diuji.",
     ),
     "API6:2023": _t(
         "Which flows cost the business when automated: buying, booking, inviting — and "

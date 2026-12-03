@@ -1045,6 +1045,51 @@ on the target; the run names each, and names in the finding the one that was
 given what it asked for, so that a person removes it. The plan says all of
 this in capitals. An answer that only hands the body back is not proof.
 
+### A higher account's functions, sent as a lower account
+
+`api/app/scanning/function_writes.py` — part of the class *API access
+control*, both keys, in a Focus scan of approved functions, of a target with
+two accounts of different rank. Plan: `docs/plan-2026-12-03-function-level-writes.md`.
+
+A collection is sent where the catalog has a function that makes one, one
+that removes one by its identifier, and one that reads them back (the list,
+or the item) — and where it is a collection of accounts, or its function
+that makes is marked for an administrative role. Four a run; collections of
+accounts first.
+
+```mermaid
+sequenceDiagram
+    participant H as Top account (highest rank)
+    participant L as Lower account (lowest first, two at most)
+    participant N as No session
+    participant T as Target
+    H->>T: GET the list — the accounts' own entries: what makes the top higher
+    H->>T: POST — the control, asking for the top's values
+    H->>T: GET — the control, found by its marker
+    loop each lower account, until one is shown to make
+        L->>T: POST asking for the top's values (refused as a body: once more, plain)
+        H->>T: GET what it made, by its marker
+        H->>T: remove it, and GET again — is it gone?
+    end
+    L->>T: remove the control (collections of accounts)
+    H->>T: GET — is the control gone? (where the removal was answered below 400)
+    N->>T: remove the control, where the lower account did not
+    H->>T: GET — is the control gone? (likewise)
+    H->>T: remove the control, and GET again
+```
+
+| What | Holds |
+|---|---|
+| The top's values | the fields that tell the top's own entry from the lower account's and say what an account may do (a role, a level, an `is_admin`, a type of account); where only the top's entry is found, its values that read as administration; where neither, the highest of the specification's choices. Never an id, an owner, a secret, a time, a counter or a name |
+| The plain body | each such field at a value known to be low (the lower account's own, `false`, the lowest choice), or left out where it is not required; a required one with no low value known is never sent plain |
+| A finding | what the lower account made, read by the top account, holds the top's values (CWE-269); it made an account at all, or took a function marked for a higher role (CWE-862); the control is gone after the lower account (CWE-862) or a call with no session (CWE-306) sent the function that removes |
+| Not a finding | refused as the caller (401, 403, 404, 405): held. Refused as a body, or taken and not found: said, not judged |
+| Asked | only a collection that came to a verdict counts for coverage, for "no longer observed" and for a retest's "fixed" |
+| What it leaves | accounts are made on the target and each is removed again by the top account; one that could not be removed stays and is named in capitals, in the run and in the finding. Each has a made-up name, an address at `example.invalid` and a random password masked in every proof |
+| Nothing unnamed | a POST is kept for the clean-up as soon as it is answered: a run that stops before it reads it back names it in capitals. One answered with a server error or not at all is looked for, and removed where found; it is never sent again |
+| Nothing else | the only identifiers a removal is sent for are those of objects the run made and found again by their marker |
+| Bounds | 30 requests a collection, 120 a run, in the class's estimate |
+
 ## 8b. A recorded flow, run again with one thing wrong
 
 `api/app/scanning/flows.py`, `flow_steps.py`, `api/app/flows.py`, `routers/flows.py`

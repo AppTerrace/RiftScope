@@ -535,10 +535,12 @@ def test_a_focus_scan_with_both_keys_attacks_the_functions_an_app_names(
         assert "3 function(s) that write" in stages[ACCESS.value]["detail"]
         # Which parts of the class sent what they ask, for the coverage catalog:
         # the functions asked with the session and without it, the numbers
-        # beside the scan's own object; no registration function here.
+        # beside the scan's own object; no registration function here, and no
+        # account ranked below another to send a higher one's functions as.
         parts = s["engines"][ACCESS.value]["subtests"]
         assert parts["unauthenticated"] == "ran" and parts["object_numbers"] == "ran"
         assert parts["registration"].startswith("not_run")
+        assert parts["function_writes"].startswith("not_run")
         assert set(parts) == {
             "unauthenticated",
             "object_numbers",
@@ -546,6 +548,7 @@ def test_a_focus_scan_with_both_keys_attacks_the_functions_an_app_names(
             "object_writes",
             "properties",
             "registration",
+            "function_writes",
         }
         # The default sign-ins were sent to the function that signs in.
         assert s["engines"]["brute_force"]["subtests"]["default_passwords"] == "ran"

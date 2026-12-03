@@ -289,8 +289,8 @@ SUBTESTS: dict[str, dict[str, Subtest]] = {
             "password-reset form",
         ),
     },
-    # scanning/api_attacks.py, api_objects.py, api_properties.py and
-    # api_registration.py.
+    # scanning/api_attacks.py, api_objects.py, api_properties.py,
+    # api_registration.py and function_writes.py.
     D.API_ACCESS_CONTROL.value: {
         "unauthenticated": Subtest(
             "a function asked for with the scan's session and without it",
@@ -315,6 +315,12 @@ SUBTESTS: dict[str, dict[str, Subtest]] = {
         "registration": Subtest(
             "a function that registers an account, sent a property it does not offer",
             f"{_FOCUS}, among them one that registers an account",
+        ),
+        "function_writes": Subtest(
+            "a function that makes or removes accounts, sent as a lower account asking for "
+            "a higher role",
+            f"{_FOCUS}, of a target with accounts of different rank, among them a function "
+            "that makes accounts, one that removes them and one that reads them",
         ),
     },
     T.INPUT_REFLECTION.value: {
@@ -502,7 +508,9 @@ CATALOG: tuple[Item, ...] = (
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
     ),
     _w("IDNT-02"),
-    _w("IDNT-03"),
+    # Who may make an account: a function that makes accounts, sent as a
+    # lower account asking for a higher role (scanning/function_writes.py).
+    _w("IDNT-03", _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-269", sub="function_writes")),
     # The target's own sign-in, sent wrong passwords for a name that exists
     # and one that does not, and the reset form its settings name
     # (scanning/signin_tests.py).
@@ -604,6 +612,8 @@ CATALOG: tuple[Item, ...] = (
         _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306", sub="unauthenticated"),
         # A function that writes to a higher account's object, sent as a lower one.
         _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-862", sub="object_writes"),
+        # A higher account's function that makes or removes one, sent as a lower one.
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-862", "CWE-306", sub="function_writes"),
         # What a higher account is shown, asked for as a lower one.
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
         _d(PERMISSION, "CWE-285", "CWE-306"),
@@ -614,6 +624,8 @@ CATALOG: tuple[Item, ...] = (
     _w(
         "ATHZ-03",
         _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="registration"),
+        # A lower account that makes an account with a higher role.
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-269", sub="function_writes"),
         _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="properties"),
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
         _m("property_not_offered"),
@@ -932,9 +944,12 @@ CATALOG: tuple[Item, ...] = (
     _api(
         5,
         _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306", sub="unauthenticated"),
+        # A higher account's function that makes or removes accounts, sent as
+        # a lower account (scanning/function_writes.py).
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-269", "CWE-862", "CWE-306", sub="function_writes"),
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
         _d(PERMISSION, "CWE-285", "CWE-306"),
-        cwes=("CWE-285", "CWE-306", "CWE-862"),
+        cwes=("CWE-285", "CWE-306", "CWE-862", "CWE-269"),
     ),
     _api(6, _a(D.BUSINESS_FLOW, PARTLY, "CWE-841", "CWE-837", "CWE-362")),
     _api(

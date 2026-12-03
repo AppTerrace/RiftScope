@@ -45,6 +45,7 @@ from app.scanning import (
     dom_xss,
     flows,
     focus,
+    function_writes,
     graphql_check,
     input_tests,
     netscan,
@@ -1886,6 +1887,21 @@ def build_plan(
                         if signs_in and _sends_its_own(target)
                         else "The scan does not send a login of its own, so the new accounts "
                         "are not signed in: only the registration's answer is read"
+                    )
+                )
+            role_units = function_writes.planned(api_attacks.functions_of(scoped)) if scoped else []
+            if (
+                role_units
+                and DestructiveClass.API_ACCESS_CONTROL in runnable
+                and destructive_checks.is_implemented(DestructiveClass.API_ACCESS_CONTROL)
+            ):
+                ranked = [
+                    (access_matrix.PRIMARY_LABEL, target_auth.rank_of(target), True),
+                    *((str(a.label), int(a.rank), False) for a in further),
+                ]
+                notes.append(
+                    function_writes.plan_note(
+                        role_units, ranked, "" if signs_in else "the scan does not sign in"
                     )
                 )
             if retest_of:

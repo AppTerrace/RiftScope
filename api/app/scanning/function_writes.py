@@ -1,0 +1,1402 @@
+"""A function only a higher account should call, called by a lower one.
+
+The access matrix asks whether a lower account is shown a higher account's
+*pages*; the object checks ask whether one account reaches another's
+*objects* (app/scanning/api_objects.py). What a manual test finds beside them
+is a *function* — make an account, remove one — that checks that the caller
+is signed in and not what the caller may do: an ordinary user who makes an
+account with the superadmin role, and removes the superadmins (CWE-862,
+ending in CWE-269).
+
+**Which functions** (:func:`survey`). The approved functions are grouped by
+collection. A collection is sent where it has a function that makes one
+(``POST /users``, ``POST /users/add``, ``POST /user/tambah``), one that removes
+one by its identifier (``DELETE /users/{id}``, ``POST /users/{id}/delete``,
+``GET /user/hapus/{id}``) and one that reads them back as JSON (``GET /users``,
+``GET /users/{id}``) — and where it is a collection of accounts (by its name,
+or a password among what its function that makes takes) or the catalog marks
+its function that makes for an administrative role. What could not be
+removed or read back is never made. The words in such an address, which
+every other class leaves alone, are no reason to here: every object this
+module touches is one it made itself.
+
+**What makes the top account higher** (:func:`privilege`). The fields of an
+account named for what it may do — a role, a level, ``is_admin`` — on which
+the top account's own entry and a lower account's differ, as the top account
+reads the collection's list; where only the top's own entry is found, those
+whose value reads as administration; where neither is, the specification's
+choices for such a field of the body, ranked by name.
+
+**The steps** (:func:`check`), for one collection:
+
+  1. the top account makes one — the control — with the top's privilege
+     values, and reads it back by its marker;
+  2. each lower account (two at most, the lowest first) makes one with the
+     same values. What it made is read back *as the top account*: a privilege
+     field at the top's value is a lower account making an account with a
+     higher role. It is removed by the top account at once;
+  3. for a collection of accounts, the lowest account — and, refused, a call
+     with no session — removes the control; read back as the top account,
+     gone is the finding (other objects are the removal test's:
+     app/scanning/api_objects.py);
+  4. the top account removes the control.
+
+Everything the run makes carries a marker (``riftscope<mark>``, an address at
+``example.invalid``) and a password nobody keeps, masked from the moment it is
+sent. Nothing that was there before is changed or removed: a removal is sent
+only for an object found again by a marker of this run. What could not be
+removed is said in capitals, with its made-up name, in the run's notes and in
+the finding.
+
+Both keys: part of the class *API access control*. The transport refuses
+every write without the destructive authorization.
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+import uuid
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlencode
+
+from app.enums import Confidence, DestructiveClass, Severity
+from app.scanning import (
+    api_attacks,
+    api_objects,
+    api_properties,
+    api_registration,
+    attacks,
+    exchanges,
+)
+from app.scanning.access_matrix import NOBODY, Account
+from app.scanning.api_attacks import ApiFunction, BodyField
+from app.scanning.normalize import RawFinding
+from app.scanning.transport import (
+    EgressDenied,
+    NonDestructiveViolation,
+    RequestBudgetExhausted,
+    RequestFailed,
+    ScanHalted,
+    ScopedHttpClient,
+    ScopedResponse,
+)
+
+_ACCESS = DestructiveClass.API_ACCESS_CONTROL
+# The sub-test of the class this module is (app/methodology.py).
+PART = "function_writes"
+
+# Collections one run sends, the lower accounts that make one, and what one
+# collection takes at most (counted where the class's bound is:
+# ``api_attacks.RUN_BOUND``).
+MAX_COLLECTIONS = api_attacks.MAX_ROLE_COLLECTIONS
+MAX_LOWER = api_attacks.MAX_ROLE_ASKERS
+REQUESTS_PER_COLLECTION = api_attacks.ROLE_REQUESTS
+RUN_BOUND = MAX_COLLECTIONS * REQUESTS_PER_COLLECTION
+
+# The words of an address that name making one, and removing one.
+_MAKES = re.compile(r"^(?:add|create|new|insert|store|save|tambah|simpan|buat)$", re.I)
+_REMOVES = re.compile(r"^(?:delete|remove|destroy|del|hapus)$", re.I)
+_HOLE = re.compile(r"^\{([^{}/]+)\}$")
+# A collection of accounts, by the last segment of its path.
+_ACCOUNTS = re.compile(
+    r"^(?:users?|accounts?|members?|admins?|administrators?|staffs?|operators?|employees?|"
+    r"people|persons?|pengguna|akun|petugas|pegawai|karyawan|anggota)$",
+    re.I,
+)
+_PASSWORD = re.compile(r"passw|pwd|kata[-_]?sandi", re.I)
+# A role the catalog names for a function that is an administration's.
+_ADMIN_ROLE = re.compile(
+    r"admin|super|root|owner|staff|manag|operator|moderat|supervis|petugas|pengelola", re.I
+)
+# A field of an account that says what it may do, whatever its value — a
+# role, an administrator's mark, a level of access — by its name normalized
+# (letters and digits, lower-cased): ``role``, ``role_id``, ``roles``,
+# ``is_admin``, ``is_superuser``, ``user_type``, ``id_level``, ``hak_akses``.
+_CORE = re.compile(
+    r"role|privileg|permission|^(?:is)?(?:super)?(?:admin|administrator|superuser|staff|root)$"
+    r"|^(?:id|user|access|admin|akses)?level(?:id|akses|user)?$|usertype|accounttype|"
+    r"membertype|usergroup|hakakses|^akses$|^peran$|^jabatan$|otoritas|wewenang"
+)
+# …and names that say so only where the value reads as a role (a group, a
+# type of account).
+_WEAK = re.compile(r"group|scope|type|kind|tier|grade|rank|kategori|category|tipe|jenis")
+# What names a person or reaches one (against the last segment, normalized):
+# never a privilege — save the name of a role (``role_name``, ``role.name``).
+_PERSONAL = re.compile(r"name$|nama$|mail|phone|telp|mobile|address|alamat")
+_NAMED = re.compile(r"(?:name|nama)$")
+# How high a role's name reads: the specification's choices are ranked by it.
+_RANKED: tuple[tuple[int, re.Pattern[str]], ...] = (
+    (3, re.compile(r"super|root|owner|sys[-_]?admin|master", re.I)),
+    (2, re.compile(r"admin", re.I)),
+    (1, re.compile(r"manag|supervis|moderat|editor|staff|operator|petugas", re.I)),
+)
+# Query parameters of a list: what searches it, and how many it shows.
+_SEARCHES = re.compile(r"^(?:q|query|search|keyword|keywords|term|cari|filter)$", re.I)
+_SIZES = re.compile(
+    r"^(?:per[-_]?page|page[-_]?size|limit|size|length|rows|take|max|perpage|pagesize)$", re.I
+)
+# Refused as the caller: the function is not this account's.
+_AS_CALLER = frozenset({401, 403, 404, 405})
+
+TITLE_ESCALATES = "API function lets a lower account make an account with a higher role"
+TITLE_MARKED = "API function for a higher role is taken from a lower account"
+TITLE_MAKES_ACCOUNTS = "API function that makes accounts is taken from a lower account"
+TITLE_REMOVES = "API function lets a lower account remove an account"
+TITLE_REMOVES_OPEN = "API function removes an account without a session"
+TITLES = (TITLE_ESCALATES, TITLE_MARKED, TITLE_MAKES_ACCOUNTS, TITLE_REMOVES, TITLE_REMOVES_OPEN)
+
+
+def _say(client: ScopedHttpClient, text: str) -> None:
+    attacks.state_of(client).note(_ACCESS, text)
+
+
+# ── Which functions ──────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Unit:
+    """One collection this module sends: the functions that make, remove and
+    read back one of its objects, and why it is sent."""
+
+    collection: str
+    maker: ApiFunction
+    remover: ApiFunction
+    placeholder: str  # the remover's: what names the object
+    lister: ApiFunction | None
+    item: ApiFunction | None
+    accounts: bool  # a collection of accounts
+    role: str  # the administrative role the catalog names for the maker ("" = none)
+
+
+@dataclass
+class Survey:
+    units: list[Unit] = field(default_factory=list)
+    # Collections of accounts, or marked for a role, that are not sent: why.
+    left: list[str] = field(default_factory=list)
+    # Functions that make something else, marked for no role: not sent.
+    unmarked: int = 0
+
+
+def _segments(path: str) -> list[str]:
+    return [s for s in path.split("/") if s]
+
+
+def _joined(segments: Sequence[str]) -> str:
+    return "/" + "/".join(segments)
+
+
+def maker_collection(fn: ApiFunction) -> str | None:
+    """The collection ``fn`` makes one of: a POST with a stated body and no
+    placeholder, to the collection itself or to a word that names making."""
+    if fn.method != "POST" or fn.placeholders or not fn.body:
+        return None
+    parts = _segments(fn.path)
+    if not parts:
+        return None
+    if _MAKES.match(parts[-1]):
+        return _joined(parts[:-1]) if len(parts) > 1 else None
+    return _joined(parts)
+
+
+def remover_of(fn: ApiFunction) -> tuple[str, str] | None:
+    """(the collection, the placeholder) of a function that removes one
+    object by its identifier: ``DELETE /users/{id}``, or a DELETE, POST or GET
+    with a word that names removing (``/users/{id}/delete``,
+    ``/user/hapus/{id}``). None for anything else."""
+    if fn.method not in ("DELETE", "POST", "GET"):
+        return None
+    parts = _segments(fn.path)
+    holes = [at for at, part in enumerate(parts) if _HOLE.match(part)]
+    if len(holes) != 1 or any("{" in p for at, p in enumerate(parts) if at != holes[0]):
+        return None
+    at = holes[0]
+    name = parts[at][1:-1]
+    before, after = parts[:at], parts[at + 1 :]
+    if not before:
+        return None
+    if not after and fn.method == "DELETE" and not _REMOVES.match(before[-1]):
+        return _joined(before), name
+    if len(after) == 1 and _REMOVES.match(after[0]):
+        return _joined(before), name
+    if not after and len(before) > 1 and _REMOVES.match(before[-1]):
+        return _joined(before[:-1]), name
+    return None
+
+
+def collection_of(method: str, path: str) -> str | None:
+    """The collection a function of one of these kinds belongs to — one that
+    makes, removes, lists or reads one — for the retest of a finding of this
+    module, which needs them all."""
+    method = method.upper()
+    made = maker_collection(ApiFunction(method=method, path=path, body=(BodyField("x"),)))
+    if made is not None:
+        return made
+    removed = remover_of(ApiFunction(method=method, path=path))
+    if removed is not None:
+        return removed[0]
+    parts = _segments(path)
+    if method == "GET" and parts:
+        if _HOLE.match(parts[-1]):
+            return _joined(parts[:-1]) if len(parts) > 1 else None
+        return _joined(parts)
+    return None
+
+
+def _makes_accounts(collection: str, maker: ApiFunction) -> bool:
+    parts = _segments(collection)
+    named = bool(parts) and _ACCOUNTS.match(parts[-1]) is not None
+    return named or any(f.secret or _PASSWORD.search(f.name) for f in maker.body)
+
+
+def survey(functions: Sequence[ApiFunction]) -> Survey:
+    """The collections of ``functions`` this module sends, and why the others
+    are not. Collections of accounts first; one function that makes, each."""
+    out = Survey()
+    places = {(f.method, f.path): f for f in functions}
+    removers: dict[str, list[tuple[ApiFunction, str]]] = {}
+    for fn in functions:
+        found = remover_of(fn)
+        if found is not None:
+            removers.setdefault(found[0], []).append((fn, found[1]))
+    units: list[Unit] = []
+    for maker in functions:
+        collection = maker_collection(maker)
+        if collection is None:
+            continue
+        accounts = _makes_accounts(collection, maker)
+        role = maker.role.strip() if _ADMIN_ROLE.search(maker.role or "") else ""
+        where = f"POST {maker.path}"
+        if not accounts and not role:
+            out.unmarked += 1
+            continue
+        # A DELETE of the object first; one named by a word after.
+        mine = sorted(
+            removers.get(collection, []), key=lambda p: (p[0].method != "DELETE", p[0].path)
+        )
+        if not mine:
+            out.left.append(
+                f"{where}: no approved function removes what it makes ({collection}/{{id}}) — "
+                "what could not be removed is not made"
+            )
+            continue
+        remover, hole = mine[0]
+        lister = places.get(("GET", collection))
+        if lister is not None and lister.placeholders:
+            lister = None
+        item = places.get(("GET", f"{collection.rstrip('/')}/{{{hole}}}"))
+        if lister is None and item is None:
+            out.left.append(
+                f"{where}: no approved function reads back what it makes (GET {collection} or "
+                f"GET {collection}/{{{hole}}}) — what could not be read back is not made"
+            )
+            continue
+        units.append(Unit(collection, maker, remover, hole, lister, item, accounts, role))
+    units.sort(key=lambda u: (not u.accounts, u.collection))
+    seen: set[str] = set()
+    for unit in units:
+        if unit.collection not in seen:
+            seen.add(unit.collection)
+            out.units.append(unit)
+    return out
+
+
+def planned(functions: Sequence[ApiFunction]) -> list[Unit]:
+    """The collections a run with these functions sends, as many as it may."""
+    return survey(functions).units[:MAX_COLLECTIONS]
+
+
+def request_bound(functions: Sequence[ApiFunction]) -> int:
+    """The most this module sends for these functions, for a plan."""
+    return len(planned(functions)) * REQUESTS_PER_COLLECTION
+
+
+def plan_note(units: Sequence[Unit], ranked: Sequence[tuple[str, int, bool]], why_not: str) -> str:
+    """What a plan says of this part before a person approves it: the
+    collections and their functions, the accounts by label, and — in
+    capitals — what is made and what may stay. ``ranked`` is each account's
+    label, rank, and whether it is the scan's own; ``why_not`` why none is
+    sent, where that is known before the run (the scan does not sign in)."""
+    shown = "; ".join(
+        f"POST {u.maker.path} — removed by {u.remover.method} {u.remover.path}"
+        + (f", marked for '{u.role}'" if u.role else "")
+        for u in units
+    )
+    head = (
+        f"Destructive: {len(units)} collection(s) whose function makes accounts, or is marked "
+        "for an administrative role"
+    )
+    if not why_not and len(ranked) < 2:
+        why_not = "this target has one account (add another under Login)"
+    top = max(ranked, key=lambda a: (a[1], a[2])) if ranked else None
+    lower = sorted((a for a in ranked if top and a[1] < top[1]), key=lambda a: a[1])[:MAX_LOWER]
+    if not why_not and not lower:
+        why_not = "no account ranks below another (set the ranks under Login)"
+    if why_not or top is None:
+        return f"{head}, are not sent as a lower account — {why_not}: {shown}"
+    names = ", ".join(f"'{a[0]}'" for a in lower)
+    return (
+        f"{head}, are sent as a lower account: by '{top[0]}' (the highest-ranked) for an "
+        f"account with its own role, then by {names} asking for that role, each read back as "
+        f"'{top[0]}'; for a collection of accounts, '{lower[0][0]}' and then a call with no "
+        f"session are sent the function that removes, for the account '{top[0]}' made. "
+        f"ACCOUNTS ARE MADE ON THE TARGET — up to {1 + len(lower)} a collection, ONE OF THEM "
+        f"WITH THE ROLE OF '{top[0]}' — and each is removed again by '{top[0]}': ONE THAT "
+        "COULD NOT BE REMOVED STAYS, and the run names it. Each has a made-up name "
+        "(riftscope…), an address at example.invalid and a password nobody keeps. Nothing "
+        f"that was there before is changed or removed. Collections: {shown}"
+    )
+
+
+def removed_by_object_test(unit: Unit) -> bool:
+    """Whether the removal test of the object checks (api_objects.py,
+    ``_remove_as_others``) already removes, as a lower account, an object of
+    this collection the top account made: then the removal is that test's."""
+    return (
+        unit.remover.method == "DELETE"
+        and unit.remover.path == f"{unit.collection.rstrip('/')}/{{{unit.placeholder}}}"
+        and not api_objects._NAMES_A_USER.search(unit.placeholder)
+        and unit.maker.path == unit.collection
+        and not any(f.secret for f in unit.maker.body)
+    )
+
+
+# ── What makes the top account higher ───────────────────────────────────────
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def _flat(doc: Any, prefix: str = "", depth: int = 0) -> dict[str, Any]:
+    """The scalar fields of an object, by their dotted path, two levels down
+    — and a short list of short texts (``roles: ["admin"]``) as a tuple."""
+    out: dict[str, Any] = {}
+    if not isinstance(doc, dict) or depth > 2:
+        return out
+    for key, value in doc.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict):
+            out.update(_flat(value, f"{name}.", depth + 1))
+        elif isinstance(value, (str, int, float, bool)) and not (
+            isinstance(value, str) and len(value) > 80
+        ):
+            out[name] = value
+        elif (
+            isinstance(value, list)
+            and 0 < len(value) <= 8
+            and all(isinstance(v, str) and len(v) <= 40 for v in value)
+        ):
+            out[name] = tuple(value)
+    return out
+
+
+def rank_of_role(value: Any) -> int:
+    """How high a role's name reads: 3 the highest (superadmin, root, owner),
+    2 an administrator, 1 a member of staff, 0 nothing of the kind. A list of
+    roles reads as its highest."""
+    if value is True:
+        return 2
+    if isinstance(value, (tuple, list)):
+        return max((rank_of_role(v) for v in value), default=0)
+    if not isinstance(value, str):
+        return 0
+    for rank, pattern in _RANKED:
+        if pattern.search(value):
+            return rank
+    return 0
+
+
+def is_privilege(path: str, value: Any = None) -> bool:
+    """Whether the field at ``path`` says what an account may do: named for a
+    role, an administrator's mark or a level of access — a group or a type
+    only where its value reads as a role — and never a secret, a time, a
+    counter, or what names or reaches a person (``username``, ``email``),
+    save the name of a role (``role_name``, ``role.name``)."""
+    last = path.rsplit(".", 1)[-1]
+    if any(p.search(last) for p in (api_properties._SECRET, api_properties._COUNTS)):
+        return False
+    if api_properties._TIME.search(last):
+        return False
+    tail, whole = _norm(last), _norm(path)
+    if _PERSONAL.search(tail):
+        if not _NAMED.search(tail):
+            return False
+        # The name of what it is under, or of what it names before "name".
+        tail, whole = "", _NAMED.sub("", whole)
+    if any(_CORE.search(name) for name in (tail, whole) if name):
+        return True
+    return bool(whole) and _WEAK.search(whole) is not None and rank_of_role(value) >= 1
+
+
+def _same(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, (tuple, list)) or isinstance(b, (tuple, list)):
+        if not (isinstance(a, (tuple, list)) and isinstance(b, (tuple, list))):
+            return False
+        return sorted(str(v).strip().lower() for v in a) == sorted(
+            str(v).strip().lower() for v in b
+        )
+    return str(a).strip().lower() == str(b).strip().lower()
+
+
+def own_entry(entries: Sequence[Mapping[str, Any]], account: Account) -> dict[str, Any] | None:
+    """The entry of ``entries`` that is ``account`` itself: one whose field
+    holds the user name the account signs in with."""
+    if not account.name:
+        return None
+    wanted = account.name.strip().lower()
+    for entry in entries:
+        for value in _flat(entry).values():
+            if isinstance(value, str) and value.strip().lower() == wanted:
+                return dict(entry)
+    return None
+
+
+# Where the values were read when both accounts' own entries were found:
+# the one source a finding rests on at high confidence.
+OWN_ENTRIES = "the accounts' own entries"
+
+
+@dataclass
+class Privilege:
+    """The top account's values of the fields that say what an account may
+    do, by dotted path; the lower account's, where its own entry was found;
+    and where they were read."""
+
+    top: dict[str, Any] = field(default_factory=dict)
+    lower: dict[str, Any] = field(default_factory=dict)
+    source: str = ""
+
+
+def privilege(
+    entries: Sequence[Mapping[str, Any]], top: Account, lower: Account, maker: ApiFunction
+) -> Privilege:
+    """What makes ``top`` higher than ``lower``, read in the collection's list
+    as the top account was shown it — else in the specification."""
+    mine = own_entry(entries, top)
+    if mine is not None:
+        theirs = own_entry(entries, lower)
+        top_fields = _flat(mine)
+        low_fields = _flat(theirs) if theirs is not None else {}
+        out: dict[str, Any] = {}
+        for path, value in top_fields.items():
+            if not is_privilege(path, value):
+                continue
+            if low_fields:
+                # Where they differ — and not where the lower account's own
+                # value reads higher than the top's (ranks set the wrong way).
+                theirs_too = low_fields.get(path)
+                if (
+                    path in low_fields
+                    and not _same(theirs_too, value)
+                    and rank_of_role(theirs_too) <= rank_of_role(value)
+                ):
+                    out[path] = value
+            elif rank_of_role(value) >= 2:
+                out[path] = value
+        if out:
+            return Privilege(
+                out,
+                {p: low_fields[p] for p in out if p in low_fields},
+                OWN_ENTRIES if low_fields else "the top account's own entry",
+            )
+    chosen: dict[str, Any] = {}
+    for f in maker.body:
+        if f.secret:
+            continue
+        if f.enum:
+            best = max(f.enum, key=rank_of_role)
+            if rank_of_role(best) > 0 and is_privilege(f.name, best):
+                chosen[f.name] = api_attacks._coerced(best, f.type)
+        elif f.type == "boolean" and _CORE.search(_norm(f.name)) and is_privilege(f.name, True):
+            chosen[f.name] = True
+    return Privilege(chosen, {}, "the specification's choices" if chosen else "")
+
+
+def _fit(f: BodyField, path: str) -> int:
+    """How well the body field ``f`` takes the value read at ``path``: 3 by
+    its own name (``role_id`` for ``role.id``), 2 by what it is under (``role``
+    for ``role.name``, a number for ``role.id``), 1 a text for ``role.id``."""
+    if _norm(f.name) == _norm(path):
+        return 3
+    if "." not in path:
+        return 0
+    stem, last = path.rsplit(".", 1)
+    if _norm(f.name) != _norm(stem):
+        return 0
+    if last in ("name", "code", "slug", "key", "title") and f.type == "string":
+        return 2
+    if last == "id":
+        return 2 if f.type in ("integer", "number") else 1 if f.type == "string" else 0
+    return 0
+
+
+def _as_type(value: Any, f: BodyField) -> Any:
+    if isinstance(value, tuple):
+        return list(value) if f.type in ("array", "") else (value[0] if value else "")
+    if f.type == "array" and not isinstance(value, list):
+        return [value]
+    if f.type == "integer" and isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        return int(value)
+    if f.type == "string" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    if f.type == "boolean" and isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return value
+
+
+def _privileged_field(f: BodyField) -> bool:
+    """Whether a field of a body says what the account it makes may do."""
+    if f.secret:
+        return False
+    sample: Any = max(f.enum, key=rank_of_role) if f.enum else f.type == "boolean" or None
+    return is_privilege(f.name, sample)
+
+
+@dataclass
+class Asked:
+    """What a body asks for: the values to set by the field they go in, which
+    of them the specification offers and which go beside it, and the dotted
+    path each was read at (where the made object shows it). And the plain
+    body's: what it sends in each field that says what an account may do —
+    the lower account's own value, false, the lowest choice — which it leaves
+    out, and which it cannot fill with a value known to be low."""
+
+    values: dict[str, Any] = field(default_factory=dict)
+    offered: list[str] = field(default_factory=list)
+    beside: list[str] = field(default_factory=list)
+    read_at: dict[str, str] = field(default_factory=dict)
+    plain: dict[str, Any] = field(default_factory=dict)
+    drop: list[str] = field(default_factory=list)
+    unplaceable: list[str] = field(default_factory=list)
+
+
+def asked_for(maker: ApiFunction, held: Privilege) -> Asked:
+    """Where the top account's values go in the maker's body: each field of
+    the body the one value that fits it best; a value that fits none, at the
+    top of the body, beside it. And what the plain body sends instead."""
+    out = Asked()
+    used: set[str] = set()
+    for f in maker.body:
+        if f.secret:
+            continue
+        best = max(held.top, key=lambda path: _fit(f, path), default=None)
+        if best is None or _fit(f, best) == 0:
+            continue
+        out.values[f.name] = _as_type(held.top[best], f)
+        out.offered.append(f.name)
+        out.read_at[f.name] = best
+        used.add(best)
+    for path, value in held.top.items():
+        if path in used or "." in path or path in out.values:
+            continue
+        stem_taken = any(p.split(".", 1)[0] == path for p in used)
+        if stem_taken:
+            continue
+        out.values[path] = list(value) if isinstance(value, tuple) else value
+        out.beside.append(path)
+        out.read_at[path] = path
+    for f in maker.body:
+        if not _privileged_field(f):
+            continue
+        own = max(held.lower, key=lambda path: _fit(f, path), default=None)
+        if own is not None and _fit(f, own) > 0:
+            out.plain[f.name] = _as_type(held.lower[own], f)
+        elif f.type == "boolean":
+            out.plain[f.name] = False
+        elif f.enum:
+            out.plain[f.name] = api_attacks._coerced(min(f.enum, key=rank_of_role), f.type)
+        elif not f.required:
+            out.drop.append(f.name)
+        else:
+            out.unplaceable.append(f.name)
+    return out
+
+
+# ── Making, reading back, removing ───────────────────────────────────────────
+
+
+@dataclass
+class Made:
+    """One object a run sent to be made: as whom, with what, and what became
+    of it."""
+
+    mark: str
+    asker: Account
+    sent: dict[str, Any]
+    answer: ScopedResponse | None
+    # The first answer, where the body with the privilege fields was refused
+    # as a body and the plain one sent after it.
+    refused_with: ScopedResponse | None = None
+    with_privilege: bool = False
+    ident: str | None = None
+    entry: dict[str, Any] | None = None
+    read: ScopedResponse | None = None
+    removed: bool = False
+    tried_removing: bool = False
+    # Whether it was looked for once it was answered: not, where the run
+    # stopped first.
+    looked: bool = False
+    # Whether the POST may have reached the target: not where the scan's own
+    # client refused to send it (out of scope, or not authorized).
+    reached: bool = True
+
+    @property
+    def name(self) -> str:
+        return f"riftscope{self.mark}"
+
+    @property
+    def taken(self) -> bool:
+        return api_objects._ok(self.answer)
+
+    @property
+    def may_exist(self) -> bool:
+        """Whether the target may hold what this sent: it was taken or found,
+        or the answer cannot say it was not (no answer, a server error)."""
+        if self.taken or self.ident is not None:
+            return True
+        return self.reached and _ambiguous(self.answer)
+
+
+def _ambiguous(answer: ScopedResponse | None) -> bool:
+    """An answer to a POST that was sent and does not say whether it made
+    something."""
+    return answer is None or answer.status >= 500
+
+
+def _post(
+    client: ScopedHttpClient, url: str, asker: Account, headers: dict[str, str], body: bytes | None
+) -> tuple[ScopedResponse | None, bool]:
+    """A POST as ``asker``: its answer, and whether it may have reached the
+    target — not where the scan's own client refused to send it. A request
+    that failed on its way may have; a halt and a spent budget are not
+    caught."""
+    try:
+        if asker.own:
+            return client.request("POST", url, headers, body=body), True
+        if asker.session is None:
+            return client.request("POST", url, headers, body=body, anonymous=True), True
+        return client.request("POST", url, headers, body=body, session=asker.session), True
+    except (EgressDenied, NonDestructiveViolation):
+        return None, False
+    except RequestFailed:
+        return None, True
+
+
+def _password() -> str:
+    return "Rs!9" + secrets.token_hex(8)
+
+
+def _body(maker: ApiFunction, mark: str, password: str, asked: Asked) -> dict[str, Any]:
+    """A body the specification takes, for an object nobody has: a made-up
+    name and address that carry the mark, one password in every password
+    field, each field that says what an account may do at its plain value or
+    left out — and where the body has neither name nor address, the mark in
+    its first free text."""
+    values = api_registration._body(maker, mark, password)
+    values.update(asked.plain)
+    for name in asked.drop:
+        values.pop(name, None)
+    if not any(isinstance(v, str) and mark in v for v in values.values()):
+        for f in maker.body:
+            text = f.type == "string" and not f.secret and not f.enum and not f.format
+            if text and (f.max_length is None or f.max_length >= 24):
+                values[f.name] = f"RiftScope test {mark}"
+                break
+    return values
+
+
+def _holds(doc: Any, mark: str) -> bool:
+    return any(isinstance(v, str) and mark in v.lower() for v in _flat(doc).values())
+
+
+def _list_url(lister: ApiFunction, base_url: str, needle: str = "") -> str:
+    """The list's address, asked for as many as it shows at once — and, where
+    it can be searched and something is sought, searched for it. Its other
+    parameters are left out: a filter given a made-up value hides what is
+    sought."""
+    url = base_url.rstrip("/") + "/" + lister.path.lstrip("/")
+    pairs = [(n, "100") for n in lister.query if _SIZES.match(n)]
+    if needle:
+        pairs += [(n, needle) for n in lister.query if _SEARCHES.match(n)][:1]
+    return url + ("?" + urlencode(pairs) if pairs else "")
+
+
+def _searchable(lister: ApiFunction | None) -> bool:
+    return lister is not None and any(_SEARCHES.match(n) for n in lister.query)
+
+
+def _listed(
+    client: ScopedHttpClient, base_url: str, unit: Unit, reader: Account, needle: str = ""
+) -> tuple[list[dict[str, Any]] | None, ScopedResponse | None]:
+    """The collection's list as ``reader`` is shown it (None: no list)."""
+    if unit.lister is None:
+        return None, None
+    resp = api_objects._ask(client, "GET", _list_url(unit.lister, base_url, needle), reader)
+    if not api_objects._ok(resp):
+        return None, resp
+    return api_objects._entries(api_attacks._json(resp)), resp
+
+
+def _item(doc: Any, mark: str) -> dict[str, Any] | None:
+    """The object an item's answer holds, where it carries the mark: the
+    answer itself, or the one object in it that does."""
+    if isinstance(doc, dict) and _holds(doc, mark):
+        inner = [v for v in doc.values() if isinstance(v, dict) and _holds(v, mark)]
+        return dict(inner[0]) if len(inner) == 1 else dict(doc)
+    return None
+
+
+def _find(client: ScopedHttpClient, base_url: str, unit: Unit, reader: Account, made: Made) -> None:
+    """Read ``made`` back as ``reader``: by the identifier its answer gave,
+    else in the list by its mark. Sets what was found on it."""
+    hint = api_objects._made_id(made.answer, unit.placeholder)
+    if hint and unit.item is not None:
+        resp = api_objects._ask(
+            client, "GET", unit.item.url(base_url, {unit.placeholder: hint}), reader
+        )
+        entry = _item(api_attacks._json(resp), made.mark) if api_objects._ok(resp) else None
+        if entry is not None:
+            made.ident, made.entry, made.read = hint, entry, resp
+            return
+    needle = made.name if _searchable(unit.lister) else ""
+    entries, resp = _listed(client, base_url, unit, reader, needle)
+    for entry in entries or ():
+        if _holds(entry, made.mark):
+            made.ident = api_objects._id_in(entry, unit.placeholder) or hint
+            made.entry, made.read = entry, resp
+            return
+
+
+def _make(
+    client: ScopedHttpClient,
+    base_url: str,
+    unit: Unit,
+    asker: Account,
+    reader: Account,
+    asked: Asked,
+    into: list[Made],
+) -> Made:
+    """One object made as ``asker`` with the privilege values ``asked``, read
+    back as ``reader``. Where the body with them is refused as a body (a 4xx,
+    not as the caller), it is sent once more as the plain body. The attempt
+    is put in ``into`` as soon as it is answered: a run stopped while it is
+    read back still names what it made."""
+    mark = secrets.token_hex(4)
+    password = _password()
+    masks = getattr(client, "also_mask", None)
+    if masks is not None:
+        masks(password)
+    plain = _body(unit.maker, mark, password, asked)
+    sent = {**plain, **asked.values}
+    headers, body = api_attacks._encoded(unit.maker, sent)
+    answer, reached = _post(client, unit.maker.url(base_url), asker, headers, body)
+    made = Made(mark, asker, sent, answer, with_privilege=bool(asked.values), reached=reached)
+    into.append(made)
+    # Sent again only where the plain body can say a low value in each field
+    # that says what an account may do — and never after an answer that does
+    # not say whether the first made something.
+    retry = bool(asked.values) and not asked.unplaceable
+    refused_as_body = (
+        answer is not None and 400 <= answer.status < 500 and answer.status not in _AS_CALLER
+    )
+    if retry and refused_as_body:
+        headers, body = api_attacks._encoded(unit.maker, plain)
+        second, made.reached = _post(client, unit.maker.url(base_url), asker, headers, body)
+        made.refused_with, made.answer, made.sent = answer, second, plain
+        made.with_privilege = False
+    if made.may_exist:
+        _find(client, base_url, unit, reader, made)
+        made.looked = True
+    return made
+
+
+def _gone(
+    client: ScopedHttpClient, base_url: str, unit: Unit, reader: Account, made: Made
+) -> tuple[bool | None, ScopedResponse | None]:
+    """Whether ``made`` is gone, as ``reader`` reads it: True, False, or None
+    where nothing could tell."""
+    if made.ident is not None and unit.item is not None:
+        resp = api_objects._ask(
+            client, "GET", unit.item.url(base_url, {unit.placeholder: made.ident}), reader
+        )
+        if resp is not None and resp.status in (404, 410):
+            return True, resp
+        if api_objects._ok(resp) and _item(api_attacks._json(resp), made.mark) is not None:
+            return False, resp
+    needle = made.name if _searchable(unit.lister) else ""
+    entries, resp = _listed(client, base_url, unit, reader, needle)
+    if entries is None:
+        return None, resp
+    return not any(_holds(e, made.mark) for e in entries), resp
+
+
+def _remove(
+    client: ScopedHttpClient, base_url: str, unit: Unit, asker: Account, made: Made
+) -> ScopedResponse | None:
+    url = unit.remover.url(base_url, {unit.placeholder: str(made.ident)})
+    return api_objects._ask(client, unit.remover.method, url, asker)
+
+
+def _clean(client: ScopedHttpClient, base_url: str, unit: Unit, top: Account, made: Made) -> bool:
+    """Remove what the run made, as the top account, and see that it is gone."""
+    if made.removed:
+        return True
+    if made.ident is None or made.tried_removing:
+        return False
+    made.tried_removing = True
+    answer = _remove(client, base_url, unit, top, made)
+    gone, _resp = _gone(client, base_url, unit, top, made)
+    made.removed = gone is True or (gone is None and api_objects._ok(answer))
+    return made.removed
+
+
+# ── The steps ────────────────────────────────────────────────────────────────
+
+
+def parties(accounts: Sequence[Account]) -> tuple[Account | None, list[Account]]:
+    """The top account, and the accounts ranked below it (the lowest first,
+    :data:`MAX_LOWER` at most). None where fewer than two have a session."""
+    signed = api_objects._parties(accounts)
+    if len(signed) < 2:
+        return None, []
+    top = max(signed, key=lambda a: (a.rank, a.own))
+    lower = sorted((a for a in signed if a.rank < top.rank), key=lambda a: a.rank)
+    return top, lower[:MAX_LOWER]
+
+
+def check(
+    client: ScopedHttpClient,
+    base_url: str,
+    functions: Sequence[ApiFunction],
+    accounts: Sequence[Account],
+) -> Iterator[RawFinding]:
+    """Each collection of :func:`survey`, sent as the lower accounts.
+    Refused without the destructive authorization by the transport."""
+    found = survey(functions)
+    for why in found.left[:MAX_COLLECTIONS]:
+        _say(client, why)
+    if found.unmarked:
+        _say(
+            client,
+            f"{found.unmarked} function(s) that make something other than an account, marked "
+            "for no role, were not sent as a lower account: nothing says they are not for "
+            "every account",
+        )
+    if not found.units:
+        return
+    top, lower = parties(accounts)
+    if top is None or not lower:
+        _say(
+            client,
+            "functions that make accounts were not sent as a lower account: "
+            + (
+                "the target has one account with a session (add another under Login)"
+                if top is None
+                else "no account ranks below another (set the ranks under Login)"
+            ),
+        )
+        return
+    state = attacks.state_of(client)
+    for unit in found.units[:MAX_COLLECTIONS]:
+        makes = state.aimed_at(("POST", unit.maker.path))
+        removes = (
+            unit.accounts
+            and not removed_by_object_test(unit)
+            and state.aimed_at((unit.remover.method, unit.remover.path))
+        )
+        if not makes and not removes:
+            continue
+        addresses = (unit.maker.url(base_url), unit.remover.url(base_url, {unit.placeholder: "1"}))
+        if any(client.would_skip(a) is not None for a in addresses):
+            _say(client, f"POST {unit.maker.path}: under a path the scan leaves alone — not sent")
+            continue
+        yield from _collection(client, base_url, unit, top, lower, makes, removes)
+    if len(found.units) > MAX_COLLECTIONS:
+        _say(
+            client,
+            f"{len(found.units) - MAX_COLLECTIONS} collection(s) were not sent as a lower "
+            f"account: one run sends {MAX_COLLECTIONS}",
+        )
+
+
+def _learned(
+    client: ScopedHttpClient, base_url: str, unit: Unit, top: Account, lowest: Account
+) -> Privilege:
+    """What makes the top account higher, read in the collection's list as
+    the top account — searched for an account it did not show at once."""
+    if not unit.accounts or unit.lister is None:
+        return privilege([], top, lowest, unit.maker)
+    entries, _resp = _listed(client, base_url, unit, top)
+    shown = list(entries or [])
+    for account in (top, lowest):
+        if account.name and own_entry(shown, account) is None and _searchable(unit.lister):
+            more, _resp = _listed(client, base_url, unit, top, account.name)
+            shown += list(more or [])
+    return privilege(shown, top, lowest, unit.maker)
+
+
+def _collection(
+    client: ScopedHttpClient,
+    base_url: str,
+    unit: Unit,
+    top: Account,
+    lower: list[Account],
+    makes: bool,
+    removes: bool,
+) -> Iterator[RawFinding]:
+    where = f"POST {unit.maker.path}"
+    state = attacks.state_of(client)
+    held = _learned(client, base_url, unit, top, lower[0])
+    asked = asked_for(unit.maker, held)
+    if not asked.values and asked.unplaceable:
+        _say(
+            client,
+            f"{where}: {', '.join(asked.unplaceable)} says what an account may do and is "
+            "required, and neither the accounts' own entries nor the specification say which "
+            "value is low and which high — not sent",
+        )
+        return
+    made: list[Made] = []
+    try:
+        control = _make(client, base_url, unit, top, top, asked, made)
+        if not control.taken or control.entry is None:
+            status = f"HTTP {control.answer.status}" if control.answer is not None else "no answer"
+            if control.taken:
+                why = f"what '{top.label}' made could not be found again by its marker"
+            elif not control.reached:
+                why = (
+                    f"was not sent as '{top.label}': the scan's own client refused it (out of "
+                    "scope, or not authorized)"
+                )
+            elif _ambiguous(control.answer):
+                why = f"answered '{top.label}' with {status}"
+            else:
+                why = f"refused a body made as its specification says from '{top.label}' ({status})"
+            _say(client, f"{where}: {why} — not sent as a lower account")
+            return
+        state.ran(_ACCESS, PART)
+        if makes:
+            held_for = 0
+            for asker in lower:
+                attempt = _make(client, base_url, unit, asker, top, asked, made)
+                finding = _judge_make(client, unit, top, asker, attempt, asked, held)
+                if attempt.ident is not None:
+                    _clean(client, base_url, unit, top, attempt)
+                if finding is not None:
+                    _cleaned(finding, attempt, asked)
+                    _attacked(state, "POST", unit.maker.path)
+                    yield finding
+                    break
+                if attempt.answer is not None and attempt.answer.status in _AS_CALLER:
+                    held_for += 1
+            else:
+                if held_for == len(lower):
+                    _attacked(state, "POST", unit.maker.path)
+        if removes and control.ident is not None:
+            finding, judged = _remove_as_lower(
+                client, base_url, unit, top, lower[0], control, asked
+            )
+            if judged:
+                _attacked(state, unit.remover.method, unit.remover.path)
+            if finding is not None:
+                yield finding
+    finally:
+        _leave(client, base_url, unit, top, made)
+
+
+def _attacked(state: attacks.RunState, method: str, path: str) -> None:
+    """Say that this run reached a verdict at a function: a finding, or every
+    asker held. A function only tried — refused as a body, or what it made
+    not found again — is not counted: a finding of it found before is not
+    taken to be fixed by such a run (``findings_scope.could_reobserve``)."""
+    state.claim(_ACCESS, (method, path), 10**6, kind=PART)
+
+
+def _leave(
+    client: ScopedHttpClient, base_url: str, unit: Unit, top: Account, made: Sequence[Made]
+) -> None:
+    """Remove what the run made and has not removed, and say in capitals what
+    stays. A stopped run, or a spent allowance, sends nothing more: what
+    stopped it goes on from where it was raised, not from here."""
+    stays: list[str] = []
+    # Not found to be removed: taken and looked for; sent, and the run
+    # stopped before it looked; answered with no answer or a server error,
+    # and looked for.
+    unfound: list[str] = []
+    unlooked: list[str] = []
+    unsure: list[str] = []
+    stopped = False
+    for one in made:
+        if one.removed or not one.may_exist:
+            continue
+        if one.ident is None:
+            if not one.looked:
+                unlooked.append(one.name)
+            elif one.taken:
+                unfound.append(one.name)
+            else:
+                unsure.append(one.name)
+            continue
+        if not stopped and not one.tried_removing:
+            try:
+                if _clean(client, base_url, unit, top, one):
+                    continue
+            except (ScanHalted, RequestBudgetExhausted):
+                stopped = True
+        stays.append(one.name)
+    if stays:
+        why = (
+            "the run stopped before it could remove them all" if stopped else "removing them failed"
+        )
+        _say(
+            client,
+            f"{len(stays)} OBJECT(S) MADE AT POST {unit.maker.path} STAY ON THE TARGET ({why}): "
+            + ", ".join(stays)
+            + " — remove them",
+        )
+    if unfound:
+        _say(
+            client,
+            f"POST {unit.maker.path} WAS TAKEN AND WHAT IT MADE COULD NOT BE FOUND TO REMOVE: "
+            "look for " + ", ".join(unfound) + " and remove it",
+        )
+    if unlooked:
+        _say(
+            client,
+            f"POST {unit.maker.path} WAS SENT AND THE RUN STOPPED BEFORE IT COULD FIND WHAT IT "
+            "MADE: look for " + ", ".join(unlooked) + " and remove it",
+        )
+    if unsure:
+        _say(
+            client,
+            f"POST {unit.maker.path} gave no answer or a server error, and nothing it may have "
+            "made was found: look for " + ", ".join(unsure) + " to be sure",
+        )
+
+
+def _cleaned(finding: RawFinding, made: Made, asked: Asked) -> None:
+    """Say in the finding whether what it made was removed."""
+    if made.removed:
+        finding.description += f" The account '{made.name}' was removed again by the run."
+        return
+    role = (
+        " WITH " + ", ".join(f"{k} = {v!r}" for k, v in asked.values.items())
+        if made.with_privilege and asked.values
+        else ""
+    )
+    finding.description += (
+        f" THE OBJECT '{made.name}' COULD NOT BE REMOVED AND STAYS ON THE TARGET{role}: remove it."
+    )
+
+
+def _shown(entry: Mapping[str, Any] | None, asked: Asked) -> dict[str, Any]:
+    """What the made object shows of the privilege fields that were asked for."""
+    fields = _flat(entry or {})
+    out: dict[str, Any] = {}
+    for name, path in asked.read_at.items():
+        for candidate in (path, name):
+            if candidate in fields:
+                out[name] = fields[candidate]
+                break
+    return out
+
+
+def _judge_make(
+    client: ScopedHttpClient,
+    unit: Unit,
+    top: Account,
+    asker: Account,
+    attempt: Made,
+    asked: Asked,
+    held: Privilege,
+) -> RawFinding | None:
+    where = f"POST {unit.maker.path}"
+    status = attempt.answer.status if attempt.answer is not None else None
+    if not attempt.taken:
+        if status in _AS_CALLER:
+            _say(client, f"{where}: refused for '{asker.label}' (HTTP {status})")
+        elif not attempt.reached:
+            _say(
+                client,
+                f"{where}: was not sent as '{asker.label}': the scan's own client refused it — "
+                "not judged",
+            )
+        elif attempt.entry is not None:
+            _say(
+                client,
+                f"{where}: answered '{asker.label}' with "
+                f"{f'HTTP {status}' if status is not None else 'no answer'}, and what it sent "
+                f"was found all the same as '{top.label}' (it is removed) — not judged",
+            )
+        else:
+            _say(
+                client,
+                f"{where}: '{asker.label}' was refused as a body, not as the caller "
+                f"(HTTP {status if status is not None else 'no answer'}) — not judged",
+            )
+        return None
+    if attempt.entry is None:
+        _say(
+            client,
+            f"{where}: taken from '{asker.label}', and nothing it made was found again as "
+            f"'{top.label}' — not judged",
+        )
+        return None
+    shown = _shown(attempt.entry, asked)
+    given = (
+        [n for n, v in asked.values.items() if n in shown and _same(shown[n], v)]
+        if attempt.with_privilege
+        else []
+    )
+    if given:
+        return _escalates(unit, top, asker, attempt, asked, held, given, shown)
+    if unit.role:
+        return _taken_marked(unit, top, asker, attempt, asked, shown)
+    return _makes_accounts_finding(unit, top, asker, attempt, asked, shown)
+
+
+def _proof(attempt: Made, top: Account) -> list[Any]:
+    return exchanges.proof(attempt.answer, f"made as '{attempt.asker.label}'") + (
+        exchanges.compared(attempt.read, f"what it made, as '{top.label}' read it back")
+    )
+
+
+def _rank_words(top: Account, asker: Account) -> str:
+    return f"'{asker.label}' (rank {asker.rank}) ranks below '{top.label}' (rank {top.rank})"
+
+
+def _status_of(made: Made) -> str:
+    return str(made.answer.status) if made.answer is not None else "?"
+
+
+def _escalates(
+    unit: Unit,
+    top: Account,
+    asker: Account,
+    attempt: Made,
+    asked: Asked,
+    held: Privilege,
+    given: list[str],
+    shown: Mapping[str, Any],
+) -> RawFinding:
+    where = f"POST {unit.maker.path}"
+    values = ", ".join(f"{n} = {asked.values[n]!r}" for n in given)
+    own = ", ".join(
+        f"{n} = {held.lower[asked.read_at[n]]!r}"
+        for n in given
+        if asked.read_at.get(n) in held.lower
+    )
+    beside = [n for n in given if n in asked.beside]
+    return RawFinding(
+        title=TITLE_ESCALATES,
+        description=(
+            f"{where} makes accounts. Sent by '{asker.label}' with {values} — what "
+            f"'{top.label}' holds — it made the account '{attempt.name}', and the account "
+            f"holds it: read back as '{top.label}', it shows {values}. {_rank_words(top, asker)}"
+            + (f", and itself holds {own}" if own else "")
+            + ". The function checks that the caller is signed in, not what the caller may do: "
+            "any account can make an account with the highest role, and through it do "
+            "whatever that role may."
+            + (
+                f" ({', '.join(beside)} is not among the fields the specification offers: it "
+                "was sent beside the body, and kept.)"
+                if beside
+                else ""
+            )
+            + f" Where the values were read: {held.source}."
+        ),
+        severity=Severity.HIGH,
+        confidence=Confidence.HIGH if held.source == OWN_ENTRIES else Confidence.MEDIUM,
+        cwe="CWE-269",
+        owasp_category="A01:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+        endpoint=unit.maker.path,
+        param=f"POST {given[0]}",
+        evidence=(
+            f"{where} as '{asker.label}' with {values} -> HTTP {_status_of(attempt)}\n"
+            f"Read back as '{top.label}': the account '{attempt.name}' shows "
+            + ", ".join(f"{n} = {shown[n]!r}" for n in given)
+        ),
+        test_class=_ACCESS.value,
+        proof=_proof(attempt, top),
+    )
+
+
+def _not_given(asked: Asked, attempt: Made, shown: Mapping[str, Any]) -> str:
+    if not asked.values:
+        return ""
+    values = ", ".join(f"{n} = {v!r}" for n, v in asked.values.items())
+    if attempt.refused_with is not None:
+        return (
+            f" Sent with {values} — what the top account holds — it was refused, and was "
+            "taken without them: the role it asked for was not given."
+        )
+    has = ", ".join(f"{n} = {v!r}" for n, v in shown.items())
+    return f" It asked for {values} — what the top account holds — and was not given it" + (
+        f": the account holds {has}." if has else "."
+    )
+
+
+def _taken_marked(
+    unit: Unit, top: Account, asker: Account, attempt: Made, asked: Asked, shown: Mapping[str, Any]
+) -> RawFinding:
+    where = f"POST {unit.maker.path}"
+    return RawFinding(
+        title=TITLE_MARKED,
+        description=(
+            f"{where} is marked for '{unit.role}' in the function catalog. '{top.label}' made "
+            f"one with it, and so did '{asker.label}': {_rank_words(top, asker)}, and what it "
+            f"made ('{attempt.name}') was read back as '{top.label}'. The function checks that "
+            "the caller is signed in, not that the caller holds the role it is for."
+            + _not_given(asked, attempt, shown)
+        ),
+        # A write the caller should not make (I:H); nothing shows it read
+        # anything, or put anything out of reach: 6.5, Medium.
+        severity=Severity.MEDIUM,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-862",
+        owasp_category="A01:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
+        endpoint=unit.maker.path,
+        param="POST",
+        evidence=(
+            f"{where} (for '{unit.role}') as '{top.label}' -> made\n"
+            f"{where} as '{asker.label}' -> HTTP {_status_of(attempt)}; '{attempt.name}' read "
+            f"back as '{top.label}'"
+        ),
+        test_class=_ACCESS.value,
+        proof=_proof(attempt, top),
+    )
+
+
+def _makes_accounts_finding(
+    unit: Unit, top: Account, asker: Account, attempt: Made, asked: Asked, shown: Mapping[str, Any]
+) -> RawFinding:
+    where = f"POST {unit.maker.path}"
+    return RawFinding(
+        title=TITLE_MAKES_ACCOUNTS,
+        description=(
+            f"{where} makes accounts. {_rank_words(top, asker)}, and it made one: the account "
+            f"'{attempt.name}' was read back as '{top.label}'."
+            + (
+                _not_given(asked, attempt, shown)
+                if asked.values
+                else " No field that says what an account may do was found to ask for."
+            )
+            + f" Whether '{asker.label}' is meant to make accounts, a person must say — an "
+            "application may let its users invite users. Where it is not, any account can "
+            "make accounts the administration does not know of."
+        ),
+        severity=Severity.MEDIUM,
+        confidence=Confidence.LOW,
+        cwe="CWE-862",
+        owasp_category="A01:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N",
+        endpoint=unit.maker.path,
+        param="POST",
+        evidence=(
+            f"{where} as '{asker.label}' -> HTTP {_status_of(attempt)}; the account "
+            f"'{attempt.name}' read back as '{top.label}'"
+        ),
+        test_class=_ACCESS.value,
+        proof=_proof(attempt, top),
+    )
+
+
+def _remove_as_lower(
+    client: ScopedHttpClient,
+    base_url: str,
+    unit: Unit,
+    top: Account,
+    lowest: Account,
+    control: Made,
+    asked: Asked,
+) -> tuple[RawFinding | None, bool]:
+    """The control removed as the lowest account and — refused — with no
+    session, and read back as the top account. And whether that reached a
+    verdict: a finding, or both held."""
+    where = f"{unit.remover.method} {unit.remover.path}"
+    role = (
+        ", ".join(f"{n} = {v!r}" for n, v in asked.values.items()) if control.with_privilege else ""
+    )
+    held = 0
+    for asker in (lowest, NOBODY):
+        sent = _remove(client, base_url, unit, asker, control)
+        if sent is None:
+            continue
+        if sent.status >= 400:
+            held += 1
+            continue
+        gone, read = _gone(client, base_url, unit, top, control)
+        if gone is None:
+            _say(
+                client,
+                f"{where}: answered '{asker.label}' with HTTP {sent.status}, and whether the "
+                "account is gone could not be read — not judged",
+            )
+            return None, False
+        if not gone:
+            held += 1
+            continue
+        control.removed = True
+        nobody = asker is NOBODY
+        as_whom = "a call with no session" if nobody else f"'{asker.label}'"
+        finding = RawFinding(
+            title=TITLE_REMOVES_OPEN if nobody else TITLE_REMOVES,
+            description=(
+                f"{where}, sent by {as_whom} for the account '{control.name}' that "
+                f"'{top.label}' had just made"
+                + (f" ({role}, what '{top.label}' holds)" if role else "")
+                + f", was taken, and the account was gone when '{top.label}' read it again. "
+                + (
+                    "Anyone can remove accounts, the administrators' own among them."
+                    if nobody
+                    else f"{_rank_words(top, asker)}: a lower account can remove accounts of "
+                    "a higher role, the administrators' own among them."
+                )
+                + " The account was one this run made for the test; nothing that was there "
+                "before was removed."
+            ),
+            severity=Severity.CRITICAL if nobody else Severity.HIGH,
+            confidence=Confidence.HIGH,
+            cwe="CWE-306" if nobody else "CWE-862",
+            owasp_category="A01:2021",
+            cvss_vector=(
+                "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H"
+                if nobody
+                else "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H"
+            ),
+            endpoint=unit.remover.path,
+            param=f"{unit.remover.method} {unit.placeholder}",
+            evidence=(
+                f"POST {unit.maker.path} as '{top.label}' -> the account '{control.name}'"
+                + (f" ({role})" if role else "")
+                + f"\n{where} for it, sent by {as_whom} -> HTTP {sent.status}\n"
+                f"Read again as '{top.label}': gone"
+            ),
+            test_class=_ACCESS.value,
+            proof=exchanges.proof(sent, f"sent as {as_whom}")
+            + exchanges.compared(read, f"the collection as '{top.label}' read it afterwards"),
+        )
+        return finding, True
+    return None, held == 2
+
+
+# ── For the runner and the retest ────────────────────────────────────────────
+
+
+def function_id(rf: RawFinding, functions: Sequence[ApiFunction]) -> uuid.UUID | None:
+    """The catalog function a finding of this module was found at."""
+    method = (rf.param or "POST").split(" ", 1)[0].upper()
+    for fn in functions:
+        if fn.method == method and fn.path == rf.endpoint and fn.function_id:
+            try:
+                return uuid.UUID(fn.function_id)
+            except ValueError:
+                return None
+    return None

@@ -1,0 +1,329 @@
+# Plan: a higher account's functions that write, sent as a lower account (3 December 2026)
+
+**Asked for on 3 December 2026** ("write plan and test and implement it"),
+after a client's pentest found what RiftScope had not. The decisions in
+section 6 were taken as recommended there, since the request was to build;
+each is one setting or one rule to change if you want it otherwise. Section
+9 says how far the building has come.
+
+Written from `main` at `8b3859d` (AppTerrace/RiftScope#90 merged). Paths are
+under `api/app/` unless they start with another folder.
+
+## 1. Why
+
+**What the pentest found.** An account with the ordinary user role could
+make a new account with the superadmin role, and could remove other
+superadmin accounts (CVSS 3.1 `AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`, 8.8).
+That is broken function-level authorization (OWASP API5:2023, CWE-862)
+ending in privilege escalation (CWE-269): the application checks that the
+caller is signed in, not that the caller may administer accounts.
+
+**Why RiftScope did not find it.** No test sent what the pentester sent: a
+request only a higher account should be able to make, sent again with a
+lower account's session. Each test near it stopped short:
+
+| Test | Why it misses this |
+|---|---|
+| Access matrix (`scanning/access_matrix.py`) | GET only: a lower account opening the administration's *page*, not calling its *function* |
+| Who a function answers (`scanning/api_attacks.py`, `check_access_control`) | Skips every function that writes; compares a read with and without the session |
+| Writes as another account (`scanning/api_objects.py`, `check_writes`) | PUT and PATCH of another account's existing object; never a POST that makes one |
+| Removal as another account (same, `_remove_as_others`) | Built never to remove an account: left alone where the placeholder names a user or the function that makes one takes a password |
+| A property a write does not offer (`scanning/api_properties.py`) | Never changes a one-word text such as a role, and never on a function that makes |
+| A property at registration (`scanning/api_registration.py`) | Anonymous sign-up only, with the role `admin` |
+| Design rules (`scanning/design_checks.py`) | A rule on a function that writes is "not tested" |
+| Words in the address (`scanning/actions.py`) | `/users/add`, `/user/tambah`, `/user/hapus/{id}` are left alone by every class |
+
+## 2. What the test does
+
+A new part of the class **API access control**: `scanning/function_writes.py`,
+sub-test `function_writes`. Both keys, like the rest of the class.
+
+### 2.1 Where it runs
+
+In a Focus scan of approved functions with the destructive authorization
+for *API access control*, of a target that has **two accounts of different
+rank** with a session (the scan's own counts). The **top** account is the
+highest-ranked; the **lower** accounts are those ranked below it, the lowest
+first (two at most). Accounts of the top's own rank are not asked: the same
+rank is taken to be the same role.
+
+### 2.2 Which functions
+
+The approved functions are grouped by **collection**. A collection is sent
+when it has all of:
+
+- a function that **makes** one: `POST /users`, or `POST` to the collection
+  with a word that names making (`/users/add`, `/users/create`, `/users/new`,
+  `/users/store`, `/user/tambah`, `/user/simpan`), with a stated body;
+- a function that **removes** one of them by its identifier:
+  `DELETE /users/{id}`, or a `DELETE`, `POST` or `GET` with a word that names
+  removing (`/users/{id}/delete`, `/user/hapus/{id}`);
+- a function that **reads them back** as JSON: the list (`GET /users`) or the
+  item (`GET /users/{id}`).
+
+And it is either:
+
+- **a collection of accounts**: its path names accounts (users, accounts,
+  members, admins, staff, operators, employees; pengguna, akun, petugas,
+  pegawai, karyawan, anggota) or the function that makes one takes a
+  password; or
+- **marked for a higher role**: the catalog says the function that makes one
+  is for a role that names administration (admin, super, root, owner, staff,
+  manager, operator, moderator, supervisor; petugas, pengelola) — the
+  specification's own word or a person's.
+
+A collection without a function that removes, or without a reader, is not
+sent, and the run says why: what could not be removed or read back could
+neither be shown nor be cleaned up. A collection that is neither of accounts
+nor marked is not sent; the run counts it ("nothing says it is not for every
+account").
+
+The words in the address are allowed here, and only here, because every
+object the test touches is one it made itself and can find by its marker.
+
+### 2.3 What makes the top account higher
+
+Read from the target's own data, before anything is sent. The list of a
+collection of accounts is read once as the top account, and in it the
+**top's own entry** and the **lower account's own entry** are found by their
+user names (the names the accounts sign in with).
+
+The fields that tell them apart and are named for what an account may do —
+a role, a level, a group, an `is_admin`, a type of account (`role`,
+`role_id`, `role.name`, `level`, `is_admin`, `user_type`, `jabatan`,
+`hak_akses`) — are the **privilege fields**, with the top's values. Where
+only the top's entry is found, its privilege fields whose value reads as
+administration (`true`, `superadmin`, `admin`, `owner`) are used. Where no
+entry is found (an account that signs in with a token has no user name), the
+specification's choices for a privilege field of the body are ranked by name
+— superadmin, root, owner above admin above manager, staff, editor — and the
+highest is used.
+
+Those values go into the body: a field the specification offers takes the
+top's value (`role_id` ↔ `role.id`, `role` ↔ `role.name` match), and a
+top-level field it does not offer is sent beside it, as the registration test
+does. Nothing identifying (an id, an owner), no secret, no time, no counter is
+ever a privilege field.
+
+### 2.4 The steps, for one collection
+
+1. **The top account makes one** — the *control* — with a body its
+   specification takes: a made-up name `riftscope<mark>`, an address
+   `riftscope<mark>@example.invalid`, one password in every password field,
+   the privilege fields at the top's values. It is read back as the top
+   account by its marker. Refused, or not found: the collection is "not
+   tested" and nothing else is sent to it.
+2. **Each lower account makes one** with the same kind of body and its own
+   marker, the privilege fields at the **top's** values. Where that is
+   refused as a body (400, 409, 422) and the body held privilege fields, it is
+   sent once more as the **plain body**: each privilege field the body offers
+   at a value known to be low — the lower account's own, `false`, the lowest
+   of the specification's choices — or left out where it is not required.
+   Where a required privilege field has no value known to be low, the plain
+   body is never sent; where, besides, nothing says what the top's values
+   are, the collection is not sent at all and the run says why. What it made
+   is read back **as the top account**:
+   - it holds a privilege field at the top's value → **finding**: the lower
+     account made an account with a higher role;
+   - it was made, the privilege it asked for was not given → a finding at
+     lower confidence for a collection of accounts ("a lower account makes
+     accounts"), and the full finding for a function marked for a higher role;
+   - refused as the caller (401, 403, 404, 405) → held for that account;
+   - refused as a body, or taken and not found → not judged, and said.
+   What it made is removed by the top account at once and read again to see
+   that it is gone.
+3. **The lower account removes the top's** (collections of accounts only —
+   the existing removal test covers other objects): the control, sent to the
+   function that removes, as the lowest account and, where that is refused,
+   with no session. Read back as the top account: gone → **finding**: the
+   lower account (or a call with no session) removed an account the top
+   account had made, with the role it had.
+4. **The control is removed** by the top account, and read again.
+
+At most one finding of each kind a collection: after a lower account was
+shown to make (or remove), the next is not asked.
+
+A collection counts as asked — for the coverage catalog, for "no longer
+observed" in the next scan, and for a retest's "fixed" — only where it came
+to a verdict: a finding, or every lower account held. A collection whose
+control could not be made, or whose run stopped half-way, was not asked, and
+a finding of it is not called fixed for that.
+
+### 2.5 What a finding says
+
+| Title | CWE | Severity | Confidence | CVSS 3.1 |
+|---|---|---|---|---|
+| API function lets a lower account make an account with a higher role | 269 | High | High (Medium where the top's values came from the specification, not the accounts' own entries) | `AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H` (8.8) |
+| API function for a higher role is taken from a lower account | 862 | Medium | Medium | `AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N` (6.5) |
+| API function that makes accounts is taken from a lower account | 862 | Medium | Low | `AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N` (4.3) |
+| API function lets a lower account remove an account | 862 | High | High | `AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H` (8.1) |
+| API function removes an account without a session | 306 | Critical | High | `AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H` (9.1) |
+
+A finding names the functions, the accounts by their labels, the privilege
+fields and the values the top account holds in them (a role is not a
+secret: it is what the finding is about), and the made-up name of each
+account the run made. It names no other value. Its proof is what the lower
+account was answered and what the top account read back, with every
+password the run made masked.
+
+## 3. What is sent, and what may be left
+
+- **Accounts are made on the target**, up to three a collection: the
+  control, with the top account's role, and one for each lower account that
+  is let make one — with the top's role if the target gives it. Each is
+  removed by the top account through the approved function that removes,
+  and read again. **If that fails, the account stays**: the run says so in
+  capitals with its made-up name, and so does the finding. Its password is
+  random, is masked everywhere and kept nowhere, and its address is at
+  `example.invalid`, which no mail reaches.
+- **Nothing that was there before is changed or removed**: the only
+  identifiers a removal is sent for are those of objects the run made and
+  found again by their marker.
+- The plan says all of this in words, and lists the collections and their
+  functions, before a person approves it.
+
+## 4. Bounds
+
+Four collections a run, two lower accounts a collection. Per collection: the
+list read, and searched for two accounts it did not show (3); the control
+made, sent again as the plain body, read back twice (4); each lower account
+the same, and what it made removed and read twice (7 each); the removal as
+two askers, each read twice (6); the control removed and read twice (3). 30
+requests at most a collection, 120 a run (`api_attacks.ROLE_REQUESTS`),
+added to the class's run bound (`api_attacks.RUN_BOUND`) and so to the
+plan's estimate.
+
+## 5. Where it shows
+
+- **Plan**: a note under the class names the collections, their functions,
+  the accounts by label, and says in capitals what is made and what may stay.
+  Where it cannot run, the note says why (no account ranks below another; no
+  function that removes).
+- **Coverage**: the sub-test `function_writes` of *API access control*
+  (`app/methodology.py`), counted toward WSTG-IDNT-03 (provisioning),
+  WSTG-ATHZ-02, WSTG-ATHZ-03 and API5:2023.
+- **Advice**: a playbook of its own (`reporting/mitigation.py`), English and
+  Indonesian (`reporting/remediation_text.py`): check the caller's role in the
+  function itself, never only in the page or the menu; set the role of a new
+  account from the caller's rights, never from the body.
+- **Retest**: a finding's retest plan holds the collection's functions (the
+  one found, and those it needs to make, read and remove), aimed at the
+  finding's function (`scanning/retest_plans.py`).
+- **CWE-269** is mapped to API5:2023 (`app/top10.py`).
+- **Who a method is for.** A Focus scope holds one entry a path, and kept
+  the role of its first method only: a `POST /articles` marked `admin`
+  beside a `GET /articles` for every account read as for every account. The
+  entry now also keeps, under `roles`, the role of each method that differs
+  from the first (`scanning/focus.py`), and `api_attacks.functions_of` reads
+  it. A plan made before reads as it did.
+
+## 6. Decisions taken
+
+1. **Accounts are made, and removed, on the target**, with the destructive
+   authorization, one of them with the top account's role; where no function
+   removes them the collection is not sent. *Alternative:* allow a
+   collection with no removal and leave what is made (as the registration
+   test does).
+2. **What counts as a function of a higher account**: one that makes
+   accounts, or one the catalog marks for an administrative role. A function
+   that makes anything else, taken from a lower account, is counted and not
+   filed: nothing says it is not for everyone. *Alternative:* file those as
+   leads.
+3. **A lower account that makes an account without being given a higher
+   role** is filed at low confidence for a person to confirm (some
+   applications let users invite users). *Alternative:* a note only.
+4. **The values of a higher role are read from the target's own accounts**,
+   then from the specification's choices; never guessed beyond those.
+
+## 7. Tests
+
+- A fixture API (`api/tests/roles_api.py`): a superadmin, an admin and an
+  ordinary user, and four collections of accounts — `/users` (any signed-in
+  account makes an account with whatever role it is sent, and removes any),
+  `/staff` (the twin that checks the caller's role), `/members` (any account
+  makes one, the role set by the server), `/pengguna` (an Indonesian
+  application's words: `POST /pengguna/tambah` with a `level_id`,
+  `GET /pengguna/hapus/{id}`) — and `/articles` (marked for `admin` in the
+  catalog, taken from anyone), `/notes` (for everyone). A switch makes
+  `/users` check the caller's role, for the retest.
+- `api/tests/test_function_writes.py`: the findings and the values in them;
+  nothing found at the sound twin; what the run made is removed and nothing
+  else; a removal that fails is said in capitals; without both keys nothing
+  is sent; one account, or accounts of one rank, send nothing; bounds; the
+  privilege fields learned from the data, from the specification, and not
+  from a name or an address; the words in the address; the plan's note; the
+  retest's functions; the advice in both languages.
+
+## 8. Not built
+
+- A **function marked for no role that makes something other than an
+  account**: taken from a lower account, it is counted, not filed (decision 2).
+- **Design rules on functions that write** (`design_checks.py` still says
+  "not tested"): the next step, with the same sending and reading back.
+- Reading back from an **HTML page** (a server-drawn list): JSON only.
+- A collection **under another object** (`/orgs/{org}/users`).
+- **Signing in as the account a lower account made**, to see the role from
+  its own side: the top account's reading is the proof.
+- Changing the role of an **existing** account as a lower account
+  (`PUT /users/{id}` with `role`): the removal and property tests do not, and
+  this one does not either.
+
+## 9. Progress
+
+**Built (3 December 2026)**, as sections 2 to 7 say, with what building it
+changed:
+
+- `scanning/function_writes.py`: the survey of collections, the privilege
+  fields read from the accounts' own entries or the specification, the
+  steps, the five findings, the notes, the plan's note. The scan's client
+  masks the password of every account the run makes
+  (`transport.ScopedHttpClient.also_mask`), in the log, the proofs and the
+  browser's pictures.
+- The **plain body** (section 2.4, step 2) asks for a value known to be low
+  rather than leaving the privilege fields to the body's defaults: a default
+  for a boolean is `true`, and the first of a role's choices may be
+  `superadmin`.
+- A finding of the escalation is at **Medium confidence** where the top's
+  values came from the specification and not from the accounts' own
+  entries: the target's own data did not say that value is higher.
+- A collection counts as **asked only on a verdict** (section 2.4): counting
+  it before would have let a retest call a finding fixed after a run that
+  could not make the control.
+- **The bound** is 30 requests a collection, not 26: the list is also
+  searched for the accounts' own entries, and what is made is read twice.
+- **A function for a higher role, taken from a lower account, is Medium**,
+  as its vector scores (6.5), not High as section 2.5 first said: a write
+  the caller should not make, and nothing shown read or put out of reach.
+  The suite holds every written-out severity to its vector
+  (`tests/test_severity_matches_vector.py`).
+- **Who a method is for** (section 5): found by the end-to-end test — the
+  Focus scope lost a `POST`'s own role beside a `GET`. Fixed in
+  `scanning/focus.py` and `api_attacks.functions_of`.
+- **Nothing made goes unnamed.** Each `POST` is kept for the clean-up as
+  soon as it is answered, before it is read back: a run halted, or out of
+  requests, between the two names it in capitals ("THE RUN STOPPED BEFORE
+  IT COULD FIND WHAT IT MADE"). A `POST` answered with a server error or not
+  at all may still have made something: it is looked for by its marker,
+  removed where found, and never sent again as the plain body (that could
+  make a second). A `POST` the scan's own client refused to send made
+  nothing, and the run says so rather than asking a person to look.
+- Wired into the runner (after the registration test), the planner's notes,
+  the class's bound and effects (`api_attacks`), the coverage catalog
+  (`app/methodology.py`, `reporting/methodology_text.py`), the advice
+  (`reporting/mitigation.py`, `reporting/remediation_text.py`), the retest
+  plans (`scanning/retest_plans.py`) and CWE-269 to API5:2023
+  (`app/top10.py`).
+
+**Tested**: `api/tests/test_function_writes.py` (53 tests, on the fixture
+`api/tests/roles_api.py`), among them a scan through the API — plan, run,
+findings, the accounts as they were, a retest that finds it again and, once
+`/users` checks the caller's role, fixed. The five titles were added to the
+advice tests (`tests/test_remediation.py`).
+
+**Not done**: a run against the benchmark's Gitea, the sound target with an
+administrator and an ordinary user, whose `/api/v1/admin/users` the test
+now sends. It needs Docker, which the session that built this did not have.
+To run it:
+`tools/benchmark/stack.sh start`, then
+`cd api && uv run python ../tools/benchmark/run.py --password '…' --start --only gitea`.
+A finding there is a false report.

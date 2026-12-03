@@ -1510,6 +1510,9 @@ class ScopedHttpClient:
         # Mask any credential (static secrets + captured cookies) out of logged
         # URLs — an API key carried in the query string must not leak to the log.
         # Every account's: a request as another account is logged like any other.
+        # And the secrets the run itself made (:meth:`also_mask`): the
+        # password of an account a test made on the target.
+        self._made_secrets: list[str] = []
         self._scrub: Callable[[str | None], str] = lambda s: s or ""
         self._rescrub()
         self.records: list[RequestRecord] = []
@@ -1679,16 +1682,26 @@ class ScopedHttpClient:
         """Rebuild the mask from every session this client holds: what each
         was configured with, and what each has been handed since."""
         sessions = [s for s in (self.auth, *(s for s, _label in self._others.values())) if s]
-        if not sessions:
+        made = list(getattr(self, "_made_secrets", ()))
+        if not sessions and not made:
             self._scrub = lambda s: s or ""
             return
-        stated: list[str] = []
+        stated: list[str] = [*made]
         captured: list[str] = []
         for session in sessions:
             a, b = session.secret_parts()
             stated.extend(a)
             captured.extend(b)
         self._scrub = Scrubber(tuple(stated), tuple(captured))
+
+    def also_mask(self, *values: str) -> None:
+        """Secrets the run made itself — the password of an account a test
+        made on the target — masked from the next request on, wherever the
+        sessions' secrets are: the log, a finding's proof, a picture."""
+        added = [v for v in values if v and len(v) >= 3 and v not in self._made_secrets]
+        if added:
+            self._made_secrets.extend(added)
+            self._rescrub()
 
     def account_names(self) -> set[str]:
         """The user names of every account this run holds, lower-cased: the
@@ -1709,7 +1722,7 @@ class ScopedHttpClient:
     def secret_strings(self) -> list[str]:
         """Every credential of every session of this run, as text: what the
         scan's browser blanks in a page before it takes a picture of it."""
-        out: set[str] = set()
+        out: set[str] = set(self._made_secrets)
         for session in (self.auth, *(s for s, _label in self._others.values())):
             if session is None:
                 continue

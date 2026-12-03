@@ -1028,6 +1028,72 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Dengan '{field}' diubah: ditolak, atau alur berakhir dengan angka yang sama "
         "seperti saat '{field}' tidak diubah.",
     },
+    # ── A higher account's function (app/scanning/function_writes.py) ───────
+    "mit.function.title": {
+        "en": "Check the caller's role at {place}, not only that the caller is signed in",
+        "id": "Periksa peran pemanggil di {place}, bukan hanya bahwa pemanggil sudah masuk",
+    },
+    "mit.function.short": {
+        "en": "Refuse the function to every account whose role may not make accounts — at "
+        "the application, or at the gateway until the application does. Look in the access "
+        "log for calls to it from such accounts, and go through the accounts made since: "
+        "remove each one nobody meant to make, and check the role of the rest.",
+        "id": "Tolak fungsi ini untuk setiap akun yang perannya tidak boleh membuat akun — "
+        "di aplikasi, atau di gateway sampai aplikasi melakukannya. Periksa log akses untuk "
+        "pemanggilan oleh akun seperti itu, lalu periksa akun yang dibuat sejak itu: hapus "
+        "yang tidak semestinya dibuat, dan periksa peran akun lainnya.",
+    },
+    "mit.function.short_remove": {
+        "en": "Refuse the function to every account whose role may not remove accounts — "
+        "at the application, or at the gateway until the application does. Look in the "
+        "access log for removals by such accounts, and restore the accounts they removed.",
+        "id": "Tolak fungsi ini untuk setiap akun yang perannya tidak boleh menghapus akun — "
+        "di aplikasi, atau di gateway sampai aplikasi melakukannya. Periksa log akses untuk "
+        "penghapusan oleh akun seperti itu, dan pulihkan akun yang mereka hapus.",
+    },
+    "mit.function.permanent": {
+        "en": "That the caller is signed in says who they are, not what they may do. In "
+        "every function that makes, changes or removes accounts, check the role of the "
+        "session's account — never one read from the body, the address or the page — before "
+        "anything else, in one place every such function goes through (a policy, a "
+        "decorator, a middleware on the administration's routes), and refuse by default. "
+        "Set the role of a new account from what the caller may give: no caller gives a "
+        "role above its own, and a role named in the body is checked against that, not "
+        "taken. Hiding the menu or the page protects nothing. Add a test per function that "
+        "calls it as an ordinary account and with no session.",
+        "id": "Bahwa pemanggil sudah masuk menunjukkan siapa dia, bukan apa yang boleh "
+        "dilakukannya. Di setiap fungsi yang membuat, mengubah, atau menghapus akun, "
+        "periksa peran akun dari sesi — bukan yang dibaca dari badan permintaan, alamat, "
+        "atau halaman — sebelum hal lain, di satu tempat yang dilalui setiap fungsi seperti "
+        "itu (kebijakan, dekorator, middleware pada rute administrasi), dan tolak secara "
+        "bawaan. Tetapkan peran akun baru dari apa yang boleh diberikan pemanggil: tidak ada "
+        "pemanggil yang memberi peran di atas perannya sendiri, dan peran yang disebut di "
+        "badan permintaan diperiksa terhadap hal itu, bukan langsung diterima. Menyembunyikan "
+        "menu atau halaman tidak melindungi apa pun. Tambahkan pengujian per fungsi yang "
+        "memanggilnya sebagai akun biasa dan tanpa sesi.",
+    },
+    "mit.function.action": {
+        "en": "Check the role of the session's account at {place}, and set a new account's "
+        "role from what the caller may give.",
+        "id": "Periksa peran akun dari sesi di {place}, dan tetapkan peran akun baru dari apa "
+        "yang boleh diberikan pemanggil.",
+    },
+    "mit.function.expect_make": {
+        "en": "403 (or 404) for an ordinary account; an administrator's call makes an "
+        "account with no role above the administrator's own.",
+        "id": "403 (atau 404) untuk akun biasa; panggilan administrator membuat akun tanpa "
+        "peran di atas peran administrator itu sendiri.",
+    },
+    "mit.function.expect_remove": {
+        "en": "403 (or 404) for an ordinary account, and the account is still there when an "
+        "administrator reads it.",
+        "id": "403 (atau 404) untuk akun biasa, dan akun masih ada ketika administrator "
+        "membacanya.",
+    },
+    "mit.function.expect_remove_nobody": {
+        "en": "401 with no session, and the account is still there when an administrator reads it.",
+        "id": "401 tanpa sesi, dan akun masih ada ketika administrator membacanya.",
+    },
     "mit.properties.title": {
         "en": "Take only the properties {place} is meant to set",
         "id": "Terima hanya properti yang memang boleh diatur oleh {place}",
@@ -1047,15 +1113,15 @@ STRINGS: dict[str, dict[str, str]] = {
         "sets out of the body by name — an input type of its own, with those properties "
         "and no others — and refuse or ignore the rest. What an administrator may set and "
         "an ordinary account may not goes through a function of its own, which checks the "
-        "caller. The same holds for the function that creates the object: a scan does not "
-        "test it, because what it made could not be taken back.",
+        "caller. The same holds for the function that creates the object: a scan sends it "
+        "a role only where an approved function can remove what it made (an account).",
         "id": "Jangan isi objek langsung dari badan permintaan. Baca setiap properti yang "
         "diatur fungsi dari badan berdasarkan nama — tipe masukan tersendiri, dengan "
         "properti itu dan tidak ada yang lain — dan tolak atau abaikan sisanya. Apa yang "
         "boleh diatur administrator dan tidak boleh diatur akun biasa harus melalui fungsi "
         "tersendiri yang memeriksa pemanggilnya. Hal yang sama berlaku untuk fungsi yang "
-        "membuat objek: pemindaian tidak mengujinya, karena yang dibuatnya tidak dapat "
-        "ditarik kembali.",
+        "membuat objek: pemindaian mengirim peran kepadanya hanya bila fungsi yang "
+        "disetujui dapat menghapus apa yang dibuatnya (akun).",
     },
     "mit.properties.action": {
         "en": "Bind request bodies to an allow-list of properties in {place}.",
