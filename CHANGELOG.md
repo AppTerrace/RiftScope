@@ -189,8 +189,18 @@ built before versions were released is in `README.md`, *Build phases*.
   role* (CWE-269, 8.8), with advice in English and Bahasa Indonesia and a
   retest of its own. **Only an account the run made is changed**, and it is
   removed again; no account that was there before is sent to such a
-  function. The test now takes up to 48 requests a collection (it was 30),
+  function. The test now takes up to 50 requests a collection (it was 30),
   and the plan names the functions it sends.
+- **The test of a higher account's functions no longer stops at a body the
+  target refuses.** Run against Gitea, it asked nothing: the body a scan
+  makes fills every field of the specification, and Gitea refused it. Such
+  a body is now sent once more with the required fields and the account's
+  name, address and password alone; a yes or no named for the password
+  (`must_change_password`) is no longer sent the password — which also
+  mends the registration test; a role shown as `is_admin` and taken as
+  `admin` is one field; and a `PATCH` is sent the fields it requires. On
+  Gitea the test now asks every step, is refused each time, files nothing
+  and leaves no account.
 - **A design rule on a function that makes is asked.** A rule of the
   approved design that says who may call a function that makes one ("only
   Superadmin may add users") used to read "not tested: its function

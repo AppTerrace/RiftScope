@@ -2770,7 +2770,14 @@ approved scan, a schedule) is checked again when it starts.
     now asked: the account of the rule's role makes one, the accounts
     ranked below it are sent the function, and the rule ledger says
     *broken* or *held*. A finding quotes the rule.
-  - **Bounds**: four collections a run, 48 requests each; in the class's
+  - **Run against a sound application** *(4 December 2026)*: Gitea's own
+    functions that make, change and remove accounts, as its administrator
+    and an ordinary user. Nothing filed, nothing left. The first run asked
+    nothing — Gitea refused the body — and what that showed is fixed: a
+    body refused for a field nobody has to send is sent without it; a yes
+    or no named for the password is not sent one; `is_admin` shown and
+    `admin` taken are one field; a `PATCH` is sent the fields it requires.
+  - **Bounds**: four collections a run, 50 requests each; in the class's
     estimate.
   - **Not built**: a function that makes something other than an account
     and that neither the catalog nor a design rule marks (counted, not

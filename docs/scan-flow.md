@@ -1098,7 +1098,8 @@ sequenceDiagram
 | What it leaves | accounts are made on the target and each is removed again by the top account; one that could not be removed stays and is named in capitals, in the run and in the finding. Each has a made-up name, an address at `example.invalid` and a random password masked in every proof |
 | Nothing unnamed | a POST is kept for the clean-up as soon as it is answered: a run that stops before it reads it back names it in capitals. One answered with a server error or not at all is looked for, and removed where found; it is never sent again |
 | Nothing else | the only identifiers a removal is sent for are those of objects the run made and found again by their marker |
-| Bounds | 48 requests a collection, 192 a run, in the class's estimate |
+| A body that is refused | where the top account's body with every field of the specification is refused as a body, it is sent once more with the fields required and the account's name, address and password alone, and that is what the rest of the collection is sent |
+| Bounds | 50 requests a collection, 200 a run, in the class's estimate |
 
 ## 8b. A recorded flow, run again with one thing wrong
 

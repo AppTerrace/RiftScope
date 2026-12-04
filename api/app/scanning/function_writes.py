@@ -461,7 +461,7 @@ def plan_note(units: Sequence[Unit], ranked: Sequence[tuple[str, int, bool]], wh
         f"session are sent the function that removes, for the account '{top[0]}' made. "
         + (
             f"Where a function changes an account, '{top[0]}' makes one more with a low role "
-            f"and {names} send that function the role of '{top[0]}' for it. "
+            f"and that function is sent the role of '{top[0]}' for it, as {names}. "
             if changing
             else ""
         )
@@ -647,11 +647,22 @@ def privilege(
     return Privilege(chosen, {}, "the specification's choices" if chosen else "")
 
 
+# The word before a name that only says it is a yes or no: is_admin, isAdmin.
+_IS = re.compile(r"^is(?:[_-]+|(?=[A-Z]))")
+
+
+def _bare(name: str) -> str:
+    return _norm(_IS.sub("", name))
+
+
 def _fit(f: BodyField, path: str) -> int:
     """How well the body field ``f`` takes the value read at ``path``: 3 by
-    its own name (``role_id`` for ``role.id``), 2 by what it is under (``role``
-    for ``role.name``, a number for ``role.id``), 1 a text for ``role.id``."""
+    its own name (``role_id`` for ``role.id``; a yes or no called ``admin``
+    for one shown as ``is_admin``), 2 by what it is under (``role`` for
+    ``role.name``, a number for ``role.id``), 1 a text for ``role.id``."""
     if _norm(f.name) == _norm(path):
+        return 3
+    if "." not in path and f.type in ("boolean", "") and _bare(f.name) == _bare(path):
         return 3
     if "." not in path:
         return 0
@@ -824,13 +835,24 @@ def _password() -> str:
     return "Rs!9" + secrets.token_hex(8)
 
 
-def _body(maker: ApiFunction, mark: str, password: str, asked: Asked) -> dict[str, Any]:
+def _body(
+    maker: ApiFunction, mark: str, password: str, asked: Asked, lean: bool = False
+) -> dict[str, Any]:
     """A body the specification takes, for an object nobody has: a made-up
     name and address that carry the mark, one password in every password
     field, each field that says what an account may do at its plain value or
     left out — and where the body has neither name nor address, the mark in
-    its first free text."""
+    its first free text. ``lean``: without the fields the specification does
+    not require, but for those that carry the mark or the password — for a
+    target that refuses a made-up value in a field nobody has to send."""
     values = api_registration._body(maker, mark, password)
+    if lean:
+        required = {f.name for f in maker.body if f.required}
+        values = {
+            name: value
+            for name, value in values.items()
+            if name in required or value == password or (isinstance(value, str) and mark in value)
+        }
     values.update(asked.plain)
     for name in asked.drop:
         values.pop(name, None)
@@ -905,6 +927,11 @@ def _find(client: ScopedHttpClient, base_url: str, unit: Unit, reader: Account, 
             return
 
 
+def _refused_as_body(answer: ScopedResponse | None) -> bool:
+    """A 4xx that says the body is not taken, not that the caller may not."""
+    return answer is not None and 400 <= answer.status < 500 and answer.status not in _AS_CALLER
+
+
 def _make(
     client: ScopedHttpClient,
     base_url: str,
@@ -913,18 +940,19 @@ def _make(
     reader: Account,
     asked: Asked,
     into: list[Made],
+    lean: bool = False,
 ) -> Made:
     """One object made as ``asker`` with the privilege values ``asked``, read
     back as ``reader``. Where the body with them is refused as a body (a 4xx,
     not as the caller), it is sent once more as the plain body. The attempt
     is put in ``into`` as soon as it is answered: a run stopped while it is
-    read back still names what it made."""
+    read back still names what it made. ``lean``: see :func:`_body`."""
     mark = secrets.token_hex(4)
     password = _password()
     masks = getattr(client, "also_mask", None)
     if masks is not None:
         masks(password)
-    plain = _body(unit.maker, mark, password, asked)
+    plain = _body(unit.maker, mark, password, asked, lean)
     sent = {**plain, **asked.values}
     headers, body = api_attacks._encoded(unit.maker, sent)
     answer, reached = _post(client, unit.maker.url(base_url), asker, headers, body)
@@ -942,10 +970,7 @@ def _make(
     # that says what an account may do — and never after an answer that does
     # not say whether the first made something.
     retry = bool(asked.values) and not asked.unplaceable
-    refused_as_body = (
-        answer is not None and 400 <= answer.status < 500 and answer.status not in _AS_CALLER
-    )
-    if retry and refused_as_body:
+    if retry and _refused_as_body(answer):
         headers, body = api_attacks._encoded(unit.maker, plain)
         second, made.reached = _post(client, unit.maker.url(base_url), asker, headers, body)
         made.refused_with, made.answer, made.sent = answer, second, plain
@@ -1177,6 +1202,21 @@ def _collection(
     made: list[Made] = []
     try:
         control = _make(client, base_url, unit, top, top, asked, made)
+        lean = False
+        if control.reached and not control.taken and _refused_as_body(control.answer):
+            # A made-up value in a field nobody has to send may be what was
+            # refused: once more, with the fields the specification requires
+            # and the account's name, address and password alone.
+            refused = control.answer.status if control.answer is not None else 0
+            control = _make(client, base_url, unit, top, top, asked, made, lean=True)
+            lean = control.taken
+            if lean:
+                _say(
+                    client,
+                    f"{where}: a body with every field of its specification was refused from "
+                    f"'{top.label}' (HTTP {refused}); one with the fields it requires and the "
+                    "account's name, address and password was taken, and is what is sent",
+                )
         if not control.taken or control.entry is None:
             status = f"HTTP {control.answer.status}" if control.answer is not None else "no answer"
             if control.taken:
@@ -1196,7 +1236,7 @@ def _collection(
         if makes:
             held_for = 0
             for asker in lower:
-                attempt = _make(client, base_url, unit, asker, top, asked, made)
+                attempt = _make(client, base_url, unit, asker, top, asked, made, lean)
                 finding = _judge_make(client, unit, top, asker, attempt, asked, held)
                 if attempt.ident is not None:
                     _clean(client, base_url, unit, top, attempt)
@@ -1217,7 +1257,9 @@ def _collection(
                         f"'{a.label}'" for a in lower
                     )
         if raises and unit.changers:
-            yield from _raise_as_lower(client, base_url, unit, top, lower, asked, held, made, state)
+            yield from _raise_as_lower(
+                client, base_url, unit, top, lower, asked, held, made, state, lean
+            )
         if removes and control.ident is not None:
             finding, judged = _remove_as_lower(
                 client, base_url, unit, top, lower[0], control, asked
@@ -1252,16 +1294,16 @@ def _read_again(
 
 def _change_body(changer: ApiFunction, subject: Made, wanted: Asked) -> dict[str, Any]:
     """What is sent to raise ``subject``: for a PATCH the privilege values
-    alone; otherwise every field of the body — what the account shows or was
-    made with, its own password where one is required — and those values."""
-    if changer.method == "PATCH":
-        return dict(wanted.values)
+    and the fields its body requires; otherwise every field of the body.
+    Each field as the account shows it or was made with, its own password
+    where one is required."""
+    partial = changer.method == "PATCH"
     shown = subject.entry or {}
     values: dict[str, Any] = {}
     for f in changer.body:
-        if f.name in wanted.values:
+        if f.name in wanted.values or (partial and not f.required):
             continue
-        if f.secret or _PASSWORD.search(f.name):
+        if f.secret or (f.type in ("string", "") and _PASSWORD.search(f.name)):
             if f.required:
                 values[f.name] = subject.password
         elif isinstance(shown.get(f.name), (str, int, float, bool)):
@@ -1284,12 +1326,20 @@ def _raise_as_lower(
     held: Privilege,
     made: list[Made],
     state: attacks.RunState,
+    lean: bool = False,
 ) -> Iterator[RawFinding]:
     """An account the top account makes with a low role, sent by each lower
     account to the functions that change one, with the top's values, and read
     back as the top account. Only an account this run made is ever changed."""
     where = f"POST {unit.maker.path}"
-    if not asked.values or asked.unplaceable:
+    # What the top account holds, as the list showed it — else, for each
+    # function that changes, the highest of its own specification's choices
+    # (a target whose accounts carry no user name the list could be read by).
+    ways = [
+        (changer, hole, held if held.top else privilege((), top, lower[0], changer))
+        for changer, hole in unit.changers
+    ]
+    if asked.unplaceable or not any(mine.top for _changer, _hole, mine in ways):
         _say(
             client,
             f"{where}: nothing says which role is low and which high — no account's role was "
@@ -1297,7 +1347,7 @@ def _raise_as_lower(
         )
         return
     low = Asked(plain=dict(asked.plain), drop=list(asked.drop))
-    subject = _make(client, base_url, unit, top, top, low, made)
+    subject = _make(client, base_url, unit, top, top, low, made, lean)
     if not subject.taken or subject.entry is None or subject.ident is None:
         _say(
             client,
@@ -1306,11 +1356,11 @@ def _raise_as_lower(
         )
         return
     first = dict(subject.entry)
-    for changer, hole in unit.changers:
+    for changer, hole, mine in ways:
         if not state.aimed_at((changer.method, changer.path)):
             continue
         at = f"{changer.method} {changer.path}"
-        wanted = asked_for(changer, held)
+        wanted = asked_for(changer, mine)
         was = _shown(first, wanted)
         open_to = [n for n, v in wanted.values.items() if not (n in was and _same(was[n], v))]
         if not open_to:
@@ -1320,7 +1370,16 @@ def _raise_as_lower(
                 "already, or the body has no place for it — not sent",
             )
             continue
-        url = changer.url(base_url, {hole: str(subject.ident)})
+        # The account is named as the function that removes names it, which
+        # the top account's read confirmed. An address that names it by
+        # another placeholder is filled from the account's own entry, and a
+        # 404 there may be the wrong identifier rather than a refusal.
+        sure = hole == unit.placeholder
+        ident = subject.ident if sure else api_objects._id_in(first, hole)
+        if ident is None:
+            _say(client, f"{at}: nothing the account shows names it for {{{hole}}} — not sent")
+            continue
+        url = changer.url(base_url, {hole: str(ident)})
         if client.would_skip(url) is not None:
             _say(client, f"{at}: under a path the scan leaves alone — not sent")
             continue
@@ -1329,6 +1388,14 @@ def _raise_as_lower(
             headers, body = api_attacks._encoded(changer, _change_body(changer, subject, wanted))
             answer = api_objects._ask(client, changer.method, url, asker, headers, body)
             status = answer.status if answer is not None else None
+            if status == 404 and not sure:
+                _say(
+                    client,
+                    f"{at}: HTTP 404 for '{asker.label}' — its address names the account by "
+                    f"{{{hole}}}, not by {{{unit.placeholder}}} as the function that removes "
+                    "does: that may be the wrong identifier and no refusal — not judged",
+                )
+                continue
             if status in _AS_CALLER:
                 _say(client, f"{at}: refused for '{asker.label}' (HTTP {status})")
                 held_for += 1
@@ -1351,6 +1418,13 @@ def _raise_as_lower(
             subject.entry = entry
             shown = _shown(entry, wanted)
             given = [n for n in open_to if n in shown and _same(shown[n], wanted.values[n])]
+            if not any(n in shown for n in open_to):
+                _say(
+                    client,
+                    f"{at}: taken from '{asker.label}', and the account as '{top.label}' reads "
+                    f"it does not show {', '.join(open_to)} — not judged",
+                )
+                continue
             if not given:
                 _say(
                     client,
@@ -1360,7 +1434,7 @@ def _raise_as_lower(
                 continue
             subject.with_privilege = True
             finding = _raises(
-                unit, changer, top, asker, subject, wanted, held, given, shown, was, answer, read
+                unit, changer, top, asker, subject, wanted, mine, given, shown, was, answer, read
             )
             _clean(client, base_url, unit, top, subject)
             _cleaned(finding, subject, wanted)
@@ -1516,7 +1590,10 @@ def _shown(entry: Mapping[str, Any] | None, asked: Asked) -> dict[str, Any]:
     fields = _flat(entry or {})
     out: dict[str, Any] = {}
     for name, path in asked.read_at.items():
-        for candidate in (path, name):
+        # As it was read or is sent — else a yes or no under the other of
+        # its two names (``admin`` sent, ``is_admin`` shown).
+        bare = [k for k in fields if isinstance(fields[k], bool) and _bare(k) == _bare(name)]
+        for candidate in (path, name, *bare):
             if candidate in fields:
                 out[name] = fields[candidate]
                 break

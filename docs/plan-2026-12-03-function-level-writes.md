@@ -325,13 +325,8 @@ findings, the accounts as they were, a retest that finds it again and, once
 `/users` checks the caller's role, fixed. The five titles were added to the
 advice tests (`tests/test_remediation.py`).
 
-**Not done**: a run against the benchmark's Gitea, the sound target with an
-administrator and an ordinary user, whose `/api/v1/admin/users` the test
-now sends. It needs Docker, which the session that built this did not have.
-To run it:
-`tools/benchmark/stack.sh start`, then
-`cd api && uv run python ../tools/benchmark/run.py --password '…' --start --only gitea`.
-A finding there is a false report.
+**The run against the benchmark's Gitea**, left open here for want of
+Docker, was made on 4 December 2026: section 10.5.
 
 ## 10. A second pass: a role raised, and the design's rules (4 December 2026)
 
@@ -408,9 +403,11 @@ function writes". With both keys it is now asked.
 
 ### 10.3 Bounds, and where it shows
 
-- **48 requests a collection, 192 a run** (`api_attacks.ROLE_REQUESTS`): the
-  first pass's 30, the account made low and read (3), two functions that
-  change as two askers, each read again (12), and its removal (3).
+- **50 requests a collection, 200 a run** (`api_attacks.ROLE_REQUESTS`): the
+  first pass's 30, the control sent once more without the fields nobody has
+  to send (2, section 10.5), the account made low and read (3), two
+  functions that change as two askers, each read again (12), and its
+  removal (3).
 - The plan's note names the functions that change beside each collection,
   and the rule that marks one; the class's effects say that an account is
   made low and sent to be raised.
@@ -421,7 +418,7 @@ function writes". With both keys it is now asked.
 
 ### 10.4 Tests
 
-`api/tests/test_function_writes.py` (60 tests): a role raised through the
+`api/tests/test_function_writes.py` (66 tests): a role raised through the
 function named for it, and through a `PATCH` whose specification offers no
 role; the twin that checks who gives a role holds for both lower accounts;
 which paths change one; a design rule on a function that makes, broken —
@@ -430,4 +427,54 @@ now also finds the raised role, retests it (still there), and finds it
 fixed once the function checks the caller. The fixture
 (`api/tests/roles_api.py`) has `PATCH /users/{id}` and
 `PUT /users/{id}/role`, open to anyone, and `/staff` twins that are not.
+
+### 10.5 Run against Gitea, and what it changed
+
+The run section 9 left open was made on 4 December 2026, with Docker: the
+benchmark's Gitea 1.24 — a sound application — handed its own description
+of `/api/v1/admin/users` (`GET`, `POST`, `DELETE …/{username}`,
+`PATCH …/{username}`), its administrator and an ordinary user, both keys, a
+Focus scan. **No finding of this test, and no account left behind** — but
+the first run asked nothing: the control was refused (HTTP 422) and the
+test said so and stopped. Gitea is shaped as many applications are, and
+four things in the test were not ready for it. Each is fixed and tested:
+
+- **A body with every field of the specification is refused.** A scan fills
+  each field, and a target refuses a made-up value in one nobody has to send
+  (`visibility`, `source_id`). The control is now sent once more with the
+  fields the specification requires and the account's name, address and
+  password alone; where that is taken, it is what every later body of the
+  collection is, and the run says so.
+- **A yes or no named for the password was sent the password**
+  (`must_change_password`): `api_registration._value` now gives the password
+  to texts only. This also mends the registration test's bodies.
+- **The role is shown under one name and taken under another**: the list
+  shows `is_admin`, the function that changes takes `admin`. A yes or no is
+  matched without the word that only says it is one (`function_writes._fit`,
+  `_shown`).
+- **A `PATCH` requires fields of its own** (`login_name`, `source_id`): it is
+  sent those, as the account shows them, beside the role.
+
+And two that the same run showed could mislead:
+
+- **A function that names the account by another placeholder** than the one
+  that removes (`/users/{user_id}/role` beside `DELETE /users/{id}`) is
+  filled from the account's own entry; a 404 there is said and not judged —
+  it may be the wrong identifier, and reading it as a refusal would count a
+  function as asked that was not.
+- **Accounts with no user name** (a login by a header or a token) cannot be
+  found in the list, so nothing read from the target says what is high. The
+  highest choice of the changing function's own specification is then sent
+  (a yes or no called `admin`, the highest of a role's choices), at Medium
+  confidence. An account that does not show the field afterwards is said
+  and not judged.
+
+With these, the run on Gitea sends all of it — the control made, the
+ordinary user's `POST` refused (403), an account made low and the ordinary
+user's `PATCH` with `admin: true` refused (403), the removal refused for the
+ordinary user (403) and for a call with no session (401), both accounts
+removed again — files nothing, counts both functions as asked, and leaves
+the accounts as they were. The benchmark's own three rounds on Gitea do not
+reach these functions (it hands Gitea no description of its API, and the
+scan's browser saw three calls, none of them these).
 

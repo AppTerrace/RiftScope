@@ -23,7 +23,16 @@ from app.scanning.auth import AuthSession, build_auth_spec
 from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import ScopedHttpClient
-from tests.roles_api import PASSWORDS, RANK, SCOPED, Api, scoped, serving
+from tests.roles_api import (
+    ACCOUNT_BODY,
+    PASSWORDS,
+    RANK,
+    SCOPED,
+    VISIBILITY,
+    Api,
+    scoped,
+    serving,
+)
 
 ACCESS = DestructiveClass.API_ACCESS_CONTROL
 FW = function_writes
@@ -285,6 +294,100 @@ def test_a_role_sent_beside_the_fields_of_a_change_is_found(api) -> None:
     assert api.names() == FIRST
 
 
+def test_an_address_that_names_the_account_otherwise_is_filled_from_its_entry(api) -> None:
+    """``/users/{user_id}/role`` beside ``DELETE /users/{id}``: the account's
+    own entry says what stands there. Where what it says is not what the
+    target takes (a name, for a target that takes a number), the 404 is not
+    read as a refusal, and the function does not count as asked."""
+    gives = SCOPED["users_change"][1]
+    client, accounts = _run(api, "sam", "uli")
+    functions = functions_of(scoped("users") + [{**gives, "path": "/users/{user_id}/role"}])
+    (raised,) = [
+        f for f in FW.check(client, api.url, functions, accounts) if f.title == FW.TITLE_RAISES
+    ]
+    assert raised.endpoint == "/users/{user_id}/role"
+    assert api.names() == FIRST
+
+    client, accounts = _run(api, "sam", "uli")
+    functions = functions_of(scoped("users") + [{**gives, "path": "/users/{username}/role"}])
+    found = list(FW.check(client, api.url, functions, accounts))
+    assert not [f for f in found if f.title == FW.TITLE_RAISES]
+    assert "that may be the wrong identifier and no refusal — not judged" in _said(client)
+    assert "/users/{username}/role" not in attacks.asked_by(client, ACCESS)
+    assert api.names() == FIRST
+
+
+def test_a_yes_or_no_shown_as_is_admin_goes_in_the_field_called_admin() -> None:
+    """An application that shows ``is_admin`` and takes ``admin`` — and whose
+    function that makes one takes neither: the change is sent the field the
+    body has, with the fields it requires, as the account shows them."""
+    held = FW.Privilege({"is_admin": True}, {"is_admin": False}, FW.OWN_ENTRIES)
+    changer = ApiFunction(
+        method="PATCH",
+        path="/admin/users/{username}",
+        body=(
+            BodyField("admin", type="boolean"),
+            BodyField("login_name", type="string", required=True),
+            BodyField("source_id", type="integer", required=True),
+            BodyField("full_name", type="string"),
+            BodyField("island", type="boolean"),
+        ),
+    )
+    wanted = FW.asked_for(changer, held)
+    assert wanted.values == {"admin": True}
+    assert (wanted.offered, wanted.beside, wanted.read_at) == (["admin"], [], {"admin": "is_admin"})
+    subject = FW.Made("x1", Account("primary", 100), {"username": "riftscopex1"}, None)
+    subject.entry = {
+        "login_name": "riftscopex1",
+        "source_id": 0,
+        "full_name": "A",
+        "is_admin": False,
+    }
+    assert FW._change_body(changer, subject, wanted) == {
+        "admin": True,
+        "login_name": "riftscopex1",
+        "source_id": 0,
+    }
+    assert FW._shown(subject.entry, wanted) == {"admin": False}
+    # A maker with no such field is sent the value beside its body, as before.
+    maker = ApiFunction(method="POST", path="/admin/users", body=(BodyField("username"),))
+    assert FW.asked_for(maker, held).beside == ["is_admin"]
+
+
+def test_where_no_entry_says_what_is_high_the_function_that_changes_does(api) -> None:
+    """Accounts with no user name the list could be read by, and a function
+    that makes one which takes no role: what is high is the highest choice of
+    the function that gives a role — a finding at Medium confidence, as it
+    rests on the specification."""
+    entries = [dict(e) for e in scoped("users")]
+    entries[0]["bodies"] = {"POST": ACCOUNT_BODY[:3]}
+    client, accounts = _run(api, "sam", "uli", named=False)
+    functions = functions_of(entries + SCOPED["users_change"][1:])
+    found = list(FW.check(client, api.url, functions, accounts))
+    (raised,) = [f for f in found if f.title == FW.TITLE_RAISES]
+    assert (raised.endpoint, raised.confidence) == ("/users/{id}/role", Confidence.MEDIUM)
+    assert api.changes[-1][1:] == ("PUT", "uli", {"role": "superadmin"})
+    assert api.names() == FIRST
+
+
+def test_a_yes_or_no_named_for_the_password_is_not_sent_one() -> None:
+    """``must_change_password`` is a yes or no: a target refuses a body that
+    puts the password there, and nothing of it would be asked."""
+    maker = ApiFunction(
+        method="POST",
+        path="/admin/users",
+        body=(
+            BodyField("username", required=True),
+            BodyField("password"),
+            BodyField("must_change_password", type="boolean"),
+        ),
+    )
+    body = FW._body(maker, "ab12", "Rs!9secret", FW.Asked())
+    assert body["password"] == "Rs!9secret" and body["must_change_password"] is True
+    lean = FW._body(maker, "ab12", "Rs!9secret", FW.Asked(), lean=True)
+    assert lean == {"username": "riftscopeab12", "password": "Rs!9secret"}
+
+
 def test_the_twin_that_checks_who_gives_a_role_holds(api) -> None:
     client, accounts = _run(api, "sam", "ada", "uli")
     assert _check(api, client, accounts, "staff", "staff_change") == []
@@ -395,6 +498,25 @@ def test_a_design_rule_that_holds_and_one_nobody_can_ask(api) -> None:
 
 
 # ── What is not sent ─────────────────────────────────────────────────────────
+
+
+def test_a_body_refused_for_a_field_nobody_has_to_send_is_sent_without_it(api) -> None:
+    """The specification offers ``visibility``, and the target refuses the
+    made-up text a scan puts there: the control is sent once more with what
+    is required and the account's name, address and password, and the
+    weakness is found as before — not left unasked."""
+    entries = [dict(e) for e in scoped("users")]
+    entries[0]["bodies"] = {"POST": [*ACCOUNT_BODY, VISIBILITY]}
+    client, accounts = _run(api, "sam", "uli")
+    found = list(FW.check(client, api.url, functions_of(entries), accounts))
+    assert {f.title for f in found} == {FW.TITLE_ESCALATES, FW.TITLE_REMOVES}
+    assert "a body with every field of its specification was refused from 'primary'" in _said(
+        client
+    )
+    refused = [b for kind, b in api.bodies if "visibility" in b]
+    assert len(refused) == 2  # with the top's role, and plain
+    assert api.names() == FIRST
+    assert "/users" in attacks.asked_by(client, ACCESS)
 
 
 def test_without_both_keys_nothing_is_made(api) -> None:

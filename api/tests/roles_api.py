@@ -226,6 +226,9 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                     api.bodies.append((kind, dict(body)))
                     if sound and not is_admin:
                         return self._say(403, {"error": "administrators only"})
+                    # A field nobody has to send, and a made-up value is refused.
+                    if body.get("visibility", "public") not in ("public", "private"):
+                        return self._say(422, {"error": "no such visibility"})
                     asked = str(body.get("role") or "user")
                     if kind == "members":
                         asked = "user"
@@ -367,6 +370,9 @@ PENGGUNA_BODY = [
     {"name": "password", "in": "body", "type": "string", "required": True},
     {"name": "level_id", "in": "body", "type": "integer", "required": True},
 ]
+# What a specification may also offer, and nobody has to send: /users and
+# /staff refuse a value of it they do not know.
+VISIBILITY = {"name": "visibility", "in": "body", "type": "string"}
 TEXT_BODY = [
     {"name": "title", "in": "body", "type": "string", "required": True, "max_length": 80},
     {"name": "text", "in": "body", "type": "string"},

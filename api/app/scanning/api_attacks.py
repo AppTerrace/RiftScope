@@ -139,7 +139,9 @@ PROPERTY_REQUESTS = 4 + MAX_PROPERTIES_PER_FUNCTION * 4
 # account with a higher role or removes one (app/scanning/function_writes.py),
 # the lower accounts that make one each, and what one collection takes at
 # most: the list read, and searched for two accounts it did not show (3); the
-# control made, sent again without the privilege fields, read back twice (4);
+# control made, sent again without the privilege fields, read back twice (4),
+# and both once more without the fields nobody has to send, where the first
+# were refused as a body (2);
 # each lower account the same, and what it made removed and read twice (7
 # each); the removal as two askers, each read twice (6); the control removed
 # and read twice (3). And, to raise an account's role: an account made with a
@@ -150,7 +152,7 @@ MAX_ROLE_COLLECTIONS = 4
 MAX_ROLE_ASKERS = 2
 MAX_ROLE_CHANGERS = 2
 ROLE_REQUESTS = (
-    3 + 4 + MAX_ROLE_ASKERS * 7 + 6 + 3 + 3 + MAX_ROLE_CHANGERS * MAX_ROLE_ASKERS * 3 + 3
+    3 + 4 + 2 + MAX_ROLE_ASKERS * 7 + 6 + 3 + 3 + MAX_ROLE_CHANGERS * MAX_ROLE_ASKERS * 3 + 3
 )
 
 # Functions that write which one run sends, the rules of one function's body
