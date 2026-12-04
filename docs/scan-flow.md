@@ -1076,19 +1076,29 @@ sequenceDiagram
     N->>T: remove the control, where the lower account did not
     H->>T: GET — is the control gone? (likewise)
     H->>T: remove the control, and GET again
+    opt the catalog has a function that changes an account
+        H->>T: POST — one more account, with a role known to be low, and GET it
+        loop each function that changes (two at most), each lower account
+            L->>T: PUT/PATCH that account, with the top's values
+            H->>T: GET the account — does it show the top's values now?
+        end
+        H->>T: remove that account, and GET again
+    end
 ```
 
 | What | Holds |
 |---|---|
 | The top's values | the fields that tell the top's own entry from the lower account's and say what an account may do (a role, a level, an `is_admin`, a type of account); where only the top's entry is found, its values that read as administration; where neither, the highest of the specification's choices. Never an id, an owner, a secret, a time, a counter or a name |
 | The plain body | each such field at a value known to be low (the lower account's own, `false`, the lowest choice), or left out where it is not required; a required one with no low value known is never sent plain |
-| A finding | what the lower account made, read by the top account, holds the top's values (CWE-269); it made an account at all, or took a function marked for a higher role (CWE-862); the control is gone after the lower account (CWE-862) or a call with no session (CWE-306) sent the function that removes |
+| A finding | what the lower account made, read by the top account, holds the top's values (CWE-269); an account the top made low shows the top's values after the lower account sent the function that changes one (CWE-269); it made an account at all, or took a function marked for a higher role (CWE-862); the control is gone after the lower account (CWE-862) or a call with no session (CWE-306) sent the function that removes |
+| A function that changes | `PUT`/`PATCH {collection}/{id}`, or one worded for changing or giving a role (`/users/{id}/role`, `/user/ubah/{id}`), with a stated body. A `PATCH` is sent the privilege fields alone, also where its specification offers none; another is sent its whole body from what the account shows. Only the account the run made for it is changed — never one that was there before, never the caller's own |
+| A rule of the design | a permission rule of the approved design that names a `POST` marks it: the account of the rule's role makes the control and the accounts ranked below it are sent the function (for a rule that says who may not: that account, against one ranked above). The finding quotes the rule; the rule ledger says broken, held, or not tested and why |
 | Not a finding | refused as the caller (401, 403, 404, 405): held. Refused as a body, or taken and not found: said, not judged |
 | Asked | only a collection that came to a verdict counts for coverage, for "no longer observed" and for a retest's "fixed" |
 | What it leaves | accounts are made on the target and each is removed again by the top account; one that could not be removed stays and is named in capitals, in the run and in the finding. Each has a made-up name, an address at `example.invalid` and a random password masked in every proof |
 | Nothing unnamed | a POST is kept for the clean-up as soon as it is answered: a run that stops before it reads it back names it in capitals. One answered with a server error or not at all is looked for, and removed where found; it is never sent again |
 | Nothing else | the only identifiers a removal is sent for are those of objects the run made and found again by their marker |
-| Bounds | 30 requests a collection, 120 a run, in the class's estimate |
+| Bounds | 48 requests a collection, 192 a run, in the class's estimate |
 
 ## 8b. A recorded flow, run again with one thing wrong
 

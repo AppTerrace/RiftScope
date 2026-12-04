@@ -177,6 +177,28 @@ built before versions were released is in `README.md`, *Build phases*.
   account.
 
 ### Added
+- **A lower account is sent the function that changes an account's role.**
+  The same weakness by another door: an application that checks who may
+  make an account, and not who may change one. Where the approved functions
+  include one that changes an account (`PUT /users/{id}/role`,
+  `PATCH /users/{id}`, `/user/ubah/{id}`), the highest-ranked account makes
+  one more account with a low role, each lower account sends that function
+  the highest account's role for it — a `PATCH` also where its
+  specification offers no role — and the highest-ranked account reads it
+  again. New finding: *API function lets a lower account raise an account's
+  role* (CWE-269, 8.8), with advice in English and Bahasa Indonesia and a
+  retest of its own. **Only an account the run made is changed**, and it is
+  removed again; no account that was there before is sent to such a
+  function. The test now takes up to 48 requests a collection (it was 30),
+  and the plan names the functions it sends.
+- **A design rule on a function that makes is asked.** A rule of the
+  approved design that says who may call a function that makes one ("only
+  Superadmin may add users") used to read "not tested: its function
+  writes". With both keys of *API access control* the account of the rule's
+  role now makes one, the accounts ranked below it are sent the function,
+  and the rule reads *broken* or *held* in the design's results. A finding
+  quotes the rule, at High confidence. A function the catalog marks for no
+  role is sent where such a rule names it.
 - **A lower account is sent a higher account's functions that make and
   remove accounts.** A pentest found an ordinary account that could make a
   superadmin and remove other superadmins; no scan sent that. Now, in a

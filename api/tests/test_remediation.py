@@ -487,6 +487,14 @@ ACCOUNT_CHECKS = [
         test_class="api_access_control",
     ),
     _finding(
+        "API function lets a lower account raise an account's role",
+        param="PUT role",
+        endpoint="/api/users/{id}/role",
+        cwe="CWE-269",
+        severity="high",
+        test_class="api_access_control",
+    ),
+    _finding(
         "API function removes an account without a session",
         param="DELETE id",
         endpoint="/api/users/{id}",

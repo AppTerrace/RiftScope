@@ -1889,7 +1889,11 @@ def build_plan(
                         "are not signed in: only the registration's answer is read"
                     )
                 )
-            role_units = function_writes.planned(api_attacks.functions_of(scoped)) if scoped else []
+            role_units = (
+                function_writes.planned(api_attacks.functions_of(scoped), design_rules)
+                if scoped
+                else []
+            )
             if (
                 role_units
                 and DestructiveClass.API_ACCESS_CONTROL in runnable

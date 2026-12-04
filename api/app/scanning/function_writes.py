@@ -69,6 +69,7 @@ from app.scanning import (
     api_properties,
     api_registration,
     attacks,
+    design_checks,
     exchanges,
 )
 from app.scanning.access_matrix import NOBODY, Account
@@ -100,6 +101,15 @@ RUN_BOUND = MAX_COLLECTIONS * REQUESTS_PER_COLLECTION
 _MAKES = re.compile(r"^(?:add|create|new|insert|store|save|tambah|simpan|buat)$", re.I)
 _REMOVES = re.compile(r"^(?:delete|remove|destroy|del|hapus)$", re.I)
 _HOLE = re.compile(r"^\{([^{}/]+)\}$")
+# Words in an address that name changing one object, and giving it a role.
+_CHANGES = re.compile(r"^(?:edit|update|change|ubah|perbarui)$", re.I)
+_GRANTS = re.compile(
+    r"^(?:roles?|levels?|permissions?|privileges?|promote|access|akses|hak[-_]?akses|peran|"
+    r"jabatan)$",
+    re.I,
+)
+# Functions that change one account, sent to raise an account a run made.
+MAX_CHANGERS = api_attacks.MAX_ROLE_CHANGERS
 # A collection of accounts, by the last segment of its path.
 _ACCOUNTS = re.compile(
     r"^(?:users?|accounts?|members?|admins?|administrators?|staffs?|operators?|employees?|"
@@ -146,7 +156,15 @@ TITLE_MARKED = "API function for a higher role is taken from a lower account"
 TITLE_MAKES_ACCOUNTS = "API function that makes accounts is taken from a lower account"
 TITLE_REMOVES = "API function lets a lower account remove an account"
 TITLE_REMOVES_OPEN = "API function removes an account without a session"
-TITLES = (TITLE_ESCALATES, TITLE_MARKED, TITLE_MAKES_ACCOUNTS, TITLE_REMOVES, TITLE_REMOVES_OPEN)
+TITLE_RAISES = "API function lets a lower account raise an account's role"
+TITLES = (
+    TITLE_ESCALATES,
+    TITLE_MARKED,
+    TITLE_MAKES_ACCOUNTS,
+    TITLE_REMOVES,
+    TITLE_REMOVES_OPEN,
+    TITLE_RAISES,
+)
 
 
 def _say(client: ScopedHttpClient, text: str) -> None:
@@ -169,6 +187,11 @@ class Unit:
     item: ApiFunction | None
     accounts: bool  # a collection of accounts
     role: str  # the administrative role the catalog names for the maker ("" = none)
+    # The functions that change one of its accounts, each with its placeholder.
+    changers: tuple[tuple[ApiFunction, str], ...] = ()
+    # The rule of the target's design that says who alone may call the maker
+    # (app/scanning/design_checks.py), where one does.
+    rule: Mapping[str, Any] | None = field(default=None, compare=False)
 
 
 @dataclass
@@ -226,14 +249,57 @@ def remover_of(fn: ApiFunction) -> tuple[str, str] | None:
     return None
 
 
+def changer_of(fn: ApiFunction) -> tuple[str, str] | None:
+    """(the collection, the placeholder) of a function that changes one
+    object by its identifier, with a stated body: ``PUT``/``PATCH
+    /users/{id}``, or a PUT, PATCH or POST with a word that names changing or
+    giving a role (``/users/{id}/role``, ``/user/ubah/{id}``)."""
+    if fn.method not in ("PUT", "PATCH", "POST") or not fn.body:
+        return None
+    parts = _segments(fn.path)
+    holes = [at for at, part in enumerate(parts) if _HOLE.match(part)]
+    if len(holes) != 1 or any("{" in p for at, p in enumerate(parts) if at != holes[0]):
+        return None
+    at = holes[0]
+    name = parts[at][1:-1]
+    before, after = parts[:at], parts[at + 1 :]
+    if not before:
+        return None
+    worded = len(before) > 1 and _CHANGES.match(before[-1]) is not None
+    if not after and worded:
+        return _joined(before[:-1]), name
+    if not after and fn.method != "POST":
+        return _joined(before), name
+    if len(after) == 1 and (_CHANGES.match(after[0]) or _GRANTS.match(after[0])):
+        return _joined(before), name
+    return None
+
+
+def rule_marks(rules: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], Mapping[str, Any]]:
+    """The functions that make (POST) which a permission rule of the target's
+    design names, each with its rule: who alone may call it, or who may not."""
+    out: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for rule in rules:
+        if not isinstance(rule, Mapping) or rule.get("kind") != "permission":
+            continue
+        for entry in rule.get("functions") or []:
+            if isinstance(entry, Mapping) and str(entry.get("method") or "GET").upper() == "POST":
+                path = "/" + str(entry.get("path") or "").lstrip("/")
+                out.setdefault(("POST", path), rule)
+    return out
+
+
 def collection_of(method: str, path: str) -> str | None:
     """The collection a function of one of these kinds belongs to — one that
-    makes, removes, lists or reads one — for the retest of a finding of this
-    module, which needs them all."""
+    makes, removes, changes, lists or reads one — for the retest of a finding
+    of this module, which needs them all."""
     method = method.upper()
     made = maker_collection(ApiFunction(method=method, path=path, body=(BodyField("x"),)))
     if made is not None:
         return made
+    changed = changer_of(ApiFunction(method=method, path=path, body=(BodyField("x"),)))
+    if changed is not None:
+        return changed[0]
     removed = remover_of(ApiFunction(method=method, path=path))
     if removed is not None:
         return removed[0]
@@ -251,10 +317,20 @@ def _makes_accounts(collection: str, maker: ApiFunction) -> bool:
     return named or any(f.secret or _PASSWORD.search(f.name) for f in maker.body)
 
 
-def survey(functions: Sequence[ApiFunction]) -> Survey:
+def survey(
+    functions: Sequence[ApiFunction],
+    marks: Mapping[tuple[str, str], Mapping[str, Any]] | None = None,
+) -> Survey:
     """The collections of ``functions`` this module sends, and why the others
-    are not. Collections of accounts first; one function that makes, each."""
+    are not. Collections of accounts first; one function that makes, each.
+    ``marks``: the functions a rule of the target's design says are not for
+    everyone (:func:`rule_marks`)."""
     out = Survey()
+    changers: dict[str, list[tuple[ApiFunction, str]]] = {}
+    for fn in functions:
+        changed = changer_of(fn)
+        if changed is not None:
+            changers.setdefault(changed[0], []).append((fn, changed[1]))
     places = {(f.method, f.path): f for f in functions}
     removers: dict[str, list[tuple[ApiFunction, str]]] = {}
     for fn in functions:
@@ -268,6 +344,9 @@ def survey(functions: Sequence[ApiFunction]) -> Survey:
             continue
         accounts = _makes_accounts(collection, maker)
         role = maker.role.strip() if _ADMIN_ROLE.search(maker.role or "") else ""
+        rule = (marks or {}).get(("POST", maker.path))
+        if rule is not None and not role:
+            role = str(rule.get("role") or "a role of the design")[:60]
         where = f"POST {maker.path}"
         if not accounts and not role:
             out.unmarked += 1
@@ -293,7 +372,29 @@ def survey(functions: Sequence[ApiFunction]) -> Survey:
                 f"GET {collection}/{{{hole}}}) — what could not be read back is not made"
             )
             continue
-        units.append(Unit(collection, maker, remover, hole, lister, item, accounts, role))
+        # One named for giving a role first, then a PATCH, then a PUT.
+        changing = sorted(
+            changers.get(collection, []) if accounts else [],
+            key=lambda c: (
+                not _GRANTS.match(_segments(c[0].path)[-1]),
+                c[0].method != "PATCH",
+                c[0].path,
+            ),
+        )[:MAX_CHANGERS]
+        units.append(
+            Unit(
+                collection,
+                maker,
+                remover,
+                hole,
+                lister,
+                item,
+                accounts,
+                role,
+                tuple(changing),
+                rule,
+            )
+        )
     units.sort(key=lambda u: (not u.accounts, u.collection))
     seen: set[str] = set()
     for unit in units:
@@ -303,9 +404,11 @@ def survey(functions: Sequence[ApiFunction]) -> Survey:
     return out
 
 
-def planned(functions: Sequence[ApiFunction]) -> list[Unit]:
+def planned(
+    functions: Sequence[ApiFunction], rules: Sequence[Mapping[str, Any]] = ()
+) -> list[Unit]:
     """The collections a run with these functions sends, as many as it may."""
-    return survey(functions).units[:MAX_COLLECTIONS]
+    return survey(functions, rule_marks(rules)).units[:MAX_COLLECTIONS]
 
 
 def request_bound(functions: Sequence[ApiFunction]) -> int:
@@ -321,7 +424,19 @@ def plan_note(units: Sequence[Unit], ranked: Sequence[tuple[str, int, bool]], wh
     sent, where that is known before the run (the scan does not sign in)."""
     shown = "; ".join(
         f"POST {u.maker.path} — removed by {u.remover.method} {u.remover.path}"
-        + (f", marked for '{u.role}'" if u.role else "")
+        + (
+            ", an account's role raised by "
+            + ", ".join(f"{c.method} {c.path}" for c, _hole in u.changers)
+            if u.changers
+            else ""
+        )
+        + (
+            f", for '{u.role}' by design rule {u.rule.get('number')}"
+            if u.rule is not None
+            else f", marked for '{u.role}'"
+            if u.role
+            else ""
+        )
         for u in units
     )
     head = (
@@ -337,12 +452,27 @@ def plan_note(units: Sequence[Unit], ranked: Sequence[tuple[str, int, bool]], wh
     if why_not or top is None:
         return f"{head}, are not sent as a lower account — {why_not}: {shown}"
     names = ", ".join(f"'{a[0]}'" for a in lower)
+    changing = any(u.changers for u in units)
+    by_rule = any(u.rule is not None for u in units)
     return (
         f"{head}, are sent as a lower account: by '{top[0]}' (the highest-ranked) for an "
         f"account with its own role, then by {names} asking for that role, each read back as "
         f"'{top[0]}'; for a collection of accounts, '{lower[0][0]}' and then a call with no "
         f"session are sent the function that removes, for the account '{top[0]}' made. "
-        f"ACCOUNTS ARE MADE ON THE TARGET — up to {1 + len(lower)} a collection, ONE OF THEM "
+        + (
+            f"Where a function changes an account, '{top[0]}' makes one more with a low role "
+            f"and {names} send that function the role of '{top[0]}' for it. "
+            if changing
+            else ""
+        )
+        + (
+            "A function a design rule names is made by the account of the rule's role, and "
+            "sent as the accounts ranked below it. "
+            if by_rule
+            else ""
+        )
+        + f"ACCOUNTS ARE MADE ON THE TARGET — up to {1 + len(lower) + changing} a collection, "
+        "ONE OF THEM "
         f"WITH THE ROLE OF '{top[0]}' — and each is removed again by '{top[0]}': ONE THAT "
         "COULD NOT BE REMOVED STAYS, and the run names it. Each has a made-up name "
         "(riftscope…), an address at example.invalid and a password nobody keeps. Nothing "
@@ -644,6 +774,9 @@ class Made:
     # Whether the POST may have reached the target: not where the scan's own
     # client refused to send it (out of scope, or not authorized).
     reached: bool = True
+    # Its password, for a change that must send every field again. Masked
+    # wherever the run writes, and kept nowhere.
+    password: str = field(default="", repr=False)
 
     @property
     def name(self) -> str:
@@ -795,7 +928,15 @@ def _make(
     sent = {**plain, **asked.values}
     headers, body = api_attacks._encoded(unit.maker, sent)
     answer, reached = _post(client, unit.maker.url(base_url), asker, headers, body)
-    made = Made(mark, asker, sent, answer, with_privilege=bool(asked.values), reached=reached)
+    made = Made(
+        mark,
+        asker,
+        sent,
+        answer,
+        with_privilege=bool(asked.values),
+        reached=reached,
+        password=password,
+    )
     into.append(made)
     # Sent again only where the plain body can say a low value in each field
     # that says what an account may do — and never after an answer that does
@@ -869,15 +1010,64 @@ def parties(accounts: Sequence[Account]) -> tuple[Account | None, list[Account]]
     return top, lower[:MAX_LOWER]
 
 
+def _who(
+    unit: Unit, accounts: Sequence[Account], top: Account | None, lower: list[Account]
+) -> tuple[Account | None, list[Account], str]:
+    """Who makes the control and who is sent as, for ``unit``: the top
+    account and those below it — or, where a rule of the design marks it, the
+    account of the role the rule names and those ranked below it (a rule that
+    says who may not: that account, against one ranked above it). And why
+    not, where nobody can."""
+    rule = unit.rule
+    if rule is None:
+        if top is None:
+            return None, [], "the target has one account with a session"
+        return top, lower, "" if lower else "no account ranks below another"
+    role = rule.get("role") or "the rule's role"
+    named = design_checks._by_label(accounts).get(str(rule.get("account") or ""))
+    if named is None or named is NOBODY or (named.session is None and not named.own):
+        return None, [], f"the account of {role} carries no session in this run"
+    signed = api_objects._parties(accounts)
+    if str(rule.get("rule") or "only") == "deny":
+        above = [a for a in signed if a.rank > named.rank]
+        if not above:
+            return None, [], f"no account of this run ranks above the account of {role}"
+        return max(above, key=lambda a: (a.rank, a.own)), [named], ""
+    below = sorted((a for a in signed if a.rank < named.rank), key=lambda a: a.rank)
+    if not below:
+        return None, [], f"no account of this run ranks below the account of {role}"
+    return named, below[:MAX_LOWER], ""
+
+
+def _rule_said(
+    verdicts: dict[str, dict[str, str]] | None, unit: Unit, verdict: str, why: str
+) -> None:
+    """Say in the rule ledger what became of a rule this module asked. What a
+    read of the same rule showed stands, unless this one is broken."""
+    if verdicts is None or unit.rule is None:
+        return
+    before = (verdicts.get(str(unit.rule.get("id"))) or {}).get("verdict")
+    if before == design_checks.BROKEN:
+        return
+    if verdict == design_checks.NOT_TESTED and before in (design_checks.HELD, design_checks.PARTLY):
+        return
+    design_checks._say(verdicts, unit.rule, verdict, why=why, where=f"POST {unit.maker.path}")
+
+
 def check(
     client: ScopedHttpClient,
     base_url: str,
     functions: Sequence[ApiFunction],
     accounts: Sequence[Account],
+    *,
+    rules: Sequence[Mapping[str, Any]] = (),
+    verdicts: dict[str, dict[str, str]] | None = None,
 ) -> Iterator[RawFinding]:
     """Each collection of :func:`survey`, sent as the lower accounts.
-    Refused without the destructive authorization by the transport."""
-    found = survey(functions)
+    Refused without the destructive authorization by the transport.
+    ``rules``: the rules of the target's design a run was handed; what is
+    said of one that names a function that makes goes to ``verdicts``."""
+    found = survey(functions, rule_marks(rules))
     for why in found.left[:MAX_COLLECTIONS]:
         _say(client, why)
     if found.unmarked:
@@ -900,6 +1090,10 @@ def check(
                 else "no account ranks below another (set the ranks under Login)"
             ),
         )
+        for unit in found.units:
+            _rule_said(
+                verdicts, unit, design_checks.NOT_TESTED, _who(unit, accounts, top, lower)[2]
+            )
         return
     state = attacks.state_of(client)
     for unit in found.units[:MAX_COLLECTIONS]:
@@ -909,13 +1103,29 @@ def check(
             and not removed_by_object_test(unit)
             and state.aimed_at((unit.remover.method, unit.remover.path))
         )
-        if not makes and not removes:
+        raises = any(state.aimed_at((c.method, c.path)) for c, _hole in unit.changers)
+        if not makes and not removes and not raises:
             continue
         addresses = (unit.maker.url(base_url), unit.remover.url(base_url, {unit.placeholder: "1"}))
         if any(client.would_skip(a) is not None for a in addresses):
             _say(client, f"POST {unit.maker.path}: under a path the scan leaves alone — not sent")
+            _rule_said(verdicts, unit, design_checks.NOT_TESTED, "an address a scan leaves alone")
             continue
-        yield from _collection(client, base_url, unit, top, lower, makes, removes)
+        first, askers, why_not = _who(unit, accounts, top, lower)
+        if first is None or not askers:
+            _say(client, f"POST {unit.maker.path}: {why_not} — not sent as a lower account")
+            _rule_said(verdicts, unit, design_checks.NOT_TESTED, why_not)
+            continue
+        outcome: dict[str, str] = {}
+        yield from _collection(
+            client, base_url, unit, first, askers, makes, removes, raises, outcome
+        )
+        _rule_said(
+            verdicts,
+            unit,
+            outcome.get("make") or design_checks.NOT_TESTED,
+            outcome.get("why") or "it could not be judged: the run's notes say why",
+        )
     if len(found.units) > MAX_COLLECTIONS:
         _say(
             client,
@@ -948,9 +1158,12 @@ def _collection(
     lower: list[Account],
     makes: bool,
     removes: bool,
+    raises: bool = False,
+    outcome: dict[str, str] | None = None,
 ) -> Iterator[RawFinding]:
     where = f"POST {unit.maker.path}"
     state = attacks.state_of(client)
+    outcome = outcome if outcome is not None else {}
     held = _learned(client, base_url, unit, top, lower[0])
     asked = asked_for(unit.maker, held)
     if not asked.values and asked.unplaceable:
@@ -990,6 +1203,8 @@ def _collection(
                 if finding is not None:
                     _cleaned(finding, attempt, asked)
                     _attacked(state, "POST", unit.maker.path)
+                    outcome["make"] = design_checks.BROKEN
+                    outcome["why"] = f"'{asker.label}' made one, as '{top.label}' did"
                     yield finding
                     break
                 if attempt.answer is not None and attempt.answer.status in _AS_CALLER:
@@ -997,6 +1212,12 @@ def _collection(
             else:
                 if held_for == len(lower):
                     _attacked(state, "POST", unit.maker.path)
+                    outcome["make"] = design_checks.HELD
+                    outcome["why"] = f"'{top.label}' made one; refused for " + ", ".join(
+                        f"'{a.label}'" for a in lower
+                    )
+        if raises and unit.changers:
+            yield from _raise_as_lower(client, base_url, unit, top, lower, asked, held, made, state)
         if removes and control.ident is not None:
             finding, judged = _remove_as_lower(
                 client, base_url, unit, top, lower[0], control, asked
@@ -1007,6 +1228,202 @@ def _collection(
                 yield finding
     finally:
         _leave(client, base_url, unit, top, made)
+
+
+def _read_again(
+    client: ScopedHttpClient, base_url: str, unit: Unit, reader: Account, made: Made
+) -> tuple[dict[str, Any] | None, ScopedResponse | None]:
+    """What ``made`` holds now, as ``reader`` reads it: by its identifier,
+    else in the list by its mark."""
+    if made.ident is not None and unit.item is not None:
+        resp = api_objects._ask(
+            client, "GET", unit.item.url(base_url, {unit.placeholder: made.ident}), reader
+        )
+        entry = _item(api_attacks._json(resp), made.mark) if api_objects._ok(resp) else None
+        if entry is not None:
+            return entry, resp
+    needle = made.name if _searchable(unit.lister) else ""
+    entries, resp = _listed(client, base_url, unit, reader, needle)
+    for entry in entries or ():
+        if _holds(entry, made.mark):
+            return dict(entry), resp
+    return None, resp
+
+
+def _change_body(changer: ApiFunction, subject: Made, wanted: Asked) -> dict[str, Any]:
+    """What is sent to raise ``subject``: for a PATCH the privilege values
+    alone; otherwise every field of the body — what the account shows or was
+    made with, its own password where one is required — and those values."""
+    if changer.method == "PATCH":
+        return dict(wanted.values)
+    shown = subject.entry or {}
+    values: dict[str, Any] = {}
+    for f in changer.body:
+        if f.name in wanted.values:
+            continue
+        if f.secret or _PASSWORD.search(f.name):
+            if f.required:
+                values[f.name] = subject.password
+        elif isinstance(shown.get(f.name), (str, int, float, bool)):
+            values[f.name] = shown[f.name]
+        elif f.name in subject.sent:
+            values[f.name] = subject.sent[f.name]
+        elif f.required:
+            values[f.name] = api_attacks._made(f)
+    values.update(wanted.values)
+    return values
+
+
+def _raise_as_lower(
+    client: ScopedHttpClient,
+    base_url: str,
+    unit: Unit,
+    top: Account,
+    lower: list[Account],
+    asked: Asked,
+    held: Privilege,
+    made: list[Made],
+    state: attacks.RunState,
+) -> Iterator[RawFinding]:
+    """An account the top account makes with a low role, sent by each lower
+    account to the functions that change one, with the top's values, and read
+    back as the top account. Only an account this run made is ever changed."""
+    where = f"POST {unit.maker.path}"
+    if not asked.values or asked.unplaceable:
+        _say(
+            client,
+            f"{where}: nothing says which role is low and which high — no account's role was "
+            "sent to be raised",
+        )
+        return
+    low = Asked(plain=dict(asked.plain), drop=list(asked.drop))
+    subject = _make(client, base_url, unit, top, top, low, made)
+    if not subject.taken or subject.entry is None or subject.ident is None:
+        _say(
+            client,
+            f"{where}: an account with a low role could not be made and found again as "
+            f"'{top.label}' — no account's role was sent to be raised",
+        )
+        return
+    first = dict(subject.entry)
+    for changer, hole in unit.changers:
+        if not state.aimed_at((changer.method, changer.path)):
+            continue
+        at = f"{changer.method} {changer.path}"
+        wanted = asked_for(changer, held)
+        was = _shown(first, wanted)
+        open_to = [n for n, v in wanted.values.items() if not (n in was and _same(was[n], v))]
+        if not open_to:
+            _say(
+                client,
+                f"{at}: an account made with a low role holds what '{top.label}' holds "
+                "already, or the body has no place for it — not sent",
+            )
+            continue
+        url = changer.url(base_url, {hole: str(subject.ident)})
+        if client.would_skip(url) is not None:
+            _say(client, f"{at}: under a path the scan leaves alone — not sent")
+            continue
+        held_for = 0
+        for asker in lower:
+            headers, body = api_attacks._encoded(changer, _change_body(changer, subject, wanted))
+            answer = api_objects._ask(client, changer.method, url, asker, headers, body)
+            status = answer.status if answer is not None else None
+            if status in _AS_CALLER:
+                _say(client, f"{at}: refused for '{asker.label}' (HTTP {status})")
+                held_for += 1
+                continue
+            if answer is None or status is None or status >= 400:
+                _say(
+                    client,
+                    f"{at}: '{asker.label}' was refused as a body, not as the caller "
+                    f"(HTTP {status if status is not None else 'no answer'}) — not judged",
+                )
+                continue
+            entry, read = _read_again(client, base_url, unit, top, subject)
+            if entry is None:
+                _say(
+                    client,
+                    f"{at}: taken from '{asker.label}', and the account could not be read "
+                    f"again as '{top.label}' — not judged",
+                )
+                continue
+            subject.entry = entry
+            shown = _shown(entry, wanted)
+            given = [n for n in open_to if n in shown and _same(shown[n], wanted.values[n])]
+            if not given:
+                _say(
+                    client,
+                    f"{at}: taken from '{asker.label}', and the account's role did not change",
+                )
+                held_for += 1
+                continue
+            subject.with_privilege = True
+            finding = _raises(
+                unit, changer, top, asker, subject, wanted, held, given, shown, was, answer, read
+            )
+            _clean(client, base_url, unit, top, subject)
+            _cleaned(finding, subject, wanted)
+            _attacked(state, changer.method, changer.path)
+            yield finding
+            return
+        if held_for == len(lower):
+            _attacked(state, changer.method, changer.path)
+
+
+def _raises(
+    unit: Unit,
+    changer: ApiFunction,
+    top: Account,
+    asker: Account,
+    subject: Made,
+    wanted: Asked,
+    held: Privilege,
+    given: list[str],
+    shown: Mapping[str, Any],
+    was: Mapping[str, Any],
+    answer: ScopedResponse,
+    read: ScopedResponse | None,
+) -> RawFinding:
+    at = f"{changer.method} {changer.path}"
+    values = ", ".join(f"{n} = {wanted.values[n]!r}" for n in given)
+    before = ", ".join(f"{n} = {was[n]!r}" for n in given if n in was)
+    beside = [n for n in given if n in wanted.beside]
+    return RawFinding(
+        title=TITLE_RAISES,
+        description=(
+            f"{at} changes an account. '{top.label}' made the account '{subject.name}' "
+            + (f"with {before}" if before else "with a low role")
+            + f". Sent by '{asker.label}' with {values} — what '{top.label}' holds — it was "
+            f"taken, and the account holds it: read back as '{top.label}', it shows {values}. "
+            f"{_rank_words(top, asker)}. The function checks that the caller is signed in, not "
+            "what the caller may do: any account can give an account the highest role, and "
+            "through it do whatever that role may."
+            + (
+                f" ({', '.join(beside)} is not among the fields the specification offers: it "
+                "was sent beside the body, and kept.)"
+                if beside
+                else ""
+            )
+            + f" Where the values were read: {held.source}."
+        ),
+        severity=Severity.HIGH,
+        confidence=Confidence.HIGH if held.source == OWN_ENTRIES else Confidence.MEDIUM,
+        cwe="CWE-269",
+        owasp_category="A01:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+        endpoint=changer.path,
+        param=f"{changer.method} {given[0]}",
+        evidence=(
+            f"{at} as '{asker.label}' with {values} -> HTTP {answer.status}\n"
+            f"Read back as '{top.label}': the account '{subject.name}' shows "
+            + ", ".join(f"{n} = {shown[n]!r}" for n in given)
+            + (f" (it was made with {before})" if before else "")
+        ),
+        test_class=_ACCESS.value,
+        proof=exchanges.proof(answer, f"sent as '{asker.label}'")
+        + exchanges.compared(read, f"the account, as '{top.label}' read it back"),
+    )
 
 
 def _attacked(state: attacks.RunState, method: str, path: str) -> None:
@@ -1249,7 +1666,13 @@ def _taken_marked(
     return RawFinding(
         title=TITLE_MARKED,
         description=(
-            f"{where} is marked for '{unit.role}' in the function catalog. '{top.label}' made "
+            (
+                f"{where} is not for every account by the application's design — "
+                f"{design_checks._quoted(unit.rule)}."
+                if unit.rule is not None
+                else f"{where} is marked for '{unit.role}' in the function catalog."
+            )
+            + f" '{top.label}' made "
             f"one with it, and so did '{asker.label}': {_rank_words(top, asker)}, and what it "
             f"made ('{attempt.name}') was read back as '{top.label}'. The function checks that "
             "the caller is signed in, not that the caller holds the role it is for."
@@ -1258,14 +1681,17 @@ def _taken_marked(
         # A write the caller should not make (I:H); nothing shows it read
         # anything, or put anything out of reach: 6.5, Medium.
         severity=Severity.MEDIUM,
-        confidence=Confidence.MEDIUM,
+        # A rule a person approved, and the account that may was there to
+        # compare with: established. The catalog's word alone: a lead.
+        confidence=Confidence.HIGH if unit.rule is not None else Confidence.MEDIUM,
         cwe="CWE-862",
         owasp_category="A01:2021",
         cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
         endpoint=unit.maker.path,
         param="POST",
         evidence=(
-            f"{where} (for '{unit.role}') as '{top.label}' -> made\n"
+            (f"{design_checks._quoted(unit.rule)}\n" if unit.rule is not None else "")
+            + f"{where} (for '{unit.role}') as '{top.label}' -> made\n"
             f"{where} as '{asker.label}' -> HTTP {_status_of(attempt)}; '{attempt.name}' read "
             f"back as '{top.label}'"
         ),

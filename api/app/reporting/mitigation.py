@@ -1148,13 +1148,15 @@ def _function_level(f: dict, lang: str, stack: str) -> dict:
         run = _status(_root(f) + path, asked + session)
         expect = "mit.function.expect_remove_nobody" if without else "mit.function.expect_remove"
     else:
+        raises = "raise" in title
         role = field if field and field != "POST" else "<the field that names a role>"
+        sent = method if raises else "POST"
         run = (
-            f"curl -s -X POST {url} {session}-H 'Content-Type: application/json' "
+            f"curl -s -X {sent} {url} {session}-H 'Content-Type: application/json' "
             f'-d \'{{"<the fields the function takes>": "…", "{role}": '
             '"<the highest role>"}\''
         )
-        expect = "mit.function.expect_make"
+        expect = "mit.function.expect_raise" if raises else "mit.function.expect_make"
     return _advice(
         "function",
         lang,
@@ -1805,7 +1807,7 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     (re.compile(r"^API function sets properties its specification does not", re.I), _properties),
     (
         re.compile(
-            r"^API function (lets a lower account (make|remove) an account"
+            r"^API function (lets a lower account (make|remove|raise) an account"
             r"|(for a higher role|that makes accounts) is taken from a lower account"
             r"|removes an account without a session)",
             re.I,

@@ -24,7 +24,9 @@ The server keeps what it received and the accounts it holds, for a test to
 read. ``removal_broken`` makes every removal answer 500 and remove nothing;
 ``fixed`` makes ``/users`` the twin that is sound, as ``/staff`` is;
 ``fails_after_making`` names the accounts whose ``POST /users`` makes the
-account and then answers 500.
+account and then answers 500. ``PATCH /users/{id}`` and ``PUT
+/users/{id}/role`` give an account a role for anyone; ``/staff``'s twins for
+an administrator, and not above the caller's own.
 """
 
 from __future__ import annotations
@@ -83,6 +85,8 @@ class Api:
     removal_broken: bool = False
     fixed: bool = False
     fails_after_making: set[str] = field(default_factory=set)
+    # (kind, method, who asked, body) of what was sent to change an account.
+    changes: list[tuple[str, str, str, dict[str, Any]]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
     next_id: int = 100
 
@@ -235,6 +239,28 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                     if kind == "users" and who in api.fails_after_making:
                         return self._say(500, {"error": "the welcome mail could not be sent"})
                     return self._say(201, made if kind != "members" else {"id": made["id"]})
+                # A role given through the function of its own, or with the
+                # other fields of an account: /users takes it from anyone,
+                # /staff from an administrator and not above the caller's own.
+                changes = len(parts) == 2 and method in ("PATCH", "PUT")
+                grants = len(parts) == 3 and parts[2] == "role" and method == "PUT"
+                if kind in ("users", "staff") and (changes or grants):
+                    api.changes.append((kind, method, who, dict(body)))
+                    found = held.get(_number(parts[1]))
+                    if sound and not is_admin:
+                        return self._say(403, {"error": "administrators only"})
+                    if found is None:
+                        return self._say(404, {"error": "no"})
+                    asked = body.get("role")
+                    if asked is not None:
+                        if asked not in ROLES:
+                            return self._say(422, {"error": "no such role"})
+                        if sound and ROLES[asked] > mine:
+                            return self._say(403, {"error": "not above your own role"})
+                        found["role"] = asked
+                    if changes and body.get("email"):
+                        found["email"] = str(body["email"])
+                    return self._say(200, found)
                 if len(parts) == 2:
                     number = _number(parts[1])
                     found = held.get(number)
@@ -383,9 +409,39 @@ def _things(kind: str, role: str) -> list[dict[str, Any]]:
     ]
 
 
+ROLE_FIELD = {
+    "name": "role",
+    "in": "body",
+    "type": "string",
+    "enum": ["superadmin", "admin", "user"],
+}
+
+
+def _changes(kind: str) -> list[dict[str, Any]]:
+    """The functions that change one account: its fields by PATCH (the role
+    is not among those the specification offers), its role by a function of
+    its own."""
+    return [
+        {
+            "path": f"/{kind}/{{id}}",
+            "method": "PATCH",
+            "role": "authenticated",
+            "bodies": {"PATCH": [{"name": "email", "in": "body", "type": "string"}]},
+        },
+        {
+            "path": f"/{kind}/{{id}}/role",
+            "method": "PUT",
+            "role": "authenticated",
+            "bodies": {"PUT": [{**ROLE_FIELD, "required": True}]},
+        },
+    ]
+
+
 SCOPED: dict[str, list[dict[str, Any]]] = {
     "users": _accounts("users"),
     "staff": _accounts("staff"),
+    "users_change": _changes("users"),
+    "staff_change": _changes("staff"),
     "members": _accounts("members", item=False),
     "pengguna": [
         {
@@ -413,8 +469,9 @@ def scoped(*kinds: str) -> list[dict[str, Any]]:
 
 def openapi_document() -> str:
     """This API as it would describe itself, for the Function Catalog:
-    ``/users``, ``/staff`` and ``/articles`` (whose function that makes one
-    asks for the scope ``admin``)."""
+    ``/users`` and ``/staff`` with the function that gives one a role, and
+    ``/articles`` (whose function that makes one asks for the scope
+    ``admin``)."""
     account = {
         "type": "object",
         "required": ["username", "email", "password"],
@@ -424,6 +481,11 @@ def openapi_document() -> str:
             "password": {"type": "string"},
             "role": {"type": "string", "enum": ["superadmin", "admin", "user"]},
         },
+    }
+    role = {
+        "type": "object",
+        "required": ["role"],
+        "properties": {"role": account["properties"]["role"]},
     }
     text = {
         "type": "object",
@@ -460,6 +522,10 @@ def openapi_document() -> str:
             "parameters": ident,
             "get": op(f"Read one of the {kind}"),
             "delete": op(f"Remove one of the {kind}"),
+        }
+        paths[f"/{kind}/{{id}}/role"] = {
+            "parameters": ident,
+            "put": op(f"Give one of the {kind} a role", requestBody=body(role)),
         }
     paths["/articles"] = {
         "get": op("List articles"),

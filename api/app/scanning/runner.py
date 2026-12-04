@@ -3281,7 +3281,12 @@ def _run_scan(
                         # one that makes accounts, or removes one — sent as a
                         # lower account (scanning/function_writes.py).
                         for rf in function_writes.check(
-                            client, target.base_url, api_functions, check_ctx.accounts
+                            client,
+                            target.base_url,
+                            api_functions,
+                            check_ctx.accounts,
+                            rules=check_ctx.design_rules,
+                            verdicts=check_ctx.rule_verdicts,
                         ):
                             rf.test_class = dc.value
                             keep(rf, function_writes.function_id(rf, api_functions))

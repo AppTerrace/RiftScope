@@ -1084,6 +1084,12 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "403 (atau 404) untuk akun biasa; panggilan administrator membuat akun tanpa "
         "peran di atas peran administrator itu sendiri.",
     },
+    "mit.function.expect_raise": {
+        "en": "403 (or 404) for an ordinary account, and the account holds the role it held "
+        "when an administrator reads it.",
+        "id": "403 (atau 404) untuk akun biasa, dan akun tetap memegang peran semula ketika "
+        "administrator membacanya.",
+    },
     "mit.function.expect_remove": {
         "en": "403 (or 404) for an ordinary account, and the account is still there when an "
         "administrator reads it.",

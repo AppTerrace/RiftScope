@@ -404,16 +404,19 @@ LEFT: dict[str, dict[str, str]] = {
         "Who can create, change and remove accounts, and whether that is checked: with the "
         "destructive authorization and approved functions that make, read and remove "
         "accounts, a scan sends the one that makes an account as a lower account asking for "
-        "the highest account's role, and the one that removes an account as a lower account "
-        "and with no session — only for accounts it made itself. Changing the role of an "
-        "account that exists, a page's form that makes accounts, and roles the scan has no "
-        "account for are left.",
+        "the highest account's role, the one that removes an account as a lower account "
+        "and with no session, and one that changes an account as a lower account with the "
+        "highest account's role — only for accounts it made itself. Changing the role of an "
+        "account that was there before the scan, a page's form that makes accounts, and "
+        "roles the scan has no account for are left.",
         "Siapa yang dapat membuat, mengubah, dan menghapus akun, dan apakah itu diperiksa: "
         "dengan otorisasi destruktif dan fungsi yang disetujui untuk membuat, membaca, dan "
         "menghapus akun, pemindaian mengirim fungsi pembuat akun sebagai akun lebih rendah "
-        "sambil meminta peran akun tertinggi, dan fungsi penghapus akun sebagai akun lebih "
-        "rendah dan tanpa sesi — hanya untuk akun yang dibuatnya sendiri. Mengubah peran "
-        "akun yang sudah ada, formulir halaman yang membuat akun, dan peran yang akunnya "
+        "sambil meminta peran akun tertinggi, fungsi penghapus akun sebagai akun lebih "
+        "rendah dan tanpa sesi, serta fungsi pengubah akun sebagai akun lebih rendah dengan "
+        "peran akun tertinggi — hanya untuk akun yang dibuatnya sendiri. Mengubah peran "
+        "akun yang sudah ada sebelum pemindaian, formulir halaman yang membuat akun, dan "
+        "peran yang akunnya "
         "tidak diberikan kepada pemindaian masih harus diuji.",
     ),
     "WSTG-IDNT-04": _t(
@@ -481,12 +484,12 @@ LEFT: dict[str, dict[str, str]] = {
         "Parameter yang menyebut berkas di badan permintaan yang menulis, dan pengodean yang lolos dari filter: pemindaian menulis dua path buktinya ke parameter kueri, path, cookie, dan beberapa header, dengan GET.",
     ),
     "WSTG-ATHZ-02": _t(
-        "Roles the scan was given no account for, and what a role may do in the pages rather than see: a scan asks, with GET, for the pages a higher account is linked to as each lower one, and sends no page's form as another role. With the destructive authorization and approved functions it sends a function that writes to a higher account's object as a lower one, and a higher account's function that makes or removes accounts as a lower one, for accounts it made itself.",
-        "Peran yang akunnya tidak diberikan kepada pemindaian, dan apa yang boleh dilakukan suatu peran di halaman, bukan hanya dilihatnya: pemindaian meminta, dengan GET, halaman yang ditautkan bagi akun lebih tinggi sebagai tiap akun di bawahnya, dan tidak mengirim formulir halaman sebagai peran lain. Dengan otorisasi destruktif dan fungsi yang disetujui, pemindaian mengirim fungsi yang menulis ke objek akun lebih tinggi sebagai akun lebih rendah, serta fungsi akun lebih tinggi yang membuat atau menghapus akun sebagai akun lebih rendah, untuk akun yang dibuatnya sendiri.",
+        "Roles the scan was given no account for, and what a role may do in the pages rather than see: a scan asks, with GET, for the pages a higher account is linked to as each lower one, and sends no page's form as another role. With the destructive authorization and approved functions it sends a function that writes to a higher account's object as a lower one, and a higher account's function that makes, changes or removes accounts as a lower one, for accounts it made itself.",
+        "Peran yang akunnya tidak diberikan kepada pemindaian, dan apa yang boleh dilakukan suatu peran di halaman, bukan hanya dilihatnya: pemindaian meminta, dengan GET, halaman yang ditautkan bagi akun lebih tinggi sebagai tiap akun di bawahnya, dan tidak mengirim formulir halaman sebagai peran lain. Dengan otorisasi destruktif dan fungsi yang disetujui, pemindaian mengirim fungsi yang menulis ke objek akun lebih tinggi sebagai akun lebih rendah, serta fungsi akun lebih tinggi yang membuat, mengubah, atau menghapus akun sebagai akun lebih rendah, untuk akun yang dibuatnya sendiri.",
     ),
     "WSTG-ATHZ-03": _t(
-        "Whether a user can give themselves a higher role through a page's form — a profile, a setting: a scan sends a role or another property only to approved API functions, at registration, where an object shows a property its write does not offer, and where a lower account makes an account with the highest account's role.",
-        "Apakah pengguna dapat memberi dirinya peran lebih tinggi melalui formulir halaman — profil, pengaturan: pemindaian mengirim peran atau properti lain hanya ke fungsi API yang disetujui, saat pendaftaran, bila objek menampilkan properti yang tidak ditawarkan fungsi tulisnya, dan bila akun lebih rendah membuat akun dengan peran akun tertinggi.",
+        "Whether a user can give themselves a higher role through a page's form — a profile, a setting: a scan sends a role or another property only to approved API functions, at registration, where an object shows a property its write does not offer, and where a lower account makes an account with the highest account's role or gives that role to an account the scan made.",
+        "Apakah pengguna dapat memberi dirinya peran lebih tinggi melalui formulir halaman — profil, pengaturan: pemindaian mengirim peran atau properti lain hanya ke fungsi API yang disetujui, saat pendaftaran, bila objek menampilkan properti yang tidak ditawarkan fungsi tulisnya, dan bila akun lebih rendah membuat akun dengan peran akun tertinggi atau memberikan peran itu kepada akun yang dibuat pemindaian.",
     ),
     "WSTG-ATHZ-04": _t(
         "Objects named in forms and in requests a script sends, and objects neither account "
@@ -802,12 +805,14 @@ LEFT: dict[str, dict[str, str]] = {
     "API5:2023": _t(
         "Functions that act rather than serve an object, called as a lower role: a scan "
         "compares a signed-in caller with none, asks for a higher account's objects as a "
-        "lower one, and — with the destructive authorization — sends a function that makes "
-        "or removes accounts as a lower account. Other functions that act are left.",
+        "lower one, and — with the destructive authorization — sends a function that makes, "
+        "changes or removes accounts, or one a rule of the design says is not for every "
+        "account, as a lower account. Other functions that act are left.",
         "Fungsi yang bertindak, bukan menyajikan objek, dipanggil sebagai peran lebih "
         "rendah: pemindaian membandingkan pemanggil yang masuk dengan yang tidak, meminta "
         "objek akun lebih tinggi sebagai akun lebih rendah, dan — dengan otorisasi "
-        "destruktif — mengirim fungsi yang membuat atau menghapus akun sebagai akun lebih "
+        "destruktif — mengirim fungsi yang membuat, mengubah, atau menghapus akun, atau "
+        "fungsi yang menurut aturan desain bukan untuk setiap akun, sebagai akun lebih "
         "rendah. Fungsi lain yang bertindak masih harus diuji.",
     ),
     "API6:2023": _t(

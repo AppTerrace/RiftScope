@@ -340,7 +340,10 @@ def check(
         if not entries:
             continue  # the ledger says why: no function it is about is known
         if not reads:
-            _say(said, rule, NOT_TESTED, why="its function writes: testing it needs both keys")
+            # Unless the test of functions that write has said what became of
+            # it (scanning/function_writes.py, with both keys).
+            if str(rule.get("id")) not in said:
+                _say(said, rule, NOT_TESTED, why="its function writes: testing it needs both keys")
             continue
         outcomes: list[tuple[str, str]] = []
         for entry in reads[:MAX_FUNCTIONS_A_RULE]:
