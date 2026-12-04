@@ -1303,7 +1303,7 @@ def _change_body(changer: ApiFunction, subject: Made, wanted: Asked) -> dict[str
     for f in changer.body:
         if f.name in wanted.values or (partial and not f.required):
             continue
-        if f.secret or (f.type in ("string", "") and _PASSWORD.search(f.name)):
+        if f.type in ("string", "") and (f.secret or _PASSWORD.search(f.name)):
             if f.required:
                 values[f.name] = subject.password
         elif isinstance(shown.get(f.name), (str, int, float, bool)):

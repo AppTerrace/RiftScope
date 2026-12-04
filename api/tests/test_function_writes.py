@@ -379,7 +379,8 @@ def test_a_yes_or_no_named_for_the_password_is_not_sent_one() -> None:
         body=(
             BodyField("username", required=True),
             BodyField("password"),
-            BodyField("must_change_password", type="boolean"),
+            # As the catalog holds it: marked a secret for its name.
+            BodyField("must_change_password", type="boolean", secret=True),
         ),
     )
     body = FW._body(maker, "ab12", "Rs!9secret", FW.Asked())

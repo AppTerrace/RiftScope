@@ -1401,7 +1401,9 @@ def _coerced(text: str, kind: str) -> Any:
 
 def _made(f: BodyField) -> Any:
     """A value the specification's rules for ``f`` take."""
-    if f.secret:
+    # A yes or no, or a number, named for a secret is not one
+    # (must_change_password): it takes a value of its own type.
+    if f.secret and f.type in ("string", ""):
         return "Rs!" + secrets.token_hex(6)
     if f.example:
         return _coerced(f.example, f.type)

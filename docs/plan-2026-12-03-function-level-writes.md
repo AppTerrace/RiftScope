@@ -418,7 +418,7 @@ function writes". With both keys it is now asked.
 
 ### 10.4 Tests
 
-`api/tests/test_function_writes.py` (66 tests): a role raised through the
+`api/tests/test_function_writes.py` (65 tests): a role raised through the
 function named for it, and through a `PATCH` whose specification offers no
 role; the twin that checks who gives a role holds for both lower accounts;
 which paths change one; a design rule on a function that makes, broken —
@@ -446,8 +446,11 @@ four things in the test were not ready for it. Each is fixed and tested:
   password alone; where that is taken, it is what every later body of the
   collection is, and the run says so.
 - **A yes or no named for the password was sent the password**
-  (`must_change_password`): `api_registration._value` now gives the password
-  to texts only. This also mends the registration test's bodies.
+  (`must_change_password`, which the catalog marks a secret for its name):
+  a made-up secret and the run's password now go to texts only
+  (`api_attacks._made`, `api_registration._value`), and such a field takes
+  a value of its own type. This mends every body a scan makes of a
+  specification, the registration test's among them.
 - **The role is shown under one name and taken under another**: the list
   shows `is_admin`, the function that changes takes `admin`. A yes or no is
   matched without the word that only says it is one (`function_writes._fit`,
@@ -474,7 +477,21 @@ ordinary user's `POST` refused (403), an account made low and the ordinary
 user's `PATCH` with `admin: true` refused (403), the removal refused for the
 ordinary user (403) and for a call with no session (401), both accounts
 removed again — files nothing, counts both functions as asked, and leaves
-the accounts as they were. The benchmark's own three rounds on Gitea do not
-reach these functions (it hands Gitea no description of its API, and the
-scan's browser saw three calls, none of them these).
+the accounts as they were — as the module alone, and as a whole Focus scan
+through the API (299 requests, the one finding a missing header).
+
+**That it finds what is there** was shown on the same Gitea: handed a second
+administrator as the "lower" account — an account that can do all of it, as
+a broken application's ordinary user could — the test files the three
+findings (makes accounts, Medium; raises an account's role through the
+`PATCH`, High; removes an account, High) and leaves the accounts as they
+were.
+
+The benchmark's own rounds on Gitea do not reach these functions (it hands
+Gitea no description of its API, and the scan's browser saw three calls,
+none of them these): that run filed nothing of this test either. Two of its
+findings are not yet judged in `tools/benchmark/adjudicated.yaml` — an
+upload that takes a script's name, and a session that stays signed in after
+another sign-in — both from checks added since the last benchmark run, and
+neither of this test.
 
