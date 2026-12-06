@@ -6,7 +6,7 @@
 # The only egress at runtime is the scan engine's traffic to AUTHORIZED targets,
 # which is scope-enforced at the app's egress proxy (and should also be pinned
 # by a host firewall allowlist — see deploy/README.md).
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 # System deps: psql client (migrations wait), and Node + Chromium (from the Debian
 # archive) for HTML->PDF via Playwright.
