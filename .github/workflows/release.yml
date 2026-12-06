@@ -27,7 +27,7 @@ jobs:
     name: Build and publish the images
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: The tag is the version the code names
         run: |
           version="${GITHUB_REF_NAME#v}"
