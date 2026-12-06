@@ -30,7 +30,7 @@ jobs:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope
       RS_SECRET_KEY: ci-secret-key-not-for-production-0123456789abcdef
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
@@ -61,7 +61,7 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -84,7 +84,7 @@ jobs:
     name: Dependencies with known vulnerabilities
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
       - name: API (the locked packages the image installs)
         working-directory: api
@@ -108,7 +108,7 @@ jobs:
     name: Docker Compose smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and start the stack
         run: |
           echo "RS_SECRET_KEY=ci-secret-$(openssl rand -hex 16)" > .env
@@ -221,7 +221,7 @@ jobs:
     name: Air-gapped API image starts without a network
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build the image the offline and Coolify deployments use
         run: docker build -f deploy/Dockerfile.api -t riftscope-api:offline .
       - name: It starts with no network, as the service user
