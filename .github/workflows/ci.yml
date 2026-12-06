@@ -31,7 +31,7 @@ jobs:
       RS_SECRET_KEY: ci-secret-key-not-for-production-0123456789abcdef
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - run: uv sync
@@ -85,7 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
       - name: API (the locked packages the image installs)
         working-directory: api
         run: |

@@ -34,7 +34,7 @@ jobs:
       # Where the benchmark's RiftScope keeps its log and files. Set in a step:
       # the runner's own paths cannot be named in a job's env.
       - run: echo "RS_BENCHMARK_RUN=$RUNNER_TEMP/riftscope-benchmark" >> "$GITHUB_ENV"
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - run: uv sync
