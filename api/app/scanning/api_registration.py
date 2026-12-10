@@ -126,7 +126,9 @@ def _body(fn: ApiFunction, mark: str, password: str) -> dict[str, Any]:
 
 
 def _value(f: BodyField, mark: str, password: str) -> Any:
-    if f.secret or _PASSWORD_FIELD.search(f.name):
+    # A yes or no, or a number, named for the password is not one
+    # (must_change_password, password_expires_in).
+    if f.type in ("string", "") and (f.secret or _PASSWORD_FIELD.search(f.name)):
         return password
     if f.format == "email" or _MAIL_FIELD.search(f.name):
         return f"riftscope{mark}@example.invalid"

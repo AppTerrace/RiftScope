@@ -139,13 +139,21 @@ PROPERTY_REQUESTS = 4 + MAX_PROPERTIES_PER_FUNCTION * 4
 # account with a higher role or removes one (app/scanning/function_writes.py),
 # the lower accounts that make one each, and what one collection takes at
 # most: the list read, and searched for two accounts it did not show (3); the
-# control made, sent again without the privilege fields, read back twice (4);
+# control made, sent again without the privilege fields, read back twice (4),
+# and both once more without the fields nobody has to send, where the first
+# were refused as a body (2);
 # each lower account the same, and what it made removed and read twice (7
 # each); the removal as two askers, each read twice (6); the control removed
-# and read twice (3).
+# and read twice (3). And, to raise an account's role: an account made with a
+# low role and read back twice (3), each function that changes one sent by
+# each lower account and the account read twice (3 each), that account
+# removed and read twice (3).
 MAX_ROLE_COLLECTIONS = 4
 MAX_ROLE_ASKERS = 2
-ROLE_REQUESTS = 3 + 4 + MAX_ROLE_ASKERS * 7 + 6 + 3
+MAX_ROLE_CHANGERS = 2
+ROLE_REQUESTS = (
+    3 + 4 + 2 + MAX_ROLE_ASKERS * 7 + 6 + 3 + 3 + MAX_ROLE_CHANGERS * MAX_ROLE_ASKERS * 3 + 3
+)
 
 # Functions that write which one run sends, the rules of one function's body
 # it breaks, and the text fields of one the injection classes write into.
@@ -236,12 +244,16 @@ EFFECTS: dict[DestructiveClass, str] = {
         "TARGET, ONE OF THEM AN ADMINISTRATOR IF THE PROPERTY IS TAKEN; the run cannot "
         "remove them, and names each. Where the target has accounts of different rank: a "
         "function that makes accounts — or one the catalog marks for an administrative "
-        "role — whose collection has an approved function that removes and one that reads "
+        "role, or a rule of the target's design says is not for every account — whose "
+        "collection has an approved function that removes and one that reads "
         f"(up to {MAX_ROLE_COLLECTIONS} collections) is sent by the highest-ranked account "
         f"for an account with its own role, then by up to {MAX_ROLE_ASKERS} lower accounts "
         "asking for that role, each read back as the highest-ranked account; for a "
         "collection of accounts, the lowest account and then a call with no session are "
-        "sent the function that removes, for the account the highest-ranked one made. "
+        "sent the function that removes, for the account the highest-ranked one made; and "
+        "where an approved function changes an account, the highest-ranked account makes one "
+        "more with a low role, and the lower accounts send that function the highest "
+        "account's role for it. "
         "ACCOUNTS ARE MADE ON THE TARGET, ONE OF THEM WITH THE HIGHEST ACCOUNT'S ROLE, and "
         "each is removed again by the highest-ranked account: ONE THAT COULD NOT BE REMOVED "
         "STAYS, and the run names it. Nothing that was there before is changed or removed"
@@ -1389,7 +1401,9 @@ def _coerced(text: str, kind: str) -> Any:
 
 def _made(f: BodyField) -> Any:
     """A value the specification's rules for ``f`` take."""
-    if f.secret:
+    # A yes or no, or a number, named for a secret is not one
+    # (must_change_password): it takes a value of its own type.
+    if f.secret and f.type in ("string", ""):
         return "Rs!" + secrets.token_hex(6)
     if f.example:
         return _coerced(f.example, f.type)

@@ -257,16 +257,21 @@ plan's estimate.
 ## 8. Not built
 
 - A **function marked for no role that makes something other than an
-  account**: taken from a lower account, it is counted, not filed (decision 2).
-- **Design rules on functions that write** (`design_checks.py` still says
-  "not tested"): the next step, with the same sending and reading back.
+  account**: taken from a lower account, it is counted, not filed (decision
+  2) — unless a rule of the target's design names it (section 10).
+- **Design rules on functions that write other than a `POST` that makes**
+  (a rule on a `PUT` or a `DELETE` alone), and a rule on a function whose
+  collection cannot be removed from or read back: the rule ledger still
+  says "not tested" for those.
 - Reading back from an **HTML page** (a server-drawn list): JSON only.
 - A collection **under another object** (`/orgs/{org}/users`).
 - **Signing in as the account a lower account made**, to see the role from
   its own side: the top account's reading is the proof.
-- Changing the role of an **existing** account as a lower account
-  (`PUT /users/{id}` with `role`): the removal and property tests do not, and
-  this one does not either.
+- Changing the role of an account **that was there before the run**, and a
+  lower account raising **its own** role through such a function: only an
+  account the run made is ever changed (section 10). A role sent at
+  registration, or as a property of the caller's own object, is the
+  registration and property tests'.
 
 ## 9. Progress
 
@@ -320,10 +325,173 @@ findings, the accounts as they were, a retest that finds it again and, once
 `/users` checks the caller's role, fixed. The five titles were added to the
 advice tests (`tests/test_remediation.py`).
 
-**Not done**: a run against the benchmark's Gitea, the sound target with an
-administrator and an ordinary user, whose `/api/v1/admin/users` the test
-now sends. It needs Docker, which the session that built this did not have.
-To run it:
-`tools/benchmark/stack.sh start`, then
-`cd api && uv run python ../tools/benchmark/run.py --password '…' --start --only gitea`.
-A finding there is a false report.
+**The run against the benchmark's Gitea**, left open here for want of
+Docker, was made on 4 December 2026: section 10.5.
+
+## 10. A second pass: a role raised, and the design's rules (4 December 2026)
+
+**Asked for on 4 December 2026** ("strengthen again for this kind of
+attack"), after the first pass was merged. The first pass sends what the
+pentester sent: the function that makes an account, and the one that removes
+one. Two ways to the same end were left, and both are closed here.
+
+### 10.1 A lower account raises the role of an account that exists
+
+An application that checks who may make an account often forgets the
+function beside it that changes one: `PUT /users/{id}/role`, or a
+`PATCH /users/{id}` that takes a `role` it does not list. The result is the
+pentest's finding by another door — an ordinary account ends up controlling
+a superadmin.
+
+- **Which functions.** One that changes one object by its identifier, with a
+  stated body (`function_writes.changer_of`): `PUT` or `PATCH` on
+  `{collection}/{id}`; a `PUT`, `PATCH` or `POST` on `{collection}/{id}/<word>`
+  where the word names changing or giving (`edit`, `update`, `ubah`, `role`,
+  `permissions`, `promote`, `akses`, `hak-akses`, `peran`, `jabatan`); or
+  `{collection}/<word that names changing>/{id}`. Only for a collection of
+  accounts the first pass already sends. Two a collection at most: one named
+  for giving a role first, then a `PATCH`, then a `PUT`.
+- **The steps.** The top account makes one more account with the plain body
+  — a role known to be low — and reads it back. Each lower account sends the
+  function for that account with the top's values, and the top account reads
+  the account again. A `PATCH` is sent the privilege fields alone, **also
+  where its specification offers none** (the one-word text the property test
+  never sends); a `PUT` or `POST` is sent every field of its body, filled
+  from what the account shows, with the privilege fields beside them.
+- **The finding**: *API function lets a lower account raise an account's
+  role* — the account, read as the top account, now shows the top's value
+  where it showed the low one. CWE-269, High, the same vector as the
+  escalation (8.8); High confidence where the values came from the accounts'
+  own entries, Medium from the specification. Its endpoint is the function
+  that changes; its retest is that function with the collection's, and makes
+  no account as a lower one.
+- **Not a finding**: refused as the caller — held. Taken, and the role did
+  not change — held, and said. Refused as a body, or not read again — said,
+  not judged. Where nothing says which role is low and which high, nothing is
+  sent.
+- **What it changes**: only the account the run made for it, removed again
+  like the others and named in capitals where it could not be. **No account
+  that was there before is sent to such a function**, and a lower account is
+  never sent its own identifier: an account the run raised could not be put
+  back with certainty, and one that raised itself would hold the top's role
+  for the rest of the run.
+
+### 10.2 A rule of the design says who may call a function that makes
+
+A rule read from the target's approved design — "only Superadmin may add
+users" — named a function, and the rule ledger said of it: "not tested, its
+function writes". With both keys it is now asked.
+
+- **Which rules.** A permission rule that names a `POST`
+  (`function_writes.rule_marks`), where that function's collection also has a
+  function that removes and one that reads back. The rule marks the function
+  where the catalog marks it for no role: a collection that is not of
+  accounts and that nothing else says is not for everyone is now sent.
+- **Who is sent.** For a rule that says who alone may ("only", "allow"): the
+  account of the rule's role makes the control, and the accounts ranked below
+  it — two at most — are sent the function. For a rule that says who may not
+  ("deny"): the highest account ranked above the rule's account makes the
+  control, and the rule's account is sent it.
+- **The finding** is the first pass's (*API function for a higher role is
+  taken from a lower account*, CWE-862, Medium), with the rule quoted in its
+  description and its evidence, and at High confidence: the application's own
+  design says the function is not for every account.
+- **The rule ledger** (`check_ctx.rule_verdicts`) now says of such a rule
+  *broken*, *held*, or *not tested* with the reason — the rule's account
+  carries no session, or no account of the run ranks below it. A verdict a
+  read of the same rule gave stands unless this one is *broken*.
+
+### 10.3 Bounds, and where it shows
+
+- **50 requests a collection, 200 a run** (`api_attacks.ROLE_REQUESTS`): the
+  first pass's 30, the control sent once more without the fields nobody has
+  to send (2, section 10.5), the account made low and read (3), two
+  functions that change as two askers, each read again (12), and its
+  removal (3).
+- The plan's note names the functions that change beside each collection,
+  and the rule that marks one; the class's effects say that an account is
+  made low and sent to be raised.
+- The advice (`reporting/mitigation.py`, `remediation_text.py`, English and
+  Bahasa Indonesia) has the new finding's steps: check the caller's role in
+  the function that changes one, never take a role from the body of a
+  general update, and the `curl` that shows it.
+
+### 10.4 Tests
+
+`api/tests/test_function_writes.py` (65 tests): a role raised through the
+function named for it, and through a `PATCH` whose specification offers no
+role; the twin that checks who gives a role holds for both lower accounts;
+which paths change one; a design rule on a function that makes, broken —
+and held, and one nobody of the run can ask. The whole scan through the API
+now also finds the raised role, retests it (still there), and finds it
+fixed once the function checks the caller. The fixture
+(`api/tests/roles_api.py`) has `PATCH /users/{id}` and
+`PUT /users/{id}/role`, open to anyone, and `/staff` twins that are not.
+
+### 10.5 Run against Gitea, and what it changed
+
+The run section 9 left open was made on 4 December 2026, with Docker: the
+benchmark's Gitea 1.24 — a sound application — handed its own description
+of `/api/v1/admin/users` (`GET`, `POST`, `DELETE …/{username}`,
+`PATCH …/{username}`), its administrator and an ordinary user, both keys, a
+Focus scan. **No finding of this test, and no account left behind** — but
+the first run asked nothing: the control was refused (HTTP 422) and the
+test said so and stopped. Gitea is shaped as many applications are, and
+four things in the test were not ready for it. Each is fixed and tested:
+
+- **A body with every field of the specification is refused.** A scan fills
+  each field, and a target refuses a made-up value in one nobody has to send
+  (`visibility`, `source_id`). The control is now sent once more with the
+  fields the specification requires and the account's name, address and
+  password alone; where that is taken, it is what every later body of the
+  collection is, and the run says so.
+- **A yes or no named for the password was sent the password**
+  (`must_change_password`, which the catalog marks a secret for its name):
+  a made-up secret and the run's password now go to texts only
+  (`api_attacks._made`, `api_registration._value`), and such a field takes
+  a value of its own type. This mends every body a scan makes of a
+  specification, the registration test's among them.
+- **The role is shown under one name and taken under another**: the list
+  shows `is_admin`, the function that changes takes `admin`. A yes or no is
+  matched without the word that only says it is one (`function_writes._fit`,
+  `_shown`).
+- **A `PATCH` requires fields of its own** (`login_name`, `source_id`): it is
+  sent those, as the account shows them, beside the role.
+
+And two that the same run showed could mislead:
+
+- **A function that names the account by another placeholder** than the one
+  that removes (`/users/{user_id}/role` beside `DELETE /users/{id}`) is
+  filled from the account's own entry; a 404 there is said and not judged —
+  it may be the wrong identifier, and reading it as a refusal would count a
+  function as asked that was not.
+- **Accounts with no user name** (a login by a header or a token) cannot be
+  found in the list, so nothing read from the target says what is high. The
+  highest choice of the changing function's own specification is then sent
+  (a yes or no called `admin`, the highest of a role's choices), at Medium
+  confidence. An account that does not show the field afterwards is said
+  and not judged.
+
+With these, the run on Gitea sends all of it — the control made, the
+ordinary user's `POST` refused (403), an account made low and the ordinary
+user's `PATCH` with `admin: true` refused (403), the removal refused for the
+ordinary user (403) and for a call with no session (401), both accounts
+removed again — files nothing, counts both functions as asked, and leaves
+the accounts as they were — as the module alone, and as a whole Focus scan
+through the API (299 requests, the one finding a missing header).
+
+**That it finds what is there** was shown on the same Gitea: handed a second
+administrator as the "lower" account — an account that can do all of it, as
+a broken application's ordinary user could — the test files the three
+findings (makes accounts, Medium; raises an account's role through the
+`PATCH`, High; removes an account, High) and leaves the accounts as they
+were.
+
+The benchmark's own rounds on Gitea do not reach these functions (it hands
+Gitea no description of its API, and the scan's browser saw three calls,
+none of them these): that run filed nothing of this test either. Two of its
+findings are not yet judged in `tools/benchmark/adjudicated.yaml` — an
+upload that takes a script's name, and a session that stays signed in after
+another sign-in — both from checks added since the last benchmark run, and
+neither of this test.
+

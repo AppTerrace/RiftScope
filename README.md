@@ -2756,13 +2756,36 @@ approved scan, a schedule) is checked again when it starts.
     so a `POST` the specification marks for `admin` beside a `GET` for every
     account read as for every account. Each method that differs now keeps
     its own (`scanning/focus.py`, `roles`).
-  - **Bounds**: four collections a run, 30 requests each; in the class's
+  - **A role raised** *(4 December 2026)*. The same end by another door:
+    where the catalog has a function that changes an account
+    (`PUT /users/{id}/role`, `PATCH /users/{id}`, `/user/ubah/{id}`), the top
+    account makes one more account with a low role, each lower account
+    sends that function the top's role for it, and the top account reads it
+    again. A `PATCH` is sent the role also where its specification offers
+    none. An account that now shows the top's role is the finding (CWE-269,
+    8.8). ONLY AN ACCOUNT THE RUN MADE IS CHANGED, and it is removed again.
+  - **The design's rules** *(4 December 2026)*. A rule of the approved
+    design that says who may call a function that makes ("only Superadmin
+    may add users") used to read "not tested, its function writes". It is
+    now asked: the account of the rule's role makes one, the accounts
+    ranked below it are sent the function, and the rule ledger says
+    *broken* or *held*. A finding quotes the rule.
+  - **Run against a sound application** *(4 December 2026)*: Gitea's own
+    functions that make, change and remove accounts, as its administrator
+    and an ordinary user. Nothing filed, nothing left. The first run asked
+    nothing — Gitea refused the body — and what that showed is fixed: a
+    body refused for a field nobody has to send is sent without it; a yes
+    or no named for the password is not sent one; `is_admin` shown and
+    `admin` taken are one field; a `PATCH` is sent the fields it requires.
+  - **Bounds**: four collections a run, 50 requests each; in the class's
     estimate.
   - **Not built**: a function that makes something other than an account
-    and is marked for no role (counted, not sent: nothing says it is not
-    for everyone); design rules on functions that write; reading back from
-    an HTML page; a collection under another object (`/orgs/{org}/users`);
-    changing the role of an existing account as a lower account.
+    and that neither the catalog nor a design rule marks (counted, not
+    sent: nothing says it is not for everyone); a design rule on a function
+    that only changes or removes; reading back from an HTML page; a
+    collection under another object (`/orgs/{org}/users`); changing the
+    role of an account that was there before the run, and a lower account
+    raising its own.
 
 ## Repository layout
 

@@ -317,8 +317,8 @@ SUBTESTS: dict[str, dict[str, Subtest]] = {
             f"{_FOCUS}, among them one that registers an account",
         ),
         "function_writes": Subtest(
-            "a function that makes or removes accounts, sent as a lower account asking for "
-            "a higher role",
+            "a function that makes, changes or removes accounts, sent as a lower account "
+            "asking for a higher role",
             f"{_FOCUS}, of a target with accounts of different rank, among them a function "
             "that makes accounts, one that removes them and one that reads them",
         ),

@@ -23,7 +23,16 @@ from app.scanning.auth import AuthSession, build_auth_spec
 from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import ScopedHttpClient
-from tests.roles_api import PASSWORDS, RANK, Api, scoped, serving
+from tests.roles_api import (
+    ACCOUNT_BODY,
+    PASSWORDS,
+    RANK,
+    SCOPED,
+    VISIBILITY,
+    Api,
+    scoped,
+    serving,
+)
 
 ACCESS = DestructiveClass.API_ACCESS_CONTROL
 FW = function_writes
@@ -241,7 +250,274 @@ def test_a_function_for_every_account_is_counted_and_not_sent(api) -> None:
     assert "1 function(s) that make something other than an account" in _said(client)
 
 
+# ── An account's role, raised ────────────────────────────────────────────────
+
+
+def test_a_lower_account_that_raises_an_accounts_role_is_found(api) -> None:
+    """The account is one the top account made with a low role; the lower
+    account sends the function that gives a role, with the top's. No account
+    that was there before is changed."""
+    client, accounts = _run(api, "sam", "uli")
+    found = _check(api, client, accounts, "users", "users_change")
+    (raised,) = [f for f in found if f.title == FW.TITLE_RAISES]
+    assert (raised.cwe, raised.severity, raised.confidence) == (
+        "CWE-269",
+        Severity.HIGH,
+        Confidence.HIGH,
+    )
+    # The function named for giving a role is sent first, and the run stops there.
+    assert (raised.endpoint, raised.param) == ("/users/{id}/role", "PUT role")
+    assert "with role = 'user'" in raised.description
+    assert "it shows role = 'superadmin'" in raised.description
+    assert "was removed again by the run" in raised.description
+    assert [(c[1], c[2], c[3]) for c in api.changes] == [("PUT", "uli", {"role": "superadmin"})]
+    after = api.snapshot()["accounts"]
+    assert {a["username"]: a["role"] for a in after.values()} == {
+        "sam": "superadmin",
+        "ada": "admin",
+        "uli": "user",
+    }
+    assert all(p not in str(raised.proof) + raised.evidence for p in _passwords(api))
+    assert "/users/{id}/role" in attacks.asked_by(client, ACCESS)
+
+
+def test_a_role_sent_beside_the_fields_of_a_change_is_found(api) -> None:
+    """A PATCH whose specification offers no role is sent one beside its
+    body: the one-word text the property test never changes."""
+    client, accounts = _run(api, "sam", "uli")
+    functions = functions_of(scoped("users") + SCOPED["users_change"][:1])
+    found = list(FW.check(client, api.url, functions, accounts))
+    (raised,) = [f for f in found if f.title == FW.TITLE_RAISES]
+    assert (raised.endpoint, raised.param) == ("/users/{id}", "PATCH role")
+    assert "role is not among the fields the specification offers" in raised.description
+    assert api.changes[-1][1:] == ("PATCH", "uli", {"role": "superadmin"})
+    assert api.names() == FIRST
+
+
+def test_an_address_that_names_the_account_otherwise_is_filled_from_its_entry(api) -> None:
+    """``/users/{user_id}/role`` beside ``DELETE /users/{id}``: the account's
+    own entry says what stands there. Where what it says is not what the
+    target takes (a name, for a target that takes a number), the 404 is not
+    read as a refusal, and the function does not count as asked."""
+    gives = SCOPED["users_change"][1]
+    client, accounts = _run(api, "sam", "uli")
+    functions = functions_of(scoped("users") + [{**gives, "path": "/users/{user_id}/role"}])
+    (raised,) = [
+        f for f in FW.check(client, api.url, functions, accounts) if f.title == FW.TITLE_RAISES
+    ]
+    assert raised.endpoint == "/users/{user_id}/role"
+    assert api.names() == FIRST
+
+    client, accounts = _run(api, "sam", "uli")
+    functions = functions_of(scoped("users") + [{**gives, "path": "/users/{username}/role"}])
+    found = list(FW.check(client, api.url, functions, accounts))
+    assert not [f for f in found if f.title == FW.TITLE_RAISES]
+    assert "that may be the wrong identifier and no refusal — not judged" in _said(client)
+    assert "/users/{username}/role" not in attacks.asked_by(client, ACCESS)
+    assert api.names() == FIRST
+
+
+def test_a_yes_or_no_shown_as_is_admin_goes_in_the_field_called_admin() -> None:
+    """An application that shows ``is_admin`` and takes ``admin`` — and whose
+    function that makes one takes neither: the change is sent the field the
+    body has, with the fields it requires, as the account shows them."""
+    held = FW.Privilege({"is_admin": True}, {"is_admin": False}, FW.OWN_ENTRIES)
+    changer = ApiFunction(
+        method="PATCH",
+        path="/admin/users/{username}",
+        body=(
+            BodyField("admin", type="boolean"),
+            BodyField("login_name", type="string", required=True),
+            BodyField("source_id", type="integer", required=True),
+            BodyField("full_name", type="string"),
+            BodyField("island", type="boolean"),
+        ),
+    )
+    wanted = FW.asked_for(changer, held)
+    assert wanted.values == {"admin": True}
+    assert (wanted.offered, wanted.beside, wanted.read_at) == (["admin"], [], {"admin": "is_admin"})
+    subject = FW.Made("x1", Account("primary", 100), {"username": "riftscopex1"}, None)
+    subject.entry = {
+        "login_name": "riftscopex1",
+        "source_id": 0,
+        "full_name": "A",
+        "is_admin": False,
+    }
+    assert FW._change_body(changer, subject, wanted) == {
+        "admin": True,
+        "login_name": "riftscopex1",
+        "source_id": 0,
+    }
+    assert FW._shown(subject.entry, wanted) == {"admin": False}
+    # A maker with no such field is sent the value beside its body, as before.
+    maker = ApiFunction(method="POST", path="/admin/users", body=(BodyField("username"),))
+    assert FW.asked_for(maker, held).beside == ["is_admin"]
+
+
+def test_where_no_entry_says_what_is_high_the_function_that_changes_does(api) -> None:
+    """Accounts with no user name the list could be read by, and a function
+    that makes one which takes no role: what is high is the highest choice of
+    the function that gives a role — a finding at Medium confidence, as it
+    rests on the specification."""
+    entries = [dict(e) for e in scoped("users")]
+    entries[0]["bodies"] = {"POST": ACCOUNT_BODY[:3]}
+    client, accounts = _run(api, "sam", "uli", named=False)
+    functions = functions_of(entries + SCOPED["users_change"][1:])
+    found = list(FW.check(client, api.url, functions, accounts))
+    (raised,) = [f for f in found if f.title == FW.TITLE_RAISES]
+    assert (raised.endpoint, raised.confidence) == ("/users/{id}/role", Confidence.MEDIUM)
+    assert api.changes[-1][1:] == ("PUT", "uli", {"role": "superadmin"})
+    assert api.names() == FIRST
+
+
+def test_a_yes_or_no_named_for_the_password_is_not_sent_one() -> None:
+    """``must_change_password`` is a yes or no: a target refuses a body that
+    puts the password there, and nothing of it would be asked."""
+    maker = ApiFunction(
+        method="POST",
+        path="/admin/users",
+        body=(
+            BodyField("username", required=True),
+            BodyField("password"),
+            # As the catalog holds it: marked a secret for its name.
+            BodyField("must_change_password", type="boolean", secret=True),
+        ),
+    )
+    body = FW._body(maker, "ab12", "Rs!9secret", FW.Asked())
+    assert body["password"] == "Rs!9secret" and body["must_change_password"] is True
+    lean = FW._body(maker, "ab12", "Rs!9secret", FW.Asked(), lean=True)
+    assert lean == {"username": "riftscopeab12", "password": "Rs!9secret"}
+
+
+def test_the_twin_that_checks_who_gives_a_role_holds(api) -> None:
+    client, accounts = _run(api, "sam", "ada", "uli")
+    assert _check(api, client, accounts, "staff", "staff_change") == []
+    said = _said(client)
+    for at in ("PUT /staff/{id}/role", "PATCH /staff/{id}"):
+        assert f"{at}: refused for 'uli' (HTTP 403)" in said
+        assert f"{at}: refused for 'ada' (HTTP 403)" in said
+    # Both functions, each as both lower accounts, for the one account made low.
+    assert [(c[1], c[2]) for c in api.changes] == [
+        ("PUT", "uli"),
+        ("PUT", "ada"),
+        ("PATCH", "uli"),
+        ("PATCH", "ada"),
+    ]
+    assert api.names() == FIRST
+    assert "/staff/{id}/role" in attacks.asked_by(client, ACCESS)
+
+
+def test_which_functions_change_one() -> None:
+    body = (BodyField("role"),)
+    assert FW.changer_of(ApiFunction("PATCH", "/users/{id}", body=body)) == ("/users", "id")
+    assert FW.changer_of(ApiFunction("PUT", "/users/{id}/role", body=body)) == ("/users", "id")
+    assert FW.changer_of(ApiFunction("POST", "/users/{uid}/hak-akses", body=body)) == (
+        "/users",
+        "uid",
+    )
+    assert FW.changer_of(ApiFunction("POST", "/user/ubah/{id}", body=body)) == ("/user", "id")
+    assert FW.changer_of(ApiFunction("POST", "/users/{id}", body=body)) is None
+    assert FW.changer_of(ApiFunction("PUT", "/users/{id}/avatar", body=body)) is None
+    assert FW.changer_of(ApiFunction("PATCH", "/users/{id}")) is None  # no stated body
+    assert FW.changer_of(ApiFunction("PUT", "/orgs/{org}/users/{id}", body=body)) is None
+    assert FW.collection_of("PUT", "/users/{id}/role") == "/users"
+    units = FW.planned(functions_of(scoped("users", "users_change", "articles")))
+    by = {u.collection: [f"{c.method} {c.path}" for c, _hole in u.changers] for u in units}
+    assert by == {"/users": ["PUT /users/{id}/role", "PATCH /users/{id}"], "/articles": []}
+    ranked = [("primary", 100, True), ("ada", 50, False), ("uli", 10, False)]
+    note = FW.plan_note(units, ranked, "")
+    assert "an account's role raised by PUT /users/{id}/role, PATCH /users/{id}" in note
+    assert "'primary' makes one more with a low role" in note
+    assert "up to 4 a collection" in note
+
+
+# ── A rule of the design on a function that makes ────────────────────────────
+
+RULE = {
+    "id": "r-7",
+    "number": 7,
+    "kind": "permission",
+    "rule": "only",
+    "role": "Superadmin",
+    "account": "primary",
+    "functions": [{"method": "POST", "path": "/notes"}],
+    "quote": "Only a superadmin writes a note.",
+    "section": "Notes",
+}
+
+
+def test_a_design_rule_on_a_function_that_makes_is_asked(api) -> None:
+    """A function nothing in the catalog marks, and a person's rule that says
+    who alone may call it: the account of that role makes one, those ranked
+    below it are sent, and the rule's ledger says what came of it."""
+    client, accounts = _run(api, "sam", "uli")
+    verdicts = {"r-7": {"verdict": "not_tested", "why": "its function writes"}}
+    functions = functions_of(scoped("notes"))
+    (broken,) = FW.check(client, api.url, functions, accounts, rules=[RULE], verdicts=verdicts)
+    assert (broken.title, broken.confidence) == (FW.TITLE_MARKED, Confidence.HIGH)
+    assert 'Design rule 7: "Only a superadmin writes a note." (Notes)' in broken.description
+    assert broken.evidence.startswith("Design rule 7")
+    assert (verdicts["r-7"]["verdict"], verdicts["r-7"]["where"]) == ("broken", "POST /notes")
+    assert api.snapshot()["notes"] == {}
+    note = FW.plan_note(
+        FW.planned(functions, [RULE]), [("primary", 100, True), ("uli", 10, False)], ""
+    )
+    assert "POST /notes — removed by DELETE /notes/{id}, for 'Superadmin' by design rule 7" in note
+    # Without the rule it is nobody's to send.
+    assert FW.planned(functions) == []
+
+
+def test_a_design_rule_that_holds_and_one_nobody_can_ask(api) -> None:
+    held = {**RULE, "id": "r-8", "number": 8, "functions": [{"method": "POST", "path": "/staff"}]}
+    client, accounts = _run(api, "sam", "uli")
+    verdicts: dict = {}
+    functions = functions_of(scoped("staff"))
+    assert (
+        list(FW.check(client, api.url, functions, accounts, rules=[held], verdicts=verdicts)) == []
+    )
+    assert verdicts["r-8"]["verdict"] == "held" and "refused for 'uli'" in verdicts["r-8"]["why"]
+    # The rule's account is not among the run's: said, and nothing is sent.
+    absent = {**RULE, "account": "ada"}
+    client, accounts = _run(api, "sam", "uli")
+    verdicts = {}
+    sent_before = len(api.bodies)
+    functions = functions_of(scoped("notes"))
+    assert (
+        list(FW.check(client, api.url, functions, accounts, rules=[absent], verdicts=verdicts))
+        == []
+    )
+    assert verdicts["r-7"]["verdict"] == "not_tested"
+    assert "the account of Superadmin carries no session" in verdicts["r-7"]["why"]
+    assert len(api.bodies) == sent_before
+    # A rule that says who may not: that account is the one sent as.
+    deny = {**RULE, "rule": "deny", "role": "User", "account": "uli"}
+    client, accounts = _run(api, "sam", "ada", "uli")
+    verdicts = {}
+    (broken,) = FW.check(client, api.url, functions, accounts, rules=[deny], verdicts=verdicts)
+    assert "so did 'uli'" in broken.description and verdicts["r-7"]["verdict"] == "broken"
+    assert not [r for r in api.received if r[:2] == ("POST", "/notes") and r[2] == "ada"]
+
+
 # ── What is not sent ─────────────────────────────────────────────────────────
+
+
+def test_a_body_refused_for_a_field_nobody_has_to_send_is_sent_without_it(api) -> None:
+    """The specification offers ``visibility``, and the target refuses the
+    made-up text a scan puts there: the control is sent once more with what
+    is required and the account's name, address and password, and the
+    weakness is found as before — not left unasked."""
+    entries = [dict(e) for e in scoped("users")]
+    entries[0]["bodies"] = {"POST": [*ACCOUNT_BODY, VISIBILITY]}
+    client, accounts = _run(api, "sam", "uli")
+    found = list(FW.check(client, api.url, functions_of(entries), accounts))
+    assert {f.title for f in found} == {FW.TITLE_ESCALATES, FW.TITLE_REMOVES}
+    assert "a body with every field of its specification was refused from 'primary'" in _said(
+        client
+    )
+    refused = [b for kind, b in api.bodies if "visibility" in b]
+    assert len(refused) == 2  # with the top's role, and plain
+    assert api.names() == FIRST
+    assert "/users" in attacks.asked_by(client, ACCESS)
 
 
 def test_without_both_keys_nothing_is_made(api) -> None:
@@ -615,6 +891,7 @@ def test_a_plan_says_what_is_made_and_what_may_stay() -> None:
         (FW.TITLE_MAKES_ACCOUNTS, "POST", "/api/users", "CWE-862", "-X POST"),
         (FW.TITLE_REMOVES, "DELETE id", "/api/users/{id}", "CWE-862", "-X DELETE"),
         (FW.TITLE_REMOVES_OPEN, "GET id", "/api/user/hapus/{id}", "CWE-306", "/hapus/<id>"),
+        (FW.TITLE_RAISES, "PUT role", "/api/users/{id}/role", "CWE-269", "-X PUT"),
     ],
 )
 def test_each_finding_has_advice_in_both_languages(title, param, endpoint, cwe, sent) -> None:
@@ -730,6 +1007,8 @@ def test_a_scan_finds_it_says_so_in_its_plan_and_a_retest_settles_it(
         assert escalation["cwe"] == "CWE-269" and escalation["severity"] == "high"
         assert (FW.TITLE_REMOVES, "/users/{id}") in where
         assert (FW.TITLE_MARKED, "/articles") in where
+        raised = where[(FW.TITLE_RAISES, "/users/{id}/role")]
+        assert raised["cwe"] == "CWE-269" and raised["severity"] == "high"
         # Nothing at the twin that is sound.
         assert not [f for f in found if f["title"] in FW.TITLES and "/staff" in f["endpoint"]]
         # The accounts are as they were.
@@ -744,14 +1023,33 @@ def test_a_scan_finds_it_says_so_in_its_plan_and_a_retest_settles_it(
         assert r.status_code == 201, r.text
         planned = r.json()
         paths = {e["path"] for e in planned["plan"]["scoped_endpoints"]}
-        assert paths == {"/users", "/users/{id}"}
+        assert paths == {"/users", "/users/{id}", "/users/{id}/role"}
         assert planned["plan"]["retest_of"]["aim"]["path"] == "/users"
         assert c.post(f"/api/scans/{planned['id']}/approve", json={}).status_code == 200
         assert _finished(c, planned["id"])["status"] == "completed"
         assert _settled(c, db, escalation["id"]).outcome == "still_there"
         assert api.names() == FIRST
 
+        # The role raised: its retest is aimed at the function that gives a
+        # role, and makes no account as a lower one.
+        r = c.post(f"/api/findings/{raised['id']}/retest-plan", json={})
+        assert r.status_code == 201, r.text
+        again = r.json()
+        assert again["plan"]["retest_of"]["aim"]["path"] == "/users/{id}/role"
+        before = len(api.changes)
+        assert c.post(f"/api/scans/{again['id']}/approve", json={}).status_code == 200
+        assert _finished(c, again["id"])["status"] == "completed"
+        assert _settled(c, db, raised["id"]).outcome == "still_there"
+        assert len(api.changes) > before
+        assert api.names() == FIRST
+
         api.fixed = True
+        r = c.post(f"/api/findings/{raised['id']}/retest-plan", json={})
+        assert r.status_code == 201, r.text
+        assert c.post(f"/api/scans/{r.json()['id']}/approve", json={}).status_code == 200
+        assert _finished(c, r.json()["id"])["status"] == "completed"
+        record = _settled(c, db, raised["id"])
+        assert record.outcome == "fixed", record.note
         r = c.post(f"/api/findings/{escalation['id']}/retest-plan", json={})
         assert r.status_code == 201, r.text
         assert c.post(f"/api/scans/{r.json()['id']}/approve", json={}).status_code == 200
