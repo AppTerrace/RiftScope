@@ -120,20 +120,22 @@ export function OversightExport({ days }: { days: Period }) {
     onSuccess: (rows) => {
       if (rows.length === 0) {
         toast("Nothing to export", {
-          description: `No proposal was made and no assistant called a tool in the last ${days} days.`,
+          description: `No proposal was made, no question was asked and no assistant called a tool in the last ${days} days.`,
         });
         return;
       }
       const calls = rows.filter((r) => r.source === "agent_access").length;
-      const proposals = rows.length - calls;
+      const questions = rows.filter((r) => r.source === "ask").length;
+      const proposals = rows.length - calls - questions;
+      const parts = [
+        `${proposals} proposal${proposals === 1 ? "" : "s"}`,
+        ...(questions > 0 ? [`${questions} question${questions === 1 ? "" : "s"} asked`] : []),
+        ...(calls > 0 ? [`${calls} tool call${calls === 1 ? "" : "s"} through agent access`] : []),
+      ];
       downloadText(`riftscope-ai-oversight-${new Date().toISOString().slice(0, 10)}.csv`, oversightCsv(rows));
       toast("Oversight record exported", {
         tone: "success",
-        description: [
-          `${proposals} proposal${proposals === 1 ? "" : "s"}`,
-          calls > 0 ? ` and ${calls} tool call${calls === 1 ? "" : "s"} through agent access` : "",
-          ` from the last ${days} days.`,
-        ].join(""),
+        description: `${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]} from the last ${days} days.`,
       });
     },
     onError: (e) => toast("Couldn't export the record", { tone: "error", description: (e as ApiError).message }),

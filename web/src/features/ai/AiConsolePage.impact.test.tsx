@@ -213,6 +213,41 @@ describe("AiConsolePage · oversight record", () => {
     expect(proposed).toContain("Decided where it waits");
   });
 
+  it("lists each question asked of a model, without its words and with nothing to decide", () => {
+    const asked: AiOversightRow = {
+      ...row,
+      id: "ask-77",
+      source: "ask",
+      agent: "ask",
+      subject_type: "project",
+      subject_id: "pr1",
+      title: "",
+      mode: "self_hosted",
+      model: "local-model",
+      left_installation: false,
+      masked: 1,
+      masked_kinds: "cookie: 1",
+      status: "answered",
+      decided_by: "",
+      decided_at: null,
+      minutes_to_decision: null,
+      decision_note: "",
+    };
+    const [, answered, stopped, failed] = oversightCsv([
+      asked,
+      { ...asked, id: "ask-78", status: "stopped" },
+      { ...asked, id: "ask-79", status: "failed" },
+    ])
+      .trimEnd()
+      .split("\r\n");
+    expect(answered).toContain(
+      "Ask (a question),,Q4 External Assessment,project pr1,Ana,self-hosted model,local-model,no,1,cookie: 1,Nothing to decide (an answer),",
+    );
+    expect(answered!.endsWith("ask-77,")).toBe(true);
+    expect(stopped).toContain("Nothing to decide (stopped at a limit)");
+    expect(failed).toContain("Nothing to decide (no answer)");
+  });
+
   it("is offered to whoever reads the audit log, for the period on screen", async () => {
     const { calls } = consoleApi((_m, path) => (path.startsWith("/ai/oversight") ? [row] : undefined));
     const saved: Blob[] = [];

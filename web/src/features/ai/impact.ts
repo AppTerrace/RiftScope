@@ -56,6 +56,11 @@ const DECISION: Record<AiOversightRow["status"], string> = {
   // propose tool left is decided where it waits (a plan, a proposal, a draft).
   read: "Nothing to decide (read)",
   proposed: "Decided where it waits",
+  // A question asked on a project's or a target's Ask tab: an answer changes
+  // nothing, so there is nothing to decide. The row says how the asking ended.
+  answered: "Nothing to decide (an answer)",
+  stopped: "Nothing to decide (stopped at a limit)",
+  failed: "Nothing to decide (no answer)",
 };
 
 const ANSWERED_BY: Record<string, string> = {
@@ -64,12 +69,15 @@ const ANSWERED_BY: Record<string, string> = {
   agent_access: "the model of whoever connected (agent access)",
 };
 
+/** What the Agent column says where the row is not an agent's proposal. */
+const AGENT: Record<string, string> = { ask: "Ask (a question)" };
+
 export function oversightCsv(rows: AiOversightRow[]): string {
   return toCsv(
     OVERSIGHT_HEADER,
     rows.map((r) => [
       r.created_at,
-      r.agent,
+      AGENT[r.agent] ?? r.agent,
       r.title,
       r.project,
       `${r.subject_type} ${r.subject_id}`,

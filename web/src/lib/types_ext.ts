@@ -328,7 +328,8 @@ export interface AiMonth {
   proposals: number;
   /** Tokens taken in and given out. */
   tokens: number;
-  /** The same tokens by the kind of role that asked: plans, reads_findings, reads_whole. */
+  /** The same tokens by the kind of role that asked: plans, reads_findings,
+   *  reads_whole, answers (questions asked in words). */
   by_role: Record<string, number>;
   /** 0: no cap. */
   cap: number;
@@ -534,13 +535,14 @@ export interface AiBatchResult {
 }
 
 /** One row in the record of human oversight: a proposal of RiftScope's own
- *  agents, or one tool call an outside assistant made through agent access. */
+ *  agents, one tool call an outside assistant made through agent access, or
+ *  one question a model was asked in words (Ask). */
 export interface AiOversightRow {
   id: string;
-  /** "agent_access" for a tool call through agent access. */
-  source?: "proposal" | "agent_access";
+  /** "agent_access" for a tool call through agent access; "ask" for a question. */
+  source?: "proposal" | "agent_access" | "ask";
   created_at: string;
-  /** The agent that proposed; for agent access, the tool that was called. */
+  /** The agent that proposed; for agent access, the tool that was called; "ask". */
   agent: string;
   subject_type: string;
   subject_id: string;
@@ -554,8 +556,9 @@ export interface AiOversightRow {
   requested_by: string;
   /** The first characters of the API token a tool call was made with. */
   via_token?: string;
-  /** A tool call is "read", or "proposed" where it left something a person decides. */
-  status: ProposalStatus | "read" | "proposed";
+  /** A tool call is "read", or "proposed" where it left something a person
+   *  decides. A question is "answered", "stopped" (a cap ended it) or "failed". */
+  status: ProposalStatus | "read" | "proposed" | "answered" | "stopped" | "failed";
   decided_by: string;
   decided_at: string | null;
   minutes_to_decision: number | null;
@@ -1092,4 +1095,116 @@ export interface DesignCompare {
   undocumented_left_out: number;
   roles_without_account: { item_id: string; role: string; suggested: string; rules: number[] }[];
   scanned: boolean;
+}
+
+// ── Ask: a question about a project, answered from its records ──────────────
+
+/** Why no model answers a question now; "ready" when one does. */
+export type AskState =
+  | "ready"
+  | "disabled"
+  | "misconfigured"
+  | "no_model"
+  | "not_licensed"
+  | "level"
+  | "project_level"
+  | "cap";
+
+/** Whether a question about a project would be answered now, and by which model. */
+export interface AskStatus {
+  state: AskState;
+  /** Why not, in the server's words; "" when ready. */
+  says: string;
+  /** The setting that would change it. */
+  setting: string;
+  mode: string;
+  model: string;
+  level: string;
+  /** The model is outside this installation. */
+  leaves_installation: boolean;
+  /** What the target's design document says is held back from that model. */
+  design_withheld: boolean;
+  turns_at_most: number;
+  tool_calls_at_most: number;
+  seconds_at_most: number;
+  questions_an_hour: number;
+  question_chars: number;
+}
+
+export type AskRecordKind = "finding" | "scan" | "target" | "pentest" | "project";
+
+/** A record the tools returned for a question. */
+export interface AskRecord {
+  kind: AskRecordKind;
+  id: string;
+  label: string;
+  /** The answer names it. */
+  cited: boolean;
+  /** A pentest's target: a pentest is on that target's page. */
+  target_id?: string | null;
+}
+
+/** A proposal an answer suggests. Nothing is proposed until a person asks. */
+export interface AskSuggestion {
+  agent: AgentKind;
+  subject_type: string;
+  subject_id: string;
+  label: string;
+  target_id?: string | null;
+}
+
+export interface AskMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  created_at: string;
+  /** An answer only, from here on: answered, stopped (a cap ended it) or failed. */
+  status: "" | "answered" | "stopped" | "failed";
+  note: string;
+  records: AskRecord[];
+  records_read: number;
+  suggestions: AskSuggestion[];
+  /** Claims removed for naming a record no tool returned. */
+  left_out: number;
+  /** Parts of the design document held back from the model. */
+  withheld: number;
+  mode: string;
+  model: string;
+  left_installation: boolean;
+  /** Values masked before the model read them. */
+  masked: number;
+  tool_calls: number;
+}
+
+export interface AskConversationRow {
+  id: string;
+  project_id: string;
+  target_id: string | null;
+  title: string;
+  questions: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AskConversation extends AskConversationRow {
+  messages: AskMessage[];
+}
+
+/** What a question would hand the model first. Nothing was sent to produce it. */
+export interface AskPreview {
+  state: AskState;
+  says: string;
+  setting: string;
+  model_called: boolean;
+  mode: string;
+  model: string;
+  leaves_installation: boolean;
+  design_withheld: boolean;
+  system: string;
+  history: { role: string; text: string }[];
+  user: string;
+  tools: { name: string; description: string }[];
+  turns_at_most: number;
+  tool_calls_at_most: number;
+  redaction: Record<string, number>;
 }
