@@ -156,6 +156,33 @@ describe("New scan · settings", () => {
   });
 });
 
+describe("New scan · a target that cannot be scanned yet", () => {
+  it("says the state once and links to where it is lifted", async () => {
+    vi.stubGlobal("ResizeObserver", NoopResizeObserver);
+    const waiting = {
+      ...TARGET,
+      status: "pending",
+      actionable: false,
+      gate_reasons: ["Target is not marked ready"],
+    } as unknown as TargetRow;
+    stubApi((_method, path) => {
+      if (path === "/targets") return [waiting];
+      if (path === "/projects") return [{ id: "p1", pic: "Daniel Reyes" }];
+      if (path === "/system/scan-state") return { scanning_halted: false, halted_at: null, halt_reason: "" };
+      return undefined;
+    });
+    renderApp(<NewScanFlow open onOpenChange={() => {}} />, { permissions: ["scans:run", "targets:manage"] });
+    const row = (await screen.findByRole("radio", { name: /Patient portal/ })).closest("li")!;
+    expect(within(row).getByRole("radio")).toBeDisabled();
+    expect(within(row).getByRole("link", { name: "Open its page to mark it ready" })).toHaveAttribute(
+      "href",
+      "/targets/t1?tab=settings",
+    );
+    // The gate's own sentence only repeats the state: it is not said twice.
+    expect(within(row).queryByText(/Target is not marked ready/)).not.toBeInTheDocument();
+  });
+});
+
 describe("New scan · review and send", () => {
   it("says a second person approves where the policy asks for one", async () => {
     serve({ policy: "always", preview: { second_approver_required: true } });

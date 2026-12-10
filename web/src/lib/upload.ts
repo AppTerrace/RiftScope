@@ -58,7 +58,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A dropped connection or an overloaded server: worth another try. */
 function passing(e: unknown): boolean {
-  return !(e instanceof ApiError) || e.status >= 500 || e.status === 429;
+  return !(e instanceof ApiError) || e.status === 0 || e.status >= 500 || e.status === 429;
 }
 
 async function sendPiece(staged: StagedUpload, file: File, offset: number): Promise<number> {
@@ -75,7 +75,8 @@ async function sendPiece(staged: StagedUpload, file: File, offset: number): Prom
         if (typeof received === "number" && received !== offset) return received;
       }
       if (!passing(e) || attempt >= PIECE_ATTEMPTS) {
-        throw e instanceof ApiError
+        // Status 0 is the request that never got an answer (see api.ts).
+        throw e instanceof ApiError && e.status !== 0
           ? e
           : new ApiError(0, "The connection was lost while uploading. Check the network and try again.");
       }

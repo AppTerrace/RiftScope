@@ -35,10 +35,11 @@ const variants: Record<Variant, string> = {
 };
 
 const sizes: Record<Size, string> = {
-  sm: "h-[26px] px-2 text-xs",
-  md: "h-8 px-3 text-sm",
-  icon: "size-8",
-  "icon-sm": "size-[26px]",
+  // On a touch screen (a coarse pointer) every size is a 44px target.
+  sm: "h-[26px] px-2 text-xs pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-sm",
+  md: "h-8 px-3 text-sm pointer-coarse:h-11 pointer-coarse:px-4",
+  icon: "size-8 pointer-coarse:size-11",
+  "icon-sm": "size-[26px] pointer-coarse:size-11",
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(

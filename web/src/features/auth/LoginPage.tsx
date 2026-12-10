@@ -138,7 +138,8 @@ export function LoginPage() {
   return (
     <div className="grid min-h-full bg-bg lg:grid-cols-[minmax(440px,1fr)_minmax(0,1.15fr)]">
       {/* ── Form column ─────────────────────────────────────────── */}
-      <div className="flex flex-col px-6 py-6 sm:px-12">
+      {/* The page's main landmark, and where "Skip to content" lands. */}
+      <main id="main" tabIndex={-1} className="flex flex-col px-6 py-6 focus:outline-none sm:px-12">
         <Wordmark />
 
         <div className="flex flex-1 items-center">
@@ -296,7 +297,7 @@ export function LoginPage() {
         <p className="font-mono text-2xs leading-relaxed text-fg-subtle uppercase">
           Sessions are recorded · Unauthorized testing is illegal
         </p>
-      </div>
+      </main>
 
       {/* ── Authorization chain ─────────────────────────────────── */}
       <aside

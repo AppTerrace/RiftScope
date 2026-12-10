@@ -1,4 +1,5 @@
 export * from "./Checkbox";
+export * from "./ConfirmAction";
 export * from "./CopyField";
 export * from "./Avatar";
 export * from "./Badge";

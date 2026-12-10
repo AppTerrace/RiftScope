@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { apiError, stubApi } from "@/test/harness";
-import { api, ApiError, licenseRefusal } from "./api";
+import { api, ApiError, licenseRefusal, UNREACHABLE } from "./api";
 
 const FEATURE = {
   code: "feature",
@@ -39,5 +39,30 @@ describe("api errors", () => {
     expect(licenseRefusal(await caught(api.get("/c")))).toBeNull();
     expect(licenseRefusal(new ApiError(409, "Conflict", { code: "feature", message: "x" }))).toBeNull();
     expect(licenseRefusal(new Error("network"))).toBeNull();
+  });
+});
+
+describe("api failures that are not the person's doing", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("says the server cannot be reached when no answer comes back", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
+    const failed = api.get("/projects").then(() => null, (e: unknown) => e);
+    expect(await failed).toBeInstanceOf(ApiError);
+    expect(await failed).toMatchObject({ status: 0, message: UNREACHABLE });
+  });
+
+  it("says a server fault as a sentence with what to do, and keeps a message the API wrote", async () => {
+    stubApi((_method, path) =>
+      path === "/bare"
+        ? new Response("Internal Server Error", { status: 500 })
+        : path === "/phrase"
+          ? apiError(502, "Bad Gateway")
+          : apiError(503, "The scanner is restarting; try again in a minute"),
+    );
+    const fault = "The server had a problem (error 500). Try again; if it keeps happening, tell your administrator.";
+    await expect(api.get("/bare")).rejects.toThrow(fault);
+    await expect(api.get("/phrase")).rejects.toThrow(fault.replace("500", "502"));
+    await expect(api.get("/said")).rejects.toThrow("The scanner is restarting; try again in a minute");
   });
 });

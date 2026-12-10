@@ -440,7 +440,7 @@ describe("ReportsPanel · what a person writes, and who tested", () => {
   it("lists a tester from the accounts that test", async () => {
     const { sent } = serve();
     renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "reports:generate"] });
-    await userEvent.click(await screen.findByRole("button", { name: "Edit testers" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add testers" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Testers" }));
     expect(dialog.getByRole("button", { name: "Add tester" })).toBeDisabled();
     await userEvent.click(dialog.getByRole("combobox", { name: "Add a tester" }));

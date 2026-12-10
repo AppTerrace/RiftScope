@@ -67,7 +67,9 @@ function StaffHome() {
   // null while it is being worked out: a placeholder stands in for it.
   const line = needs.isLoading
     ? null
-    : developer
+    : needs.failed
+      ? "Couldn't check what needs you: part of it could not be read."
+      : developer
       ? developerLine(needs.mine)
       : [count === 0 ? "Nothing needs you right now." : `${plural(count, "thing")} need${count === 1 ? "s" : ""} you.`, closing]
           .filter(Boolean)
@@ -103,7 +105,7 @@ function StaffHome() {
         }
       />
       <PageBody className="space-y-5">
-        <NeedsYou items={needs.items} isLoading={needs.isLoading} />
+        <NeedsYou items={needs.items} isLoading={needs.isLoading} failed={needs.failed} />
 
         {developer ? (
           <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">

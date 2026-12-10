@@ -108,7 +108,7 @@ export function ScanPage() {
     return (
       <PageBody>
         <ErrorState
-          title="Scan not found"
+          title={(query.error as ApiError | null)?.status === 404 || !query.isError ? "Scan not found" : "Couldn't open this scan"}
           message={(query.error as ApiError | null)?.message}
           onRetry={() => void query.refetch()}
         />
@@ -466,7 +466,7 @@ function RunState({ scan }: { scan: ScanPageData }) {
   return (
     <>
       {ended && <EndedNotice scan={scan} again={false} />}
-      {incomplete > 0 && !scan.partial_reason && <IncompleteNotice count={incomplete} />}
+      {incomplete > 0 && !scan.partial_reason && <IncompleteNotice count={incomplete} scanId={scan.id} />}
       {scan.status === "blocked" && <BlockedNotice reasons={scan.blocked_reasons} />}
       {scan.status === "rejected" && (
         <div role="status" className="rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
@@ -634,6 +634,7 @@ function PlanTab({ scan, windowEnd }: { scan: ScanPageData; windowEnd?: string |
           {note}
         </blockquote>
       )}
+      <h2 className="sr-only">The plan</h2>
       <PlanSummary plan={scan.plan} destructive={scan.destructive} windowEnd={windowEnd} />
       <PlanDetails scan={scan} />
       <PlanNotesSection notes={scan.plan.notes ?? []} />

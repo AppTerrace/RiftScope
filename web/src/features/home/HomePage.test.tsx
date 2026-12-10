@@ -232,6 +232,18 @@ describe("HomePage · a tester", { timeout: 20_000 }, () => {
   });
 });
 
+describe("HomePage · when what waits cannot be read", { timeout: 20_000 }, () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("says so with a way to try again, not that nothing needs them", async () => {
+    stubApi(() => new Response("Internal Server Error", { status: 500 }));
+    home("Tester");
+    expect(await screen.findByText("Couldn't check what needs you")).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Retry" }).length).toBeGreaterThan(0);
+  });
+});
+
 describe("HomePage · a lead", { timeout: 20_000 }, () => {
   afterEach(() => vi.unstubAllGlobals());
 

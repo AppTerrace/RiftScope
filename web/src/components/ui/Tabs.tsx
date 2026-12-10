@@ -28,7 +28,7 @@ export const TabsTrigger = forwardRef<
     <TabsPrimitive.Trigger
       ref={ref}
       className={cn(
-        "inline-flex h-9 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2.5 text-sm text-fg-muted",
+        "inline-flex h-9 pointer-coarse:h-11 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2.5 text-sm text-fg-muted",
         "transition-colors duration-[var(--dur-fast)] hover:text-fg",
         "focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_2px_color-mix(in_srgb,var(--ring)_45%,transparent)]",
         "data-[state=active]:border-fg data-[state=active]:font-medium data-[state=active]:text-fg",
@@ -48,6 +48,17 @@ export const TabsTrigger = forwardRef<
 
 export const TabsContent = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<typeof TabsPrimitive.Content>>(
   function TabsContent({ className, ...props }, ref) {
-    return <TabsPrimitive.Content ref={ref} className={cn("focus-visible:outline-none", className)} {...props} />;
+    // The panel is a stop of the Tab key (Radix gives it tabindex 0), so it
+    // shows where the focus is like any other stop.
+    return (
+      <TabsPrimitive.Content
+        ref={ref}
+        className={cn(
+          "rounded-[var(--radius-sm)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ring)]",
+          className,
+        )}
+        {...props}
+      />
+    );
   },
 );

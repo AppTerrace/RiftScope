@@ -160,11 +160,22 @@ export function EndedNotice({ scan, again = true }: { scan: Scan; again?: boolea
 }
 
 /** Checks that broke off, where the run gives no reason of its own. */
-export function IncompleteNotice({ count }: { count: number }) {
+export function IncompleteNotice({ count, scanId }: { count: number; scanId: string }) {
   return (
     <p role="status" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-xs text-fg">
-      {count} check{count !== 1 ? "s" : ""} did not finish, so this result is incomplete. See Coverage.
+      {count} check{count !== 1 ? "s" : ""} did not finish, so this result is incomplete. See{" "}
+      <CoverageLink scanId={scanId} />.
     </p>
+  );
+}
+
+/** Coverage is the first table of the Requests tab: the notices that send a
+ *  reader there link to it rather than name a place to find. */
+function CoverageLink({ scanId }: { scanId: string }) {
+  return (
+    <Link to={`/scans/${scanId}?tab=requests`} className="font-medium underline underline-offset-2">
+      Coverage
+    </Link>
   );
 }
 
@@ -190,9 +201,25 @@ export function PartialNotice({ scan }: { scan: Scan }) {
         </InfoTip>
       </div>
       <p className="mt-1 text-xs text-fg-muted">
-        {sum.total > 0 && sum.done < sum.total
-          ? `${sum.done.toLocaleString()} of ${sum.total.toLocaleString()} checks finished. The others are marked in Coverage.`
-          : "This run did not finish its plan. See Coverage."}
+        {sum.total > 0 && sum.done < sum.total ? (
+          <>
+            {sum.done.toLocaleString()} of {sum.total.toLocaleString()} checks finished. The others are marked in{" "}
+            <CoverageLink scanId={scan.id} />.
+          </>
+        ) : sum.total > 0 ? (
+          // Every check ran to its end, so Coverage has nothing to mark: what
+          // was left undone is around the checks (pages not read or drawn, a
+          // sign-in that did not hold). Why is the administrator's to read.
+          <>
+            All {sum.total.toLocaleString()} checks finished, but the run could not do everything its plan set out
+            around them, so it may have seen less of the target.{" "}
+            {can(RUN_DETAILS_PERMISSION) ? "The ⓘ says what the run recorded." : "An administrator can see why."}
+          </>
+        ) : (
+          <>
+            This run did not finish its plan. See <CoverageLink scanId={scan.id} />.
+          </>
+        )}
       </p>
     </div>
   );
@@ -237,7 +264,8 @@ export function ScanStats({ scan }: { scan: Scan }) {
     <div
       role="group"
       aria-label="This run in numbers"
-      className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border sm:grid-cols-5"
+      // Five numbers in two columns: the fifth takes the whole last row.
+      className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border sm:grid-cols-5 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1"
     >
       <Stat label="Findings" value={scan.findings_total} />
       <Stat label="New" value={scan.findings_new} tone={scan.findings_new > 0 ? "danger" : undefined} />
@@ -296,7 +324,7 @@ export function ScanFindings({
   return (
     <section aria-label="Findings from this scan">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="label-mono">Findings from this scan</h3>
+        <h2 className="label-mono">Findings from this scan</h2>
         {onFilter && all.length > 0 && (
           <Segmented<FindingFilter>
             label="Show findings"
@@ -577,7 +605,15 @@ export function RequestLog({
             <span className="text-right">Status</span>
             <span className="text-right">ms</span>
           </div>
-          <div ref={box} className="max-h-80 divide-y divide-border overflow-auto overscroll-contain">
+          <div
+            ref={box}
+            // A scroll box takes the keyboard's focus, so its rows can be read without a mouse.
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+            tabIndex={0}
+            role="group"
+            aria-label="Requests sent"
+            className="max-h-80 divide-y divide-border overflow-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ring)]"
+          >
             {rows.map((r) => {
               const u = new URL(r.url);
               return (

@@ -166,7 +166,11 @@ export function ReportsPage() {
             <EmptyState
               icon={FileText}
               title="No reports yet"
-              description={canGenerate ? "Generate one from a project's stored findings." : "Reports are generated from a project."}
+              description={
+                canGenerate
+                  ? "Generate one from a project's stored findings."
+                  : "None is ready for you to read. A Lead or Tester generates them from a project."
+              }
               action={
                 canGenerate ? (
                   generateButton

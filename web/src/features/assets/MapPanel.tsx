@@ -287,13 +287,13 @@ function Summary({ map }: { map: TargetMap }) {
   const left = Object.entries(map.left_out).filter(([, count]) => count > 0);
   return (
     <div className="space-y-1 border-b border-border px-3.5 py-2.5">
-      <dl aria-label="How the map stands" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-muted">
+      <ul aria-label="How the map stands" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-fg-muted">
         {c.places > 0 && (
           <>
             <Count n={c.places} label={c.places === 1 ? "place" : "places"} />
             <Count n={c.tested} label="tested" />
-            <div className="flex items-center gap-1.5">
-              <Count n={c.untested} label="untested" />
+            <li className="flex items-center gap-1.5">
+              <CountWords n={c.untested} label="untested" />
               {reasons.length > 0 && (
                 <InfoTip label="About untested places" title="Not tested, by reason" side="bottom" align="start">
                   <ul className="space-y-1">
@@ -305,22 +305,22 @@ function Summary({ map }: { map: TargetMap }) {
                   </ul>
                 </InfoTip>
               )}
-            </div>
+            </li>
             {c.unknown > 0 && (
-              <div className="flex items-center gap-1.5">
-                <Count n={c.unknown} label="with no record" />
+              <li className="flex items-center gap-1.5">
+                <CountWords n={c.unknown} label="with no record" />
                 <InfoTip label="About places with no record" side="bottom" align="start">
                   <p>
                     The run these places come from kept no coverage ledger, so nothing says whether a test got
                     through at them. A newer run records it.
                   </p>
                 </InfoTip>
-              </div>
+              </li>
             )}
           </>
         )}
         <Count n={c.findings} label={c.findings === 1 ? "open finding" : "open findings"} />
-      </dl>
+      </ul>
       {left.length > 0 && (
         <p className="text-xs text-fg-subtle">
           Past the size of one map:{" "}
@@ -331,12 +331,21 @@ function Summary({ map }: { map: TargetMap }) {
   );
 }
 
-function Count({ n: count, label }: { n: number; label: string }) {
+/** A number and what it counts, read together: "12 places". */
+function CountWords({ n: count, label }: { n: number; label: string }) {
   return (
-    <div className="flex items-baseline gap-1">
-      <dd className="font-mono font-medium text-fg tabular-nums">{n(count)}</dd>
-      <dt>{label}</dt>
-    </div>
+    <span className="flex items-baseline gap-1">
+      <span className="font-mono font-medium text-fg tabular-nums">{n(count)}</span>
+      <span>{label}</span>
+    </span>
+  );
+}
+
+function Count(props: { n: number; label: string }) {
+  return (
+    <li>
+      <CountWords {...props} />
+    </li>
   );
 }
 

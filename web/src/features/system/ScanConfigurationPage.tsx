@@ -4,6 +4,7 @@ import { type ReactNode, useRef, useState } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
+  ConfirmAction,
   Badge,
   Button,
   Checkbox,
@@ -819,9 +820,16 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
                   )}
                 </span>
                 {canManage && n.source === "uploaded" && (
-                  <Button size="sm" variant="ghost" loading={remove.isPending} onClick={() => remove.mutate()}>
-                    <Trash2 /> Remove
-                  </Button>
+                  <ConfirmAction
+                    title="Remove the uploaded templates?"
+                    description="Every scan from now on runs without them (or with the vendor's set, where there is one). To use them again the archive has to be uploaded again. Findings they already produced are kept."
+                    confirmLabel="Remove templates"
+                    onConfirm={() => remove.mutate()}
+                  >
+                    <Button size="sm" variant="ghost" loading={remove.isPending}>
+                      <Trash2 /> Remove
+                    </Button>
+                  </ConfirmAction>
                 )}
               </div>
             ) : (
@@ -945,12 +953,15 @@ function SecurityHeaderRulesPanel({ canManage }: { canManage: boolean }) {
     onError: (e) => toast("Couldn't update", { tone: "error", description: (e as ApiError).message }),
   });
   const reset = useMutation({
-    mutationFn: (header: string) => api.del(`/system/scan-header-rules/${header}`),
-    onSuccess: () => {
+    // One request for both: a vendor's rule goes back to its default, a rule of
+    // this install's own (or one the vendor dropped) is deleted. The toast says which.
+    mutationFn: ({ header }: { header: string; deleted?: boolean }) => api.del(`/system/scan-header-rules/${header}`),
+    onSuccess: (_done, { deleted }) => {
       invalidate();
-      toast("Reset to default", { tone: "success" });
+      toast(deleted ? "Rule deleted" : "Reset to default", { tone: "success" });
     },
-    onError: (e) => toast("Couldn't reset", { tone: "error", description: (e as ApiError).message }),
+    onError: (e, { deleted }) =>
+      toast(deleted ? "Couldn't delete the rule" : "Couldn't reset", { tone: "error", description: (e as ApiError).message }),
   });
 
   // The vendor changed a field this install had changed: keep ours (saving the
@@ -1057,14 +1068,16 @@ function SecurityHeaderRulesPanel({ canManage }: { canManage: boolean }) {
                     )}
                   </div>
                   {canManage && rule.origin === "retired" && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`Delete ${rule.header}`}
-                      onClick={() => reset.mutate(rule.header)}
+                    <ConfirmAction
+                      title={`Delete the rule for ${rule.header}?`}
+                      description="Scans stop checking this header from the next one on. Findings it already produced are kept."
+                      confirmLabel="Delete rule"
+                      onConfirm={() => reset.mutate({ header: rule.header, deleted: true })}
                     >
-                      <Trash2 />
-                    </Button>
+                      <Button size="sm" variant="ghost" aria-label={`Delete ${rule.header}`}>
+                        <Trash2 />
+                      </Button>
+                    </ConfirmAction>
                   )}
                   {canManage && rule.origin !== "retired" && (
                     <span className="flex items-center gap-1.5">
@@ -1087,20 +1100,22 @@ function SecurityHeaderRulesPanel({ canManage }: { canManage: boolean }) {
                           size="sm"
                           variant="ghost"
                           aria-label={`Reset ${rule.header}`}
-                          onClick={() => reset.mutate(rule.header)}
+                          onClick={() => reset.mutate({ header: rule.header })}
                         >
                           <RotateCcw />
                         </Button>
                       )}
                       {rule.origin === "custom" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`Delete ${rule.header}`}
-                          onClick={() => reset.mutate(rule.header)}
+                        <ConfirmAction
+                          title={`Delete the rule for ${rule.header}?`}
+                          description="Scans stop checking this header from the next one on. Findings it already produced are kept."
+                          confirmLabel="Delete rule"
+                          onConfirm={() => reset.mutate({ header: rule.header, deleted: true })}
                         >
-                          <Trash2 />
-                        </Button>
+                          <Button size="sm" variant="ghost" aria-label={`Delete ${rule.header}`}>
+                            <Trash2 />
+                          </Button>
+                        </ConfirmAction>
                       )}
                     </span>
                   )}

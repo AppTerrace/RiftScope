@@ -326,6 +326,19 @@ describe("where the rules come from", () => {
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });
 
+  it("asks before it deletes a rule", async () => {
+    const { calls } = serveHeaders([{ ...CSP, enabled: false, origin: "retired", default: null, drift: [] }]);
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=headers" });
+    await userEvent.click(await screen.findByRole("button", { name: "Delete content-security-policy" }));
+    const question = within(screen.getByRole("dialog", { name: "Delete the rule for content-security-policy?" }));
+    await userEvent.click(question.getByRole("button", { name: "Cancel" }));
+    expect(calls.some((c) => c.startsWith("DELETE"))).toBe(false);
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete content-security-policy" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete rule" }));
+    await vi.waitFor(() => expect(calls.some((c) => c.startsWith("DELETE /system/scan-header-rules/"))).toBe(true));
+  });
+
   it("says when an upload hides the vendor's Nuclei templates", async () => {
     const vendor = { kind: "package", version: "2026.11.10.1", released_at: "2026-11-10", count: 4210 };
     stubApi((_method, path) => {

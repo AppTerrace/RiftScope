@@ -58,6 +58,27 @@ function errorMessage(detail: unknown, fallback: string): string {
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
+/** The server could not be reached at all (offline, a proxy down, the API
+ *  stopped): `fetch` throws instead of answering. */
+export const UNREACHABLE = "Can't reach the server. Check your connection, then try again.";
+
+/** A fault of the server's own (5xx) that came with no words of its own: said
+ *  plainly, with what to do, in place of "Internal Server Error". */
+export function serverFault(status: number): string {
+  return `The server had a problem (error ${status}). Try again; if it keeps happening, tell your administrator.`;
+}
+
+/** What a failed answer says. A 5xx that carries only the web server's bare
+ *  status line ("Internal Server Error", "Bad Gateway") says it in words. */
+function failureMessage(status: number, detail: unknown): string {
+  const bare =
+    detail == null ||
+    (typeof detail === "string" &&
+      /^(internal server error|bad gateway|service unavailable|gateway time-?out)$/i.test(detail.trim()));
+  if (status >= 500 && bare) return serverFault(status);
+  return errorMessage(detail, Array.isArray(detail) ? "Request failed" : `Request failed (${status})`);
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   return (await send<T>(method, path, body)).data;
 }
@@ -80,14 +101,20 @@ async function sendBody<T>(
   if (!SAFE.has(method)) headers["X-RiftScope-CSRF"] = "1";
   if (contentType) headers["Content-Type"] = contentType;
 
-  const res = await fetch(`/api${path}`, { method, headers, credentials: "same-origin", body });
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, { method, headers, credentials: "same-origin", body });
+  } catch (e) {
+    // An aborted request is the caller's own doing: it is passed on as it is.
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new ApiError(0, UNREACHABLE, e);
+  }
 
   if (res.status === 204) return { data: undefined as T, headers: res.headers };
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (!res.ok) {
     const detail: unknown = data?.detail;
-    const fallback = Array.isArray(detail) ? "Request failed" : `Request failed (${res.status})`;
-    throw new ApiError(res.status, errorMessage(detail, fallback), detail);
+    throw new ApiError(res.status, failureMessage(res.status, detail), detail);
   }
   return { data: data as T, headers: res.headers };
 }

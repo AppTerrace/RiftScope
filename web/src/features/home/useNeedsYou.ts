@@ -88,7 +88,14 @@ export const failedFixes = (rows: readonly RetestedFinding[]) => rows.filter((f)
  *  that was rejected, findings to triage, claimed fixes to retest, the next
  *  round of a pentest; and for a developer, fixes that failed their retest
  *  first, then everything assigned to them. A client viewer has no queue. */
-export function useNeedsYou(): { items: NeedItem[]; isLoading: boolean; mine: MineCounts } {
+export function useNeedsYou(): {
+  items: NeedItem[];
+  isLoading: boolean;
+  mine: MineCounts;
+  /** A source of the list could not be read: what it shows is not all of it,
+   *  and an empty list is not "nothing needs you". */
+  failed?: { error: unknown; refetch: () => void };
+} {
   const { user, can } = useAuth();
   const now = useNow(true, 60_000);
   const developer = user?.role === "Developer";
@@ -407,7 +414,25 @@ export function useNeedsYou(): { items: NeedItem[]; isLoading: boolean; mine: Mi
     approvals.isLoading ||
     (canFindings && views.isPending) ||
     (hasMine && mine.isPending);
-  return { items, isLoading, mine: counts };
+  // What could not be read, first of the sources the list is made from.
+  const broken = [
+    approvals.failed,
+    can("targets:read") && scans.isError ? scans : undefined,
+    canFindings && views.isError ? views : undefined,
+    hasMine && mine.isError ? mine : undefined,
+  ].find((q) => !!q);
+  const unread = broken
+    ? {
+        error: broken.error as unknown,
+        refetch: () => {
+          void approvals.failed?.refetch();
+          if (scans.isError) void scans.refetch();
+          if (views.isError) void views.refetch();
+          if (mine.isError) void mine.refetch();
+        },
+      }
+    : undefined;
+  return { items, isLoading, mine: counts, failed: unread };
 }
 
 /** The decisions that wait for someone else: a plan or schedule of theirs

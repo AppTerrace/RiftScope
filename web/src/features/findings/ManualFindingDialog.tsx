@@ -117,6 +117,10 @@ export function ManualFindingDialog({
 
   const set = (k: keyof typeof form, v: string) => setForm((f) => ({ ...f, [k]: v }));
   const valid = form.target_id && form.title.trim();
+  // Text typed here that closing would throw away (a choice of target or
+  // severity is not work to lose).
+  const TEXT = ["title", "description", "evidence", "endpoint", "param", "cwe", "cve", "cvss4_vector"] as const;
+  const dirty = TEXT.some((k) => form[k].trim() !== (blank[k] ?? "").trim());
   const vector = form.cvss4_vector.trim();
 
   // Recording a finding is findings:write; readers and triagers would only get a 403.
@@ -135,6 +139,7 @@ export function ManualFindingDialog({
         style={{ maxWidth: "36rem" }}
         title="New finding"
         description="Record a finding from hands-on testing the scanner can't do."
+        dirty={dirty && !create.isPending}
         footer={
           <>
             <DialogClose asChild>
@@ -148,7 +153,7 @@ export function ManualFindingDialog({
       >
         <div className="space-y-3">
           {!fixedTarget && (
-            <Field id="mf-target" label="Target" hint={targets.isSuccess && groups.length === 0 ? "No open project has a target" : undefined}>
+            <Field id="mf-target" label="Target" hint={targets.isSuccess && groups.length === 0 ? "No open project has a target. Add one on its project first." : undefined}>
               <Select value={form.target_id} onValueChange={(v) => set("target_id", v)}>
                 <SelectTrigger id="mf-target">
                   <SelectValue placeholder={targets.isPending ? "Loading targets…" : "Select a target"} />

@@ -155,7 +155,7 @@ export function TargetPage() {
     return (
       <PageBody>
         <ErrorState
-          title="Target not found"
+          title={(query.error as ApiError | null)?.status === 404 || !query.isError ? "Target not found" : "Couldn't open this target"}
           message={(query.error as ApiError | null)?.message}
           onRetry={() => void query.refetch()}
         />
@@ -485,8 +485,13 @@ function HeaderChip({
 
 /** A tab's count, as the kit's TabsTrigger shows one, with thousands separated. */
 function TabCount({ n }: { n: number | undefined }) {
+  // The space is for the tab's text ("Findings 3", not "Findings3"): the
+  // gap between the two is drawn by the tab's own layout.
   return n === undefined ? null : (
-    <span className="font-mono text-2xs text-fg-subtle tabular-nums">{n.toLocaleString()}</span>
+    <>
+      {" "}
+      <span className="font-mono text-2xs text-fg-subtle tabular-nums">{n.toLocaleString()}</span>
+    </>
   );
 }
 

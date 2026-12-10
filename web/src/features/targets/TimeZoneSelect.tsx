@@ -24,7 +24,7 @@ export function TimeZoneSelect({
       id={id}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className={cn(inputClass, "font-mono text-xs", className)}
+      className={cn(inputClass, "font-mono text-xs pointer-coarse:h-11", className)}
     >
       {zones.map((zone) => (
         <option key={zone} value={zone}>

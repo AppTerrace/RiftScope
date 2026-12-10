@@ -14,6 +14,8 @@ import {
   Segmented,
   StatusDot,
 } from "@/components/ui";
+import { Link } from "react-router-dom";
+
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -254,7 +256,25 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
                 >
                   <Check /> Approve letter
                 </Button>
-                {!mayApprove && <p className="mt-2 text-xs text-fg-muted">{LETTER_REVIEWER}</p>}
+                {!mayApprove && (
+                  <p className="mt-2 text-xs text-fg-muted">
+                    {LETTER_REVIEWER} They find it under{" "}
+                    <Link to="/approvals?kind=letter" className="text-accent-text underline underline-offset-2">
+                      Approvals
+                    </Link>
+                    .
+                    {can("users:manage") && (
+                      <>
+                        {" "}
+                        Nobody else to ask?{" "}
+                        <Link to="/admin/users" className="text-accent-text underline underline-offset-2">
+                          Add a Lead or Admin
+                        </Link>
+                        .
+                      </>
+                    )}
+                  </p>
+                )}
               </>
             )}
           </div>

@@ -137,7 +137,7 @@ describe("ReportsPage", () => {
   it("points to a project when there is no report yet", async () => {
     page([]);
     expect(await screen.findByText("No reports yet")).toBeInTheDocument();
-    expect(screen.getByText("Reports are generated from a project.")).toBeInTheDocument();
+    expect(screen.getByText("None is ready for you to read. A Lead or Tester generates them from a project.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open projects" })).toHaveAttribute("href", "/projects");
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });

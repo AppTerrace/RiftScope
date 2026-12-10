@@ -10,6 +10,7 @@ export function NotFoundPage() {
   useDocumentTitle("Not found");
   return (
     <PageBody>
+      <h1 className="sr-only">Page not found</h1>
       <Panel>
         <EmptyState
           icon={SearchX}

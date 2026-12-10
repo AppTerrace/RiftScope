@@ -165,9 +165,44 @@ function liftWords(state: TargetState, canFix: (permission: string) => boolean, 
       return canFix("projects:manage") ? "Move its project's window." : `Ask ${who} to move its project's window.`;
     case "not_marked_ready":
       return canFix("targets:manage") ? "Mark it ready on its page." : `Ask ${who} to mark it ready.`;
+    case "letter_in_review":
+      return "A second Lead or Admin approves the letter.";
     default:
       return canFix("projects:manage") ? "" : `Ask ${who}.`;
   }
+}
+
+/** Where whoever may lift it does so: the page a greyed target sends them to,
+ *  so the answer is a link and not a place to remember. */
+function liftLink(
+  state: TargetState,
+  t: Pick<TargetRow, "id" | "project_id">,
+  canFix: (permission: string) => boolean,
+): { to: string; label: string } | null {
+  switch (state.key) {
+    case "needs_verification":
+      return canFix("targets:verify") ? { to: `/targets/${t.id}?tab=settings`, label: "Open its verification" } : null;
+    case "not_marked_ready":
+      return canFix("targets:manage") ? { to: `/targets/${t.id}?tab=settings`, label: "Open its page to mark it ready" } : null;
+    case "project_draft":
+      return canFix("projects:manage") ? { to: `/projects/${t.project_id}`, label: "Open its project" } : null;
+    case "outside_window":
+      return canFix("projects:manage") ? { to: `/projects/${t.project_id}`, label: "Open its project" } : null;
+    // Whoever may approve finds the letter under Approvals; for its uploader the page says who can.
+    case "letter_in_review":
+      return canFix("targets:verify") ? { to: "/approvals?kind=letter", label: "Open the letters to approve" } : null;
+    default:
+      return null;
+  }
+}
+
+/** The gate's reason, unless it only says the state again ("Not marked
+ *  ready: Target is not marked ready"). */
+function reasonBeyond(state: TargetState): string {
+  // The letter is what it waits for: the gate's first reason is about a later step.
+  if (state.key === "letter_in_review") return "A second Lead or Admin approves it";
+  const reason = state.reasons[0] ?? "";
+  return reason && !reason.toLowerCase().includes(state.label.toLowerCase()) ? reason : "";
 }
 
 function WhatToTest({
@@ -277,6 +312,8 @@ function WhatToTest({
                 const can_ = state.key === "ready";
                 const who = whoCanAllow(people.data, pic.get(t.project_id));
                 const lift = can_ ? "" : liftWords(state, can, who);
+                const fix = can_ ? null : liftLink(state, t, can);
+                const reason = can_ ? "" : reasonBeyond(state);
                 return (
                   <li key={t.id}>
                     <label
@@ -303,8 +340,14 @@ function WhatToTest({
                         {!can_ && (
                           <span id={`why-${t.id}`} className="mt-0.5 block text-xs text-sev-medium">
                             {state.label}
-                            {state.reasons[0] && state.reasons[0] !== state.label ? `: ${state.reasons[0]}` : ""}
-                            {lift && <span className="block text-fg-muted">{lift}</span>}
+                            {reason ? `: ${reason}` : ""}
+                            {fix ? (
+                              <Link to={fix.to} className="block w-fit text-accent-text underline underline-offset-2">
+                                {fix.label}
+                              </Link>
+                            ) : (
+                              lift && <span className="block text-fg-muted">{lift}</span>
+                            )}
                           </span>
                         )}
                       </span>

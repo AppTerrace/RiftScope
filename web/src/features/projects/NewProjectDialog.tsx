@@ -125,7 +125,17 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
 
   const windowError = windowProblem(form.window_start, form.window_end);
   // Why Create is not available yet, said beside it.
-  const blocker = !form.organization_id ? "Pick an organization" : !form.name.trim() ? "Name the project" : null;
+  const blocker = !form.organization_id
+    ? adding
+      ? orgName
+        ? `Add “${orgName}” first: press Add`
+        : "Name the organization, then Add"
+      : "Pick an organization"
+    : !form.name.trim()
+      ? "Name the project"
+      : null;
+  // Something typed that closing would throw away.
+  const dirty = !!(orgName || form.name.trim() || form.description.trim() || form.pic.trim());
 
   function onSubmit(ev: FormEvent) {
     ev.preventDefault();
@@ -143,6 +153,7 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
     <DialogContent
       title="New project"
       description="It starts as a draft: the signed RoE activates it."
+      dirty={dirty && !create.isPending}
       footer={
         <>
           {blocker && <span className="mr-auto text-xs text-fg-muted">{blocker}</span>}

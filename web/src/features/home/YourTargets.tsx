@@ -1,8 +1,9 @@
 import { useQueries } from "@tanstack/react-query";
-import { Crosshair } from "lucide-react";
+import { Crosshair, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { EmptyState, ErrorState, Panel, PanelHeader, Table, TableSkeleton, Tbody, Td, Th, Thead, Tr } from "@/components/ui";
+import { Button, EmptyState, ErrorState, Panel, PanelHeader, Table, TableSkeleton, Tbody, Td, Th, Thead, Tr } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { targetPath } from "@/lib/nav";
 import { targetState } from "@/lib/targetState";
@@ -27,7 +28,9 @@ const risk = (t: TargetSummary) =>
  *  can be scanned now. Ready ones first, most at risk first. */
 export function YourTargets({ projects, scans }: { projects: Project[] | undefined; scans: ScanRow[] | undefined }) {
   const now = useNow(true, 60_000);
+  const { can } = useAuth();
   const current = (projects ?? []).filter((p) => p.status !== "closed");
+  const only = current.length === 1 ? current[0] : undefined;
   // The project page's own list: it carries each target's open findings.
   const lists = useQueries({
     queries: current.map((p) => ({
@@ -69,7 +72,25 @@ export function YourTargets({ projects, scans }: { projects: Project[] | undefin
         <EmptyState
           icon={Crosshair}
           title="No targets yet"
-          description="Targets are added to a project."
+          description={current.length === 0 ? "Start with a project: targets are added to it." : "Targets are added to a project."}
+          // The next step is one click away: a first project, or the one that waits for targets.
+          action={
+            current.length === 0 ? (
+              can("projects:manage") ? (
+                <Button asChild size="sm" variant="primary">
+                  <Link to="/projects?new=1">
+                    <Plus /> New project
+                  </Link>
+                </Button>
+              ) : undefined
+            ) : (
+              <Button asChild size="sm">
+                <Link to={only ? `/projects/${only.id}?tab=targets` : "/projects"}>
+                  {only ? `Open ${only.name}` : "Open projects"}
+                </Link>
+              </Button>
+            )
+          }
           className="py-10"
         />
       ) : (

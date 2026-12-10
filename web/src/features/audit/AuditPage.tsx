@@ -430,7 +430,7 @@ function AuditRow({ entry: e }: { entry: NamedAuditEntry }) {
       </Td>
       <Td className="text-right">
         <Tooltip content={`${absoluteTime(e.created_at)} · hash ${e.hash.slice(0, 12)}…`}>
-          <button type="button" className="cursor-default font-mono text-xs text-fg-muted tabular-nums">
+          <button type="button" className="-my-1 cursor-default py-1 font-mono text-xs text-fg-muted tabular-nums">
             {stamp(e.created_at)}
           </button>
         </Tooltip>

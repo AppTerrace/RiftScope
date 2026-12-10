@@ -240,8 +240,11 @@ describe("TargetVerificationPanel", () => {
     expect(screen.getAllByText("Letter in review").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Approve letter" })).toBeDisabled();
     expect(
-      screen.getByText("A second Lead or Admin approves it: not whoever uploaded the letter or registered its targets."),
+      screen.getByText(/A second Lead or Admin approves it: not whoever uploaded the letter or registered its targets\./),
     ).toBeInTheDocument();
+    // Where that person finds it; adding one is offered only to whoever manages users.
+    expect(screen.getByRole("link", { name: "Approvals" })).toHaveAttribute("href", "/approvals?kind=letter");
+    expect(screen.queryByRole("link", { name: "Add a Lead or Admin" })).not.toBeInTheDocument();
     expect(calls).not.toContain("POST /targets/t1/verify/letter/approve");
   });
 
