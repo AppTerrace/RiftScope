@@ -187,6 +187,9 @@ class ScanScheduleOut(BaseModel):
     second_approver_required: bool
     # Why the standing approval does not hold right now ("" = it holds).
     approval_problem: str
+    # The Watch recipe that made it (app/scanning/watch.py); None for a
+    # schedule a person made by hand.
+    watch: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -224,6 +227,41 @@ class ScanPresetOut(BaseModel):
     options: dict
     created_at: datetime
     updated_at: datetime
+
+
+class WatchIn(BaseModel):
+    """Switch Watch on for a target. The zone is the one the weekly run's
+    time of day is in ("02:00 on Monday" where the reader is)."""
+
+    timezone: str = Field(default="UTC", min_length=1, max_length=64)
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, v: str) -> str:
+        from app.scanning import schedules
+
+        v = v.strip()
+        schedules.zone(v)  # ValueError for a name that is not a zone
+        return v
+
+
+class WatchOut(BaseModel):
+    """Whether a target is watched, and how that stands."""
+
+    target_id: _uuid.UUID
+    # off | awaiting_approval | active | paused (app/scanning/watch.py).
+    state: str
+    # The recipe that made the schedules; None while Watch is off.
+    recipe: str | None
+    # What the recipe for this target sets up, in a few words.
+    recipe_label: str
+    # Why Watch cannot be switched on for this target ("" = it can).
+    unavailable: str
+    # The schedules Watch made, as the schedule list shows them.
+    schedules: list[ScanScheduleOut]
+    # Some enabled channel is told when a scan finishes or a finding comes
+    # back, and the edition sends notifications.
+    notifies: bool
 
 
 # ── Area A: schedules across the targets a reader can see ───────────────────

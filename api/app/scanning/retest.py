@@ -1207,6 +1207,7 @@ def _finish(
                 if reproduced:
                     finding.times_seen += 1
                     finding.last_seen_at = now
+                    finding.feed_matched_at = None  # seen: not from the feed alone
             out["applied"] = True
         out["status"] = finding.status.value
         out.update(sent.as_dict())

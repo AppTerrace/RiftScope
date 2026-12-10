@@ -4317,6 +4317,8 @@ def _refresh(
         existing.last_scan_id = scan_id
     existing.times_seen += 1
     existing.last_seen_at = now
+    # Seen by a scan or a build: no longer known from the feed alone.
+    existing.feed_matched_at = None
     if authenticated is False:
         existing.seen_authenticated = False  # visible without a session
     elif authenticated and existing.seen_authenticated is None:

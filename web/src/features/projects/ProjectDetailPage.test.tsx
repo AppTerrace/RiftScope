@@ -353,6 +353,21 @@ describe("ProjectDetailPage", () => {
     expect(calls).not.toContain("GET /projects/p1/assets");
   });
 
+  it("marks the targets that are watched, and how each watch stands", async () => {
+    serve(project(), {
+      targets: [
+        summary("t1", "shop.example", { watch: "active" }),
+        summary("t2", "api.example", { watch: "awaiting_approval" }),
+        summary("t3", "www.example"),
+      ],
+    });
+    renderPage(ALL_READ, "targets");
+    const row = async (name: string) => within((await screen.findByRole("link", { name })).closest("tr")!);
+    expect((await row("shop.example")).getByRole("img", { name: "Watched" })).toBeInTheDocument();
+    expect((await row("api.example")).getByRole("img", { name: "Watch awaiting approval" })).toBeInTheDocument();
+    expect((await row("www.example")).queryByRole("img", { name: /Watch/ })).not.toBeInTheDocument();
+  });
+
   it("opens on the overview, sums up the settings there, and shows them under a tab of their own", async () => {
     serve(project({ allow_port_scan: true, allow_private_ips: true }));
     renderPage(["projects:read", "projects:manage"]);

@@ -983,6 +983,12 @@ class Finding(TimestampMixin, Base):
     known_exploited: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # Set when no run saw this finding: a newer CVE feed was held against a
+    # version RiftScope already had on record (a library of an app's newest
+    # build, a banner the newest scan noted), with no request to the target
+    # (app/scanning/rematch.py). Cleared the first time a scan or a build
+    # reports it, which makes it an observation like any other.
+    feed_matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     assignee_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -2263,6 +2269,10 @@ class ScanSchedule(TimestampMixin, Base):
     # request estimate (app/scanning/plan_basis.py). A firing whose plan no
     # longer matches clears the approval. None: approved before this was kept.
     approved_basis: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # The Watch recipe that made this schedule (app/scanning/watch.py); None
+    # for one a person made by hand. Switching Watch off removes the schedules
+    # that carry it and no other.
+    watch: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     target: Mapped[Target] = relationship()
 
@@ -2306,6 +2316,12 @@ class NotificationChannel(TimestampMixin, Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)  # webhook | email
+    # How a webhook's body is laid out: "plain" (RiftScope's own document,
+    # signed when the channel has a secret), "slack" or "teams" (the body
+    # those services' incoming webhooks display). See app/notify.py.
+    format: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="plain", server_default="plain"
+    )
     url: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
     recipients: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     secret_enc: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
@@ -2493,6 +2509,31 @@ class MethodologyMark(TimestampMixin, Base):
     )
 
     marker: Mapped["User | None"] = relationship(lazy="joined")
+
+
+class CveFeedRematch(Base):
+    """One pass of a CVE feed over the versions already on record
+    (app/scanning/rematch.py): which feed, when, and what it came to. A feed
+    is passed once: its row is what says so, and a pass that has not reached
+    its end (``finished_at`` is null) is taken up where it stopped
+    (``counts["after"]``: the last target done)."""
+
+    __tablename__ = "cve_feed_rematches"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    # Which feed: "cve-db:<sequence>" for the package's release, or
+    # "bundle:<id>" for a v1 bundle's file.
+    feed_key: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    feed_label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What the pass came to: targets looked at, versions held against the
+    # feed, new matches filed, and what could not be matched exactly.
+    counts: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
 
 
 class TargetFact(Base):

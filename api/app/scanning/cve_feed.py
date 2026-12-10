@@ -561,7 +561,20 @@ def usable_entries_file(path: str) -> tuple[int, int]:
     return sum(1 for e in entries if _well_formed(e)), len(entries) + bad_lines
 
 
-def active_path(db) -> str | None:
+@dataclass(frozen=True)
+class ActiveFeed:
+    """The CVE feed in use, and which one it is."""
+
+    path: str
+    # What tells this feed from every other one installed here: the package's
+    # release, or the bundle. What was held against it once is not held again
+    # (app/scanning/rematch.py).
+    key: str
+    # As a person reads it: "cve-db 2026.12.1".
+    label: str
+
+
+def active(db) -> ActiveFeed | None:
     """The CVE feed in use: the ``cve-db`` package's, or a v1 bundle's
     ``nvd_cve``, whichever is dated later (the package, when they are level)."""
     from app.offline import packages
@@ -571,9 +584,25 @@ def active_path(db) -> str | None:
     pkg_path = packages.file_of(pkg, packages.CVE_FILE)
     bundle = offline_service.active_bundle(db)
     bundle_path = offline_service.active_content_path(db, "nvd_cve")
-    if pkg is not None and pkg_path and bundle is not None and bundle_path:
-        return pkg_path if pkg.released_at >= bundle.bundle_date else bundle_path
-    return pkg_path or bundle_path
+    of_package = (
+        ActiveFeed(pkg_path, f"cve-db:{pkg.sequence}", f"cve-db {pkg.version}")
+        if pkg is not None and pkg_path
+        else None
+    )
+    of_bundle = (
+        ActiveFeed(bundle_path, f"bundle:{bundle.id}", f"bundle {bundle.bundle_version}")
+        if bundle is not None and bundle_path
+        else None
+    )
+    if pkg is not None and bundle is not None and of_package and of_bundle:
+        return of_package if pkg.released_at >= bundle.bundle_date else of_bundle
+    return of_package or of_bundle
+
+
+def active_path(db) -> str | None:
+    """Where the CVE feed in use is on disk (see ``active``)."""
+    feed = active(db)
+    return feed.path if feed is not None else None
 
 
 def load_active(db) -> CveFeed | None:

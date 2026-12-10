@@ -944,6 +944,8 @@ export interface TargetRow {
 export interface TargetSummary {
   /** The newest scan, round of a pentest or analysed build; null when nothing ran. */
   last_run?: TargetLastRun | null;
+  /** Where its watch stands; null or absent when it is not watched. */
+  watch?: "awaiting_approval" | "active" | "paused" | null;
 }
 
 /** The limits of a pentest, approved once (app/engagements.py): inside them

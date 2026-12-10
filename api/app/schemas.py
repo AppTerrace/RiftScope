@@ -1420,6 +1420,10 @@ class FindingOut(BaseModel):
     priority: Priority | None
     # One of its CVEs is known to be exploited: why the priority is a band higher.
     known_exploited: bool = False
+    # When a newer CVE feed matched a version on record and filed it, with no
+    # request sent (app/scanning/rematch.py); null once a scan, a build or a
+    # retest has seen it, and for every finding that was observed.
+    feed_matched_at: datetime | None = None
     # EPSS for a finding that names a CVE, from the CVE feed in use; None when
     # it names none. It changes neither severity nor priority.
     epss: FindingEpssOut | None = None
@@ -1574,6 +1578,8 @@ class FindingRowOut(BaseModel):
     severity_confirmed: bool
     priority: Priority | None
     known_exploited: bool = False
+    # From the CVE feed, not observed yet (see FindingOut).
+    feed_matched_at: datetime | None = None
     cwe: str
     cve: str
     owasp_category: str
@@ -2900,6 +2906,9 @@ class TargetSummaryOut(TargetRowOut):
     # The newest run of any kind: a scan, a round of a pentest, or (for a
     # mobile app) a build analysed. None when nothing has run.
     last_run: "TargetLastRunOut | None" = None
+    # Where the target's watch stands (app/scanning/watch.py):
+    # awaiting_approval, active or paused; None when it is not watched.
+    watch: str | None = None
 
 
 # ── Area F (UX review 2): users, about ───────────────────────────────────────

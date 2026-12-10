@@ -188,7 +188,7 @@ export function TargetsPanel({ project: e }: { project: Project }) {
                         </Td>
                       )}
                       <Td className={TARGET_CELL}>
-                        <TargetName target={t} to={to}>
+                        <TargetName target={t} to={to} watch={t.watch}>
                           {/* The Type column folds in here when the table is narrow. */}
                           <div className="truncate text-xs text-fg-subtle @2xl:hidden">{TARGET_TYPE[t.type]}</div>
                         </TargetName>

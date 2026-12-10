@@ -7,7 +7,7 @@ import { absoluteTime, calendarDate, dateTime } from "@/lib/format";
 import { scanPath } from "@/lib/nav";
 import type { Finding, RunRef } from "@/lib/types";
 import { describe, statusName } from "./history";
-import { runLabel } from "./lifecycle";
+import { runLabel, sightings } from "./lifecycle";
 import { useFindingHistory } from "./useFindingActions";
 import { toolName } from "./work";
 
@@ -92,9 +92,7 @@ export function FindingHistory({ finding: f }: { finding: Finding }) {
               {f.last_seen_by.finished_at && ` · ${dateTime(f.last_seen_by.finished_at)}`}
             </Fact>
           )}
-          <Fact label="Seen">
-            {f.times_seen.toLocaleString()} time{f.times_seen === 1 ? "" : "s"} · last {dateTime(f.last_seen_at)}
-          </Fact>
+          <Fact label="Seen">{sightings(f, dateTime)}</Fact>
           {f.last_retest_at && (
             <Fact label="Last retest">
               {dateTime(f.last_retest_at)}

@@ -1018,64 +1018,19 @@ def check_banner_disclosure(
     # the same answer (below) does not report one again.
     reported: set[str] = set()
     # The headers the product catalogue names (app/scanning/products.py).
-    for header in ctx.products.headers or _BANNER_HEADERS:
+    for header in banner_headers(ctx.products):
         # A banner is short. What is matched is its beginning, with a version
         # written in brackets put the way the matchers read one.
         value = resp.headers.get(header, "")[:MAX_BANNER_CHARS]
         if not value:
             continue
-        readable = _BRACKETED_VERSION_RE.sub(r"\1/\2", value)
-        # The versions known by heart first, then the imported NVD feed: a CVE
-        # both name is reported once.
-        hits = _BUILTIN_FEED.match(readable)
-        if ctx.cve_matcher is not None:
-            hits = hits + ctx.cve_matcher(readable)
-        reported.update(h.cve for h in hits)
-        # One finding per product and version, listing what is known of it:
-        # a feed with forty CVEs for one nginx release describes one thing to
-        # do — upgrade it — not forty.
-        by_version: dict[tuple[str, str], list[CveHit]] = {}
-        for hit in hits:
-            known = by_version.setdefault((hit.product, hit.version), [])
-            if hit.cve not in {h.cve for h in known}:
-                known.append(hit)
+        by_version = banner_versions(value, ctx.cve_matcher)
+        reported.update(h.cve for found in by_version.values() for h in found)
         for (product, version), found in by_version.items():
-            found.sort(key=lambda h: -_SEVERITY_ORDER.index(h.severity))
-            top = found[0]
             cves = [h.cve for h in found]
             if not _site_fact_is_new(ctx, base_url, "banner", (header, product, version, *cves)):
                 continue
-            yield RawFinding(
-                title=f"Known-vulnerable version: {top.needle} ({top.cve}"
-                + (f" and {len(cves) - 1} more)" if len(cves) > 1 else ")"),
-                description=(
-                    top.summary
-                    if len(cves) == 1
-                    else f"The {header} header names {top.needle}, which {len(cves)} known "
-                    f"vulnerabilities affect ({', '.join(cves[:6])}{'…' if len(cves) > 6 else ''}"
-                    f"). The most severe: {top.summary}"
-                ),
-                severity=top.severity,
-                confidence=Confidence.MEDIUM,
-                # Filed as the outdated component, not as one of its CVEs: the
-                # finding stays the same one when the feed learns of another.
-                cwe="CWE-1395",
-                owasp_category="A06:2021",
-                cvss_vector=top.cvss,
-                endpoint=endpoint,
-                param=f"banner:{product}",
-                evidence=f"{header}: {value}"
-                + (
-                    "\n"
-                    + "\n".join(
-                        f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in found[:8]
-                    )
-                    + (f"\n… and {len(found) - 8} more" if len(found) > 8 else "")
-                    if len(cves) > 1
-                    else ""
-                ),
-                cve=", ".join(cves),
-            )
+            yield banner_finding(header, value, endpoint, product, found)
         # A protocol version in a connector's name is not the software's.
         if _VERSION_RE.search(_PROTOCOL_VERSION_RE.sub(" ", value)) and _site_fact_is_new(
             ctx, base_url, "banner", (header, value)
@@ -1100,6 +1055,83 @@ def check_banner_disclosure(
 
 # What the banner check reads when a catalogue names no header at all.
 _BANNER_HEADERS = ("server", "x-powered-by", "x-aspnet-version", "x-generator")
+
+
+def banner_headers(products: products_mod.Catalogue) -> tuple[str, ...]:
+    """The headers the banner check reads a product and a version from."""
+    return tuple(products.headers or _BANNER_HEADERS)
+
+
+def banner_versions(
+    value: str, cve_matcher: Callable[[str], list[CveHit]] | None
+) -> dict[tuple[str, str], list[CveHit]]:
+    """What is known of each product and version a banner names, the most
+    severe first: the versions known by heart, then the imported feed's (a
+    CVE both name counts once). A version written in brackets is read the way
+    the matchers expect one."""
+    readable = _BRACKETED_VERSION_RE.sub(r"\1/\2", value)
+    hits = _BUILTIN_FEED.match(readable)
+    if cve_matcher is not None:
+        hits = hits + cve_matcher(readable)
+    by_version: dict[tuple[str, str], list[CveHit]] = {}
+    for hit in hits:
+        known = by_version.setdefault((hit.product, hit.version), [])
+        if hit.cve not in {h.cve for h in known}:
+            known.append(hit)
+    for found in by_version.values():
+        found.sort(key=lambda h: -_SEVERITY_ORDER.index(h.severity))
+    return by_version
+
+
+def builtin_cves(value: str) -> frozenset[str]:
+    """The CVEs a banner matches by the versions known by heart alone."""
+    return frozenset(h.cve for found in banner_versions(value, None).values() for h in found)
+
+
+def banner_param(product: str) -> str:
+    """The key of the finding a product's known-vulnerable version is."""
+    return f"banner:{product}"
+
+
+def banner_finding(
+    header: str, value: str, endpoint: str, product: str, found: list[CveHit]
+) -> RawFinding:
+    """One finding per product and version, listing what is known of it: a
+    feed with forty CVEs for one nginx release describes one thing to do —
+    upgrade it — not forty. ``found`` is the most severe first. Built here for
+    the scan and for a newer feed held against a banner on record
+    (app/scanning/rematch.py), so the two file the same finding."""
+    top = found[0]
+    cves = [h.cve for h in found]
+    return RawFinding(
+        title=f"Known-vulnerable version: {top.needle} ({top.cve}"
+        + (f" and {len(cves) - 1} more)" if len(cves) > 1 else ")"),
+        description=(
+            top.summary
+            if len(cves) == 1
+            else f"The {header} header names {top.needle}, which {len(cves)} known "
+            f"vulnerabilities affect ({', '.join(cves[:6])}{'…' if len(cves) > 6 else ''}"
+            f"). The most severe: {top.summary}"
+        ),
+        severity=top.severity,
+        confidence=Confidence.MEDIUM,
+        # Filed as the outdated component, not as one of its CVEs: the
+        # finding stays the same one when the feed learns of another.
+        cwe="CWE-1395",
+        owasp_category="A06:2021",
+        cvss_vector=top.cvss,
+        endpoint=endpoint,
+        param=banner_param(product),
+        evidence=f"{header}: {value}"
+        + (
+            "\n"
+            + "\n".join(f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in found[:8])
+            + (f"\n… and {len(found) - 8} more" if len(found) > 8 else "")
+            if len(cves) > 1
+            else ""
+        ),
+        cve=", ".join(cves),
+    )
 
 
 def _catalogue_versions(

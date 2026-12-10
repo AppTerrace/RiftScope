@@ -112,6 +112,27 @@ def _coordinate_names(group: str, artifact: str) -> tuple[str, ...]:
     return tuple(names) or (bare,)
 
 
+def names_of(name: str, source: str) -> tuple[str, ...] | None:
+    """The names a CVE feed may know a library by, worked out again from how
+    it is listed with an analysis (its name and the file that named it) — for
+    an analysis stored before the names were kept with the list. None where
+    the two do not say for certain, and nothing is to be matched by a guess."""
+    in_marker_file = bool(
+        _VERSION_FILE.match(source)
+        or _POM.match(source)
+        or ("/" not in source and _ROOT_PROPERTIES.match(source))
+    )
+    if in_marker_file:
+        if name.count(":") > 1:
+            return None  # which part is the group cannot be told
+        group, sep, artifact = name.partition(":")
+        return _coordinate_names(group, artifact) if sep else _coordinate_names("", name)
+    for marker in _MARKERS:
+        if marker.name == name:
+            return tuple(n.lower() for n in marker.names)
+    return None
+
+
 def _clean_version(raw: str) -> str:
     version = raw.strip().splitlines()[0].strip() if raw.strip() else ""
     return version if len(version) <= 40 and _VERSION.match(version) else ""

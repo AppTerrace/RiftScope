@@ -51,12 +51,17 @@ export interface ScanConfigRevertPreview {
 // ── Notifications ────────────────────────────────────────────────────────
 
 export type NotificationChannelKind = "webhook" | "email";
+/** How a webhook's body is laid out: RiftScope's own JSON, or the message a
+ *  chat tool's incoming webhook displays. */
+export type NotificationChannelFormat = "plain" | "slack" | "teams";
 export type NotificationDeliveryStatus = "pending" | "delivered" | "failed";
 
 export interface NotificationChannel {
   id: string;
   name: string;
   kind: NotificationChannelKind;
+  /** "plain" for an email channel, and for every webhook that says nothing else. */
+  format: NotificationChannelFormat;
   url: string;
   recipients: string[];
   /** A signing secret is set. The secret itself is never returned. */
@@ -88,6 +93,8 @@ export interface NotificationDelivery {
 
 export interface NotificationMeta {
   events: { id: string; label: string }[];
+  /** The formats a webhook channel can have, plain first. */
+  formats: { id: NotificationChannelFormat; label: string }[];
   smtp_configured: boolean;
   smtp_from: string;
   allow_http: boolean;

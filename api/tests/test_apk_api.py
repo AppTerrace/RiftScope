@@ -983,9 +983,14 @@ def test_a_bundled_library_with_a_known_cve_is_a_finding(tester, db, make_app, f
         "detail": "",
         "notes": [],
     }
-    assert {"name": "OkHttp", "version": "4.9.0", "source": "classes.dex"} in body["report"][
-        "libraries"
-    ]
+    # With the names a CVE feed may know it by: a newer feed is held against
+    # this list without the file (app/scanning/rematch.py).
+    assert {
+        "name": "OkHttp",
+        "version": "4.9.0",
+        "source": "classes.dex",
+        "names": ["okhttp", "com.squareup.okhttp3:okhttp"],
+    } in body["report"]["libraries"]
     (f,) = apk_findings(db, target).values()
     assert f.title == "Known-vulnerable library: OkHttp 4.9.0 (CVE-2099-1001)"
     assert (f.cve, f.cwe, f.severity) == ("CVE-2099-1001", "CWE-295", Severity.HIGH)

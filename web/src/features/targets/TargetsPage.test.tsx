@@ -62,6 +62,7 @@ const TARGETS = [
   target({
     id: "t1",
     label: "Shop web",
+    watch: "paused",
     open_findings: { ...NONE, high: 2, medium: 1 },
     last_run: run({ id: "s1", findings_total: 25 }),
     last_scan_at: "2026-11-26T04:00:00Z",
@@ -207,6 +208,9 @@ describe("TargetsPage", () => {
     // How its newest run stands, as a chip; what it was, when and what it found, under it.
     expect(shop.getByText("Completed")).toBeInTheDocument();
     expect(shop.getByText("Full scan · 26 Nov · 25 findings")).toBeInTheDocument();
+    // A watched target is marked beside its name; one that is not carries no mark.
+    expect(shop.getByRole("img", { name: "Watch paused" })).toBeInTheDocument();
+    expect(within(row("Patient portal")).queryByRole("img", { name: /Watch/ })).not.toBeInTheDocument();
     // A pentest's round is a run like any other; an app's is a build.
     expect(within(row("Patient portal")).getByText(/^Pentest round 2 · 26 Nov/)).toBeInTheDocument();
     expect(within(row("Shop app")).getByText("Analysed")).toBeInTheDocument();

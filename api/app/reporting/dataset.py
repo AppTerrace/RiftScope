@@ -220,6 +220,9 @@ def _finding_dict(
         "risk_accepted_until": f.risk_accepted_until.isoformat() if f.risk_accepted_until else None,
         "times_seen": f.times_seen,
         "last_seen_at": f.last_seen_at.isoformat() if f.last_seen_at else None,
+        # Filed from a newer CVE feed held against a version on record, and
+        # not observed since (app/scanning/rematch.py): a report says so.
+        "feed_matched_at": f.feed_matched_at.isoformat() if f.feed_matched_at else None,
         "created_at": f.created_at.isoformat() if f.created_at else None,
         "target_id": str(f.target_id),
         "target_hostname": hostname,

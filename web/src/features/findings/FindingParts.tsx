@@ -33,7 +33,7 @@ import type { Finding, FindingEpss, Priority, RunRef } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { Cvss4Builder } from "./Cvss4Builder";
 import { epssSummary } from "./epss";
-import { isAutoRetestable, isRequestParam, runLabel, scoreRating, shownParam } from "./lifecycle";
+import { isAutoRetestable, isRequestParam, runLabel, scoreRating, shownParam, sightings } from "./lifecycle";
 import { Cvss31Dialog } from "./PersonPanels";
 import { ProofCard } from "./ProofCard";
 import { remediationQuery } from "./remediation";
@@ -390,6 +390,14 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
     });
   } else if (f.is_manual) {
     items.push({ key: "found", tone: "danger", title: "Recorded by hand", detail: dateTime(f.created_at) });
+  } else if (f.feed_matched_at) {
+    // Filed from the feed: no run found it, and it must not read as if one had.
+    items.push({
+      key: "found",
+      tone: "neutral",
+      title: "Matched by the CVE feed",
+      detail: `${dateTime(f.feed_matched_at)} · ${app ? "a library of the latest build on record" : "a version a scan had recorded"}; not observed since`,
+    });
   } else if (f.found_by) {
     items.push({
       key: "found",
@@ -467,8 +475,8 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
             </li>
           ))}
         </ol>
-        <p className="text-xs text-fg-muted" title={absoluteTime(f.last_seen_at)}>
-          Seen {f.times_seen.toLocaleString()} time{f.times_seen === 1 ? "" : "s"} · last {dateTime(f.last_seen_at)}
+        <p className="text-xs text-fg-muted" title={absoluteTime(f.feed_matched_at ?? f.last_seen_at)}>
+          {f.feed_matched_at ? sightings(f, dateTime) : `Seen ${sightings(f, dateTime)}`}
         </p>
       </PanelBody>
     </Panel>
