@@ -416,3 +416,244 @@ def test_real_fetch_through_the_pinned_transport(vuln_server) -> None:
         0,
         verification.FETCH_FAILED,
     )
+
+
+# ── Verified and ready in one act ────────────────────────────────────────────
+
+
+def _dns_ok(monkeypatch) -> None:
+    monkeypatch.setattr(
+        verification,
+        "default_resolver",
+        FakeResolver({"_riftscope.api.example.test": ["riftscope-site-verification=TESTTOKEN"]}),
+    )
+
+
+def _ready_records(db, target) -> list[dict]:
+    from sqlalchemy import select
+
+    from app.models import AuditLog
+
+    return [
+        row.details
+        for row in db.scalars(
+            select(AuditLog).where(
+                AuditLog.action == "target.ready", AuditLog.target_id == target.id
+            )
+        )
+    ]
+
+
+def test_a_check_that_verifies_marks_the_target_ready(
+    client, make_user, login, make_target, monkeypatch, db
+) -> None:
+    target = make_target(verified=False)
+    _dns_ok(monkeypatch)
+    login(make_user(Role.LEAD))
+    r = client.post(f"/api/targets/{target.id}/verify/dns")
+    assert r.status_code == 200
+    assert r.json()["verification_status"] == "verified"
+    assert r.json()["status"] == "ready"
+    # Recorded as an act of its own, and as made with the verification.
+    assert _ready_records(db, target) == [{"with": "verification"}]
+
+
+def test_a_check_leaves_the_target_in_draft_when_asked_to(
+    client, make_user, login, make_target, monkeypatch, db
+) -> None:
+    target = make_target(verified=False)
+    _dns_ok(monkeypatch)
+    login(make_user(Role.LEAD))
+    r = client.post(f"/api/targets/{target.id}/verify/dns", json={"mark_ready": False})
+    assert r.status_code == 200
+    assert r.json()["verification_status"] == "verified"
+    assert r.json()["status"] == "draft"
+    assert _ready_records(db, target) == []
+    # Marking it ready is then its own act, as before.
+    assert client.post(f"/api/targets/{target.id}/ready").json()["status"] == "ready"
+
+
+def test_a_failed_check_marks_nothing_ready(
+    client, make_user, login, make_target, monkeypatch, db
+) -> None:
+    target = make_target(verified=False)
+    monkeypatch.setattr(verification, "default_resolver", FakeResolver({}))
+    login(make_user(Role.LEAD))
+    assert client.post(f"/api/targets/{target.id}/verify/dns").status_code == 422
+    db.refresh(target)
+    assert target.status == "draft"
+    assert _ready_records(db, target) == []
+
+
+def test_a_retired_target_is_verified_but_stays_retired(
+    client, make_user, login, make_target, monkeypatch, db
+) -> None:
+    target = make_target(verified=False)
+    target.status = "retired"
+    db.commit()
+    _dns_ok(monkeypatch)
+    login(make_user(Role.LEAD))
+    r = client.post(f"/api/targets/{target.id}/verify/dns")
+    assert r.status_code == 200
+    assert r.json()["status"] == "retired"
+
+
+def test_approving_a_letter_marks_its_target_ready_unless_asked_not_to(
+    client, make_user, make_target, make_project, db
+) -> None:
+    lead_a = make_user(Role.LEAD, email="lead.a@example.test")
+    lead_b = make_user(Role.LEAD, email="lead.b@example.test")
+    project = make_project(status="active")
+    t1 = make_target(project=project, created_by=lead_a)
+    t1.base_url, t1.hostname = "https://www.example.test", "www.example.test"
+    db.commit()
+    t2 = make_target(project=project, created_by=lead_a)
+
+    a, b = _session_for(lead_a), _session_for(lead_b)
+    for t in (t1, t2):
+        assert (
+            a.put(f"/api/targets/{t.id}/verify/letter", files={"file": _pdf()}).status_code == 200
+        )
+    r = b.post(f"/api/targets/{t1.id}/verify/letter/approve")
+    assert r.status_code == 200 and r.json()["status"] == "ready"
+    r = b.post(f"/api/targets/{t2.id}/verify/letter/approve", json={"mark_ready": False})
+    assert r.status_code == 200
+    assert r.json()["verification_status"] == "verified" and r.json()["status"] == "draft"
+
+
+def test_approving_a_shared_letter_marks_every_target_ready(
+    client, make_user, make_target, make_project, db
+) -> None:
+    lead_a = make_user(Role.LEAD, email="lead.a@example.test")
+    lead_b = make_user(Role.LEAD, email="lead.b@example.test")
+    project = make_project(status="active")
+    t1 = make_target(project=project, created_by=lead_a)
+    t1.base_url, t1.hostname = "https://www.example.test", "www.example.test"
+    db.commit()
+    t2 = make_target(project=project, created_by=lead_a)
+    r = _session_for(lead_a).put(
+        f"/api/projects/{project.id}/verify/letter",
+        files={"file": _pdf()},
+        data={"target_ids": [str(t1.id), str(t2.id)]},
+    )
+    doc_id = r.json()[0]["letter_document_id"]
+    r = _session_for(lead_b).post(f"/api/projects/{project.id}/verify/letter/{doc_id}/approve")
+    assert r.status_code == 200
+    assert {t["status"] for t in r.json()} == {"ready"}
+    assert _ready_records(db, t1) == [{"with": "verification"}]
+
+
+# ── The approval policy: "Letters need a second approver" ───────────────────
+
+
+def _letters_need_a_second_approver(db, value: bool) -> None:
+    from app.scanning import settings as scan_settings
+
+    scan_settings.save(
+        db, scan_settings.load(db).model_copy(update={"letter_second_approver": value}), None
+    )
+    db.commit()
+
+
+def test_the_instructions_say_whether_a_letter_can_be_approved_here(
+    client, make_user, login, make_target, db
+) -> None:
+    alone = make_user(Role.ADMIN, email="alone@example.test")
+    target = make_target(verified=False, created_by=alone)
+    login(alone)
+    body = client.get(f"/api/targets/{target.id}/verification").json()
+    # The policy as shipped, and nobody else to be the second person.
+    assert body["letter_second_approver"] is True
+    assert body["letter_other_reviewers"] == 0
+
+    # A tester cannot verify; a lead can; one who was deactivated cannot.
+    make_user(Role.TESTER, email="tester@example.test")
+    gone = make_user(Role.LEAD, email="gone@example.test")
+    gone.is_active = False
+    make_user(Role.LEAD, email="lead@example.test")
+    db.commit()
+    assert (
+        client.get(f"/api/targets/{target.id}/verification").json()["letter_other_reviewers"] == 1
+    )
+
+    _letters_need_a_second_approver(db, False)
+    body = client.get(f"/api/targets/{target.id}/verification").json()
+    assert body["letter_second_approver"] is False
+
+
+def test_with_the_policy_off_the_uploader_approves_and_it_is_recorded_as_their_own(
+    client, make_user, login, make_target, db
+) -> None:
+    from sqlalchemy import select
+
+    from app.models import AuditLog
+
+    alone = make_user(Role.ADMIN, email="alone@example.test")
+    target = make_target(verified=False, created_by=alone)
+    login(alone)
+    assert (
+        client.put(f"/api/targets/{target.id}/verify/letter", files={"file": _pdf()}).status_code
+        == 200
+    )
+    # As shipped: refused, and the row and the inbox say so.
+    assert client.get(f"/api/targets/{target.id}").json()["can_approve_letter"] is False
+    assert client.get("/api/letters").json()[0]["can_approve"] is False
+    assert client.post(f"/api/targets/{target.id}/verify/letter/approve").status_code == 403
+
+    _letters_need_a_second_approver(db, False)
+    assert client.get(f"/api/targets/{target.id}").json()["can_approve_letter"] is True
+    [letter] = client.get("/api/letters").json()
+    assert letter["can_approve"] is True and letter["cannot_approve_reason"] == ""
+    r = client.post(f"/api/targets/{target.id}/verify/letter/approve")
+    assert r.status_code == 200 and r.json()["verification_status"] == "verified"
+
+    # It never reads as reviewed by a second person: the history and the audit log say whose it was.
+    attempts = client.get(f"/api/targets/{target.id}/attempts").json()
+    approved = next(a for a in attempts if a["outcome"] == "verified")
+    assert approved["detail"] == (
+        "Authorization letter approved by its uploader: no second approver, by the approval policy"
+    )
+    record = db.scalar(
+        select(AuditLog).where(
+            AuditLog.action == "target.verify.letter_approve", AuditLog.target_id == target.id
+        )
+    )
+    assert record.details["second_approver"] is False
+
+
+def test_with_the_policy_off_a_second_person_s_approval_is_still_recorded_as_one(
+    client, make_user, make_target, make_project, db
+) -> None:
+    from sqlalchemy import select
+
+    from app.models import AuditLog
+
+    lead_a = make_user(Role.LEAD, email="lead.a@example.test")
+    lead_b = make_user(Role.LEAD, email="lead.b@example.test")
+    project = make_project(status="active")
+    target = make_target(project=project, created_by=lead_a)
+    _letters_need_a_second_approver(db, False)
+    r = _session_for(lead_a).put(
+        f"/api/projects/{project.id}/verify/letter",
+        files={"file": _pdf()},
+        data={"target_ids": [str(target.id)]},
+    )
+    doc_id = r.json()[0]["letter_document_id"]
+    r = _session_for(lead_b).post(f"/api/projects/{project.id}/verify/letter/{doc_id}/approve")
+    assert r.status_code == 200
+    record = db.scalar(
+        select(AuditLog).where(
+            AuditLog.action == "target.verify.letter_approve", AuditLog.target_id == target.id
+        )
+    )
+    assert record.details["second_approver"] is True
+    attempts = _session_for(lead_b).get(f"/api/targets/{target.id}/attempts").json()
+    assert (
+        "by its uploader" not in next(a for a in attempts if a["outcome"] == "verified")["detail"]
+    )
+
+
+def test_the_letter_policy_is_not_part_of_a_scan_plan() -> None:
+    from app.scanning import plan_basis
+
+    assert "letter_second_approver" in plan_basis._NOT_IN_A_PLAN

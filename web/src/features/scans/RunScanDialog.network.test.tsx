@@ -319,9 +319,9 @@ describe("New scan settings · a network range", () => {
     // A range has no intensity: the plan does not name one.
     expect(step.queryByText(/Active/)).not.toBeInTheDocument();
     expect(step.getByText(/each host found is asked on 22, 80, 443/i)).toBeInTheDocument();
-    // Sending is not running: there is no Approve here.
-    expect(step.queryByRole("button", { name: /Approve/ })).not.toBeInTheDocument();
-    expect(step.getByRole("button", { name: "Send for approval" })).toBeEnabled();
+    // One approver, who may be the one who asked: approve here, or leave it to someone else.
+    expect(step.getByRole("button", { name: "Approve and run" })).toBeEnabled();
+    expect(step.getByRole("button", { name: "Send for someone else to approve" })).toBeEnabled();
   });
 
   it("sends the quick profile and a preset's name", async () => {

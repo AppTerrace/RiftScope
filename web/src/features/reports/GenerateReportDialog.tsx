@@ -113,7 +113,7 @@ function GenerateReport({
 }) {
   const qc = useQueryClient();
   const { can } = useAuth();
-  const [project, setProject] = useState(fixed ?? "");
+  const [pickedProject, setProject] = useState(fixed ?? "");
   const [kind, setKind] = useState<ReportKind>(chosenKind);
   const [format, setFormat] = useState<ReportFormat>(REPORT_FORMATS[chosenKind][0] ?? "pdf");
   const [lang, setLang] = useState<ReportLang>("en");
@@ -127,9 +127,12 @@ function GenerateReport({
     queryFn: () => api.get<Project[]>("/projects"),
     enabled: !fixed,
   });
-  const projects = [...(projectsQ.data ?? [])].sort(
+  // No report is made from the sample project.
+  const projects = [...(projectsQ.data ?? [])].filter((p) => !p.is_sample).sort(
     (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name),
   );
+  // The only project is the answer until another is chosen.
+  const project = pickedProject || (projects.length === 1 ? projects[0]!.id : "");
   const projectName = projectsQ.data?.find((p) => p.id === project)?.name;
 
   // The same lists the project page shows, so they are usually already loaded.

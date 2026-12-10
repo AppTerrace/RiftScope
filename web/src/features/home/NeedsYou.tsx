@@ -2,7 +2,7 @@ import { CircleCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { Badge, Button, EmptyState, Panel, PanelHeader, Skeleton } from "@/components/ui";
+import { Badge, Button, EmptyState, ErrorState, Panel, PanelHeader, Skeleton } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { absoluteTime } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
@@ -27,10 +27,14 @@ export function NeedsYou({
   items,
   isLoading,
   footer,
+  failed,
 }: {
   items: NeedItem[];
   isLoading: boolean;
   footer?: ReactNode;
+  /** Part of the list could not be read: said in place of "nothing needs
+   *  you", and above the rows that were read. */
+  failed?: { error: unknown; refetch: () => void };
 }) {
   const now = useNow(true, 60_000);
   const count = items.filter((i) => !i.waiting).length;
@@ -51,6 +55,13 @@ export function NeedsYou({
             </div>
           ))}
         </div>
+      ) : failed && items.length === 0 ? (
+        <ErrorState
+          title="Couldn't check what needs you"
+          message={failed.error instanceof Error ? failed.error.message : undefined}
+          onRetry={failed.refetch}
+          className="py-8"
+        />
       ) : items.length === 0 ? (
         <EmptyState icon={CircleCheck} title="Nothing needs you right now" className="py-8" />
       ) : (

@@ -18,7 +18,7 @@ export const SelectTrigger = forwardRef<
     <SelectPrimitive.Trigger
       ref={ref}
       className={cn(
-        "select-trigger inline-flex h-8 items-center justify-between gap-2 rounded-[var(--radius-md)] px-2.5 text-sm text-fg",
+        "select-trigger inline-flex h-8 pointer-coarse:h-11 items-center justify-between gap-2 rounded-[var(--radius-md)] px-2.5 text-sm text-fg",
         "transition-[border-color,background-color] duration-[var(--dur-fast)] data-[placeholder]:text-fg-subtle",
         "disabled:opacity-50 [&>span]:truncate",
         bare
@@ -74,7 +74,7 @@ export const SelectItem = forwardRef<
     <SelectPrimitive.Item
       ref={ref}
       className={cn(
-        "relative flex cursor-default flex-col justify-center rounded-[var(--radius-sm)] py-1.5 pr-8 pl-2",
+        "relative flex cursor-default flex-col justify-center rounded-[var(--radius-sm)] py-1.5 pr-8 pl-2 pointer-coarse:min-h-11",
         "text-sm text-fg outline-none select-none data-[highlighted]:bg-surface-hover",
         "data-[disabled]:pointer-events-none data-[disabled]:text-fg-subtle",
         className,

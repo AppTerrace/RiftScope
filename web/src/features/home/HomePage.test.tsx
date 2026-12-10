@@ -194,6 +194,28 @@ describe("HomePage · a tester", { timeout: 20_000 }, () => {
     expect(row).toBeInTheDocument();
   });
 
+  it("lists a verified target that was not marked ready, for whoever may mark it", async () => {
+    const unready = { ...API, status: "draft", actionable: false, gate_reasons: ["Target is not marked ready"] };
+    const targets = (_m: string, path: string) => (path === "/targets" ? [SHOP, unready] : undefined);
+    api("Lead", targets);
+    home("Lead");
+    const list = await needsYou();
+    expect(await list.findByText("Mark Public API ready to scan")).toBeInTheDocument();
+    expect(list.getByRole("link", { name: "Open: Mark Public API ready to scan" })).toHaveAttribute(
+      "href",
+      "/targets/t2?tab=settings",
+    );
+  });
+
+  it("does not list it for someone who may not mark targets ready", async () => {
+    const unready = { ...API, status: "draft", actionable: false, gate_reasons: ["Target is not marked ready"] };
+    api("Tester", (_m, path) => (path === "/targets" ? [SHOP, unready] : undefined));
+    home("Tester");
+    const list = await needsYou();
+    await list.findByText("Your quick scan of Shop web was rejected");
+    expect(list.queryByText(/ready to scan$/)).not.toBeInTheDocument();
+  });
+
   it("does not bring it back once it was planned again", async () => {
     api("Tester", (_m, path) =>
       path === "/scans" ? [...SCANS, REJECTED, scan({ id: "s-again", status: "awaiting_approval", created_at: at(-0.01) })] : undefined,
@@ -229,6 +251,18 @@ describe("HomePage · a tester", { timeout: 20_000 }, () => {
     expect(windows.getByText(/^Draft · opens .+ · Rules of Engagement not uploaded$/)).toBeInTheDocument();
     // Finishing a draft is a Lead's or an Admin's.
     expect(windows.queryByRole("link", { name: "Finish setup" })).not.toBeInTheDocument();
+  });
+});
+
+describe("HomePage · when what waits cannot be read", { timeout: 20_000 }, () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("says so with a way to try again, not that nothing needs them", async () => {
+    stubApi(() => new Response("Internal Server Error", { status: 500 }));
+    home("Tester");
+    expect(await screen.findByText("Couldn't check what needs you")).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing needs you/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Retry" }).length).toBeGreaterThan(0);
   });
 });
 

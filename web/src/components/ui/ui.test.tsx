@@ -6,6 +6,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   Badge,
   Button,
+  ConfirmAction,
+  Dialog,
+  DialogClose,
+  DialogContent,
   Field,
   InfoTip,
   Input,
@@ -282,5 +286,83 @@ describe("Pagination", () => {
     await userEvent.click(screen.getByRole("button", { name: "Last page" }));
     await userEvent.click(screen.getByRole("button", { name: "First page" }));
     expect(setPage.mock.calls).toEqual([[5], [1]]);
+  });
+});
+
+describe("Dialog · something typed and not saved", () => {
+  function Form({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
+    const [text, setText] = useState("");
+    return (
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent
+          title="New note"
+          dirty={text !== ""}
+          footer={
+            <DialogClose asChild>
+              <Button size="sm">Cancel</Button>
+            </DialogClose>
+          }
+        >
+          <input aria-label="Note" value={text} onChange={(e) => setText(e.target.value)} />
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
+  it("closes at once on Escape while nothing is typed", async () => {
+    const onOpenChange = vi.fn();
+    render(<Form onOpenChange={onOpenChange} />);
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("asks before Escape or the ✕ throws away what was typed, and keeps it on Keep editing", async () => {
+    const onOpenChange = vi.fn();
+    render(<Form onOpenChange={onOpenChange} />);
+    await userEvent.type(screen.getByRole("textbox", { name: "Note" }), "half a thought");
+
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog", { name: "Discard what you typed?" })).toBeInTheDocument();
+    // The safe answer has the focus, so Enter keeps the text.
+    expect(screen.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("half a thought");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("lets the dialog's own Cancel close without a second question", async () => {
+    const onOpenChange = vi.fn();
+    render(<Form onOpenChange={onOpenChange} />);
+    await userEvent.type(screen.getByRole("textbox", { name: "Note" }), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("ConfirmAction", () => {
+  it("runs the action only from the question's own button", async () => {
+    const onConfirm = vi.fn();
+    render(
+      <ConfirmAction title="Delete the rule?" description="Scans stop checking it." confirmLabel="Delete rule" onConfirm={onConfirm}>
+        <Button aria-label="Delete x-frame-options">Delete</Button>
+      </ConfirmAction>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Delete x-frame-options" }));
+    const question = screen.getByRole("dialog", { name: "Delete the rule?" });
+    expect(question).toHaveTextContent("Scans stop checking it.");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete x-frame-options" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete rule" }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 });

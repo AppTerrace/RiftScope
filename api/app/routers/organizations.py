@@ -29,7 +29,8 @@ def list_orgs(user: CurrentUser, db: DbSession) -> list[OrganizationOut]:
         or has_permission(user.role, Permission.PROJECTS_READ)
     ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission: projects:read")
-    stmt = select(Organization).order_by(Organization.name)
+    # The sample project's organization is no client: it is not listed.
+    stmt = select(Organization).where(Organization.is_sample.is_(False)).order_by(Organization.name)
     if not is_restricted(user):
         return [org_out(o) for o in db.scalars(stmt)]
     if user.organization_id is None:
@@ -78,7 +79,7 @@ def update_org(
     request: Request,
 ) -> OrganizationOut:
     org = db.get(Organization, org_id)
-    if org is None:
+    if org is None or org.is_sample:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
     if body.name is not None:
         org.name = body.name.strip()

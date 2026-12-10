@@ -12,6 +12,8 @@ export const Checkbox = forwardRef<
     <CheckboxPrimitive.Root
       ref={ref}
       className={cn(
+        // On a touch screen the box keeps its size inside a 44px target.
+        "relative pointer-coarse:after:absolute pointer-coarse:after:-inset-3.5 pointer-coarse:after:content-['']",
         "grid size-4 shrink-0 place-items-center rounded-[var(--radius-sm)] border border-border-strong",
         "bg-surface transition-colors data-[state=checked]:border-accent-line data-[state=checked]:bg-accent",
         "data-[state=indeterminate]:border-accent-line data-[state=indeterminate]:bg-accent",

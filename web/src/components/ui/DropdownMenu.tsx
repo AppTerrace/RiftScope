@@ -9,7 +9,7 @@ export const DropdownMenuTrigger = Menu.Trigger;
 export const DropdownMenuRadioGroup = Menu.RadioGroup;
 
 const itemClass =
-  "relative flex h-7 cursor-default items-center gap-2 rounded-[var(--radius-sm)] px-2 text-sm " +
+  "relative flex h-7 pointer-coarse:h-11 cursor-default items-center gap-2 rounded-[var(--radius-sm)] px-2 text-sm " +
   "outline-none select-none data-[highlighted]:bg-surface-hover data-[disabled]:opacity-45 " +
   "[&_svg]:size-3.5 [&_svg]:text-fg-subtle";
 

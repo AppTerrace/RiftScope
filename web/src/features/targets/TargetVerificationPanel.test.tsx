@@ -240,8 +240,11 @@ describe("TargetVerificationPanel", () => {
     expect(screen.getAllByText("Letter in review").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Approve letter" })).toBeDisabled();
     expect(
-      screen.getByText("A second Lead or Admin approves it: not whoever uploaded the letter or registered its targets."),
+      screen.getByText(/A second Lead or Admin approves it: not whoever uploaded the letter or registered its targets\./),
     ).toBeInTheDocument();
+    // Where that person finds it; adding one is offered only to whoever manages users.
+    expect(screen.getByRole("link", { name: "Approvals" })).toHaveAttribute("href", "/approvals?kind=letter");
+    expect(screen.queryByRole("link", { name: "Add a Lead or Admin" })).not.toBeInTheDocument();
     expect(calls).not.toContain("POST /targets/t1/verify/letter/approve");
   });
 
@@ -264,5 +267,169 @@ describe("TargetVerificationPanel", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Approve letter" }));
     await vi.waitFor(() => expect(calls).toContain("POST /targets/t1/verify/letter/approve"));
     expect(screen.queryByText(/A second Lead or Admin approves it/)).not.toBeInTheDocument();
+  });
+});
+
+describe("TargetVerificationPanel · a letter and the approval policy", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const serve = (policy: { letter_second_approver: boolean; letter_other_reviewers: number }) =>
+    stubApi((_method, path) => {
+      if (path === "/targets/t1/verification") return { ...INSTRUCTIONS, ...policy };
+      if (path === "/targets/t1/attempts") return [];
+      return undefined;
+    });
+  const ADMIN = ["targets:read", "targets:verify", "targets:manage", "users:manage", "system:manage"];
+  const letterTab = async () => userEvent.click(await screen.findByRole("radio", { name: "Letter" }));
+
+  it("says before the upload that nobody else could approve a letter, and where that changes", async () => {
+    serve({ letter_second_approver: true, letter_other_reviewers: 0 });
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: ADMIN });
+    await letterTab();
+    const note = await screen.findByRole("note");
+    expect(note).toHaveTextContent("There is no other Lead or Admin to approve a letter. The other methods need nobody else.");
+    expect(within(note).getByRole("link", { name: "Add a Lead or Admin" })).toHaveAttribute("href", "/admin/users");
+    expect(within(note).getByRole("link", { name: "change the approval policy" })).toHaveAttribute(
+      "href",
+      "/admin/scan-configuration?tab=approval",
+    );
+  });
+
+  it("starts a bare address on the file check, not the letter, when nobody else could approve one", async () => {
+    serve({ letter_second_approver: true, letter_other_reviewers: 0 });
+    renderApp(<TargetVerificationPanel target={target({ hostname: "203.0.113.9", base_url: "https://203.0.113.9" })} />, {
+      permissions: ADMIN,
+    });
+    expect(await screen.findByRole("button", { name: "Fetch and check file" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Well-known" })).toBeChecked();
+  });
+
+  it("says nothing of it where someone else can approve", async () => {
+    serve({ letter_second_approver: true, letter_other_reviewers: 2 });
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: ADMIN });
+    await letterTab();
+    expect(await screen.findByText(/A second reviewer must approve it\./)).toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("tells the uploader they approve it themselves where the policy asks for no second person", async () => {
+    serve({ letter_second_approver: false, letter_other_reviewers: 0 });
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: ADMIN });
+    await letterTab();
+    expect(await screen.findByText(/Upload a signed authorization letter, then approve it\./)).toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("says an approval of one's own letter is recorded as such", async () => {
+    serve({ letter_second_approver: false, letter_other_reviewers: 0 });
+    renderApp(
+      <TargetVerificationPanel
+        target={{
+          ...target({ verification_status: "pending_review", verification_method: "signed_letter", letter_document_id: "d7" }),
+          can_approve_letter: true,
+        }}
+      />,
+      { permissions: ADMIN },
+    );
+    expect(await screen.findByRole("button", { name: "Approve letter" })).toBeEnabled();
+    expect(
+      await screen.findByText("No second approver is asked for: if you uploaded it, the approval is recorded as your own."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("TargetVerificationPanel · verified and ready in one act", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const MANAGER = ["targets:read", "targets:verify", "targets:manage"];
+  const READY = "Mark it ready to scan once it is verified";
+
+  function serve() {
+    const sent: unknown[] = [];
+    stubApi((method, path, body) => {
+      if (path === "/targets/t1/verification") return INSTRUCTIONS;
+      if (path === "/targets/t1/attempts") return [];
+      if (method === "POST" && (path === "/targets/t1/verify/dns" || path === "/targets/t1/verify/letter/approve")) {
+        sent.push(body);
+        const ready = (body as { mark_ready?: boolean } | undefined)?.mark_ready !== false;
+        return target({ verification_status: "verified", status: ready ? "ready" : "draft" });
+      }
+      return undefined;
+    });
+    return sent;
+  }
+  const said = (title: string) => toastStore.getSnapshot().some((t) => t.title === title);
+
+  it("marks the target ready with the check, the box ticked from the start", async () => {
+    const sent = serve();
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: MANAGER });
+    expect(await screen.findByRole("checkbox", { name: READY })).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Check DNS record" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ mark_ready: true }]));
+    await vi.waitFor(() => expect(said("Ownership verified — ready to scan")).toBe(true));
+  });
+
+  it("verifies only, when the box is unticked, and says it is not ready yet", async () => {
+    const sent = serve();
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: MANAGER });
+    await userEvent.click(await screen.findByRole("checkbox", { name: READY }));
+    await userEvent.click(screen.getByRole("button", { name: "Check DNS record" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ mark_ready: false }]));
+    await vi.waitFor(() =>
+      expect(toastStore.getSnapshot()).toContainEqual(
+        expect.objectContaining({ title: "Ownership verified", description: "shop.example · not marked ready yet" }),
+      ),
+    );
+  });
+
+  it("asks the letter's approver the same", async () => {
+    const sent = serve();
+    renderApp(
+      <TargetVerificationPanel
+        target={{
+          ...target({ verification_status: "pending_review", verification_method: "signed_letter", letter_document_id: "d7" }),
+          can_approve_letter: true,
+        }}
+      />,
+      { permissions: MANAGER },
+    );
+    expect(await screen.findByRole("checkbox", { name: READY })).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Approve letter" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ mark_ready: true }]));
+  });
+
+  it("does not ask someone who may not mark targets ready", async () => {
+    const sent = serve();
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: ["targets:read", "targets:verify"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Check DNS record" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toBeUndefined();
+    expect(screen.queryByRole("checkbox", { name: READY })).not.toBeInTheDocument();
+  });
+});
+
+describe("the practice target of the sample project", () => {
+  it("asks for no proof and offers none to give or revoke", async () => {
+    stubApi(() => []);
+    renderApp(
+      <TargetVerificationPanel
+        target={target({
+          label: "Practice target",
+          hostname: "practice",
+          base_url: "http://practice:8000",
+          status: "ready",
+          verification_status: "verified",
+          verification_method: "practice",
+          verified_at: "2026-12-10T09:00:00Z",
+          is_sample: true,
+        })}
+      />,
+      { permissions: ["targets:read", "targets:manage", "targets:verify"] },
+    );
+    expect(await screen.findByText("Practice target of this install. No proof is needed.")).toBeInTheDocument();
+    expect(screen.getByText("Verified")).toBeInTheDocument();
+    for (const name of [/Check/, /Upload/, /Revoke/, /Approve/]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
   });
 });

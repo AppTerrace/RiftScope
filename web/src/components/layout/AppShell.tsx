@@ -184,7 +184,7 @@ function NavEntry({
         onClick={onNavigate}
         className={({ isActive }) =>
           cn(
-            "group/nav relative flex h-8 items-center gap-2.5 rounded-[var(--radius-md)] px-2 text-sm",
+            "group/nav relative flex h-8 pointer-coarse:h-11 items-center gap-2.5 rounded-[var(--radius-md)] px-2 text-sm",
             "transition-colors duration-[var(--dur-fast)]",
             l.justify,
             isActive ? "bg-surface-active font-medium text-fg" : "text-fg-muted hover:bg-surface-hover hover:text-fg",
@@ -354,17 +354,19 @@ export function AppShell() {
           setDrawerOpen(false);
           setCommandOpen(true);
         }}
-        aria-label="Search pages, projects, targets and findings"
+        // The name starts with the words on the button, keys included (WCAG 2.5.3).
+        aria-label={`Search or jump to ${modKey} K: pages, projects, targets and findings`}
         className={cn(
-          "flex h-8 w-full items-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface px-2 text-sm whitespace-nowrap text-fg-subtle transition-colors hover:border-border-strong hover:text-fg-muted",
+          "flex h-8 pointer-coarse:h-11 w-full items-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface px-2 text-sm whitespace-nowrap text-fg-subtle transition-colors hover:border-border-strong hover:text-fg-muted",
           LABELS[mode].justify,
         )}
       >
         <Search className="size-3.5 shrink-0" aria-hidden />
-        <span className={LABELS[mode].label}>Search or jump to</span>
-        <span className={LABELS[mode].keys}>
-          <Kbd>{modKey}</Kbd>
-          <Kbd>K</Kbd>
+        <span className={LABELS[mode].label}>Search or jump to</span>{" "}
+        {/* The keys are in the button's name already. The spaces keep the visible
+            words apart for tools that read them out of the markup (WCAG 2.5.3). */}
+        <span className={LABELS[mode].keys} aria-hidden>
+          <Kbd>{modKey}</Kbd> <Kbd>K</Kbd>
         </span>
       </button>
     </div>
@@ -464,12 +466,13 @@ export function AppShell() {
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  aria-label="Account menu"
-                  className="flex shrink-0 items-center gap-2 rounded-[var(--radius-md)] p-1 text-left transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-active sm:pr-2"
+                  className="flex shrink-0 items-center gap-2 rounded-[var(--radius-md)] p-1 pointer-coarse:p-2 text-left transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-active sm:pr-2"
                 >
+                  {/* Named by its content: what it is, then who is signed in as shown (WCAG 2.5.3). */}
+                  <span className="sr-only">Account menu: </span>
                   <Avatar name={name} />
                   <span className="hidden min-w-0 sm:block">
-                    <span className="block max-w-40 truncate text-sm leading-tight font-medium text-fg">{name}</span>
+                    <span className="block max-w-40 truncate text-sm leading-tight font-medium text-fg">{name}</span>{" "}
                     <span className="block text-xs leading-tight text-fg-subtle">{role}</span>
                   </span>
                   <ChevronDown className="hidden size-3.5 text-fg-subtle sm:block" aria-hidden />

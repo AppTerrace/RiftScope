@@ -8,7 +8,7 @@ import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
 import type { Scan } from "@/lib/types";
-import { planFacts } from "./planFacts";
+import { planFacts, type PlanChange } from "./planFacts";
 import { portsSpec } from "./ports";
 import { approvedToast, WAITING } from "./queue";
 import { fullDate } from "./scanWords";
@@ -146,61 +146,13 @@ export function PlanDecisionFooter({
         <Play /> {needsOther ? "Needs a second approver" : "Approve and run"}
       </Button>
       {confirming && (
-        <Dialog open onOpenChange={(o) => !o && setConfirming(false)}>
-          <DialogContent
-            title="Run a plan that changes the target?"
-            description="Approving starts it now, or as soon as a slot is free."
-            footer={
-              <>
-                <DialogClose asChild>
-                  <Button size="sm">Cancel</Button>
-                </DialogClose>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  loading={approve.isPending}
-                  onClick={() => approve.mutate(undefined, { onSuccess: () => setConfirming(false) })}
-                >
-                  <Play /> Run it now
-                </Button>
-              </>
-            }
-          >
-            <dl className="space-y-1.5 text-sm">
-              {context?.target && (
-                <div className="flex gap-2">
-                  <dt className="w-20 shrink-0 text-fg-muted">Target</dt>
-                  <dd className="min-w-0 text-fg [overflow-wrap:anywhere]">{context.target}</dd>
-                </div>
-              )}
-              {context?.project && (
-                <div className="flex gap-2">
-                  <dt className="w-20 shrink-0 text-fg-muted">Project</dt>
-                  <dd className="min-w-0 text-fg">{context.project}</dd>
-                </div>
-              )}
-              {context?.windowEnd && (
-                <div className="flex gap-2">
-                  <dt className="w-20 shrink-0 text-fg-muted">Window</dt>
-                  <dd className="min-w-0 text-fg">closes {fullDate(context.windowEnd)}</dd>
-                </div>
-              )}
-              <div className="flex gap-2">
-                <dt className="w-20 shrink-0 text-fg-muted">Changes</dt>
-                <dd className="min-w-0">
-                  <ul aria-label="What it changes on the target" className="space-y-0.5">
-                    {changes.map((c) => (
-                      <li key={c.title} className="text-danger [overflow-wrap:anywhere]">
-                        {c.title}
-                        {c.detail && <span className="text-fg-muted"> — {c.detail}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                </dd>
-              </div>
-            </dl>
-          </DialogContent>
-        </Dialog>
+        <ChangingPlanConfirm
+          changes={changes}
+          context={context}
+          pending={approve.isPending}
+          onCancel={() => setConfirming(false)}
+          onRun={() => approve.mutate(undefined, { onSuccess: () => setConfirming(false) })}
+        />
       )}
       {rejecting && (
         <RejectDialog
@@ -210,6 +162,75 @@ export function PlanDecisionFooter({
         />
       )}
     </DecisionBar>
+  );
+}
+
+/** Asked once more before a plan that changes the target runs: the target,
+ *  the project, the window and what it changes, restated. */
+export function ChangingPlanConfirm({
+  changes,
+  context,
+  pending,
+  onCancel,
+  onRun,
+}: {
+  changes: readonly PlanChange[];
+  context?: PlanContext;
+  pending: boolean;
+  onCancel: () => void;
+  onRun: () => void;
+}) {
+  return (
+    <Dialog open onOpenChange={(o) => !o && onCancel()}>
+      <DialogContent
+        title="Run a plan that changes the target?"
+        description="Approving starts it now, or as soon as a slot is free."
+        footer={
+          <>
+            <DialogClose asChild>
+              <Button size="sm">Cancel</Button>
+            </DialogClose>
+            <Button size="sm" variant="danger" loading={pending} onClick={onRun}>
+              <Play /> Run it now
+            </Button>
+          </>
+        }
+      >
+        <dl className="space-y-1.5 text-sm">
+          {context?.target && (
+            <div className="flex gap-2">
+              <dt className="w-20 shrink-0 text-fg-muted">Target</dt>
+              <dd className="min-w-0 text-fg [overflow-wrap:anywhere]">{context.target}</dd>
+            </div>
+          )}
+          {context?.project && (
+            <div className="flex gap-2">
+              <dt className="w-20 shrink-0 text-fg-muted">Project</dt>
+              <dd className="min-w-0 text-fg">{context.project}</dd>
+            </div>
+          )}
+          {context?.windowEnd && (
+            <div className="flex gap-2">
+              <dt className="w-20 shrink-0 text-fg-muted">Window</dt>
+              <dd className="min-w-0 text-fg">closes {fullDate(context.windowEnd)}</dd>
+            </div>
+          )}
+          <div className="flex gap-2">
+            <dt className="w-20 shrink-0 text-fg-muted">Changes</dt>
+            <dd className="min-w-0">
+              <ul aria-label="What it changes on the target" className="space-y-0.5">
+                {changes.map((c) => (
+                  <li key={c.title} className="text-danger [overflow-wrap:anywhere]">
+                    {c.title}
+                    {c.detail && <span className="text-fg-muted"> — {c.detail}</span>}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        </dl>
+      </DialogContent>
+    </Dialog>
   );
 }
 

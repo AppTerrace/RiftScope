@@ -42,6 +42,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui";
+import { SampleBadge } from "@/features/sample/SampleBadge";
 import { AnalyseBuildButton, BuildUploadProvider, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel";
 import { ASK_URL } from "@/features/ask/ask";
 import { AskPanel } from "@/features/ask/AskPanel";
@@ -155,7 +156,7 @@ export function TargetPage() {
     return (
       <PageBody>
         <ErrorState
-          title="Target not found"
+          title={(query.error as ApiError | null)?.status === 404 || !query.isError ? "Target not found" : "Couldn't open this target"}
           message={(query.error as ApiError | null)?.message}
           onRetry={() => void query.refetch()}
         />
@@ -216,6 +217,7 @@ export function TargetPage() {
               >
                 {name}
               </h1>
+              {t.is_sample && <SampleBadge />}
               <TargetStateChip target={t} />
               {t.scan_settings?.accept_invalid_certificate && (
                 <Badge tone="danger" title="Scan settings: this target's certificate is accepted without verification">
@@ -485,8 +487,13 @@ function HeaderChip({
 
 /** A tab's count, as the kit's TabsTrigger shows one, with thousands separated. */
 function TabCount({ n }: { n: number | undefined }) {
+  // The space is for the tab's text ("Findings 3", not "Findings3"): the
+  // gap between the two is drawn by the tab's own layout.
   return n === undefined ? null : (
-    <span className="font-mono text-2xs text-fg-subtle tabular-nums">{n.toLocaleString()}</span>
+    <>
+      {" "}
+      <span className="font-mono text-2xs text-fg-subtle tabular-nums">{n.toLocaleString()}</span>
+    </>
   );
 }
 

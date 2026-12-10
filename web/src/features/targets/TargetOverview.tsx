@@ -502,7 +502,9 @@ function testLines(t: TargetRow, p: Project, can: (permission: string) => boolea
   }
 
   // The Rules of Engagement, and the project they authorize.
-  if (!p.roe_document) {
+  if (p.is_sample) {
+    lines.push({ key: "roe", mark: "ok", title: "Rules of Engagement", detail: "not needed: a practice target" });
+  } else if (!p.roe_document) {
     lines.push({
       key: "roe",
       mark: "missing",

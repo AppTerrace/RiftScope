@@ -230,6 +230,7 @@ export function AddTargetsDialog({
       <DialogContent
         className="max-w-2xl"
         title="Add targets"
+        dirty={text.trim() !== ""}
         description={
           mobile
             ? "Upload the app's APK (Android) or IPA (iOS). It is analysed here — never installed or run — and becomes a target named after its package or bundle identifier."

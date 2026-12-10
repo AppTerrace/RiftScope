@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, type InitialEntry } from "react-router-dom";
 import { vi } from "vitest";
 
+import { UnsavedChangesProvider } from "@/components/layout/UnsavedChanges";
 import { TooltipProvider } from "@/components/ui";
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
 import type { Me } from "@/lib/types";
@@ -80,7 +81,9 @@ export function renderApp(
     <QueryClientProvider client={client}>
       <AuthContext value={auth}>
         <TooltipProvider>
-          <MemoryRouter initialEntries={[url]}>{children}</MemoryRouter>
+          <MemoryRouter initialEntries={[url]}>
+            <UnsavedChangesProvider>{children}</UnsavedChangesProvider>
+          </MemoryRouter>
         </TooltipProvider>
       </AuthContext>
     </QueryClientProvider>

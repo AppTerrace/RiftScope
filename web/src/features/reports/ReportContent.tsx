@@ -90,7 +90,7 @@ export function ReportContent({ projectId }: { projectId: string }) {
             <span className="font-medium text-fg">Testers</span>
             <span className="ml-2 text-fg-muted">{count > 0 ? `${count} listed` : "None listed"}</span>
           </span>
-          <Button size="sm" onClick={() => setEditing("testers")} aria-label="Edit testers">
+          <Button size="sm" onClick={() => setEditing("testers")} aria-label={count > 0 ? "Edit testers" : "Add testers"}>
             {count > 0 ? "Edit" : "Add"}
           </Button>
         </li>
@@ -136,6 +136,8 @@ function ReportTextDialog({
   const current = saved(lang);
   const text = drafts[lang];
   const changed = text.trim() !== (current?.text ?? "");
+  // Written in either language and not saved: closing would throw it away.
+  const unsaved = REPORT_LANGS.some((l) => drafts[l].trim() !== (saved(l)?.text ?? ""));
 
   const aiDraft = useQuery({
     queryKey: ["report-ai-draft", projectId],
@@ -164,6 +166,7 @@ function ReportTextDialog({
       <DialogContent
         className="max-w-[640px]"
         title={REPORT_SECTIONS[section].label}
+        dirty={unsaved && !save.isPending}
         footer={
           <>
             {current && (
@@ -172,7 +175,7 @@ function ReportTextDialog({
               </Button>
             )}
             <DialogClose asChild>
-              <Button size="sm">Close</Button>
+              <Button size="sm">{unsaved ? "Discard changes" : "Close"}</Button>
             </DialogClose>
             <Button
               size="sm"

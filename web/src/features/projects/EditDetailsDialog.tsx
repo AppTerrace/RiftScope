@@ -16,20 +16,20 @@ import {
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { dayTime, zoneName } from "@/lib/format";
+import { dayTimeIn } from "@/lib/format";
 import { CRITICALITY } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Criticality, Project, ScanRow } from "@/lib/types";
 import { invalidateProject } from "./queries";
-import { toLocalInput, windowProblem } from "./readiness";
+import { WindowFields } from "./WindowFields";
+import { instantToWall, windowFormProblem, windowInstants, type WindowForm } from "./windowZone";
 
 type Form = {
   name: string;
   description: string;
   pic: string;
   criticality: Criticality;
-  window_start: string;
-  window_end: string;
+  window: WindowForm;
 };
 
 /** The project's details: name, description, person in charge, criticality
@@ -57,13 +57,17 @@ export function EditDetailsDialog({
 
 function EditDetails({ project: e, scans, onDone }: { project: Project; scans: readonly ScanRow[]; onDone: () => void }) {
   const qc = useQueryClient();
+  const zone = e.timezone ?? "UTC";
   const initial: Form = {
     name: e.name,
     description: e.description,
     pic: e.pic,
     criticality: e.criticality,
-    window_start: toLocalInput(new Date(e.window_start)),
-    window_end: toLocalInput(new Date(e.window_end)),
+    window: {
+      timezone: zone,
+      start: instantToWall(zone, e.window_start),
+      end: instantToWall(zone, e.window_end),
+    },
   };
   const [form, setForm] = useState<Form>(initial);
   // The window moved: a second look before saving.
@@ -75,12 +79,16 @@ function EditDetails({ project: e, scans, onDone }: { project: Project; scans: r
   if (form.description.trim() !== e.description) changes.description = form.description.trim();
   if (form.pic.trim() !== e.pic) changes.pic = form.pic.trim();
   if (form.criticality !== e.criticality) changes.criticality = form.criticality;
-  const startMoved = form.window_start !== initial.window_start;
-  const endMoved = form.window_end !== initial.window_end;
-  if (startMoved) changes.window_start = new Date(form.window_start).toISOString();
-  if (endMoved) changes.window_end = new Date(form.window_end).toISOString();
+  // The two moments, to the minute, as the fields hold them and as they were.
+  const was = windowInstants(initial.window);
+  const moments = windowInstants(form.window);
+  const startMoved = moments.start !== null && moments.start !== was.start;
+  const endMoved = moments.end !== null && moments.end !== was.end;
+  if (startMoved) changes.window_start = new Date(moments.start!).toISOString();
+  if (endMoved) changes.window_end = new Date(moments.end!).toISOString();
+  if (form.window.timezone !== zone) changes.timezone = form.window.timezone;
   const moved = startMoved || endMoved;
-  const windowError = windowProblem(form.window_start, form.window_end);
+  const windowError = windowFormProblem(form.window);
   const nameMissing = !form.name.trim();
 
   const save = useMutation({
@@ -103,8 +111,8 @@ function EditDetails({ project: e, scans, onDone }: { project: Project; scans: r
 
   // What the new window ends: only an active project runs anything, and only
   // a window that leaves this moment out stops it.
-  const start = new Date(form.window_start).getTime();
-  const end = new Date(form.window_end).getTime();
+  const start = moments.start ?? was.start ?? 0;
+  const end = moments.end ?? was.end ?? 0;
   const now = new Date().getTime();
   const outside = e.status === "active" && (now < start || now >= end);
   const running = outside ? scans.filter((s) => s.status === "running").length : 0;
@@ -135,11 +143,12 @@ function EditDetails({ project: e, scans, onDone }: { project: Project; scans: r
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
             <dt className="text-fg-muted">From</dt>
             <dd className="text-fg tabular-nums">
-              {dayTime(e.window_start)} – {dayTime(e.window_end)}
+              {dayTimeIn(e.window_start, zone)} – {dayTimeIn(e.window_end, zone)}
             </dd>
             <dt className="text-fg-muted">To</dt>
             <dd className="font-medium text-fg tabular-nums">
-              {dayTime(new Date(start).toISOString())} – {dayTime(new Date(end).toISOString())}
+              {dayTimeIn(new Date(start).toISOString(), form.window.timezone)} –{" "}
+              {dayTimeIn(new Date(end).toISOString(), form.window.timezone)}
             </dd>
           </dl>
           {outside && (
@@ -222,29 +231,23 @@ function EditDetails({ project: e, scans, onDone }: { project: Project; scans: r
             </SelectContent>
           </Select>
         </Field>
-        <div className="grid grid-cols-2 gap-3">
-          {/* A datetime-local input has no zone of its own: the browser's is
-              used, so each label names it (it can differ across a clock change). */}
-          <Field id="edit-start" label={`Window opens (${zoneName(form.window_start)})`}>
-            <Input
-              id="edit-start"
-              type="datetime-local"
-              required
-              value={form.window_start}
-              onChange={(ev) => set({ window_start: ev.target.value })}
-            />
-          </Field>
-          <Field id="edit-end" label={`Window closes (${zoneName(form.window_end)})`} error={windowError}>
-            <Input
-              id="edit-end"
-              type="datetime-local"
-              required
-              min={form.window_start}
-              value={form.window_end}
-              onChange={(ev) => set({ window_end: ev.target.value })}
-            />
-          </Field>
-        </div>
+        <WindowFields
+          id="edit"
+          value={form.window}
+          onChange={(window) => set({ window })}
+          // The saved moments stay where they are: a change of zone changes
+          // the clock they are read on, until a date or a time is retyped.
+          onZone={(timezone) => {
+            const at = windowInstants(form.window);
+            set({
+              window: {
+                timezone,
+                start: at.start === null ? form.window.start : instantToWall(timezone, at.start),
+                end: at.end === null ? form.window.end : instantToWall(timezone, at.end),
+              },
+            });
+          }}
+        />
         {failure}
       </form>
     </DialogContent>

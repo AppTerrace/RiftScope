@@ -135,6 +135,19 @@ describe("FlowsPanel", () => {
     });
   });
 
+  it("asks before it removes a flow, and says what goes", async () => {
+    const calls = renderPanel([flow()]);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Checkout" }));
+    const question = within(screen.getByRole("dialog", { name: "Remove “Checkout”?" }));
+    expect(question.getByText(/has to be recorded and uploaded again/)).toBeInTheDocument();
+    await userEvent.click(question.getByRole("button", { name: "Cancel" }));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove Checkout" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove flow" }));
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/flows/f1"))).toBe(true));
+  });
+
   it("shows flows to someone who may only read, without anything to press", async () => {
     renderPanel([flow()], (p) => p === "targets:read");
     expect(await screen.findByText("Checkout")).toBeInTheDocument();

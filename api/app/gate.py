@@ -14,12 +14,19 @@ Any other target is actionable only when ALL hold:
   - the RoE, as the project records it, covers what testing this target takes
     at all: port scans for a network range, private addresses for a target at
     one, the cloud metadata address for that address (see ``roe_needs``).
+
+One project goes without a signed RoE: the sample project (app/practice.py),
+which the system makes around the practice target that comes with the
+install. For it the gate asks, in the RoE's place, that the target be that
+practice target at the address the install is configured with now; and a
+target verified as the practice target is refused in any other project.
 """
 
 import ipaddress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from app import practice
 from app.enums import ProjectStatus, TargetStatus, TargetType, VerificationStatus
 from app.models import Target
 from app.scanning.policy import ip_category
@@ -137,13 +144,16 @@ def evaluate_target(target: Target, now: datetime | None = None) -> GateDecision
     else:
         if eng.status != ProjectStatus.ACTIVE:
             reasons.append("Project is not active")
-        if eng.roe_document_id is None:
+        if eng.roe_document_id is None and not eng.is_sample:
             reasons.append("No signed Rules of Engagement on file")
         if now < eng.window_start:
             reasons.append("Before the authorization window opens")
         if now >= eng.window_end:
             reasons.append("After the authorization window has closed")
         reasons.extend(ROE_REASONS[gap] for gap in roe_gaps(target))
+    # The sample project acts on the practice target only, and the practice
+    # target is acted on in the sample project only.
+    reasons.extend(practice.gate_reasons(target))
 
     return GateDecision(actionable=not reasons, reasons=reasons)
 

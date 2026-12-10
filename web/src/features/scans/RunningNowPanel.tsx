@@ -224,7 +224,8 @@ export function RunningNowPanel({
   const now = useNow(running.length > 0);
   const busy = running.length > 0;
   const slots = m
-    ? `${m.concurrency.running} of ${m.concurrency.limit} slot${m.concurrency.limit === 1 ? "" : "s"} in use`
+    ? // The count is read less often than the list: it never says fewer than the list shows.
+      `${Math.max(m.concurrency.running, running.length)} of ${m.concurrency.limit} slot${m.concurrency.limit === 1 ? "" : "s"} in use`
     : busy
       ? `${running.length} running`
       : "";

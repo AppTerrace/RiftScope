@@ -173,6 +173,10 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return did("closed ", thing);
     case "project.delete":
       return did("deleted the project ", str(d.name) || "");
+    case "sample.create":
+      return did("made the sample project, with no RoE and no ownership proof, around the practice target ", str(d.practice_target) || "");
+    case "sample.delete":
+      return did("removed the sample project");
     case "project.roe_upload":
       return did("uploaded the Rules of Engagement of ", thing);
     case "project.destructive_authorize":
@@ -200,7 +204,12 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     case "target.verify.letter_upload":
       return did(num(d.covers) > 1 ? `uploaded a signed letter for ${plural(num(d.covers), "target")}, ` : "uploaded a signed letter for ", thing);
     case "target.verify.letter_approve":
-      return did("approved the signed letter for ", thing);
+      // With the policy's second approver switched off, one's own letter: said, never implied.
+      return did(
+        "approved the signed letter for ",
+        thing,
+        d.second_approver === false ? ", their own submission: no second approver was required" : "",
+      );
     case "target.verify.dns_txt":
     case "target.verify.well_known":
       return did(

@@ -135,10 +135,23 @@
 }
 @keyframes rs-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
+/* Touch screens: text in a field is 16px, the size under which iOS zooms the
+   page when the field takes focus. Unlayered, so it holds over text-sm and
+   text-xs on the field. Heights grow to 44px in the components themselves. */
+@media (pointer: coarse) {
+  input, select, textarea { font-size: 16px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* While the bar that offers Save on a small screen is shown (UnsavedChanges),
+   the page keeps room for it: its last lines are not under the bar. */
+html[data-unsaved-bar] main#main {
+  padding-bottom: 3.5rem;
 }

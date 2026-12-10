@@ -50,6 +50,22 @@ def _storable_instant(v: datetime) -> datetime:
 Instant = Annotated[AwareDatetime, AfterValidator(_storable_instant)]
 
 
+def _known_zone(name: str) -> str:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as e:
+        raise ValueError(
+            "Not a time zone the server knows (an IANA name, e.g. Asia/Jakarta)"
+        ) from e
+    return name
+
+
+# The zone a window is entered and shown in: an IANA name the server knows.
+ZoneName = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(_known_zone)]
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -180,6 +196,19 @@ from app.enums import (  # noqa: E402
 )
 
 
+class SampleOut(BaseModel):
+    """The sample project of this install (app/practice.py): whether one can
+    be made, and the one there is."""
+
+    # The install is configured with a practice target.
+    available: bool
+    # Why the configured practice target is not used; null where none is
+    # configured or it is fine. For an Admin.
+    problem: str | None = None
+    project_id: _uuid.UUID | None = None
+    target_id: _uuid.UUID | None = None
+
+
 class OrganizationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -224,6 +253,10 @@ class ProjectOut(BaseModel):
     criticality: Criticality
     window_start: datetime
     window_end: datetime
+    timezone: str = "UTC"
+    # The sample project (app/practice.py): around the install's practice
+    # target, with no RoE, no client and no report.
+    is_sample: bool = False
     roe_document: DocumentOut | None
     roe_signed_by: str
     roe_signed_on: date | None
@@ -271,6 +304,8 @@ class ProjectCreateIn(BaseModel):
     # UTC offset; a naive timestamp is rejected rather than guessed at.
     window_start: Instant
     window_end: Instant
+    # The zone the two moments were entered in; they are instants either way.
+    timezone: ZoneName = "UTC"
 
 
 class ProjectUpdateIn(BaseModel):
@@ -280,6 +315,7 @@ class ProjectUpdateIn(BaseModel):
     criticality: Criticality | None = None
     window_start: Instant | None = None
     window_end: Instant | None = None
+    timezone: ZoneName | None = None
     roe_signed_by: str | None = Field(default=None, max_length=200)
     roe_signed_on: date | None = None
     allow_private_ips: bool | None = None
@@ -331,6 +367,8 @@ class TargetOut(BaseModel):
     verification_status: VerificationStatus
     verification_method: VerificationMethod | None
     verified_at: datetime | None
+    # The practice target of the sample project.
+    is_sample: bool = False
     # The signed letter submitted for (or that verified) this target; one letter
     # can cover several targets of a project.
     letter_document_id: _uuid.UUID | None
@@ -378,6 +416,15 @@ class TargetBulkRowOut(BaseModel):
     message: str = ""
     warning: str | None = None
     target_id: _uuid.UUID | None = None
+
+
+class VerifyIn(BaseModel):
+    """What goes with an act that verifies a target."""
+
+    # Ready to scan in the same act, unless it is switched off: verifying is
+    # nearly always done in order to scan, and a target left "verified, not
+    # ready" is the commonest reason a scan cannot be planned.
+    mark_ready: bool = True
 
 
 class TargetBulkOut(BaseModel):
@@ -569,6 +616,11 @@ class VerificationInstructionsOut(BaseModel):
     dns_record_value: str | None = None
     well_known_url: str | None = None
     well_known_body: str | None = None
+    # A letter's approval: whether it takes a second person (the approval
+    # policy), and how many other people could be that person. None of them
+    # and a letter cannot be approved, which is worth knowing before upload.
+    letter_second_approver: bool = True
+    letter_other_reviewers: int = 0
 
 
 class VerificationAttemptOut(BaseModel):

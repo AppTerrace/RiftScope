@@ -3,6 +3,7 @@ import { Save, ShieldAlert } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Button, Field, InfoTip, Input, Panel, PanelHeader, StatusDot, Switch, inputClass } from "@/components/ui";
+import { useUnsavedChanges } from "@/components/layout/useUnsavedChanges";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -137,6 +138,13 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
       });
     },
     onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
+  });
+  useUnsavedChanges({
+    dirty: canManage && dirty,
+    what: "the scan settings",
+    onSave: invalid ? undefined : () => save.mutate(),
+    onDiscard: () => setForm(toForm(saved)),
+    saving: save.isPending,
   });
 
   return (

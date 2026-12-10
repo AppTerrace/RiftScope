@@ -224,7 +224,7 @@ export function ScanDetailDialog({
           {queued && <QueuedNotice scan={scan} />}
           {/* A run that ended early says so first: its numbers are not a clean result. */}
           {ended && <EndedNotice scan={scan} />}
-          {incomplete > 0 && !scan.partial_reason && <IncompleteNotice count={incomplete} />}
+          {incomplete > 0 && !scan.partial_reason && <IncompleteNotice count={incomplete} scanId={scan.id} />}
 
           {scan.status === "blocked" ? (
             <BlockedNotice reasons={scan.blocked_reasons} />

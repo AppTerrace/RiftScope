@@ -930,12 +930,16 @@ function CreateUserDialog({ ent }: { ent: EntitlementsView }) {
         }
       >
         <form id="create-user" className="space-y-4" onSubmit={onSubmit}>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field id="new-email" label="Email">
               <Input
                 id="new-email"
                 type="email"
                 required
+                // Somebody else's address: not the one this browser remembers.
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 placeholder="name@company.com"
                 value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
@@ -944,6 +948,7 @@ function CreateUserDialog({ ent }: { ent: EntitlementsView }) {
             <Field id="new-name" label="Name">
               <Input
                 id="new-name"
+                autoComplete="off"
                 placeholder="Optional"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}

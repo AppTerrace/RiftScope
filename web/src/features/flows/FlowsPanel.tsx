@@ -3,6 +3,7 @@ import { Check, Footprints, Play, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 
 import {
+  ConfirmAction,
   Badge,
   Button,
   Checkbox,
@@ -159,14 +160,16 @@ export function FlowsPanel({ target }: { target: TargetRow }) {
                   </Button>
                 )}
                 {manage && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Remove ${flow.name}`}
-                    onClick={() => remove.mutate(flow)}
+                  <ConfirmAction
+                    title={`Remove “${flow.name}”?`}
+                    description="The recording and what was learnt from walking it are removed; to test the flow again it has to be recorded and uploaded again. Findings it already produced are kept."
+                    confirmLabel="Remove flow"
+                    onConfirm={() => remove.mutate(flow)}
                   >
-                    <Trash2 />
-                  </Button>
+                    <Button size="sm" variant="ghost" aria-label={`Remove ${flow.name}`}>
+                      <Trash2 />
+                    </Button>
+                  </ConfirmAction>
                 )}
               </div>
             </li>

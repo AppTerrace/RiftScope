@@ -477,7 +477,7 @@ describe("the Scans page · New scan", () => {
     expect(review.getByRole("region", { name: "What it sends" })).toBeInTheDocument();
     expect(review.getByText("One approver, who may be you")).toBeInTheDocument();
     await userEvent.type(review.getByRole("textbox", { name: "Note for the approver" }), "Before the release");
-    await userEvent.click(review.getByRole("button", { name: "Send for approval" }));
+    await userEvent.click(review.getByRole("button", { name: "Send for someone else to approve" }));
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(toastStore.getSnapshot()).toContainEqual(expect.objectContaining({ title: "Sent for approval" }));
     // The address no longer opens the flow.
@@ -496,7 +496,7 @@ describe("the Scans page · New scan", () => {
     await userEvent.click(settings.getByRole("button", { name: "Review the plan" }));
     const review = within(await screen.findByRole("dialog", { name: "Review and send" }));
     await userEvent.type(review.getByRole("textbox", { name: "Note for the approver" }), "Passive first");
-    await userEvent.click(review.getByRole("button", { name: "Send for approval" }));
+    await userEvent.click(review.getByRole("button", { name: "Send for someone else to approve" }));
     await vi.waitFor(() => expect(bodies["/targets/t2/scans"]).toHaveLength(1));
     const preview = bodies["/targets/t2/scans/preview"]![0] as Record<string, unknown>;
     const sent = bodies["/targets/t2/scans"]![0] as Record<string, unknown>;

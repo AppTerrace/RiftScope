@@ -4,8 +4,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
 
-from app import api_tokens, audit, compliance, top10
+from app import api_tokens, audit, compliance, practice, top10
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.entitlements import Feature, require_feature
@@ -122,9 +123,9 @@ def create_project(
     body: ProjectCreateIn, actor: Manager, db: DbSession, request: Request
 ) -> ProjectOut:
     # An organization-pinned user cannot open a project for another client.
-    if db.get(Organization, body.organization_id) is None or not can_see_organization(
-        actor, body.organization_id
-    ):
+    org = db.get(Organization, body.organization_id)
+    # The sample project's organization is no client: it is not one to pick.
+    if org is None or org.is_sample or not can_see_organization(actor, body.organization_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
     if body.window_end <= body.window_start:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The window must end after it starts")
@@ -136,6 +137,7 @@ def create_project(
         criticality=body.criticality,
         window_start=body.window_start,
         window_end=body.window_end,
+        timezone=body.timezone,
         created_by=actor.id,
         # What a project starts with, until somebody chooses otherwise: the
         # current editions. (One that was there before keeps what it had.)
@@ -161,6 +163,10 @@ def create_project(
 def _require_draft(eng: Project) -> None:
     if eng.status == ProjectStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "A closed project cannot be changed")
+    # The sample project is as the system made it: its scope is what keeps it
+    # to the practice target, and it takes no RoE.
+    if eng.is_sample:
+        raise HTTPException(status.HTTP_409_CONFLICT, practice.NO_CHANGES)
 
 
 # The switches of a project that widen what its scans may reach or send, each
@@ -213,6 +219,7 @@ def update_project(
         "description",
         "pic",
         "criticality",
+        "timezone",
         "roe_signed_by",
         "roe_signed_on",
         "allow_private_ips",
@@ -469,17 +476,9 @@ def close_project(
     return project_out(eng)
 
 
-@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[HumanOnly])
-def delete_project(project_id: uuid.UUID, actor: Deleter, db: DbSession, request: Request) -> None:
-    """Permanently delete a project with everything recorded under it: its
-    targets, scans, findings, reports, specs, app analyses, schedules, tracker
-    link, AI proposals and the documents uploaded for it (the RoE, ownership
-    letters). Admin only, and only by a signed-in person, not an API token.
-    The audit log keeps the record of the project and of this deletion.
-
-    Refused while a scan or an app analysis of the project is under way: the
-    engine would go on writing to what is being removed."""
-    eng = get_project_or_404(db, actor, project_id)
+def remove_project(db: Session, eng: Project, actor: User, ip: str) -> None:
+    """Delete a project with everything recorded under it; the caller commits.
+    Raises 409 while a scan or an app analysis of it is under way."""
     # Hold the project row first: a scan, target or finding being added to it
     # waits for this to end and then finds the project gone, instead of
     # slipping in between the checks below and the delete.
@@ -561,17 +560,37 @@ def delete_project(project_id: uuid.UUID, actor: Deleter, db: DbSession, request
         entity_type="project",
         entity_id=eng.id,
         project_id=eng.id,
-        ip=client_ip(request),
+        ip=ip,
         details={
             "name": eng.name,
             "organization": eng.organization.name,
             "removed": {**removed, "documents": len(documents)},
         },
     )
+    org = eng.organization
     db.delete(eng)
     db.flush()
     # The RoE and the letters were uploaded for this project alone (each upload
     # is a document of its own), so nothing else refers to them now.
     if documents:
         db.execute(delete(Document).where(Document.id.in_(documents)))
+    # The sample project's organization was made for it and is no client.
+    if org.is_sample and not db.scalar(
+        select(func.count()).select_from(Project).where(Project.organization_id == org.id)
+    ):
+        db.delete(org)
+
+
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[HumanOnly])
+def delete_project(project_id: uuid.UUID, actor: Deleter, db: DbSession, request: Request) -> None:
+    """Permanently delete a project with everything recorded under it: its
+    targets, scans, findings, reports, specs, app analyses, schedules, tracker
+    link, AI proposals and the documents uploaded for it (the RoE, ownership
+    letters). Admin only, and only by a signed-in person, not an API token.
+    The audit log keeps the record of the project and of this deletion.
+
+    Refused while a scan or an app analysis of the project is under way: the
+    engine would go on writing to what is being removed."""
+    eng = get_project_or_404(db, actor, project_id)
+    remove_project(db, eng, actor, client_ip(request))
     db.commit()

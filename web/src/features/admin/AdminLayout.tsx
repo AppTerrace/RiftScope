@@ -34,7 +34,7 @@ export function AdminLayout() {
                         end={n.to === "/admin"}
                         className={({ isActive }) =>
                           cn(
-                            "flex h-8 items-center gap-2 rounded-[var(--radius-md)] px-2 text-sm whitespace-nowrap",
+                            "flex h-8 pointer-coarse:h-11 items-center gap-2 rounded-[var(--radius-md)] px-2 text-sm whitespace-nowrap",
                             "transition-colors duration-[var(--dur-fast)]",
                             isActive
                               ? "bg-surface-active font-medium text-fg"

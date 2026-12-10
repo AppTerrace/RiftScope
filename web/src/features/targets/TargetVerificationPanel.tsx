@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, FileCheck2, FileText, Globe, ScanLine, ShieldOff } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import {
+  Checkbox,
   Button,
   CopyField,
   Dialog,
@@ -14,6 +15,8 @@ import {
   Segmented,
   StatusDot,
 } from "@/components/ui";
+import { Link } from "react-router-dom";
+
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -38,21 +41,60 @@ function isIpHost(hostname: string): boolean {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.includes(":");
 }
 
+/** Ticked unless whoever verifies wants to open the target for scans later. */
+function ReadyToo({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  const id = useId();
+  return (
+    <div className="flex items-center gap-2 text-xs text-fg">
+      <Checkbox id={id} checked={checked} onCheckedChange={(v) => onChange(v === true)} />
+      <label htmlFor={id}>Mark it ready to scan once it is verified</label>
+    </div>
+  );
+}
+
 /** Proving the right to test this target: the check or letter, the second
  *  reviewer's approval, marking it ready, and every attempt so far. */
 export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) {
+  // The practice target is the install's own: no proof is asked or taken.
+  return target.is_sample ? <PracticeVerification target={target} /> : <Verification target={target} />;
+}
+
+function PracticeVerification({ target }: { target: VerifiedTarget }) {
+  const vs = VERIFICATION_STATUS[target.verification_status];
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Ownership"
+        title="Verification"
+        info="The practice target comes with this install and is reachable only from inside it, so no proof of ownership is asked. It is scanned in the sample project only, and only at the address the install is configured with."
+        actions={<StatusDot tone={vs.tone} label={vs.label} />}
+      />
+      <p className="px-3.5 py-3 text-sm text-fg-muted">Practice target of this install. No proof is needed.</p>
+    </Panel>
+  );
+}
+
+function Verification({ target }: { target: VerifiedTarget }) {
   const { can } = useAuth();
   const qc = useQueryClient();
   const canVerify = can("targets:verify");
   const canManage = can("targets:manage");
   const [revoking, setRevoking] = useState(false);
+  // Verifying is nearly always done in order to scan: ready in the same act,
+  // unless whoever verifies wants to open it later. Marking ready is a
+  // manager's act, so only a manager is asked.
+  const [readyToo, setReadyToo] = useState(true);
+  const withReady = canManage ? { mark_ready: readyToo } : undefined;
+  const verifiedToast = (title: string, t: Target) =>
+    toast(t.status === "ready" ? `${title} — ready to scan` : title, {
+      tone: "success",
+      description: t.status === "ready" ? target.hostname : `${target.hostname} · not marked ready yet`,
+    });
   // A range is many hosts: only a letter that names it speaks for all of them.
   const range = target.type === "network_range";
   const ipHost = isIpHost(target.hostname);
-  const [chosen, setMethod] = useState<VerificationMethod>(
-    target.verification_method ?? (ipHost ? "signed_letter" : "dns_txt"),
-  );
-  const method = range ? "signed_letter" : chosen;
+  const [picked, setMethod] = useState<VerificationMethod | null>(target.verification_method ?? null);
+
   const fileRef = useRef<HTMLInputElement>(null);
 
   const instructions = useQuery({
@@ -72,10 +114,10 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
   }
 
   const runCheck = useMutation({
-    mutationFn: (m: "dns" | "well-known") => api.post<Target>(`/targets/${target.id}/verify/${m}`),
-    onSuccess: () => {
+    mutationFn: (m: "dns" | "well-known") => api.post<Target>(`/targets/${target.id}/verify/${m}`, withReady),
+    onSuccess: (t) => {
       invalidate();
-      toast("Ownership verified", { tone: "success", description: target.hostname });
+      verifiedToast("Ownership verified", t);
     },
     onError: (e) => {
       // A failed check is still recorded as an attempt and moves the status to
@@ -93,10 +135,10 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
     onError: (e) => toast("Upload failed", { tone: "error", description: (e as ApiError).message }),
   });
   const approveLetter = useMutation({
-    mutationFn: () => api.post<Target>(`/targets/${target.id}/verify/letter/approve`),
-    onSuccess: () => {
+    mutationFn: () => api.post<Target>(`/targets/${target.id}/verify/letter/approve`, withReady),
+    onSuccess: (t) => {
       invalidate();
-      toast("Letter approved — ownership verified", { tone: "success" });
+      verifiedToast("Letter approved", t);
     },
     onError: (e) => toast("Can't approve", { tone: "error", description: (e as ApiError).message }),
   });
@@ -122,6 +164,13 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
       toast("Couldn't revoke", { tone: "error", description: (e as ApiError).message });
     },
   });
+
+  // The approval policy, as the API says it stands. A letter that needs a
+  // second person, where there is nobody else who could be that person,
+  // cannot be approved: the proofs that need nobody else come first.
+  const secondPerson = instructions.data?.letter_second_approver !== false;
+  const nobodyElse = secondPerson && instructions.data?.letter_other_reviewers === 0;
+  const method = range ? "signed_letter" : (picked ?? (ipHost ? (nobodyElse ? "well_known" : "signed_letter") : "dns_txt"));
 
   const vs = VERIFICATION_STATUS[target.verification_status];
   const verified = target.verification_status === "verified";
@@ -171,6 +220,7 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
                 </p>
                 <CopyField label="Record name" value={instructions.data?.dns_record_name ?? ""} />
                 <CopyField label="Record value" value={instructions.data?.dns_record_value ?? ""} />
+                {canManage && <ReadyToo checked={readyToo} onChange={setReadyToo} />}
                 <Button
                   variant="primary"
                   className="w-full"
@@ -185,6 +235,7 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
                 <p className="text-xs text-fg-muted">Serve this exact text at the URL below, then run the check.</p>
                 <CopyField label="File URL" value={instructions.data?.well_known_url ?? ""} />
                 <CopyField label="File contents" value={instructions.data?.well_known_body ?? ""} />
+                {canManage && <ReadyToo checked={readyToo} onChange={setReadyToo} />}
                 <Button
                   variant="primary"
                   className="w-full"
@@ -197,12 +248,49 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
             ) : (
               <div className="space-y-3">
                 <p className="text-xs text-fg-muted">
-                  Upload a signed authorization letter. A second reviewer must approve it.{" "}
+                  {secondPerson
+                    ? "Upload a signed authorization letter. A second reviewer must approve it."
+                    : "Upload a signed authorization letter, then approve it."}{" "}
                   <InfoTip label="About the authorization letter">
-                    The person who registered the target cannot approve it. To cover several targets with one
-                    letter, use <span className="font-medium text-fg">Verify with letter</span> on the project page.
+                    {secondPerson ? (
+                      <p>The person who uploaded the letter or registered the target cannot approve it.</p>
+                    ) : (
+                      <p>
+                        The approval policy lets whoever uploaded a letter approve it. It is recorded as their own
+                        approval.
+                      </p>
+                    )}
+                    <p>
+                      To cover several targets with one letter, use{" "}
+                      <span className="font-medium text-fg">Verify with letter</span> on the project page.
+                    </p>
                   </InfoTip>
                 </p>
+                {nobodyElse && (
+                  <p role="note" className="border-l-2 border-warning bg-bg-subtle px-3 py-2 text-xs text-fg">
+                    There is no other Lead or Admin to approve a letter.{" "}
+                    {range ? "" : "The other methods need nobody else. "}
+                    {can("users:manage") && (
+                      <>
+                        <Link to="/admin/users" className="text-accent-text underline underline-offset-2">
+                          Add a Lead or Admin
+                        </Link>
+                        {can("system:manage") ? ", or " : "."}
+                      </>
+                    )}
+                    {can("system:manage") && (
+                      <>
+                        <Link
+                          to="/admin/scan-configuration?tab=approval"
+                          className="text-accent-text underline underline-offset-2"
+                        >
+                          {can("users:manage") ? "change the approval policy" : "Change the approval policy"}
+                        </Link>
+                        .
+                      </>
+                    )}
+                  </p>
+                )}
                 <input
                   ref={fileRef}
                   type="file"
@@ -244,6 +332,11 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
             )}
             {canVerify && (
               <>
+                {canManage && mayApprove && (
+                  <div className="mt-3">
+                    <ReadyToo checked={readyToo} onChange={setReadyToo} />
+                  </div>
+                )}
                 <Button
                   variant="primary"
                   size="sm"
@@ -254,7 +347,30 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
                 >
                   <Check /> Approve letter
                 </Button>
-                {!mayApprove && <p className="mt-2 text-xs text-fg-muted">{LETTER_REVIEWER}</p>}
+                {mayApprove && !secondPerson && (
+                  <p className="mt-2 text-xs text-fg-muted">
+                    No second approver is asked for: if you uploaded it, the approval is recorded as your own.
+                  </p>
+                )}
+                {!mayApprove && (
+                  <p className="mt-2 text-xs text-fg-muted">
+                    {LETTER_REVIEWER} They find it under{" "}
+                    <Link to="/approvals?kind=letter" className="text-accent-text underline underline-offset-2">
+                      Approvals
+                    </Link>
+                    .
+                    {can("users:manage") && (
+                      <>
+                        {" "}
+                        Nobody else to ask?{" "}
+                        <Link to="/admin/users" className="text-accent-text underline underline-offset-2">
+                          Add a Lead or Admin
+                        </Link>
+                        .
+                      </>
+                    )}
+                  </p>
+                )}
               </>
             )}
           </div>

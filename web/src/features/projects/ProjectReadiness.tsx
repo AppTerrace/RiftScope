@@ -16,7 +16,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
 import { TargetStateChip } from "@/features/targets/TargetStateChip";
 import { api, ApiError } from "@/lib/api";
-import { dayDate, dayTime, displayAddress } from "@/lib/format";
+import { dayDate, dayTimeIn, displayAddress } from "@/lib/format";
 import { targetPath } from "@/lib/nav";
 import { toast } from "@/lib/toast";
 import type { Project } from "@/lib/types";
@@ -270,7 +270,7 @@ export function ActivateButton({ project: e }: { project: Project }) {
       </Button>
       <DialogContent
         title="Activate project?"
-        description={`Scans can then run on its verified targets, from ${dayTime(e.window_start)} to ${dayTime(e.window_end)}.`}
+        description={`Scans can then run on its verified targets, from ${dayTimeIn(e.window_start, e.timezone)} to ${dayTimeIn(e.window_end, e.timezone)}.`}
         footer={
           <>
             <DialogClose asChild>

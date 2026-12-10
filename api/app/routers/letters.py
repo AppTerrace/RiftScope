@@ -20,6 +20,7 @@ from app.deps import DbSession, require
 from app.enums import VerificationStatus
 from app.models import Document, Organization, Project, Target, User
 from app.rbac import Permission
+from app.scanning import settings as scan_settings
 from app.schemas import LetterReviewOut, LetterTargetOut
 from app.scoping import visible_projects
 
@@ -28,9 +29,20 @@ router = APIRouter(prefix="/letters", tags=["letters"])
 Verifier = Annotated[User, Depends(require(Permission.TARGETS_VERIFY))]
 
 
-def reviewer_problem(reader: User, uploader: uuid.UUID, targets: Sequence[Target]) -> str:
+def own_letter(reader: User, uploader: uuid.UUID, targets: Sequence[Target]) -> bool:
+    """Whether ``reader`` uploaded the letter or added a target it covers:
+    approving it would be approving their own submission."""
+    return uploader == reader.id or any(t.created_by == reader.id for t in targets)
+
+
+def reviewer_problem(
+    reader: User, uploader: uuid.UUID, targets: Sequence[Target], *, second_approver: bool = True
+) -> str:
     """Why ``reader`` may not approve the letter ``uploader`` uploaded for
-    ``targets`` ("" when they may): the rule the approval endpoints enforce."""
+    ``targets`` ("" when they may): the rule the approval endpoints enforce.
+    ``second_approver`` is the approval policy's: off, nobody is refused."""
+    if not second_approver:
+        return ""
     if uploader == reader.id:
         return "You uploaded this letter: another Lead or Admin approves it."
     added = [t for t in targets if t.created_by == reader.id]
@@ -88,13 +100,14 @@ def list_letters(
         ).all()
     )
 
+    second = scan_settings.load(db).letter_second_approver
     out: list[LetterReviewOut] = []
     for (project_id, doc_id), covered in groups.items():
         doc = docs.get(doc_id)
         if doc is None:  # nothing to review: the approval refuses it too
             continue
         project = projects[project_id]
-        problem = reviewer_problem(user, doc.uploaded_by, covered)
+        problem = reviewer_problem(user, doc.uploaded_by, covered, second_approver=second)
         out.append(
             LetterReviewOut(
                 document_id=doc.id,

@@ -930,6 +930,56 @@ Chromium for PDF reports; nothing is installed for this.
   estimate allows for all of them and they count against the request budget.
   Allow about 400 MB of memory for the browser while a crawl renders.
 
+## The sample project (a practice target)
+
+A new install shows nothing until a project has a signed Rules of Engagement
+and a target whose ownership is proved. The sample project is a way to see a
+scan and its findings before that: one project, made by RiftScope, around a
+**practice target** that runs inside the install. The practice target is a
+small application that is vulnerable on purpose (`tools/benchmark/standin`),
+the `practice` service of `compose.yaml`. It is off unless asked for:
+
+```bash
+docker compose --profile practice up -d
+```
+
+with `RS_PRACTICE_TARGET_URL=http://practice:8000` in `.env`. A Lead or an
+Admin then finds *Create the sample project* on Home while there is no
+project yet, and *Remove the sample* on Home and on the project once it
+exists.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `RS_PRACTICE_TARGET_URL` | *(empty)* | The practice target's address as the api and the worker reach it. Empty: no sample project is offered. It must be inside the install: a service name without a dot, or a loopback or private address. Anything else is not taken, and an Admin is told so on Home. |
+
+What the sample project is, and is not:
+
+- It has **no Rules of Engagement and no ownership proof**. In their place
+  the gate asks that its target be the practice target at the address
+  configured now. Clear or change the setting and nothing of the sample
+  runs. A target verified this way is refused in every other project.
+- It holds **one target**. No target can be added to it, it cannot be
+  edited, it takes no RoE, and so it can never be granted destructive
+  testing. Its window is 30 days from the moment it is made; remove it and
+  make it again for another.
+- It is **no client's**: marked *Sample*, left out of the license's counts of
+  targets and organizations, and no report is generated from it. Its
+  findings do appear in the Findings list and in Home's counts while it
+  exists.
+- Making and removing it are written to the audit log
+  (`sample.create`, `sample.delete`), by a signed-in person, not an API
+  token.
+
+How the practice target is kept inside the install: no port is published;
+its network (`practice`) is internal, with no route out, and holds only it,
+the api and the worker; it is started with `STANDIN_NO_FETCH=1`, so the one
+weakness that would make it fetch an address is off; its file system is
+read-only, it runs as its own user with no capabilities, and it keeps its
+data in memory. **Do not publish a port for it or attach it to another
+network.** It answers anyone who can reach it with real weaknesses (a file
+read, an injection into its own in-memory database). Stop it when it has
+served: `docker compose --profile practice stop practice`.
+
 ## Callback listener (out-of-band checks)
 
 The out-of-band check hands the target an address and listens for a request

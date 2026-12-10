@@ -1,8 +1,9 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { browserZone } from "@/lib/timezones";
 import type { Project, ProjectRow } from "@/lib/types";
 import { renderApp, stubApi } from "@/test/harness";
 import { ProjectsPage } from "./ProjectsPage";
@@ -285,26 +286,70 @@ describe("ProjectsPage · New project", () => {
     expect(screen.queryByRole("button", { name: "New project" })).not.toBeInTheDocument();
   });
 
-  it("lets an admin add an organization from the picker, and picks it", async () => {
+  it("creates a new organization with the project, in one submit", async () => {
     const { posted } = serve();
     renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
     const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
-    await choose(dialog.getByRole("combobox", { name: "Organization" }), "New organization…");
-    const name = dialog.getByLabelText("Organization");
-    await fill(name, "Brightwater Logistics");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() =>
-      expect(posted).toEqual([{ path: "/organizations", body: { name: "Brightwater Logistics" } }]),
-    );
-    expect(await dialog.findByRole("combobox", { name: "Organization" })).toHaveTextContent("Brightwater Logistics");
-    expect(dialog.queryByText("Pick an organization")).not.toBeInTheDocument();
+    const box = dialog.getByRole("combobox", { name: "Organization" });
+    await fill(box, "Brightwater Logistics");
+    // What is typed is the answer: the list offers it, and the button says what it makes.
+    expect(await screen.findByRole("option", { name: "New organization “Brightwater Logistics”" })).toBeInTheDocument();
+    expect(dialog.getByText("New: it is added with the project")).toBeInTheDocument();
+    await fill(dialog.getByLabelText("Name"), "Q4");
+    await userEvent.click(dialog.getByRole("button", { name: "Create project and “Brightwater Logistics”" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[0]).toEqual({ path: "/organizations", body: { name: "Brightwater Logistics" } });
+    expect(posted[1]).toMatchObject({ path: "/projects", body: { organization_id: "o2", name: "Q4" } });
+    expect(await screen.findByLabelText("Address")).toHaveTextContent(/^\/projects\/new$/);
   });
 
-  it("starts adding one at once when there is none yet", async () => {
+  it("finds a listed organization as it is typed, whatever its capitals", async () => {
+    const { posted } = serve();
+    renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+    await fill(dialog.getByRole("combobox", { name: "Organization" }), "acme");
+    await fill(dialog.getByLabelText("Name"), "Q4");
+    await userEvent.click(dialog.getByRole("button", { name: "Create project" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ path: "/projects", body: { organization_id: "o1" } });
+  });
+
+  it("asks before adding an organization whose name is close to a listed one", async () => {
+    const { posted } = serve({ orgs: [{ ...ORGS[0]!, name: "Garuda Logistics" }] });
+    renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+    await fill(dialog.getByRole("combobox", { name: "Organization" }), "PT Garuda Logistik");
+    await fill(dialog.getByLabelText("Name"), "Q4");
+    await userEvent.click(dialog.getByRole("button", { name: "Create project and “PT Garuda Logistik”" }));
+    const ask = within(
+      await screen.findByRole("dialog", { name: "Add “PT Garuda Logistik” as a new organization?" }),
+    );
+    expect(ask.getByText("“Garuda Logistics” is already listed, and the names are close.")).toBeInTheDocument();
+    // Nothing is made before the answer.
+    expect(posted).toHaveLength(0);
+    await userEvent.click(ask.getByRole("button", { name: "Use “Garuda Logistics”" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ path: "/projects", body: { organization_id: "o1" } });
+  });
+
+  it("adds the close name all the same when that is the answer", async () => {
+    const { posted } = serve({ orgs: [{ ...ORGS[0]!, name: "Garuda Logistics" }] });
+    renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+    await fill(dialog.getByRole("combobox", { name: "Organization" }), "Garuda Logistik");
+    await fill(dialog.getByLabelText("Name"), "Q4");
+    await userEvent.click(dialog.getByRole("button", { name: "Create project and “Garuda Logistik”" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add “Garuda Logistik”" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[0]).toEqual({ path: "/organizations", body: { name: "Garuda Logistik" } });
+  });
+
+  it("asks for a name when there is no organization yet", async () => {
     serve({ orgs: [] });
     renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
     const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
-    expect(await dialog.findByPlaceholderText("Name of the new organization")).toBeInTheDocument();
+    expect(await dialog.findByPlaceholderText("Find one, or name a new one")).toBeInTheDocument();
+    expect(dialog.getByText("Name the organization")).toBeInTheDocument();
   });
 
   it("tells a lead which Admin adds an organization", async () => {
@@ -312,15 +357,54 @@ describe("ProjectsPage · New project", () => {
     renderList(["projects:read", "projects:manage", "users:read"], "/projects?new=1");
     const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
     expect(await dialog.findByText("Not listed? Ask Maya Okafor (Admin) to add it.")).toBeInTheDocument();
-    await userEvent.click(dialog.getByRole("combobox", { name: "Organization" }));
-    expect(screen.queryByRole("option", { name: "New organization…" })).not.toBeInTheDocument();
+    await fill(dialog.getByRole("combobox", { name: "Organization" }), "Brightwater");
+    // Nothing to choose, and nothing to make: Create says why it waits.
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(dialog.getByText("No organization by that name")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Create project" })).toBeDisabled();
   });
 });
 
-const ZONE = "(GMT[+-][\\d:]+|[A-Z]{3,5})";
+describe("ProjectsPage · the sample project", () => {
+  const LEAD = ["projects:read", "projects:manage", "targets:manage", "scans:run"];
+
+  it("is offered where the install has a practice target and no sample yet, and made in one click", async () => {
+    const calls = stubApi((method, path) => {
+      if (path === "/sample")
+        return method === "POST"
+          ? { available: true, problem: null, project_id: "p-sample", target_id: "t-practice" }
+          : { available: true, problem: null, project_id: null, target_id: null };
+      return [];
+    });
+    renderList(LEAD);
+    await userEvent.click(await screen.findByRole("button", { name: "Create the sample project" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /sample"));
+  });
+
+  it("is not offered without a practice target, once the sample exists, or to someone who could not make it", async () => {
+    const sample = { available: false, problem: null, project_id: null as string | null, target_id: null };
+    stubApi((_method, path) => (path === "/sample" ? sample : []));
+    const none = renderList(LEAD);
+    await screen.findByRole("button", { name: "New project" });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: "Create the sample project" })).not.toBeInTheDocument();
+    none.unmount();
+
+    Object.assign(sample, { available: true, project_id: "p-sample" });
+    const made = renderList(LEAD);
+    await screen.findByRole("button", { name: "New project" });
+    expect(screen.queryByRole("button", { name: "Create the sample project" })).not.toBeInTheDocument();
+    made.unmount();
+
+    Object.assign(sample, { project_id: null });
+    renderList(["projects:read", "projects:manage"]);
+    await screen.findByRole("button", { name: "New project" });
+    expect(screen.queryByRole("button", { name: "Create the sample project" })).not.toBeInTheDocument();
+  });
+});
 
 describe("ProjectsPage · the authorization window", () => {
-  it("says which time zone the window is entered in, and sends the same instant", async () => {
+  it("is entered on the clock of the zone chosen, in 24-hour time, and sent as that moment", async () => {
     const sent: Partial<Project>[] = [];
     stubApi((method, path, body) => {
       if (method === "POST" && path === "/projects") {
@@ -332,18 +416,50 @@ describe("ProjectsPage · the authorization window", () => {
     });
     renderList(["projects:read", "projects:manage"]);
     await userEvent.click(await screen.findByRole("button", { name: "New project" }));
-    const dialog = await screen.findByRole("dialog");
-    const opens = within(dialog).getByLabelText(new RegExp(`^Window opens \\(${ZONE}\\)$`));
-    const closes = within(dialog).getByLabelText(new RegExp(`^Window closes \\(${ZONE}\\)$`));
+    const dialog = within(await screen.findByRole("dialog"));
+    // The reader's own zone to start with.
+    expect(dialog.getByLabelText("Window time zone")).toHaveValue(browserZone());
 
-    // What goes to the server is unchanged: the entered local time, as an instant.
-    await userEvent.click(within(dialog).getByRole("combobox", { name: /Organization/ }));
+    fireEvent.change(dialog.getByLabelText("Window time zone"), { target: { value: "Asia/Jakarta" } });
+    fireEvent.change(dialog.getByLabelText("Window opens"), { target: { value: "2027-03-09" } });
+    fireEvent.change(dialog.getByLabelText("Opens at"), { target: { value: "09:00" } });
+    fireEvent.change(dialog.getByLabelText("Window closes"), { target: { value: "2027-03-20" } });
+    fireEvent.change(dialog.getByLabelText("Closes at"), { target: { value: "17:00" } });
+    // Under each end, the same moment in UTC: what the server compares against.
+    expect(dialog.getByText(/2027-03-09 02:00 UTC$/)).toBeInTheDocument();
+    expect(dialog.getByText(/2027-03-20 10:00 UTC$/)).toBeInTheDocument();
+
+    await userEvent.click(dialog.getByRole("combobox", { name: /Organization/ }));
     await userEvent.click(await screen.findByRole("option", { name: "Acme" }));
-    await userEvent.type(within(dialog).getByLabelText("Name"), "Q1");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Create project" }));
+    await userEvent.type(dialog.getByLabelText("Name"), "Q1");
+    await userEvent.click(dialog.getByRole("button", { name: "Create project" }));
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]!.window_start).toBe(new Date((opens as HTMLInputElement).value).toISOString());
-    expect(sent[0]!.window_end).toBe(new Date((closes as HTMLInputElement).value).toISOString());
+    expect(sent[0]).toMatchObject({
+      window_start: "2027-03-09T02:00:00.000Z",
+      window_end: "2027-03-20T10:00:00.000Z",
+      timezone: "Asia/Jakarta",
+    });
+  });
+
+  it("does not take a time that is not on the 24-hour clock, nor a window that closes before it opens", async () => {
+    stubApi((_method, path) => (path === "/organizations" ? [{ id: "o1", name: "Acme", notes: "" }] : []));
+    renderList(["projects:read", "projects:manage"]);
+    await userEvent.click(await screen.findByRole("button", { name: "New project" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.click(dialog.getByRole("combobox", { name: /Organization/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "Acme" }));
+    await userEvent.type(dialog.getByLabelText("Name"), "Q1");
+    expect(dialog.getByRole("button", { name: "Create project" })).toBeEnabled();
+
+    fireEvent.change(dialog.getByLabelText("Opens at"), { target: { value: "9:00 PM" } });
+    expect(dialog.getByText("24-hour time, like 09:00")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Create project" })).toBeDisabled();
+
+    fireEvent.change(dialog.getByLabelText("Opens at"), { target: { value: "09:00" } });
+    fireEvent.change(dialog.getByLabelText("Window opens"), { target: { value: "2027-03-09" } });
+    fireEvent.change(dialog.getByLabelText("Window closes"), { target: { value: "2027-03-08" } });
+    expect(dialog.getByText("Must be after the window opens.")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Create project" })).toBeDisabled();
   });
 });
 

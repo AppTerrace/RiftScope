@@ -31,6 +31,31 @@ describe("auditSentence", () => {
     expect(sentenceText(s, false)).toBe("Planned a full scan of Patient portal");
   });
 
+  it("says when someone approved their own letter, and nothing more when a second person did", () => {
+    const approve = (details: Record<string, unknown>) =>
+      sentenceText(
+        auditSentence(entry({ action: "target.verify.letter_approve", entity_type: "target", entity_id: "t1", details })),
+      );
+    expect(approve({ second_approver: true })).toBe("Maya Okafor approved the signed letter for Patient portal");
+    // Recorded before there was a policy: a second person, as the rule then was.
+    expect(approve({})).toBe("Maya Okafor approved the signed letter for Patient portal");
+    expect(approve({ second_approver: false })).toBe(
+      "Maya Okafor approved the signed letter for Patient portal, their own submission: no second approver was required",
+    );
+  });
+
+  it("says what the sample project went without when it was made", () => {
+    const made = auditSentence(
+      entry({ action: "sample.create", entity_type: "project", details: { practice_target: "http://practice:8000" } }),
+    );
+    expect(sentenceText(made)).toBe(
+      "Maya Okafor made the sample project, with no RoE and no ownership proof, around the practice target http://practice:8000",
+    );
+    expect(sentenceText(auditSentence(entry({ action: "sample.delete", entity_type: "project" })))).toBe(
+      "Maya Okafor removed the sample project",
+    );
+  });
+
   it("tells a finding's move in the words of its statuses", () => {
     const s = auditSentence(
       entry({

@@ -266,13 +266,51 @@ describe("ProjectDetailPage", () => {
     expect(screen.queryByRole("link", { name: "Projects" })).not.toBeInTheDocument();
   });
 
-  it("writes the window in the one date format, and in UTC on hover", async () => {
+  it("writes the window on the project's own clock, the zone named, with UTC under it", async () => {
+    serve(project({ window_start: "2026-01-01T09:30:00Z", timezone: "Asia/Jakarta" }));
+    renderPage(["projects:read"]);
+    const opens = (await screen.findByText("Window opens")).parentElement!;
+    // 09:30 UTC is 16:30 in Jakarta, for a reader anywhere.
+    expect(within(opens).getByText(/^1 Jan 2026, 16:30 (WIB|GMT\+7)$/)).toBeInTheDocument();
+    expect(within(opens).getByText("2026-01-01 09:30 UTC")).toBeInTheDocument();
+  });
+
+  it("writes a window kept in UTC once", async () => {
     serve(project({ window_start: "2026-01-01T09:30:00Z" }));
     renderPage(["projects:read"]);
     const opens = (await screen.findByText("Window opens")).parentElement!;
-    const shown = within(opens).getByTitle("2026-01-01 09:30 UTC");
-    expect(shown).toHaveTextContent(/^\d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:30$/);
-    expect(shown).toHaveTextContent(dayTime("2026-01-01T09:30:00Z"));
+    expect(within(opens).getByText("1 Jan 2026, 09:30 UTC")).toBeInTheDocument();
+    expect(within(opens).queryByText("2026-01-01 09:30 UTC")).not.toBeInTheDocument();
+  });
+
+  it("shows the sample project as what it is: marked, fixed, with no RoE, no report and one way out", async () => {
+    const { calls } = serve(project({ name: "Sample project", is_sample: true, roe_document: null }), {
+      targets: [summary("t1", "practice")],
+    });
+    renderPage([...ALL_READ, "projects:manage", "projects:delete", "targets:manage"]);
+    await screen.findByRole("heading", { name: "Sample project" });
+    expect(screen.getByText("Sample")).toBeInTheDocument();
+    // Nothing of it is edited, and nothing is reported from it.
+    const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
+    expect(tabs.some((t) => t?.startsWith("Reports"))).toBe(false);
+    expect(tabs).not.toContain("Settings");
+    expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Rules of Engagement" })).not.toBeInTheDocument();
+    expect(screen.getByText(/No Rules of Engagement are needed/)).toBeInTheDocument();
+
+    // One click removes it: no second question.
+    await userEvent.click(screen.getByRole("button", { name: "Remove the sample" }));
+    await vi.waitFor(() => expect(calls).toContain("DELETE /sample"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("does not offer Remove the sample to someone who could not have made it", async () => {
+    serve(project({ name: "Sample project", is_sample: true, roe_document: null }));
+    renderPage(ALL_READ);
+    await screen.findByRole("heading", { name: "Sample project" });
+    expect(screen.getByText("Sample")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove the sample" })).not.toBeInTheDocument();
   });
 
   it("has a tab for each of the project's own lists, counted", async () => {
@@ -496,7 +534,8 @@ describe("ProjectDetailPage · editing the details", () => {
     await userEvent.click((await panel("Details")).getByRole("button", { name: "Edit details" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Edit details" }));
     // The window closes in the past: it leaves this moment out.
-    fireEvent.change(dialog.getByLabelText(/^Window closes/), { target: { value: "2026-02-01T18:00" } });
+    fireEvent.change(dialog.getByLabelText("Window closes"), { target: { value: "2026-02-01" } });
+    fireEvent.change(dialog.getByLabelText("Closes at"), { target: { value: "18:00" } });
     await userEvent.click(dialog.getByRole("button", { name: "Save" }));
 
     const confirm = within(await screen.findByRole("dialog", { name: "Move the window?" }));
@@ -508,7 +547,8 @@ describe("ProjectDetailPage · editing the details", () => {
     // Back keeps what was typed.
     await userEvent.click(confirm.getByRole("button", { name: "Back" }));
     const form = within(await screen.findByRole("dialog", { name: "Edit details" }));
-    expect(form.getByLabelText(/^Window closes/)).toHaveValue("2026-02-01T18:00");
+    expect(form.getByLabelText("Window closes")).toHaveValue("2026-02-01");
+    expect(form.getByLabelText("Closes at")).toHaveValue("18:00");
     await userEvent.click(form.getByRole("button", { name: "Save" }));
     await userEvent.click(
       within(await screen.findByRole("dialog", { name: "Move the window?" })).getByRole("button", {
@@ -519,8 +559,39 @@ describe("ProjectDetailPage · editing the details", () => {
     expect(sent[0]).toEqual({
       method: "PATCH",
       path: "/projects/p1",
-      body: { window_end: new Date("2026-02-01T18:00").toISOString() },
+      // The project's window is kept in UTC: 18:00 there, whatever the reader's clock.
+      body: { window_end: "2026-02-01T18:00:00.000Z" },
     });
+  });
+
+  it("reads the window on another zone's clock without moving it", async () => {
+    const { sent } = serve(project({ window_start: "2026-01-01T02:00:00Z", window_end: "2027-01-01T10:00:00Z" }));
+    renderPage(["projects:read", "projects:manage", "targets:read"]);
+    await userEvent.click((await panel("Details")).getByRole("button", { name: "Edit details" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Edit details" }));
+    expect(dialog.getByLabelText("Window time zone")).toHaveValue("UTC");
+    expect(dialog.getByLabelText("Opens at")).toHaveValue("02:00");
+
+    fireEvent.change(dialog.getByLabelText("Window time zone"), { target: { value: "Asia/Jakarta" } });
+    // The same two moments, on Jakarta's clock, with UTC said under each.
+    expect(dialog.getByLabelText("Opens at")).toHaveValue("09:00");
+    expect(dialog.getByLabelText("Closes at")).toHaveValue("17:00");
+    expect(dialog.getByText(/2026-01-01 02:00 UTC$/)).toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+    // Nothing moved: no second look, and only the zone is sent.
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ method: "PATCH", path: "/projects/p1", body: { timezone: "Asia/Jakarta" } });
+    expect(screen.queryByRole("dialog", { name: "Move the window?" })).not.toBeInTheDocument();
+  });
+
+  it("takes a 24-hour time only", async () => {
+    serve(project());
+    renderPage(["projects:read", "projects:manage", "targets:read"]);
+    await userEvent.click((await panel("Details")).getByRole("button", { name: "Edit details" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Edit details" }));
+    fireEvent.change(dialog.getByLabelText("Closes at"), { target: { value: "6 PM" } });
+    expect(dialog.getByText("24-hour time, like 09:00")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("stops nothing when the window still holds this moment", async () => {
@@ -528,7 +599,7 @@ describe("ProjectDetailPage · editing the details", () => {
     renderPage(["projects:read", "projects:manage", "targets:read"]);
     await userEvent.click((await panel("Details")).getByRole("button", { name: "Edit details" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Edit details" }));
-    fireEvent.change(dialog.getByLabelText(/^Window closes/), { target: { value: "2099-02-01T18:00" } });
+    fireEvent.change(dialog.getByLabelText("Window closes"), { target: { value: "2099-02-01" } });
     await userEvent.click(dialog.getByRole("button", { name: "Save" }));
     const confirm = within(await screen.findByRole("dialog", { name: "Move the window?" }));
     expect(confirm.queryByText(/stop/)).not.toBeInTheDocument();

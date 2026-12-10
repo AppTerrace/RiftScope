@@ -182,7 +182,8 @@ function PendingLetterRow({
   return (
     <div className="flex flex-wrap items-center gap-3 px-3.5 py-3">
       <FileCheck2 className="size-4 shrink-0 text-fg-muted" aria-hidden />
-      <div className="min-w-0 flex-1">
+      {/* At least 12rem for the words: on a phone the buttons go to the next line instead of squeezing them. */}
+      <div className="min-w-0 flex-[1_1_12rem]">
         <div className="text-sm text-fg">
           Letter in review · covers {targets.length} target{targets.length === 1 ? "" : "s"}
           {uploader && <span className="text-fg-muted"> · uploaded by {uploader}</span>}

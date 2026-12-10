@@ -9,6 +9,7 @@ import { useApprovalItems } from "@/features/approvals/usePendingApprovals";
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { targetPath } from "@/lib/nav";
+import { targetState } from "@/lib/targetState";
 import type { FindingRow, FindingSummary, FindingViewCounts, Severity, SystemState } from "@/lib/types";
 import type { Pentest } from "@/lib/types_ext";
 import { useNow } from "@/lib/useNow";
@@ -88,7 +89,14 @@ export const failedFixes = (rows: readonly RetestedFinding[]) => rows.filter((f)
  *  that was rejected, findings to triage, claimed fixes to retest, the next
  *  round of a pentest; and for a developer, fixes that failed their retest
  *  first, then everything assigned to them. A client viewer has no queue. */
-export function useNeedsYou(): { items: NeedItem[]; isLoading: boolean; mine: MineCounts } {
+export function useNeedsYou(): {
+  items: NeedItem[];
+  isLoading: boolean;
+  mine: MineCounts;
+  /** A source of the list could not be read: what it shows is not all of it,
+   *  and an empty list is not "nothing needs you". */
+  failed?: { error: unknown; refetch: () => void };
+} {
   const { user, can } = useAuth();
   const now = useNow(true, 60_000);
   const developer = user?.role === "Developer";
@@ -306,6 +314,23 @@ export function useNeedsYou(): { items: NeedItem[]; isLoading: boolean; mine: Mi
     });
   }
 
+  // Verified, and left in draft by whoever verified it: nothing can be planned
+  // on it until someone who may marks it ready.
+  if (can("targets:manage")) {
+    const unready = (targets.data ?? []).filter((t) => targetState(t).key === "not_marked_ready");
+    if (unready.length > 0) {
+      const only = unready.length === 1 ? unready[0]! : null;
+      items.push({
+        id: "not-ready",
+        tone: "accent",
+        title: only ? `Mark ${targetName(only)} ready to scan` : `Mark ${fmt(unready.length)} verified targets ready to scan`,
+        detail: only ? "Verified · not marked ready, so it cannot be scanned yet" : listed(unready.map(targetName)),
+        action: only ? "Open" : "Open the list",
+        to: only ? `/targets/${only.id}?tab=settings` : "/targets?filter=not_scannable",
+      });
+    }
+  }
+
   if (triageOn && v) {
     const latest = triageLatest.data ?? [];
     const counts = triageSummary.data?.by_severity ?? {};
@@ -407,7 +432,25 @@ export function useNeedsYou(): { items: NeedItem[]; isLoading: boolean; mine: Mi
     approvals.isLoading ||
     (canFindings && views.isPending) ||
     (hasMine && mine.isPending);
-  return { items, isLoading, mine: counts };
+  // What could not be read, first of the sources the list is made from.
+  const broken = [
+    approvals.failed,
+    can("targets:read") && scans.isError ? scans : undefined,
+    canFindings && views.isError ? views : undefined,
+    hasMine && mine.isError ? mine : undefined,
+  ].find((q) => !!q);
+  const unread = broken
+    ? {
+        error: broken.error as unknown,
+        refetch: () => {
+          void approvals.failed?.refetch();
+          if (scans.isError) void scans.refetch();
+          if (views.isError) void views.refetch();
+          if (mine.isError) void mine.refetch();
+        },
+      }
+    : undefined;
+  return { items, isLoading, mine: counts, failed: unread };
 }
 
 /** The decisions that wait for someone else: a plan or schedule of theirs

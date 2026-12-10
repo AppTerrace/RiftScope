@@ -49,7 +49,9 @@ import { RetestRoundsPanel } from "@/features/retests/RetestRoundsPanel";
 import { scanPollInterval } from "@/features/scans/queue";
 import { total } from "@/features/targets/severity";
 import { api, ApiError } from "@/lib/api";
-import { dayDate, dayTime, utcTime } from "@/lib/format";
+import { SampleBadge } from "@/features/sample/SampleBadge";
+import { useRemoveSample } from "@/features/sample/useSample";
+import { dayDate, dayTimeIn, utcTime } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { ComplianceFramework, Project } from "@/lib/types";
@@ -119,6 +121,7 @@ export function ProjectDetailPage() {
     refetchInterval: (q) => scanPollInterval(q.state.data?.items),
   });
   const reports = useQuery({ ...projectReportsQuery(id), enabled: canReports });
+  const removeSample = useRemoveSample(() => navigate("/projects"));
 
   if (eng.isPending) {
     return (
@@ -147,7 +150,10 @@ export function ProjectDetailPage() {
 
   const e = eng.data;
   const st = PROJECT_STATUS[e.status];
-  const editable = canManage && e.status !== "closed";
+  // The sample project is as the system made it: not edited, not closed, not
+  // reported on; removed when it has served.
+  const sample = !!e.is_sample;
+  const editable = canManage && e.status !== "closed" && !sample;
   const canClose = editable;
 
   const shown: Tab[] = [
@@ -155,10 +161,11 @@ export function ProjectDetailPage() {
     ...(canTargets ? (["targets", "assets"] as const) : []),
     ...(canFindings ? (["findings", "retests"] as const) : []),
     ...(canTargets ? (["runs"] as const) : []),
-    ...(canReports ? (["reports"] as const) : []),
+    ...(canReports && !sample ? (["reports"] as const) : []),
     // For whoever may have a model read a record.
     ...(can("ai:propose") ? (["ask"] as const) : []),
-    "settings",
+    // Its settings are the scope that keeps it to the practice target: fixed.
+    ...(sample ? [] : (["settings"] as const)),
   ];
   const tab = oneOf<Tab>(params.tab, shown, "overview");
   const targetRows = targets.data;
@@ -179,17 +186,25 @@ export function ProjectDetailPage() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h1 className="text-xl font-semibold tracking-[-0.015em] text-fg">{e.name}</h1>
+              {sample && <SampleBadge />}
               <StatusDot tone={st.tone} label={st.label} pulse={e.status === "active" && e.window_open} />
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
               <HeaderChip icon={Building2}>{e.organization_name}</HeaderChip>
-              <HeaderChip icon={CalendarRange} title={`${dayTime(e.window_start)} – ${dayTime(e.window_end)}`}>
+              <HeaderChip icon={CalendarRange} 
+                title={`${dayTimeIn(e.window_start, e.timezone)} – ${dayTimeIn(e.window_end, e.timezone)}`}
+              >
                 {windowLine(e, now)}
               </HeaderChip>
               {e.pic && <HeaderChip icon={UserRound}>Person in charge: {e.pic}</HeaderChip>}
             </div>
           </div>
-          {(editable || canDelete) && (
+          {sample && canManage && can("targets:manage") && (
+            <Button size="sm" loading={removeSample.isPending} onClick={() => removeSample.mutate()}>
+              <Trash2 /> Remove the sample
+            </Button>
+          )}
+          {!sample && (editable || canDelete) && (
             <div className="flex items-center gap-2">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -253,7 +268,7 @@ export function ProjectDetailPage() {
             </TabsTrigger>
           )}
           {shown.includes("ask") && <TabsTrigger value="ask">Ask</TabsTrigger>}
-          <TabsTrigger value="settings">Settings</TabsTrigger>
+          {shown.includes("settings") && <TabsTrigger value="settings">Settings</TabsTrigger>}
         </TabsList>
       </div>
 
@@ -273,12 +288,16 @@ export function ProjectDetailPage() {
             {/* What's in scope, then the deliverables reporting on it. A draft
                 is about getting there: its lists are under their tabs. */}
             {e.status !== "draft" && canTargets && <TargetsPanel project={e} />}
-            {e.status !== "draft" && canReports && <ReportsPanel projectId={e.id} />}
+            {e.status !== "draft" && canReports && !sample && <ReportsPanel projectId={e.id} />}
           </div>
           <div className="min-w-0 space-y-5">
             <DetailsPanel project={e} now={now} onEdit={editable ? () => setDialog("edit") : undefined} />
-            {e.status !== "draft" && (
-              <RoeStatusPanel project={e} onSettings={editable ? () => setParams({ tab: "settings" }) : undefined} />
+            {sample ? (
+              <PracticePanel />
+            ) : (
+              e.status !== "draft" && (
+                <RoeStatusPanel project={e} onSettings={editable ? () => setParams({ tab: "settings" }) : undefined} />
+              )
             )}
           </div>
         </PageBody>
@@ -334,9 +353,11 @@ export function ProjectDetailPage() {
           </PageBody>
         </TabsContent>
       )}
-      <TabsContent value="settings">
-        <ProjectSettingsTab project={e} record={record} onRecordDone={() => setParams({ record: "" })} />
-      </TabsContent>
+      {shown.includes("settings") && (
+        <TabsContent value="settings">
+          <ProjectSettingsTab project={e} record={record} onRecordDone={() => setParams({ record: "" })} />
+        </TabsContent>
+      )}
 
       {editable && (
         <EditDetailsDialog
@@ -349,7 +370,7 @@ export function ProjectDetailPage() {
       {canClose && (
         <CloseProjectDialog project={e} open={dialog === "close"} onOpenChange={(o) => setDialog(o ? "close" : null)} />
       )}
-      {canDelete && (
+      {canDelete && !sample && (
         <DeleteProjectDialog
           project={e}
           open={dialog === "delete"}
@@ -406,14 +427,10 @@ function DetailsPanel({ project: e, now, onEdit }: { project: Project; now: numb
           </Row>
         )}
         <Row label="Window opens">
-          <span title={utcTime(e.window_start)} className="font-mono text-xs text-fg tabular-nums">
-            {dayTime(e.window_start)}
-          </span>
+          <WindowMoment at={e.window_start} zone={e.timezone} />
         </Row>
         <Row label="Window closes">
-          <span title={utcTime(e.window_end)} className="font-mono text-xs text-fg tabular-nums">
-            {dayTime(e.window_end)}
-          </span>
+          <WindowMoment at={e.window_end} zone={e.timezone} />
         </Row>
         <Row label="Window state">
           <Badge tone={state.tone}>{state.label}</Badge>
@@ -433,12 +450,38 @@ function DetailsPanel({ project: e, now, onEdit }: { project: Project; now: numb
   );
 }
 
+/** An end of the window on the project's own clock, the zone named, and the
+ *  same moment in UTC under it: what the server compares against. */
+function WindowMoment({ at, zone = "UTC" }: { at: string; zone?: string }) {
+  const shown = dayTimeIn(at, zone);
+  return (
+    <span className="block text-right font-mono text-xs tabular-nums">
+      <span className="block text-fg">{shown}</span>
+      {!shown.endsWith(" UTC") && <span className="block text-fg-subtle">{utcTime(at)}</span>}
+    </span>
+  );
+}
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
       <dt className="text-fg-muted">{label}</dt>
       <dd>{children}</dd>
     </div>
+  );
+}
+
+/** In the place of the Rules of Engagement on the sample project: what it
+ *  is, in a line. How it is kept safe is behind the tip. */
+function PracticePanel() {
+  return (
+    <Panel>
+      <PanelHeader
+        title="Practice target"
+        info="A small application that is vulnerable on purpose and comes with this install, reachable only from inside it. The sample project scans it and nothing else, so it has no Rules of Engagement and no ownership proof. No report is made from it and it is not counted against the license."
+      />
+      <p className="px-3.5 py-3 text-sm text-fg-muted">No Rules of Engagement are needed. Nothing here is a client&rsquo;s.</p>
+    </Panel>
   );
 }
 

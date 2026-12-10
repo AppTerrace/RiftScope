@@ -11,6 +11,8 @@ export const Switch = forwardRef<
     <SwitchPrimitive.Root
       ref={ref}
       className={cn(
+        // On a touch screen the switch keeps its size inside a 44px target.
+        "relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-[7px] pointer-coarse:after:-inset-y-[13px] pointer-coarse:after:content-['']",
         "peer inline-flex h-[18px] w-[30px] shrink-0 cursor-pointer items-center rounded-full border p-px",
         "border-border-strong bg-surface-active transition-colors duration-[var(--dur-base)]",
         "data-[state=checked]:border-accent-line data-[state=checked]:bg-accent",

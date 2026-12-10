@@ -19,6 +19,7 @@ import {
   Switch,
   inputClass,
 } from "@/components/ui";
+import { useUnsavedChanges } from "@/components/layout/useUnsavedChanges";
 import { useAuth } from "@/features/auth/useAuth";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
@@ -435,6 +436,16 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   const storedSteps = Array.isArray(storedConfig.steps) && form.kind === authQ.data?.kind ? storedConfig.steps.length : 0;
   // Edits not saved yet. The secret field starts empty, so typing one counts.
   const dirty = JSON.stringify(form) !== JSON.stringify(initialForm(authQ.data));
+  // Guarded, never kept as a draft: it holds secrets.
+  const savable =
+    licensed && !invalid && !rankInvalid && !(needsSecret && !form.secret) && !needsTotpSecret && !carriedWrong;
+  useUnsavedChanges({
+    dirty: canManage && dirty,
+    what: "the sign-in settings",
+    onSave: savable ? () => saveJson.mutate() : undefined,
+    onDiscard: () => setForm(initialForm(authQ.data)),
+    saving: saveJson.isPending,
+  });
 
   const test = useMutation({
     // Try what is on screen, not only what is stored: an unsaved edit is sent
@@ -1068,14 +1079,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                   variant="primary"
                   size="sm"
                   loading={saveJson.isPending}
-                  disabled={
-                    !licensed ||
-                    invalid ||
-                    rankInvalid ||
-                    (needsSecret && !form.secret) ||
-                    needsTotpSecret ||
-                    !!carriedWrong
-                  }
+                  disabled={!savable}
                   onClick={() => saveJson.mutate()}
                 >
                   <ShieldCheck /> Save

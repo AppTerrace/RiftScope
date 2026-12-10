@@ -147,11 +147,11 @@ function clock(at: Date, timeZone?: string): { y: number; m: number; d: number; 
 
 /** A bare calendar date the API sends ("2026-11-17"), read as that day
  *  wherever the reader is; anything else as a moment. */
-function calendarParts(iso: string): { y: number; m: number; d: number } | null {
+function calendarParts(iso: string, timeZone?: string): { y: number; m: number; d: number } | null {
   const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (bare) return { y: Number(bare[1]), m: Number(bare[2]), d: Number(bare[3]) };
   const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? null : clock(at);
+  return Number.isNaN(at.getTime()) ? null : clock(at, timeZone);
 }
 
 /** A moment as "17 Nov 2026, 04:04", on the reader's clock. Given another
@@ -167,6 +167,15 @@ export function dayTime(iso: string | null, { timeZone, empty = "—" }: { timeZ
   return `${shown.d} ${MONTHS[shown.m - 1]} ${shown.y}, ${shown.time}${zone}`;
 }
 
+/** A moment on the clock of `timeZone`, the zone always named, whoever
+ *  reads it: "9 Mar 2027, 09:00 WIB". For a time people agreed on in that zone. */
+export function dayTimeIn(iso: string, timeZone = "UTC"): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "—";
+  const shown = clock(at, timeZone);
+  return `${shown.d} ${MONTHS[shown.m - 1]} ${shown.y}, ${shown.time} ${zoneName(at, timeZone)}`;
+}
+
 /** A day as "17 Nov 2026": a bare calendar date ("2026-11-17") as it is, a
  *  moment on the reader's clock. */
 export function dayDate(iso: string | null, empty = "—"): string {
@@ -174,13 +183,15 @@ export function dayDate(iso: string | null, empty = "—"): string {
   return p ? `${p.d} ${MONTHS[p.m - 1]} ${p.y}` : empty;
 }
 
-/** The days from `start` to `end`, the year said once where both share it:
+/** The days from `start` to `end`, the year said once where both share it
+ *  (the days of `timeZone`'s calendar when given, else the reader's):
  *  "12 Jan – 6 Feb 2027", "28 Dec 2026 – 6 Jan 2027", "12 Jan 2027". */
-export function daySpan(start: string, end: string): string {
-  const a = calendarParts(start);
-  const b = calendarParts(end);
+export function daySpan(start: string, end: string, timeZone?: string): string {
+  const a = calendarParts(start, timeZone);
+  const b = calendarParts(end, timeZone);
   if (!a || !b) return `${dayDate(start)} – ${dayDate(end)}`;
-  if (a.y === b.y && a.m === b.m && a.d === b.d) return dayDate(end);
-  if (a.y === b.y) return `${a.d} ${MONTHS[a.m - 1]} – ${b.d} ${MONTHS[b.m - 1]} ${b.y}`;
-  return `${dayDate(start)} – ${dayDate(end)}`;
+  const day = (p: { y: number; m: number; d: number }) => `${p.d} ${MONTHS[p.m - 1]} ${p.y}`;
+  if (a.y === b.y && a.m === b.m && a.d === b.d) return day(b);
+  if (a.y === b.y) return `${a.d} ${MONTHS[a.m - 1]} – ${day(b)}`;
+  return `${day(a)} – ${day(b)}`;
 }

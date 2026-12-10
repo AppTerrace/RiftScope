@@ -693,6 +693,9 @@ export interface ScanSettings {
   crawl_max_depth_thorough: number;
   disabled_checks: string[];
   second_approver: SecondApprover;
+  /** A signed letter is approved by someone other than its uploader. Left
+   *  out by an older API, which always asked for a second person. */
+  letter_second_approver?: boolean;
 }
 
 export interface ScanSettingsPayload {

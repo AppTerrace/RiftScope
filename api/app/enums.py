@@ -49,6 +49,11 @@ class VerificationMethod(StrEnum):
     DNS_TXT = "dns_txt"
     WELL_KNOWN = "well_known"
     SIGNED_LETTER = "signed_letter"
+    # The practice target that comes with the install (app/practice.py): no
+    # proof was asked, because it is the operator's own. The gate opens for a
+    # target verified this way only in the sample project, and only while its
+    # address is the one the install is configured with.
+    PRACTICE = "practice"
 
 
 class DocumentKind(StrEnum):

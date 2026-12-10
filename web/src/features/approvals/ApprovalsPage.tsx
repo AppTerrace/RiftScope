@@ -165,7 +165,9 @@ export function ApprovalsPage() {
             ? undefined
             : loading
               ? "Reading what waits…"
-              : [
+              : failed && waiting === 0
+                ? "Couldn't read what waits"
+                : [
                   waiting === 0 ? "Nothing waits for your decision" : `${plural(waiting, "decision")} waiting`,
                   waitingOthers > 0 ? `${plural(waitingOthers, "more", "more")} for someone else` : null,
                 ]

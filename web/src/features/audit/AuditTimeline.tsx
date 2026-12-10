@@ -73,7 +73,7 @@ export function AuditTimeline({ targetId }: { targetId: string }) {
                 <DetailLine text={auditDetails(e.details)} />
               </div>
               <Tooltip content={absoluteTime(e.created_at)}>
-                <button type="button" className="shrink-0 cursor-default font-mono text-xs text-fg-muted tabular-nums">
+                <button type="button" className="-my-1 shrink-0 cursor-default py-1 font-mono text-xs text-fg-muted tabular-nums">
                   {stamp(e.created_at)}
                 </button>
               </Tooltip>

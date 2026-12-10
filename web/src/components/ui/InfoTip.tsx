@@ -37,8 +37,8 @@ export function InfoTip({
             "relative inline-flex size-4 shrink-0 items-center justify-center rounded-full align-middle text-fg-subtle",
             "transition-colors duration-[var(--dur-fast)] hover:text-fg data-[state=open]:text-fg",
             "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]",
-            // A 28px target around a 14px glyph.
-            "before:absolute before:-inset-1.5 before:content-['']",
+            // A 28px target around a 14px glyph; 44px on a touch screen.
+            "before:absolute before:-inset-1.5 before:content-[''] pointer-coarse:before:-inset-3.5",
             className,
           )}
         >

@@ -10,6 +10,10 @@ export const inputClass =
   "disabled:cursor-not-allowed disabled:opacity-50 " +
   "aria-[invalid=true]:border-danger aria-[invalid=true]:focus-visible:shadow-[0_0_0_3px_color-mix(in_srgb,var(--danger)_25%,transparent)]";
 
+/** A 44px target on a touch screen. Kept out of `inputClass`, which text areas
+ *  share with their own height. Field text grows to 16px there in index.css. */
+export const touchHeight = "pointer-coarse:h-11";
+
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   /** Icon or text rendered inside the left edge. */
   leading?: ReactNode;
@@ -22,7 +26,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   ref,
 ) {
   if (!leading && !trailing) {
-    return <input ref={ref} className={cn(inputClass, className)} {...props} />;
+    return <input ref={ref} className={cn(inputClass, touchHeight, className)} {...props} />;
   }
   return (
     <div className="relative w-full">
@@ -33,7 +37,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       )}
       <input
         ref={ref}
-        className={cn(inputClass, leading && "pl-8", trailing && "pr-9", className)}
+        className={cn(inputClass, touchHeight, leading && "pl-8", trailing && "pr-9", className)}
         {...props}
       />
       {trailing && (

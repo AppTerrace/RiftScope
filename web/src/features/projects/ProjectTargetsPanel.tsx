@@ -55,6 +55,8 @@ export function TargetsPanel({ project: e }: { project: Project }) {
 
   const targets = useQuery(projectTargetsQuery(e.id));
   const all = targets.data ?? [];
+  // The sample project has one target, the practice target, and takes no other.
+  const canAdd = canManage && e.status !== "closed" && !e.is_sample;
   // The runs under way, each by its target: shown in full while they work.
   const live = useLiveScans();
   const liveOf = useMemo(() => liveByTarget(live.data), [live.data]);
@@ -108,7 +110,7 @@ export function TargetsPanel({ project: e }: { project: Project }) {
                 {ready.toLocaleString()} of {network.length.toLocaleString()} ready to scan
               </span>
             )}
-            {canManage && e.status !== "closed" && <AddTargetsDialog project={e} />}
+            {canAdd && <AddTargetsDialog project={e} />}
           </div>
         }
       />
@@ -238,7 +240,7 @@ export function TargetsPanel({ project: e }: { project: Project }) {
           icon={Crosshair}
           title="No targets yet"
           description="Add the IPs and hosts in scope, then prove you're authorized to test them."
-          action={canManage && e.status !== "closed" ? <AddTargetsDialog project={e} /> : undefined}
+          action={canAdd ? <AddTargetsDialog project={e} /> : undefined}
         />
       )}
     </Panel>

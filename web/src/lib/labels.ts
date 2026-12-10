@@ -52,6 +52,7 @@ export const VERIFICATION_METHOD: Record<VerificationMethod, string> = {
   dns_txt: "DNS TXT",
   well_known: "Well-known file",
   signed_letter: "Signed letter",
+  practice: "Practice target of this install",
 };
 
 export const TARGET_AUTH_KIND: Record<

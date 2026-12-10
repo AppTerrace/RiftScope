@@ -55,7 +55,7 @@ describe("AppShell · account menu", () => {
 
   it("opens the change-password dialog", async () => {
     renderShell(ME);
-    await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Account menu/ }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Change password" }));
     expect(await screen.findByRole("dialog", { name: "Change password" })).toBeInTheDocument();
     expect(screen.getByLabelText("Current password")).toBeInTheDocument();
@@ -63,7 +63,7 @@ describe("AppShell · account menu", () => {
 
   it("offers no password change to an account that signs in with SSO only", async () => {
     renderShell({ ...ME, has_password: false, sso_linked: true });
-    await userEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Account menu/ }));
     expect(await screen.findByRole("menuitem", { name: "Sign out" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Change password" })).not.toBeInTheDocument();
   });
@@ -77,7 +77,7 @@ describe("AppShell · a page fetched when first opened", () => {
     const Page = lazyPage(() => new Promise((resolve) => (arrive = () => resolve(() => <p>Audit page</p>))));
     renderShell(ME, <Page />);
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Account menu" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Account menu/ })).toBeInTheDocument();
     expect(screen.getByRole("main")).toHaveTextContent("Loading");
     arrive();
     expect(await screen.findByText("Audit page")).toBeInTheDocument();
@@ -93,7 +93,7 @@ describe("AppShell · a page fetched when first opened", () => {
     expect(alert).toHaveTextContent("This page couldn't be loaded");
     expect(alert).toHaveTextContent("Failed to fetch dynamically imported module");
     expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Account menu" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Account menu/ })).toBeInTheDocument();
     vi.restoreAllMocks();
   });
 });
@@ -103,14 +103,14 @@ describe("AppShell · menu and header", () => {
 
   it("shows who is signed in, and their role, at the top right", () => {
     renderShell(ME);
-    const account = screen.getByRole("button", { name: "Account menu" });
+    const account = screen.getByRole("button", { name: /^Account menu/ });
     expect(within(account).getByText("Ana")).toBeInTheDocument();
     expect(within(account).getByText("Lead")).toBeInTheDocument();
   });
 
   it("names a client viewer's role in words", () => {
     renderShell({ ...ME, role: "ClientViewer" } as Me);
-    expect(within(screen.getByRole("button", { name: "Account menu" })).getByText("Client viewer")).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: /^Account menu/ })).getByText("Client viewer")).toBeInTheDocument();
   });
 
   it("keeps the admin pages behind one Admin entry, for whoever can open one of them", () => {

@@ -27,7 +27,9 @@ import { useAuth } from "@/features/auth/useAuth";
 import { OpenFindingsCell } from "@/features/targets/SeverityBar";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { dayTime, relativeTime, windowPhase } from "@/lib/format";
+import { SampleBadge } from "@/features/sample/SampleBadge";
+import { useCreateSample, useSample } from "@/features/sample/useSample";
+import { dayTimeIn, relativeTime, windowPhase } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import type { Criticality, ProjectRow, Severity } from "@/lib/types";
 import { useNow } from "@/lib/useNow";
@@ -164,6 +166,8 @@ export function ProjectsPage() {
     setPageSize(size);
   };
 
+  const sample = useSample(canManage);
+  const createSample = useCreateSample();
   // /projects?new=1 opens New project (the N P shortcut, the command palette).
   const creating = canManage && params.new === "1";
   const newButton = (
@@ -179,7 +183,19 @@ export function ProjectsPage() {
         title="Projects"
         description={standing(query.data ?? [], now)}
         info="Scoped assessments under a signed Rules of Engagement. Nothing runs outside an active project's window. Needs says what a project waits for: its RoE, targets to verify, plans to approve."
-        actions={canManage && newButton}
+        actions={
+          canManage && (
+            <>
+              {/* An install with a practice target and no sample project yet. */}
+              {sample.data?.available && !sample.data.project_id && can("targets:manage") && (
+                <Button loading={createSample.isPending} onClick={() => createSample.mutate()}>
+                  Create the sample project
+                </Button>
+              )}
+              {newButton}
+            </>
+          )
+        }
       />
       <PageBody className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -259,6 +275,7 @@ export function ProjectsPage() {
                           >
                             {e.name}
                           </Link>
+                          {e.is_sample && <SampleBadge className="ml-1.5 align-middle" />}
                           <div className="text-xs text-fg-subtle">
                             {e.organization_name}
                             {/* The Window column folds in here when the table is narrow. */}
@@ -275,7 +292,7 @@ export function ProjectsPage() {
                             "—"
                           ) : (
                             <span
-                              title={`${dayTime(e.window_start)} – ${dayTime(e.window_end)}`}
+                              title={`${dayTimeIn(e.window_start, e.timezone)} – ${dayTimeIn(e.window_end, e.timezone)}`}
                               className={
                                 win.phase === "closed" || win.soon
                                   ? "text-danger"
