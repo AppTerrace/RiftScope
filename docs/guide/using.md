@@ -164,6 +164,12 @@ A scan's page shows what it found and what it tested.
   A check that did not finish has not shown the target to be clean. Findings
   it reported earlier are not treated as fixed.
 - **Requests** — every request the scan sent, which a check's line filters.
+- **What changed** since the target's previous scan: findings that are new,
+  reopened or no longer seen. Under it, **New on the target** counts the
+  hosts, open ports and API functions this scan saw that the target's last
+  ten completed scans had not; a count opens their names. A kind of thing no
+  earlier scan looked for says *not compared*. A target's first scan and a
+  retest say nothing here.
 
 A result that says **Partial results** means some checks did not finish; ask
 an administrator, who can see why, and plan the scan again.
@@ -386,6 +392,26 @@ or on chosen weekdays, at a time in the time zone you pick. It is approved
 once, like a plan, and then runs unattended while that approval stands;
 changing what or when it runs asks for approval again. A schedule never runs
 tests that change the target.
+
+**Watch** sets the schedules up for you. Switching it on, in the Schedules
+panel of a target's Runs tab, makes two: a Full scan at Passive intensity
+every week and one at Active intensity every 30 days (for a network range,
+its hosts and their services every week). They wait for approval like any
+schedule. Switching Watch off removes the schedules it made and leaves your
+own.
+
+Between scans, two things can tell you something changed, if a notification
+channel asks for them (**Admin → Notifications**):
+
+- **Something new appeared**: a scan saw a host, an open port or an API
+  function its earlier scans had not.
+- **CVE feed matched**: a newer CVE feed names a flaw in a version already
+  on record, the libraries of an Android app's newest build or the server
+  banner of a web target. Nothing is sent to the target for it. Such a
+  finding says *Matched by the CVE feed* until a build, a scan or a retest
+  sees it.
+
+A webhook channel can be given the format of Slack or Microsoft Teams.
 
 ## A model that writes requests
 
