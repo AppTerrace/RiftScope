@@ -14,6 +14,11 @@ const META: NotificationMeta = {
     { id: "scan.finished", label: "A scan finished" },
     { id: "finding.reopened", label: "A finding was reopened" },
   ],
+  formats: [
+    { id: "plain", label: "Plain JSON" },
+    { id: "slack", label: "Slack" },
+    { id: "teams", label: "Microsoft Teams" },
+  ],
   smtp_configured: false,
   smtp_from: "",
   allow_http: false,
@@ -25,6 +30,7 @@ const WEBHOOK: NotificationChannel = {
   id: "c1",
   name: "Ops chat",
   kind: "webhook",
+  format: "plain",
   url: "https://hooks.example.test/services/T000/SECRETPATH",
   recipients: [],
   has_secret: true,
@@ -156,10 +162,60 @@ describe("NotificationsPage", () => {
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({
       name: "Ops chat",
       kind: "webhook",
+      format: "plain",
       url: "https://hooks.example.test/x",
       recipients: [],
       secret: "k3y",
       events: ["scan.finished"],
+    });
+  });
+
+  it("adds a Slack channel, which has a format and no signing secret", async () => {
+    const user = userEvent.setup();
+    const calls = renderPage([]);
+    await user.click(await screen.findByRole("button", { name: "Add channel" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "Ops chat");
+    await user.type(within(dialog).getByLabelText("Webhook URL"), "https://hooks.example.test/x");
+    await user.type(within(dialog).getByLabelText("Signing secret"), "k3y");
+    await user.click(within(dialog).getByRole("radio", { name: "Slack" }));
+    // A chat tool checks no signature: the field goes, and what was typed is not sent.
+    expect(within(dialog).queryByLabelText("Signing secret")).not.toBeInTheDocument();
+    expect(within(dialog).getByText("Not signed.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Add channel" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      name: "Ops chat",
+      kind: "webhook",
+      format: "slack",
+      url: "https://hooks.example.test/x",
+      recipients: [],
+      secret: null,
+      events: ["scan.finished", "finding.reopened"],
+    });
+  });
+
+  it("turns a signed channel into a Teams one by removing its secret with the change", async () => {
+    const user = userEvent.setup();
+    const calls = renderPage([WEBHOOK, { ...WEBHOOK, id: "c3", name: "Team room", format: "teams", has_secret: false }]);
+    // In the list a chat channel says its format where another says whether it is signed.
+    const row = (await screen.findByRole("switch", { name: "Send to Team room" })).closest("tr")!;
+    expect(within(row).getByText("teams")).toBeInTheDocument();
+    expect(within(row).queryByText("unsigned")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit Ops chat" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("radio", { name: "Plain JSON" })).toBeChecked();
+    await user.click(within(dialog).getByRole("radio", { name: "Microsoft Teams" }));
+    expect(within(dialog).getByText("Not signed: the signing secret is removed.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
+      name: "Ops chat",
+      events: ["scan.finished"],
+      url: WEBHOOK.url,
+      format: "teams",
+      secret: "",
     });
   });
 

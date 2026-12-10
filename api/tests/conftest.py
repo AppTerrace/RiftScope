@@ -70,7 +70,9 @@ _ALL_TABLES = (
     # What the callback listener heard, and its own heartbeat (app/oast).
     "oob_hits, oob_listener, "
     # How far the audit log was pushed: its ids start again with the log's.
-    "audit_forward_state"
+    "audit_forward_state, "
+    # Which CVE feeds were passed over what is on record: hangs off nothing.
+    "cve_feed_rematches"
 )
 
 
