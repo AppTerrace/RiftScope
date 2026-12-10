@@ -84,6 +84,27 @@ export interface ScanSchedule extends ScanRecipe {
   approval_problem: string;
   created_at: string;
   updated_at: string;
+  /** The Watch recipe that made it; null or absent for one a person made. */
+  watch?: string | null;
+}
+
+/** Where a target's watch stands: off, or what its schedules add up to. */
+export type WatchState = "off" | "awaiting_approval" | "active" | "paused";
+
+/** GET /targets/{id}/watch: the one switch over the schedules of a recipe. */
+export interface Watch {
+  target_id: string;
+  state: WatchState;
+  /** The recipe that made the schedules; null while off. */
+  recipe: string | null;
+  /** What switching it on makes ("Passive weekly · Active monthly"). */
+  recipe_label: string;
+  /** Why this target cannot be watched ("" = it can). */
+  unavailable: string;
+  /** The schedules Watch made, in the recipe's order. */
+  schedules: ScanSchedule[];
+  /** Whether a channel hears of the new and reopened findings of its runs. */
+  notifies: boolean;
 }
 
 export interface ScanScheduleBody extends ScanRecipe {

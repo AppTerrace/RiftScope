@@ -313,7 +313,7 @@ export function TargetsPage() {
                       <Fragment key={t.id}>
                         <Tr className={cn(running && "bg-accent-weak/50")}>
                           <Td className={TARGET_CELL}>
-                            <TargetName target={t} to={targetPath(t.project_id, t.id)}>
+                            <TargetName target={t} to={targetPath(t.project_id, t.id)} watch={t.watch}>
                               <div className="truncate text-xs text-fg-subtle @4xl:hidden">
                                 {TARGET_TYPE[t.type]}
                                 <span className="@3xl:hidden"> · {t.project_name}</span>
