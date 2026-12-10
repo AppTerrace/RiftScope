@@ -7,13 +7,22 @@ import type { FindingRow, RunRef, ScanRow, Severity } from "@/lib/types";
 import type { Pentest, PentestRound, TargetLastRun } from "@/lib/types_ext";
 
 /** The tabs of a target's page. */
-export type TargetTab = "overview" | "findings" | "runs" | "coverage" | "design" | "settings" | "activity";
+export type TargetTab =
+  | "overview"
+  | "findings"
+  | "runs"
+  | "requests"
+  | "coverage"
+  | "design"
+  | "settings"
+  | "activity";
 
 /** Each tab's name, for the tabs and for the picker that stands in for them on a phone. */
 export const TAB_LABEL: Record<TargetTab, string> = {
   overview: "Overview",
   findings: "Findings",
   runs: "Runs",
+  requests: "Requests",
   coverage: "Coverage",
   design: "Design",
   settings: "Settings",

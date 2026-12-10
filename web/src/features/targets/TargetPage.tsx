@@ -51,6 +51,7 @@ import { FlowsPanel } from "@/features/flows/FlowsPanel";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { CoveragePanel } from "@/features/methodology/CoveragePanel";
 import { PentestPanel } from "@/features/pentests/PentestPanel";
+import { RequestsPanel } from "@/features/requests/RequestsPanel";
 import { scanPollInterval } from "@/features/scans/queue";
 import { NewScanForTarget } from "@/features/scans/NewScan";
 import { ScansPanel } from "@/features/scans/ScansPanel";
@@ -79,7 +80,7 @@ const LIVE = new Set(["approved", "queued", "running"]);
 
 /** One target's workspace, in tabs: what it found and whether it can be
  *  tested now (Overview), its findings, its runs (pentest, scans, schedules),
- *  what was tested (Coverage), how it is verified and scanned (Settings), and
+ *  the requests they sent and held back (Requests), what was tested (Coverage), how it is verified and scanned (Settings), and
  *  its audit trail (Activity). The tab is in the URL (?tab=…), so it can be
  *  linked to; on a phone the tabs are one picker. The shell's trail leads back
  *  to Targets; the header links to its project and the client. */
@@ -169,7 +170,7 @@ export function TargetPage() {
   const shown: TargetTab[] = [
     "overview",
     ...(can("findings:read") ? (["findings"] as const) : []),
-    ...(!app && can("targets:read") ? (["runs"] as const) : []),
+    ...(!app && can("targets:read") ? (["runs", "requests"] as const) : []),
     ...(web && can("targets:read") ? (["coverage"] as const) : []),
     ...(web && can("targets:read") ? (["design"] as const) : []),
     ...(!app && can("targets:read") ? (["settings"] as const) : []),
@@ -295,6 +296,7 @@ export function TargetPage() {
               <TabCount n={runs} />
             </TabsTrigger>
           )}
+          {shown.includes("requests") && <TabsTrigger value="requests">Requests</TabsTrigger>}
           {shown.includes("coverage") && <TabsTrigger value="coverage">Coverage</TabsTrigger>}
           {shown.includes("design") && <TabsTrigger value="design">Design</TabsTrigger>}
           {shown.includes("settings") && <TabsTrigger value="settings">Settings</TabsTrigger>}
@@ -334,6 +336,15 @@ export function TargetPage() {
             <ScansPanel targetId={t.id} />
             <SchedulesPanel targetId={t.id} range={range} />
             {!range && <EarlierApkBuilds key={t.id} target={t} />}
+          </PageBody>
+        </TabsContent>
+      )}
+
+      {/* What was sent to it and what was held back, across its scans. */}
+      {shown.includes("requests") && (
+        <TabsContent value="requests">
+          <PageBody>
+            <RequestsPanel targetId={t.id} pentests={!range} />
           </PageBody>
         </TabsContent>
       )}
