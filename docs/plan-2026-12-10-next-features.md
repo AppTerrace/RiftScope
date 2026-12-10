@@ -391,11 +391,24 @@ not taken from CI.
 
 ## 11. Progress
 
+As of 10 December 2026, on the branch `claude/determined-pascal-6s2rcn`.
+
 | Item | State | Notes |
 |---|---|---|
-| A.1 to A.5 | not started | |
-| B.1 to B.4 | not started | |
-| C.1 to C.4 | not started | |
-| D | not started | |
-| E.1 to E.4 | not started | |
+| A.1 | built | `api/app/agent_tools/`: 14 read tools (the 13 planned and `list_requests`, added once Part D was in) |
+| A.2 | built | `POST /api/mcp`, stateless, JSON answers; the SDK `mcp` pinned `>=2.3,<3`; licence key `agent_access` (Standard and above; the licence server knows it) |
+| A.3 | built | 3 propose tools; a draft of a finding is kept in a table of its own (`finding_drafts`) until its owner confirms it |
+| A.4 | built, differs | The page is **Admin → Agent access**: there is no System menu |
+| A.5 | not done | The SDK's own client connects, reads and proposes in the tests, in three protocol modes. No run by hand from a real client yet, and the set-up line in the guide has not been run |
+| B.1 | built, part untested | `api/app/assets/`, two routes. Tested on runs stored by the tests at the engine's caps; not on a stored run of Juice Shop or the stand-in |
+| B.2 | built | The Assets tab of a project |
+| B.3 | built | The Map tab of a target, as a tree. No drawn graph |
+| B.4 | built | *Places not tested* in the technical report (HTML and Word, both languages). Attack paths were printed already |
+| C.1 to C.3 | in progress | |
+| C.4 | not started | waits for decision 7 |
+| D | built | A target's Requests tab and a pentest's, filters, CSV export. No new index was needed (measured on two million rows). A token that is a path segment is still not masked |
+| E.1 | built | `scanning/watch.py`. "Monthly" is every 720 hours: a schedule has no calendar-month cadence |
+| E.2 | built, narrower | Android libraries and the `Server` and `X-Powered-By` banners. Not iOS frameworks (their analysis does not match them either), catalogue products or page scripts: what is stored of them is not enough to match without guessing |
+| E.3 | built, differs | Every completed scan, not only a scheduled one, and against the target's last ten completed scans read together, not the one before: a retest or a narrower run saw less, and the next full run would have called everything new |
+| E.4 | built, untested outside | Slack and Teams. Neither body has been posted to the real service |
 | F | not started | waits for decision 7 |
