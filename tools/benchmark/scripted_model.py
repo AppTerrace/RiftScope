@@ -24,6 +24,13 @@ switch on *A model may write requests* for a project, and put the family
 *Requests a model writes* into a round (``run.py --model-requests`` does
 both for the benchmark's own project).
 
+It also takes a turn of **Ask** (``api/app/ai/ask``), for the same reason:
+to check, with no model, that a question reaches the tools and comes back
+as an answer with its records. Its rule there is one line long — list the
+project's findings (its scans, where the question has the word), then say
+how many came back and name the first three by the ids the tool gave
+(:func:`ask_turn`). It answers no question; it shows that the path holds.
+
 Every other question a RiftScope asks it — a round's design, the order of a
 run's moves, a finding's rating — is answered with an empty object, which
 each asker takes as no answer and falls back from.
@@ -126,6 +133,93 @@ def step_for(prompt: str) -> dict:
     return {"done": True, "why": "no rule of mine fits what is left"}
 
 
+# How the rules of Ask begin (api/app/ai/ask/prompt.py).
+ASK = "You are Ask, a component of RiftScope"
+# What its one reading asks for, by a word of the question.
+ASK_READS = (("scan", "list_scans", "scan"), ("", "list_findings", "finding"))
+
+
+def _said(message: dict) -> str:
+    content = message.get("content")
+    return content if isinstance(content, str) else ""
+
+
+def ask_turn(asked: dict) -> dict:
+    """The stand-in's turn in an Ask exchange, as an assistant message of the
+    OpenAI shape. First it asks for one list; once that is answered it says
+    how many rows came back and names the first three by the ids the tool
+    gave, in the form Ask's rules ask for. Where it was handed no tool, or
+    its reading was refused, it says so and names nothing."""
+    messages = [m for m in asked.get("messages") or [] if isinstance(m, dict)]
+    offered = {
+        t.get("function", {}).get("name") for t in asked.get("tools") or [] if isinstance(t, dict)
+    }
+    question = next((_said(m) for m in reversed(messages) if m.get("role") == "user"), "").lower()
+    _, tool, kind = next(r for r in ASK_READS if r[0] in question)
+    if tool not in offered:
+        return {"role": "assistant", "content": "I was given no tool to read that with."}
+    # Only what was read for this question: what follows the last of the
+    # person's own messages.
+    last_asked = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
+    answers = [m for m in messages[last_asked + 1 :] if m.get("role") == "tool"]
+    if not answers:
+        return {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_scripted_1",
+                    "type": "function",
+                    "function": {"name": tool, "arguments": json.dumps({"limit": 10})},
+                }
+            ],
+        }
+    try:
+        rows = json.loads(_said(answers[-1])).get("items") or []
+    except (ValueError, AttributeError):
+        return {"role": "assistant", "content": "The reading was refused, so I cannot say."}
+    ids = [str(row.get("id")) for row in rows if isinstance(row, dict) and row.get("id")]
+    if not ids:
+        return {"role": "assistant", "content": f"The project has no {kind}s that I could read."}
+    named = ", ".join(f"[{kind}:{given}]" for given in ids[:3])
+    return {
+        "role": "assistant",
+        "content": f"{len(ids)} {kind}s came back on the first page. The first of them: {named}.",
+    }
+
+
+def reply(asked: dict) -> dict:
+    """The whole answer to one request, as an OpenAI-compatible server gives it."""
+    messages = [m for m in asked.get("messages") or [] if isinstance(m, dict)]
+    system = next((_said(m) for m in messages if m.get("role") == "system"), "")
+    user = next((_said(m) for m in messages if m.get("role") == "user"), "")
+    if system.startswith(ASK):
+        message = ask_turn(asked)
+    else:
+        # Of the others only the composer's case file is answered; every
+        # other asker is given nothing to take, and falls back to its own
+        # built-in form.
+        writes = "You work on one CASE at a time" in system
+        answer = step_for(user) if writes else {}
+        message = {"role": "assistant", "content": json.dumps(answer)}
+    read = sum(len(_said(m)) for m in messages)
+    return {
+        "id": "scripted",
+        "model": "scripted",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "tool_calls" if message.get("tool_calls") else "stop",
+                "message": message,
+            }
+        ],
+        "usage": {
+            "prompt_tokens": read // 4,
+            "completion_tokens": len(json.dumps(message)) // 4,
+        },
+    }
+
+
 class Model(BaseHTTPRequestHandler):
     def log_message(self, *args) -> None:  # quiet
         pass
@@ -134,32 +228,9 @@ class Model(BaseHTTPRequestHandler):
         try:
             length = min(int(self.headers.get("Content-Length") or 0), 2_000_000)
             asked = json.loads(self.rfile.read(length) or b"{}")
-            messages = asked.get("messages") or []
-            system = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
-            user = next((m.get("content", "") for m in messages if m.get("role") == "user"), "")
-        except (ValueError, OSError, AttributeError):
-            system, user = "", ""
-        # Only the composer's case file is answered; every other asker is
-        # given nothing to take, and falls back to its own built-in form.
-        writes = "You work on one CASE at a time" in str(system)
-        answer = step_for(str(user)) if writes else {}
-        body = json.dumps(
-            {
-                "id": "scripted",
-                "model": "scripted",
-                "choices": [
-                    {
-                        "index": 0,
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": json.dumps(answer)},
-                    }
-                ],
-                "usage": {
-                    "prompt_tokens": (len(str(system)) + len(str(user))) // 4,
-                    "completion_tokens": len(json.dumps(answer)) // 4,
-                },
-            }
-        ).encode()
+        except (ValueError, OSError):
+            asked = {}
+        body = json.dumps(reply(asked if isinstance(asked, dict) else {})).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
