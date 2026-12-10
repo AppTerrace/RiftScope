@@ -154,12 +154,15 @@ describe("ReportsPage · generating", () => {
 
   const GENERATE = ["reports:read", "reports:generate", "projects:read"];
 
-  function serve() {
+  function serve({ second = false } = {}) {
     const posted: { path: string; body: unknown }[] = [];
     stubApi((method, path, body) => {
       if (path === "/reports?limit=500") return REPORTS;
       if (method === "GET" && path === "/projects")
-        return [{ id: "pr1", name: "Q4 External Assessment", organization_name: "Acme", status: "active" }];
+        return [
+          { id: "pr1", name: "Q4 External Assessment", organization_name: "Acme", status: "active" },
+          ...(second ? [{ id: "pr2", name: "Mobile banking", organization_name: "Acme", status: "active" }] : []),
+        ];
       if (method === "GET" && path === "/projects/pr1/reports") return REPORTS.slice(0, 2);
       if (method === "POST") {
         posted.push({ path, body });
@@ -195,13 +198,29 @@ describe("ReportsPage · generating", () => {
     expect(dialog.getAllByRole("combobox")[0]).toHaveAccessibleName("Project");
     expect(screen.getByLabelText("Address")).toHaveTextContent("/reports?new=1");
 
-    await userEvent.click(dialog.getByRole("combobox", { name: "Project" }));
-    await userEvent.click(await screen.findByRole("option", { name: /Q4 External Assessment/ }));
+    // The only project is already chosen.
+    await vi.waitFor(() =>
+      expect(dialog.getByRole("combobox", { name: "Project" })).toHaveTextContent("Q4 External Assessment"),
+    );
+    expect(dialog.queryByText("Pick a project")).not.toBeInTheDocument();
     await userEvent.click(dialog.getByRole("button", { name: "Generate" }));
     await vi.waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ path: "/projects/pr1/reports", body: { kind: "executive", format: "pdf" } });
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByLabelText("Address")).toHaveTextContent(/^\/reports$/);
+  });
+
+  it("asks which project when there is more than one", async () => {
+    const posted = serve({ second: true });
+    renderReports(GENERATE, "/reports?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "Generate report" }));
+    expect(await dialog.findByText("Pick a project")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Generate" })).toBeDisabled();
+    await userEvent.click(dialog.getByRole("combobox", { name: "Project" }));
+    await userEvent.click(await screen.findByRole("option", { name: /Q4 External Assessment/ }));
+    await userEvent.click(dialog.getByRole("button", { name: "Generate" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ path: "/projects/pr1/reports" });
   });
 
   it("opens Generate report from /reports?new=1", async () => {

@@ -109,7 +109,7 @@ function FlowBody({
   attack: boolean;
   onClose: () => void;
 }) {
-  const [chosen, setChosen] = useState<string | null>(targetId);
+  const [picked, setChosen] = useState<string | null>(targetId);
   const [kind, setKind] = useState<ScanKind>(initialKind);
   // Straight to the settings: an attack, or an opener that asked for them with its target.
   const direct = attack || (start === "settings" && !!targetId);
@@ -120,6 +120,13 @@ function FlowBody({
     const rows = targets.data ?? [];
     return given && "actionable" in given && !rows.some((t) => t.id === given.id) ? [given as TargetRow, ...rows] : rows;
   }, [targets.data, given]);
+  // The only target that can be scanned is the answer until another is
+  // chosen: it shows as chosen, and stays changeable.
+  const onlyReady = useMemo(() => {
+    const ready = list.filter((t) => !isAppTarget(t) && targetState(t).key === "ready");
+    return ready.length === 1 ? ready[0]!.id : null;
+  }, [list]);
+  const chosen = picked ?? onlyReady;
   const target: Target | null =
     (given && given.id === chosen ? given : null) ?? list.find((t) => t.id === chosen) ?? null;
 

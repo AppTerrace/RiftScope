@@ -291,6 +291,16 @@ describe("New scan · review and send", () => {
   });
 });
 
+describe("New scan · the first step", () => {
+  it("has the only target that can be scanned already chosen", async () => {
+    serve();
+    open({ targetId: null });
+    const first = within(await screen.findByRole("dialog", { name: "New scan" }));
+    expect(await first.findByRole("radio", { name: /Patient portal/ })).toBeChecked();
+    expect(first.getByRole("button", { name: "Next" })).toBeEnabled();
+  });
+});
+
 describe("New scan · from a target's page", () => {
   it("opens on the first step with the target chosen", async () => {
     serve();
