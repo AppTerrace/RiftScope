@@ -10,16 +10,18 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
 import subprocess
 import sys
 import uuid
 from datetime import UTC, datetime
 
 import pytest
+import yaml
 from sqlalchemy import func, select
 
 from app import agent_access, agent_tools
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.models import AgentAccessSettingsRow, ApiToken, AuditLog, Scan
 from app.rbac import Role
 from tests import agent_seed
@@ -113,6 +115,27 @@ def test_the_server_can_hold_it_off(db, client, make_user, login, monkeypatch) -
     assert client.put("/api/system/agent-access", json={"enabled": True}).status_code == 409
     monkeypatch.setattr(settings, "mcp_enabled", True)
     assert rpc(agent(token), "tools/list").status_code == 200
+
+
+def test_a_blank_setting_leaves_the_switch_to_the_page() -> None:
+    # A compose file passes an unset RS_MCP_ENABLED through as an empty string.
+    assert Settings(mcp_enabled="").mcp_enabled is None
+    assert Settings(mcp_enabled="false").mcp_enabled is False
+    assert agent_access.held_off(Settings(mcp_enabled="")) == ""
+    assert "RS_MCP_ENABLED=false" in agent_access.held_off(Settings(mcp_enabled="false"))
+    assert "air-gapped" in agent_access.held_off(Settings(mcp_enabled="", air_gapped=True))
+    assert agent_access.held_off(Settings(mcp_enabled="true", air_gapped=True)) == ""
+
+
+def test_the_compose_files_pass_the_settings_to_the_api() -> None:
+    # A setting the compose file does not pass never reaches the API.
+    root = pathlib.Path(__file__).resolve().parents[2]
+    for path in ("compose.yaml", "deploy/docker-compose.coolify.yml"):
+        env = yaml.safe_load((root / path).read_text())["services"]["api"]["environment"]
+        for name in ("RS_MCP_ENABLED", "RS_MCP_CALLS_PER_MINUTE"):
+            assert f"${{{name}:-" in str(env.get(name)), f"{path}: {name}"
+    for path in (".env.example", "deploy/offline.env.example"):
+        assert "RS_MCP_ENABLED" in (root / path).read_text(), path
 
 
 _PROBE = """

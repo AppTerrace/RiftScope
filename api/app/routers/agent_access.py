@@ -1,4 +1,4 @@
-"""Agent access: the switch (System → Agent access) and the endpoint.
+"""Agent access: the switch (Admin → Agent access) and the endpoint.
 
 ``GET``/``PUT /system/agent-access`` are the switch: an administrator's, set
 by a signed-in person, written to the audit log (app/agent_access.py).
@@ -133,7 +133,7 @@ def agent_caller(request: Request) -> agent_access.Caller:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 held.held_off
-                or "Agent access is off. An administrator turns it on under System → Agent access.",
+                or "Agent access is off. An administrator turns it on under Admin → Agent access.",
             )
         entitlements.assert_feature(entitlements.current(db), Feature.AGENT_ACCESS)
         wait = agent_access.limiter.wait_seconds(token.id, settings.mcp_calls_per_minute)

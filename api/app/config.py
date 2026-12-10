@@ -284,7 +284,7 @@ class Settings(BaseSettings):
 
     # ── Agent access (app/agent_access.py): the Model Context Protocol ─────
     # An outside agent reads and proposes through POST /api/mcp only while an
-    # administrator has switched Agent access on (System → Agent access).
+    # administrator has switched Agent access on (Admin → Agent access).
     # This is the operator's hand on it: false holds it off whatever the page
     # says, and the protocol library is then never loaded. Unset, it follows
     # the installation: allowed, except where RS_AIR_GAPPED=true, since what
@@ -428,6 +428,7 @@ class Settings(BaseSettings):
     @field_validator(
         "cookie_secure",
         "smtp_implicit_tls",
+        "mcp_enabled",
         "ai_api_key",
         "ai_base_url",
         "ai_run_model",

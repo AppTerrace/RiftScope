@@ -55,8 +55,8 @@ class PlanScanArgs(Args):
     preset: str | None = Field(
         default=None,
         max_length=120,
-        description="The name of a scan preset an administrator saved (System → Scan "
-        "presets), instead of a profile and an intensity.",
+        description="The name of a scan preset an administrator saved (Admin → Scan "
+        "configuration → Presets), instead of a profile and an intensity.",
     )
     function_ids: list[uuid.UUID] = Field(
         default_factory=list,
@@ -165,7 +165,7 @@ def _request_proposal(db: Session, user: User, args: RequestProposalArgs) -> dic
         # The proposal is read where it is decided, not here: its words were
         # made from what a target answered.
         "waiting_for": (
-            "a person's decision in RiftScope (AI console → Review queue). "
+            "a person's decision in RiftScope (Admin → AI agents). "
             "No tool approves or rejects a proposal."
         ),
     }

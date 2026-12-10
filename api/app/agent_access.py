@@ -7,7 +7,7 @@ model of whoever connects, and RiftScope cannot know which model that is. So
 it is a switch a person sets, off until an administrator turns it on:
 
 - one row (``AgentAccessSettingsRow``, id=1) holds what the administrator
-  chose on System → Agent access; no row is off;
+  chose on Admin → Agent access; no row is off;
 - ``RS_MCP_ENABLED=false`` holds it off whatever is saved, and so does
   ``RS_AIR_GAPPED=true`` unless the operator set ``RS_MCP_ENABLED=true``
   (their agents run a model inside the network);
