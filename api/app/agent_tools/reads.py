@@ -709,7 +709,7 @@ def _compare_scans(db: Session, user: User, args: CompareArgs) -> dict[str, Any]
             "why": "A change summary is made when a scan completes; this one has none.",
         }
     previous = summary.get("previous_scan_id")
-    return {
+    out = {
         "scan_id": str(scan.id),
         "compared": True,
         "previous_scan_id": str(previous) if previous else None,
@@ -718,6 +718,12 @@ def _compare_scans(db: Session, user: User, args: CompareArgs) -> dict[str, Any]
         "reopened": listed(summary.get("reopened")),
         "no_longer_observed": listed(summary.get("no_longer_observed")),
     }
+    # Hosts, open ports and API functions the target's earlier scans had not
+    # seen (app/scanning/appeared.py): how many, not their names.
+    appeared = summary.get("appeared")
+    if isinstance(appeared, dict):
+        out["appeared"] = _numbers(appeared.get("counts")) or {}
+    return out
 
 
 # ── Requests ────────────────────────────────────────────────────────────────

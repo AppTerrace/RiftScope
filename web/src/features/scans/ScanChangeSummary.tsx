@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { SeverityBadge } from "@/components/ui";
+import { InfoTip, SeverityBadge } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import type { ScanFindingBrief, ScanSummary } from "@/lib/types_scans";
+import type { AppearedKind, ScanAppeared, ScanFindingBrief, ScanSummary } from "@/lib/types_scans";
 import { fullDate } from "./scanWords";
 
 const GROUPS: {
@@ -119,6 +119,7 @@ export function ScanChangeSummary({
           )}
         </ul>
       )}
+      {scan?.appeared && <Appeared appeared={scan.appeared} />}
       <p className="border-t border-border px-3 py-2 text-xs text-fg-muted">
         {nothing && !first ? "Nothing changed: " : ""}
         {counts.unchanged} seen again unchanged.
@@ -130,5 +131,74 @@ export function ScanChangeSummary({
           } not counted as gone.`}
       </p>
     </section>
+  );
+}
+
+const KINDS: { key: AppearedKind; one: string; many: string }[] = [
+  { key: "hosts", one: "host", many: "hosts" },
+  { key: "ports", one: "open port", many: "open ports" },
+  { key: "functions", one: "API function", many: "API functions" },
+];
+
+/** What the run saw that the target's earlier scans had not: a count for each
+ *  kind, and the names of one kind when its count is opened. Shown only when
+ *  something appeared. */
+function Appeared({ appeared }: { appeared: ScanAppeared }) {
+  const [open, setOpen] = useState<AppearedKind | null>(null);
+  const total = KINDS.reduce((n, k) => n + (appeared.counts[k.key] ?? 0), 0);
+  if (total === 0) return null;
+  const names = open ? appeared[open] : [];
+  const left = open ? appeared.counts[open] - names.length : 0;
+  return (
+    <div className="border-t border-border">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+        <span className="label-mono inline-flex items-center gap-1">
+          New on the target
+          <InfoTip label="About New on the target">
+            Hosts, open ports and API functions this run saw and the target&rsquo;s last{" "}
+            {appeared.compared_scans === 1 ? "completed scan" : `${appeared.compared_scans} completed scans`}{" "}
+            had not, retests left out. Read from what each run kept; nothing was sent to the target for it. A
+            kind no earlier run looked for is not compared.
+          </InfoTip>
+        </span>
+        {KINDS.map((k) => {
+          const n = appeared.counts[k.key] ?? 0;
+          if (appeared.not_compared.includes(k.key)) {
+            return (
+              <span key={k.key} className="text-xs text-fg-subtle">
+                {k.many}: not compared
+              </span>
+            );
+          }
+          const active = open === k.key;
+          return (
+            <button
+              key={k.key}
+              type="button"
+              disabled={n === 0}
+              aria-expanded={n > 0 ? active : undefined}
+              onClick={() => setOpen(active ? null : k.key)}
+              className={cn(
+                "rounded-[var(--radius-sm)] px-1.5 py-0.5 text-xs tabular-nums",
+                n === 0 ? "text-fg-subtle" : "text-fg hover:bg-surface-hover",
+                active && "bg-bg-subtle",
+              )}
+            >
+              {n} {n === 1 ? k.one : k.many}
+            </button>
+          );
+        })}
+      </div>
+      {names.length > 0 && (
+        <ul aria-label={`New ${KINDS.find((k) => k.key === open)?.many}`} className="border-t border-border px-3 py-2">
+          {names.map((name) => (
+            <li key={name} className="truncate font-mono text-xs text-fg-muted">
+              {name}
+            </li>
+          ))}
+          {left > 0 && <li className="pt-1 text-xs text-fg-subtle">and {left} more — see the target&rsquo;s map.</li>}
+        </ul>
+      )}
+    </div>
   );
 }

@@ -65,6 +65,7 @@ FINDING_REOPENED = "finding.reopened"
 RISK_EXPIRING = "risk_acceptance.expiring"
 RISK_EXPIRED = "risk_acceptance.expired"
 CVE_FEED_MATCHED = "cve_feed.matched"
+ASSETS_APPEARED = "assets.appeared"
 TEST_EVENT = "test"
 
 # Event id -> what the admin sees when choosing what a channel receives.
@@ -76,6 +77,10 @@ EVENTS: dict[str, str] = {
     RISK_EXPIRED: "A risk acceptance expired and the finding is open again",
     CVE_FEED_MATCHED: (
         "A newer CVE feed matched versions already on record (nothing was sent to the target)"
+    ),
+    ASSETS_APPEARED: (
+        "Something new appeared on a target: a host, an open port or an API function "
+        "its earlier scans had not seen"
     ),
 }
 
@@ -286,6 +291,33 @@ def scan_finished(db: Session, scan: Scan) -> int:
     return queued
 
 
+# Hosts and open ports named in one "something new appeared" payload.
+_ASSETS_LISTED = 10
+
+
+def assets_appeared(db: Session, scan: Scan, appeared: dict[str, Any]) -> int:
+    """A completed scan saw a host, an open port or an API function the
+    target's earlier scans had not (app/scanning/appeared.py). One
+    notification for the run: the counts, and the first hosts and ports by
+    name. The API functions are counted and not named — a path is text the
+    target chose, and the list is on the scan's page."""
+    stored = appeared.get("counts")
+    counts: dict[str, Any] = stored if isinstance(stored, dict) else {}
+    kept = {k: n for k in ("hosts", "ports", "functions") if isinstance(n := counts.get(k), int)}
+    if sum(kept.values()) <= 0:
+        return 0
+    payload = _scan_base(db, scan)
+    payload["counts"] = kept
+    payload["compared_scans"] = appeared.get("compared_scans")
+    payload["not_compared"] = [str(k) for k in appeared.get("not_compared") or []]
+    payload["appeared"] = {
+        kind: [str(name) for name in (appeared.get(kind) or [])[:_ASSETS_LISTED]]
+        for kind in ("hosts", "ports")
+    }
+    payload["url"] = _link(f"/scans/{scan.id}")
+    return emit(db, ASSETS_APPEARED, payload)
+
+
 def _finding_payload(db: Session, finding: Finding) -> dict[str, Any]:
     return {
         "finding": _finding_ref(finding),
@@ -454,6 +486,7 @@ def _subject(delivery: NotificationDelivery) -> str:
         CVE_FEED_MATCHED: (
             f"CVE feed: {(data.get('counts') or {}).get('new', 0)} new match(es) on {host}"
         ),
+        ASSETS_APPEARED: f"Something new appeared on {host}",
         TEST_EVENT: "Test notification",
     }.get(delivery.event, delivery.event)
     # A header value: one line, bounded.

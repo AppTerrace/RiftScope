@@ -28,6 +28,25 @@ export interface ScanSummary {
   new: ScanFindingBrief[];
   reopened: ScanFindingBrief[];
   no_longer_observed: ScanFindingBrief[];
+  /** What the run saw that the target's earlier scans had not. Absent on a
+   *  target's first scan, on a retest and on a run made before this was kept. */
+  appeared?: ScanAppeared;
+}
+
+export type AppearedKind = "hosts" | "ports" | "functions";
+
+/** Hosts, open ports and API functions a completed scan saw and the target's
+ *  last completed scans, read together, had not. */
+export interface ScanAppeared {
+  /** How many earlier scans it was compared with. */
+  compared_scans: number;
+  counts: Record<AppearedKind, number>;
+  /** Up to 50 names of each; the counts carry the totals. */
+  hosts: string[];
+  ports: string[];
+  functions: string[];
+  /** Kinds none of the earlier scans, or this one, looked for. */
+  not_compared: AppearedKind[];
 }
 
 export interface ScanComparison {

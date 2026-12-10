@@ -114,7 +114,22 @@ def _settle_retest(db: Session, scan: Scan) -> None:
         retest_plans.settle(db, scan)
 
 
-FINISH_HOOKS: list[Callable[[Session, Scan], None]] = [_settle_retest, _notify_finished]
+def _note_appeared(db: Session, scan: Scan) -> None:
+    """Set what the run saw against what the target's earlier scans saw, keep
+    what is new with its summary and tell the channels
+    (app/scanning/appeared.py). Here and not in the runner: the open ports
+    are read from the request log, whose last rows are written after the
+    runner returns."""
+    from app.scanning import appeared
+
+    appeared.note(db, scan)
+
+
+FINISH_HOOKS: list[Callable[[Session, Scan], None]] = [
+    _settle_retest,
+    _note_appeared,
+    _notify_finished,
+]
 
 SessionFactory = sessionmaker[Session]
 

@@ -51,7 +51,7 @@ _LINE = 300
 
 @dataclass(frozen=True)
 class Item:
-    """One finding named in a message."""
+    """One finding (or host, or open port) named in a message."""
 
     text: str
     note: str = ""
@@ -63,7 +63,7 @@ class Layout:
     title: str
     facts: list[tuple[str, str]] = field(default_factory=list)
     items: list[Item] = field(default_factory=list)
-    # Findings the payload counts and does not name.
+    # Rows (findings, or hosts and ports) the payload counts and does not name.
     more: int = 0
     url: str = ""
     footer: str = ""
@@ -81,6 +81,10 @@ def _part(data: dict[str, Any], key: str) -> dict[str, Any]:
 
 def _number(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _names(value: object) -> list[str]:
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
 def _by_severity(counts: object) -> str:
@@ -160,6 +164,24 @@ def layout(event: str, subject: str, payload: dict[str, Any], delivery_id: str) 
         fact("Requests sent", "none")
         rows = data.get("findings")
         more = max(0, (_number(counts.get("new")) or 0) - len(_items(rows)))
+    elif event == "assets.appeared":
+        for key, name in (
+            ("hosts", "New hosts"),
+            ("ports", "New open ports"),
+            ("functions", "New API functions"),
+        ):
+            if _number(counts.get(key)):
+                fact(name, counts[key])
+        if _number(data.get("compared_scans")):
+            fact("Compared with", f"the target's last {data['compared_scans']} completed scan(s)")
+        named = _part(data, "appeared")
+        rows = [
+            {"title": name, "severity": word}
+            for key, word in (("hosts", "host"), ("ports", "open port"))
+            for name in _names(named.get(key))
+        ]
+        listed = sum(_number(counts.get(k)) or 0 for k in ("hosts", "ports"))
+        more = max(0, listed - len(_items(rows)))
     elif event == "test":
         fact("Message", data.get("message"))
         fact("Channel", data.get("channel"))

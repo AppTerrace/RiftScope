@@ -404,11 +404,19 @@ def test_every_event_is_laid_out(client, db, make_user, login, public_dns, fake_
             "findings": [{**finding, "known_exploited": True}],
             "url": "https://rs.example.test/projects/p1/targets/t1",
         },
+        "assets.appeared": {
+            "target": {"hostname": "10.20.30.0/29"},
+            "counts": {"hosts": 1, "ports": 2, "functions": 0},
+            "compared_scans": 3,
+            "appeared": {"hosts": ["10.20.30.5"], "ports": ["10.20.30.5:8080/tcp"]},
+            "url": "https://rs.example.test/scans/s1",
+        },
     }
     assert set(payloads) == set(notify.EVENTS)
     for event, payload in payloads.items():
         raw = _read(_sent(db, fake_http, event, payload))
-        assert "Open redirect" in raw or event == "scan.awaiting_approval"
+        named = "10.20.30.5:8080/tcp" if event == "assets.appeared" else "Open redirect"
+        assert named in raw or event == "scan.awaiting_approval"
     awaiting = _read(fake_http.requests[1])
     assert "12,500" in awaiting and "needs a second person" in awaiting
     reopened = _read(fake_http.requests[2])

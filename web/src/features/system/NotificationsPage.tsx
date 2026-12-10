@@ -61,6 +61,7 @@ const EVENT_NAME: Record<string, string> = {
   "risk_acceptance.expiring": "Risk acceptance ending",
   "risk_acceptance.expired": "Risk acceptance ended",
   "cve_feed.matched": "CVE feed matched",
+  "assets.appeared": "Something new appeared",
   test: "Test message",
 };
 
