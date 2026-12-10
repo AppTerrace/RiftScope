@@ -96,7 +96,9 @@ LISTS_READ_BY: dict[TestClass, tuple[str, ...]] = {
 }
 
 # Scan configuration values that never reach a plan.
-_NOT_IN_A_PLAN = frozenset({"max_concurrent_scans", "second_approver", "apk_rules"})
+_NOT_IN_A_PLAN = frozenset(
+    {"max_concurrent_scans", "second_approver", "letter_second_approver", "apk_rules"}
+)
 
 # What each part is called when a person is told it changed.
 LABELS: dict[str, str] = {

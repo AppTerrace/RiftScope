@@ -200,7 +200,12 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     case "target.verify.letter_upload":
       return did(num(d.covers) > 1 ? `uploaded a signed letter for ${plural(num(d.covers), "target")}, ` : "uploaded a signed letter for ", thing);
     case "target.verify.letter_approve":
-      return did("approved the signed letter for ", thing);
+      // With the policy's second approver switched off, one's own letter: said, never implied.
+      return did(
+        "approved the signed letter for ",
+        thing,
+        d.second_approver === false ? ", their own submission: no second approver was required" : "",
+      );
     case "target.verify.dns_txt":
     case "target.verify.well_known":
       return did(

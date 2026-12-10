@@ -492,6 +492,8 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
       user_agent: value("user_agent").trim(),
       disabled_checks: disabledChecks,
       second_approver: approver,
+      // Set on the Approval policy panel; sent back as it is, or a save here would reset it.
+      letter_second_approver: saved?.letter_second_approver ?? true,
     };
   }
 
@@ -666,6 +668,12 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
 /** Who may approve a plan: one approver who may be the person who asked, or
  *  a second person for plans that change the target, or for every plan. Its
  *  own tab, apart from the engine's rates and limits; saved on its own. */
+/** What the letter rule means, in a line each way. */
+const LETTER_POLICY = {
+  on: "A second Lead or Admin approves each letter.",
+  off: "Whoever uploaded a letter may approve it; it is recorded as their own approval.",
+};
+
 function ApprovalPolicyPanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   const query = useQuery({
@@ -675,14 +683,34 @@ function ApprovalPolicyPanel({ canManage }: { canManage: boolean }) {
   const saved = query.data?.settings.second_approver ?? "off";
   const [choice, setChoice] = useState<SecondApprover | null>(null);
   const policy = choice ?? saved;
+  // A signed letter's own rule: a second person, unless an Admin switches it off.
+  const savedLetters = query.data?.settings.letter_second_approver ?? true;
+  const [lettersChoice, setLettersChoice] = useState<boolean | null>(null);
+  const letters = lettersChoice ?? savedLetters;
+  const changed = (choice !== null && choice !== saved) || (lettersChoice !== null && lettersChoice !== savedLetters);
   const save = useMutation({
     // The settings are replaced whole: everything else is sent back as it is.
     mutationFn: () =>
-      api.putJson<ScanSettingsPayload>("/system/scan-settings", { ...query.data!.settings, second_approver: policy }),
+      api.putJson<ScanSettingsPayload>("/system/scan-settings", {
+        ...query.data!.settings,
+        second_approver: policy,
+        letter_second_approver: letters,
+      }),
     onSuccess: (p) => {
       qc.setQueryData(["scan-settings"], p);
+      // What a target's page and Approvals say of a letter follows the policy.
+      void qc.invalidateQueries({ queryKey: ["targets"] });
+      void qc.invalidateQueries({ queryKey: ["target"] });
+      void qc.invalidateQueries({ queryKey: ["letters"] });
       setChoice(null);
-      toast("Approval policy saved", { tone: "success", description: APPROVAL_POLICY[p.settings.second_approver].line });
+      setLettersChoice(null);
+      toast("Approval policy saved", {
+        tone: "success",
+        description: [
+          APPROVAL_POLICY[p.settings.second_approver].line,
+          (p.settings.letter_second_approver ?? true) ? LETTER_POLICY.on : LETTER_POLICY.off,
+        ].join(" "),
+      });
     },
     onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
   });
@@ -711,10 +739,43 @@ function ApprovalPolicyPanel({ canManage }: { canManage: boolean }) {
               <Badge tone="outline">{APPROVAL_POLICY[saved].label}</Badge>
             )}
             <p className="text-sm text-fg-muted">{APPROVAL_POLICY[policy].line}</p>
+            <div className="space-y-1.5 border-t border-border pt-3">
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="letter-second-approver"
+                  checked={letters}
+                  disabled={!canManage}
+                  onCheckedChange={setLettersChoice}
+                />
+                <label htmlFor="letter-second-approver" className="text-sm text-fg">
+                  Letters need a second approver
+                </label>
+                <InfoTip label="About approving authorization letters">
+                  <p>
+                    A signed authorization letter proves the right to test a target. On, it is approved by a second
+                    Lead or Admin: not whoever uploaded it or added a target it covers.
+                  </p>
+                  <p>
+                    Off is for a team with one Lead or Admin, who has nobody else to ask. The approval is then
+                    recorded as the uploader's own, in the target's verification history, the audit log and the
+                    audit pack.
+                  </p>
+                </InfoTip>
+              </div>
+              <p className={cn("text-sm", letters ? "text-fg-muted" : "text-warning")}>
+                {letters ? LETTER_POLICY.on : LETTER_POLICY.off}
+              </p>
+            </div>
             {canManage && (
               <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
-                {choice !== null && choice !== saved && (
-                  <Button size="sm" onClick={() => setChoice(null)}>
+                {changed && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setChoice(null);
+                      setLettersChoice(null);
+                    }}
+                  >
                     Discard
                   </Button>
                 )}
@@ -722,7 +783,7 @@ function ApprovalPolicyPanel({ canManage }: { canManage: boolean }) {
                   size="sm"
                   variant="primary"
                   loading={save.isPending}
-                  disabled={choice === null || choice === saved}
+                  disabled={!changed}
                   onClick={() => save.mutate()}
                 >
                   Save policy

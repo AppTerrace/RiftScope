@@ -417,8 +417,52 @@ describe("the approval policy", () => {
     await userEvent.click(screen.getByRole("radio", { name: "A second person when a plan changes the target" }));
     await userEvent.click(save);
     await waitFor(() => expect(sent).toHaveLength(1));
-    // Every other setting goes back as it was.
-    expect(sent[0]).toEqual({ ...SETTINGS, second_approver: "destructive" });
+    // Every other setting goes back as it was; a letter still needs a second person.
+    expect(sent[0]).toEqual({ ...SETTINGS, second_approver: "destructive", letter_second_approver: true });
+  });
+
+  it("lets an admin stop asking for a second approver of letters, and says what that means", async () => {
+    const sent: unknown[] = [];
+    stubApi((method, path, body) => {
+      if (path === "/system/scan-settings" && method === "PUT") {
+        sent.push(body);
+        return { settings: body, defaults: SETTINGS, checks: [], updated_at: null };
+      }
+      if (path === "/system/scan-settings") return { settings: SETTINGS, defaults: SETTINGS, checks: [], updated_at: null };
+      return undefined;
+    });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration?tab=approval" });
+    const letters = await screen.findByRole("switch", { name: "Letters need a second approver" });
+    // On unless it was switched off: an API that does not say is one that always asked.
+    expect(letters).toBeChecked();
+    expect(screen.getByText("A second Lead or Admin approves each letter.")).toBeInTheDocument();
+    await userEvent.click(letters);
+    expect(
+      screen.getByText("Whoever uploaded a letter may approve it; it is recorded as their own approval."),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ ...SETTINGS, letter_second_approver: false });
+  });
+
+  it("keeps the letter rule as it is when the engine settings are saved", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const stored = { ...SETTINGS, letter_second_approver: false };
+    stubApi((method, path, body) => {
+      if (path === "/system/scan-settings" && method === "PUT") {
+        sent.push(body as Record<string, unknown>);
+        return { settings: body, defaults: SETTINGS, checks: [], updated_at: null };
+      }
+      if (path === "/system/scan-settings") return { settings: stored, defaults: SETTINGS, checks: [], updated_at: null };
+      return undefined;
+    });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/admin/scan-configuration" });
+    const field = await screen.findByLabelText("Max concurrent scans");
+    await userEvent.clear(field);
+    await userEvent.type(field, "3");
+    await userEvent.click(screen.getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.letter_second_approver).toBe(false);
   });
 
   it("is shown, not offered, to someone who cannot change it", async () => {

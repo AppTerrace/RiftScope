@@ -177,7 +177,8 @@ function liftWords(state: TargetState, canFix: (permission: string) => boolean, 
     case "not_marked_ready":
       return canFix("targets:manage") ? "Mark it ready on its page." : `Ask ${who} to mark it ready.`;
     case "letter_in_review":
-      return "A second Lead or Admin approves the letter.";
+      // Someone who may verify and is still told to wait is the one who sent it.
+      return canFix("targets:verify") ? "A second Lead or Admin approves the letter." : "A Lead or Admin approves the letter.";
     default:
       return canFix("projects:manage") ? "" : `Ask ${who}.`;
   }

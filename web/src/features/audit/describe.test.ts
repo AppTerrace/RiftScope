@@ -31,6 +31,19 @@ describe("auditSentence", () => {
     expect(sentenceText(s, false)).toBe("Planned a full scan of Patient portal");
   });
 
+  it("says when someone approved their own letter, and nothing more when a second person did", () => {
+    const approve = (details: Record<string, unknown>) =>
+      sentenceText(
+        auditSentence(entry({ action: "target.verify.letter_approve", entity_type: "target", entity_id: "t1", details })),
+      );
+    expect(approve({ second_approver: true })).toBe("Maya Okafor approved the signed letter for Patient portal");
+    // Recorded before there was a policy: a second person, as the rule then was.
+    expect(approve({})).toBe("Maya Okafor approved the signed letter for Patient portal");
+    expect(approve({ second_approver: false })).toBe(
+      "Maya Okafor approved the signed letter for Patient portal, their own submission: no second approver was required",
+    );
+  });
+
   it("tells a finding's move in the words of its statuses", () => {
     const s = auditSentence(
       entry({

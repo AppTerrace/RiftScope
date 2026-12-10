@@ -270,6 +270,74 @@ describe("TargetVerificationPanel", () => {
   });
 });
 
+describe("TargetVerificationPanel · a letter and the approval policy", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const serve = (policy: { letter_second_approver: boolean; letter_other_reviewers: number }) =>
+    stubApi((_method, path) => {
+      if (path === "/targets/t1/verification") return { ...INSTRUCTIONS, ...policy };
+      if (path === "/targets/t1/attempts") return [];
+      return undefined;
+    });
+  const ADMIN = ["targets:read", "targets:verify", "targets:manage", "users:manage", "system:manage"];
+  const letterTab = async () => userEvent.click(await screen.findByRole("radio", { name: "Letter" }));
+
+  it("says before the upload that nobody else could approve a letter, and where that changes", async () => {
+    serve({ letter_second_approver: true, letter_other_reviewers: 0 });
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: ADMIN });
+    await letterTab();
+    const note = await screen.findByRole("note");
+    expect(note).toHaveTextContent("There is no other Lead or Admin to approve a letter. The other methods need nobody else.");
+    expect(within(note).getByRole("link", { name: "Add a Lead or Admin" })).toHaveAttribute("href", "/admin/users");
+    expect(within(note).getByRole("link", { name: "change the approval policy" })).toHaveAttribute(
+      "href",
+      "/admin/scan-configuration?tab=approval",
+    );
+  });
+
+  it("starts a bare address on the file check, not the letter, when nobody else could approve one", async () => {
+    serve({ letter_second_approver: true, letter_other_reviewers: 0 });
+    renderApp(<TargetVerificationPanel target={target({ hostname: "203.0.113.9", base_url: "https://203.0.113.9" })} />, {
+      permissions: ADMIN,
+    });
+    expect(await screen.findByRole("button", { name: "Fetch and check file" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Well-known" })).toBeChecked();
+  });
+
+  it("says nothing of it where someone else can approve", async () => {
+    serve({ letter_second_approver: true, letter_other_reviewers: 2 });
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: ADMIN });
+    await letterTab();
+    expect(await screen.findByText(/A second reviewer must approve it\./)).toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("tells the uploader they approve it themselves where the policy asks for no second person", async () => {
+    serve({ letter_second_approver: false, letter_other_reviewers: 0 });
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: ADMIN });
+    await letterTab();
+    expect(await screen.findByText(/Upload a signed authorization letter, then approve it\./)).toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("says an approval of one's own letter is recorded as such", async () => {
+    serve({ letter_second_approver: false, letter_other_reviewers: 0 });
+    renderApp(
+      <TargetVerificationPanel
+        target={{
+          ...target({ verification_status: "pending_review", verification_method: "signed_letter", letter_document_id: "d7" }),
+          can_approve_letter: true,
+        }}
+      />,
+      { permissions: ADMIN },
+    );
+    expect(await screen.findByRole("button", { name: "Approve letter" })).toBeEnabled();
+    expect(
+      await screen.findByText("No second approver is asked for: if you uploaded it, the approval is recorded as your own."),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("TargetVerificationPanel · verified and ready in one act", () => {
   afterEach(() => vi.unstubAllGlobals());
 

@@ -110,6 +110,12 @@ class ScanSettings(BaseModel):
     # Built-in checks switched off for every scan.
     disabled_checks: tuple[str, ...] = ()
     second_approver: SecondApprover = "off"
+    # A signed authorization letter is approved by a second person: neither
+    # whoever uploaded it nor whoever added a target it covers. Off, the
+    # uploader may approve it, and the approval is recorded as their own. It
+    # is off only where an Admin switched it off: an installation with one
+    # Lead or Admin has nobody else to ask.
+    letter_second_approver: bool = True
     # What an operator changed about the APK rules (app/apk/rules.py): a rule's
     # CWE or OWASP category, or the rule switched off. Only what differs from
     # the built-in rules is kept. Read when an APK is analysed.

@@ -345,6 +345,11 @@ export interface VerificationInstructions {
   dns_record_value: string | null;
   well_known_url: string | null;
   well_known_body: string | null;
+  /** A letter is approved by a second person (the approval policy). */
+  letter_second_approver?: boolean;
+  /** How many other people could approve a letter: none, and one that needs
+   *  a second person cannot be approved. */
+  letter_other_reviewers?: number;
 }
 
 export interface VerificationAttempt {

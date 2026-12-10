@@ -63,8 +63,10 @@ from app.models import (
     User,
     VerificationAttempt,
 )
-from app.rbac import Permission, has_permission
+from app.rbac import Permission, Role, has_permission
+from app.routers.letters import own_letter
 from app.scanning import dispatch, netscan, watch
+from app.scanning import settings as scan_settings
 from app.scanning.policy import ip_category
 from app.schemas import (
     MAX_BULK_TARGETS,
@@ -207,6 +209,7 @@ def _summaries(
         )
 
     uploaders = _letter_uploaders(db, targets)
+    second = scan_settings.load(db).letter_second_approver
     watched = watch.states(db, in_scope(ScanSchedule))
     out = []
     for t in targets:
@@ -215,7 +218,7 @@ def _summaries(
         last = last or last_scans.get(t.id)
         out.append(
             TargetSummaryOut(
-                **_row(t, viewer, uploaders).model_dump(),
+                **_row(t, viewer, uploaders, second_approver=second).model_dump(),
                 open_findings={sev: counts.get(sev, 0) for sev in Severity},
                 last_scan_at=last.created_at if last else None,
                 last_scan_status=last.status if last else None,
@@ -242,7 +245,11 @@ def _letter_uploaders(
 
 
 def _row(
-    target: Target, viewer: User, uploaders: dict[uuid.UUID, tuple[uuid.UUID, str]]
+    target: Target,
+    viewer: User,
+    uploaders: dict[uuid.UUID, tuple[uuid.UUID, str]],
+    *,
+    second_approver: bool,
 ) -> TargetRowOut:
     """A target as its reader sees it: the gate's decision, what its Rules of
     Engagement must cover, who uploaded its letter and whether the reader may
@@ -256,8 +263,8 @@ def _row(
         uploader is not None
         and target.verification_status == VerificationStatus.PENDING_REVIEW
         and has_permission(viewer.role, Permission.TARGETS_VERIFY)
-        and uploader[0] != viewer.id
-        and target.created_by != viewer.id
+        # The approval policy: a second person, unless it was switched off.
+        and (not second_approver or (uploader[0] != viewer.id and target.created_by != viewer.id))
     )
     return row
 
@@ -497,7 +504,12 @@ def get_target(target_id: uuid.UUID, user: TReader, db: DbSession) -> TargetRowO
     """One target with its project and live gate decision, for the target page,
     as its reader sees it (see _row)."""
     target = get_target_or_404(db, user, target_id)
-    return _row(target, user, _letter_uploaders(db, [target]))
+    return _row(
+        target,
+        user,
+        _letter_uploaders(db, [target]),
+        second_approver=scan_settings.load(db).letter_second_approver,
+    )
 
 
 @router.patch("/targets/{target_id}", response_model=TargetOut)
@@ -1066,7 +1078,15 @@ def verification_instructions(
 ) -> VerificationInstructionsOut:
     target = get_target_or_404(db, user, target_id)
     token = target.verification_token or ""
+    verifiers = [r for r in Role if has_permission(r, Permission.TARGETS_VERIFY)]
+    others = db.scalar(
+        select(func.count())
+        .select_from(User)
+        .where(User.is_active.is_(True), User.role.in_(verifiers), User.id != user.id)
+    )
     return VerificationInstructionsOut(
+        letter_second_approver=scan_settings.load(db).letter_second_approver,
+        letter_other_reviewers=others or 0,
         method=VerificationMethod.DNS_TXT,
         token=token,
         dns_record_name=verification.dns_record_name(target.hostname),
@@ -1329,22 +1349,34 @@ async def upload_letter(
 
 def _require_independent_reviewer(
     db: Session, actor: User, document_id: uuid.UUID | None, targets: Sequence[Target]
-) -> None:
+) -> bool:
     """Four-eyes for a signed letter, shared by both approval routes.
 
     The approver must be a second person: not whoever uploaded the letter, and
     not whoever registered any target it is being approved for. Otherwise one
     Lead could upload a letter for a colleague's target and approve it alone.
+
+    The approval policy can switch that off ("Letters need a second
+    approver"), for an installation with nobody else to ask. Then the approval
+    goes through, and this returns True where it is the actor's own
+    submission, so that it is recorded as such and never reads as reviewed.
     """
     doc = db.get(Document, document_id) if document_id is not None else None
     if doc is None:
         # Nothing to have reviewed: never approve on a missing letter.
         raise HTTPException(status.HTTP_409_CONFLICT, "No letter is awaiting review")
-    if doc.uploaded_by == actor.id or any(t.created_by == actor.id for t in targets):
+    own = own_letter(actor, doc.uploaded_by, targets)
+    if own and scan_settings.load(db).letter_second_approver:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "A reviewer who neither uploaded the letter nor registered its targets must approve it",
         )
+    return own
+
+
+# How an approval of one's own submission is recorded: in the target's
+# verification history, and so in the audit pack.
+_OWN_LETTER = " by its uploader: no second approver, by the approval policy"
 
 
 @router.post(
@@ -1360,14 +1392,14 @@ def approve_letter(
     target = get_target_or_404(db, actor, target_id)
     if target.verification_status != VerificationStatus.PENDING_REVIEW:
         raise HTTPException(status.HTTP_409_CONFLICT, "No letter is awaiting review")
-    _require_independent_reviewer(db, actor, target.letter_document_id, [target])
+    own = _require_independent_reviewer(db, actor, target.letter_document_id, [target])
     _mark_verified(target, VerificationMethod.SIGNED_LETTER, actor)
     _log_attempt(
         db,
         target,
         VerificationMethod.SIGNED_LETTER,
         "verified",
-        "Authorization letter approved",
+        "Authorization letter approved" + (_OWN_LETTER if own else ""),
         actor,
     )
     audit.record(
@@ -1379,7 +1411,7 @@ def approve_letter(
         project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
-        details={"document_id": str(target.letter_document_id)},
+        details={"document_id": str(target.letter_document_id), "second_approver": not own},
     )
     if body is None or body.mark_ready:
         _ready_with_verification(db, target, actor, client_ip(request))
@@ -1480,7 +1512,7 @@ def approve_shared_letter(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "No targets are awaiting review on this letter"
         )
-    _require_independent_reviewer(db, actor, document_id, targets)
+    own = _require_independent_reviewer(db, actor, document_id, targets)
     ip = client_ip(request)
     for target in targets:
         _mark_verified(target, VerificationMethod.SIGNED_LETTER, actor)
@@ -1489,7 +1521,8 @@ def approve_shared_letter(
             target,
             VerificationMethod.SIGNED_LETTER,
             "verified",
-            f"Authorization letter approved (covers {len(targets)} target(s))",
+            f"Authorization letter approved (covers {len(targets)} target(s))"
+            + (_OWN_LETTER if own else ""),
             actor,
         )
         audit.record(
@@ -1501,7 +1534,11 @@ def approve_shared_letter(
             project_id=project_id,
             target_id=target.id,
             ip=ip,
-            details={"document_id": str(document_id), "covers": len(targets)},
+            details={
+                "document_id": str(document_id),
+                "covers": len(targets),
+                "second_approver": not own,
+            },
         )
         if body is None or body.mark_ready:
             _ready_with_verification(db, target, actor, ip)

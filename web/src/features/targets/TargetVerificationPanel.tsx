@@ -73,10 +73,8 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
   // A range is many hosts: only a letter that names it speaks for all of them.
   const range = target.type === "network_range";
   const ipHost = isIpHost(target.hostname);
-  const [chosen, setMethod] = useState<VerificationMethod>(
-    target.verification_method ?? (ipHost ? "signed_letter" : "dns_txt"),
-  );
-  const method = range ? "signed_letter" : chosen;
+  const [picked, setMethod] = useState<VerificationMethod | null>(target.verification_method ?? null);
+
   const fileRef = useRef<HTMLInputElement>(null);
 
   const instructions = useQuery({
@@ -146,6 +144,13 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
       toast("Couldn't revoke", { tone: "error", description: (e as ApiError).message });
     },
   });
+
+  // The approval policy, as the API says it stands. A letter that needs a
+  // second person, where there is nobody else who could be that person,
+  // cannot be approved: the proofs that need nobody else come first.
+  const secondPerson = instructions.data?.letter_second_approver !== false;
+  const nobodyElse = secondPerson && instructions.data?.letter_other_reviewers === 0;
+  const method = range ? "signed_letter" : (picked ?? (ipHost ? (nobodyElse ? "well_known" : "signed_letter") : "dns_txt"));
 
   const vs = VERIFICATION_STATUS[target.verification_status];
   const verified = target.verification_status === "verified";
@@ -223,12 +228,49 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
             ) : (
               <div className="space-y-3">
                 <p className="text-xs text-fg-muted">
-                  Upload a signed authorization letter. A second reviewer must approve it.{" "}
+                  {secondPerson
+                    ? "Upload a signed authorization letter. A second reviewer must approve it."
+                    : "Upload a signed authorization letter, then approve it."}{" "}
                   <InfoTip label="About the authorization letter">
-                    The person who registered the target cannot approve it. To cover several targets with one
-                    letter, use <span className="font-medium text-fg">Verify with letter</span> on the project page.
+                    {secondPerson ? (
+                      <p>The person who uploaded the letter or registered the target cannot approve it.</p>
+                    ) : (
+                      <p>
+                        The approval policy lets whoever uploaded a letter approve it. It is recorded as their own
+                        approval.
+                      </p>
+                    )}
+                    <p>
+                      To cover several targets with one letter, use{" "}
+                      <span className="font-medium text-fg">Verify with letter</span> on the project page.
+                    </p>
                   </InfoTip>
                 </p>
+                {nobodyElse && (
+                  <p role="note" className="border-l-2 border-warning bg-bg-subtle px-3 py-2 text-xs text-fg">
+                    There is no other Lead or Admin to approve a letter.{" "}
+                    {range ? "" : "The other methods need nobody else. "}
+                    {can("users:manage") && (
+                      <>
+                        <Link to="/admin/users" className="text-accent-text underline underline-offset-2">
+                          Add a Lead or Admin
+                        </Link>
+                        {can("system:manage") ? ", or " : "."}
+                      </>
+                    )}
+                    {can("system:manage") && (
+                      <>
+                        <Link
+                          to="/admin/scan-configuration?tab=approval"
+                          className="text-accent-text underline underline-offset-2"
+                        >
+                          {can("users:manage") ? "change the approval policy" : "Change the approval policy"}
+                        </Link>
+                        .
+                      </>
+                    )}
+                  </p>
+                )}
                 <input
                   ref={fileRef}
                   type="file"
@@ -285,6 +327,11 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
                 >
                   <Check /> Approve letter
                 </Button>
+                {mayApprove && !secondPerson && (
+                  <p className="mt-2 text-xs text-fg-muted">
+                    No second approver is asked for: if you uploaded it, the approval is recorded as your own.
+                  </p>
+                )}
                 {!mayApprove && (
                   <p className="mt-2 text-xs text-fg-muted">
                     {LETTER_REVIEWER} They find it under{" "}

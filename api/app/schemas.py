@@ -578,6 +578,11 @@ class VerificationInstructionsOut(BaseModel):
     dns_record_value: str | None = None
     well_known_url: str | None = None
     well_known_body: str | None = None
+    # A letter's approval: whether it takes a second person (the approval
+    # policy), and how many other people could be that person. None of them
+    # and a letter cannot be approved, which is worth knowing before upload.
+    letter_second_approver: bool = True
+    letter_other_reviewers: int = 0
 
 
 class VerificationAttemptOut(BaseModel):
