@@ -1,14 +1,11 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FlaskConical, Play, Trash2 } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 import { Button, Panel, PanelHeader } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
-import { api, ApiError } from "@/lib/api";
-import { toast } from "@/lib/toast";
-import type { Sample } from "@/lib/types";
+import type { ApiError } from "@/lib/api";
 import { SampleBadge } from "./SampleBadge";
-import { useRemoveSample, useSample } from "./useSample";
+import { useCreateSample, useRemoveSample, useSample } from "./useSample";
 
 const ABOUT =
   "A practice target comes with this install: a small application that is vulnerable on purpose, reachable only from inside the install. The sample project scans it and nothing else, with no Rules of Engagement and no ownership proof. It is marked Sample, no report is made from it, it is not counted against the license, and it is removed in one click.";
@@ -19,20 +16,9 @@ const ABOUT =
  *  shown on an install without a practice target. */
 export function SamplePanel({ hasProjects }: { hasProjects: boolean | undefined }) {
   const { can } = useAuth();
-  const qc = useQueryClient();
-  const navigate = useNavigate();
   const sample = useSample(can("projects:read"));
   const mayMake = can("projects:manage") && can("targets:manage");
-  const create = useMutation({
-    mutationFn: () => api.post<Sample>("/sample"),
-    onSuccess: (made) => {
-      qc.setQueryData(["sample"], made);
-      void qc.invalidateQueries();
-      toast("Sample project created", { tone: "success", description: "Its practice target is ready to scan." });
-      // Straight to the scan: the practice target is chosen.
-      navigate(can("scans:run") && made.target_id ? `/scans?new=1&target=${made.target_id}` : `/projects/${made.project_id}`);
-    },
-  });
+  const create = useCreateSample();
   const remove = useRemoveSample();
   const s = sample.data;
   if (!s) return null;

@@ -365,6 +365,44 @@ describe("ProjectsPage · New project", () => {
   });
 });
 
+describe("ProjectsPage · the sample project", () => {
+  const LEAD = ["projects:read", "projects:manage", "targets:manage", "scans:run"];
+
+  it("is offered where the install has a practice target and no sample yet, and made in one click", async () => {
+    const calls = stubApi((method, path) => {
+      if (path === "/sample")
+        return method === "POST"
+          ? { available: true, problem: null, project_id: "p-sample", target_id: "t-practice" }
+          : { available: true, problem: null, project_id: null, target_id: null };
+      return [];
+    });
+    renderList(LEAD);
+    await userEvent.click(await screen.findByRole("button", { name: "Create the sample project" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /sample"));
+  });
+
+  it("is not offered without a practice target, once the sample exists, or to someone who could not make it", async () => {
+    const sample = { available: false, problem: null, project_id: null as string | null, target_id: null };
+    stubApi((_method, path) => (path === "/sample" ? sample : []));
+    const none = renderList(LEAD);
+    await screen.findByRole("button", { name: "New project" });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: "Create the sample project" })).not.toBeInTheDocument();
+    none.unmount();
+
+    Object.assign(sample, { available: true, project_id: "p-sample" });
+    const made = renderList(LEAD);
+    await screen.findByRole("button", { name: "New project" });
+    expect(screen.queryByRole("button", { name: "Create the sample project" })).not.toBeInTheDocument();
+    made.unmount();
+
+    Object.assign(sample, { project_id: null });
+    renderList(["projects:read", "projects:manage"]);
+    await screen.findByRole("button", { name: "New project" });
+    expect(screen.queryByRole("button", { name: "Create the sample project" })).not.toBeInTheDocument();
+  });
+});
+
 describe("ProjectsPage · the authorization window", () => {
   it("is entered on the clock of the zone chosen, in 24-hour time, and sent as that moment", async () => {
     const sent: Partial<Project>[] = [];

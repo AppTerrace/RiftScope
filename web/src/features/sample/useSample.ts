@@ -1,4 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
+
+import { useAuth } from "@/features/auth/useAuth";
 
 import { api, type ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
@@ -22,5 +25,22 @@ export function useRemoveSample(onRemoved?: () => void) {
       toast("Sample project removed", { tone: "success" });
     },
     onError: (e) => toast("The sample project was not removed", { tone: "error", description: (e as ApiError).message }),
+  });
+}
+
+/** Makes the sample project and goes straight to its first scan: New scan,
+ *  with the practice target chosen (its project, for whoever may not scan). */
+export function useCreateSample() {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  return useMutation({
+    mutationFn: () => api.post<Sample>("/sample"),
+    onSuccess: (made) => {
+      qc.setQueryData(["sample"], made);
+      void qc.invalidateQueries();
+      toast("Sample project created", { tone: "success", description: "Its practice target is ready to scan." });
+      navigate(can("scans:run") && made.target_id ? `/scans?new=1&target=${made.target_id}` : `/projects/${made.project_id}`);
+    },
   });
 }

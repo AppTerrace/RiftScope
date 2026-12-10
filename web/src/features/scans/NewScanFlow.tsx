@@ -721,7 +721,8 @@ function ReviewAndSend({
       title="Review and send"
       description={`${targetTitle(target)} · ${kind} · step 3 of 3`}
       footer={
-        <>
+        // One child that wraps: three buttons do not fit a phone's width on one row.
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
           <Button size="sm" onClick={onBack}>
             <ArrowLeft /> Back
           </Button>
@@ -751,7 +752,7 @@ function ReviewAndSend({
               <Check /> Send for approval
             </Button>
           )}
-        </>
+        </div>
       }
     >
       <div className="space-y-4">
