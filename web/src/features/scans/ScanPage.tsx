@@ -38,6 +38,7 @@ import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { scanPollInterval, scanStatusLabel } from "./queue";
 import { ResumeButton } from "./ResumeButton";
 import { PlanAgainButton, PlanDecisionFooter, ScanActions } from "./ScanActions";
+import { NewOnTarget } from "./ScanChangeSummary";
 import { ScanCompareDialog } from "./ScanCompareDialog";
 import { FoundSpecification, InputTestResults, PlannedInputTests, ScanInputs, SeenApi } from "./ScanInputs";
 import {
@@ -423,32 +424,35 @@ function ChangeLine({
   const kind = previous ? `${previous.round ? `pentest round ${previous.round}` : `${previous.profile} scan`}` : "scan";
   const when = shortDay(summary.previous_finished_at ?? previous?.finished_at);
   return (
-    <Panel aria-label="What changed" className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5">
-      <span className="text-sm font-medium text-fg">
-        Since the {kind}
-        {when ? ` of ${when}` : ""}
-      </span>
-      <span className="flex flex-wrap items-center gap-1.5">
-        <Badge tone={c.new > 0 ? "danger" : "outline"}>{c.new.toLocaleString()} new</Badge>
-        <Badge tone={c.reopened > 0 ? "danger" : "outline"}>{c.reopened.toLocaleString()} reopened</Badge>
-        <Badge tone={c.no_longer_observed > 0 ? "accent" : "outline"}>
-          {c.no_longer_observed.toLocaleString()} no longer seen
-        </Badge>
-      </span>
-      {c.not_checked > 0 && (
-        <span className="flex items-center gap-1 text-xs text-fg-muted">
-          {c.not_checked.toLocaleString()} not checked by this run
-          <InfoTip label="About findings not checked by this run">
-            Reported by the previous run but outside what this one looked at (a narrower profile, selection or
-            scope), so they are not counted as gone.
-          </InfoTip>
+    <Panel aria-label="What changed">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5">
+        <span className="text-sm font-medium text-fg">
+          Since the {kind}
+          {when ? ` of ${when}` : ""}
         </span>
-      )}
-      {onCompare && (
-        <button type="button" onClick={onCompare} className="ml-auto text-sm text-fg underline underline-offset-2">
-          See what changed
-        </button>
-      )}
+        <span className="flex flex-wrap items-center gap-1.5">
+          <Badge tone={c.new > 0 ? "danger" : "outline"}>{c.new.toLocaleString()} new</Badge>
+          <Badge tone={c.reopened > 0 ? "danger" : "outline"}>{c.reopened.toLocaleString()} reopened</Badge>
+          <Badge tone={c.no_longer_observed > 0 ? "accent" : "outline"}>
+            {c.no_longer_observed.toLocaleString()} no longer seen
+          </Badge>
+        </span>
+        {c.not_checked > 0 && (
+          <span className="flex items-center gap-1 text-xs text-fg-muted">
+            {c.not_checked.toLocaleString()} not checked by this run
+            <InfoTip label="About findings not checked by this run">
+              Reported by the previous run but outside what this one looked at (a narrower profile, selection or
+              scope), so they are not counted as gone.
+            </InfoTip>
+          </span>
+        )}
+        {onCompare && (
+          <button type="button" onClick={onCompare} className="ml-auto text-sm text-fg underline underline-offset-2">
+            See what changed
+          </button>
+        )}
+      </div>
+      {summary.appeared && <NewOnTarget appeared={summary.appeared} pad="px-3.5" />}
     </Panel>
   );
 }

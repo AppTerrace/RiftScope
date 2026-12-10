@@ -119,7 +119,7 @@ export function ScanChangeSummary({
           )}
         </ul>
       )}
-      {scan?.appeared && <Appeared appeared={scan.appeared} />}
+      {scan?.appeared && <NewOnTarget appeared={scan.appeared} />}
       <p className="border-t border-border px-3 py-2 text-xs text-fg-muted">
         {nothing && !first ? "Nothing changed: " : ""}
         {counts.unchanged} seen again unchanged.
@@ -143,7 +143,7 @@ const KINDS: { key: AppearedKind; one: string; many: string }[] = [
 /** What the run saw that the target's earlier scans had not: a count for each
  *  kind, and the names of one kind when its count is opened. Shown only when
  *  something appeared. */
-function Appeared({ appeared }: { appeared: ScanAppeared }) {
+export function NewOnTarget({ appeared, pad = "px-3" }: { appeared: ScanAppeared; pad?: string }) {
   const [open, setOpen] = useState<AppearedKind | null>(null);
   const total = KINDS.reduce((n, k) => n + (appeared.counts[k.key] ?? 0), 0);
   if (total === 0) return null;
@@ -151,7 +151,7 @@ function Appeared({ appeared }: { appeared: ScanAppeared }) {
   const left = open ? appeared.counts[open] - names.length : 0;
   return (
     <div className="border-t border-border">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+      <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2", pad)}>
         <span className="label-mono inline-flex items-center gap-1">
           New on the target
           <InfoTip label="About New on the target">
@@ -190,7 +190,7 @@ function Appeared({ appeared }: { appeared: ScanAppeared }) {
         })}
       </div>
       {names.length > 0 && (
-        <ul aria-label={`New ${KINDS.find((k) => k.key === open)?.many}`} className="border-t border-border px-3 py-2">
+        <ul aria-label={`New ${KINDS.find((k) => k.key === open)?.many}`} className={cn("border-t border-border py-2", pad)}>
           {names.map((name) => (
             <li key={name} className="truncate font-mono text-xs text-fg-muted">
               {name}
