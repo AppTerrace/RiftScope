@@ -2853,6 +2853,46 @@ approved scan, a schedule) is checked again when it starts.
   - **What the stored data does not give**: a state for hosts and
     services (listed, or with a finding), a verdict for scans from before
     the ledger existed, and when a port was first seen.
+- **Watch** *(done; the same plan, Part E)*: keeping an eye on a target
+  between engagements, made of what already exists. Nothing here approves
+  a run or widens what a schedule may do.
+  - **The Watch switch** (`api/app/scanning/watch.py`;
+    `GET/POST/DELETE /api/targets/{id}/watch`): one switch on the target
+    page makes ordinary schedules from a named recipe — a Full scan at
+    Passive intensity every week and one at Active intensity every 30
+    days; for a network range, its hosts and services every week — each
+    marked with the recipe that made it (`scan_schedules.watch`).
+    Switching it off removes those and leaves a person's own. The
+    schedules wait for a person's standing approval like any other; each
+    run is checked at the gate, the kill switch and the licence when it
+    starts. Needs `scan.schedules`.
+  - **A newer CVE feed is held against the versions on record**
+    (`api/app/scanning/rematch.py`, a minute job of `sweeps.py`): the
+    libraries of each Android app's newest build and the `Server` and
+    `X-Powered-By` banners a web target's newest scan recorded are matched
+    against a feed that has not been passed yet, with no request to any
+    target. A new match is filed exactly as the live check would file it
+    and marked `feed_matched_at` (shown as *matched by the feed, not
+    observed* until a build, a scan or a retest sees it); a finding
+    already on file is not touched. One notification a target
+    (`cve_feed.matched`). Needs `content.updates`. Not matched, because
+    what is stored does not say enough: an iOS build's frameworks, a
+    product the catalogue recognised, a page's script libraries.
+  - **Something new appeared** (`api/app/scanning/appeared.py`, a finish
+    hook of `dispatch.py`): a completed scan is set against what the
+    target's last ten completed scans saw together, retests left out — a
+    host that answers now, a port that is open now, a call the pages make
+    now — from what each run kept (`assets.assets_as_of_scan`). Kept as
+    `summary.appeared`, shown in the run's *What changed* panel, and sent
+    as the event `assets.appeared`: counts, and the hosts and ports by
+    name; API functions are counted and not named outside the
+    installation. A kind no earlier run looked for is not compared, and a
+    target's first scan says nothing.
+  - **Channel formats** (`api/app/notify_layout.py`): a webhook channel
+    can be laid out for Slack or Microsoft Teams. Such a channel is not
+    signed, and its messages carry states and counts, never the text a
+    run recorded about itself. Neither body has been posted to the real
+    service yet; the shapes are held to the published formats by tests.
 
 ## Repository layout
 

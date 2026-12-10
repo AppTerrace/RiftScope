@@ -38,8 +38,33 @@ built before versions were released is in `README.md`, *Build phases*.
 - **The technical report lists the places not tested**, in English and
   Bahasa Indonesia, in HTML and Word: how many by reason, then the places
   themselves (the first 60).
+- **Watch a target.** One switch on a target's page sets up its recurring
+  scans from a recipe: a passive Full scan every week and an active one
+  every 30 days, or for a network range its hosts and services every week.
+  The schedules it makes wait for approval like any schedule, and switching
+  Watch off removes them and leaves your own. Standard and above
+  (`scan.schedules`).
+- **A newer CVE feed is matched against what is already known.** When a
+  feed arrives, the libraries of each Android app's newest build and the
+  server banners of web targets are checked against it without sending
+  anything to a target. A match is a finding marked *matched by the feed,
+  not observed* until a build, a scan or a retest sees it, and a channel
+  can be told (`cve_feed.matched`). Findings already on file are left as
+  they are. Needs `content.updates`. The first time this version runs, the
+  feed already installed is passed once.
+- **A run says what is new on the target.** A completed scan's *What
+  changed* panel counts the hosts, open ports and API functions it saw
+  that the target's last ten completed scans had not, and names them when
+  a count is opened. A channel can be told (`assets.appeared`). A target's
+  first scan and a retest say nothing.
+- **Slack and Microsoft Teams.** A webhook channel can be given the format
+  of either, and its messages are laid out for it. Such a channel is not
+  signed.
 
 ### Changed
+- **An Android analysis keeps the names a CVE feed knows each library by**
+  (`report.libraries[].names`), so a later feed can be matched without the
+  file.
 - **Addresses in the request log are masked when read.** A key or token the
   target put in a link is no longer shown in a scan's request list; the
   run's own credentials were already masked when stored.
