@@ -47,8 +47,8 @@ built before versions were released is in `README.md`, *Build phases*.
 - **A newer CVE feed is matched against what is already known.** When a
   feed arrives, the libraries of each Android app's newest build and the
   server banners of web targets are checked against it without sending
-  anything to a target. A match is a finding marked *matched by the feed,
-  not observed* until a build, a scan or a retest sees it, and a channel
+  anything to a target. A match is a finding marked *Matched by the CVE
+  feed*, not as observed, until a build, a scan or a retest sees it, and a channel
   can be told (`cve_feed.matched`). Findings already on file are left as
   they are. Needs `content.updates`. The first time this version runs, the
   feed already installed is passed once.

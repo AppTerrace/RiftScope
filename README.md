@@ -2872,8 +2872,8 @@ approved scan, a schedule) is checked again when it starts.
     `X-Powered-By` banners a web target's newest scan recorded are matched
     against a feed that has not been passed yet, with no request to any
     target. A new match is filed exactly as the live check would file it
-    and marked `feed_matched_at` (shown as *matched by the feed, not
-    observed* until a build, a scan or a retest sees it); a finding
+    and marked `feed_matched_at` (shown as *Matched by the CVE feed*, not
+    as observed, until a build, a scan or a retest sees it); a finding
     already on file is not touched. One notification a target
     (`cve_feed.matched`). Needs `content.updates`. Not matched, because
     what is stored does not say enough: an iOS build's frameworks, a
