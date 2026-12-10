@@ -353,6 +353,42 @@ describe("ProjectDetailPage", () => {
     expect(calls).not.toContain("GET /projects/p1/assets");
   });
 
+  it("has an Ask tab before Settings for someone who may ask the agents, asked for only when it opens", async () => {
+    const ready = { state: "ready", says: "", setting: "", model: "local-model", leaves_installation: false };
+    const { calls } = serve(project(), {
+      extra: (method, path) => {
+        if (method !== "GET") return undefined;
+        if (path === "/ai/ask/status?project_id=p1") return ready;
+        if (path === "/ai/ask/conversations?project_id=p1") return [];
+        return undefined;
+      },
+    });
+    renderApp(
+      <>
+        <Where />
+        <Routes>
+          <Route path="/projects/:id" element={<ProjectDetailPage />} />
+        </Routes>
+      </>,
+      { permissions: [...ALL_READ, "ai:propose"], url: "/projects/p1" },
+    );
+    await screen.findByRole("tab", { name: "Ask" });
+    expect(screen.getAllByRole("tab").map((t) => t.textContent).slice(-3)).toEqual(["Reports 0", "Ask", "Settings"]);
+    expect(calls.some((c) => c.includes("/ai/ask"))).toBe(false);
+    await userEvent.click(screen.getByRole("tab", { name: "Ask" }));
+    expect(screen.getByTestId("where")).toHaveTextContent("/projects/p1?tab=ask");
+    expect(await screen.findByText("Ask about this project")).toBeInTheDocument();
+    expect(calls).toContain("GET /ai/ask/status?project_id=p1");
+  });
+
+  it("has no Ask tab for someone who may not ask the agents, and never asks for it", async () => {
+    const { calls } = serve(project());
+    renderPage(ALL_READ, "ask");
+    expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "Ask" })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.includes("/ai/ask"))).toBe(false);
+  });
+
   it("opens on the overview, sums up the settings there, and shows them under a tab of their own", async () => {
     serve(project({ allow_port_scan: true, allow_private_ips: true }));
     renderPage(["projects:read", "projects:manage"]);
