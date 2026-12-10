@@ -126,6 +126,7 @@ describe("a web target's page", () => {
       "Runs, 0",
       "Requests",
       "Coverage",
+      "Map",
       "Design",
       "Settings",
       "Activity",
@@ -200,6 +201,7 @@ describe("a web target's page", () => {
       "Runs · 0",
       "Requests",
       "Coverage",
+      "Map",
       "Design",
       "Settings",
       "Activity",
@@ -244,6 +246,53 @@ describe("a web target's page", () => {
     serve("/targets/t1", undefined, ["findings:read", "projects:read"]);
     await screen.findByRole("heading", { level: 1, name: "Shop" });
     expect(screen.queryByRole("tab", { name: "Requests" })).not.toBeInTheDocument();
+  });
+
+  it("draws the target place by place under Map, asked for only when the tab opens", async () => {
+    const map = {
+      target_id: "t1",
+      target_type: "web_app",
+      basis: { kind: "scan", scan_ids: ["s1"], as_of: "2026-12-04T10:00:00Z", has_ledger: true },
+      root: {
+        id: "origin:https://shop.example",
+        kind: "origin",
+        label: "https://shop.example",
+        state: "untested",
+        counts: { places: 1, untested: 1 },
+        children: [
+          {
+            id: "page:GET /",
+            kind: "page",
+            label: "/",
+            method: "GET",
+            state: "untested",
+            counts: { places: 1, untested: 1 },
+            children: [
+              { id: "place:GET / cookie theme", kind: "place", label: "theme", state: "not_sent", place_kind: "cookie" },
+            ],
+          },
+        ],
+      },
+      why_not: { "needs both keys": 1 },
+    };
+    const calls = serve("/targets/t1", (path) => (path === "/targets/t1/map" ? map : undefined));
+    await screen.findByRole("heading", { name: "Risk now" });
+    expect(calls).not.toContain("GET /targets/t1/map");
+    await userEvent.click(screen.getByRole("tab", { name: "Map" }));
+    expect(await screen.findByRole("heading", { name: "Map" })).toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Map of the target" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: /Untested/ }));
+    expect(screen.getByTestId("where")).toHaveTextContent("/targets/t1?tab=map&show=untested");
+    // Another tab does not carry the map's filter along.
+    await userEvent.click(screen.getByRole("tab", { name: "Coverage" }));
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/targets\/t1\?tab=coverage$/);
+  });
+
+  it("has no Map tab for someone who may not read findings, and never asks for it", async () => {
+    const calls = serve("/targets/t1?tab=map", undefined, ["targets:read", "projects:read"]);
+    expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "Map" })).not.toBeInTheDocument();
+    expect(calls).not.toContain("GET /targets/t1/map");
   });
 
   it("keeps ownership, the login, scan settings, catalog and flows under Settings", async () => {

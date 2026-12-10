@@ -13,6 +13,7 @@ export type TargetTab =
   | "runs"
   | "requests"
   | "coverage"
+  | "map"
   | "design"
   | "settings"
   | "activity";
@@ -24,6 +25,7 @@ export const TAB_LABEL: Record<TargetTab, string> = {
   runs: "Runs",
   requests: "Requests",
   coverage: "Coverage",
+  map: "Map",
   design: "Design",
   settings: "Settings",
   activity: "Activity",

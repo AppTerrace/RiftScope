@@ -1660,6 +1660,47 @@ def _totality(ctx: _Ctx, dataset: dict) -> None:
     )
 
 
+def _untested(ctx: _Ctx, dataset: dict) -> None:
+    """The places no test got through at, which the method counts: how many
+    by reason, then the places themselves and how many more there are.
+    Absent where every known place was tested, and where no scan kept a
+    ledger."""
+    doc, lang = ctx.doc, ctx.lang
+    held = (dataset.get("coverage") or {}).get("places_untested") or {}
+    if not held.get("total"):
+        return
+    _chart_head(doc, f"{t(lang, 'sec.untested')} ({held['total']})")
+    _run(_body(doc, after=6), t(lang, "untested.text"), size=8.5, colour=TEXT_2)
+    _plain_table(
+        ctx,
+        [W - 1300, 1300],
+        [t(lang, "untested.col.reason"), t(lang, "untested.col.places")],
+        [[row["why"], str(row["n"])] for row in held["by_reason"]],
+    )
+    _plain_table(
+        ctx,
+        [3300, 1900, 1400, W - 6600],
+        [
+            t(lang, "untested.col.where"),
+            t(lang, "untested.col.place"),
+            t(lang, "untested.col.state"),
+            t(lang, "untested.col.reason"),
+        ],
+        [
+            [
+                f"{p['method']} {p['path']} · {p['target']}",
+                f"{p['name']} ({p['kind']})",
+                t(lang, "untested.state." + (p["state"] or "none")),
+                p["why"],
+            ]
+            for p in held["places"]
+        ],
+        mono_first=True,
+    )
+    if held["more"]:
+        _run(_body(doc, after=6), t(lang, "untested.more", n=held["more"]), size=8.5, colour=TEXT_2)
+
+
 def _acceptances(ctx: _Ctx, dataset: dict) -> None:
     """Who accepted which risk and in what capacity, as recorded; on whose
     behalf only where that was recorded."""
@@ -1841,6 +1882,7 @@ def render_docx(
         _body(doc, method_text(dataset, lang), after=10)
         _stat_tiles(ctx, dataset)
         _totality(ctx, dataset)
+        _untested(ctx, dataset)
         _heading(ctx, t(lang, "sec.index"))
         _charts(ctx, dataset)
         if dataset["findings"]:
