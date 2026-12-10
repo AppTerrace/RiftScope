@@ -282,6 +282,18 @@ class Settings(BaseSettings):
     # leave this installation, so that needs this switch as well.
     apk_review_hosted: bool = False
 
+    # ── Agent access (app/agent_access.py): the Model Context Protocol ─────
+    # An outside agent reads and proposes through POST /api/mcp only while an
+    # administrator has switched Agent access on (System → Agent access).
+    # This is the operator's hand on it: false holds it off whatever the page
+    # says, and the protocol library is then never loaded. Unset, it follows
+    # the installation: allowed, except where RS_AIR_GAPPED=true, since what
+    # a tool returns goes to the model of whoever connects. An air-gapped
+    # installation whose agents run a model inside sets it to true.
+    mcp_enabled: bool | None = None
+    # Requests one API token may make to the endpoint in a minute.
+    mcp_calls_per_minute: int = Field(default=60, ge=1, le=6000)
+
     # ── Phase 8: AI layer (optional, propose-only) ──────────────────────────
     # The AI layer only ever PROPOSES; a human approves and the deterministic
     # engine acts. It can be turned off entirely (ai_enabled=False or mode
