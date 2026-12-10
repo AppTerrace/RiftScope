@@ -176,6 +176,15 @@ def _clean_url(url: str, scrubs: tuple[Scrub, ...]) -> str:
     return _clean(head, scrubs) + "?" + _clean_pairs(query, scrubs)
 
 
+def shown_url(url: str) -> str:
+    """An address the run's scrubber has already been over — a row of the
+    request log — masked the rest of the way a stored exchange's address is:
+    by the shared redactor, a pair of its query at a time. The log is written
+    with the run's own credentials masked and nothing else; a key the target
+    itself put in a link is still in it."""
+    return _clean_url(url, ())
+
+
 def _cookie_names(value: str) -> str:
     """A Cookie header with every value masked: the names say which cookies a
     replay needs, the values are a session."""
