@@ -5,6 +5,7 @@ import type { Edition, Entitlements } from "@/lib/types_ext";
 const COMMUNITY = ["reports", "scan"];
 const STANDARD = [
   ...COMMUNITY,
+  "agent_access",
   "api_tokens",
   "content.updates",
   "notifications",

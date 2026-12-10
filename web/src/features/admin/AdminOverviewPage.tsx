@@ -11,7 +11,7 @@ import { api } from "@/lib/api";
 import { ADMIN_NAV, canSee } from "@/lib/nav";
 import type { NamedAuditPage, Organization, Project, UserRow } from "@/lib/types";
 import type { AiProposal, AiStatus, LimitUsage, ScanSettingsPayload } from "@/lib/types_ext";
-import type { NotificationChannel, NotificationMeta } from "@/lib/types_platform";
+import type { AgentAccess, NotificationChannel, NotificationMeta } from "@/lib/types_platform";
 import { stamp } from "./when";
 
 type Tone = "accent" | "danger" | "neutral";
@@ -80,6 +80,11 @@ export function AdminOverviewPage() {
     queryFn: () => api.get<NotificationChannel[]>("/notifications/channels"),
     enabled: on("notifications"),
   });
+  const agentAccess = useQuery({
+    queryKey: ["agent-access"],
+    queryFn: () => api.get<AgentAccess>("/system/agent-access"),
+    enabled: on("agent-access"),
+  });
 
   const limits = ent.data?.limits ?? {};
   const areas: Record<string, Area> = {
@@ -101,6 +106,8 @@ export function AdminOverviewPage() {
     notifications: notificationsArea(ent.needs("notifications"), notifyMeta.data, channels.data),
     licensing: licensingArea(ent.data),
   };
+  // Shown once it is known how it stands; a failed read shows no card rather than a guess.
+  if (!agentAccess.isError) areas["agent-access"] = agentAccessArea(agentAccess.data);
 
   const shown = ADMIN_NAV.slice(1).filter((n) => shownIds.has(n.id) && areas[n.id]);
   const attention = shown.filter((n) => areas[n.id]!.tone === "danger").length;
@@ -297,6 +304,31 @@ function notificationsArea(
     tone: on.length > 0 ? "accent" : "neutral",
     lines: [`${plural(on.length, "channel")} on${channels.length > on.length ? ` · ${channels.length - on.length} paused` : ""}`],
     action: "Open notifications",
+  };
+}
+
+function agentAccessArea(a: AgentAccess | undefined): Area {
+  const action = "Open agent access";
+  if (!a) return { state: LOADING, tone: "neutral", lines: [LOADING], action };
+  if (a.on) {
+    return {
+      state: "On",
+      tone: "accent",
+      lines: ["What a tool returns goes to the model of whoever connects"],
+      action,
+    };
+  }
+  return {
+    state: "Off",
+    tone: "neutral",
+    lines: [
+      !a.enabled
+        ? "No assistant can connect"
+        : a.held_off
+          ? "Turned on, held off by this server"
+          : "Turned on, not in this edition",
+    ],
+    action,
   };
 }
 
