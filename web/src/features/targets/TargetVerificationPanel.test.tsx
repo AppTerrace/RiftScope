@@ -407,3 +407,29 @@ describe("TargetVerificationPanel · verified and ready in one act", () => {
     expect(screen.queryByRole("checkbox", { name: READY })).not.toBeInTheDocument();
   });
 });
+
+describe("the practice target of the sample project", () => {
+  it("asks for no proof and offers none to give or revoke", async () => {
+    stubApi(() => []);
+    renderApp(
+      <TargetVerificationPanel
+        target={target({
+          label: "Practice target",
+          hostname: "practice",
+          base_url: "http://practice:8000",
+          status: "ready",
+          verification_status: "verified",
+          verification_method: "practice",
+          verified_at: "2026-12-10T09:00:00Z",
+          is_sample: true,
+        })}
+      />,
+      { permissions: ["targets:read", "targets:manage", "targets:verify"] },
+    );
+    expect(await screen.findByText("Practice target of this install. No proof is needed.")).toBeInTheDocument();
+    expect(screen.getByText("Verified")).toBeInTheDocument();
+    for (const name of [/Check/, /Upload/, /Revoke/, /Approve/]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+});

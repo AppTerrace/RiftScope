@@ -5,6 +5,7 @@ import { EmptyState, Panel, PanelHeader, Skeleton } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { dayTimeIn } from "@/lib/format";
 import type { Project } from "@/lib/types";
+import { SampleBadge } from "@/features/sample/SampleBadge";
 import { useNow } from "@/lib/useNow";
 import { windowRows } from "./windows";
 
@@ -43,6 +44,7 @@ export function AssessmentWindows({
               <Link to={`/projects/${p.id}`} className="font-medium text-fg hover:underline [overflow-wrap:anywhere]">
                 {p.name}
               </Link>
+              {p.is_sample && <SampleBadge className="ml-1.5 align-middle" />}
               {showOrg && <span className="ml-1.5 text-xs text-fg-subtle">{p.organization_name}</span>}
               <p
                 className={cn("text-sm", warn ? "text-danger" : "text-fg-muted")}

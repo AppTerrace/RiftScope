@@ -43,7 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app import apk as apk_engine
-from app import audit, notify, uploads
+from app import audit, notify, practice, uploads
 from app.apk import endpoints as apk_endpoints
 from app.apk import pipeline
 from app.apk import rules as apk_rules
@@ -302,6 +302,8 @@ async def add_mobile_app(
     project = get_project_or_404(db, actor, project_id)
     if project.status == ProjectStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
+    if project.is_sample:
+        raise HTTPException(status.HTTP_409_CONFLICT, practice.NO_TARGETS)
     inputs = _inputs(db, project_id)
     # The upload and the analysis take a while; do not hold a database
     # connection through them.

@@ -42,6 +42,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui";
+import { SampleBadge } from "@/features/sample/SampleBadge";
 import { AnalyseBuildButton, BuildUploadProvider, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel";
 import { ASK_URL } from "@/features/ask/ask";
 import { AskPanel } from "@/features/ask/AskPanel";
@@ -216,6 +217,7 @@ export function TargetPage() {
               >
                 {name}
               </h1>
+              {t.is_sample && <SampleBadge />}
               <TargetStateChip target={t} />
               {t.scan_settings?.accept_invalid_certificate && (
                 <Badge tone="danger" title="Scan settings: this target's certificate is accepted without verification">

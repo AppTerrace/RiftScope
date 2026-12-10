@@ -8,6 +8,7 @@ import { useProjects, useSchedules, useScans, useTargets } from "@/features/appr
 import type { RetestedFinding } from "@/features/approvals/types";
 import { useAuth } from "@/features/auth/useAuth";
 import { ManualFindingDialog } from "@/features/findings/ManualFindingDialog";
+import { SamplePanel } from "@/features/sample/SamplePanel";
 import { api } from "@/lib/api";
 import { useNow } from "@/lib/useNow";
 import { AssessmentWindows } from "./AssessmentWindows";
@@ -106,6 +107,10 @@ function StaffHome() {
       />
       <PageBody className="space-y-5">
         <NeedsYou items={needs.items} isLoading={needs.isLoading} failed={needs.failed} />
+        {/* An install with a practice target: a first scan before the paperwork. */}
+        {!developer && can("projects:read") && (
+          <SamplePanel hasProjects={projects.data ? projects.data.length > 0 : undefined} />
+        )}
 
         {developer ? (
           <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">

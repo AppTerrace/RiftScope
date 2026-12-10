@@ -27,6 +27,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { OpenFindingsCell } from "@/features/targets/SeverityBar";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { SampleBadge } from "@/features/sample/SampleBadge";
 import { dayTimeIn, relativeTime, windowPhase } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import type { Criticality, ProjectRow, Severity } from "@/lib/types";
@@ -259,6 +260,7 @@ export function ProjectsPage() {
                           >
                             {e.name}
                           </Link>
+                          {e.is_sample && <SampleBadge className="ml-1.5 align-middle" />}
                           <div className="text-xs text-fg-subtle">
                             {e.organization_name}
                             {/* The Window column folds in here when the table is narrow. */}

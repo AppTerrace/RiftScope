@@ -55,6 +55,26 @@ function ReadyToo({ checked, onChange }: { checked: boolean; onChange: (checked:
 /** Proving the right to test this target: the check or letter, the second
  *  reviewer's approval, marking it ready, and every attempt so far. */
 export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) {
+  // The practice target is the install's own: no proof is asked or taken.
+  return target.is_sample ? <PracticeVerification target={target} /> : <Verification target={target} />;
+}
+
+function PracticeVerification({ target }: { target: VerifiedTarget }) {
+  const vs = VERIFICATION_STATUS[target.verification_status];
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Ownership"
+        title="Verification"
+        info="The practice target comes with this install and is reachable only from inside it, so no proof of ownership is asked. It is scanned in the sample project only, and only at the address the install is configured with."
+        actions={<StatusDot tone={vs.tone} label={vs.label} />}
+      />
+      <p className="px-3.5 py-3 text-sm text-fg-muted">Practice target of this install. No proof is needed.</p>
+    </Panel>
+  );
+}
+
+function Verification({ target }: { target: VerifiedTarget }) {
   const { can } = useAuth();
   const qc = useQueryClient();
   const canVerify = can("targets:verify");

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import func, select
 from sqlalchemy.orm import undefer
 
-from app import audit, report_identity
+from app import audit, practice, report_identity
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Entitlements, Feature, require_feature
 from app.enums import ReportKind
@@ -156,6 +156,8 @@ def create_report(
     ent: Annotated[Entitlements, require_feature(Feature.REPORTS)],
 ) -> ReportOut:
     eng = get_project_or_404(db, actor, project_id)
+    if eng.is_sample:
+        raise HTTPException(status.HTTP_409_CONFLICT, practice.NO_REPORTS)
     # One report of a project is numbered at a time: two generated at the same
     # moment must not both become "version 2". An advisory lock of the
     # project's own, held to the end of the transaction: rendering takes

@@ -127,7 +127,8 @@ function GenerateReport({
     queryFn: () => api.get<Project[]>("/projects"),
     enabled: !fixed,
   });
-  const projects = [...(projectsQ.data ?? [])].sort(
+  // No report is made from the sample project.
+  const projects = [...(projectsQ.data ?? [])].filter((p) => !p.is_sample).sort(
     (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name),
   );
   // The only project is the answer until another is chosen.

@@ -283,6 +283,36 @@ describe("ProjectDetailPage", () => {
     expect(within(opens).queryByText("2026-01-01 09:30 UTC")).not.toBeInTheDocument();
   });
 
+  it("shows the sample project as what it is: marked, fixed, with no RoE, no report and one way out", async () => {
+    const { calls } = serve(project({ name: "Sample project", is_sample: true, roe_document: null }), {
+      targets: [summary("t1", "practice")],
+    });
+    renderPage([...ALL_READ, "projects:manage", "projects:delete", "targets:manage"]);
+    await screen.findByRole("heading", { name: "Sample project" });
+    expect(screen.getByText("Sample")).toBeInTheDocument();
+    // Nothing of it is edited, and nothing is reported from it.
+    const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
+    expect(tabs.some((t) => t?.startsWith("Reports"))).toBe(false);
+    expect(tabs).not.toContain("Settings");
+    expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Rules of Engagement" })).not.toBeInTheDocument();
+    expect(screen.getByText(/No Rules of Engagement are needed/)).toBeInTheDocument();
+
+    // One click removes it: no second question.
+    await userEvent.click(screen.getByRole("button", { name: "Remove the sample" }));
+    await vi.waitFor(() => expect(calls).toContain("DELETE /sample"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("does not offer Remove the sample to someone who could not have made it", async () => {
+    serve(project({ name: "Sample project", is_sample: true, roe_document: null }));
+    renderPage(ALL_READ);
+    await screen.findByRole("heading", { name: "Sample project" });
+    expect(screen.getByText("Sample")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove the sample" })).not.toBeInTheDocument();
+  });
+
   it("has a tab for each of the project's own lists, counted", async () => {
     serve(project(), {
       targets: [summary("t1", "shop.example"), summary("t2", "api.example")],

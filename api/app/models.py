@@ -71,6 +71,11 @@ class Organization(TimestampMixin, Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     name: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The organization of the sample project (app/practice.py): no client, and
+    # not counted against the license.
+    is_sample: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
 
 class User(TimestampMixin, Base):
@@ -197,8 +202,16 @@ class Project(TimestampMixin, Base):
     __tablename__ = "projects"
     __table_args__ = (
         CheckConstraint("window_end > window_start", name="ck_project_window_order"),
+        # The sample project (app/practice.py) is the one exception: it has no
+        # client and no RoE, and the gate lets it act on one address only, the
+        # practice target the install is configured with.
         CheckConstraint(
-            "status <> 'active' OR roe_document_id IS NOT NULL", name="ck_project_active_has_roe"
+            "status <> 'active' OR roe_document_id IS NOT NULL OR is_sample",
+            name="ck_project_active_has_roe",
+        ),
+        # At most one sample project in an install.
+        Index(
+            "uq_project_one_sample", "is_sample", unique=True, postgresql_where=text("is_sample")
         ),
         # Destructive testing is the second, higher-risk authorization: it can only
         # be granted once a signed RoE is on file. Enforced at the DB level so no
@@ -232,6 +245,12 @@ class Project(TimestampMixin, Base):
     # gate compares them with the clock and never reads this.
     timezone: Mapped[str] = mapped_column(
         String(64), nullable=False, default="UTC", server_default="UTC"
+    )
+    # The sample project: made by the system around the install's practice
+    # target, never by a request's body. See app/practice.py for what it may
+    # and may not do.
+    is_sample: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
 
     # The RoE may authorize otherwise-blocked destinations; default deny.
@@ -397,6 +416,11 @@ class Target(TimestampMixin, Base):
 
     project: Mapped[Project] = relationship(lazy="joined")
     letter_document: Mapped[Document | None] = relationship(lazy="joined")
+
+    @property
+    def is_sample(self) -> bool:
+        """Whether this is the practice target of the sample project."""
+        return bool(self.project is not None and self.project.is_sample)
 
 
 class VerificationAttempt(Base):

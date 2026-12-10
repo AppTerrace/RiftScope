@@ -50,11 +50,24 @@ your groups give at each sign-in.
   range, or a mobile app (analysed from its APK or IPA file; never scanned
   over the network).
 
+A project's window is entered and shown on the clock of the **time zone** it
+was agreed in, with the same moment in UTC beside it.
+
+**A first look without the paperwork.** Where the install has a practice
+target (see `deploy/README.md`, "The sample project"), a Lead or an Admin can
+make a **sample project** from Home: it scans the practice target and nothing
+else, needs no Rules of Engagement and no ownership proof, is marked *Sample*,
+and is removed in one click. No report is made from it.
+
 ## 2. Verify ownership
 
 A target is verified in one of three ways: a **DNS TXT** record, a file under
 **`/.well-known/`** on the target, or a **signed letter** of authorization that
-a second person reviews.
+a second person reviews. A check that passes marks the target ready to scan
+in the same act, unless that is turned off on the target's Verification.
+Where only one person could approve letters, an Admin can turn off *Letters
+need a second approver* (Admin → Scan configuration → Approval policy); the
+uploader's approval is then recorded as their own.
 
 A target can be scanned only when all of this holds, and its page says which
 part is missing:
@@ -110,7 +123,9 @@ A stored secret is never shown again. Leave its field empty to keep it.
 
 ## 4. Approve it
 
-The plan waits in **Approvals**. Whoever approves it is recorded on the scan.
+The plan waits in **Approvals**. Whoever may approve it can also do so on the
+last step of New scan, where the policy does not ask for a second person.
+Whoever approves it is recorded on the scan.
 A plan that would change something on the target asks once more before it
 runs. A rejected plan sends nothing.
 

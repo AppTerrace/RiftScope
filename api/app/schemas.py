@@ -196,6 +196,19 @@ from app.enums import (  # noqa: E402
 )
 
 
+class SampleOut(BaseModel):
+    """The sample project of this install (app/practice.py): whether one can
+    be made, and the one there is."""
+
+    # The install is configured with a practice target.
+    available: bool
+    # Why the configured practice target is not used; null where none is
+    # configured or it is fine. For an Admin.
+    problem: str | None = None
+    project_id: _uuid.UUID | None = None
+    target_id: _uuid.UUID | None = None
+
+
 class OrganizationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -241,6 +254,9 @@ class ProjectOut(BaseModel):
     window_start: datetime
     window_end: datetime
     timezone: str = "UTC"
+    # The sample project (app/practice.py): around the install's practice
+    # target, with no RoE, no client and no report.
+    is_sample: bool = False
     roe_document: DocumentOut | None
     roe_signed_by: str
     roe_signed_on: date | None
@@ -351,6 +367,8 @@ class TargetOut(BaseModel):
     verification_status: VerificationStatus
     verification_method: VerificationMethod | None
     verified_at: datetime | None
+    # The practice target of the sample project.
+    is_sample: bool = False
     # The signed letter submitted for (or that verified) this target; one letter
     # can cover several targets of a project.
     letter_document_id: _uuid.UUID | None

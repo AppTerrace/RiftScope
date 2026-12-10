@@ -74,7 +74,52 @@ built before versions were released is in `README.md`, *Build phases*.
 - **The AI levels have a role *Answers*,** off at No AI and Less, on at
   Half and Full.
 
+- **A sample project around a practice target.** An install started with
+  `docker compose --profile practice up -d` and
+  `RS_PRACTICE_TARGET_URL=http://practice:8000` offers a Lead or Admin, on a
+  Home that has no project yet, *Create the sample project*: one project,
+  active for 30 days, with the practice target (a small application that is
+  vulnerable on purpose) in it, ready to scan. It has no Rules of Engagement
+  and no ownership proof, and the gate holds it to that one address; no
+  target can be added to it, it cannot be edited, no report is generated
+  from it, and it is not counted against the license. It is marked *Sample*
+  and removed in one click. The practice target publishes no port, sits on
+  a network with no route out, and fetches nothing. `GET`, `POST` and
+  `DELETE /api/sample`. Off unless configured.
+- **A project has a time zone.** New project and Edit details ask for the
+  zone the window was agreed in, then a date and a 24-hour time for each
+  end, on that zone's clock, and show the same moment in UTC. The project
+  shows its window on that clock, the zone named, to every reader.
+  `timezone` on `POST` and `PATCH /api/projects` (an IANA name; UTC when
+  left out, and for projects made before).
+- **Approve and run from New scan.** Whoever may approve a plan can do so
+  on the last step of New scan, where the policy does not ask for a second
+  person; *Send for someone else to approve* is beside it. A plan that
+  changes the target still asks once more.
+- **A new organization is made with its first project.** The organization
+  field of New project finds a listed one or takes a new name, and one
+  button creates both. A new name that is nearly a listed one is asked
+  about first.
+- **A policy for letters when there is one approver.** Admin → Scan
+  configuration → Approval policy has *Letters need a second approver*, on
+  by default. Off, the uploader's own approval is taken and recorded as
+  such in the audit log. A target's Verification says, before a letter is
+  uploaded, when nobody else could approve it.
+- **Unsaved changes are asked about.** Leaving a settings page with unsaved
+  changes asks first; on a phone, Save and Discard stay at the bottom of
+  the screen. A triage note is kept until its decision is saved.
+
 ### Changed
+- **Verifying a target marks it ready.** A DNS or file check that passes,
+  and a letter's approval, mark the target ready to scan in the same act
+  when whoever does it may mark targets ready; a checkbox on the target's
+  Verification turns that off. Home's *Needs you* lists targets that are
+  verified and not marked ready. The verify and approve endpoints take an
+  optional `{"mark_ready": false}`.
+- **Coverage is a tab of the scan page,** with its count, instead of a
+  panel under the summary.
+- **New scan and Generate report choose the only choice:** the one ready
+  target, the one project.
 - **An Android analysis keeps the names a CVE feed knows each library by**
   (`report.libraries[].names`), so a later feed can be matched without the
   file.

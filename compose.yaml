@@ -133,6 +133,9 @@ services:
       # to. Unset: a probe is handed the listener's own address.
       RS_OAST_DNS_ZONE: ${RS_OAST_DNS_ZONE:-}
       RS_OAST_DNS_ANSWER: ${RS_OAST_DNS_ANSWER:-}
+      # The practice target (the `practice` service below), for the sample
+      # project: http://practice:8000. Unset: no sample project is offered.
+      RS_PRACTICE_TARGET_URL: ${RS_PRACTICE_TARGET_URL:-}
       # The scan's browser (Chromium) runs pages a target wrote. "auto": with
       # its sandbox where the host allows it (see security_opt below),
       # without where it does not — Admin → System check says which.
@@ -142,7 +145,7 @@ services:
       RS_RENDER_NO_SANDBOX: ${RS_RENDER_NO_SANDBOX:-false}
     volumes:
       - content-data:/data/offline
-    networks: [default, mobsf]
+    networks: [default, mobsf, practice]
     depends_on:
       db:
         condition: service_healthy
@@ -226,6 +229,9 @@ services:
       # to. Unset: a probe is handed the listener's own address.
       RS_OAST_DNS_ZONE: ${RS_OAST_DNS_ZONE:-}
       RS_OAST_DNS_ANSWER: ${RS_OAST_DNS_ANSWER:-}
+      # The practice target (the `practice` service below), for the sample
+      # project: http://practice:8000. Unset: no sample project is offered.
+      RS_PRACTICE_TARGET_URL: ${RS_PRACTICE_TARGET_URL:-}
       # The scan's browser (Chromium) runs pages a target wrote. "auto": with
       # its sandbox where the host allows it (see security_opt below),
       # without where it does not — Admin → System check says which.
@@ -235,12 +241,45 @@ services:
       RS_RENDER_NO_SANDBOX: ${RS_RENDER_NO_SANDBOX:-false}
     volumes:
       - content-data:/data/offline
-    networks: [default, mobsf]
+    networks: [default, mobsf, practice]
     depends_on:
       db:
         condition: service_healthy
       api:
         condition: service_started
+
+  # The practice target of the sample project (api/app/practice.py): a small
+  # application that is vulnerable on purpose, so that a new install can show
+  # a scan and its findings before any client's paperwork exists. It is off
+  # unless asked for:
+  #
+  #   docker compose --profile practice up -d
+  #
+  # with RS_PRACTICE_TARGET_URL=http://practice:8000 in .env. A Lead or Admin
+  # then makes the sample project from Home, and removes it there.
+  #
+  # It is kept inside the install. No port is published; its network has no
+  # route out and holds only it, the api and the worker; it fetches nothing
+  # itself (STANDIN_NO_FETCH); its files are read-only, it runs as its own
+  # user with no capabilities, and it keeps its data in memory, so a restart
+  # is a clean start. Do not publish a port for it or put it on another
+  # network: it is not safe to reach from anywhere else.
+  practice:
+    build: ./tools/benchmark/standin
+    profiles: ["practice"]
+    environment:
+      STANDIN_NO_FETCH: "1"
+    read_only: true
+    tmpfs:
+      - /srv/labels:mode=1777,size=1m
+      - /tmp:size=8m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+    restart: unless-stopped
+    networks: [practice]
 
   # The callback listener of the out-of-band check (api/app/oast): targets are
   # handed its address, and a request arriving here shows that a target
@@ -331,4 +370,8 @@ volumes:
 networks:
   # MobSF's own: no route out of it.
   mobsf:
+    internal: true
+  # The practice target's own: no route out of it, and nothing on it but the
+  # practice target, the api and the worker.
+  practice:
     internal: true

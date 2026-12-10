@@ -130,6 +130,13 @@ class Settings(BaseSettings):
     # http://10.20.0.5:8787 — what a probe hands a target to fetch. Empty: no
     # out-of-band check is planned. The listener itself is `python -m app.oast`.
     oast_public_url: str = ""
+    # The practice target that comes with the install (compose.yaml, the
+    # `practice` profile): http://practice:8000. With it set, a Lead or Admin
+    # can make the sample project, which scans that address and nothing else
+    # without an RoE or an ownership proof (app/practice.py). It must be an
+    # address inside the install: a service name without a dot, or a loopback
+    # or private address. Empty: no sample project is offered.
+    practice_target_url: str = ""
     # Where the listener binds.
     oast_bind_host: str = "0.0.0.0"  # noqa: S104  (it is there to be reached)
     oast_port: int = Field(default=8787, ge=1, le=65_535)

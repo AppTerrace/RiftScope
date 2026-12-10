@@ -406,12 +406,15 @@ def usage(db: Session, limit: Limit) -> int:
             select(func.count())
             .select_from(Target)
             .join(Project, Target.project_id == Project.id)
-            .where(Project.status != ProjectStatus.CLOSED)
+            # The sample project's practice target is no client's (app/practice.py).
+            .where(Project.status != ProjectStatus.CLOSED, Project.is_sample.is_(False))
         )
     elif limit is Limit.CONCURRENT_SCANS:
         stmt = select(func.count()).select_from(Scan).where(Scan.status == ScanStatus.RUNNING)
     else:
-        stmt = select(func.count()).select_from(Organization)
+        stmt = (
+            select(func.count()).select_from(Organization).where(Organization.is_sample.is_(False))
+        )
     return db.scalar(stmt) or 0
 
 
@@ -658,6 +661,10 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/projects/{project_id}/activate"),
         ("POST", "/projects/{project_id}/close"),
         ("DELETE", "/projects/{project_id}"),
+        # The sample project around the install's practice target: every
+        # edition has it, and it is not counted (app/practice.py).
+        ("POST", "/sample"),
+        ("DELETE", "/sample"),
         ("DELETE", "/projects/{project_id}/destructive-authorization"),
         ("POST", "/system/scan-config/history/{version_id}/revert"),
         ("POST", "/system/scan-presets"),

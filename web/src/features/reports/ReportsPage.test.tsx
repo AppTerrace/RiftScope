@@ -154,7 +154,7 @@ describe("ReportsPage · generating", () => {
 
   const GENERATE = ["reports:read", "reports:generate", "projects:read"];
 
-  function serve({ second = false } = {}) {
+  function serve({ second = false, sample = false } = {}) {
     const posted: { path: string; body: unknown }[] = [];
     stubApi((method, path, body) => {
       if (path === "/reports?limit=500") return REPORTS;
@@ -162,6 +162,9 @@ describe("ReportsPage · generating", () => {
         return [
           { id: "pr1", name: "Q4 External Assessment", organization_name: "Acme", status: "active" },
           ...(second ? [{ id: "pr2", name: "Mobile banking", organization_name: "Acme", status: "active" }] : []),
+          ...(sample
+            ? [{ id: "pr-sample", name: "Sample project", organization_name: "Practice (sample)", status: "active", is_sample: true }]
+            : []),
         ];
       if (method === "GET" && path === "/projects/pr1/reports") return REPORTS.slice(0, 2);
       if (method === "POST") {
@@ -208,6 +211,18 @@ describe("ReportsPage · generating", () => {
     expect(posted[0]).toMatchObject({ path: "/projects/pr1/reports", body: { kind: "executive", format: "pdf" } });
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByLabelText("Address")).toHaveTextContent(/^\/reports$/);
+  });
+
+  it("never offers the sample project: no report is made from it", async () => {
+    serve({ sample: true });
+    renderReports(GENERATE, "/reports?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "Generate report" }));
+    // The one real project is the only choice, and so already chosen.
+    await vi.waitFor(() =>
+      expect(dialog.getByRole("combobox", { name: "Project" })).toHaveTextContent("Q4 External Assessment"),
+    );
+    await userEvent.click(dialog.getByRole("combobox", { name: "Project" }));
+    expect(screen.queryByRole("option", { name: /Sample project/ })).not.toBeInTheDocument();
   });
 
   it("asks which project when there is more than one", async () => {

@@ -44,6 +44,18 @@ describe("auditSentence", () => {
     );
   });
 
+  it("says what the sample project went without when it was made", () => {
+    const made = auditSentence(
+      entry({ action: "sample.create", entity_type: "project", details: { practice_target: "http://practice:8000" } }),
+    );
+    expect(sentenceText(made)).toBe(
+      "Maya Okafor made the sample project, with no RoE and no ownership proof, around the practice target http://practice:8000",
+    );
+    expect(sentenceText(auditSentence(entry({ action: "sample.delete", entity_type: "project" })))).toBe(
+      "Maya Okafor removed the sample project",
+    );
+  });
+
   it("tells a finding's move in the words of its statuses", () => {
     const s = auditSentence(
       entry({

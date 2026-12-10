@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, target_auth, target_identities, verification
+from app import audit, practice, target_auth, target_identities, verification
 from app.crypto import encrypt_json
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
@@ -280,6 +280,8 @@ def create_target(
     eng = get_project_or_404(db, actor, project_id)
     if eng.status == ProjectStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
+    if eng.is_sample:
+        raise HTTPException(status.HTTP_409_CONFLICT, practice.NO_TARGETS)
     _refuse_mobile_type(body.type)
     assert_limit(db, Limit.ACTIVE_TARGETS)
     try:
@@ -411,6 +413,8 @@ def bulk_create_targets(
     project = get_project_or_404(db, actor, project_id)
     if project.status == ProjectStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
+    if project.is_sample:
+        raise HTTPException(status.HTTP_409_CONFLICT, practice.NO_TARGETS)
     _refuse_mobile_type(body.type)
 
     entries = [

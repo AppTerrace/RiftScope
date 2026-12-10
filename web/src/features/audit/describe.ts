@@ -173,6 +173,10 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return did("closed ", thing);
     case "project.delete":
       return did("deleted the project ", str(d.name) || "");
+    case "sample.create":
+      return did("made the sample project, with no RoE and no ownership proof, around the practice target ", str(d.practice_target) || "");
+    case "sample.delete":
+      return did("removed the sample project");
     case "project.roe_upload":
       return did("uploaded the Rules of Engagement of ", thing);
     case "project.destructive_authorize":

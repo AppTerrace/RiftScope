@@ -45,6 +45,7 @@ from app.routers import (
     reports,
     retests,
     saml,
+    sample,
     scan_config_history,
     scan_presets,
     scan_resume,
@@ -307,6 +308,7 @@ def create_app() -> FastAPI:
         finding_drafts.router,
         agent_access.router,
         ask.router,
+        sample.router,
     ):
         app.include_router(r, prefix="/api")
     return app

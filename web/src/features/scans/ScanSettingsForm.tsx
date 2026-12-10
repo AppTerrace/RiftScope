@@ -31,11 +31,14 @@ export function NotAllowed({
   what,
   projectId,
   pic,
+  sample,
   className,
 }: {
   what: string;
   projectId: string;
   pic?: string;
+  /** The sample project: its scope is fixed, so nobody is sent to change it. */
+  sample?: boolean;
   className?: string;
 }) {
   const { can } = useAuth();
@@ -44,8 +47,8 @@ export function NotAllowed({
     <span className={cn("flex items-start gap-1.5 text-xs text-sev-medium", className)}>
       <Ban className="mt-0.5 size-3 shrink-0" aria-hidden />
       <span>
-        {what} not allowed in this project.{" "}
-        {can("projects:manage") ? (
+        {what} not allowed in {sample ? "the sample" : "this"} project.{" "}
+        {sample ? null : can("projects:manage") ? (
           <Link to={`/projects/${projectId}?tab=settings`} className="text-fg underline underline-offset-2">
             Change it in the project
           </Link>
@@ -366,7 +369,7 @@ export function ScanSettingsForm({ form, refusal }: { form: ScanForm; refusal?: 
                 and known-vulnerable versions a service announces.
               </InfoTip>
             </span>
-            {f.portScanRefused && <NotAllowed what="A port scan is" projectId={t.project_id} pic={pic} className="mt-1.5" />}
+            {f.portScanRefused && <NotAllowed what="A port scan is" projectId={t.project_id} pic={pic} sample={t.is_sample} className="mt-1.5" />}
           </span>
         </div>
         {f.withPortScan && (
@@ -479,7 +482,7 @@ function RangeScanForm({ form: f, children }: { form: ScanForm; children?: React
 
       {f.portScanRefused && (
         <div className="rounded-[var(--radius-md)] border border-dashed border-border-strong/60 bg-bg-subtle p-3">
-          <NotAllowed what="A port scan is" projectId={f.target.project_id} pic={f.project?.pic} />
+          <NotAllowed what="A port scan is" projectId={f.target.project_id} pic={f.project?.pic} sample={f.target.is_sample} />
         </div>
       )}
 
@@ -559,7 +562,7 @@ function DestructiveOptIn({ form: f, pic }: { form: ScanForm; pic?: string }) {
   if (!f.destructiveAuthorized) {
     return (
       <div className="flex items-start gap-1.5 px-1">
-        <NotAllowed what="Destructive tests are" projectId={f.target.project_id} pic={pic} />
+        <NotAllowed what="Destructive tests are" projectId={f.target.project_id} pic={pic} sample={f.target.is_sample} />
         <InfoTip label="About Destructive tests">
           Active SQL injection, brute force and similar require a second authorization: a Lead or Admin allows
           destructive testing on the project, after the RoE authorizes it.

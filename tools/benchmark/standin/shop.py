@@ -37,6 +37,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 HARDENED = os.environ.get("STANDIN_HARDENED", "") == "1"
+# Where it runs as an install's practice target (compose.yaml, `practice`) it
+# calls out to nothing: weakness 9 is off, and the others are as they are. A
+# server-side fetch from inside an install's own network is not a thing to ship.
+NO_FETCH = os.environ.get("STANDIN_NO_FETCH", "") == "1"
 PORT = int(os.environ.get("STANDIN_PORT", "8000"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 LABELS = os.path.join(HERE, "labels")
@@ -351,7 +355,7 @@ class Shop(BaseHTTPRequestHandler):
                 self.json({"error": "sign in"}, 401)
                 return
             url = str(sent.get("url", ""))[:500]
-            if not HARDENED and re.match(r"https?://", url):
+            if not HARDENED and not NO_FETCH and re.match(r"https?://", url):
                 # A hook that cannot be reached is still kept.
                 with contextlib.suppress(Exception):
                     urllib.request.urlopen(url, timeout=3).read(64)  # noqa: S310

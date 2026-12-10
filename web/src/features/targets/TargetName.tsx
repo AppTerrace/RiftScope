@@ -2,6 +2,7 @@ import { Eye } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { SampleBadge } from "@/features/sample/SampleBadge";
 import { cn } from "@/lib/cn";
 import type { Target } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
@@ -19,7 +20,7 @@ export function TargetName({
   watch,
   children,
 }: {
-  target: Pick<Target, "label" | "base_url">;
+  target: Pick<Target, "label" | "base_url" | "is_sample">;
   to: string;
   watch?: TargetSummary["watch"];
   children?: ReactNode;
@@ -38,6 +39,7 @@ export function TargetName({
         >
           {target.label || <TargetAddress baseUrl={target.base_url} />}
         </Link>
+        {target.is_sample && <SampleBadge />}
         {watch && <WatchMark state={watch} />}
       </div>
       {target.label && (

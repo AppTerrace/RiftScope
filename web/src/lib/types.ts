@@ -116,7 +116,17 @@ export type VerificationStatus =
   | "pending_review"
   | "verified"
   | "revoked";
-export type VerificationMethod = "dns_txt" | "well_known" | "signed_letter";
+export type VerificationMethod = "dns_txt" | "well_known" | "signed_letter" | "practice";
+
+/** The sample project of this install (GET /sample): whether one can be made
+ *  — the install has a practice target — and the one there is. */
+export interface Sample {
+  available: boolean;
+  /** For an Admin: why the configured practice target is not used. */
+  problem: string | null;
+  project_id: string | null;
+  target_id: string | null;
+}
 
 export interface Organization {
   id: string;
@@ -150,6 +160,9 @@ export interface Project {
   /** The zone the window was agreed in (IANA, "Asia/Jakarta"): the clock its
    *  two moments are entered and shown on. "UTC" where none was given. */
   timezone?: string;
+  /** The sample project: around the install's practice target, with no RoE,
+   *  no client and no report. It cannot be edited, only removed. */
+  is_sample?: boolean;
   roe_document: DocumentMeta | null;
   roe_signed_by: string;
   roe_signed_on: string | null;
@@ -191,6 +204,8 @@ export interface Target {
   verification_status: VerificationStatus;
   verification_method: VerificationMethod | null;
   verified_at: string | null;
+  /** The practice target of the sample project. */
+  is_sample?: boolean;
   /** The signed letter submitted for this target; one letter can cover several. */
   letter_document_id: string | null;
   created_at: string;
