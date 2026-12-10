@@ -110,7 +110,8 @@ function Figure({ label, value, sub }: { label: string; value: ReactNode; sub: R
 }
 
 /** The record of human oversight for the period, as a spreadsheet: every
- *  proposal with who asked, what answered and where, and who decided. For
+ *  proposal with who asked, what answered and where, and who decided, and
+ *  every tool call an outside assistant made through agent access. For
  *  whoever reads the audit log. */
 export function OversightExport({ days }: { days: Period }) {
   const { can } = useAuth();
@@ -118,13 +119,21 @@ export function OversightExport({ days }: { days: Period }) {
     mutationFn: () => api.get<AiOversightRow[]>(`/ai/oversight?days=${days}`),
     onSuccess: (rows) => {
       if (rows.length === 0) {
-        toast("Nothing to export", { description: `No proposal was made in the last ${days} days.` });
+        toast("Nothing to export", {
+          description: `No proposal was made and no assistant called a tool in the last ${days} days.`,
+        });
         return;
       }
+      const calls = rows.filter((r) => r.source === "agent_access").length;
+      const proposals = rows.length - calls;
       downloadText(`riftscope-ai-oversight-${new Date().toISOString().slice(0, 10)}.csv`, oversightCsv(rows));
       toast("Oversight record exported", {
         tone: "success",
-        description: `${rows.length} proposal${rows.length === 1 ? "" : "s"} from the last ${days} days.`,
+        description: [
+          `${proposals} proposal${proposals === 1 ? "" : "s"}`,
+          calls > 0 ? ` and ${calls} tool call${calls === 1 ? "" : "s"} through agent access` : "",
+          ` from the last ${days} days.`,
+        ].join(""),
       });
     },
     onError: (e) => toast("Couldn't export the record", { tone: "error", description: (e as ApiError).message }),
