@@ -2893,6 +2893,45 @@ approved scan, a schedule) is checked again when it starts.
     signed, and its messages carry states and counts, never the text a
     run recorded about itself. Neither body has been posted to the real
     service yet; the shapes are held to the published formats by tests.
+- **Ask** *(built to step C.3; the same plan, Part C)*: a question about
+  one project, in words, answered from its stored records
+  (`api/app/ai/ask/`, `POST /api/ai/ask`; the Ask tab of a project and of
+  a target, for whoever holds `ai:propose`).
+  - **What answers.** The model the installation is configured with, in a
+    bounded exchange (8 turns, 24 readings, 200,000 tokens, 120 seconds)
+    over the read tools of the agent tool layer, called as the person who
+    asked and with their role. The built-in proposer answers no question:
+    where no model may answer, nothing does, and the tab says which
+    setting would change it.
+  - **One project, in code.** Every id a call names is looked up before
+    the tool runs; a record of another project is refused whatever the
+    model was told by a page it read (`ask/front.py`). No propose tool is
+    offered, and `list_projects` is not.
+  - **The citation check** (`ask/citations.py`). An answer names a record
+    as a reference; a reference to a record no tool returned is removed
+    with its claim, and the answer says one was left out. The check proves
+    a named record was read. It cannot check what a sentence says about
+    that record, so every reference is a link and the guide says to read
+    the record before relying on it.
+  - **The rules the other agents keep** (`ask/rules.py`): `ai.models` in
+    the licence, the AI level Half or Full for the installation and the
+    project (the new role *Answers*), the month's cap, and
+    `RS_AIR_GAPPED=true` refusing a hosted model. A design document's text
+    stays out of a model outside the installation unless the project's
+    `allow_design_to_model` is set.
+  - **An answer does nothing.** A suggestion is a button that asks for an
+    ordinary proposal, which waits in Approvals.
+  - **What is kept** (migration `0076c`: `ai_conversations`,
+    `ai_messages`): the question as it was sent, masked; conversations
+    belong to the person who asked and go with the project. Each question
+    is an `ai.ask` line of the audit log and a row of the oversight
+    record, with states and counts and without its words. `POST
+    /api/ai/ask/preview` shows the exact first prompt and where it would
+    go; it asks no model and stores nothing.
+  - **Not done:** step C.4, the twenty fixed questions answered by a real
+    model and judged by hand. No hosted model has been called: every model
+    in the tests is a scripted stand-in or a mocked transport, so the
+    hosted provider's tool exchange has not met the real service.
 
 ## Repository layout
 

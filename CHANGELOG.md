@@ -60,6 +60,19 @@ built before versions were released is in `README.md`, *Build phases*.
 - **Slack and Microsoft Teams.** A webhook channel can be given the format
   of either, and its messages are laid out for it. Such a channel is not
   signed.
+- **Ask.** A project's page and a target's have an Ask tab: a question in
+  words (which findings were never retested, what changed since the last
+  scan) is answered by the installation's own model from that project's
+  stored records, with the records it read as links. An answer may name
+  only a record that was read; a claim about any other is removed and the
+  answer says so. An answer does nothing by itself: a suggestion is a
+  button that asks for an ordinary proposal. Needs a configured model, the
+  AI level Half or Full for the installation and the project, and
+  `ai.models`; an air-gapped installation refuses a hosted model. Tokens
+  count toward the month's cap. Each question is a line of the audit log
+  and a row of the oversight record, without its words.
+- **The AI levels have a role *Answers*,** off at No AI and Less, on at
+  Half and Full.
 
 ### Changed
 - **An Android analysis keeps the names a CVE feed knows each library by**

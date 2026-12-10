@@ -404,8 +404,10 @@ As of 10 December 2026, on the branch `claude/determined-pascal-6s2rcn`.
 | B.2 | built | The Assets tab of a project |
 | B.3 | built | The Map tab of a target, as a tree. No drawn graph |
 | B.4 | built | *Places not tested* in the technical report (HTML and Word, both languages). Attack paths were printed already |
-| C.1 to C.3 | in progress | |
-| C.4 | not started | waits for decision 7 |
+| C.1 | built | `api/app/ai/ask/`: the loop over 13 read tools (`list_projects` is not offered), pinned to one project in code, the citation check, caps of 8 turns, 24 readings, 200,000 tokens and 120 seconds. The providers gained a tool exchange (`converse`), which the plan had not counted |
+| C.2 | built, differs | `ai_conversations`, `ai_messages` (migration `0076c`). The preview is `POST /ai/ask/preview`, the question in the body. One oversight row a question, read from the audit log, so deleting a conversation takes nothing from the record |
+| C.3 | built | A tab on the project page and on the target page, not a drawer. No streaming |
+| C.4 | not started | waits for decision 7. Until then the hosted provider's tool exchange has only met a mocked transport |
 | D | built | A target's Requests tab and a pentest's, filters, CSV export. No new index was needed (measured on two million rows). A token that is a path segment is still not masked |
 | E.1 | built | `scanning/watch.py`. "Monthly" is every 720 hours: a schedule has no calendar-month cadence |
 | E.2 | built, narrower | Android libraries and the `Server` and `X-Powered-By` banners. Not iOS frameworks (their analysis does not match them either), catalogue products or page scripts: what is stored of them is not enough to match without guessing |
