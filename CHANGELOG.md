@@ -6,7 +6,46 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ## Unreleased
 
+### Added
+- **Agent access.** An assistant that speaks the Model Context Protocol can
+  connect to `/api/mcp` with a personal API token, read what its owner may
+  read, and prepare a scan plan, a proposal or a draft of a finding, each of
+  which a person decides in RiftScope. Off until an administrator turns it
+  on under Admin → Agent access, which shows the address and a configuration
+  to copy. Standard and above (`agent_access`). `RS_MCP_ENABLED=false` holds
+  it off; an air-gapped installation holds it off unless that is set to
+  `true`. `RS_MCP_CALLS_PER_MINUTE` (60) limits each token.
+- **Drafts written through an agent.** A finding an assistant wrote down
+  waits on the Findings page for the person whose token it used, who
+  confirms or discards it. Until confirmed it is in no list, count or
+  report.
+- **Requests across scans.** A target has a Requests tab: what its scans
+  sent and what they held back, across every scan or one pentest's rounds,
+  filtered by scan or round, check, method, status, sent or held back and
+  the start of a path. Held-back requests have their own filter and count,
+  and say why as a short label. A request that is a finding's proof links to
+  the finding. The filtered list exports as CSV, up to 50,000 rows; the
+  export is written to the audit log.
+- **A project lists its assets.** The new Assets tab on a project shows
+  every target, host, service, API and storage address its scans and build
+  analyses have found, with technology, open findings and when each was
+  first and last seen. Each says whether it is a registered target, inside
+  one, or seen and not in scope.
+- **A target has a map.** The new Map tab shows a target as a tree (origin,
+  pages and API functions, the places a value can be put in, open findings)
+  with how the newest pentest left each place. The untested places can be
+  shown alone, each with the reason no test got through.
+- **The technical report lists the places not tested**, in English and
+  Bahasa Indonesia, in HTML and Word: how many by reason, then the places
+  themselves (the first 60).
+
 ### Changed
+- **Addresses in the request log are masked when read.** A key or token the
+  target put in a link is no longer shown in a scan's request list; the
+  run's own credentials were already masked when stored.
+- **The oversight record lists what left through agent access**: one row per
+  tool call, with the token's first characters. The spreadsheet has a new
+  last column, "API token".
 - **The coverage matrix knows the checks added this week.** The session's
   lifetime and identifiers, tokens that were tampered with, the remember-me
   cookie, the sign-in flow, cache deception, page sizes, storage addresses

@@ -2787,6 +2787,73 @@ approved scan, a schedule) is checked again when it starts.
     role of an account that was there before the run, and a lower account
     raising its own.
 
+- **Agent access** *(done; `docs/plan-2026-12-10-next-features.md`, Part A)*:
+  RiftScope answers the Model Context Protocol at `/api/mcp`, so an
+  assistant a tester or a developer already works with can read what its
+  owner may read and prepare work (`api/app/agent_tools/`, the tools;
+  `api/app/agent_mcp.py`, the protocol; **Admin → Agent access**, off until
+  an administrator turns it on; Standard and above, `agent_access`).
+  - **It signs in with a personal API token** and acts as that person, with
+    their role and their organization; a read-only token gets the tools
+    that read; a client viewer's token is refused.
+  - **Fourteen tools read**: projects, targets, findings, scans and rounds,
+    coverage, facts, approved functions, the comparison of two scans, the
+    request log, waiting proposals. **Three prepare**: a scan plan that
+    waits in Approvals, a proposal that waits under AI agents, and a draft
+    of a finding that only its owner sees, on the Findings page, to confirm
+    or discard. Until confirmed a draft is in no list, count or report.
+  - **No tool approves**, verifies ownership, returns a stored credential,
+    changes an authorization or sends anything to a target, and a test
+    walks the tools and fails where one could reach a route held to a
+    person.
+  - **Text a target wrote is data**: masked, and handed over in fields
+    marked untrusted and fenced. The tools that prepare take ids the
+    reading tools returned, never an address.
+  - **Every call is in the audit log and the oversight record.** What a
+    tool returns goes to the model of whoever connects:
+    `RS_MCP_ENABLED=false` holds agent access off whatever the page says,
+    and an air-gapped installation holds it off unless that is `true`.
+    `RS_MCP_CALLS_PER_MINUTE` (60) limits each token.
+  - **Not done**: a run by hand from a real client (an automated test
+    speaks to the running application with the protocol's own client
+    library); signing in by the protocol's OAuth flow.
+- **Requests across scans** *(done; the same plan, Part D)*: a target's
+  **Requests** tab lists every request its scans sent and every request
+  they held back, across all its scans or the rounds of one pentest
+  (`api/app/request_log.py`; `GET /api/targets/{id}/requests`,
+  `GET /api/pentests/{id}/requests`). Filtered by scan or round, check,
+  method, status band, sent or held back, and the start of a path; the
+  filters are in the address. A request that was held back says why as one
+  of a fixed list of reasons, with a count of each. A request that is a
+  finding's kept proof links to the finding, where exactly one row of the
+  log matches it. The filtered list exports as CSV (`…/requests.csv`),
+  oldest first, up to 50,000 rows, guarded against spreadsheet formulas;
+  each export is in the audit log. **Addresses are masked when read**, as a
+  finding's proof is: a key the target put in its own link is no longer
+  shown in any request list (a token that is a plain path segment still
+  is). Only the address, status and time of a request are kept; headers and
+  bodies are kept for a finding's proof only.
+- **Assets and the map** *(done; the same plan, Part B)*: two views of
+  what the runs already kept (`api/app/assets/`); opening them sends
+  nothing to a target.
+  - **A project's Assets tab** (`GET /api/projects/{id}/assets`): one row
+    for each thing its scans and build analyses found — the registered
+    targets, the hosts and services around them, the API an application's
+    pages call, the storage addresses its pages name — with technology,
+    open findings, and when it was first and last seen. Each says whether
+    it is a registered target, inside one, or *seen, not in scope*.
+  - **A target's Map tab** (`GET /api/targets/{id}/map`): the target as a
+    tree that opens level by level — origin, pages and API functions, the
+    places a value can be put in, open findings — each place with how the
+    newest pentest left it (tested, finding, cut short, not sent and why).
+    The untested part can be shown alone; a finding a follow-up reached
+    says what led to it.
+  - **The technical report lists the places not tested**, by reason and
+    then by place (the first 60), in both languages, HTML and Word.
+  - **What the stored data does not give**: a state for hosts and
+    services (listed, or with a finding), a verdict for scans from before
+    the ledger existed, and when a port was first seen.
+
 ## Repository layout
 
 ```
