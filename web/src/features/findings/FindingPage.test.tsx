@@ -543,6 +543,32 @@ describe("FindingPage", () => {
     expect(trace.getByText(/Seen 2 times/)).toBeInTheDocument();
   });
 
+  it("says of a finding a newer CVE feed filed that nothing has observed it", async () => {
+    serve(
+      finding({
+        feed_matched_at: "2026-12-09T03:00:00Z",
+        times_seen: 0,
+        found_by: null,
+        last_seen_by: null,
+        latest_run: "reported",
+        lead: true,
+      }),
+    );
+    renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    // Marked where the finding is named, with why behind the mark …
+    expect(
+      screen.getByRole("button", { name: /^From the feed, not re-observed: A newer CVE feed matched a version/ }),
+    ).toBeInTheDocument();
+    // … and never traced to a run, nor counted as seen.
+    const trace = region("Trace");
+    expect(trace.getByText("Matched by the CVE feed")).toBeInTheDocument();
+    expect(trace.getByText(/a version a scan had recorded; not observed since/)).toBeInTheDocument();
+    expect(trace.getByText(/^Not observed · matched by the CVE feed /)).toBeInTheDocument();
+    expect(trace.queryByText(/Found by/)).not.toBeInTheDocument();
+    expect(trace.queryByText(/Seen 0 times/)).not.toBeInTheDocument();
+  });
+
   it("says a CVSS 4.0 rating is missing rather than showing 0.0, and rates it", async () => {
     const { calls, bodies } = serve(finding());
     renderPage();

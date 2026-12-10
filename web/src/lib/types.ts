@@ -857,6 +857,10 @@ export interface Finding {
   priority: Priority | null;
   /** One of its CVEs is known to be exploited: why the priority is a step higher. */
   known_exploited?: boolean;
+  /** When a newer CVE feed matched a version on record and filed it, with no
+   *  request sent; null once a scan, a build or a retest has seen it, and for
+   *  every finding that was observed. */
+  feed_matched_at?: string | null;
   /** EPSS for a finding that names a CVE, from the CVE feed in use; null when
    *  it names none. It changes neither severity nor priority. */
   epss?: FindingEpss | null;
@@ -948,6 +952,8 @@ export interface FindingRow {
   severity_confirmed: boolean;
   priority: Priority | null;
   known_exploited?: boolean;
+  /** From the CVE feed, not observed yet (see Finding). */
+  feed_matched_at?: string | null;
   cwe: string;
   cve: string;
   owasp_category: string;

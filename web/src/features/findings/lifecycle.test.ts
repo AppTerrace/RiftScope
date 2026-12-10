@@ -9,6 +9,7 @@ import {
   actionLabel,
   checkRerun,
   findingMarkers,
+  sightings,
   foundByLabel,
   isAutoRetestable,
   isRequestParam,
@@ -199,6 +200,27 @@ describe("the words a reader sees", () => {
     const used = { ...lead, lead: false, known_exploited: true };
     expect(findingMarkers(used).map((m) => m.label)).toEqual(["Known exploited"]);
     expect(findingMarkers(used, { client: true }).map((m) => m.key)).toEqual(["exploited"]);
+  });
+
+  it("marks a finding a newer CVE feed filed, and never counts it as seen", () => {
+    const filed = {
+      lead: true,
+      engine: "apk" as const,
+      latest_run: "reported" as const,
+      known_exploited: true,
+      feed_matched_at: "2026-12-09T03:00:00Z",
+    };
+    expect(findingMarkers(filed).map((m) => m.key)).toEqual(["lead", "feed", "exploited"]);
+    expect(findingMarkers(filed)[1]!.reason).toMatch(/library of the latest build on record/);
+    // A client is told too: it is how the finding came about, not a matter of review.
+    expect(findingMarkers(filed, { client: true }).map((m) => m.key)).toEqual(["feed", "exploited"]);
+    expect(findingMarkers({ ...filed, feed_matched_at: null }).map((m) => m.key)).toEqual(["lead", "exploited"]);
+
+    const when = (iso: string) => `on ${iso.slice(0, 10)}`;
+    const seen = { times_seen: 0, last_seen_at: "2026-12-09T03:00:00Z", feed_matched_at: "2026-12-09T03:00:00Z" };
+    expect(sightings(seen, when)).toBe("Not observed · matched by the CVE feed on 2026-12-09");
+    expect(sightings({ ...seen, times_seen: 1, feed_matched_at: null }, when)).toBe("1 time · last on 2026-12-09");
+    expect(sightings({ ...seen, times_seen: 3, feed_matched_at: undefined }, when)).toBe("3 times · last on 2026-12-09");
   });
 
   it("names a reference by the CVE or CWE it is about", () => {
