@@ -3,6 +3,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 
+import { UnsavedChangesProvider } from "@/components/layout/UnsavedChanges";
+
 import { App } from "./App";
 import { ThemeProvider } from "./components/layout/ThemeProvider";
 import { Toaster, TooltipProvider } from "./components/ui";
@@ -56,7 +58,9 @@ createRoot(document.getElementById("root")!).render(
               >
                 Skip to content
               </a>
-              <App />
+              <UnsavedChangesProvider>
+                <App />
+              </UnsavedChangesProvider>
               <Toaster />
             </AuthProvider>
           </TooltipProvider>

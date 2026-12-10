@@ -22,6 +22,7 @@ import {
 } from "@/components/ui";
 import { stamp } from "@/features/admin/when";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
+import { useUnsavedChanges } from "@/components/layout/useUnsavedChanges";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
@@ -269,6 +270,16 @@ function SettingsForm({ settings: s }: { settings: AiSettings }) {
     e.preventDefault();
     if (!needsKey && !needsModel) save.mutate();
   };
+  // The form is made anew when what is saved changes: what it opened with is
+  // what is saved. A typed key is guarded like the rest, and kept nowhere.
+  const now = JSON.stringify([mode, model, apiKey]);
+  const [opened] = useState(now);
+  useUnsavedChanges({
+    dirty: now !== opened,
+    what: "the AI settings",
+    onSave: needsKey || needsModel ? undefined : () => save.mutate(),
+    saving: save.isPending,
+  });
 
   return (
     <Panel aria-label="Settings">
@@ -547,6 +558,14 @@ function LevelPanel({ settings: s }: { settings: AiSettings }) {
     e.preventDefault();
     if (!badCap) save.mutate();
   };
+  const now = JSON.stringify([level, cap]);
+  const [opened] = useState(now);
+  useUnsavedChanges({
+    dirty: now !== opened,
+    what: "the AI level",
+    onSave: badCap ? undefined : () => save.mutate(),
+    saving: save.isPending,
+  });
   const asked = modelAnswers(s.status.mode);
 
   return (
@@ -705,6 +724,14 @@ function ModelsPanel({ settings: s }: { settings: AiSettings }) {
     e.preventDefault();
     if (!badCap) save.mutate();
   };
+  const now = JSON.stringify([run, reading, cap, roles, prices]);
+  const [opened] = useState(now);
+  useUnsavedChanges({
+    dirty: now !== opened,
+    what: "the AI models",
+    onSave: badCap ? undefined : () => save.mutate(),
+    saving: save.isPending,
+  });
   const m = s.month;
   const bySeat = Object.entries(m.cost_by_seat ?? {}).filter(([, v]) => v > 0);
 

@@ -149,3 +149,9 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* While the bar that offers Save on a small screen is shown (UnsavedChanges),
+   the page keeps room for it: its last lines are not under the bar. */
+html[data-unsaved-bar] main#main {
+  padding-bottom: 3.5rem;
+}

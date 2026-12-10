@@ -37,6 +37,7 @@ import {
 } from "@/components/ui";
 import { ApkEnginesPanel } from "@/features/apk/ApkEnginesPanel";
 import { ApkRulesPanel } from "@/features/apk/ApkRulesPanel";
+import { useUnsavedChanges } from "@/components/layout/useUnsavedChanges";
 import { useAuth } from "@/features/auth/useAuth";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
@@ -514,6 +515,13 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
   });
 
   const dirty = draft !== null && saved !== undefined && JSON.stringify(body()) !== JSON.stringify(saved);
+  useUnsavedChanges({
+    dirty: canManage && dirty,
+    what: "the engine settings",
+    onSave: invalid ? undefined : () => save.mutate(),
+    onDiscard: () => setDraft(null),
+    saving: save.isPending,
+  });
   const customised = saved !== undefined && defaults !== undefined && JSON.stringify(saved) !== JSON.stringify(defaults);
 
   return (
@@ -713,6 +721,16 @@ function ApprovalPolicyPanel({ canManage }: { canManage: boolean }) {
       });
     },
     onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
+  });
+  useUnsavedChanges({
+    dirty: canManage && changed,
+    what: "the approval policy",
+    onSave: () => save.mutate(),
+    onDiscard: () => {
+      setChoice(null);
+      setLettersChoice(null);
+    },
+    saving: save.isPending,
   });
 
   return (

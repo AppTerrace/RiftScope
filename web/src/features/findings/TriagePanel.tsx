@@ -2,7 +2,9 @@ import { Check, UserRound } from "lucide-react";
 import { useState } from "react";
 
 import { Button, Field, Panel, PanelBody, PanelHeader } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
 import { toast } from "@/lib/toast";
+import { useDraft } from "@/lib/useDraft";
 import type { FindingStatus } from "@/lib/types";
 import { AssignDialog } from "./AssignDialog";
 import { FalsePositiveDialog } from "./FalsePositiveDialog";
@@ -23,7 +25,14 @@ export function TriagePanel({
   className?: string;
 }) {
   const f = a.finding;
-  const [note, setNote] = useState("");
+  const { user } = useAuth();
+  // A note half typed survives Next and Previous: it is kept, per finding and
+  // per person, until its decision is saved or it is cleared.
+  const [note, setNote, clearNote] = useDraft(`triage-note.${user?.id ?? "-"}.${f.id}`);
+  const decided = () => {
+    clearNote();
+    onDecided?.();
+  };
   const [marking, setMarking] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const may = (to: FindingStatus) => f.allowed_transitions.includes(to);
@@ -38,7 +47,7 @@ export function TriagePanel({
     a.decide.mutate([body], {
       onSuccess: () => {
         toast("Confirmed", { tone: "success", description: f.title });
-        onDecided?.();
+        decided();
       },
     });
   }
@@ -69,6 +78,14 @@ export function TriagePanel({
             onChange={(e) => setNote(e.target.value)}
           />
         </Field>
+        {note && (
+          <p className="flex flex-wrap items-center gap-x-2 text-xs text-fg-muted">
+            Kept in this browser tab until a decision is saved.
+            <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={clearNote}>
+              Clear the note
+            </button>
+          </p>
+        )}
         <div className="flex flex-wrap gap-2">
           {canConfirm && (
             <Button variant="primary" loading={a.decide.isPending} onClick={confirm}>
@@ -92,9 +109,9 @@ export function TriagePanel({
         </div>
       </PanelBody>
       {marking && (
-        <FalsePositiveDialog finding={f} reason={note} onClose={() => setMarking(false)} onDone={onDecided} />
+        <FalsePositiveDialog finding={f} reason={note} onClose={() => setMarking(false)} onDone={decided} />
       )}
-      {assigning && <AssignDialog a={a} note={note} onClose={() => setAssigning(false)} onDone={onDecided} />}
+      {assigning && <AssignDialog a={a} note={note} onClose={() => setAssigning(false)} onDone={decided} />}
     </Panel>
   );
 }
