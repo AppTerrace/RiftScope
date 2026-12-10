@@ -2889,6 +2889,9 @@ class TargetSummaryOut(TargetRowOut):
     # The newest run of any kind: a scan, a round of a pentest, or (for a
     # mobile app) a build analysed. None when nothing has run.
     last_run: "TargetLastRunOut | None" = None
+    # Where the target's watch stands (app/scanning/watch.py):
+    # awaiting_approval, active or paused; None when it is not watched.
+    watch: str | None = None
 
 
 # ── Area F (UX review 2): users, about ───────────────────────────────────────

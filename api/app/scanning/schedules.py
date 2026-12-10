@@ -209,6 +209,9 @@ def misfire_grace(sched: ScanSchedule) -> timedelta | None:
 def describe(sched: ScanSchedule) -> str:
     if sched.cadence == "interval":
         n = sched.interval_hours or 0
+        if n >= 48 and n % 24 == 0:
+            # Whole days, from two on: "every 30 days" reads; "every 720 hours" is sums.
+            return f"every {n // 24} days"
         return f"every {n} hour{'s' if n != 1 else ''}"
     where = sched.timezone or "UTC"
     if sched.cadence == "daily":
@@ -223,8 +226,12 @@ def window_closed(sched: ScanSchedule, now: datetime) -> bool:
     return project.status == ProjectStatus.CLOSED or now >= project.window_end
 
 
-def approval_problem(db: Session, sched: ScanSchedule) -> str:
-    """Why the standing approval does not hold right now ("" = it holds)."""
+def approval_problem(
+    db: Session, sched: ScanSchedule, *, second_approver: bool | None = None
+) -> str:
+    """Why the standing approval does not hold right now ("" = it holds).
+    ``second_approver``: whether the approval policy asks for a second person,
+    for a caller that asks about many schedules and has read the policy once."""
     if sched.approved_by is None or sched.approved_at is None:
         return "The schedule has no standing approval"
     approver = db.get(User, sched.approved_by)
@@ -234,10 +241,9 @@ def approval_problem(db: Session, sched: ScanSchedule) -> str:
         or not has_permission(approver.role, Permission.SCANS_RUN)
     ):
         return "The person who approved this schedule may no longer run scans"
-    if (
-        scan_settings.load(db).needs_second_approver(destructive=False)
-        and sched.approved_by == sched.changed_by
-    ):
+    if second_approver is None:
+        second_approver = scan_settings.load(db).needs_second_approver(destructive=False)
+    if second_approver and sched.approved_by == sched.changed_by:
         return (
             "The approval policy now requires a second person: the schedule must be "
             "approved by someone other than the user who last changed it"

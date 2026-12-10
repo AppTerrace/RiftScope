@@ -2,6 +2,12 @@
 
 Anyone who can see a target can see its schedules. Creating, changing,
 enabling, deleting, approving and "run now" need ``scans:run``.
+
+Watch (app/scanning/watch.py) is a front on the same schedules: switching it
+on creates a recipe's schedules as ``POST /targets/{id}/schedules`` would,
+one by one, and asks what that asks (``scans:run`` and the edition's
+``scan.schedules``); it approves nothing. Switching it off removes the
+schedules it made, as deleting them by hand would.
 """
 
 import uuid
@@ -11,16 +17,22 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 
-from app import audit
+from app import audit, entitlements, notify
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
 from app.enums import TargetType
 from app.gate import MOBILE_APP_REASON
-from app.models import Organization, Project, ScanSchedule, User
+from app.models import Organization, Project, ScanSchedule, Target, User
 from app.rbac import Permission
-from app.scan_schemas import ScanScheduleIn, ScanScheduleOut, ScanScheduleRowOut
-from app.scanning import dispatch, schedules
+from app.scan_schemas import (
+    ScanScheduleIn,
+    ScanScheduleOut,
+    ScanScheduleRowOut,
+    WatchIn,
+    WatchOut,
+)
+from app.scanning import dispatch, schedules, watch
 from app.scanning import settings as scan_settings
 from app.scoping import get_target_or_404, visible_projects
 from app.serializers import scan_out
@@ -66,6 +78,7 @@ def schedule_out(db: DbSession, sched: ScanSchedule) -> ScanScheduleOut:
         approved_at=sched.approved_at,
         second_approver_required=scan_settings.load(db).needs_second_approver(destructive=False),
         approval_problem=schedules.approval_problem(db, sched),
+        watch=sched.watch,
         created_at=sched.created_at,
         updated_at=sched.updated_at,
     )
@@ -390,3 +403,130 @@ def run_schedule_now(
     dispatch.kick(get_sessionmaker())
     db.refresh(sched)
     return schedule_out(db, sched)
+
+
+# ── Watch ────────────────────────────────────────────────────────────────────
+
+
+def watch_out(db: DbSession, target: Target) -> WatchOut:
+    made = watch.made_for(db, target.id)
+    recipe = watch.recipe_for(target)
+    second = scan_settings.load(db).needs_second_approver(destructive=False)
+    return WatchOut(
+        target_id=target.id,
+        state=watch.state_of(db, made, second_approver=second),
+        recipe=made[0].watch if made else None,
+        recipe_label=recipe.label if recipe is not None else "",
+        unavailable=watch.unavailable(target),
+        schedules=[schedule_out(db, s) for s in made],
+        notifies=entitlements.current(db).has(Feature.NOTIFICATIONS)
+        and notify.anyone_told(db, notify.SCAN_FINISHED, notify.FINDING_REOPENED),
+    )
+
+
+@router.get("/targets/{target_id}/watch", response_model=WatchOut)
+def get_watch(target_id: uuid.UUID, user: Reader, db: DbSession) -> WatchOut:
+    """Whether the target is watched: the schedules Watch made for it, and
+    whether they are approved."""
+    return watch_out(db, get_target_or_404(db, user, target_id))
+
+
+@router.post(
+    "/targets/{target_id}/watch",
+    response_model=WatchOut,
+    dependencies=[require_feature(Feature.SCAN_SCHEDULES)],
+)
+def switch_watch_on(
+    target_id: uuid.UUID,
+    actor: Runner,
+    db: DbSession,
+    request: Request,
+    body: WatchIn | None = None,
+) -> WatchOut:
+    """Watch the target: create the schedules of the recipe for its kind.
+    They do not run until someone approves them, like any schedule. Asked
+    again while the target is watched, it makes nothing new and switches back
+    on what was paused."""
+    target = get_target_or_404(db, actor, target_id)
+    recipe = watch.recipe_for(target)
+    if recipe is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, watch.unavailable(target))
+    zone = (body.timezone if body is not None else "UTC").strip()
+
+    def write(sched: ScanSchedule, step: watch.Step) -> None:
+        # Through the model a schedule written by hand goes through.
+        try:
+            _apply(sched, ScanScheduleIn(**watch.step_body(step, zone)))
+        except ValueError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+
+    try:
+        created, resumed = watch.switch_on(db, target, actor, recipe, write, datetime.now(UTC))
+    except ValueError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    for sched in created:
+        _record(
+            db,
+            request,
+            actor,
+            sched,
+            "schedule.create",
+            {**_what_and_when(sched), "enabled": True, "watch": sched.watch},
+        )
+    for sched in resumed:
+        _record(
+            db, request, actor, sched, "schedule.enable", {"automatic": False, "watch": sched.watch}
+        )
+    if created or resumed:
+        _record_watch(db, request, actor, target, True, recipe.name, [*created, *resumed])
+    db.commit()
+    return watch_out(db, target)
+
+
+@router.delete("/targets/{target_id}/watch", response_model=WatchOut)
+def switch_watch_off(
+    target_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+) -> WatchOut:
+    """Stop watching the target: the schedules Watch made are deleted, and no
+    other. Scans they created, and their findings, are kept."""
+    target = get_target_or_404(db, actor, target_id)
+    removed = watch.switch_off(db, target)
+    for sched in removed:
+        _record(
+            db,
+            request,
+            actor,
+            sched,
+            "schedule.delete",
+            {**_what_and_when(sched), "watch": sched.watch},
+        )
+    if removed:
+        _record_watch(db, request, actor, target, False, removed[0].watch or "", removed)
+    db.commit()
+    return watch_out(db, target)
+
+
+def _record_watch(
+    db: DbSession,
+    request: Request,
+    actor: User,
+    target: Target,
+    on: bool,
+    recipe: str,
+    made: list[ScanSchedule],
+) -> None:
+    audit.record(
+        db,
+        actor=actor,
+        action="target.watch",
+        entity_type="target",
+        entity_id=target.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={
+            "on": on,
+            "recipe": recipe,
+            "schedules": [{"id": str(s.id), "name": s.name} for s in made],
+        },
+    )

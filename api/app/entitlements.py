@@ -645,6 +645,8 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         # it starts nothing the approval did not.
         ("POST", "/scans/{scan_id}/sign-in-code"),
         ("DELETE", "/schedules/{schedule_id}"),
+        # Stopping a watch removes the schedules it made, like the line above.
+        ("DELETE", "/targets/{target_id}/watch"),
         ("POST", "/schedules/{schedule_id}/disable"),
         ("POST", "/findings/{finding_id}/false-positive-rule"),
         ("PATCH", "/suppression-rules/{rule_id}"),

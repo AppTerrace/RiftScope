@@ -123,6 +123,11 @@ def _subscribed(db: Session, event: str) -> list[NotificationChannel]:
     return [c for c in channels if event in (c.events or [])]
 
 
+def anyone_told(db: Session, *events: str) -> bool:
+    """Whether some enabled channel receives one of ``events``."""
+    return any(_subscribed(db, event) for event in events)
+
+
 def emit(db: Session | None, event: str, payload: dict[str, Any]) -> int:
     """Queue ``event`` for every enabled channel subscribed to it.
 
