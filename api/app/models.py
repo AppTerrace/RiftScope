@@ -2192,6 +2192,111 @@ class FindingDraft(Base):
     )
 
 
+class AiConversation(Base):
+    """One conversation of Ask (app/ai/ask): the questions one person asked
+    about one project, or about one target of it, with the answers. It is
+    its owner's: no route shows it to anybody else, whatever their role. It
+    goes with the project, with the target it was asked on, and with the
+    user's row."""
+
+    __tablename__ = "ai_conversations"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The target whose page it was asked on (NULL: the project's page). What
+    # may be read is the project either way.
+    target_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The start of its first question, as its owner's list shows it.
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    messages: Mapped[list["AiMessage"]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        order_by="AiMessage.position",
+    )
+
+
+class AiMessage(Base):
+    """One message of a conversation: a question (``role`` "user") or what
+    came of it ("assistant").
+
+    An answer's ``text`` is what code let through: a claim about a record no
+    tool returned is not in it (``left_out`` counts them). ``records`` are
+    the records the tools returned and the answer rests on; ``suggestions``
+    the proposals the panel may offer. Beside them stands what the oversight
+    record and the month's spend are made from: which model answered, where,
+    how much was masked before it read anything, and what it cost."""
+
+    __tablename__ = "ai_messages"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "position", name="uq_ai_message_position"),
+        CheckConstraint("role IN ('user', 'assistant')", name="ck_ai_message_role"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(12), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # An answer only, from here on. answered; stopped (a cap ended the
+    # reading before the model answered); or failed (the model was asked and
+    # did not answer: an error, a refusal).
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="", server_default="")
+    # Why nothing was answered, or why the reading stopped early, in
+    # RiftScope's own words.
+    note: Mapped[str] = mapped_column(String(400), nullable=False, default="", server_default="")
+    records: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    suggestions: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    left_out: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # How many records the tools returned in all (``records`` holds the
+    # cited ones and the first of the rest).
+    records_read: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    # How many things the design document says were held back from the model
+    # (projects.allow_design_to_model).
+    withheld: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="", server_default="")
+    model: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    seat: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    level: Mapped[str] = mapped_column(String(8), nullable=False, default="", server_default="")
+    left_installation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # How many values were masked before the model read them, by kind.
+    redaction: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    usage: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    tool_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+    conversation: Mapped[AiConversation] = relationship(back_populates="messages")
+
+
 class SystemState(Base):
     """Single-row operational state. Currently the global scanning kill switch."""
 

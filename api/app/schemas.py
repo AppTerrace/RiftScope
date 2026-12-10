@@ -2864,14 +2864,16 @@ class AiStatsOut(BaseModel):
 
 class AiOversightRowOut(BaseModel):
     """One row of the oversight record: a proposal of a propose-only agent
-    (``source`` "proposal"), or an answer an agent tool gave to an outside
-    agent (``source`` "agent_access", app/agent_tools/record.py)."""
+    (``source`` "proposal"), an answer an agent tool gave to an outside
+    agent (``source`` "agent_access", app/agent_tools/record.py), or a
+    question a model was asked in words (``source`` "ask", app/ai/ask)."""
 
-    # A proposal's id, or "agent-" and the audit line's number.
+    # A proposal's id, or "agent-" (for a question, "ask-") and the audit
+    # line's number.
     id: str
     source: str = "proposal"
     created_at: datetime
-    # The propose-only agent, or the tool that was called.
+    # The propose-only agent, the tool that was called, or "ask".
     agent: str
     subject_type: str
     subject_id: str
@@ -2886,13 +2888,165 @@ class AiOversightRowOut(BaseModel):
     # The display prefix of the API token an agent came through ("" for a
     # proposal asked for in RiftScope).
     via_token: str = ""
-    # A proposal's status; "read" or "proposed" for an agent tool's answer.
+    # A proposal's status; "read" or "proposed" for an agent tool's answer;
+    # "answered", "stopped" or "failed" for a question.
     status: str
     decided_by: str
     decided_at: datetime | None = None
     minutes_to_decision: float | None = None
     decision_note: str
     applied_as: str
+
+
+# ── Ask (app/ai/ask) ─────────────────────────────────────────────────────────
+
+
+class AskStatusOut(BaseModel):
+    """Whether a question about a project would be answered now, by which
+    model — and, where not, why and which setting would change it."""
+
+    # ready, disabled, misconfigured, no_model, not_licensed, level,
+    # project_level or cap (app/ai/ask/rules.py).
+    state: str
+    says: str = ""
+    setting: str = ""
+    mode: str = ""
+    model: str = ""
+    level: str = ""
+    # The model is outside the installation: a hosted one, or a self-hosted
+    # one at a public address.
+    leaves_installation: bool = False
+    # What the target's design document says is held back from this model
+    # (the project's "allow the design to be read by a model" is off).
+    design_withheld: bool = False
+    # The caps of one question, and of one person's hour.
+    turns_at_most: int
+    tool_calls_at_most: int
+    seconds_at_most: int
+    questions_an_hour: int
+    question_chars: int
+
+
+class AskIn(BaseModel):
+    project_id: _uuid.UUID
+    # The target whose page the question is asked on. The answer still reads
+    # the target's whole project.
+    target_id: _uuid.UUID | None = None
+    # The conversation it continues; none starts a new one.
+    conversation_id: _uuid.UUID | None = None
+    question: str = Field(min_length=1, max_length=2_000)
+
+    @field_validator("question")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Ask a question")
+        return v
+
+
+class AskRecordOut(BaseModel):
+    """A record a tool returned for a question, as a link."""
+
+    kind: Literal["finding", "scan", "target", "pentest", "project"]
+    id: _uuid.UUID
+    label: str = ""
+    # The answer names it (the others were read and not named).
+    cited: bool = False
+    # A pentest's target: a pentest has no page of its own, it is on that one.
+    target_id: _uuid.UUID | None = None
+
+
+class AskSuggestionOut(BaseModel):
+    """A proposal an answer suggests. Nothing is proposed until a person asks
+    for it (``POST /ai/proposals`` with this agent and subject)."""
+
+    agent: AgentKind
+    subject_type: str
+    subject_id: _uuid.UUID
+    label: str = ""
+    target_id: _uuid.UUID | None = None
+
+
+class AskMessageOut(BaseModel):
+    id: _uuid.UUID
+    role: Literal["user", "assistant"]
+    # A question as it was sent (masked), or the answer as the citation check
+    # let it through.
+    text: str
+    created_at: datetime
+    # An answer only, from here on: answered, stopped (a cap ended the
+    # reading first) or failed.
+    status: str = ""
+    note: str = ""
+    records: list[AskRecordOut] = Field(default_factory=list)
+    # How many records were read in all; ``records`` holds the first of them.
+    records_read: int = 0
+    suggestions: list[AskSuggestionOut] = Field(default_factory=list)
+    # Claims removed for naming a record no tool returned.
+    left_out: int = 0
+    # Parts of the design document held back from the model.
+    withheld: int = 0
+    mode: str = ""
+    model: str = ""
+    left_installation: bool = False
+    # Values masked before the model read them.
+    masked: int = 0
+    tool_calls: int = 0
+
+
+class AskConversationRowOut(BaseModel):
+    id: _uuid.UUID
+    project_id: _uuid.UUID
+    target_id: _uuid.UUID | None = None
+    title: str
+    questions: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class AskConversationOut(AskConversationRowOut):
+    messages: list[AskMessageOut]
+
+
+class AskPreviewIn(BaseModel):
+    project_id: _uuid.UUID
+    target_id: _uuid.UUID | None = None
+    conversation_id: _uuid.UUID | None = None
+    question: str = Field(default="", max_length=2_000)
+
+
+class AskToolOut(BaseModel):
+    name: str
+    description: str
+
+
+class AskTurnOut(BaseModel):
+    role: str
+    text: str
+
+
+class AskPreviewOut(BaseModel):
+    """What a question would hand a model, and where it would go: the first
+    message of the exchange, as it would be sent. Nothing was sent and
+    nothing was stored to produce it. What the model reads after it is what
+    its tools return, which depends on what it asks for."""
+
+    state: str
+    says: str = ""
+    setting: str = ""
+    model_called: bool
+    mode: str = ""
+    model: str = ""
+    leaves_installation: bool = False
+    design_withheld: bool = False
+    system: str
+    # The earlier questions and answers of the conversation, as handed back.
+    history: list[AskTurnOut]
+    user: str
+    tools: list[AskToolOut]
+    turns_at_most: int
+    tool_calls_at_most: int
+    redaction: dict[str, int]
 
 
 class TargetSummaryOut(TargetRowOut):

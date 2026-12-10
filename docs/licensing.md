@@ -62,7 +62,7 @@ Each gated capability has a stable key. RiftScope's matrix is `api/app/entitleme
 | `content.updates` | Importing definition bundles | | ✓ | ✓ | ✓ |
 | `focus` | Spec documents, function catalogs, Focus scans | | | ✓ | ✓ |
 | `trackers` | Jira and GitHub issue sync | | | ✓ | ✓ |
-| `ai.models` | Model-backed AI proposals (the built-in proposer is always available) | | | ✓ | ✓ |
+| `ai.models` | Model-backed AI proposals (the built-in proposer is always available), and Ask: a question about a project answered by a model | | | ✓ | ✓ |
 | `sso.provisioning` | Creating users on their first SSO login | | | ✓ | ✓ |
 | `client_portal` | Client viewer accounts | | | ✓ | ✓ |
 | `mobile` | Mobile app targets: APK uploads and analysis | | add-on | add-on | ✓ |

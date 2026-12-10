@@ -612,6 +612,11 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/sign-in/group-mapping"),
         ("POST", "/ai/proposals/{proposal_id}/promote"),
         ("POST", "/ai/proposals/{proposal_id}/reject"),
+        # What a question would send (it sends nothing, and says where the
+        # licence would refuse the question), and deleting one's own
+        # conversation. Asking itself declares ai.models.
+        ("POST", "/ai/ask/preview"),
+        ("DELETE", "/ai/ask/conversations/{conversation_id}"),
         ("DELETE", "/tokens/{token_id}"),
         ("DELETE", "/users/{user_id}"),  # only ever frees a seat
         # Account recovery by an admin: it takes no seat and turns on nothing.

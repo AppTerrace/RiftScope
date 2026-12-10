@@ -20,6 +20,7 @@ from app.enums import (
     VerificationStatus,
 )
 from app.models import (
+    AiConversation,
     AiProposal,
     ApkAnalysis,
     CatalogFunction,
@@ -545,6 +546,9 @@ def delete_project(project_id: uuid.UUID, actor: Deleter, db: DbSession, request
         ApkAnalysis,
         Report,
         AiProposal,
+        # What people asked a model about this project, and what it answered
+        # (app/ai/ask): each conversation's messages go with it.
+        AiConversation,
         TrackerConnection,
         Target,
     ):

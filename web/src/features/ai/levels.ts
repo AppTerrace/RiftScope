@@ -9,7 +9,7 @@ export const AI_LEVELS: { value: AiLevel; label: string; aside: string }[] = [
     value: "half",
     label: "Half",
     aside:
-      "and rates High, Critical and unconfirmed findings, reviews apps, summarises reports, orders a scan's deeper tests",
+      "and rates High, Critical and unconfirmed findings, reviews apps, summarises reports, orders a scan's deeper tests, answers questions (Ask)",
   },
   { value: "full", label: "Full", aside: "every agent, for every finding; orders all of a scan's tests" },
 ];

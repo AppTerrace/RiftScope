@@ -417,6 +417,49 @@ shown. A finding it led to says so in its description. What it suspected
 and nothing could check is listed under next steps, for you to test by hand.
 An administrator can read every step.
 
+## Asking a question
+
+On a project's page and on a target's, the **Ask** tab takes a question in
+words: which findings were never retested, what changed since the last scan,
+which functions were not tested as a second account.
+
+**What it is.** The model your administrator configured reads the project's
+stored records — findings, scans, rounds, coverage, the request log — as you,
+with your role, and answers from them. It reads one project: the one whose
+page you asked on. It sends nothing to a target and changes nothing.
+
+**What it needs.** A model configured by an administrator (the built-in
+proposer cannot answer a question), the **Half** AI level or above, for the
+installation and for the project, and an edition with model-backed AI. Where
+one is missing, the tab says which, and which setting would change it.
+
+**What you see.** The answer, with each record it names as a link to that
+record's page, and under it the records that were read for it. An answer may
+name only a record that was read: a claim about any other is removed before
+you see it, and the answer says that one was left out. A link is there so
+that you can check what the answer says of a record; read the record before
+you rely on it. Under each answer stands which model answered, whether what
+it read left the installation, and how many values were masked first.
+
+An answer may suggest work: a rating, fix advice, the next round. Each is a
+button that asks the named agent for a proposal, which then waits in
+**Approvals** like any other. Nothing happens until a person approves it.
+
+**What is sent.** Secrets and stored credentials are masked before a model
+reads anything, in your question too. What a design document says stays out
+of a model outside the installation unless the project allows it. **See what
+a question sends** shows the first thing the model would be handed, and
+where it would go, without asking it.
+
+**What it costs and what is kept.** One question is held to a fixed number of
+readings, turns and seconds; one that needs more is not answered, and says
+so. Its tokens count toward the month's cap; once the cap is reached, nothing
+is answered until the month ends. Your conversations are yours alone: nobody
+else can open them, whatever their role. You can delete one, and they are
+deleted with the project. That a question was asked — by whom, of which
+model, how much was masked — stays in the audit log and the oversight
+record, without its words.
+
 ## Connecting an assistant
 
 Off unless an administrator switches it on.

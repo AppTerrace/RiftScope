@@ -8,7 +8,8 @@ argument can hold what a tester typed.
 The AI oversight record (app/ai/service.py ``oversight``) is made from those
 lines too, so that an auditor sees what left through an agent beside what
 left to a hosted model. RiftScope cannot know which model read a tool's
-answer, so every such row counts as having left the installation.
+answer, so every such row counts as having left the installation. (The
+built-in chat is the exception: it knows its model, and writes its own rows.)
 """
 
 from __future__ import annotations
@@ -27,6 +28,11 @@ from app.models import AuditLog, Project, User
 ACTION = "agent.tool"
 # How the oversight record names the front a row came through.
 MODE = "agent_access"
+# Fronts that write the oversight record themselves. The built-in chat
+# (app/ai/ask) knows which model read its tools' answers and whether that
+# model is outside the installation, and says so in one row a question; its
+# calls stay in the audit log like every other.
+OWN_RECORD = frozenset({"ask"})
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
@@ -90,6 +96,8 @@ def oversight_rows(db: Session, *, since: datetime, limit: int) -> list[dict[str
         details = line.details if isinstance(line.details, dict) else {}
         if details.get("outcome") != "ok":
             continue  # refused or failed: nothing left
+        if details.get("front") in OWN_RECORD:
+            continue  # in that front's own rows
         masked = details.get("masked")
         counts = (
             {str(k): int(v) for k, v in masked.items() if isinstance(v, int)}

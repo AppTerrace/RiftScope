@@ -3,8 +3,8 @@
 A tool is one thing an agent can ask for: read a project's findings, plan a
 scan, draft a finding. This package declares them once and knows nothing of
 how they are asked for. Its first front is the Model Context Protocol
-endpoint (app/routers/agent_access.py); a chat built into RiftScope is to
-call the same tools later.
+endpoint (app/routers/agent_access.py); its second is Ask, the chat built
+into RiftScope (app/ai/ask), which is handed the read tools only.
 
 What holds for every tool, whatever the front:
 
@@ -21,6 +21,16 @@ may call.
 """
 
 from app.agent_tools.base import Kind, Tool, ToolError
-from app.agent_tools.registry import BY_NAME, TOOLS, call, is_staff, visible_to
+from app.agent_tools.registry import BY_NAME, TOOLS, call, call_as, is_staff, visible_to
 
-__all__ = ["BY_NAME", "TOOLS", "Kind", "Tool", "ToolError", "call", "is_staff", "visible_to"]
+__all__ = [
+    "BY_NAME",
+    "TOOLS",
+    "Kind",
+    "Tool",
+    "ToolError",
+    "call",
+    "call_as",
+    "is_staff",
+    "visible_to",
+]

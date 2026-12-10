@@ -482,6 +482,7 @@ const ROLES: { key: string; label: string }[] = [
   { key: "plans", label: "Planning" },
   { key: "reads_findings", label: "Reading findings" },
   { key: "reads_whole", label: "Apps and reports" },
+  { key: "answers", label: "Answering questions" },
 ];
 
 const count = (n: number) => n.toLocaleString("en");
@@ -510,7 +511,9 @@ function ThisMonth({ settings: s }: { settings: AiSettings }) {
             {r.label} {count(m.by_role[r.key] ?? 0)}
           </span>
         ))}
-        {m.reached && <span className="text-danger">Cap reached: the built-in proposer answers</span>}
+        {m.reached && (
+          <span className="text-danger">Cap reached: the built-in proposer answers, and Ask answers nothing</span>
+        )}
       </p>
     </div>
   );
