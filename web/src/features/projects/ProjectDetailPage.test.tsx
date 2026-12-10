@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { dayDate, daySpan, dayTime } from "@/lib/format";
@@ -218,6 +218,11 @@ const renderPage = (permissions: string[], tab = "") =>
     { permissions, url: tab ? `/projects/p1?tab=${tab}` : "/projects/p1" },
   );
 
+function Where() {
+  const at = useLocation();
+  return <div data-testid="where">{at.pathname + at.search}</div>;
+}
+
 const count = (calls: string[], call: string) => calls.filter((c) => c === call).length;
 
 /** Puts `text` in a field at once, as a paste: quicker than typing it key by key. */
@@ -281,6 +286,7 @@ describe("ProjectDetailPage", () => {
       expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
         "Overview",
         "Targets 2",
+        "Assets",
         "Findings 6",
         "Retests",
         "Runs 3",
@@ -289,6 +295,62 @@ describe("ProjectDetailPage", () => {
       ]),
     );
     expect(screen.getByRole("tab", { name: "Findings, 6 open" })).toBeInTheDocument();
+  });
+
+  it("lists what the project's runs found under Assets, asked for only when the tab opens", async () => {
+    const found = {
+      assets: [
+        {
+          key: "port:shop.example:6379/tcp",
+          kind: "service",
+          name: "shop.example:6379/tcp",
+          detail: "Redis (by its port)",
+          host: "shop.example",
+          port: 6379,
+          scope: "seen",
+          source: "port_scan",
+          target_id: "t1",
+          target_name: "Shop",
+          first_seen: null,
+          last_seen: null,
+          technology: [],
+          open_findings: {},
+        },
+      ],
+      total: 1,
+      by_kind: { service: 1 },
+      by_scope: { seen: 1 },
+      left_out: 0,
+    };
+    const { calls } = serve(project(), {
+      extra: (method, path) => (method === "GET" && path === "/projects/p1/assets" ? found : undefined),
+    });
+    renderApp(
+      <>
+        <Where />
+        <Routes>
+          <Route path="/projects/:id" element={<ProjectDetailPage />} />
+        </Routes>
+      </>,
+      { permissions: ALL_READ, url: "/projects/p1" },
+    );
+    await userEvent.click(await screen.findByRole("tab", { name: "Assets" }));
+    expect(calls).toContain("GET /projects/p1/assets");
+    expect(await screen.findByRole("table", { name: "Assets" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Scope" }));
+    expect(screen.getByTestId("where")).toHaveTextContent("/projects/p1?tab=assets&sort=scope");
+    // Another tab does not carry the list's sort and filters along.
+    await userEvent.click(screen.getByRole("tab", { name: /^Targets/ }));
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/projects\/p1\?tab=targets$/);
+  });
+
+  it("has no Assets tab for someone who may not read targets, and never asks for them", async () => {
+    const { calls } = serve(project());
+    renderPage(["projects:read", "findings:read", "reports:read"], "assets");
+    // The address names a tab this person does not have: the overview opens.
+    expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "Assets" })).not.toBeInTheDocument();
+    expect(calls).not.toContain("GET /projects/p1/assets");
   });
 
   it("opens on the overview, sums up the settings there, and shows them under a tab of their own", async () => {
