@@ -7,7 +7,8 @@ findings. But the roles are not one kind of work:
   few calls a pentest, each steering a whole round. The highest model an
   installation has, asked to think.
 - **run** — the director, the composer, a report's summary, the triage of
-  what matters most. Many calls, each small, each checked by code.
+  what matters most, a question asked in words (Ask). Many calls, each
+  small, each checked by code.
 - **reading** — a design document section by section, a specification's
   functions, fix advice and control mapping for every finding. Bulk reading
   whose answers can be checked against what was read.
@@ -84,6 +85,9 @@ DESIGN_READER = "design_reader"
 # A case the run seat's model gave up on, tried once more higher (off unless
 # RS_AI_SECOND_TRY is set: app/ai/composer.py).
 COMPOSER_AGAIN = "composer_again"
+# A question a person asks about a project in words (app/ai/ask): the model
+# reads the stored records through tools, and code checks what it cites.
+ASK = "ask"
 DESIGN_BRIEF = AgentKind.DESIGN_BRIEF.value
 
 ROLES: tuple[Role, ...] = (
@@ -111,6 +115,7 @@ ROLES: tuple[Role, ...] = (
         "low",
         "once a finding",
     ),
+    Role(ASK, "Ask", Seat.RUN, "medium", "up to 8 calls a question"),
     Role(DESIGN_READER, "Design reading", Seat.READING, "low", "once a section of a document"),
     Role(
         AgentKind.SPEC.value,

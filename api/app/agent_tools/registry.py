@@ -101,6 +101,23 @@ def call(
     """Run the tool ``name`` as ``user`` and return its result, or raise
     :class:`ToolError`. Commits: the call's line in the audit log, and what a
     propose tool wrote."""
+    return call_as(db, user, name, arguments, front=front, read_only=read_only, ip=ip)[0]
+
+
+def call_as(
+    db: Session,
+    user: User,
+    name: str,
+    arguments: dict[str, Any] | None,
+    *,
+    front: str,
+    read_only: bool = False,
+    ip: str = "",
+) -> tuple[dict[str, Any], Run]:
+    """:func:`call`, with what the call turned out to be beside its result
+    (:class:`Run`): what it was about and how much was masked in it. For a
+    front that keeps a record of its own (the built-in chat counts what was
+    masked before its model read anything)."""
     run = Run(front=front, ip=ip, via_token=api_tokens.via_token(user) or "")
     tool = BY_NAME.get(name)
     try:
@@ -168,4 +185,4 @@ def call(
         size=size,
     )
     db.commit()
-    return result
+    return result, run
