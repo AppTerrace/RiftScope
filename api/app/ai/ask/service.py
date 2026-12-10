@@ -281,19 +281,22 @@ def ask(
     scope = {("project", str(project_id)), ("target", str(target_id))}
     read = [r for r in front.known() if r not in scope or r in checked.cited]
     rest = sorted((r for r in read if r not in checked.cited), key=lambda r: (r[0], known[r]))
-    records = [
-        {"kind": kind, "id": given, "label": known[(kind, given)], "cited": True}
-        for kind, given in checked.cited
-    ] + [
-        {"kind": kind, "id": given, "label": known[(kind, given)], "cited": False}
-        for kind, given in rest
-    ]
+
+    def shown(record: Record, cited: bool) -> dict[str, Any]:
+        kind, given = record
+        out = {"kind": kind, "id": given, "label": known[record], "cited": cited}
+        if given in front.on_target:
+            out["target_id"] = front.on_target[given]
+        return out
+
+    records = [shown(r, True) for r in checked.cited] + [shown(r, False) for r in rest]
     suggestions = [
         {
             "agent": agent,
             "subject_type": kind,
             "subject_id": given,
             "label": known[(kind, given)],
+            **({"target_id": front.on_target[given]} if given in front.on_target else {}),
         }
         for agent, kind, given in checked.suggestions
     ]

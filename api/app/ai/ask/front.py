@@ -243,6 +243,8 @@ class Front:
     calls: int = 0
     called: list[str] = field(default_factory=list)
     refused: int = 0
+    # The target of each pentest :meth:`known` named, by the pentest's id.
+    on_target: dict[str, str] = field(default_factory=dict)
     _found: set[Record] = field(default_factory=set)
     _needles: list[str] | None = None
     _tools: list[Tool] | None = None
@@ -327,7 +329,7 @@ class Front:
         wanted = self._found | (more or set())
         out: dict[Record, str] = {}
         for kind, model in _KIND_MODEL.items():
-            ids = [uuid.UUID(given) for k, given in wanted if k == kind]
+            ids = [i for i in (_as_id(given) for k, given in wanted if k == kind) if i]
             if not ids:
                 continue
             owner = model.id if model is Project else model.project_id
@@ -335,6 +337,9 @@ class Front:
                 select(model).where(model.id.in_(ids), owner == self.project_id)
             ):
                 out[(kind, str(row.id))] = _label(kind, row)
+                if kind == "pentest":
+                    # A pentest has no page of its own: it is on its target's.
+                    self.on_target[str(row.id)] = str(row.target_id)
         return out
 
     def add(self, kind: str, given: uuid.UUID) -> None:

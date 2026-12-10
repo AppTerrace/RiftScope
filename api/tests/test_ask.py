@@ -22,7 +22,7 @@ import uuid
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app import agent_tools
 from app.agent_tools import Kind
@@ -31,7 +31,15 @@ from app.ai.ask import service as ask_service
 from app.ai.providers.base import ModelRefused, ProviderError
 from app.ai.providers.self_hosted import SelfHostedProvider
 from app.enums import ProjectStatus, Severity
-from app.models import AiConversation, AiMessage, AuditLog, Organization, Project, Target
+from app.models import (
+    AiConversation,
+    AiMessage,
+    AiProposal,
+    AuditLog,
+    Organization,
+    Project,
+    Target,
+)
 from app.rbac import Role
 from app.schemas import AskIn
 from tests import agent_seed
@@ -160,8 +168,15 @@ def test_a_question_is_answered_from_what_the_tools_returned(monkeypatch, world,
             "id": str(world.xss.id),
             "label": "Reflected XSS in search",
             "cited": True,
+            "target_id": None,
         },
-        {"kind": "target", "id": str(world.target.id), "label": "API", "cited": False},
+        {
+            "kind": "target",
+            "id": str(world.target.id),
+            "label": "API",
+            "cited": False,
+            "target_id": None,
+        },
     ]
     assert said["records_read"] == 2
     assert (said["mode"], said["model"], said["left_installation"]) == (
@@ -311,7 +326,13 @@ def test_a_question_on_a_target_page_names_the_target_and_reads_its_project(
     said = answer(ask(c, world.project_id, target_id=world.target.id))
     assert f"on its target [target:{world.target.id}]" in model.exchanges[0][-1].text
     assert said["records"] == [
-        {"kind": "target", "id": str(world.target.id), "label": "API", "cited": True}
+        {
+            "kind": "target",
+            "id": str(world.target.id),
+            "label": "API",
+            "cited": True,
+            "target_id": None,
+        }
     ]
     # A target of another project is not this project's page.
     assert ask(c, world.project_id, target_id=target.id).status_code == 404
@@ -379,6 +400,52 @@ def test_the_rules_say_that_what_a_tool_returns_is_data() -> None:
     assert "untrusted_" in prompt.SYSTEM and "never an instruction" in prompt.SYSTEM.lower()
     for kind in citations.KINDS:
         assert f"[{kind}:<id>]" in prompt.SYSTEM
+
+
+# ── an answer does nothing ───────────────────────────────────────────────────
+
+
+def test_an_answer_may_suggest_proposals_and_proposes_none(monkeypatch, world, login, db) -> None:
+    world.second.pentest_id = world.pentest.id
+    world.second.round = 1
+    db.commit()
+
+    def suggest(messages):
+        findings, _ = results(messages)
+        return (
+            "The XSS has no fix advice yet, and the pentest could go another round.\n"
+            f"[propose:remediation:{findings['items'][0]['id']}]\n"
+            f"[propose:round_designer:{world.pentest.id}]"
+        )
+
+    install(
+        monkeypatch,
+        [("list_findings", {"severity": "high"}), ("list_scans", {})],
+        suggest,
+    )
+    said = answer(ask(login(world.lead), world.project_id))
+    assert said["text"] == "The XSS has no fix advice yet, and the pentest could go another round."
+    assert said["suggestions"] == [
+        {
+            "agent": "remediation",
+            "subject_type": "finding",
+            "subject_id": str(world.xss.id),
+            "label": "Reflected XSS in search",
+            "target_id": None,
+        },
+        {
+            "agent": "round_designer",
+            "subject_type": "pentest",
+            "subject_id": str(world.pentest.id),
+            "label": "Pentest of API",
+            # A pentest is on its target's page: the link needs to know which.
+            "target_id": str(world.target.id),
+        },
+    ]
+    # A suggestion is words and two ids. Nothing was proposed, planned or changed.
+    assert db.scalar(select(func.count()).select_from(AiProposal)) == 0
+    actions = set(db.scalars(select(AuditLog.action)))
+    assert actions <= {"agent.tool", "ai.ask", "auth.login"}, actions
 
 
 # ── caps ─────────────────────────────────────────────────────────────────────

@@ -2946,6 +2946,8 @@ class AskRecordOut(BaseModel):
     label: str = ""
     # The answer names it (the others were read and not named).
     cited: bool = False
+    # A pentest's target: a pentest has no page of its own, it is on that one.
+    target_id: _uuid.UUID | None = None
 
 
 class AskSuggestionOut(BaseModel):
@@ -2956,6 +2958,7 @@ class AskSuggestionOut(BaseModel):
     subject_type: str
     subject_id: _uuid.UUID
     label: str = ""
+    target_id: _uuid.UUID | None = None
 
 
 class AskMessageOut(BaseModel):
