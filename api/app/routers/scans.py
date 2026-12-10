@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import ColumnElement, and_, func, select
 
-from app import audit, entitlements, notify, target_identities
+from app import audit, entitlements, notify, request_log, request_log_views, target_identities
 from app import flows as target_flows
 from app.config import get_settings
 from app.deps import DbSession, HumanOnly, client_ip, require
@@ -21,9 +21,11 @@ from app.enums import (
     TestClass,
 )
 from app.gate import TargetNotActionable, assert_actionable
-from app.models import CatalogFunction, Scan, ScanRequest, Target, TargetFlow, User
+from app.models import CatalogFunction, Scan, Target, TargetFlow, User
 from app.oast import tokens as oast_tokens
 from app.rbac import Permission
+from app.request_log import Scope
+from app.request_log_views import FiltersDep, RequestLogOut, ScanFiltersDep
 from app.scan_schemas import ScanCompareOut
 from app.scanning import (
     api_properties,
@@ -426,19 +428,93 @@ def list_scan_requests(
     scan_id: uuid.UUID,
     user: Reader,
     db: DbSession,
+    filters: ScanFiltersDep,
     after: int = Query(default=0, ge=0),
     limit: int = Query(default=500, ge=1, le=2000),
 ) -> list[ScanRequestOut]:
     """The scan's request log in send order. Poll with ``after`` = the last seq
-    seen to follow a running scan."""
+    seen to follow a running scan. The filters of the request log
+    (``check``, ``method``, ``band``, ``allowed``, ``path``) narrow it; the
+    counts, and the same across scans, are on ``/targets/{id}/requests``.
+
+    Each address is masked as it is read (app/request_log.py)."""
     scan = _get_scan(db, user, scan_id)
-    rows = db.scalars(
-        select(ScanRequest)
-        .where(ScanRequest.scan_id == scan.id, ScanRequest.seq > after)
-        .order_by(ScanRequest.seq)
-        .limit(limit)
+    rows: list[request_log.Row] = []
+    cursor = f"{scan.id}.{after}"
+    # The query's own page is smaller than this route's has always been.
+    while len(rows) < limit:
+        page = request_log.query(
+            db,
+            Scope.scan(scan.id),
+            filters.as_filters(),
+            cursor,
+            min(limit - len(rows), request_log.MAX_LIMIT),
+            newest_first=False,
+            counts=False,
+        )
+        rows.extend(page.rows)
+        if page.next_cursor is None:
+            break
+        cursor = page.next_cursor
+    return [
+        ScanRequestOut(
+            seq=r.seq,
+            check=r.check,
+            method=r.method,
+            url=r.url,
+            allowed=r.allowed,
+            status=r.status,
+            reasons=list(r.raw_reasons),
+            elapsed_ms=r.elapsed_ms,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+RequestCursor = Annotated[str | None, Query(max_length=80)]
+RequestLimit = Annotated[int, Query(ge=1, le=request_log.MAX_LIMIT)]
+RequestOrder = Annotated[Literal["newest", "oldest"], Query()]
+
+
+@router.get("/targets/{target_id}/requests", response_model=RequestLogOut)
+def list_target_requests(
+    target_id: uuid.UUID,
+    user: Reader,
+    db: DbSession,
+    filters: FiltersDep,
+    cursor: RequestCursor = None,
+    limit: RequestLimit = request_log.DEFAULT_LIMIT,
+    order: RequestOrder = "newest",
+    counts: bool = True,
+) -> RequestLogOut:
+    """Every request the scans of this target sent, and every one that was
+    refused: filtered, counted, a page at a time (app/request_log.py). Newest
+    scan first, and within a scan the newest request; ``order=oldest`` turns
+    it round. ``cursor`` is the ``next_cursor`` of the page before;
+    ``counts=false`` leaves the counting out of a further page."""
+    target = get_target_or_404(db, user, target_id)
+    return request_log_views.answer(
+        db,
+        user,
+        Scope.target(target.id),
+        filters,
+        cursor=cursor,
+        limit=limit,
+        newest_first=order == "newest",
+        counts=counts,
     )
-    return [ScanRequestOut.model_validate(r) for r in rows]
+
+
+@router.get("/targets/{target_id}/requests.csv")
+def export_target_requests(
+    target_id: uuid.UUID, user: Reader, db: DbSession, request: Request, filters: FiltersDep
+) -> Response:
+    """The same filtered list as a CSV file, in the order it was sent: for
+    the client who asks what was sent to their system. It holds the first
+    ``X-Row-Cap`` rows; ``X-Total-Count`` says how many there are."""
+    target = get_target_or_404(db, user, target_id)
+    return request_log_views.export(db, user, request, Scope.target(target.id), filters, target)
 
 
 @router.post("/scans/{scan_id}/approve", response_model=ScanOut, dependencies=[HumanOnly])
