@@ -10,12 +10,18 @@ Local servers differ in what they send back, so nothing about the response is
 assumed: ``content`` may be a string, a list of parts, or null (a refusal, a tool
 call, a reply that was all reasoning); the reply may have stopped at the token limit.
 Each case is reported as what it is rather than failing later as a type error.
+
+An exchange with tools (``converse``, for Ask) is the same endpoint with the
+OpenAI ``tools`` field and no JSON response format: the model's turn is words,
+``tool_calls``, or both. A server that does not know the field answers in words
+alone, which the caller takes as an answer made without reading anything.
 """
 
 from __future__ import annotations
 
 import json
 import time
+from typing import Any
 
 import httpx
 
@@ -28,7 +34,12 @@ from app.ai.providers.base import (
     Provider,
     ProviderError,
     ProviderInfo,
+    Said,
+    ToolCall,
+    ToolSpec,
+    Turn,
     as_int,
+    cut_off,
     parse_json_object,
     truncated,
 )
@@ -144,14 +155,46 @@ class SelfHostedProvider(Provider):
         except (ValueError, RecursionError) as e:  # non-JSON HTTP body
             raise ProviderError(f"self-hosted model returned non-JSON HTTP body: {e}") from e
 
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        return headers
+
+    @staticmethod
+    def _choice(body: object) -> tuple[dict, dict]:
+        """(the first choice, its message) of a chat completion."""
+        try:
+            choice = body["choices"][0]  # type: ignore[index]
+            message = choice["message"]
+            if not isinstance(choice, dict) or not isinstance(message, dict):
+                raise TypeError("choice and message must be objects")
+        except (KeyError, IndexError, TypeError) as e:
+            raise ProviderError(f"unexpected response shape from self-hosted model: {e}") from e
+        return choice, message
+
+    @staticmethod
+    def _usage(body: object) -> dict[str, int]:
+        usage_raw = body.get("usage") if isinstance(body, dict) else None
+        usage_raw = usage_raw if isinstance(usage_raw, dict) else {}
+        return {
+            "input_tokens": as_int(usage_raw.get("prompt_tokens")),
+            "output_tokens": as_int(usage_raw.get("completion_tokens")),
+        }
+
+    @staticmethod
+    def _declined(choice: dict, message: dict, text: str) -> ModelRefused | None:
+        refusal = message.get("refusal")
+        if choice.get("finish_reason") == "content_filter" or (refusal and not text.strip()):
+            detail = f": {refusal.strip()[:300]}" if isinstance(refusal, str) else ""
+            return ModelRefused(f"the self-hosted model declined this request{detail}")
+        return None
+
     def generate(
         self, system: str, user: str, *, max_tokens: int, timeout_s: int, effort: str = ""
     ) -> Generation:
         # (``effort`` is the hosted API's; an OpenAI-compatible endpoint is
         # not sent a field it may refuse.)
-        headers = {"Content-Type": "application/json"}
-        if self._api_key:
-            headers["Authorization"] = f"Bearer {self._api_key}"
         payload = {
             "model": self.info.model,
             "messages": [
@@ -162,39 +205,146 @@ class SelfHostedProvider(Provider):
             "max_tokens": max_tokens,
             "response_format": {"type": "json_object"},
         }
-        body = self._post(payload, headers, timeout_s)
-
-        try:
-            choice = body["choices"][0]  # type: ignore[index]
-            message = choice["message"]
-            if not isinstance(choice, dict) or not isinstance(message, dict):
-                raise TypeError("choice and message must be objects")
-        except (KeyError, IndexError, TypeError) as e:
-            raise ProviderError(f"unexpected response shape from self-hosted model: {e}") from e
+        body = self._post(payload, self._headers(), timeout_s)
+        choice, message = self._choice(body)
 
         finish = choice.get("finish_reason")
         text = _text_of(message.get("content"))
-        refusal = message.get("refusal")
-        if finish == "content_filter" or (refusal and not text.strip()):
-            detail = f": {refusal.strip()[:300]}" if isinstance(refusal, str) else ""
-            raise ModelRefused(f"the self-hosted model declined this request{detail}")
+        declined = self._declined(choice, message, text)
+        if declined is not None:
+            raise declined
         if finish == "length":
             raise truncated(max_tokens)
         if not text.strip():
             raise InvalidModelOutput(
                 f"the self-hosted model returned no text content (finish_reason: {finish})"
             )
-
-        usage_raw = body.get("usage") if isinstance(body, dict) else None
-        usage_raw = usage_raw if isinstance(usage_raw, dict) else {}
-        usage = {
-            "input_tokens": as_int(usage_raw.get("prompt_tokens")),
-            "output_tokens": as_int(usage_raw.get("completion_tokens")),
-        }
         return Generation(
             data=parse_json_object(text),
             raw_text=text,
             model=self.info.model,
             mode=AiMode.SELF_HOSTED,
-            usage=usage,
+            usage=self._usage(body),
         )
+
+    def converse(
+        self,
+        system: str,
+        messages: list[Said],
+        tools: list[ToolSpec],
+        *,
+        max_tokens: int,
+        timeout_s: int,
+        effort: str = "",
+        fixed: int = 0,
+    ) -> Turn:
+        # (``effort`` and ``fixed`` are the hosted API's.)
+        payload: dict[str, Any] = {
+            "model": self.info.model,
+            "messages": [{"role": "system", "content": system}, *_openai_messages(messages)],
+            "temperature": 0,
+            "max_tokens": max_tokens,
+        }
+        if tools:
+            payload["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.schema,
+                    },
+                }
+                for tool in tools
+            ]
+        body = self._post(payload, self._headers(), timeout_s)
+        choice, message = self._choice(body)
+
+        finish = choice.get("finish_reason")
+        text = _text_of(message.get("content"))
+        declined = self._declined(choice, message, text)
+        if declined is not None:
+            raise declined
+        if finish == "length":
+            raise cut_off(max_tokens)
+        calls = _calls_of(message.get("tool_calls"))
+        if not calls and not text.strip():
+            raise InvalidModelOutput(
+                "the self-hosted model returned neither text nor a tool call "
+                f"(finish_reason: {finish})"
+            )
+        return Turn(
+            text=text,
+            calls=calls,
+            model=self.info.model,
+            mode=AiMode.SELF_HOSTED,
+            usage=self._usage(body),
+        )
+
+
+# The most tool calls one turn is read for; a turn that asks for more is a
+# model that lost its way, and the caller's own cap is far below this.
+MAX_CALLS_A_TURN = 32
+
+
+def _calls_of(raw: object) -> list[ToolCall]:
+    """The tools an OpenAI-style message asks for. A call whose arguments are
+    not a JSON object is kept and marked, so that it is answered as a mistake
+    and the exchange goes on."""
+    if not isinstance(raw, list):
+        return []
+    calls: list[ToolCall] = []
+    for position, entry in enumerate(raw[:MAX_CALLS_A_TURN]):
+        function = entry.get("function") if isinstance(entry, dict) else None
+        if not isinstance(function, dict):
+            continue
+        call_id = entry.get("id")
+        call_id = call_id if isinstance(call_id, str) and call_id else f"call_{position}"
+        name = function.get("name")
+        name = name if isinstance(name, str) else ""
+        given = function.get("arguments")
+        arguments: object = given
+        invalid = ""
+        if isinstance(given, str):
+            try:
+                arguments = json.loads(given) if given.strip() else {}
+            except (ValueError, RecursionError):
+                arguments, invalid = {}, "the arguments are not valid JSON"
+        if arguments is None:
+            arguments = {}
+        if not isinstance(arguments, dict):
+            arguments, invalid = {}, "the arguments are not a JSON object"
+        calls.append(
+            ToolCall(id=call_id[:120], name=name[:120], arguments=arguments, invalid=invalid)
+        )
+    return calls
+
+
+def _openai_messages(messages: list[Said]) -> list[dict[str, Any]]:
+    """An exchange as the chat completions API holds it: a model's calls on
+    its own message, and one ``tool`` message for each answer."""
+    out: list[dict[str, Any]] = []
+    for said in messages:
+        if said.role == "tool":
+            out.extend(
+                {"role": "tool", "tool_call_id": result.call_id, "content": result.content}
+                for result in said.results
+            )
+        elif said.role == "assistant":
+            message: dict[str, Any] = {"role": "assistant", "content": said.text or None}
+            if said.calls:
+                message["tool_calls"] = [
+                    {
+                        "id": call.id,
+                        "type": "function",
+                        "function": {
+                            "name": call.name,
+                            "arguments": json.dumps(call.arguments, separators=(",", ":")),
+                        },
+                    }
+                    for call in said.calls
+                ]
+            out.append(message)
+        else:
+            out.append({"role": "user", "content": said.text})
+    return out
