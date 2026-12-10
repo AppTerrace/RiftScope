@@ -2454,9 +2454,9 @@ class MethodologyMark(TimestampMixin, Base):
 class CveFeedRematch(Base):
     """One pass of a CVE feed over the versions already on record
     (app/scanning/rematch.py): which feed, when, and what it came to. A feed
-    is passed once: its row is what says so, and a pass that did not reach
-    its end (``finished_at`` is null) is made again from the start, which
-    files nothing twice."""
+    is passed once: its row is what says so, and a pass that has not reached
+    its end (``finished_at`` is null) is taken up where it stopped
+    (``counts["after"]``: the last target done)."""
 
     __tablename__ = "cve_feed_rematches"
 

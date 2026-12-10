@@ -20,7 +20,9 @@ Once a minute (``MINUTE_JOBS``), because it is cheap and worth doing promptly:
   - the audit log's new entries are pushed to the operator's collector, where
     one is configured (``app/audit_forward.py``);
   - a retest that is a plan whose scan has ended has its outcome written to
-    its finding (``app/scanning/retest_plans.py``).
+    its finding (``app/scanning/retest_plans.py``);
+  - a CVE feed that has not been passed over the versions on record is, a
+    slice a minute, with no request to any target (``app/scanning/rematch.py``).
 
 A daemon thread does this, started only from the app's startup hook (the test
 client never runs startup, so no thread leaks into tests). Each job is an
@@ -140,12 +142,21 @@ def _audit_forward(db: Session) -> dict[str, Any]:
     return audit_forward.forward(db)
 
 
+def _cve_feed_rematch(db: Session) -> dict[str, Any]:
+    """Last of the minute's jobs: it may work for seconds, and nothing waits
+    behind it."""
+    from app.scanning import rematch
+
+    return rematch.tick(db)
+
+
 MINUTE_JOBS: dict[str, Job] = {
     "tracker_close_comments": _tracker_close_comments,
     "scan_watch": _scan_watch,
     "late_callbacks": _late_callbacks,
     "audit_forward": _audit_forward,
     "retest_plans": _retest_plans,
+    "cve_feed_rematch": _cve_feed_rematch,
 }
 
 

@@ -300,6 +300,11 @@ _STRINGS: dict[str, dict[str, str]] = {
     "n.open.many": {"en": "{n} open", "id": "{n} terbuka"},
     "n.time.one": {"en": "seen {n} time", "id": "terlihat {n} kali"},
     "n.time.many": {"en": "seen {n} times", "id": "terlihat {n} kali"},
+    "seen.feed.short": {"en": "CVE feed, not observed", "id": "feed CVE, belum diamati"},
+    "seen.feed": {
+        "en": "from the CVE feed, matched against a version on record; not re-observed",
+        "id": "dari feed CVE, dicocokkan dengan versi yang tercatat; belum diamati ulang",
+    },
     # Overall rating
     "rating.overall": {"en": "Overall risk", "id": "Risiko keseluruhan"},
     "rating.minimal": {"en": "Minimal", "id": "Minimal"},

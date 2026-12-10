@@ -538,6 +538,7 @@ def _coverage_and_findings(
                 "risk_accepted_until",
                 "times_seen",
                 "last_seen_at",
+                "feed_matched_at",
                 "created_at",
                 "compliance",
             )

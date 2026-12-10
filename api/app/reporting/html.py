@@ -717,7 +717,14 @@ def _findings_index(
             f"{_e(f['ref'])}</td><td>{_chip(lang, f['severity'])}</td>"
         )
         if leads:
-            sure = f"{t(lang, 'conf.' + f['confidence'])} · {t(lang, 'engine.' + f['engine'])}"
+            # What reported it: an engine — or a newer CVE feed held against
+            # a version on record, which no engine has seen.
+            by = (
+                t(lang, "seen.feed.short")
+                if f.get("feed_matched_at")
+                else t(lang, "engine." + f["engine"])
+            )
+            sure = f"{t(lang, 'conf.' + f['confidence'])} · {by}"
             body += (
                 f'<tr>{lead}<td><div class="t">{_e(f["title"])}</div>'
                 f'<div class="loc">{_e(_loc(f))}</div></td>'
@@ -1501,7 +1508,11 @@ def _finding_detail(f: dict, lang: str) -> str:
         (t(lang, "fld.confidence"), t(lang, f"conf.{f['confidence']}"), False),
         (
             t(lang, "fld.seen"),
-            f"{_fmt_dt(f['last_seen_at'])} · {_plural(lang, f['times_seen'], 'n.time')}",
+            # One a newer CVE feed filed was not seen by anything: say that,
+            # not "seen 0 times".
+            f"{_fmt_dt(f['feed_matched_at'])} · {t(lang, 'seen.feed')}"
+            if f.get("feed_matched_at")
+            else f"{_fmt_dt(f['last_seen_at'])} · {_plural(lang, f['times_seen'], 'n.time')}",
             False,
         ),
         (t(lang, "fld.engine"), _found_by(f, lang), False),

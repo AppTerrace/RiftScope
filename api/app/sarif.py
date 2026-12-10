@@ -202,6 +202,9 @@ def build(
                 "target": target.hostname if target is not None else "",
                 "timesSeen": f.times_seen,
                 "lastSeen": f.last_seen_at.isoformat() if f.last_seen_at else "",
+                # From a newer CVE feed held against a version on record; not
+                # observed by a scan or a build ("" for a finding that was).
+                "feedMatchedAt": f.feed_matched_at.isoformat() if f.feed_matched_at else "",
                 "security-severity": f"{_score(f):.1f}",
             },
         }
