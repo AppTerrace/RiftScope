@@ -47,6 +47,7 @@ from app.gate import (
     roe_needs,
 )
 from app.models import (
+    AiConversation,
     ApkAnalysis,
     CatalogFunction,
     Document,
@@ -1200,6 +1201,8 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
         SpecDocument,
         ApkAnalysis,
         VerificationAttempt,
+        # What people asked a model on this target's page (app/ai/ask).
+        AiConversation,
     ):
         db.execute(delete(model).where(model.target_id == target.id))
     letter_id = target.letter_document_id

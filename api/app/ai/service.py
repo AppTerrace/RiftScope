@@ -286,6 +286,11 @@ def month_spend(db: Session, settings: Settings) -> dict:
 
     for role, seat, model, usage in design_documents.month_usage(db, since):
         add(role, seat, model, usage)
+    # …and what answered a question asked in words (app/ai/ask).
+    from app.ai.ask import service as ask_service
+
+    for role, seat, model, usage in ask_service.month_usage(db, since):
+        add(role, seat, model, usage)
     cap = int(getattr(settings, "ai_monthly_token_cap", 0) or 0)
     cost_cap = float(getattr(settings, "ai_monthly_cost_cap", 0) or 0)
     reached = (bool(cap) and tokens >= cap) or (bool(cost_cap) and cost >= cost_cap)
@@ -827,8 +832,12 @@ def oversight(db: Session, *, days: int) -> list[dict]:
 
     And one row per answer an agent tool gave to an outside agent
     (app/agent_tools/record.py): what left through an agent stands beside
-    what left to a hosted model."""
+    what left to a hosted model.
+
+    And one row per question a model was asked in words (app/ai/ask): who
+    asked, about which project, which model read the records to answer."""
     from app.agent_tools import record as agent_record
+    from app.ai.ask import service as ask_service
 
     since = datetime.now(UTC) - timedelta(days=days)
     rows = db.execute(
@@ -872,6 +881,7 @@ def oversight(db: Session, *, days: int) -> list[dict]:
             }
         )
     out += agent_record.oversight_rows(db, since=since, limit=OVERSIGHT_MAX)
+    out += ask_service.oversight_rows(db, since=since, limit=OVERSIGHT_MAX)
     out.sort(key=lambda row: row["created_at"], reverse=True)
     return out[:OVERSIGHT_MAX]
 

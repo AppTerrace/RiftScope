@@ -20,6 +20,7 @@ from app.routers import (
     ai,
     api_tokens,
     apk,
+    ask,
     assets,
     audit,
     auth,
@@ -305,6 +306,7 @@ def create_app() -> FastAPI:
         ai.router,
         finding_drafts.router,
         agent_access.router,
+        ask.router,
     ):
         app.include_router(r, prefix="/api")
     return app
