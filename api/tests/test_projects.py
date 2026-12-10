@@ -87,6 +87,71 @@ def test_window_must_end_after_start(client, make_user, login, org) -> None:
     assert r.status_code == 400
 
 
+def test_a_project_keeps_the_time_zone_its_window_was_agreed_in(
+    client, make_user, login, org
+) -> None:
+    """The window is two instants; the zone only says which clock they are read on."""
+    login(make_user(Role.LEAD))
+    made = client.post(
+        "/api/projects",
+        json={
+            "organization_id": str(org.id),
+            "name": "Jakarta window",
+            # 09:00 and 17:00 in Jakarta (UTC+7), sent as instants.
+            "window_start": "2027-03-01T02:00:00Z",
+            "window_end": "2027-03-01T10:00:00Z",
+            "timezone": "Asia/Jakarta",
+        },
+    )
+    assert made.status_code == 201, made.text
+    body = made.json()
+    assert body["timezone"] == "Asia/Jakarta"
+    assert body["window_start"].startswith("2027-03-01T02:00:00")
+
+    changed = client.patch(f"/api/projects/{body['id']}", json={"timezone": "Asia/Makassar"})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["timezone"] == "Asia/Makassar"
+    # A change of zone moves neither moment: only how they are shown.
+    assert changed.json()["window_start"] == body["window_start"]
+    assert changed.json()["window_end"] == body["window_end"]
+
+
+def test_a_project_made_without_a_time_zone_has_utc(client, make_user, login, org) -> None:
+    login(make_user(Role.LEAD))
+    made = client.post(
+        "/api/projects",
+        json={
+            "organization_id": str(org.id),
+            "name": "No zone",
+            "window_start": "2027-03-01T02:00:00Z",
+            "window_end": "2027-03-01T10:00:00Z",
+        },
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["timezone"] == "UTC"
+
+
+@pytest.mark.parametrize("zone", ["Mars/Olympus", "", "../../etc/passwd", "x" * 80])
+def test_a_time_zone_the_server_does_not_know_is_refused(
+    client, make_user, login, org, make_project, zone
+) -> None:
+    login(make_user(Role.LEAD))
+    made = client.post(
+        "/api/projects",
+        json={
+            "organization_id": str(org.id),
+            "name": "Bad zone",
+            "window_start": "2027-03-01T02:00:00Z",
+            "window_end": "2027-03-01T10:00:00Z",
+            "timezone": zone,
+        },
+    )
+    assert made.status_code == 422, made.text
+    project = make_project()
+    changed = client.patch(f"/api/projects/{project.id}", json={"timezone": zone})
+    assert changed.status_code == 422, changed.text
+
+
 def test_activation_requires_roe_and_signer(client, make_user, login, make_project) -> None:
     eng = make_project(status=ProjectStatus.DRAFT)
     login(make_user(Role.LEAD))

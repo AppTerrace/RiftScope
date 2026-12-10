@@ -27,7 +27,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { OpenFindingsCell } from "@/features/targets/SeverityBar";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { dayTime, relativeTime, windowPhase } from "@/lib/format";
+import { dayTimeIn, relativeTime, windowPhase } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import type { Criticality, ProjectRow, Severity } from "@/lib/types";
 import { useNow } from "@/lib/useNow";
@@ -275,7 +275,7 @@ export function ProjectsPage() {
                             "—"
                           ) : (
                             <span
-                              title={`${dayTime(e.window_start)} – ${dayTime(e.window_end)}`}
+                              title={`${dayTimeIn(e.window_start, e.timezone)} – ${dayTimeIn(e.window_end, e.timezone)}`}
                               className={
                                 win.phase === "closed" || win.soon
                                   ? "text-danger"

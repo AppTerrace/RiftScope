@@ -18,13 +18,15 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { zoneName } from "@/lib/format";
 import { CRITICALITY } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Criticality, Organization, Project, User } from "@/lib/types";
 import { OrganizationBox } from "./OrganizationBox";
 import { nearOrganization, sameOrganization } from "./organizationNames";
-import { inWords, toLocalInput, windowProblem } from "./readiness";
+import { browserZone } from "@/lib/timezones";
+import { inWords } from "./readiness";
+import { WindowFields } from "./WindowFields";
+import { instantToWall, windowFormProblem, windowInstants, type WindowForm } from "./windowZone";
 
 /** Who to ask for an organization that is not listed: the active Admins by
  *  name ("Maya Okafor (Admin)"), or an Admin. */
@@ -70,7 +72,14 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
   const admins = (users.data ?? []).filter((u) => u.role === "Admin" && u.is_active).map((u) => u.name || u.email);
 
   const [form, setForm] = useState(() => {
-    const now = new Date();
+    // The reader's own zone to start with: where the window is most often agreed.
+    const zone = browserZone();
+    const now = Date.now();
+    const window: WindowForm = {
+      timezone: zone,
+      start: instantToWall(zone, now),
+      end: instantToWall(zone, now + 7 * 864e5),
+    };
     return {
       // The organization by name: one that is listed, or a new one.
       organization: "",
@@ -78,8 +87,7 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
       description: "",
       pic: "",
       criticality: "medium" as Criticality,
-      window_start: toLocalInput(now),
-      window_end: toLocalInput(new Date(now.getTime() + 7 * 864e5)),
+      window,
     };
   });
   const [listOpen, setListOpen] = useState(false);
@@ -111,8 +119,9 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
         description: form.description.trim(),
         pic: form.pic.trim(),
         criticality: form.criticality,
-        window_start: new Date(form.window_start).toISOString(),
-        window_end: new Date(form.window_end).toISOString(),
+        window_start: new Date(moments.start!).toISOString(),
+        window_end: new Date(moments.end!).toISOString(),
+        timezone: form.window.timezone,
       });
       return { project, added };
     },
@@ -128,7 +137,8 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
     },
   });
 
-  const windowError = windowProblem(form.window_start, form.window_end);
+  const moments = windowInstants(form.window);
+  const windowError = windowFormProblem(form.window);
   // Why Create is not available yet, said beside it.
   const blocker = !orgName
     ? canOrgs
@@ -247,29 +257,13 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
             </SelectContent>
           </Select>
         </Field>
-        <div className="grid grid-cols-2 gap-3">
-          {/* A datetime-local input has no zone of its own: the browser's is
-              used, so each label names it (it can differ across a clock change). */}
-          <Field id="eng-start" label={`Window opens (${zoneName(form.window_start)})`}>
-            <Input
-              id="eng-start"
-              type="datetime-local"
-              required
-              value={form.window_start}
-              onChange={(ev) => setForm({ ...form, window_start: ev.target.value })}
-            />
-          </Field>
-          <Field id="eng-end" label={`Window closes (${zoneName(form.window_end)})`} error={windowError}>
-            <Input
-              id="eng-end"
-              type="datetime-local"
-              required
-              min={form.window_start}
-              value={form.window_end}
-              onChange={(ev) => setForm({ ...form, window_end: ev.target.value })}
-            />
-          </Field>
-        </div>
+        <WindowFields
+          id="eng"
+          value={form.window}
+          onChange={(window) => setForm({ ...form, window })}
+          // Nothing is saved yet: what was typed is the time meant, on the zone now chosen.
+          onZone={(timezone) => setForm({ ...form, window: { ...form.window, timezone } })}
+        />
         {create.isError && (
           <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
             {(create.error as ApiError).message}

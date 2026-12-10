@@ -49,7 +49,7 @@ import { RetestRoundsPanel } from "@/features/retests/RetestRoundsPanel";
 import { scanPollInterval } from "@/features/scans/queue";
 import { total } from "@/features/targets/severity";
 import { api, ApiError } from "@/lib/api";
-import { dayDate, dayTime, utcTime } from "@/lib/format";
+import { dayDate, dayTimeIn, utcTime } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { ComplianceFramework, Project } from "@/lib/types";
@@ -183,7 +183,9 @@ export function ProjectDetailPage() {
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
               <HeaderChip icon={Building2}>{e.organization_name}</HeaderChip>
-              <HeaderChip icon={CalendarRange} title={`${dayTime(e.window_start)} – ${dayTime(e.window_end)}`}>
+              <HeaderChip icon={CalendarRange} 
+                title={`${dayTimeIn(e.window_start, e.timezone)} – ${dayTimeIn(e.window_end, e.timezone)}`}
+              >
                 {windowLine(e, now)}
               </HeaderChip>
               {e.pic && <HeaderChip icon={UserRound}>Person in charge: {e.pic}</HeaderChip>}
@@ -406,14 +408,10 @@ function DetailsPanel({ project: e, now, onEdit }: { project: Project; now: numb
           </Row>
         )}
         <Row label="Window opens">
-          <span title={utcTime(e.window_start)} className="font-mono text-xs text-fg tabular-nums">
-            {dayTime(e.window_start)}
-          </span>
+          <WindowMoment at={e.window_start} zone={e.timezone} />
         </Row>
         <Row label="Window closes">
-          <span title={utcTime(e.window_end)} className="font-mono text-xs text-fg tabular-nums">
-            {dayTime(e.window_end)}
-          </span>
+          <WindowMoment at={e.window_end} zone={e.timezone} />
         </Row>
         <Row label="Window state">
           <Badge tone={state.tone}>{state.label}</Badge>
@@ -430,6 +428,18 @@ function DetailsPanel({ project: e, now, onEdit }: { project: Project; now: numb
         </Row>
       </dl>
     </Panel>
+  );
+}
+
+/** An end of the window on the project's own clock, the zone named, and the
+ *  same moment in UTC under it: what the server compares against. */
+function WindowMoment({ at, zone = "UTC" }: { at: string; zone?: string }) {
+  const shown = dayTimeIn(at, zone);
+  return (
+    <span className="block text-right font-mono text-xs tabular-nums">
+      <span className="block text-fg">{shown}</span>
+      {!shown.endsWith(" UTC") && <span className="block text-fg-subtle">{utcTime(at)}</span>}
+    </span>
   );
 }
 

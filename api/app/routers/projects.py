@@ -136,6 +136,7 @@ def create_project(
         criticality=body.criticality,
         window_start=body.window_start,
         window_end=body.window_end,
+        timezone=body.timezone,
         created_by=actor.id,
         # What a project starts with, until somebody chooses otherwise: the
         # current editions. (One that was there before keeps what it had.)
@@ -213,6 +214,7 @@ def update_project(
         "description",
         "pic",
         "criticality",
+        "timezone",
         "roe_signed_by",
         "roe_signed_on",
         "allow_private_ips",

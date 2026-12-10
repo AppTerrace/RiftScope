@@ -50,6 +50,22 @@ def _storable_instant(v: datetime) -> datetime:
 Instant = Annotated[AwareDatetime, AfterValidator(_storable_instant)]
 
 
+def _known_zone(name: str) -> str:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as e:
+        raise ValueError(
+            "Not a time zone the server knows (an IANA name, e.g. Asia/Jakarta)"
+        ) from e
+    return name
+
+
+# The zone a window is entered and shown in: an IANA name the server knows.
+ZoneName = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(_known_zone)]
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -224,6 +240,7 @@ class ProjectOut(BaseModel):
     criticality: Criticality
     window_start: datetime
     window_end: datetime
+    timezone: str = "UTC"
     roe_document: DocumentOut | None
     roe_signed_by: str
     roe_signed_on: date | None
@@ -271,6 +288,8 @@ class ProjectCreateIn(BaseModel):
     # UTC offset; a naive timestamp is rejected rather than guessed at.
     window_start: Instant
     window_end: Instant
+    # The zone the two moments were entered in; they are instants either way.
+    timezone: ZoneName = "UTC"
 
 
 class ProjectUpdateIn(BaseModel):
@@ -280,6 +299,7 @@ class ProjectUpdateIn(BaseModel):
     criticality: Criticality | None = None
     window_start: Instant | None = None
     window_end: Instant | None = None
+    timezone: ZoneName | None = None
     roe_signed_by: str | None = Field(default=None, max_length=200)
     roe_signed_on: date | None = None
     allow_private_ips: bool | None = None

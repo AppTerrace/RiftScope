@@ -227,6 +227,12 @@ class Project(TimestampMixin, Base):
     )
     window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # The zone the window was agreed in (IANA, "Asia/Jakarta"): how its two
+    # moments are entered and shown. The moments themselves are instants; the
+    # gate compares them with the clock and never reads this.
+    timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="UTC", server_default="UTC"
+    )
 
     # The RoE may authorize otherwise-blocked destinations; default deny.
     allow_private_ips: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

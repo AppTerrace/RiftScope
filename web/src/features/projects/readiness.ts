@@ -74,20 +74,13 @@ export function windowWhen(
 }
 
 /** The window for a header or a row: "12 Jan – 6 Feb 2027 · opens in 7 wk." */
-export function windowLine(e: Pick<Project, "status" | "window_start" | "window_end">, now = Date.now()): string {
+export function windowLine(
+  e: Pick<Project, "status" | "window_start" | "window_end" | "timezone">,
+  now = Date.now(),
+): string {
   const when = windowWhen(e, now);
-  return [daySpan(e.window_start, e.window_end), when].filter(Boolean).join(" · ");
-}
-
-/** A moment as a datetime-local input shows it: on the browser's clock, to the minute. */
-export function toLocalInput(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-/** Caught before the round trip; the API holds to the same rule. */
-export function windowProblem(start: string, end: string): string | null {
-  return start && end && new Date(end) <= new Date(start) ? "Must be after the window opens." : null;
+  // The days of the project's own calendar: the same for every reader.
+  return [daySpan(e.window_start, e.window_end, e.timezone), when].filter(Boolean).join(" · ");
 }
 
 /* ── Before the first scan ───────────────────────────────────────────────── */

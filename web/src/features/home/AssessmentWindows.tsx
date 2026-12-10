@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 
 import { EmptyState, Panel, PanelHeader, Skeleton } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { zonedTime } from "@/lib/format";
+import { dayTimeIn } from "@/lib/format";
 import type { Project } from "@/lib/types";
 import { useNow } from "@/lib/useNow";
 import { windowRows } from "./windows";
@@ -46,7 +46,7 @@ export function AssessmentWindows({
               {showOrg && <span className="ml-1.5 text-xs text-fg-subtle">{p.organization_name}</span>}
               <p
                 className={cn("text-sm", warn ? "text-danger" : "text-fg-muted")}
-                title={p.status === "active" ? `${zonedTime(p.window_start)} – ${zonedTime(p.window_end)}` : undefined}
+                title={p.status === "active" ? `${dayTimeIn(p.window_start, p.timezone)} – ${dayTimeIn(p.window_end, p.timezone)}` : undefined}
               >
                 {line}
                 {missing && ` · ${missing}`}

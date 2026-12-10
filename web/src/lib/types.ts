@@ -147,6 +147,9 @@ export interface Project {
   criticality: Criticality;
   window_start: string;
   window_end: string;
+  /** The zone the window was agreed in (IANA, "Asia/Jakarta"): the clock its
+   *  two moments are entered and shown on. "UTC" where none was given. */
+  timezone?: string;
   roe_document: DocumentMeta | null;
   roe_signed_by: string;
   roe_signed_on: string | null;

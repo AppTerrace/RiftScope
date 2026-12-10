@@ -1,8 +1,9 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { browserZone } from "@/lib/timezones";
 import type { Project, ProjectRow } from "@/lib/types";
 import { renderApp, stubApi } from "@/test/harness";
 import { ProjectsPage } from "./ProjectsPage";
@@ -358,16 +359,14 @@ describe("ProjectsPage · New project", () => {
     expect(await dialog.findByText("Not listed? Ask Maya Okafor (Admin) to add it.")).toBeInTheDocument();
     await fill(dialog.getByRole("combobox", { name: "Organization" }), "Brightwater");
     // Nothing to choose, and nothing to make: Create says why it waits.
-    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(dialog.getByText("No organization by that name")).toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Create project" })).toBeDisabled();
   });
 });
 
-const ZONE = "(GMT[+-][\\d:]+|[A-Z]{3,5})";
-
 describe("ProjectsPage · the authorization window", () => {
-  it("says which time zone the window is entered in, and sends the same instant", async () => {
+  it("is entered on the clock of the zone chosen, in 24-hour time, and sent as that moment", async () => {
     const sent: Partial<Project>[] = [];
     stubApi((method, path, body) => {
       if (method === "POST" && path === "/projects") {
@@ -379,18 +378,50 @@ describe("ProjectsPage · the authorization window", () => {
     });
     renderList(["projects:read", "projects:manage"]);
     await userEvent.click(await screen.findByRole("button", { name: "New project" }));
-    const dialog = await screen.findByRole("dialog");
-    const opens = within(dialog).getByLabelText(new RegExp(`^Window opens \\(${ZONE}\\)$`));
-    const closes = within(dialog).getByLabelText(new RegExp(`^Window closes \\(${ZONE}\\)$`));
+    const dialog = within(await screen.findByRole("dialog"));
+    // The reader's own zone to start with.
+    expect(dialog.getByLabelText("Window time zone")).toHaveValue(browserZone());
 
-    // What goes to the server is unchanged: the entered local time, as an instant.
-    await userEvent.click(within(dialog).getByRole("combobox", { name: /Organization/ }));
+    fireEvent.change(dialog.getByLabelText("Window time zone"), { target: { value: "Asia/Jakarta" } });
+    fireEvent.change(dialog.getByLabelText("Window opens"), { target: { value: "2027-03-09" } });
+    fireEvent.change(dialog.getByLabelText("Opens at"), { target: { value: "09:00" } });
+    fireEvent.change(dialog.getByLabelText("Window closes"), { target: { value: "2027-03-20" } });
+    fireEvent.change(dialog.getByLabelText("Closes at"), { target: { value: "17:00" } });
+    // Under each end, the same moment in UTC: what the server compares against.
+    expect(dialog.getByText(/2027-03-09 02:00 UTC$/)).toBeInTheDocument();
+    expect(dialog.getByText(/2027-03-20 10:00 UTC$/)).toBeInTheDocument();
+
+    await userEvent.click(dialog.getByRole("combobox", { name: /Organization/ }));
     await userEvent.click(await screen.findByRole("option", { name: "Acme" }));
-    await userEvent.type(within(dialog).getByLabelText("Name"), "Q1");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Create project" }));
+    await userEvent.type(dialog.getByLabelText("Name"), "Q1");
+    await userEvent.click(dialog.getByRole("button", { name: "Create project" }));
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]!.window_start).toBe(new Date((opens as HTMLInputElement).value).toISOString());
-    expect(sent[0]!.window_end).toBe(new Date((closes as HTMLInputElement).value).toISOString());
+    expect(sent[0]).toMatchObject({
+      window_start: "2027-03-09T02:00:00.000Z",
+      window_end: "2027-03-20T10:00:00.000Z",
+      timezone: "Asia/Jakarta",
+    });
+  });
+
+  it("does not take a time that is not on the 24-hour clock, nor a window that closes before it opens", async () => {
+    stubApi((_method, path) => (path === "/organizations" ? [{ id: "o1", name: "Acme", notes: "" }] : []));
+    renderList(["projects:read", "projects:manage"]);
+    await userEvent.click(await screen.findByRole("button", { name: "New project" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.click(dialog.getByRole("combobox", { name: /Organization/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "Acme" }));
+    await userEvent.type(dialog.getByLabelText("Name"), "Q1");
+    expect(dialog.getByRole("button", { name: "Create project" })).toBeEnabled();
+
+    fireEvent.change(dialog.getByLabelText("Opens at"), { target: { value: "9:00 PM" } });
+    expect(dialog.getByText("24-hour time, like 09:00")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Create project" })).toBeDisabled();
+
+    fireEvent.change(dialog.getByLabelText("Opens at"), { target: { value: "09:00" } });
+    fireEvent.change(dialog.getByLabelText("Window opens"), { target: { value: "2027-03-09" } });
+    fireEvent.change(dialog.getByLabelText("Window closes"), { target: { value: "2027-03-08" } });
+    expect(dialog.getByText("Must be after the window opens.")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Create project" })).toBeDisabled();
   });
 });
 
