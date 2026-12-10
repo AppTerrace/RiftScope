@@ -246,3 +246,64 @@ def world(db: Session, make_user: Any, make_target: Any) -> SimpleNamespace:
         function=function,
         pentest=pentest,
     )
+
+
+# ── The endpoint ────────────────────────────────────────────────────────────
+
+
+def mint(db: Session, user: Any, *, read_only: bool = False) -> str:
+    """A personal API token of ``user``, made as the tokens page makes one."""
+    from app import api_tokens
+    from app.models import ApiToken
+
+    token, digest, prefix = api_tokens.generate()
+    db.add(
+        ApiToken(
+            user_id=user.id,
+            name="agent",
+            token_hash=digest,
+            prefix=prefix,
+            read_only=read_only,
+            expires_at=datetime.now(UTC) + timedelta(days=30),
+        )
+    )
+    db.commit()
+    return token
+
+
+def turn_on(db: Session, admin: Any) -> None:
+    """Agent access on, as an administrator saved it."""
+    from app import agent_access
+
+    agent_access.set_enabled(db, admin, True)
+    db.commit()
+
+
+def agent(token: str | None) -> Any:
+    """A client as an agent's is: no cookies, no CSRF header, a bearer token."""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    c = TestClient(create_app())
+    if token is not None:
+        c.headers["Authorization"] = f"Bearer {token}"
+    c.headers["Accept"] = "application/json, text/event-stream"
+    return c
+
+
+def rpc(c: Any, method: str, params: dict[str, Any] | None = None) -> Any:
+    """One request of the protocol, as a client that began with initialize
+    sends its later ones."""
+    body: dict[str, Any] = {"jsonrpc": "2.0", "id": 1, "method": method}
+    if params:
+        body["params"] = params
+    return c.post("/api/mcp", headers={"MCP-Protocol-Version": "2025-11-25"}, json=body)
+
+
+def tool(c: Any, name: str, arguments: dict[str, Any] | None = None) -> tuple[bool, dict[str, Any]]:
+    """Call a tool through the endpoint: (whether it failed, its result)."""
+    r = rpc(c, "tools/call", {"name": name, "arguments": arguments or {}})
+    assert r.status_code == 200, r.text
+    result = r.json()["result"]
+    return bool(result.get("isError")), result["structuredContent"]

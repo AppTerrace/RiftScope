@@ -2857,11 +2857,18 @@ class AiStatsOut(BaseModel):
 
 
 class AiOversightRowOut(BaseModel):
-    id: _uuid.UUID
+    """One row of the oversight record: a proposal of a propose-only agent
+    (``source`` "proposal"), or an answer an agent tool gave to an outside
+    agent (``source`` "agent_access", app/agent_tools/record.py)."""
+
+    # A proposal's id, or "agent-" and the audit line's number.
+    id: str
+    source: str = "proposal"
     created_at: datetime
-    agent: AgentKind
+    # The propose-only agent, or the tool that was called.
+    agent: str
     subject_type: str
-    subject_id: _uuid.UUID
+    subject_id: str
     project: str
     title: str
     mode: str
@@ -2870,7 +2877,11 @@ class AiOversightRowOut(BaseModel):
     masked: int
     masked_kinds: str
     requested_by: str
-    status: ProposalStatus
+    # The display prefix of the API token an agent came through ("" for a
+    # proposal asked for in RiftScope).
+    via_token: str = ""
+    # A proposal's status; "read" or "proposed" for an agent tool's answer.
+    status: str
     decided_by: str
     decided_at: datetime | None = None
     minutes_to_decision: float | None = None
