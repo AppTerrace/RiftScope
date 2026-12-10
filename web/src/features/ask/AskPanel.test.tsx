@@ -415,7 +415,7 @@ describe("the Ask panel", () => {
         if (path.startsWith("/ai/ask/status?")) return stands("not_licensed", "this edition has no models", "the licence");
         return undefined;
       });
-      expect(await screen.findByText("Answers by a model are not in this edition")).toBeInTheDocument();
+      expect(await screen.findByText("Not in this edition")).toBeInTheDocument();
       expect(await screen.findByText("Answers by a model need Professional.")).toBeInTheDocument();
       expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/admin/licensing");
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();

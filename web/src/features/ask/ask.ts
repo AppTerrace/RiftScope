@@ -81,7 +81,7 @@ export const STATE_TITLE: Record<Exclude<AskState, "ready">, string> = {
   disabled: "The AI layer is switched off",
   misconfigured: "The model's configuration does not hold here",
   no_model: "No model is configured to answer questions",
-  not_licensed: "Answers by a model are not in this edition",
+  not_licensed: "Not in this edition",
   level: "The AI level is below Half",
   project_level: "This project's AI level is below Half",
   cap: "This month's cap is used up",

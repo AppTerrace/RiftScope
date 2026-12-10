@@ -267,7 +267,7 @@ export function AskPanel({ projectId, targetId }: { projectId: string; targetId?
                 />
               </form>
             ) : (
-              <Unavailable status={status.data} projectId={projectId} />
+              <Unavailable status={status.data} projectId={projectId} under={!!url.conversation} />
             )}
           </>
         )}
@@ -500,13 +500,14 @@ function Suggestions({ suggestions }: { suggestions: AskSuggestion[] }) {
 }
 
 /** In the place of the question box where no model may answer: what stands
- *  in the way, in the server's words, and where it is changed. */
-function Unavailable({ status: s, projectId }: { status: AskStatus; projectId: string }) {
+ *  in the way, in the server's words, and where it is changed. `under`: an
+ *  earlier conversation is shown above it. */
+function Unavailable({ status: s, projectId, under }: { status: AskStatus; projectId: string; under: boolean }) {
   const { can } = useAuth();
   if (s.state === "ready") return null;
   const page = settingPage(s.state, projectId);
   return (
-    <div role="status" className="space-y-1.5 border-t border-border px-3.5 py-4">
+    <div role="status" className={cn("space-y-1.5 px-3.5 py-4", under && "border-t border-border")}>
       <p className="text-sm font-medium text-fg">{STATE_TITLE[s.state]}</p>
       {s.state === "not_licensed" ? (
         <EditionLock feature="ai.models" name="Answers by a model" plural />
