@@ -22,8 +22,13 @@ export const TabsList = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<type
 
 export const TabsTrigger = forwardRef<
   HTMLButtonElement,
-  ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger> & { count?: number }
->(function TabsTrigger({ className, children, count, ...props }, ref) {
+  ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger> & {
+    /** A number, or a few characters such as "19/19". */
+    count?: number | string;
+    /** The count as it is read out, where its characters do not say it ("19 of 19 checks done"). */
+    countLabel?: string;
+  }
+>(function TabsTrigger({ className, children, count, countLabel, ...props }, ref) {
   return (
     <TabsPrimitive.Trigger
       ref={ref}
@@ -40,8 +45,11 @@ export const TabsTrigger = forwardRef<
       {children}
       {count !== undefined && " "}
       {count !== undefined && (
-        <span className="font-mono text-2xs text-fg-subtle tabular-nums">{count.toLocaleString()}</span>
+        <span aria-hidden={countLabel ? true : undefined} className="font-mono text-2xs text-fg-subtle tabular-nums">
+          {count.toLocaleString()}
+        </span>
       )}
+      {count !== undefined && countLabel && <span className="sr-only">{countLabel}</span>}
     </TabsPrimitive.Trigger>
   );
 });

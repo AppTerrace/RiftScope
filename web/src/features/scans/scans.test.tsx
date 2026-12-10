@@ -130,8 +130,8 @@ describe("scan detail · an engine stopped at its time limit", () => {
     // How many checks finished, and the state of the one that did not: a word, no account of why.
     expect(await within(dialog).findByText("Partial results")).toBeInTheDocument();
     expect(within(dialog).getByText(/0 of 1 checks finished\. The others are marked in/)).toBeInTheDocument();
-    // Coverage is named as a place to go: it is on the run's Requests tab.
-    expect(within(dialog).getByRole("link", { name: "Coverage" })).toHaveAttribute("href", "/scans/s1?tab=requests");
+    // Coverage is named as a place to go: a tab of the run's page.
+    expect(within(dialog).getByRole("link", { name: "Coverage" })).toHaveAttribute("href", "/scans/s1?tab=coverage");
     expect(within(dialog).getByText(/Coverage · 1 check · 0 done/)).toHaveTextContent("1 partial");
     const state = within(dialog).getByText("· Partial");
     expect(state).toHaveClass("text-sev-medium");

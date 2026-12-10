@@ -234,9 +234,17 @@ describe("a scan's page · a finished run", () => {
     });
     open(DONE);
     await screen.findByRole("region", { name: "Findings from this scan" });
-    expect(screen.queryByText("Coverage")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", { name: /Requests/ }));
+    // Coverage is a tab, named with how many of the plan's checks ran to their end.
+    expect(screen.queryByText(/^Coverage · /)).not.toBeInTheDocument();
+    const coverage = screen.getByRole("tab", { name: /^Coverage/ });
+    expect(coverage).toHaveAccessibleName(/\d+ of \d+ checks done$/);
+    await userEvent.click(coverage);
     expect(await screen.findByText(/^Coverage · /)).toBeInTheDocument();
+    // A check's requests are on the Requests tab: choosing one goes there, filtered to it.
+    await userEvent.click(screen.getAllByRole("button", { name: /./, description: "Show this check's requests" })[0]!);
+    expect(screen.getByRole("tab", { name: /Requests/ })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("button", { name: /only · show all$/ })).toBeInTheDocument();
+    expect(screen.queryByText(/^Coverage · /)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Plan" }));
     expect(await screen.findByRole("region", { name: "What it sends" })).toBeInTheDocument();
     expect(screen.getByText(/Approved 26 Nov 2026, \d\d:05 by Daniel Reyes/)).toBeInTheDocument();

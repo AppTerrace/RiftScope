@@ -33,6 +33,7 @@ import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { useNow } from "@/lib/useNow";
 import { LiveRun, LiveStages } from "./LiveRun";
 import { SignInCodePrompt } from "./SignInCodePrompt";
+import { checkState, coverageRows, summarizeCoverage } from "./coverage";
 import { checkNames, notInPlan, planFacts } from "./planFacts";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
 import { scanPollInterval, scanStatusLabel } from "./queue";
@@ -59,7 +60,7 @@ import { ScanStages } from "./ScanStages";
 import { fullDate, hostAndPort, nameOf, requestNote, shortDay } from "./scanWords";
 import { scanDurationMs } from "./timing";
 
-const TABS = ["summary", "findings", "requests", "plan"] as const;
+const TABS = ["summary", "findings", "coverage", "requests", "plan"] as const;
 type Tab = (typeof TABS)[number];
 
 /** One scan, at its own address (/scans/:id), so it can be linked and shared:
@@ -70,7 +71,8 @@ type Tab = (typeof TABS)[number];
  *  what it is doing now and every stage of it (LiveRun). */
 export function ScanPage() {
   const { scanId = "" } = useParams();
-  const [state, setState] = useQueryState({ tab: "summary", show: "all" });
+  // `check`: the check whose requests the Requests tab shows, chosen in Coverage.
+  const [state, setState] = useQueryState({ tab: "summary", show: "all", check: "" });
   const tab = oneOf<Tab>(state.tab, TABS, "summary");
   const filter = oneOf<FindingFilter>(state.show, ["all", "new", "reopened"], "all");
   const query = useQuery({
@@ -127,6 +129,11 @@ export function ScanPage() {
   const underWay = isLive(scan) || scan.status === "queued";
   const sent = ran || isLive(scan) || endedEarly(scan);
   const canCompare = !!previous.data && ran;
+  // Which of the plan's checks ran to their end: the answer to "did it test everything?".
+  const covered =
+    ran && Object.keys(scan.engines).length > 0
+      ? summarizeCoverage(coverageRows(scan).map((r) => checkState(r.c)))
+      : null;
 
   return (
     <Tabs value={tab} onValueChange={(v) => setState({ tab: v })}>
@@ -156,6 +163,13 @@ export function ScanPage() {
           <TabsTrigger value="summary">Summary</TabsTrigger>
           <TabsTrigger value="findings" count={ran ? scan.findings_total : undefined}>
             Findings
+          </TabsTrigger>
+          <TabsTrigger
+            value="coverage"
+            count={covered ? `${covered.done}/${covered.total}` : undefined}
+            countLabel={covered ? `${covered.done} of ${covered.total} checks done` : undefined}
+          >
+            Coverage
           </TabsTrigger>
           <TabsTrigger value="requests" count={sent && !isLive(scan) ? scan.requests_made : undefined}>
             Requests
@@ -233,8 +247,25 @@ export function ScanPage() {
         </PageBody>
       </TabsContent>
 
+      <TabsContent value="coverage">
+        <PageBody>
+          {covered ? (
+            // A check's requests are on the Requests tab: choosing one goes there.
+            <Coverage scan={scan} onSelect={(tc) => setState({ tab: "requests", check: tc ?? "" })} />
+          ) : (
+            <p className="text-sm text-fg-muted">{nothingYet(scan, "coverage")}</p>
+          )}
+        </PageBody>
+      </TabsContent>
+
       <TabsContent value="requests">
-        <RequestsTab scan={scan} rows={requests.data?.rows} sent={sent} />
+        <RequestsTab
+          scan={scan}
+          rows={requests.data?.rows}
+          sent={sent}
+          check={state.check || null}
+          onCheck={(tc) => setState({ check: tc ?? "" })}
+        />
       </TabsContent>
 
       <TabsContent value="plan">
@@ -254,13 +285,16 @@ export function ScanPage() {
   );
 }
 
-/** Why a scan has nothing to list yet: no findings (`what` "findings") or
- *  no requests ("requests"). */
-function nothingYet(scan: Scan, what: "findings" | "requests"): string {
+/** Why a scan has nothing to list yet: no findings (`what` "findings"), no
+ *  requests ("requests"), or no account of which checks ran ("coverage"). */
+function nothingYet(scan: Scan, what: "findings" | "requests" | "coverage"): string {
   if (scan.status === "awaiting_approval") return "Nothing has been sent yet: the plan waits for approval.";
   if (scan.status === "rejected") return "The plan was rejected; nothing was sent.";
   if (scan.status === "blocked") return "The gate refused this scan; nothing was sent.";
   if (scan.status === "queued" || scan.status === "approved") return "Nothing has been sent yet: it waits for a free slot.";
+  if (what === "coverage") {
+    return isLive(scan) ? "Which checks ran is listed when the run ends." : "This run did not record which checks ran.";
+  }
   if (isLive(scan)) return `Its ${what} are listed ${what === "findings" ? "when the run ends" : "as it runs"}.`;
   return what === "findings" ? "This run reported no findings." : "No requests were recorded for this run.";
 }
@@ -597,13 +631,16 @@ function RequestsTab({
   scan,
   rows,
   sent,
+  check,
+  onCheck,
 }: {
   scan: Scan;
   rows: import("@/lib/types").ScanRequest[] | undefined;
   sent: boolean;
+  /** The check whose requests are shown, chosen on the Coverage tab. */
+  check: string | null;
+  onCheck: (tc: string | null) => void;
 }) {
-  // The filter belongs to one scan; the page is one scan.
-  const [check, setCheck] = useState<string | null>(null);
   const ran = hasRun(scan);
   if (!sent) {
     return (
@@ -614,8 +651,7 @@ function RequestsTab({
   }
   return (
     <PageBody className="space-y-4">
-      {ran && Object.keys(scan.engines).length > 0 && <Coverage scan={scan} selected={check} onSelect={setCheck} />}
-      <RequestLog requests={rows} live={isLive(scan)} filter={check} onClearFilter={() => setCheck(null)} />
+      <RequestLog requests={rows} live={isLive(scan)} filter={check} onClearFilter={() => onCheck(null)} />
       {ran && <ScanInputs key={`inputs-${scan.id}`} scan={scan} />}
     </PageBody>
   );

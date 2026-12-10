@@ -169,11 +169,11 @@ export function IncompleteNotice({ count, scanId }: { count: number; scanId: str
   );
 }
 
-/** Coverage is the first table of the Requests tab: the notices that send a
- *  reader there link to it rather than name a place to find. */
+/** Coverage is a tab of the scan's page: the notices that send a reader
+ *  there link to it rather than name a place to find. */
 function CoverageLink({ scanId }: { scanId: string }) {
   return (
-    <Link to={`/scans/${scanId}?tab=requests`} className="font-medium underline underline-offset-2">
+    <Link to={`/scans/${scanId}?tab=coverage`} className="font-medium underline underline-offset-2">
       Coverage
     </Link>
   );
@@ -431,7 +431,9 @@ export function Coverage({
   onSelect,
 }: {
   scan: Scan;
-  selected: string | null;
+  /** The check whose requests are listed beside this table; left out where
+   *  choosing one goes to its requests elsewhere. */
+  selected?: string | null;
   onSelect: (tc: string | null) => void;
 }) {
   const rows = coverageRows(scan).map((r) => ({ ...r, state: checkState(r.c) }));
@@ -463,7 +465,7 @@ export function Coverage({
               <button
                 type="button"
                 title="Show this check's requests"
-                aria-pressed={selected === tc}
+                aria-pressed={selected === undefined ? undefined : selected === tc}
                 onClick={() => onSelect(selected === tc ? null : tc)}
                 className="text-left after:absolute after:inset-0 after:content-['']"
               >
