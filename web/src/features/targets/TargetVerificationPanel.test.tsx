@@ -269,3 +269,73 @@ describe("TargetVerificationPanel", () => {
     expect(screen.queryByText(/A second Lead or Admin approves it/)).not.toBeInTheDocument();
   });
 });
+
+describe("TargetVerificationPanel · verified and ready in one act", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const MANAGER = ["targets:read", "targets:verify", "targets:manage"];
+  const READY = "Mark it ready to scan once it is verified";
+
+  function serve() {
+    const sent: unknown[] = [];
+    stubApi((method, path, body) => {
+      if (path === "/targets/t1/verification") return INSTRUCTIONS;
+      if (path === "/targets/t1/attempts") return [];
+      if (method === "POST" && (path === "/targets/t1/verify/dns" || path === "/targets/t1/verify/letter/approve")) {
+        sent.push(body);
+        const ready = (body as { mark_ready?: boolean } | undefined)?.mark_ready !== false;
+        return target({ verification_status: "verified", status: ready ? "ready" : "draft" });
+      }
+      return undefined;
+    });
+    return sent;
+  }
+  const said = (title: string) => toastStore.getSnapshot().some((t) => t.title === title);
+
+  it("marks the target ready with the check, the box ticked from the start", async () => {
+    const sent = serve();
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: MANAGER });
+    expect(await screen.findByRole("checkbox", { name: READY })).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Check DNS record" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ mark_ready: true }]));
+    await vi.waitFor(() => expect(said("Ownership verified — ready to scan")).toBe(true));
+  });
+
+  it("verifies only, when the box is unticked, and says it is not ready yet", async () => {
+    const sent = serve();
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: MANAGER });
+    await userEvent.click(await screen.findByRole("checkbox", { name: READY }));
+    await userEvent.click(screen.getByRole("button", { name: "Check DNS record" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ mark_ready: false }]));
+    await vi.waitFor(() =>
+      expect(toastStore.getSnapshot()).toContainEqual(
+        expect.objectContaining({ title: "Ownership verified", description: "shop.example · not marked ready yet" }),
+      ),
+    );
+  });
+
+  it("asks the letter's approver the same", async () => {
+    const sent = serve();
+    renderApp(
+      <TargetVerificationPanel
+        target={{
+          ...target({ verification_status: "pending_review", verification_method: "signed_letter", letter_document_id: "d7" }),
+          can_approve_letter: true,
+        }}
+      />,
+      { permissions: MANAGER },
+    );
+    expect(await screen.findByRole("checkbox", { name: READY })).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Approve letter" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ mark_ready: true }]));
+  });
+
+  it("does not ask someone who may not mark targets ready", async () => {
+    const sent = serve();
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: ["targets:read", "targets:verify"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Check DNS record" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toBeUndefined();
+    expect(screen.queryByRole("checkbox", { name: READY })).not.toBeInTheDocument();
+  });
+});

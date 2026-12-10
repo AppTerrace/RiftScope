@@ -87,6 +87,7 @@ from app.schemas import (
     TargetUpdateIn,
     VerificationAttemptOut,
     VerificationInstructionsOut,
+    VerifyIn,
 )
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import attempt_out, target_out, target_row_out
@@ -1105,8 +1106,39 @@ def _mark_verified(target: Target, method: VerificationMethod, actor: User) -> N
     target.verified_by = actor.id
 
 
+def _ready_with_verification(db: Session, target: Target, actor: User, ip: str | None) -> None:
+    """Mark a target just verified ready, as `POST /targets/{id}/ready` would.
+
+    Only for someone who may mark targets ready, only from draft (a retired
+    target stays retired), and recorded as an act of its own.
+    """
+    if (
+        target.status != TargetStatus.DRAFT
+        or target.type == TargetType.MOBILE_APP
+        or not has_permission(actor.role, Permission.TARGETS_MANAGE)
+    ):
+        return
+    target.status = TargetStatus.READY
+    audit.record(
+        db,
+        actor=actor,
+        action="target.ready",
+        entity_type="target",
+        entity_id=target.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=ip,
+        details={"with": "verification"},
+    )
+
+
 def _run_check(
-    target_id: uuid.UUID, method: VerificationMethod, actor: User, db: DbSession, request: Request
+    target_id: uuid.UUID,
+    method: VerificationMethod,
+    actor: User,
+    db: DbSession,
+    request: Request,
+    mark_ready: bool = True,
 ) -> TargetOut:
     target = get_target_or_404(db, actor, target_id)
     _require_network_target(target)
@@ -1150,6 +1182,8 @@ def _run_check(
         ip=client_ip(request),
         details={"outcome": outcome, "detail": result.detail},
     )
+    if result.ok and mark_ready:
+        _ready_with_verification(db, target, actor, client_ip(request))
     db.commit()
     if not result.ok:
         raise HTTPException(422, result.detail)
@@ -1231,16 +1265,26 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
 
 @router.post("/targets/{target_id}/verify/dns", response_model=TargetOut)
 def verify_dns(
-    target_id: uuid.UUID, actor: TVerifier, db: DbSession, request: Request
+    target_id: uuid.UUID,
+    actor: TVerifier,
+    db: DbSession,
+    request: Request,
+    body: VerifyIn | None = None,
 ) -> TargetOut:
-    return _run_check(target_id, VerificationMethod.DNS_TXT, actor, db, request)
+    ready = body.mark_ready if body else True
+    return _run_check(target_id, VerificationMethod.DNS_TXT, actor, db, request, ready)
 
 
 @router.post("/targets/{target_id}/verify/well-known", response_model=TargetOut)
 def verify_well_known(
-    target_id: uuid.UUID, actor: TVerifier, db: DbSession, request: Request
+    target_id: uuid.UUID,
+    actor: TVerifier,
+    db: DbSession,
+    request: Request,
+    body: VerifyIn | None = None,
 ) -> TargetOut:
-    return _run_check(target_id, VerificationMethod.WELL_KNOWN, actor, db, request)
+    ready = body.mark_ready if body else True
+    return _run_check(target_id, VerificationMethod.WELL_KNOWN, actor, db, request, ready)
 
 
 @router.put("/targets/{target_id}/verify/letter", response_model=TargetOut)
@@ -1307,7 +1351,11 @@ def _require_independent_reviewer(
     "/targets/{target_id}/verify/letter/approve", response_model=TargetOut, dependencies=[HumanOnly]
 )
 def approve_letter(
-    target_id: uuid.UUID, actor: TVerifier, db: DbSession, request: Request
+    target_id: uuid.UUID,
+    actor: TVerifier,
+    db: DbSession,
+    request: Request,
+    body: VerifyIn | None = None,
 ) -> TargetOut:
     target = get_target_or_404(db, actor, target_id)
     if target.verification_status != VerificationStatus.PENDING_REVIEW:
@@ -1333,6 +1381,8 @@ def approve_letter(
         ip=client_ip(request),
         details={"document_id": str(target.letter_document_id)},
     )
+    if body is None or body.mark_ready:
+        _ready_with_verification(db, target, actor, client_ip(request))
     db.commit()
     return target_out(target)
 
@@ -1413,6 +1463,7 @@ def approve_shared_letter(
     actor: TVerifier,
     db: DbSession,
     request: Request,
+    body: VerifyIn | None = None,
 ) -> list[TargetOut]:
     """Approve a letter once for every target it covers that's awaiting review."""
     get_project_or_404(db, actor, project_id)
@@ -1452,6 +1503,8 @@ def approve_shared_letter(
             ip=ip,
             details={"document_id": str(document_id), "covers": len(targets)},
         )
+        if body is None or body.mark_ready:
+            _ready_with_verification(db, target, actor, ip)
     db.commit()
     return [target_out(t) for t in targets]
 

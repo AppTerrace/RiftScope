@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, FileCheck2, FileText, Globe, ScanLine, ShieldOff } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import {
+  Checkbox,
   Button,
   CopyField,
   Dialog,
@@ -40,6 +41,17 @@ function isIpHost(hostname: string): boolean {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.includes(":");
 }
 
+/** Ticked unless whoever verifies wants to open the target for scans later. */
+function ReadyToo({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  const id = useId();
+  return (
+    <div className="flex items-center gap-2 text-xs text-fg">
+      <Checkbox id={id} checked={checked} onCheckedChange={(v) => onChange(v === true)} />
+      <label htmlFor={id}>Mark it ready to scan once it is verified</label>
+    </div>
+  );
+}
+
 /** Proving the right to test this target: the check or letter, the second
  *  reviewer's approval, marking it ready, and every attempt so far. */
 export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) {
@@ -48,6 +60,16 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
   const canVerify = can("targets:verify");
   const canManage = can("targets:manage");
   const [revoking, setRevoking] = useState(false);
+  // Verifying is nearly always done in order to scan: ready in the same act,
+  // unless whoever verifies wants to open it later. Marking ready is a
+  // manager's act, so only a manager is asked.
+  const [readyToo, setReadyToo] = useState(true);
+  const withReady = canManage ? { mark_ready: readyToo } : undefined;
+  const verifiedToast = (title: string, t: Target) =>
+    toast(t.status === "ready" ? `${title} — ready to scan` : title, {
+      tone: "success",
+      description: t.status === "ready" ? target.hostname : `${target.hostname} · not marked ready yet`,
+    });
   // A range is many hosts: only a letter that names it speaks for all of them.
   const range = target.type === "network_range";
   const ipHost = isIpHost(target.hostname);
@@ -74,10 +96,10 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
   }
 
   const runCheck = useMutation({
-    mutationFn: (m: "dns" | "well-known") => api.post<Target>(`/targets/${target.id}/verify/${m}`),
-    onSuccess: () => {
+    mutationFn: (m: "dns" | "well-known") => api.post<Target>(`/targets/${target.id}/verify/${m}`, withReady),
+    onSuccess: (t) => {
       invalidate();
-      toast("Ownership verified", { tone: "success", description: target.hostname });
+      verifiedToast("Ownership verified", t);
     },
     onError: (e) => {
       // A failed check is still recorded as an attempt and moves the status to
@@ -95,10 +117,10 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
     onError: (e) => toast("Upload failed", { tone: "error", description: (e as ApiError).message }),
   });
   const approveLetter = useMutation({
-    mutationFn: () => api.post<Target>(`/targets/${target.id}/verify/letter/approve`),
-    onSuccess: () => {
+    mutationFn: () => api.post<Target>(`/targets/${target.id}/verify/letter/approve`, withReady),
+    onSuccess: (t) => {
       invalidate();
-      toast("Letter approved — ownership verified", { tone: "success" });
+      verifiedToast("Letter approved", t);
     },
     onError: (e) => toast("Can't approve", { tone: "error", description: (e as ApiError).message }),
   });
@@ -173,6 +195,7 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
                 </p>
                 <CopyField label="Record name" value={instructions.data?.dns_record_name ?? ""} />
                 <CopyField label="Record value" value={instructions.data?.dns_record_value ?? ""} />
+                {canManage && <ReadyToo checked={readyToo} onChange={setReadyToo} />}
                 <Button
                   variant="primary"
                   className="w-full"
@@ -187,6 +210,7 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
                 <p className="text-xs text-fg-muted">Serve this exact text at the URL below, then run the check.</p>
                 <CopyField label="File URL" value={instructions.data?.well_known_url ?? ""} />
                 <CopyField label="File contents" value={instructions.data?.well_known_body ?? ""} />
+                {canManage && <ReadyToo checked={readyToo} onChange={setReadyToo} />}
                 <Button
                   variant="primary"
                   className="w-full"
@@ -246,6 +270,11 @@ export function TargetVerificationPanel({ target }: { target: VerifiedTarget }) 
             )}
             {canVerify && (
               <>
+                {canManage && mayApprove && (
+                  <div className="mt-3">
+                    <ReadyToo checked={readyToo} onChange={setReadyToo} />
+                  </div>
+                )}
                 <Button
                   variant="primary"
                   size="sm"

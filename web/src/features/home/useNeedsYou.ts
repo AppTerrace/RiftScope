@@ -9,6 +9,7 @@ import { useApprovalItems } from "@/features/approvals/usePendingApprovals";
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { targetPath } from "@/lib/nav";
+import { targetState } from "@/lib/targetState";
 import type { FindingRow, FindingSummary, FindingViewCounts, Severity, SystemState } from "@/lib/types";
 import type { Pentest } from "@/lib/types_ext";
 import { useNow } from "@/lib/useNow";
@@ -311,6 +312,23 @@ export function useNeedsYou(): {
       action: "Review",
       to: "/approvals?kind=ai",
     });
+  }
+
+  // Verified, and left in draft by whoever verified it: nothing can be planned
+  // on it until someone who may marks it ready.
+  if (can("targets:manage")) {
+    const unready = (targets.data ?? []).filter((t) => targetState(t).key === "not_marked_ready");
+    if (unready.length > 0) {
+      const only = unready.length === 1 ? unready[0]! : null;
+      items.push({
+        id: "not-ready",
+        tone: "accent",
+        title: only ? `Mark ${targetName(only)} ready to scan` : `Mark ${fmt(unready.length)} verified targets ready to scan`,
+        detail: only ? "Verified · not marked ready, so it cannot be scanned yet" : listed(unready.map(targetName)),
+        action: only ? "Open" : "Open the list",
+        to: only ? `/targets/${only.id}?tab=settings` : "/targets?filter=not_scannable",
+      });
+    }
   }
 
   if (triageOn && v) {

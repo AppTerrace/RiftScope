@@ -661,9 +661,12 @@ export function LetterCard({ letter, waiting }: { letter: LetterReview; waiting?
     mutationFn: () => api.post<Target[]>(`/projects/${letter.project_id}/verify/letter/${letter.document_id}/approve`),
     onSuccess: (verified) => {
       refresh(qc);
+      // Approving marks them ready too; one that stayed in draft (a retired
+      // target, an approver who may not mark ready) is not called ready.
+      const ready = verified.every((t) => t.status === "ready");
       toast("Letter approved", {
         tone: "success",
-        description: `${plural(verified.length, "target")} verified: ${verified.map((t) => t.label || t.hostname).join(", ")}.`,
+        description: `${plural(verified.length, "target")} verified${ready ? " and ready to scan" : ""}: ${verified.map((t) => t.label || t.hostname).join(", ")}.`,
       });
     },
     onError: (e) => toast("Couldn't approve the letter", { tone: "error", description: failure(e) }),

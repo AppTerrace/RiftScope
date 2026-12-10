@@ -380,6 +380,15 @@ class TargetBulkRowOut(BaseModel):
     target_id: _uuid.UUID | None = None
 
 
+class VerifyIn(BaseModel):
+    """What goes with an act that verifies a target."""
+
+    # Ready to scan in the same act, unless it is switched off: verifying is
+    # nearly always done in order to scan, and a target left "verified, not
+    # ready" is the commonest reason a scan cannot be planned.
+    mark_ready: bool = True
+
+
 class TargetBulkOut(BaseModel):
     rows: list[TargetBulkRowOut]
     created: int

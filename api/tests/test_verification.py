@@ -416,3 +416,128 @@ def test_real_fetch_through_the_pinned_transport(vuln_server) -> None:
         0,
         verification.FETCH_FAILED,
     )
+
+
+# ── Verified and ready in one act ────────────────────────────────────────────
+
+
+def _dns_ok(monkeypatch) -> None:
+    monkeypatch.setattr(
+        verification,
+        "default_resolver",
+        FakeResolver({"_riftscope.api.example.test": ["riftscope-site-verification=TESTTOKEN"]}),
+    )
+
+
+def _ready_records(db, target) -> list[dict]:
+    from sqlalchemy import select
+
+    from app.models import AuditLog
+
+    return [
+        row.details
+        for row in db.scalars(
+            select(AuditLog).where(
+                AuditLog.action == "target.ready", AuditLog.target_id == target.id
+            )
+        )
+    ]
+
+
+def test_a_check_that_verifies_marks_the_target_ready(
+    client, make_user, login, make_target, monkeypatch, db
+) -> None:
+    target = make_target(verified=False)
+    _dns_ok(monkeypatch)
+    login(make_user(Role.LEAD))
+    r = client.post(f"/api/targets/{target.id}/verify/dns")
+    assert r.status_code == 200
+    assert r.json()["verification_status"] == "verified"
+    assert r.json()["status"] == "ready"
+    # Recorded as an act of its own, and as made with the verification.
+    assert _ready_records(db, target) == [{"with": "verification"}]
+
+
+def test_a_check_leaves_the_target_in_draft_when_asked_to(
+    client, make_user, login, make_target, monkeypatch, db
+) -> None:
+    target = make_target(verified=False)
+    _dns_ok(monkeypatch)
+    login(make_user(Role.LEAD))
+    r = client.post(f"/api/targets/{target.id}/verify/dns", json={"mark_ready": False})
+    assert r.status_code == 200
+    assert r.json()["verification_status"] == "verified"
+    assert r.json()["status"] == "draft"
+    assert _ready_records(db, target) == []
+    # Marking it ready is then its own act, as before.
+    assert client.post(f"/api/targets/{target.id}/ready").json()["status"] == "ready"
+
+
+def test_a_failed_check_marks_nothing_ready(
+    client, make_user, login, make_target, monkeypatch, db
+) -> None:
+    target = make_target(verified=False)
+    monkeypatch.setattr(verification, "default_resolver", FakeResolver({}))
+    login(make_user(Role.LEAD))
+    assert client.post(f"/api/targets/{target.id}/verify/dns").status_code == 422
+    db.refresh(target)
+    assert target.status == "draft"
+    assert _ready_records(db, target) == []
+
+
+def test_a_retired_target_is_verified_but_stays_retired(
+    client, make_user, login, make_target, monkeypatch, db
+) -> None:
+    target = make_target(verified=False)
+    target.status = "retired"
+    db.commit()
+    _dns_ok(monkeypatch)
+    login(make_user(Role.LEAD))
+    r = client.post(f"/api/targets/{target.id}/verify/dns")
+    assert r.status_code == 200
+    assert r.json()["status"] == "retired"
+
+
+def test_approving_a_letter_marks_its_target_ready_unless_asked_not_to(
+    client, make_user, make_target, make_project, db
+) -> None:
+    lead_a = make_user(Role.LEAD, email="lead.a@example.test")
+    lead_b = make_user(Role.LEAD, email="lead.b@example.test")
+    project = make_project(status="active")
+    t1 = make_target(project=project, created_by=lead_a)
+    t1.base_url, t1.hostname = "https://www.example.test", "www.example.test"
+    db.commit()
+    t2 = make_target(project=project, created_by=lead_a)
+
+    a, b = _session_for(lead_a), _session_for(lead_b)
+    for t in (t1, t2):
+        assert (
+            a.put(f"/api/targets/{t.id}/verify/letter", files={"file": _pdf()}).status_code == 200
+        )
+    r = b.post(f"/api/targets/{t1.id}/verify/letter/approve")
+    assert r.status_code == 200 and r.json()["status"] == "ready"
+    r = b.post(f"/api/targets/{t2.id}/verify/letter/approve", json={"mark_ready": False})
+    assert r.status_code == 200
+    assert r.json()["verification_status"] == "verified" and r.json()["status"] == "draft"
+
+
+def test_approving_a_shared_letter_marks_every_target_ready(
+    client, make_user, make_target, make_project, db
+) -> None:
+    lead_a = make_user(Role.LEAD, email="lead.a@example.test")
+    lead_b = make_user(Role.LEAD, email="lead.b@example.test")
+    project = make_project(status="active")
+    t1 = make_target(project=project, created_by=lead_a)
+    t1.base_url, t1.hostname = "https://www.example.test", "www.example.test"
+    db.commit()
+    t2 = make_target(project=project, created_by=lead_a)
+    r = _session_for(lead_a).put(
+        f"/api/projects/{project.id}/verify/letter",
+        files={"file": _pdf()},
+        data={"target_ids": [str(t1.id), str(t2.id)]},
+    )
+    doc_id = r.json()[0]["letter_document_id"]
+    r = _session_for(lead_b).post(f"/api/projects/{project.id}/verify/letter/{doc_id}/approve")
+    assert r.status_code == 200
+    assert {t["status"] for t in r.json()} == {"ready"}
+    assert _ready_records(db, t1) == [{"with": "verification"}]
