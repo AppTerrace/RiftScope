@@ -1,11 +1,12 @@
 /* One New scan flow, from anywhere (Home, the Scans page, a target's page
    and its Runs tab, the command palette): what to test, its settings, then
    the plan to review and send. Sending is not running: the plan waits in
-   Approvals until someone approves it. */
+   Approvals until someone approves it. Where the policy leaves a plan to one
+   approver, the person who just read it may approve it on the last step. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, Route, Search, ShieldAlert } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Play, Route, Search, ShieldAlert } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import {
   Badge,
@@ -37,7 +38,10 @@ import type { Project, Scan, SystemState, Target } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import type { ScanPlanPreview, ScanScheduleBody } from "@/lib/types_scans";
 import { TimeZoneSelect } from "@/features/targets/TimeZoneSelect";
+import { planFacts } from "./planFacts";
 import { PlanNotesSection, PlanSummary } from "./PlanSummary";
+import { approvedToast } from "./queue";
+import { ChangingPlanConfirm } from "./ScanActions";
 import { PlanRefusal, ScanSettingsForm } from "./ScanSettingsForm";
 import { useScanForm, type ScanForm } from "./useScanForm";
 import { nameOf, targetTitle, whoCanAllow, type Person } from "./scanWords";
@@ -613,9 +617,12 @@ function ReviewAndSend({
   onDone: () => void;
 }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { can } = useAuth();
   const ent = useEntitlements();
   const people = usePeople();
   const target = form.target;
+  const [confirming, setConfirming] = useState(false);
   const [repeat, setRepeat] = useState<Repeat>("never");
   const [time, setTime] = useState("02:00");
   // The reader's own zone: 02:00 means 02:00 where they are.
@@ -641,6 +648,11 @@ function ReviewAndSend({
   const policy = form.settings?.settings.second_approver ?? "off";
   // A schedule is never destructive: the policy's "destructive" leaves it to one approver.
   const secondPerson = repeating ? policy === "always" : !!preview.plan.second_approver_required;
+  // One person may ask and approve where the policy leaves it to one approver:
+  // then the plan just read is approved here, not found again in Approvals.
+  // A schedule is approved where its runs are listed, never from here.
+  const mayApprove = !repeating && !secondPerson && can("scans:run");
+  const changes = planFacts(preview.plan, preview.destructive).changes;
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["scans"] });
@@ -665,6 +677,35 @@ function ReviewAndSend({
     },
     onError: (e) => toast("Couldn't send it", { tone: "error", description: (e as ApiError).message }),
   });
+  // Two requests, as from Approvals: the plan is recorded as asked for, then
+  // as approved, both under this person's name.
+  const run = useMutation({
+    mutationFn: async () => {
+      const plan = await api.post<Scan>(`/targets/${target.id}/scans`, { ...form.body(), note: note.trim() });
+      try {
+        return { scan: await api.post<Scan>(`/scans/${plan.id}/approve`, {}), refused: null };
+      } catch (e) {
+        // The plan exists: it waits in Approvals, with the reason said here.
+        return { scan: plan, refused: (e as ApiError).message };
+      }
+    },
+    onSuccess: ({ scan, refused }) => {
+      refresh();
+      if (refused === null) {
+        const { title, description } = approvedToast(scan);
+        toast(title, { tone: "success", description });
+      } else {
+        toast("Sent for approval, not approved", { tone: "error", description: refused });
+      }
+      setConfirming(false);
+      onDone();
+      navigate(`/scans/${scan.id}`);
+    },
+    onError: (e) => {
+      setConfirming(false);
+      toast("Couldn't send it", { tone: "error", description: (e as ApiError).message });
+    },
+  });
 
   return (
     <DialogContent
@@ -676,15 +717,32 @@ function ReviewAndSend({
           <Button size="sm" onClick={onBack}>
             <ArrowLeft /> Back
           </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            loading={send.isPending}
-            disabled={blocked}
-            onClick={() => send.mutate()}
-          >
-            <Check /> Send for approval
-          </Button>
+          {mayApprove ? (
+            <>
+              <Button size="sm" loading={send.isPending} disabled={run.isPending} onClick={() => send.mutate()}>
+                <Check /> Send for someone else to approve
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={run.isPending && !confirming}
+                disabled={send.isPending}
+                onClick={() => (changes.length > 0 ? setConfirming(true) : run.mutate())}
+              >
+                <Play /> Approve and run
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant="primary"
+              loading={send.isPending}
+              disabled={blocked}
+              onClick={() => send.mutate()}
+            >
+              <Check /> Send for approval
+            </Button>
+          )}
         </>
       }
     >
@@ -697,7 +755,9 @@ function ReviewAndSend({
           </h3>
           <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-fg">
             {secondPerson ? "A second person approves it: not you" : "One approver, who may be you"}
-            <span className="text-xs text-fg-muted">· it waits in Approvals</span>
+            <span className="text-xs text-fg-muted">
+              {mayApprove ? "· approve it here, or send it to Approvals" : "· it waits in Approvals"}
+            </span>
             <InfoTip label="About the approval policy">
               <p>
                 {policy === "always"
@@ -707,6 +767,7 @@ function ReviewAndSend({
                     : "One approver per plan, who may be the person who asked."}
               </p>
               <p>Anyone who runs scans may approve. Nothing is sent before then.</p>
+              {mayApprove && <p>The audit log records who asked and who approved, also when both are you.</p>}
               <p>The policy is set in Admin › Scan configuration{deciders(people.data)}.</p>
             </InfoTip>
           </p>
@@ -804,6 +865,19 @@ function ReviewAndSend({
 
         <PlanNotesSection notes={preview.plan.notes ?? []} />
       </div>
+      {confirming && (
+        <ChangingPlanConfirm
+          changes={changes}
+          context={{
+            target: targetTitle(target),
+            project: form.project?.name,
+            windowEnd: form.project?.window_end,
+          }}
+          pending={run.isPending}
+          onCancel={() => setConfirming(false)}
+          onRun={() => run.mutate()}
+        />
+      )}
     </DialogContent>
   );
 }
