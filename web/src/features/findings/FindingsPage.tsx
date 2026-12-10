@@ -28,6 +28,7 @@ import { useQueryState, useUrlText } from "@/lib/useQueryState";
 import type { SortState } from "@/lib/useSort";
 import { BulkBar } from "./BulkBar";
 import { exportFindingsCsv } from "./bulk";
+import { FindingDrafts } from "./FindingDrafts";
 import { FindingsTable } from "./FindingsTable";
 import { FINDING_SORT_DESC_FIRST, type FindingSortKey } from "./findingSort";
 import { findingPath } from "./lifecycle";
@@ -302,6 +303,8 @@ function FindingsQueue() {
       </PageHeader>
       <TabsContent value={view}>
         <PageBody className="space-y-3">
+          {/* What an assistant wrote down for this person, above the findings it is not yet among. */}
+          {!client && <FindingDrafts />}
           <div className="flex flex-wrap items-center gap-2">
             <div className="w-full sm:w-72">
               <SearchInput
