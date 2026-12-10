@@ -1,7 +1,7 @@
 // Types for the platform features: API tokens, notifications, scan
 // configuration history, false-positive rules and issue-tracker sync.
 
-import type { Finding } from "./types";
+import type { Finding, Severity } from "./types";
 
 export type ApiTokenStatus = "active" | "expired" | "revoked";
 
@@ -176,4 +176,60 @@ export interface TrackerSyncResult {
   moved_to_fix_claimed: number;
   comments_posted: number;
   errors: number;
+}
+
+// ── Agent access ─────────────────────────────────────────────────────────
+
+/** One tool an agent's client is offered: it reads, or it prepares work a
+ *  person decides on. */
+export interface AgentTool {
+  name: string;
+  title: string;
+  kind: "read" | "propose";
+  /** The permission its caller needs, as the page it stands for needs it. */
+  permission: string;
+}
+
+/** GET /system/agent-access. */
+export interface AgentAccess {
+  /** What an administrator saved. */
+  enabled: boolean;
+  /** Whether the endpoint answers now. */
+  on: boolean;
+  /** Why the server holds it off whatever is saved ("" when it does not). */
+  held_off: string;
+  licensed: boolean;
+  /** The endpoint's path on this installation's address. */
+  endpoint: string;
+  calls_per_minute: number;
+  updated_at: string | null;
+  updated_by_name: string;
+  tools: AgentTool[];
+}
+
+/** A finding written through an agent, waiting for its owner to confirm or
+ *  discard it (GET /finding-drafts). It is not a finding until confirmed. */
+export interface FindingDraft {
+  id: string;
+  project_id: string;
+  project_name: string;
+  target_id: string;
+  target_label: string;
+  target_hostname: string;
+  /** The first characters of the API token it was written with. */
+  via_token: string;
+  created_at: string;
+  title: string;
+  description: string;
+  severity: Severity;
+  confidence: string;
+  cwe: string;
+  cve: string;
+  owasp_category: string;
+  endpoint: string;
+  param: string;
+  evidence: string;
+  steps_to_reproduce: string;
+  impact: string;
+  tester_remediation: string;
 }

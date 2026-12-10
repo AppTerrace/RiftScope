@@ -417,6 +417,68 @@ shown. A finding it led to says so in its description. What it suspected
 and nothing could check is listed under next steps, for you to test by hand.
 An administrator can read every step.
 
+## Connecting an assistant
+
+Off unless an administrator switches it on.
+
+**What it is.** RiftScope answers the Model Context Protocol (MCP), so an
+assistant you already work with, such as Claude Code or the one in your
+editor, can read what you may read and prepare work for you. It signs in
+with one of your API tokens and acts as you, with your role. What a tool
+returns goes to the model of whoever connects: connect only an assistant
+your Rules of Engagement allow to see the results.
+
+**Setting it up.**
+
+1. An administrator turns on **Admin → Agent access**. The page shows the
+   address, `https://<your RiftScope>/api/mcp`, and a configuration to copy.
+2. Make a token: your name at the top right → **API tokens**. A read-only
+   token gives the assistant the tools that read and none that propose.
+3. Give the assistant the address and the token. In Claude Code:
+
+   ```
+   claude mcp add --transport http riftscope https://<your RiftScope>/api/mcp \
+     --header "Authorization: Bearer rs_…"
+   ```
+
+   Another client takes the configuration the page shows, in its own
+   settings file.
+
+Revoking the token ends the access at once. A client viewer's token is
+refused.
+
+**What it can do.** Read projects, targets, findings with their evidence and
+fix advice, scans and pentest rounds, coverage, what the scans learned of a
+target, its approved functions, the difference between two scans, and the
+proposals that wait. And prepare three things, each of which a person
+decides in RiftScope:
+
+| It can | Which ends as |
+|---|---|
+| Plan a scan of a target, from a profile or a saved preset | A plan in **Approvals**, like any other |
+| Ask one of the AI agents for a proposal | A proposal under **Admin → AI agents** |
+| Write down something you found by hand | A draft on **Findings**, shown only to you |
+
+A draft is not a finding. It is in no list, count or report until you open
+it, read it and confirm it; it then becomes a finding you added by hand.
+Discarding it throws it away.
+
+**What it cannot do.** Approve or reject anything, verify ownership, read or
+set a target's credentials, authorize destructive tests or a port scan, stop
+all scans, change users, tokens, the license or the scan configuration, or
+release a report. Those stay with a signed-in person.
+
+**Text from a target.** Evidence can hold words somebody put on a page to
+steer the assistant that reads them. RiftScope masks secrets in such text
+and hands it over apart from its own words, in fields marked as untrusted.
+An assistant can still be misled by it: read what it concludes as you would
+read a note from a stranger.
+
+**What is recorded.** Every tool call is in the audit log with your name,
+the first characters of the token, the tool and what it was about. The
+oversight record (**Admin → AI agents** → Oversight record) lists the calls
+beside the proposals.
+
 ## The application's design document
 
 A scan sees what an application does. Its design document (an FSD) says what

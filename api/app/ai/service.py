@@ -823,7 +823,13 @@ def oversight(db: Session, *, days: int) -> list[dict]:
     """One row per proposal made in the last ``days`` days, newest first: who
     asked, which model answered and where it ran, how much was masked before
     it, and who decided what, when. The record of human oversight an auditor
-    asks for; it holds no proposal content beyond the title."""
+    asks for; it holds no proposal content beyond the title.
+
+    And one row per answer an agent tool gave to an outside agent
+    (app/agent_tools/record.py): what left through an agent stands beside
+    what left to a hosted model."""
+    from app.agent_tools import record as agent_record
+
     since = datetime.now(UTC) - timedelta(days=days)
     rows = db.execute(
         select(AiProposal, Project.name)
@@ -832,7 +838,7 @@ def oversight(db: Session, *, days: int) -> list[dict]:
         .order_by(AiProposal.created_at.desc(), AiProposal.id)
         .limit(OVERSIGHT_MAX)
     ).all()
-    out = []
+    out: list[dict] = []
     for p, project_name in rows:
         redaction = {k: _count(v) for k, v in (p.redaction or {}).items()}
         took = (
@@ -842,11 +848,12 @@ def oversight(db: Session, *, days: int) -> list[dict]:
         )
         out.append(
             {
-                "id": p.id,
+                "id": str(p.id),
+                "source": "proposal",
                 "created_at": p.created_at,
-                "agent": p.agent,
+                "agent": AgentKind(p.agent).value,
                 "subject_type": p.subject_type,
-                "subject_id": p.subject_id,
+                "subject_id": str(p.subject_id),
                 "project": project_name or "",
                 "title": p.title,
                 "mode": p.mode,
@@ -855,7 +862,8 @@ def oversight(db: Session, *, days: int) -> list[dict]:
                 "masked": sum(redaction.values()),
                 "masked_kinds": ", ".join(f"{k}: {v}" for k, v in sorted(redaction.items()) if v),
                 "requested_by": _person(p.creator),
-                "status": p.status,
+                "via_token": "",
+                "status": ProposalStatus(p.status).value,
                 "decided_by": _person(p.reviewer),
                 "decided_at": p.reviewed_at,
                 "minutes_to_decision": None if took is None else round(took, 1),
@@ -863,7 +871,9 @@ def oversight(db: Session, *, days: int) -> list[dict]:
                 "applied_as": p.apply_ref,
             }
         )
-    return out
+    out += agent_record.oversight_rows(db, since=since, limit=OVERSIGHT_MAX)
+    out.sort(key=lambda row: row["created_at"], reverse=True)
+    return out[:OVERSIGHT_MAX]
 
 
 def _person(user: User | None) -> str:

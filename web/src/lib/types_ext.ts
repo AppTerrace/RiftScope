@@ -47,6 +47,7 @@ export type Feature =
   | "scan.destructive"
   | "scan.schedules"
   | "api_tokens"
+  | "agent_access"
   | "notifications"
   | "content.updates"
   | "focus"
@@ -532,11 +533,15 @@ export interface AiBatchResult {
   stopped: string;
 }
 
-/** One proposal in the record of human oversight. */
+/** One row in the record of human oversight: a proposal of RiftScope's own
+ *  agents, or one tool call an outside assistant made through agent access. */
 export interface AiOversightRow {
   id: string;
+  /** "agent_access" for a tool call through agent access. */
+  source?: "proposal" | "agent_access";
   created_at: string;
-  agent: AgentKind;
+  /** The agent that proposed; for agent access, the tool that was called. */
+  agent: string;
   subject_type: string;
   subject_id: string;
   project: string;
@@ -547,7 +552,10 @@ export interface AiOversightRow {
   masked: number;
   masked_kinds: string;
   requested_by: string;
-  status: ProposalStatus;
+  /** The first characters of the API token a tool call was made with. */
+  via_token?: string;
+  /** A tool call is "read", or "proposed" where it left something a person decides. */
+  status: ProposalStatus | "read" | "proposed";
   decided_by: string;
   decided_at: string | null;
   minutes_to_decision: number | null;

@@ -184,6 +184,35 @@ describe("AiConsolePage · oversight record", () => {
     expect(line).toContain("\"'=HYPERLINK(\"\"http://evil.test\"\")\"");
   });
 
+  it("lists what an outside assistant read or proposed through agent access, with the token", () => {
+    const call: AiOversightRow = {
+      ...row,
+      id: "agent-41",
+      source: "agent_access",
+      agent: "get_finding",
+      title: "",
+      mode: "agent_access",
+      model: "",
+      masked: 2,
+      masked_kinds: "jwt: 2",
+      via_token: "rs_ab12cd",
+      status: "read",
+      decided_by: "",
+      decided_at: null,
+      minutes_to_decision: null,
+      decision_note: "",
+    };
+    const [header, read, proposed] = oversightCsv([call, { ...call, id: "agent-42", agent: "plan_scan", status: "proposed" }])
+      .trimEnd()
+      .split("\r\n");
+    expect(header!.endsWith("Proposal ID,API token")).toBe(true);
+    expect(read).toContain("get_finding,");
+    expect(read).toContain("Ana,the model of whoever connected (agent access),,yes,2,jwt: 2,Nothing to decide (read),");
+    expect(read!.endsWith("agent-41,rs_ab12cd")).toBe(true);
+    expect(proposed).toContain("plan_scan,");
+    expect(proposed).toContain("Decided where it waits");
+  });
+
   it("is offered to whoever reads the audit log, for the period on screen", async () => {
     const { calls } = consoleApi((_m, path) => (path.startsWith("/ai/oversight") ? [row] : undefined));
     const saved: Blob[] = [];

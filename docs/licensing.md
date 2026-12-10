@@ -57,6 +57,7 @@ Each gated capability has a stable key. RiftScope's matrix is `api/app/entitleme
 | `scan.destructive` | Destructive-testing authorization and destructive scans | | ✓ | ✓ | ✓ |
 | `scan.schedules` | Scheduled scans | | ✓ | ✓ | ✓ |
 | `api_tokens` | Creating API tokens | | ✓ | ✓ | ✓ |
+| `agent_access` | Agent access: turning it on, and every request to its endpoint (`/api/mcp`) | | ✓ | ✓ | ✓ |
 | `notifications` | Creating and changing notification channels | | ✓ | ✓ | ✓ |
 | `content.updates` | Importing definition bundles | | ✓ | ✓ | ✓ |
 | `focus` | Spec documents, function catalogs, Focus scans | | | ✓ | ✓ |

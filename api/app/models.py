@@ -2126,6 +2126,66 @@ class AiSettingsRow(Base):
     )
 
 
+class AgentAccessSettingsRow(Base):
+    """Single-row store for the Agent access switch (app/agent_access.py):
+    whether an outside agent may read and propose through the Model Context
+    Protocol endpoint, and who set it last. No row is the same as off."""
+
+    __tablename__ = "agent_access_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_agent_access_settings_single"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1, autoincrement=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class FindingDraft(Base):
+    """Something a tester found by hand, written down through an agent
+    (app/agent_tools, ``draft_finding``). It is not a finding: no list,
+    count, report or notification reads this table. Its owner reads it and
+    confirms it, which makes the manual finding a person would have typed, or
+    discards it (app/routers/finding_drafts.py).
+
+    ``payload`` is the body a manual finding takes (``ManualFindingIn``),
+    checked when the draft was written."""
+
+    __tablename__ = "finding_drafts"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Whose draft it is: the person whose token the agent used.
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The display prefix of that token (never the token), and which front
+    # of the tool layer wrote it.
+    via_token: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    front: Mapped[str] = mapped_column(String(16), nullable=False, default="mcp")
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # pending | confirmed | discarded
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", index=True)
+    # The finding it became, once confirmed.
+    finding_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("findings.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class SystemState(Base):
     """Single-row operational state. Currently the global scanning kill switch."""
 

@@ -40,6 +40,9 @@ const OfflinePage = lazyPage(() => import("@/features/system/OfflinePage").then(
 const ReportIdentityPage = lazyPage(() =>
   import("@/features/reports/ReportIdentityPage").then((m) => m.ReportIdentityPage),
 );
+const AgentAccessPage = lazyPage(() =>
+  import("@/features/system/AgentAccessPage").then((m) => m.AgentAccessPage),
+);
 const SystemCheckPage = lazyPage(() =>
   import("@/features/system/SystemCheckPage").then((m) => m.SystemCheckPage),
 );
@@ -251,6 +254,14 @@ export function App() {
             element={
               <ProtectedRoute permission="system:manage">
                 <ReportIdentityPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="agent-access"
+            element={
+              <ProtectedRoute permission="system:manage">
+                <AgentAccessPage />
               </ProtectedRoute>
             }
           />

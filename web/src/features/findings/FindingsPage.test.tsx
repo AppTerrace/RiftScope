@@ -661,3 +661,50 @@ describe("FindingsPage · New finding from its address", () => {
     expect(screen.getByTestId("where")).toHaveTextContent(/^\/findings$/);
   });
 });
+
+describe("FindingsPage · Drafts written through an agent", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const DRAFT = {
+    id: "d1",
+    title: "Order of another customer can be read",
+    severity: "high",
+    project_name: "Shop pentest",
+    target_label: "Shop",
+    target_hostname: "shop.example",
+    via_token: "rs_ab12cd",
+    created_at: "2026-12-10T09:00:00Z",
+  };
+
+  function stub(): string[] {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        asked.push(url);
+        return url === "/api/finding-drafts"
+          ? new Response(JSON.stringify([DRAFT]), { headers: json })
+          : serve(FINDINGS, url);
+      }),
+    );
+    return asked;
+  }
+
+  it("shows the reader's drafts above the findings, and counts them in no view", async () => {
+    stub();
+    renderPage();
+    const drafts = await screen.findByRole("region", { name: "Drafts written through an agent" });
+    expect(within(drafts).getByText("Order of another customer can be read")).toBeInTheDocument();
+    await screen.findByText("Known-vulnerable Apache");
+    expect(titles()).not.toContain("Order of another customer can be read");
+    expect(screen.getByRole("tab", { name: /Open work/ })).toHaveTextContent("2");
+  });
+
+  it("asks for no drafts for a client viewer, who can have none", async () => {
+    const asked = stub();
+    renderPage("/findings", { permissions: ["findings:read"], user: { id: "u-client", role: "ClientViewer" } as Me });
+    await screen.findByText("Known-vulnerable Apache");
+    expect(asked).not.toContain("/api/finding-drafts");
+    expect(screen.queryByRole("region", { name: "Drafts written through an agent" })).not.toBeInTheDocument();
+  });
+});

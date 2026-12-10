@@ -82,6 +82,10 @@ services:
       RS_SMTP_IMPLICIT_TLS: ${RS_SMTP_IMPLICIT_TLS:-}
       RS_NOTIFY_ALLOW_HTTP: ${RS_NOTIFY_ALLOW_HTTP:-false}
       RS_NOTIFY_ALLOW_PRIVATE: ${RS_NOTIFY_ALLOW_PRIVATE:-false}
+      # Agent access (Admin → Agent access). Blank: the switch on that page
+      # decides. false: held off whatever the page says.
+      RS_MCP_ENABLED: ${RS_MCP_ENABLED:-}
+      RS_MCP_CALLS_PER_MINUTE: ${RS_MCP_CALLS_PER_MINUTE:-60}
       # Scans, and the deep analysis of uploaded APKs, run in the `worker`
       # service below: this process only queues them, so restarting the api
       # does not end a scan.
