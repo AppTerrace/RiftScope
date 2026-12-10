@@ -1205,6 +1205,47 @@ def _totality(dataset: dict, lang: str) -> str:
     )
 
 
+def _untested(dataset: dict, lang: str) -> str:
+    """The places no test got through at, which the method counts: how many
+    by reason, then the places themselves — as many as the dataset lists,
+    and how many more there are. Absent where every known place was
+    tested, and where no scan kept a ledger."""
+    held = (dataset.get("coverage") or {}).get("places_untested") or {}
+    if not held.get("total"):
+        return ""
+    reasons = "".join(
+        f'<tr><td>{_e(row["why"])}</td><td class="num">{row["n"]:,}</td></tr>'
+        for row in held["by_reason"]
+    )
+    places = "".join(
+        f'<tr><td><div class="ref host">{_e(p["method"])} {_e(p["path"])}</div>'
+        f'<div class="loc">{_e(p["target"])}</div></td>'
+        f'<td><span class="mono">{_e(p["name"])}</span><div class="loc">{_e(p["kind"])}</div></td>'
+        f"<td>{_e(t(lang, 'untested.state.' + (p['state'] or 'none')))}</td>"
+        f"<td>{_e(p['why'])}</td></tr>"
+        for p in held["places"]
+    )
+    more = (
+        f'<p class="note">{_e(t(lang, "untested.more", n=held["more"]))}</p>'
+        if held["more"]
+        else ""
+    )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec("", t(lang, "sec.untested"), _plural(lang, held["total"], "n.place"))
+        + f'<p class="note">{_e(t(lang, "untested.text"))}</p>'
+        f'<div class="tw"><table class="tbl"><thead><tr>'
+        f"<th>{_e(t(lang, 'untested.col.reason'))}</th>"
+        f"<th class='num'>{_e(t(lang, 'untested.col.places'))}</th></tr></thead>"
+        f"<tbody>{reasons}</tbody></table></div>"
+        f'<div class="tw" style="margin-top:12px"><table class="tbl"><thead><tr>'
+        f"<th>{_e(t(lang, 'untested.col.where'))}</th><th>{_e(t(lang, 'untested.col.place'))}</th>"
+        f"<th>{_e(t(lang, 'untested.col.state'))}</th>"
+        f"<th>{_e(t(lang, 'untested.col.reason'))}</th></tr></thead>"
+        f"<tbody>{places}</tbody></table></div>" + more
+    )
+
+
 def _acceptances(dataset: dict, lang: str) -> str:
     """Who accepted which risk and in what capacity, as recorded; on whose
     behalf only where that was recorded. Absent where no risk is accepted."""
@@ -1798,6 +1839,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + _sec("02", t(lang, "sec.coverage"), _plural(lang, len(dataset["targets"]), "n.target"))
         + _coverage(dataset, lang)
         + _totality(dataset, lang)
+        + _untested(dataset, lang)
         + '<div class="sec-gap"></div>'
         + _sec("03", t(lang, "sec.index"), n_findings)
         + _summary_cards(dataset, lang)
