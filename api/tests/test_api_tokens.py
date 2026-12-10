@@ -325,6 +325,10 @@ HUMAN_ONLY = {
     # signed in: the agent that wrote it holds a token and cannot.
     ("POST", "/api/finding-drafts/{draft_id}/confirm"),
     ("POST", "/api/finding-drafts/{draft_id}/discard"),
+    # The sample project is the one project that can be scanned with no RoE and
+    # no ownership proof: a person makes it and a person removes it.
+    ("POST", "/api/sample"),
+    ("DELETE", "/api/sample"),
 }
 
 
