@@ -12,7 +12,6 @@ import {
   Select,
   SelectContent,
   SelectItem,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui";
@@ -23,10 +22,9 @@ import { zoneName } from "@/lib/format";
 import { CRITICALITY } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Criticality, Organization, Project, User } from "@/lib/types";
+import { OrganizationBox } from "./OrganizationBox";
+import { nearOrganization, sameOrganization } from "./organizationNames";
 import { inWords, toLocalInput, windowProblem } from "./readiness";
-
-// The organization picker's last item: add one here, for whoever may.
-const NEW_ORG = "__new__";
 
 /** Who to ask for an organization that is not listed: the active Admins by
  *  name ("Maya Okafor (Admin)"), or an Admin. */
@@ -74,7 +72,8 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
   const [form, setForm] = useState(() => {
     const now = new Date();
     return {
-      organization_id: "",
+      // The organization by name: one that is listed, or a new one.
+      organization: "",
       name: "",
       description: "",
       pic: "",
@@ -83,68 +82,79 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
       window_end: toLocalInput(new Date(now.getTime() + 7 * 864e5)),
     };
   });
-  // The name of an organization being added here; null while picking one.
-  const [newOrg, setNewOrg] = useState<string | null>(null);
+  const [listOpen, setListOpen] = useState(false);
+  // A new name close to a listed one is asked about once, before it is made.
+  const [askingNear, setAskingNear] = useState(false);
   const noOrgs = orgs.data?.length === 0;
-  const adding = canOrgs && (newOrg !== null || noOrgs);
-
-  const addOrg = useMutation({
-    mutationFn: (name: string) => api.post<Organization>("/organizations", { name }),
-    onSuccess: (o) => {
-      qc.setQueryData<Organization[]>(["organizations"], (list) =>
-        [...(list ?? []), o].sort((a, b) => a.name.localeCompare(b.name)),
-      );
-      void qc.invalidateQueries({ queryKey: ["organizations"] });
-      setForm((f) => ({ ...f, organization_id: o.id }));
-      setNewOrg(null);
-      toast(`${o.name} added`, { tone: "success" });
-    },
-  });
-  const orgName = (newOrg ?? "").trim();
+  const orgName = form.organization.trim();
+  const listed = sameOrganization(orgName, orgs.data ?? []);
+  // What is typed is not listed: a new organization, made with the project.
+  const newOrg = canOrgs && !!orgName && !listed && !orgs.isPending;
+  const near = newOrg ? nearOrganization(orgName, orgs.data ?? []) : null;
 
   const create = useMutation({
-    mutationFn: () =>
-      api.post<Project>("/projects", {
-        organization_id: form.organization_id,
+    mutationFn: async (use?: Organization) => {
+      let org = use ?? listed;
+      let added: Organization | null = null;
+      if (!org) {
+        org = added = await api.post<Organization>("/organizations", { name: orgName });
+        // It exists from here on, whatever becomes of the project.
+        const made = added;
+        qc.setQueryData<Organization[]>(["organizations"], (list) =>
+          [...(list ?? []), made].sort((a, b) => a.name.localeCompare(b.name)),
+        );
+        void qc.invalidateQueries({ queryKey: ["organizations"] });
+      }
+      const project = await api.post<Project>("/projects", {
+        organization_id: org.id,
         name: form.name.trim(),
         description: form.description.trim(),
         pic: form.pic.trim(),
         criticality: form.criticality,
         window_start: new Date(form.window_start).toISOString(),
         window_end: new Date(form.window_end).toISOString(),
-      }),
-    onSuccess: (e) => {
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-      toast(`${e.name} created as draft`, {
-        tone: "success",
-        description: "Upload the signed RoE, then activate it.",
       });
-      onCreated(e);
+      return { project, added };
+    },
+    onSuccess: ({ project, added }) => {
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+      toast(`${project.name} created as draft`, {
+        tone: "success",
+        description: added
+          ? `“${added.name}” was added. Upload the signed RoE, then activate the project.`
+          : "Upload the signed RoE, then activate it.",
+      });
+      onCreated(project);
     },
   });
 
   const windowError = windowProblem(form.window_start, form.window_end);
   // Why Create is not available yet, said beside it.
-  const blocker = !form.organization_id
-    ? adding
-      ? orgName
-        ? `Add “${orgName}” first: press Add`
-        : "Name the organization, then Add"
+  const blocker = !orgName
+    ? canOrgs
+      ? "Name the organization"
       : "Pick an organization"
-    : !form.name.trim()
-      ? "Name the project"
-      : null;
+    : !listed && !newOrg
+      ? orgs.isPending
+        ? "Loading the organizations"
+        : "No organization by that name"
+      : !form.name.trim()
+        ? "Name the project"
+        : null;
   // Something typed that closing would throw away.
   const dirty = !!(orgName || form.name.trim() || form.description.trim() || form.pic.trim());
 
   function onSubmit(ev: FormEvent) {
     ev.preventDefault();
-    if (blocker || windowError) return;
-    create.mutate();
+    if (blocker || windowError || create.isPending) return;
+    if (near) setAskingNear(true);
+    else create.mutate(undefined);
   }
 
   const orgHint = canOrgs
-    ? undefined
+    ? newOrg
+      ? "New: it is added with the project"
+      : undefined
     : noOrgs
       ? `No organizations yet. Ask ${askWho(admins)} to add one.`
       : `Not listed? Ask ${askWho(admins)} to add it.`;
@@ -154,6 +164,13 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
       title="New project"
       description="It starts as a draft: the signed RoE activates it."
       dirty={dirty && !create.isPending}
+      onEscapeKeyDown={(ev) => {
+        // Escape closes the organization list first, not the dialog.
+        if (listOpen) {
+          ev.preventDefault();
+          setListOpen(false);
+        }
+      }}
       footer={
         <>
           {blocker && <span className="mr-auto text-xs text-fg-muted">{blocker}</span>}
@@ -168,66 +185,23 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
             loading={create.isPending}
             disabled={!!blocker || !!windowError}
           >
-            Create project
+            {newOrg ? `Create project and “${orgName}”` : "Create project"}
           </Button>
         </>
       }
     >
       <form id="create-project" className="space-y-4" onSubmit={onSubmit}>
-        <Field
-          id="eng-org"
-          label="Organization"
-          hint={orgHint}
-          error={adding && addOrg.isError ? (addOrg.error as ApiError).message : null}
-        >
-          {adding ? (
-            <div className="flex gap-2">
-              <Input
-                id="eng-org"
-                placeholder="Name of the new organization"
-                maxLength={200}
-                value={newOrg ?? ""}
-                onChange={(ev) => setNewOrg(ev.target.value)}
-                onKeyDown={(ev) => {
-                  // Adds the organization; it does not create the project.
-                  if (ev.key === "Enter") {
-                    ev.preventDefault();
-                    if (orgName) addOrg.mutate(orgName);
-                  }
-                }}
-              />
-              <Button size="sm" disabled={!orgName} loading={addOrg.isPending} onClick={() => addOrg.mutate(orgName)}>
-                Add
-              </Button>
-              {!noOrgs && (
-                <Button size="sm" variant="ghost" onClick={() => setNewOrg(null)}>
-                  Cancel
-                </Button>
-              )}
-            </div>
-          ) : (
-            <Select
-              value={form.organization_id}
-              onValueChange={(v) => (v === NEW_ORG ? setNewOrg("") : setForm({ ...form, organization_id: v }))}
-            >
-              <SelectTrigger id="eng-org" aria-label="Organization">
-                <SelectValue placeholder={orgs.isPending ? "Loading…" : "Select an organization"} />
-              </SelectTrigger>
-              <SelectContent>
-                {(orgs.data ?? []).map((o) => (
-                  <SelectItem key={o.id} value={o.id}>
-                    {o.name}
-                  </SelectItem>
-                ))}
-                {canOrgs && (
-                  <>
-                    {(orgs.data?.length ?? 0) > 0 && <SelectSeparator />}
-                    <SelectItem value={NEW_ORG}>New organization…</SelectItem>
-                  </>
-                )}
-              </SelectContent>
-            </Select>
-          )}
+        <Field id="eng-org" label="Organization" hint={orgHint}>
+          <OrganizationBox
+            id="eng-org"
+            value={form.organization}
+            onChange={(organization) => setForm({ ...form, organization })}
+            orgs={orgs.data ?? []}
+            loading={orgs.isPending}
+            canCreate={canOrgs}
+            open={listOpen}
+            onOpenChange={setListOpen}
+          />
         </Field>
         <Field id="eng-name" label="Name">
           <Input
@@ -302,6 +276,40 @@ function NewProject({ onCreated }: { onCreated: (project: Project) => void }) {
           </p>
         )}
       </form>
+      {askingNear && near && (
+        <Dialog open onOpenChange={(o) => !o && setAskingNear(false)}>
+          <DialogContent
+            title={`Add “${orgName}” as a new organization?`}
+            description={`“${near.name}” is already listed, and the names are close.`}
+            footer={
+              <>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setAskingNear(false);
+                    create.mutate(undefined);
+                  }}
+                >
+                  Add “{orgName}”
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    setAskingNear(false);
+                    setForm({ ...form, organization: near.name });
+                    create.mutate(near);
+                  }}
+                >
+                  Use “{near.name}”
+                </Button>
+              </>
+            }
+          >
+            <p className="text-sm text-fg-muted">The project is created either way.</p>
+          </DialogContent>
+        </Dialog>
+      )}
     </DialogContent>
   );
 }

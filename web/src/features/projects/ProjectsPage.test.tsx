@@ -285,26 +285,70 @@ describe("ProjectsPage · New project", () => {
     expect(screen.queryByRole("button", { name: "New project" })).not.toBeInTheDocument();
   });
 
-  it("lets an admin add an organization from the picker, and picks it", async () => {
+  it("creates a new organization with the project, in one submit", async () => {
     const { posted } = serve();
     renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
     const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
-    await choose(dialog.getByRole("combobox", { name: "Organization" }), "New organization…");
-    const name = dialog.getByLabelText("Organization");
-    await fill(name, "Brightwater Logistics");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() =>
-      expect(posted).toEqual([{ path: "/organizations", body: { name: "Brightwater Logistics" } }]),
-    );
-    expect(await dialog.findByRole("combobox", { name: "Organization" })).toHaveTextContent("Brightwater Logistics");
-    expect(dialog.queryByText("Pick an organization")).not.toBeInTheDocument();
+    const box = dialog.getByRole("combobox", { name: "Organization" });
+    await fill(box, "Brightwater Logistics");
+    // What is typed is the answer: the list offers it, and the button says what it makes.
+    expect(await screen.findByRole("option", { name: "New organization “Brightwater Logistics”" })).toBeInTheDocument();
+    expect(dialog.getByText("New: it is added with the project")).toBeInTheDocument();
+    await fill(dialog.getByLabelText("Name"), "Q4");
+    await userEvent.click(dialog.getByRole("button", { name: "Create project and “Brightwater Logistics”" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[0]).toEqual({ path: "/organizations", body: { name: "Brightwater Logistics" } });
+    expect(posted[1]).toMatchObject({ path: "/projects", body: { organization_id: "o2", name: "Q4" } });
+    expect(await screen.findByLabelText("Address")).toHaveTextContent(/^\/projects\/new$/);
   });
 
-  it("starts adding one at once when there is none yet", async () => {
+  it("finds a listed organization as it is typed, whatever its capitals", async () => {
+    const { posted } = serve();
+    renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+    await fill(dialog.getByRole("combobox", { name: "Organization" }), "acme");
+    await fill(dialog.getByLabelText("Name"), "Q4");
+    await userEvent.click(dialog.getByRole("button", { name: "Create project" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ path: "/projects", body: { organization_id: "o1" } });
+  });
+
+  it("asks before adding an organization whose name is close to a listed one", async () => {
+    const { posted } = serve({ orgs: [{ ...ORGS[0]!, name: "Garuda Logistics" }] });
+    renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+    await fill(dialog.getByRole("combobox", { name: "Organization" }), "PT Garuda Logistik");
+    await fill(dialog.getByLabelText("Name"), "Q4");
+    await userEvent.click(dialog.getByRole("button", { name: "Create project and “PT Garuda Logistik”" }));
+    const ask = within(
+      await screen.findByRole("dialog", { name: "Add “PT Garuda Logistik” as a new organization?" }),
+    );
+    expect(ask.getByText("“Garuda Logistics” is already listed, and the names are close.")).toBeInTheDocument();
+    // Nothing is made before the answer.
+    expect(posted).toHaveLength(0);
+    await userEvent.click(ask.getByRole("button", { name: "Use “Garuda Logistics”" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ path: "/projects", body: { organization_id: "o1" } });
+  });
+
+  it("adds the close name all the same when that is the answer", async () => {
+    const { posted } = serve({ orgs: [{ ...ORGS[0]!, name: "Garuda Logistics" }] });
+    renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
+    const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+    await fill(dialog.getByRole("combobox", { name: "Organization" }), "Garuda Logistik");
+    await fill(dialog.getByLabelText("Name"), "Q4");
+    await userEvent.click(dialog.getByRole("button", { name: "Create project and “Garuda Logistik”" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add “Garuda Logistik”" }));
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[0]).toEqual({ path: "/organizations", body: { name: "Garuda Logistik" } });
+  });
+
+  it("asks for a name when there is no organization yet", async () => {
     serve({ orgs: [] });
     renderList(["projects:read", "projects:manage", "orgs:manage"], "/projects?new=1");
     const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
-    expect(await dialog.findByPlaceholderText("Name of the new organization")).toBeInTheDocument();
+    expect(await dialog.findByPlaceholderText("Find one, or name a new one")).toBeInTheDocument();
+    expect(dialog.getByText("Name the organization")).toBeInTheDocument();
   });
 
   it("tells a lead which Admin adds an organization", async () => {
@@ -312,8 +356,11 @@ describe("ProjectsPage · New project", () => {
     renderList(["projects:read", "projects:manage", "users:read"], "/projects?new=1");
     const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
     expect(await dialog.findByText("Not listed? Ask Maya Okafor (Admin) to add it.")).toBeInTheDocument();
-    await userEvent.click(dialog.getByRole("combobox", { name: "Organization" }));
-    expect(screen.queryByRole("option", { name: "New organization…" })).not.toBeInTheDocument();
+    await fill(dialog.getByRole("combobox", { name: "Organization" }), "Brightwater");
+    // Nothing to choose, and nothing to make: Create says why it waits.
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(dialog.getByText("No organization by that name")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Create project" })).toBeDisabled();
   });
 });
 
