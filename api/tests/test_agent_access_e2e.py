@@ -113,7 +113,7 @@ def test_an_agent_reads_a_project_and_plans_a_scan(
     seen = asyncio.run(_session(served, token, mode))
 
     assert seen["protocol"] == revision
-    assert seen["tools"][0] == "list_projects" and len(seen["tools"]) == 16
+    assert seen["tools"][0] == "list_projects" and len(seen["tools"]) == 17
     assert "target_id" in seen["plan_scan"].input_schema["required"]
     assert seen["projects"]["items"][0]["name"] == "Q4 External Assessment"
     # The seeded project's findings, the most severe first.

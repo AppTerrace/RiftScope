@@ -28,6 +28,7 @@ from app.models import (
     Finding,
     Pentest,
     Scan,
+    ScanRequest,
     SpecDocument,
     Target,
     TargetFact,
@@ -233,6 +234,32 @@ def world(db: Session, make_user: Any, make_target: Any) -> SimpleNamespace:
         project_id=target.project_id, target_id=target.id, status="open", started_by=lead.id
     )
     db.add(pentest)
+    # What the second scan sent and held back: one answered, one whose address
+    # carries a key the target put in its own link, one the scope refused.
+    for seq, url, allowed, status, reasons in (
+        (1, "https://shop.example/", True, 200, []),
+        (
+            2,
+            "https://shop.example/assets/app.js?api_key=sk_live_4eC39HqLyjWDarjtT1zdp7dc",
+            True,
+            200,
+            [],
+        ),
+        (3, "https://other.example/", False, None, ["host not in scope"]),
+    ):
+        db.add(
+            ScanRequest(
+                scan_id=second.id,
+                seq=seq,
+                check="crawl",
+                method="GET",
+                url=url,
+                allowed=allowed,
+                status=status,
+                reasons=reasons,
+                elapsed_ms=12 if allowed else None,
+            )
+        )
     db.commit()
     return SimpleNamespace(
         lead=lead,

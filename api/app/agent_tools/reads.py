@@ -12,6 +12,7 @@ itself (an error, a stage's detail) is left out: it can quote the target.
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any, Literal, cast
 
@@ -19,8 +20,11 @@ from fastapi import Response
 from pydantic import Field, model_validator
 from sqlalchemy.orm import Session
 
+from app import request_log
 from app.agent_tools.base import (
     LONG_TEXT,
+    MAX_PAGE,
+    MAX_RESULT_BYTES,
     Args,
     Kind,
     PageArgs,
@@ -716,6 +720,103 @@ def _compare_scans(db: Session, user: User, args: CompareArgs) -> dict[str, Any]
     }
 
 
+# ── Requests ────────────────────────────────────────────────────────────────
+
+
+class RequestsArgs(Args):
+    target_id: uuid.UUID = Field(description="A target's id, from list_targets.")
+    scan_id: uuid.UUID | None = Field(
+        default=None, description="One scan or pentest round of the target, from list_scans."
+    )
+    check: str | None = Field(
+        default=None, max_length=64, description="Only requests of this check."
+    )
+    method: str | None = Field(default=None, max_length=16, description="GET, POST, …")
+    status: Literal["2xx", "3xx", "4xx", "5xx", "other", "none"] | None = Field(
+        default=None,
+        description="Only answers in this band; none: sent and never answered.",
+    )
+    sent: bool | None = Field(
+        default=None,
+        description="true: only requests that were sent. false: only those held back "
+        "(refused by the scope or the scan's own limits).",
+    )
+    path_prefix: str | None = Field(
+        default=None, max_length=300, description="The start of the address's path."
+    )
+    limit: int = Field(default=50, ge=1, le=MAX_PAGE, description="How many rows to return.")
+    cursor: str | None = Field(
+        default=None,
+        max_length=80,
+        description="The next_cursor of the previous page, to read on from there.",
+    )
+
+
+def _list_requests(db: Session, user: User, args: RequestsArgs) -> dict[str, Any]:
+    # The route's own check of who may see the target, and through it the scope.
+    target = target_routes.get_target(args.target_id, user, db)
+    about("target", target.id, project_id=target.project_id, target_id=target.id)
+    try:
+        filters = request_log.Filters(
+            scan_id=args.scan_id,
+            check=args.check or None,
+            method=args.method or None,
+            band=args.status,
+            allowed=args.sent,
+            path_prefix=args.path_prefix or None,
+        )
+        got = request_log.query(
+            db,
+            request_log.Scope.target(target.id),
+            filters,
+            args.cursor,
+            args.limit,
+            counts=args.cursor is None,
+        )
+    except request_log.BadRequest as e:
+        raise ToolError("invalid_arguments", str(e)) from e
+
+    items: list[dict[str, Any]] = []
+    used = 0
+    for row in got.rows:
+        item = {
+            "scan_id": str(row.scan_id),
+            "round": row.round,
+            "seq": row.seq,
+            "check": row.check,
+            "method": row.method,
+            # The address is the target's own text wherever a link or a
+            # script of its gave it: masked as the log's routes mask it,
+            # then masked and fenced as every other text from a target.
+            "untrusted_url": untrusted(db, row.url, label="url", project_id=target.project_id),
+            "sent": row.allowed,
+            "status": row.status,
+            # A fixed list of reasons, in RiftScope's words: never the raw
+            # text a run recorded.
+            "held_back_because": [w.label for w in row.why],
+            "elapsed_ms": row.elapsed_ms,
+            "at": iso(row.created_at),
+        }
+        size = len(json.dumps(item, default=str, separators=(",", ":")))
+        if items and used + size > MAX_RESULT_BYTES:
+            break
+        items.append(item)
+        used += size
+    whole = len(items) == len(got.rows)
+    last = got.rows[len(items) - 1] if items else None
+    out: dict[str, Any] = {
+        "items": items,
+        "next_cursor": (
+            got.next_cursor if whole else (f"{last.scan_id}.{last.seq}" if last else None)
+        ),
+    }
+    if got.counts is not None:
+        out["total"] = got.counts.total
+        out["held_back"] = got.counts.refused
+        out["by_status"] = dict(got.counts.bands)
+    return out
+
+
 # ── Proposals ───────────────────────────────────────────────────────────────
 
 
@@ -954,6 +1055,22 @@ READ_TOOLS: tuple[Tool, ...] = (
         args=CompareArgs,
         run=_compare_scans,
         routes=(("GET", "/scans/{scan_id}"), ("GET", "/scans/{a_id}/compare/{b_id}")),
+    ),
+    Tool(
+        name="list_requests",
+        title="List requests",
+        description=(
+            "The request log of a target: every request its scans sent and every one "
+            "they held back, newest scan first. Filter by scan or round, check, method, "
+            "status band, sent or held back, and the start of a path. Only the address, "
+            "status and time of a request are kept; headers and bodies are kept for a "
+            "finding's proof only (get_finding)."
+        ),
+        kind=Kind.READ,
+        permission=Permission.TARGETS_READ,
+        args=RequestsArgs,
+        run=_list_requests,
+        routes=(("GET", "/targets/{target_id}/requests"), ("GET", "/targets/{target_id}")),
     ),
     Tool(
         name="list_proposals",

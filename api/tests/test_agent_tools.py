@@ -124,6 +124,20 @@ def _cases(w) -> list[tuple[str, dict[str, Any], str, Any]]:
         assert tool["counts"]["new"] == summary["counts"]["new"]
         assert ids(tool["new"]) == ids(summary["new"])
 
+    def requests(route: Any, tool: dict[str, Any]) -> None:
+        assert tool["total"] == route["counts"]["total"] > 0
+        assert tool["held_back"] == route["counts"]["refused"]
+        assert [(i["scan_id"], i["seq"]) for i in tool["items"]] == [
+            (r["scan_id"], r["seq"]) for r in route["rows"]
+        ]
+        for item, row in zip(tool["items"], route["rows"], strict=True):
+            assert item["sent"] == row["allowed"] and item["status"] == row["status"]
+            assert item["untrusted_url"].startswith("<<<DATA:")
+            # The key the target put in its own link is masked on the route
+            # and through the tool alike.
+            assert "sk_live_" not in item["untrusted_url"] and "sk_live_" not in row["url"]
+            assert item["held_back_because"] == [w["label"] for w in row["why"]]
+
     def side_by_side(route: Any, tool: dict[str, Any]) -> None:
         assert ids(tool["only_in_scan"]) == ids(route["only_a"])
         assert ids(tool["only_in_other"]) == ids(route["only_b"])
@@ -161,6 +175,13 @@ def _cases(w) -> list[tuple[str, dict[str, Any], str, Any]]:
             f"/api/scans/{s2}/compare/{s1}",
             side_by_side,
         ),
+        ("list_requests", {"target_id": t}, f"/api/targets/{t}/requests", requests),
+        (
+            "list_requests",
+            {"target_id": t, "sent": False},
+            f"/api/targets/{t}/requests?allowed=false",
+            requests,
+        ),
         ("list_proposals", {"status": None}, "/api/ai/proposals", in_order),
     ]
 
@@ -180,6 +201,7 @@ def test_every_read_tool_has_a_case_here() -> None:
         "get_facts",
         "get_catalog",
         "compare_scans",
+        "list_requests",
         "list_proposals",
     }
     assert {t.name for t in agent_tools.TOOLS if t.kind is agent_tools.Kind.READ} == named
