@@ -181,6 +181,7 @@ def record_by_hand(
     if outcome == STILL_THERE:
         finding.times_seen += 1
         finding.last_seen_at = now
+        finding.feed_matched_at = None  # a person saw it: not from the feed alone
     record = FindingRetest(
         finding_id=finding.id,
         kind=PERSON,

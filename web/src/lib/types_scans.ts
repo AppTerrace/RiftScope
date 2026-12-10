@@ -28,6 +28,25 @@ export interface ScanSummary {
   new: ScanFindingBrief[];
   reopened: ScanFindingBrief[];
   no_longer_observed: ScanFindingBrief[];
+  /** What the run saw that the target's earlier scans had not. Absent on a
+   *  target's first scan, on a retest and on a run made before this was kept. */
+  appeared?: ScanAppeared;
+}
+
+export type AppearedKind = "hosts" | "ports" | "functions";
+
+/** Hosts, open ports and API functions a completed scan saw and the target's
+ *  last completed scans, read together, had not. */
+export interface ScanAppeared {
+  /** How many earlier scans it was compared with. */
+  compared_scans: number;
+  counts: Record<AppearedKind, number>;
+  /** Up to 50 names of each; the counts carry the totals. */
+  hosts: string[];
+  ports: string[];
+  functions: string[];
+  /** Kinds none of the earlier scans, or this one, looked for. */
+  not_compared: AppearedKind[];
 }
 
 export interface ScanComparison {
@@ -84,6 +103,27 @@ export interface ScanSchedule extends ScanRecipe {
   approval_problem: string;
   created_at: string;
   updated_at: string;
+  /** The Watch recipe that made it; null or absent for one a person made. */
+  watch?: string | null;
+}
+
+/** Where a target's watch stands: off, or what its schedules add up to. */
+export type WatchState = "off" | "awaiting_approval" | "active" | "paused";
+
+/** GET /targets/{id}/watch: the one switch over the schedules of a recipe. */
+export interface Watch {
+  target_id: string;
+  state: WatchState;
+  /** The recipe that made the schedules; null while off. */
+  recipe: string | null;
+  /** What switching it on makes ("Passive weekly · Active monthly"). */
+  recipe_label: string;
+  /** Why this target cannot be watched ("" = it can). */
+  unavailable: string;
+  /** The schedules Watch made, in the recipe's order. */
+  schedules: ScanSchedule[];
+  /** Whether a channel hears of the new and reopened findings of its runs. */
+  notifies: boolean;
 }
 
 export interface ScanScheduleBody extends ScanRecipe {

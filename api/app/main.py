@@ -16,13 +16,17 @@ from app.logquiet import quiet_http_libraries
 from app.offline import online, trust
 from app.routers import (
     about,
+    agent_access,
     ai,
     api_tokens,
     apk,
+    ask,
+    assets,
     audit,
     auth,
     design,
     documents,
+    finding_drafts,
     finding_import,
     finding_work,
     findings,
@@ -63,7 +67,12 @@ CSRF_HEADER = "x-riftscope-csrf"
 # The one route a foreign page posts to by design: a SAML identity provider's
 # answer (app/routers/saml.py). It cannot carry the header; instead it must
 # answer the request that this browser's own cookie names.
-CSRF_EXEMPT = frozenset({"/api/auth/saml/acs"})
+#
+# And the agent endpoint (app/routers/agent_access.py), which has no ambient
+# credential to ride on: it signs in with a bearer token only and refuses a
+# request that carries the session cookie. Exempt, so that a client without
+# a token is answered 401, as its protocol expects, not "Missing CSRF header".
+CSRF_EXEMPT = frozenset({"/api/auth/saml/acs", "/api/mcp"})
 
 
 def create_app() -> FastAPI:
@@ -264,6 +273,7 @@ def create_app() -> FastAPI:
         organizations.router,
         projects.router,
         targets.router,
+        assets.router,
         letters.router,
         scans.router,
         scan_resume.router,
@@ -294,6 +304,9 @@ def create_app() -> FastAPI:
         documents.router,
         audit.router,
         ai.router,
+        finding_drafts.router,
+        agent_access.router,
+        ask.router,
     ):
         app.include_router(r, prefix="/api")
     return app

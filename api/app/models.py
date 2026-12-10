@@ -983,6 +983,12 @@ class Finding(TimestampMixin, Base):
     known_exploited: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # Set when no run saw this finding: a newer CVE feed was held against a
+    # version RiftScope already had on record (a library of an app's newest
+    # build, a banner the newest scan noted), with no request to the target
+    # (app/scanning/rematch.py). Cleared the first time a scan or a build
+    # reports it, which makes it an observation like any other.
+    feed_matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     assignee_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -2126,6 +2132,171 @@ class AiSettingsRow(Base):
     )
 
 
+class AgentAccessSettingsRow(Base):
+    """Single-row store for the Agent access switch (app/agent_access.py):
+    whether an outside agent may read and propose through the Model Context
+    Protocol endpoint, and who set it last. No row is the same as off."""
+
+    __tablename__ = "agent_access_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_agent_access_settings_single"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1, autoincrement=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class FindingDraft(Base):
+    """Something a tester found by hand, written down through an agent
+    (app/agent_tools, ``draft_finding``). It is not a finding: no list,
+    count, report or notification reads this table. Its owner reads it and
+    confirms it, which makes the manual finding a person would have typed, or
+    discards it (app/routers/finding_drafts.py).
+
+    ``payload`` is the body a manual finding takes (``ManualFindingIn``),
+    checked when the draft was written."""
+
+    __tablename__ = "finding_drafts"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Whose draft it is: the person whose token the agent used.
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The display prefix of that token (never the token), and which front
+    # of the tool layer wrote it.
+    via_token: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    front: Mapped[str] = mapped_column(String(16), nullable=False, default="mcp")
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # pending | confirmed | discarded
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", index=True)
+    # The finding it became, once confirmed.
+    finding_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("findings.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AiConversation(Base):
+    """One conversation of Ask (app/ai/ask): the questions one person asked
+    about one project, or about one target of it, with the answers. It is
+    its owner's: no route shows it to anybody else, whatever their role. It
+    goes with the project, with the target it was asked on, and with the
+    user's row."""
+
+    __tablename__ = "ai_conversations"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The target whose page it was asked on (NULL: the project's page). What
+    # may be read is the project either way.
+    target_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The start of its first question, as its owner's list shows it.
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    messages: Mapped[list["AiMessage"]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        order_by="AiMessage.position",
+    )
+
+
+class AiMessage(Base):
+    """One message of a conversation: a question (``role`` "user") or what
+    came of it ("assistant").
+
+    An answer's ``text`` is what code let through: a claim about a record no
+    tool returned is not in it (``left_out`` counts them). ``records`` are
+    the records the tools returned and the answer rests on; ``suggestions``
+    the proposals the panel may offer. Beside them stands what the oversight
+    record and the month's spend are made from: which model answered, where,
+    how much was masked before it read anything, and what it cost."""
+
+    __tablename__ = "ai_messages"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "position", name="uq_ai_message_position"),
+        CheckConstraint("role IN ('user', 'assistant')", name="ck_ai_message_role"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(12), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # An answer only, from here on. answered; stopped (a cap ended the
+    # reading before the model answered); or failed (the model was asked and
+    # did not answer: an error, a refusal).
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="", server_default="")
+    # Why nothing was answered, or why the reading stopped early, in
+    # RiftScope's own words.
+    note: Mapped[str] = mapped_column(String(400), nullable=False, default="", server_default="")
+    records: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    suggestions: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    left_out: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # How many records the tools returned in all (``records`` holds the
+    # cited ones and the first of the rest).
+    records_read: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    # How many things the design document says were held back from the model
+    # (projects.allow_design_to_model).
+    withheld: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="", server_default="")
+    model: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    seat: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    level: Mapped[str] = mapped_column(String(8), nullable=False, default="", server_default="")
+    left_installation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # How many values were masked before the model read them, by kind.
+    redaction: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    usage: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    tool_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+    conversation: Mapped[AiConversation] = relationship(back_populates="messages")
+
+
 class SystemState(Base):
     """Single-row operational state. Currently the global scanning kill switch."""
 
@@ -2203,6 +2374,10 @@ class ScanSchedule(TimestampMixin, Base):
     # request estimate (app/scanning/plan_basis.py). A firing whose plan no
     # longer matches clears the approval. None: approved before this was kept.
     approved_basis: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # The Watch recipe that made this schedule (app/scanning/watch.py); None
+    # for one a person made by hand. Switching Watch off removes the schedules
+    # that carry it and no other.
+    watch: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     target: Mapped[Target] = relationship()
 
@@ -2246,6 +2421,12 @@ class NotificationChannel(TimestampMixin, Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)  # webhook | email
+    # How a webhook's body is laid out: "plain" (RiftScope's own document,
+    # signed when the channel has a secret), "slack" or "teams" (the body
+    # those services' incoming webhooks display). See app/notify.py.
+    format: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="plain", server_default="plain"
+    )
     url: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
     recipients: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     secret_enc: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
@@ -2433,6 +2614,31 @@ class MethodologyMark(TimestampMixin, Base):
     )
 
     marker: Mapped["User | None"] = relationship(lazy="joined")
+
+
+class CveFeedRematch(Base):
+    """One pass of a CVE feed over the versions already on record
+    (app/scanning/rematch.py): which feed, when, and what it came to. A feed
+    is passed once: its row is what says so, and a pass that has not reached
+    its end (``finished_at`` is null) is taken up where it stopped
+    (``counts["after"]``: the last target done)."""
+
+    __tablename__ = "cve_feed_rematches"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    # Which feed: "cve-db:<sequence>" for the package's release, or
+    # "bundle:<id>" for a v1 bundle's file.
+    feed_key: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    feed_label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What the pass came to: targets looked at, versions held against the
+    # feed, new matches filed, and what could not be matched exactly.
+    counts: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
 
 
 class TargetFact(Base):

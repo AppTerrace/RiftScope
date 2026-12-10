@@ -90,11 +90,9 @@ def _touch(token: ApiToken, now: datetime) -> None:
         own.commit()
 
 
-def authenticate(request: Request, db: Session, raw: str) -> User:
-    """Resolve a bearer token to its user, or raise 401/403.
-
-    A request that presents a token is judged by the token alone — a bad token
-    is refused even if a valid session cookie rides along."""
+def resolve(db: Session, raw: str) -> ApiToken:
+    """The active token ``raw`` is, with its active user, or 401. What a
+    token may do with the request is the caller's to judge."""
     unauthorized = HTTPException(
         status.HTTP_401_UNAUTHORIZED,
         "Invalid, expired or revoked API token",
@@ -109,12 +107,27 @@ def authenticate(request: Request, db: Session, raw: str) -> User:
     user = token.user
     if user is None or not user.is_active:
         raise unauthorized
+    return token
+
+
+def touch(token: ApiToken) -> None:
+    """Record that ``token`` was used now (at most once a minute)."""
+    _touch(token, datetime.now(UTC))
+
+
+def authenticate(request: Request, db: Session, raw: str) -> User:
+    """Resolve a bearer token to its user, or raise 401/403.
+
+    A request that presents a token is judged by the token alone — a bad token
+    is refused even if a valid session cookie rides along."""
+    token = resolve(db, raw)
     if token.read_only and request.method.upper() not in READ_ONLY_METHODS:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "This API token is read-only: it can only make GET requests",
         )
-    _touch(token, now)
+    touch(token)
+    user = token.user
     request.state.api_token = token
     setattr(user, VIA_TOKEN_ATTR, token.prefix)
     return user

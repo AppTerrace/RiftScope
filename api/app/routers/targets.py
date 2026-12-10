@@ -47,6 +47,7 @@ from app.gate import (
     roe_needs,
 )
 from app.models import (
+    AiConversation,
     ApkAnalysis,
     CatalogFunction,
     Document,
@@ -63,7 +64,7 @@ from app.models import (
     VerificationAttempt,
 )
 from app.rbac import Permission, has_permission
-from app.scanning import dispatch, netscan
+from app.scanning import dispatch, netscan, watch
 from app.scanning.policy import ip_category
 from app.schemas import (
     MAX_BULK_TARGETS,
@@ -205,6 +206,7 @@ def _summaries(
         )
 
     uploaders = _letter_uploaders(db, targets)
+    watched = watch.states(db, in_scope(ScanSchedule))
     out = []
     for t in targets:
         counts = open_counts.get(t.id, {})
@@ -217,6 +219,7 @@ def _summaries(
                 last_scan_at=last.created_at if last else None,
                 last_scan_status=last.status if last else None,
                 last_run=last,
+                watch=watched.get(t.id),
             )
         )
     return out
@@ -1200,6 +1203,8 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
         SpecDocument,
         ApkAnalysis,
         VerificationAttempt,
+        # What people asked a model on this target's page (app/ai/ask).
+        AiConversation,
     ):
         db.execute(delete(model).where(model.target_id == target.id))
     letter_id = target.letter_document_id

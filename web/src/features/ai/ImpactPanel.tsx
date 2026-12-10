@@ -110,7 +110,8 @@ function Figure({ label, value, sub }: { label: string; value: ReactNode; sub: R
 }
 
 /** The record of human oversight for the period, as a spreadsheet: every
- *  proposal with who asked, what answered and where, and who decided. For
+ *  proposal with who asked, what answered and where, and who decided, and
+ *  every tool call an outside assistant made through agent access. For
  *  whoever reads the audit log. */
 export function OversightExport({ days }: { days: Period }) {
   const { can } = useAuth();
@@ -118,13 +119,23 @@ export function OversightExport({ days }: { days: Period }) {
     mutationFn: () => api.get<AiOversightRow[]>(`/ai/oversight?days=${days}`),
     onSuccess: (rows) => {
       if (rows.length === 0) {
-        toast("Nothing to export", { description: `No proposal was made in the last ${days} days.` });
+        toast("Nothing to export", {
+          description: `No proposal was made, no question was asked and no assistant called a tool in the last ${days} days.`,
+        });
         return;
       }
+      const calls = rows.filter((r) => r.source === "agent_access").length;
+      const questions = rows.filter((r) => r.source === "ask").length;
+      const proposals = rows.length - calls - questions;
+      const parts = [
+        `${proposals} proposal${proposals === 1 ? "" : "s"}`,
+        ...(questions > 0 ? [`${questions} question${questions === 1 ? "" : "s"} asked`] : []),
+        ...(calls > 0 ? [`${calls} tool call${calls === 1 ? "" : "s"} through agent access`] : []),
+      ];
       downloadText(`riftscope-ai-oversight-${new Date().toISOString().slice(0, 10)}.csv`, oversightCsv(rows));
       toast("Oversight record exported", {
         tone: "success",
-        description: `${rows.length} proposal${rows.length === 1 ? "" : "s"} from the last ${days} days.`,
+        description: `${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]} from the last ${days} days.`,
       });
     },
     onError: (e) => toast("Couldn't export the record", { tone: "error", description: (e as ApiError).message }),

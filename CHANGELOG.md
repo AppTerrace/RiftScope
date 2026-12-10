@@ -6,7 +6,84 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ## Unreleased
 
+### Added
+- **Agent access.** An assistant that speaks the Model Context Protocol can
+  connect to `/api/mcp` with a personal API token, read what its owner may
+  read, and prepare a scan plan, a proposal or a draft of a finding, each of
+  which a person decides in RiftScope. Off until an administrator turns it
+  on under Admin → Agent access, which shows the address and a configuration
+  to copy. Standard and above (`agent_access`). `RS_MCP_ENABLED=false` holds
+  it off; an air-gapped installation holds it off unless that is set to
+  `true`. `RS_MCP_CALLS_PER_MINUTE` (60) limits each token.
+- **Drafts written through an agent.** A finding an assistant wrote down
+  waits on the Findings page for the person whose token it used, who
+  confirms or discards it. Until confirmed it is in no list, count or
+  report.
+- **Requests across scans.** A target has a Requests tab: what its scans
+  sent and what they held back, across every scan or one pentest's rounds,
+  filtered by scan or round, check, method, status, sent or held back and
+  the start of a path. Held-back requests have their own filter and count,
+  and say why as a short label. A request that is a finding's proof links to
+  the finding. The filtered list exports as CSV, up to 50,000 rows; the
+  export is written to the audit log.
+- **A project lists its assets.** The new Assets tab on a project shows
+  every target, host, service, API and storage address its scans and build
+  analyses have found, with technology, open findings and when each was
+  first and last seen. Each says whether it is a registered target, inside
+  one, or seen and not in scope.
+- **A target has a map.** The new Map tab shows a target as a tree (origin,
+  pages and API functions, the places a value can be put in, open findings)
+  with how the newest pentest left each place. The untested places can be
+  shown alone, each with the reason no test got through.
+- **The technical report lists the places not tested**, in English and
+  Bahasa Indonesia, in HTML and Word: how many by reason, then the places
+  themselves (the first 60).
+- **Watch a target.** One switch on a target's page sets up its recurring
+  scans from a recipe: a passive Full scan every week and an active one
+  every 30 days, or for a network range its hosts and services every week.
+  The schedules it makes wait for approval like any schedule, and switching
+  Watch off removes them and leaves your own. Standard and above
+  (`scan.schedules`).
+- **A newer CVE feed is matched against what is already known.** When a
+  feed arrives, the libraries of each Android app's newest build and the
+  server banners of web targets are checked against it without sending
+  anything to a target. A match is a finding marked *Matched by the CVE
+  feed*, not as observed, until a build, a scan or a retest sees it, and a channel
+  can be told (`cve_feed.matched`). Findings already on file are left as
+  they are. Needs `content.updates`. The first time this version runs, the
+  feed already installed is passed once.
+- **A run says what is new on the target.** A completed scan's *What
+  changed* panel counts the hosts, open ports and API functions it saw
+  that the target's last ten completed scans had not, and names them when
+  a count is opened. A channel can be told (`assets.appeared`). A target's
+  first scan and a retest say nothing.
+- **Slack and Microsoft Teams.** A webhook channel can be given the format
+  of either, and its messages are laid out for it. Such a channel is not
+  signed.
+- **Ask.** A project's page and a target's have an Ask tab: a question in
+  words (which findings were never retested, what changed since the last
+  scan) is answered by the installation's own model from that project's
+  stored records, with the records it read as links. An answer may name
+  only a record that was read; a claim about any other is removed and the
+  answer says so. An answer does nothing by itself: a suggestion is a
+  button that asks for an ordinary proposal. Needs a configured model, the
+  AI level Half or Full for the installation and the project, and
+  `ai.models`; an air-gapped installation refuses a hosted model. Tokens
+  count toward the month's cap. Each question is a line of the audit log
+  and a row of the oversight record, without its words.
+- **The AI levels have a role *Answers*,** off at No AI and Less, on at
+  Half and Full.
+
 ### Changed
+- **An Android analysis keeps the names a CVE feed knows each library by**
+  (`report.libraries[].names`), so a later feed can be matched without the
+  file.
+- **Addresses in the request log are masked when read.** A key or token the
+  target put in a link is no longer shown in a scan's request list; the
+  run's own credentials were already masked when stored.
+- **The oversight record lists what left through agent access**: one row per
+  tool call, with the token's first characters. The spreadsheet has a new
+  last column, "API token".
 - **The coverage matrix knows the checks added this week.** The session's
   lifetime and identifiers, tokens that were tampered with, the remember-me
   cookie, the sign-in flow, cache deception, page sizes, storage addresses

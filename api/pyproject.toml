@@ -31,6 +31,11 @@ dependencies = [
   # The hosted model (RS_AI_MODE=anthropic). Imported only when that mode is
   # asked for; an air-gapped installation never calls it.
   "anthropic>=1",
+  # Agent access (app/agent_access.py): the official Model Context Protocol
+  # SDK, held to its major version (the protocol moves, and so does the SDK).
+  # Imported only when a request reaches the endpoint while agent access is
+  # on; never with RS_MCP_ENABLED=false.
+  "mcp>=2.3,<3",
 ]
 
 [dependency-groups]

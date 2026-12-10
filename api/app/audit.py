@@ -95,15 +95,16 @@ def record(
 
 
 # Reads of weight, as the log records them: a finding opened, its proof or an
-# attached file read, findings taken away as a file, a report downloaded. A
-# read is a line of the log like any act, and is left out of a finding's
-# history, which is about what changed.
+# attached file read, findings or the request log taken away as a file, a
+# report downloaded. A read is a line of the log like any act, and is left
+# out of a finding's history, which is about what changed.
 READ_ACTIONS = frozenset(
     {
         "finding.read",
         "finding.proof_read",
         "finding.attachment_read",
         "findings.export",
+        "requests.export",
         "report.download",
     }
 )

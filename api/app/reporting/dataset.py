@@ -12,6 +12,7 @@ import base64
 import uuid
 from collections.abc import Collection
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
@@ -219,6 +220,9 @@ def _finding_dict(
         "risk_accepted_until": f.risk_accepted_until.isoformat() if f.risk_accepted_until else None,
         "times_seen": f.times_seen,
         "last_seen_at": f.last_seen_at.isoformat() if f.last_seen_at else None,
+        # Filed from a newer CVE feed held against a version on record, and
+        # not observed since (app/scanning/rematch.py): a report says so.
+        "feed_matched_at": f.feed_matched_at.isoformat() if f.feed_matched_at else None,
         "created_at": f.created_at.isoformat() if f.created_at else None,
         "target_id": str(f.target_id),
         "target_hostname": hostname,
@@ -660,7 +664,7 @@ def _ran_destructive(db: Session, targets: list[Target]) -> bool:
     )
 
 
-def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
+def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, Any]:
     """What ran without a person's click for each scan, so that the report's
     method says it: rounds started inside the limits of an engagement a
     person approved once, and decisions about the order of a run's tests
@@ -674,9 +678,11 @@ def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
             "places_known": 0,
             "places_tested": 0,
             "places_not_tested": 0,
+            "places_untested": dict(_NONE_UNTESTED),
             **_design_rules(db, []),
         }
     ids = [t.id for t in targets]
+    places_counted, places_untested = _places_read(db, [(t.id, t.hostname) for t in targets])
     rounds = db.scalar(
         select(func.count())
         .select_from(Scan)
@@ -704,7 +710,9 @@ def _ahead_of_time(db: Session, targets: list[Target]) -> dict[str, int]:
         # Requests a model wrote that the engine sent (app/ai/composer.py).
         "model_steps": int(wrote[0] or 0),
         "model_requests": int(wrote[1] or 0),
-        **_places_tested(db, ids),
+        **places_counted,
+        # The places no test got through at, by reason and one by one.
+        "places_untested": places_untested,
         **_design_rules(db, ids),
     }
 
@@ -829,28 +837,72 @@ def _design_rules(db: Session, target_ids: list) -> dict:
 
 # The scans of a report's targets whose ledgers are read together: the newest.
 _MAX_LEDGERS = 60
+# The untested places a report lists one by one; the rest are counted.
+MAX_UNTESTED_LISTED = 60
+_NONE_UNTESTED: dict[str, Any] = {"total": 0, "by_reason": [], "places": [], "more": 0}
 
 
-def _places_tested(db: Session, target_ids: list) -> dict[str, int]:
+def _places_read(
+    db: Session, named: list[tuple[Any, str]]
+) -> tuple[dict[str, int], dict[str, Any]]:
     """Of the places the scans knew a value can be put in: how many a test
     got through at, and how many not (app/scanning/ledger.py) — each target's
     scans read together, so that a place an earlier round asked at is not
     counted as untested for a later, narrower one. What the report's method
-    says of what was not looked at is written from this."""
+    says of what was not looked at is written from this.
+
+    Beside the counts, the places no test got through at: how many by
+    reason (all of them), and the first of them one by one — each with its
+    target, how it was left (``cut_short``, ``not_sent``, or ``""`` where no
+    test of the runs is tried at a place of its kind) and the ledger's
+    reason — with how many more there are than are listed."""
     from app.scanning import ledger
 
     known = tested = 0
-    for target_id in target_ids:
+    reasons: dict[str, int] = {}
+    untested: list[dict[str, str]] = []
+    for target_id, hostname in named:
         rows = db.execute(
             select(Scan.places, Scan.ledger)
             .where(Scan.target_id == target_id, Scan.ledger.is_not(None))
             .order_by(Scan.created_at.desc())
             .limit(_MAX_LEDGERS)
         ).all()
-        read = ledger.across((r.places, r.ledger) for r in reversed(rows))
-        known += read["places"]
-        tested += read["tested"]
-    return {"places_known": known, "places_tested": tested, "places_not_tested": known - tested}
+        stands = ledger.standing((r.places, r.ledger) for r in reversed(rows))
+        known += len(stands)
+        for (method, path, kind, name), (verdict, why) in sorted(stands.items()):
+            if verdict in ledger.TESTED:
+                tested += 1
+                continue
+            reasons[why] = reasons.get(why, 0) + 1
+            if len(untested) < MAX_UNTESTED_LISTED:
+                untested.append(
+                    {
+                        "target": hostname,
+                        "method": method,
+                        "path": path,
+                        "kind": kind,
+                        "name": name,
+                        "state": verdict,
+                        "why": why,
+                    }
+                )
+    total = known - tested
+    counted = {"places_known": known, "places_tested": tested, "places_not_tested": total}
+    return counted, {
+        "total": total,
+        "by_reason": [
+            {"why": why, "n": n}
+            for why, n in sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))
+        ],
+        "places": untested,
+        "more": total - len(untested),
+    }
+
+
+def _places_tested(db: Session, target_ids: list) -> dict[str, int]:
+    """The counts of :func:`_places_read` alone."""
+    return _places_read(db, [(target_id, "") for target_id in target_ids])[0]
 
 
 def _rounds(db: Session, target: Target) -> list[dict]:

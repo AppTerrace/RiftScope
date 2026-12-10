@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
 import { dateTime } from "@/lib/format";
 import type { Me, Scan } from "@/lib/types";
-import type { ScanSchedule } from "@/lib/types_scans";
+import type { ScanSchedule, Watch } from "@/lib/types_scans";
 import { entitlements } from "@/test/entitlements";
 import { renderApp, stubApi } from "@/test/harness";
 import { SchedulesPanel } from "./SchedulesPanel";
@@ -54,6 +54,39 @@ const APPROVED: ScanSchedule = {
   approval_problem: "",
 };
 
+const NOT_WATCHED: Watch = {
+  target_id: "t1",
+  state: "off",
+  recipe: null,
+  recipe_label: "Passive weekly · Active monthly",
+  unavailable: "",
+  schedules: [],
+  notifies: true,
+};
+const WEEKLY: ScanSchedule = {
+  ...SCHEDULE,
+  id: "w1",
+  name: "Watch: passive, weekly",
+  cadence: "weekly",
+  time_of_day: "02:00",
+  weekdays: [0],
+  cadence_label: "weekly on Mon at 02:00 UTC",
+  second_approver_required: false,
+  watch: "default",
+};
+const MONTHLY: ScanSchedule = {
+  ...WEEKLY,
+  id: "w2",
+  name: "Watch: active, monthly",
+  intensity: "active",
+  cadence: "interval",
+  interval_hours: 720,
+  time_of_day: null,
+  weekdays: null,
+  cadence_label: "every 30 days",
+};
+const WATCHED: Watch = { ...NOT_WATCHED, state: "awaiting_approval", recipe: "default", schedules: [WEEKLY, MONTHLY] };
+
 function renderPanel(schedules: ScanSchedule[], userId: string, can: (p: string) => boolean = () => true) {
   const calls: string[] = [];
   vi.stubGlobal(
@@ -61,7 +94,7 @@ function renderPanel(schedules: ScanSchedule[], userId: string, can: (p: string)
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       calls.push(`${method} ${url}`);
-      const body = method === "GET" && url.endsWith("/schedules") ? schedules : url.includes("scan-settings") ? { settings: { disabled_checks: [] }, checks: [] } : APPROVED;
+      const body = method === "GET" && url.endsWith("/schedules") ? schedules : url.endsWith("/watch") ? NOT_WATCHED : url.includes("scan-settings") ? { settings: { disabled_checks: [] }, checks: [] } : APPROVED;
       return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
     }),
   );
@@ -241,12 +274,85 @@ describe("SchedulesPanel", () => {
   });
 });
 
+describe("SchedulesPanel · Watch", () => {
+  /** The panel over an API that keeps the watch it is told to make. */
+  function renderWatch(start: Watch, permissions = ["scans:run"]) {
+    let watch = start;
+    const bodies: unknown[] = [];
+    const calls = stubApi((method, path, body) => {
+      if (path === "/system/entitlements") return entitlements("enterprise");
+      if (path === "/targets/t1/schedules") return watch.schedules;
+      if (path === "/targets/t1/watch") {
+        if (method === "POST") {
+          bodies.push(body);
+          watch = WATCHED;
+        }
+        if (method === "DELETE") watch = NOT_WATCHED;
+        return watch;
+      }
+      return undefined;
+    });
+    renderApp(<SchedulesPanel targetId="t1" />, { permissions, user: { id: "u2" } as Me });
+    return { calls, bodies };
+  }
+
+  it("switches on with the recipe's schedules, which wait for approval", async () => {
+    const { calls, bodies } = renderWatch(NOT_WATCHED);
+    const toggle = await screen.findByRole("switch", { name: "Watch" });
+    expect(toggle).not.toBeChecked();
+    // What it would make is said beside it; how it works is behind the tip.
+    expect(screen.getByText("Passive weekly · Active monthly")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "About Watch" })).toBeInTheDocument();
+    await userEvent.click(toggle);
+    await vi.waitFor(() => expect(calls).toContain("POST /targets/t1/watch"));
+    // The weekly run is at 02:00 where the reader is.
+    expect(bodies).toEqual([{ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }]);
+    const weekly = (await screen.findByText("Watch: passive, weekly")).closest("li")!;
+    expect(within(weekly).getByText("watch")).toBeInTheDocument();
+    expect(within(weekly).getByRole("button", { name: "Approve" })).toBeEnabled();
+    expect(screen.getByText("every 30 days", { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Watch" })).toBeChecked();
+  });
+
+  it("asks before it deletes the schedules it made", async () => {
+    const { calls } = renderWatch(WATCHED);
+    const toggle = await screen.findByRole("switch", { name: "Watch" });
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/The 2 schedules Watch made are deleted/)).toBeInTheDocument();
+    expect(calls).not.toContain("DELETE /targets/t1/watch");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Stop watching" }));
+    await vi.waitFor(() => expect(calls).toContain("DELETE /targets/t1/watch"));
+    await vi.waitFor(() => expect(screen.getByRole("switch", { name: "Watch" })).not.toBeChecked());
+    expect(screen.queryByText("Watch: passive, weekly")).not.toBeInTheDocument();
+  });
+
+  it("says where the watch stands, and when nobody is told of what it finds", async () => {
+    renderWatch({ ...WATCHED, state: "active", notifies: false }, ["scans:run", "system:manage"]);
+    expect(await screen.findByText("watching")).toBeInTheDocument();
+    expect(screen.getByText(/No channel is told of new findings/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Notifications" })).toHaveAttribute("href", "/admin/notifications");
+  });
+
+  it("cannot be switched by someone who cannot run scans, nor shown where it cannot be", async () => {
+    renderWatch(WATCHED, []);
+    expect(await screen.findByRole("switch", { name: "Watch" })).toBeDisabled();
+    vi.unstubAllGlobals();
+    cleanup();
+    renderWatch({ ...NOT_WATCHED, recipe_label: "", unavailable: "A mobile app is analysed from its file." });
+    expect(await screen.findByText("No schedules")).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Watch" })).not.toBeInTheDocument();
+  });
+});
+
 describe("SchedulesPanel · without the edition", () => {
   /** Signed in as someone who may run scans, on an install that runs Community. */
-  function renderLocked(schedules: ScanSchedule[]) {
+  function renderLocked(schedules: ScanSchedule[], watch: Watch = NOT_WATCHED) {
     stubApi((method, path) => {
       if (path === "/system/entitlements") return entitlements("community");
       if (method === "GET" && path === "/targets/t1/schedules") return schedules;
+      if (method === "GET" && path === "/targets/t1/watch") return watch;
       return undefined;
     });
     renderApp(<SchedulesPanel targetId="t1" />, { permissions: ["scans:run"], user: { id: "u2" } as Me });
@@ -254,7 +360,7 @@ describe("SchedulesPanel · without the edition", () => {
 
   it("says in one line what it needs, in place of the form", async () => {
     renderLocked([]);
-    expect(await screen.findByText("Scheduled scans need Standard.")).toBeInTheDocument();
+    expect(await screen.findByText("Watch and scheduled scans need Standard.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/admin/licensing");
     expect(screen.queryByRole("button", { name: /New schedule/ })).not.toBeInTheDocument();
     expect(screen.queryByText("No schedules")).not.toBeInTheDocument();
@@ -263,10 +369,20 @@ describe("SchedulesPanel · without the edition", () => {
   it("keeps the schedules already made, and says their runs are skipped", async () => {
     renderLocked([APPROVED]);
     expect(await screen.findByText("Nightly")).toBeInTheDocument();
-    expect(screen.getByText("Scheduled scans need Standard.")).toBeInTheDocument();
+    expect(screen.getByText("Watch and scheduled scans need Standard.")).toBeInTheDocument();
     expect(screen.getByText("Schedules are kept; their runs are skipped.")).toBeInTheDocument();
     // Pausing never needs the edition.
     expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
     expect(screen.getByRole("button", { name: /Run now/ })).toBeDisabled();
+  });
+
+  it("offers no Watch to switch on, and lets one made earlier be switched off", async () => {
+    renderLocked([]);
+    expect(await screen.findByText("Watch and scheduled scans need Standard.")).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Watch" })).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
+    cleanup();
+    renderLocked([WEEKLY, MONTHLY], WATCHED);
+    expect(await screen.findByRole("switch", { name: "Watch" })).toBeEnabled();
   });
 });

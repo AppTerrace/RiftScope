@@ -319,6 +319,12 @@ HUMAN_ONLY = {
     ("POST", "/api/reports/{report_id}/release"),
     # A text a report prints as written by a person, with that person's name.
     ("PUT", "/api/projects/{project_id}/report-texts/{section}/{lang}"),
+    # Whether agents may connect at all: a switch a person sets (plan section 2).
+    ("PUT", "/api/system/agent-access"),
+    # A finding an agent drafted becomes one, or is thrown away, by its owner
+    # signed in: the agent that wrote it holds a token and cannot.
+    ("POST", "/api/finding-drafts/{draft_id}/confirm"),
+    ("POST", "/api/finding-drafts/{draft_id}/discard"),
 }
 
 
@@ -370,6 +376,7 @@ def test_a_token_is_refused_on_every_human_only_route(client, db, make_user, log
             "schedule_id",
             "spec_id",
             "flow_id",
+            "draft_id",
         ):
             url = url.replace("{" + name + "}", str(uuid.uuid4()))
         url = url.replace("{finding_id}", str(uuid.uuid4())).replace("{user_id}", str(admin.id))

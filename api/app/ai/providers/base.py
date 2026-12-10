@@ -5,6 +5,13 @@ input assembly, redaction and output validation; a provider only knows how to ta
 one kind of model backend and return JSON. The built-in deterministic proposer is NOT
 a provider — when no model is configured, agents compute their proposal directly (see
 each agent's ``heuristic`` method), so the whole layer works offline with zero deps.
+
+One asker needs more than a question and an answer: Ask (app/ai/ask) hands a model
+tools to read with, and the model may call some before it answers. That is
+``Provider.converse``: one turn of such an exchange, in a shape of this module's own
+(:class:`Said`, :class:`ToolCall`, :class:`Turn`) that each backend translates to its
+API's. The provider still runs nothing: it reports which tools the model asked for,
+and the caller decides what to do about each.
 """
 
 from __future__ import annotations
@@ -14,6 +21,7 @@ import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any
 
 
 class AiMode(StrEnum):
@@ -75,6 +83,72 @@ class Generation:
     usage: dict[str, int] = field(default_factory=dict)
 
 
+# ── An exchange with tools ──────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """A tool as a model is told of it: a name, what it does, and the JSON
+    schema of its arguments."""
+
+    name: str
+    description: str
+    schema: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """One tool a model asked for. ``invalid`` says why its arguments could
+    not be read ("" = they could): the caller answers that call with an
+    error instead of running anything."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any]
+    invalid: str = ""
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    """What the caller answers one call with."""
+
+    call_id: str
+    name: str
+    content: str
+    error: bool = False
+
+
+@dataclass
+class Said:
+    """One message of an exchange: a person's ("user"), the model's
+    ("assistant", with the tools it asked for), or the answers to those
+    tools ("tool"). ``carry`` is what the backend gave for its own turn and
+    wants back unchanged on the next call (:attr:`Turn.carry`)."""
+
+    role: str
+    text: str = ""
+    calls: list[ToolCall] = field(default_factory=list)
+    results: list[ToolResult] = field(default_factory=list)
+    carry: Any = None
+
+
+@dataclass
+class Turn:
+    """One answer of a model inside an exchange: words, tools it asks for,
+    or both. No ``calls`` means it has finished."""
+
+    text: str
+    calls: list[ToolCall]
+    model: str
+    mode: AiMode
+    usage: dict[str, int] = field(default_factory=dict)
+    carry: Any = None
+
+    def said(self) -> Said:
+        """This turn as the next call's history holds it."""
+        return Said("assistant", self.text, list(self.calls), carry=self.carry)
+
+
 class Provider(ABC):
     info: ProviderInfo
     # Whether ``generate`` is handed an ``effort``: only a backend that says
@@ -108,6 +182,34 @@ class Provider(ABC):
         without sending anything about a target. Returns a sentence for the
         settings screen; raises ProviderError with the reason when it is not."""
         raise ProviderError("this model backend has no connection test")
+
+    def converse(
+        self,
+        system: str,
+        messages: list[Said],
+        tools: list[ToolSpec],
+        *,
+        max_tokens: int,
+        timeout_s: int,
+        effort: str = "",
+        fixed: int = 0,
+    ) -> Turn:
+        """One turn of an exchange in which the model may ask for ``tools``.
+
+        ``messages`` is the exchange so far, oldest first; the caller adds
+        this turn (:meth:`Turn.said`) and the answers to its calls before it
+        asks again. The provider runs no tool. ``timeout_s``, ``effort`` and
+        ``fixed`` mean what they mean for :meth:`generate`. Raises
+        ProviderError as :meth:`generate` does; a turn that is neither words
+        nor a call is one."""
+        raise ProviderError("this model backend cannot be handed tools")
+
+
+def cut_off(max_tokens: int) -> ModelTruncated:
+    """A turn of an exchange that stopped at the output limit."""
+    return ModelTruncated(
+        f"the model's reply was cut off at its output limit ({max_tokens} tokens)"
+    )
 
 
 def truncated(max_tokens: int) -> ModelTruncated:

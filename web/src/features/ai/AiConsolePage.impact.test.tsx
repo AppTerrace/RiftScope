@@ -184,6 +184,70 @@ describe("AiConsolePage · oversight record", () => {
     expect(line).toContain("\"'=HYPERLINK(\"\"http://evil.test\"\")\"");
   });
 
+  it("lists what an outside assistant read or proposed through agent access, with the token", () => {
+    const call: AiOversightRow = {
+      ...row,
+      id: "agent-41",
+      source: "agent_access",
+      agent: "get_finding",
+      title: "",
+      mode: "agent_access",
+      model: "",
+      masked: 2,
+      masked_kinds: "jwt: 2",
+      via_token: "rs_ab12cd",
+      status: "read",
+      decided_by: "",
+      decided_at: null,
+      minutes_to_decision: null,
+      decision_note: "",
+    };
+    const [header, read, proposed] = oversightCsv([call, { ...call, id: "agent-42", agent: "plan_scan", status: "proposed" }])
+      .trimEnd()
+      .split("\r\n");
+    expect(header!.endsWith("Proposal ID,API token")).toBe(true);
+    expect(read).toContain("get_finding,");
+    expect(read).toContain("Ana,the model of whoever connected (agent access),,yes,2,jwt: 2,Nothing to decide (read),");
+    expect(read!.endsWith("agent-41,rs_ab12cd")).toBe(true);
+    expect(proposed).toContain("plan_scan,");
+    expect(proposed).toContain("Decided where it waits");
+  });
+
+  it("lists each question asked of a model, without its words and with nothing to decide", () => {
+    const asked: AiOversightRow = {
+      ...row,
+      id: "ask-77",
+      source: "ask",
+      agent: "ask",
+      subject_type: "project",
+      subject_id: "pr1",
+      title: "",
+      mode: "self_hosted",
+      model: "local-model",
+      left_installation: false,
+      masked: 1,
+      masked_kinds: "cookie: 1",
+      status: "answered",
+      decided_by: "",
+      decided_at: null,
+      minutes_to_decision: null,
+      decision_note: "",
+    };
+    const [, answered, stopped, failed] = oversightCsv([
+      asked,
+      { ...asked, id: "ask-78", status: "stopped" },
+      { ...asked, id: "ask-79", status: "failed" },
+    ])
+      .trimEnd()
+      .split("\r\n");
+    expect(answered).toContain(
+      "Ask (a question),,Q4 External Assessment,project pr1,Ana,self-hosted model,local-model,no,1,cookie: 1,Nothing to decide (an answer),",
+    );
+    expect(answered!.endsWith("ask-77,")).toBe(true);
+    expect(stopped).toContain("Nothing to decide (stopped at a limit)");
+    expect(failed).toContain("Nothing to decide (no answer)");
+  });
+
   it("is offered to whoever reads the audit log, for the period on screen", async () => {
     const { calls } = consoleApi((_m, path) => (path.startsWith("/ai/oversight") ? [row] : undefined));
     const saved: Blob[] = [];

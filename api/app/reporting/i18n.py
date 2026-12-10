@@ -300,6 +300,11 @@ _STRINGS: dict[str, dict[str, str]] = {
     "n.open.many": {"en": "{n} open", "id": "{n} terbuka"},
     "n.time.one": {"en": "seen {n} time", "id": "terlihat {n} kali"},
     "n.time.many": {"en": "seen {n} times", "id": "terlihat {n} kali"},
+    "seen.feed.short": {"en": "CVE feed, not observed", "id": "feed CVE, belum diamati"},
+    "seen.feed": {
+        "en": "from the CVE feed, matched against a version on record; not re-observed",
+        "id": "dari feed CVE, dicocokkan dengan versi yang tercatat; belum diamati ulang",
+    },
     # Overall rating
     "rating.overall": {"en": "Overall risk", "id": "Risiko keseluruhan"},
     "rating.minimal": {"en": "Minimal", "id": "Minimal"},
@@ -378,6 +383,34 @@ _STRINGS: dict[str, dict[str, str]] = {
     "paths.then": {"en": "Then shown there", "id": "Lalu terbukti di sana"},
     "n.path.one": {"en": "{n} path", "id": "{n} jalur"},
     "n.path.many": {"en": "{n} paths", "id": "{n} jalur"},
+    # The places no test got through at, from the scans' ledgers
+    # (app/scanning/ledger.py): what the method's count of them stands for.
+    "sec.untested": {"en": "Places not tested", "id": "Tempat yang tidak diuji"},
+    "n.place.one": {"en": "{n} place", "id": "{n} tempat"},
+    "n.place.many": {"en": "{n} places", "id": "{n} tempat"},
+    "untested.text": {
+        "en": "The places of the targets a value can be put in that no test got through at, "
+        "the scans of each target read together. Nothing is said of them in this report. Each "
+        "reason is the scan engine's own, as its coverage ledger recorded it.",
+        "id": "Tempat-tempat pada target yang dapat diisi sebuah nilai dan tidak berhasil "
+        "diuji, dengan semua pemindaian tiap target dibaca bersama. Laporan ini tidak "
+        "menyatakan apa pun tentang tempat-tempat itu. Setiap alasan berasal dari mesin "
+        "pemindai, sebagaimana tercatat dalam buku cakupannya.",
+    },
+    "untested.col.reason": {"en": "Reason", "id": "Alasan"},
+    "untested.col.places": {"en": "Places", "id": "Tempat"},
+    "untested.col.where": {"en": "Address", "id": "Alamat"},
+    "untested.col.place": {"en": "Place", "id": "Tempat"},
+    "untested.col.state": {"en": "Left as", "id": "Keadaan"},
+    "untested.state.cut_short": {"en": "Cut short", "id": "Terhenti"},
+    "untested.state.not_sent": {"en": "Not sent", "id": "Tidak dikirim"},
+    "untested.state.none": {"en": "No test fits", "id": "Tidak ada uji yang cocok"},
+    "untested.more": {
+        "en": "Not listed here: {n} more. Each is in the map of its target and in the coverage "
+        "ledger of its scan.",
+        "id": "Tidak dicantumkan di sini: {n} lainnya. Masing-masing ada pada peta targetnya dan "
+        "dalam buku cakupan pemindaiannya.",
+    },
     "fld.led_by": {"en": "What led to it", "id": "Yang mengarah ke temuan ini"},
     "fld.steps": {"en": "To see it again", "id": "Untuk melihatnya lagi"},
     # What a person added to a finding (app/routers/finding_work.py).

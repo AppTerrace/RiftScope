@@ -43,6 +43,10 @@ import {
   TabsTrigger,
 } from "@/components/ui";
 import { AnalyseBuildButton, BuildUploadProvider, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel";
+import { ASK_URL } from "@/features/ask/ask";
+import { AskPanel } from "@/features/ask/AskPanel";
+import { MAP_URL } from "@/features/assets/map";
+import { MapPanel } from "@/features/assets/MapPanel";
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
 import { DesignPanel } from "@/features/design/DesignPanel";
@@ -51,6 +55,7 @@ import { FlowsPanel } from "@/features/flows/FlowsPanel";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { CoveragePanel } from "@/features/methodology/CoveragePanel";
 import { PentestPanel } from "@/features/pentests/PentestPanel";
+import { RequestsPanel } from "@/features/requests/RequestsPanel";
 import { scanPollInterval } from "@/features/scans/queue";
 import { NewScanForTarget } from "@/features/scans/NewScan";
 import { ScansPanel } from "@/features/scans/ScansPanel";
@@ -79,8 +84,11 @@ const LIVE = new Set(["approved", "queued", "running"]);
 
 /** One target's workspace, in tabs: what it found and whether it can be
  *  tested now (Overview), its findings, its runs (pentest, scans, schedules),
- *  what was tested (Coverage), how it is verified and scanned (Settings), and
- *  its audit trail (Activity). The tab is in the URL (?tab=…), so it can be
+ *  the requests they sent and held back (Requests), what was tested
+ *  (Coverage), the target place by place (Map), questions about it answered
+ *  from its project's records (Ask), how it is verified and scanned
+ *  (Settings), and its audit trail (Activity). The tab is in the URL (?tab=…),
+ *  so it can be
  *  linked to; on a phone the tabs are one picker. The shell's trail leads back
  *  to Targets; the header links to its project and the client. */
 export function TargetPage() {
@@ -90,7 +98,9 @@ export function TargetPage() {
   const { can } = useAuth();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [state, setState] = useQueryState({ tab: "overview" });
+  // The Map tab keeps its filter in the URL too: this page clears it when
+  // another tab opens.
+  const [state, setState] = useQueryState({ tab: "overview", ...MAP_URL, ...ASK_URL });
   const [deleting, setDeleting] = useState(false);
   const [editing, setEditing] = useState(false);
 
@@ -169,9 +179,14 @@ export function TargetPage() {
   const shown: TargetTab[] = [
     "overview",
     ...(can("findings:read") ? (["findings"] as const) : []),
-    ...(!app && can("targets:read") ? (["runs"] as const) : []),
+    ...(!app && can("targets:read") ? (["runs", "requests"] as const) : []),
     ...(web && can("targets:read") ? (["coverage"] as const) : []),
+    // Read like scans and their coverage, and it names findings.
+    ...(can("targets:read") && can("findings:read") ? (["map"] as const) : []),
     ...(web && can("targets:read") ? (["design"] as const) : []),
+    // For whoever may have a model read a record. After the tabs that show
+    // the target, before the ones that set it up.
+    ...(can("ai:propose") ? (["ask"] as const) : []),
     ...(!app && can("targets:read") ? (["settings"] as const) : []),
     ...(can("audit:read") ? (["activity"] as const) : []),
   ];
@@ -186,7 +201,7 @@ export function TargetPage() {
   const client = project.data?.organization_name;
 
   const page = (
-    <Tabs value={tab} onValueChange={(v) => setState({ tab: v })}>
+    <Tabs value={tab} onValueChange={(v) => setState({ ...MAP_URL, ...ASK_URL, tab: v })}>
       {/* Header */}
       <div className="border-b border-border bg-surface px-4 pt-4 sm:px-6">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 pb-3">
@@ -261,7 +276,7 @@ export function TargetPage() {
         </div>
         {/* On a phone the tabs are one picker: a row of them would be cut short. */}
         <div className="pb-3 sm:hidden">
-          <Select value={tab} onValueChange={(v) => setState({ tab: v })}>
+          <Select value={tab} onValueChange={(v) => setState({ ...MAP_URL, ...ASK_URL, tab: v })}>
             <SelectTrigger aria-label="Section" className="w-48">
               <SelectValue />
             </SelectTrigger>
@@ -295,8 +310,11 @@ export function TargetPage() {
               <TabCount n={runs} />
             </TabsTrigger>
           )}
+          {shown.includes("requests") && <TabsTrigger value="requests">Requests</TabsTrigger>}
           {shown.includes("coverage") && <TabsTrigger value="coverage">Coverage</TabsTrigger>}
+          {shown.includes("map") && <TabsTrigger value="map">Map</TabsTrigger>}
           {shown.includes("design") && <TabsTrigger value="design">Design</TabsTrigger>}
+          {shown.includes("ask") && <TabsTrigger value="ask">Ask</TabsTrigger>}
           {shown.includes("settings") && <TabsTrigger value="settings">Settings</TabsTrigger>}
           {shown.includes("activity") && <TabsTrigger value="activity">Activity</TabsTrigger>}
         </TabsList>
@@ -338,11 +356,29 @@ export function TargetPage() {
         </TabsContent>
       )}
 
+      {/* What was sent to it and what was held back, across its scans. */}
+      {shown.includes("requests") && (
+        <TabsContent value="requests">
+          <PageBody>
+            <RequestsPanel targetId={t.id} pentests={!range} />
+          </PageBody>
+        </TabsContent>
+      )}
+
       {/* What was tested, beside what was found. Not kept for an app or a range. */}
       {shown.includes("coverage") && (
         <TabsContent value="coverage">
           <PageBody>
             <CoveragePanel target={t} />
+          </PageBody>
+        </TabsContent>
+      )}
+
+      {/* The target place by place, with how the newest run left each. */}
+      {shown.includes("map") && (
+        <TabsContent value="map">
+          <PageBody>
+            <MapPanel targetId={t.id} />
           </PageBody>
         </TabsContent>
       )}
@@ -353,6 +389,15 @@ export function TargetPage() {
         <TabsContent value="design">
           <PageBody className="max-w-4xl">
             <DesignPanel target={t} />
+          </PageBody>
+        </TabsContent>
+      )}
+
+      {/* A question about it, answered from the stored records of its project. */}
+      {shown.includes("ask") && (
+        <TabsContent value="ask">
+          <PageBody>
+            <AskPanel projectId={t.project_id} targetId={t.id} />
           </PageBody>
         </TabsContent>
       )}

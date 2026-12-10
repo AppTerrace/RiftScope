@@ -70,6 +70,9 @@ def require(permission: Permission) -> Callable[[User], User]:
             raise HTTPException(status.HTTP_403_FORBIDDEN, f"Missing permission: {permission}")
         return user
 
+    # What the route asks for, readable from the route: the tool layer's
+    # tests hold each agent tool to the permission of the route it stands for.
+    checker.__rs_permissions__ = (permission,)  # type: ignore[attr-defined]
     return checker
 
 
@@ -82,6 +85,7 @@ def require_any(*permissions: Permission) -> Callable[[User], User]:
             raise HTTPException(status.HTTP_403_FORBIDDEN, f"Missing permission: {names}")
         return user
 
+    checker.__rs_any_permissions__ = permissions  # type: ignore[attr-defined]
     return checker
 
 

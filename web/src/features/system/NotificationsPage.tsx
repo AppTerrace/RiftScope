@@ -13,6 +13,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  InfoTip,
   Input,
   inputClass,
   Label,
@@ -38,6 +39,7 @@ import { absoluteTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type {
   NotificationChannel,
+  NotificationChannelFormat,
   NotificationChannelKind,
   NotificationDelivery,
   NotificationDeliveryStatus,
@@ -58,8 +60,13 @@ const EVENT_NAME: Record<string, string> = {
   "finding.reopened": "Finding reopened",
   "risk_acceptance.expiring": "Risk acceptance ending",
   "risk_acceptance.expired": "Risk acceptance ended",
+  "cve_feed.matched": "CVE feed matched",
+  "assets.appeared": "Something new appeared",
   test: "Test message",
 };
+
+/** A chat tool's format: its message is laid out for it, and it is not signed. */
+const CHAT_FORMAT: Partial<Record<NotificationChannelFormat, string>> = { slack: "Slack", teams: "Teams" };
 
 function eventName(id: string, meta?: NotificationMeta): string {
   return EVENT_NAME[id] ?? meta?.events.find((e) => e.id === id)?.label ?? id;
@@ -222,9 +229,10 @@ export function NotificationsPage() {
                             <Badge tone="outline" mono>
                               {c.kind}
                             </Badge>
+                            {/* A chat tool checks no signature: its format is said in its place. */}
                             {c.kind === "webhook" && (
                               <Badge tone="outline" mono>
-                                {c.has_secret ? "signed" : "unsigned"}
+                                {CHAT_FORMAT[c.format]?.toLowerCase() ?? (c.has_secret ? "signed" : "unsigned")}
                               </Badge>
                             )}
                           </div>
@@ -398,6 +406,13 @@ export function NotificationsPage() {
 
 /* ── Add / edit a channel ─────────────────────────────────────────────── */
 
+/** The formats, should the server's list not say (an API older than the page). */
+const FORMATS: NotificationMeta["formats"] = [
+  { id: "plain", label: "Plain JSON" },
+  { id: "slack", label: "Slack" },
+  { id: "teams", label: "Microsoft Teams" },
+];
+
 function ChannelDialog({
   channel,
   meta,
@@ -411,6 +426,7 @@ function ChannelDialog({
 }) {
   const [name, setName] = useState(channel?.name ?? "");
   const [kind, setKind] = useState<NotificationChannelKind>(channel?.kind ?? "webhook");
+  const [format, setFormat] = useState<NotificationChannelFormat>(channel?.format ?? "plain");
   const [url, setUrl] = useState(channel?.url ?? "");
   const [secret, setSecret] = useState("");
   const [clearSecret, setClearSecret] = useState(false);
@@ -422,23 +438,33 @@ function ChannelDialog({
     .map((r) => r.trim())
     .filter(Boolean);
 
+  // Slack and Teams check no signature, so such a channel has no secret.
+  const chat = kind === "webhook" && format !== "plain";
+  const formats = meta.formats?.length ? meta.formats : FORMATS;
+
   const save = useMutation({
     mutationFn: () => {
       if (!channel) {
         return api.post<NotificationChannel>("/notifications/channels", {
           name,
           kind,
+          ...(kind === "webhook" ? { format } : {}),
           url: kind === "webhook" ? url : "",
           recipients: kind === "email" ? recipientList : [],
-          secret: kind === "webhook" && secret ? secret : null,
+          secret: kind === "webhook" && !chat && secret ? secret : null,
           events,
         });
       }
       const body: Record<string, unknown> = { name, events };
       if (channel.kind === "webhook") {
         body.url = url;
+        if (format !== channel.format) body.format = format;
+        if (chat) {
+          // The secret a plain channel had goes with the change of format.
+          if (channel.has_secret) body.secret = "";
+        }
         // Blank keeps the stored secret; only an explicit choice removes it.
-        if (secret) body.secret = secret;
+        else if (secret) body.secret = secret;
         else if (clearSecret) body.secret = "";
       } else {
         body.recipients = recipientList;
@@ -524,35 +550,59 @@ function ChannelDialog({
                   onChange={(e) => setUrl(e.target.value)}
                 />
               </Field>
-              <Field
-                id="channel-secret"
-                label="Signing secret"
-                aside={<span className="text-xs text-fg-subtle">Optional</span>}
-                tip={
-                  <>
-                    With a signing secret, each request carries{" "}
-                    <code className="font-mono text-xs">X-RiftScope-Signature: sha256=&lt;HMAC of the body&gt;</code>.
-                  </>
-                }
-                hint={
-                  channel?.has_secret
-                    ? "A secret is set. It is never shown; leave blank to keep it, or type a new one."
-                    : "Stored encrypted and never shown again."
-                }
-              >
-                <Input
-                  id="channel-secret"
-                  type="password"
-                  autoComplete="new-password"
-                  maxLength={200}
-                  aria-describedby="channel-secret-hint"
-                  placeholder={channel?.has_secret ? "••••••••" : ""}
-                  value={secret}
-                  disabled={clearSecret}
-                  onChange={(e) => setSecret(e.target.value)}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1">
+                  <Label>Format</Label>
+                  <InfoTip label="About formats">
+                    Plain JSON is RiftScope&apos;s own document, for an endpoint of yours, signed when the channel has a
+                    secret. Slack and Microsoft Teams get the message laid out for their incoming webhooks, with links to
+                    the findings and to the scan. Those services check no signature, so such a channel has no signing
+                    secret.
+                  </InfoTip>
+                </div>
+                <Segmented<NotificationChannelFormat>
+                  label="Format"
+                  value={format}
+                  onChange={setFormat}
+                  options={formats.map((f) => ({ value: f.id, label: f.label }))}
                 />
-              </Field>
-              {channel?.has_secret && (
+                {chat && (
+                  <p className="text-xs text-fg-muted">
+                    {channel?.has_secret ? "Not signed: the signing secret is removed." : "Not signed."}
+                  </p>
+                )}
+              </div>
+              {!chat && (
+                <Field
+                  id="channel-secret"
+                  label="Signing secret"
+                  aside={<span className="text-xs text-fg-subtle">Optional</span>}
+                  tip={
+                    <>
+                      With a signing secret, each request carries{" "}
+                      <code className="font-mono text-xs">X-RiftScope-Signature: sha256=&lt;HMAC of the body&gt;</code>.
+                    </>
+                  }
+                  hint={
+                    channel?.has_secret
+                      ? "A secret is set. It is never shown; leave blank to keep it, or type a new one."
+                      : "Stored encrypted and never shown again."
+                  }
+                >
+                  <Input
+                    id="channel-secret"
+                    type="password"
+                    autoComplete="new-password"
+                    maxLength={200}
+                    aria-describedby="channel-secret-hint"
+                    placeholder={channel?.has_secret ? "••••••••" : ""}
+                    value={secret}
+                    disabled={clearSecret}
+                    onChange={(e) => setSecret(e.target.value)}
+                  />
+                </Field>
+              )}
+              {!chat && channel?.has_secret && (
                 <div className="flex items-center gap-2.5">
                   <Checkbox id="channel-clear-secret" checked={clearSecret} onCheckedChange={(v) => setClearSecret(v === true)} />
                   <Label htmlFor="channel-clear-secret" className="text-sm text-fg">

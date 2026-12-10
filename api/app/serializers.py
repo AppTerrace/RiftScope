@@ -390,6 +390,7 @@ def finding_row_out(
         severity_confirmed=finding.severity_confirmed,
         priority=finding.priority,
         known_exploited=finding.known_exploited,
+        feed_matched_at=finding.feed_matched_at,
         cwe=finding.cwe,
         cve=finding.cve,
         owasp_category=finding.owasp_category,

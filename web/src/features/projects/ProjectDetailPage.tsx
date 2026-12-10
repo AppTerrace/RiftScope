@@ -38,6 +38,10 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui";
+import { ASK_URL } from "@/features/ask/ask";
+import { AskPanel } from "@/features/ask/AskPanel";
+import { ASSETS_URL } from "@/features/assets/assets";
+import { AssetsPanel } from "@/features/assets/AssetsPanel";
 import { useAuth } from "@/features/auth/useAuth";
 import { DeleteProjectDialog } from "@/features/projects/DeleteProjectDialog";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
@@ -66,9 +70,10 @@ import {
 import { NETWORK_GRANTS, roeMissingWords, roeParts, windowLine, windowState, type NetworkGrant } from "./readiness";
 
 // The page's tabs: what the project is and what it waits for (Overview), its
-// own targets, findings, retest rounds, runs and reports, and how it is set
-// up. The open one is in the URL.
-type Tab = "overview" | "targets" | "findings" | "retests" | "runs" | "reports" | "settings";
+// own targets, everything its runs found (Assets), findings, retest rounds,
+// runs and reports, questions about it answered from its records (Ask), and
+// how it is set up. The open one is in the URL.
+type Tab = "overview" | "targets" | "assets" | "findings" | "retests" | "runs" | "reports" | "ask" | "settings";
 
 /** Where the project belongs and when, in the header: a fact per chip. */
 function HeaderChip({ icon: Icon, title, children }: { icon: LucideIcon; title?: string; children: ReactNode }) {
@@ -94,7 +99,9 @@ export function ProjectDetailPage() {
   const navigate = useNavigate();
   const now = useNow(false);
 
-  const [params, setParams] = useQueryState({ tab: "overview", record: "" });
+  // The Assets tab keeps its search, filters and sort in the URL too: they
+  // are this page's to clear when another tab opens.
+  const [params, setParams] = useQueryState({ tab: "overview", record: "", ...ASSETS_URL, ...ASK_URL });
   // The dialog a More actions item (or the Details panel) opened.
   const [dialog, setDialog] = useState<"edit" | "close" | "delete" | null>(null);
 
@@ -145,10 +152,12 @@ export function ProjectDetailPage() {
 
   const shown: Tab[] = [
     "overview",
-    ...(canTargets ? (["targets"] as const) : []),
+    ...(canTargets ? (["targets", "assets"] as const) : []),
     ...(canFindings ? (["findings", "retests"] as const) : []),
     ...(canTargets ? (["runs"] as const) : []),
     ...(canReports ? (["reports"] as const) : []),
+    // For whoever may have a model read a record.
+    ...(can("ai:propose") ? (["ask"] as const) : []),
     "settings",
   ];
   const tab = oneOf<Tab>(params.tab, shown, "overview");
@@ -163,7 +172,7 @@ export function ProjectDetailPage() {
   const beforeFirstScan = e.status !== "closed" && !!targetRows && !targetRows.some((t) => t.last_scan_at);
 
   return (
-    <Tabs value={tab} onValueChange={(v) => setParams({ tab: v, record: "" })}>
+    <Tabs value={tab} onValueChange={(v) => setParams({ ...ASSETS_URL, ...ASK_URL, tab: v, record: "" })}>
       {/* Header */}
       <div className="border-b border-border bg-surface px-4 pt-5 sm:px-6">
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 pb-3">
@@ -218,6 +227,7 @@ export function ProjectDetailPage() {
               Targets
             </TabsTrigger>
           )}
+          {shown.includes("assets") && <TabsTrigger value="assets">Assets</TabsTrigger>}
           {shown.includes("findings") && (
             <TabsTrigger
               value="findings"
@@ -242,6 +252,7 @@ export function ProjectDetailPage() {
               Reports
             </TabsTrigger>
           )}
+          {shown.includes("ask") && <TabsTrigger value="ask">Ask</TabsTrigger>}
           <TabsTrigger value="settings">Settings</TabsTrigger>
         </TabsList>
       </div>
@@ -280,6 +291,13 @@ export function ProjectDetailPage() {
           </PageBody>
         </TabsContent>
       )}
+      {shown.includes("assets") && (
+        <TabsContent value="assets">
+          <PageBody>
+            <AssetsPanel projectId={e.id} />
+          </PageBody>
+        </TabsContent>
+      )}
       {shown.includes("findings") && (
         <TabsContent value="findings">
           <PageBody>
@@ -305,6 +323,14 @@ export function ProjectDetailPage() {
         <TabsContent value="reports">
           <PageBody>
             <ReportsPanel projectId={e.id} />
+          </PageBody>
+        </TabsContent>
+      )}
+      {/* A question about the project, answered from its stored records. */}
+      {shown.includes("ask") && (
+        <TabsContent value="ask">
+          <PageBody>
+            <AskPanel projectId={e.id} />
           </PageBody>
         </TabsContent>
       )}

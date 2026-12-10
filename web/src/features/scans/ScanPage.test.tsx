@@ -167,6 +167,31 @@ describe("a scan's page · a finished run", () => {
     expect(await screen.findByRole("dialog", { name: "Compare scans" })).toBeInTheDocument();
   });
 
+  it("says what is new on the target under what changed, the names behind a count", async () => {
+    const seen = {
+      ...DONE,
+      summary: {
+        ...DONE.summary!,
+        appeared: {
+          compared_scans: 4,
+          counts: { hosts: 1, ports: 0, functions: 2 },
+          hosts: ["10.20.30.6"],
+          ports: [],
+          functions: ["GET /api/orders/{n}", "DELETE /api/orders/{n}"],
+          not_compared: [],
+        },
+      },
+    } as ScanPageData;
+    serve(seen);
+    open(seen);
+    const changed = await screen.findByRole("region", { name: "What changed" });
+    expect(within(changed).getByText("New on the target")).toBeInTheDocument();
+    expect(within(changed).getByRole("button", { name: "0 open ports" })).toBeDisabled();
+    expect(within(changed).queryByText("DELETE /api/orders/{n}")).not.toBeInTheDocument();
+    await userEvent.click(within(changed).getByRole("button", { name: "2 API functions" }));
+    expect(within(changed).getByText("DELETE /api/orders/{n}")).toBeInTheDocument();
+  });
+
   it("says its numbers once, then the findings it reported, each a link to its page", async () => {
     serve(DONE);
     open(DONE);

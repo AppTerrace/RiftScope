@@ -27,19 +27,20 @@ same app is the same finding.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 
 from app import secret_patterns
 from app.apk import axml, permissions
 from app.apk import rules as apk_rules
+from app.apk.components import Library
 from app.apk.container import ApkArchive, Incomplete
 from app.apk.content import Corpus
 from app.apk.manifest import Component, Manifest, custom_schemes
 from app.apk.signing import SigningInfo
 from app.enums import Confidence, ScanEngine, Severity
-from app.scanning.cve_feed import CveFeed
+from app.scanning.cve_feed import CveFeed, CveHit
 from app.scanning.normalize import RawFinding
 
 MANIFEST, NETWORK, SIGNING, SECRETS, CODE, COMPONENTS = apk_rules.CHECKS
@@ -162,8 +163,49 @@ def _finding(
     the rule's (app/apk/rules.py), as the operator may have set them. ``cwe``
     is a more specific weakness the source names (a CVE's own); it is used
     unless the operator changed the rule's."""
-    rule = ctx.rules[apk_rules.rule_id(key)]
-    if cwe and rule.cwe == ctx.base_rules[rule.id].cwe:
+    return _rule_finding(
+        ctx.rules,
+        ctx.base_rules,
+        ctx.manifest.package,
+        check,
+        key,
+        title=title,
+        description=description,
+        severity=severity,
+        confidence=confidence,
+        cvss=cvss,
+        remediation=remediation,
+        evidence=evidence,
+        where=where,
+        references=references,
+        cve=cve,
+        cwe=cwe,
+    )
+
+
+def _rule_finding(
+    rules: Mapping[str, apk_rules.ApkRule],
+    base_rules: Mapping[str, apk_rules.ApkRule],
+    package: str,
+    check: str,
+    key: str,
+    *,
+    title: str,
+    description: str,
+    severity: Severity,
+    confidence: Confidence,
+    cvss: str,
+    remediation: str,
+    evidence: str,
+    where: str,
+    references: list[str] | None,
+    cve: str,
+    cwe: str,
+) -> RawFinding:
+    """``_finding`` without an analysis in progress: the rules and the app's
+    package are all it takes."""
+    rule = rules[apk_rules.rule_id(key)]
+    if cwe and rule.cwe == base_rules[rule.id].cwe:
         rule = replace(rule, cwe=cwe)
     return RawFinding(
         title=title[:300],
@@ -173,7 +215,7 @@ def _finding(
         cwe=rule.cwe,
         owasp_category=rule.owasp,
         cvss_vector=cvss,
-        endpoint=f"apk://{ctx.manifest.package or 'unknown'}/{where}"[:2048],
+        endpoint=f"apk://{package or 'unknown'}/{where}"[:2048],
         param=key[:200],
         evidence=evidence,
         engine=ScanEngine.APK,
@@ -1874,38 +1916,7 @@ def check_components(ctx: Context) -> Iterator[RawFinding]:
                 left_out += 1
                 continue
             reported += 1
-            fixed = (
-                f" Version {hit.fixed_in} is the first that is not affected."
-                if hit.fixed_in
-                else ""
-            )
-            yield _finding(
-                ctx,
-                COMPONENTS,
-                f"vulnerable_component:{lib.name}:{hit.cve}",
-                title=f"Known-vulnerable library: {lib.name} {lib.version} ({hit.cve})",
-                description=(
-                    f"The app bundles {lib.name} {lib.version}, which {hit.cve} affects. "
-                    f"{hit.summary.strip()} "
-                    "Whether the app can be attacked through it depends on whether it uses the "
-                    "affected part of the library: the version says the flaw is present, not "
-                    "that it is reachable."
-                ),
-                severity=hit.severity,
-                confidence=Confidence.MEDIUM,
-                cvss=hit.cvss[:100],
-                cve=hit.cve,
-                cwe=hit.cwe if _CWE_ID.match(hit.cwe) else "",
-                evidence=f"{lib.name} {lib.version}  (identified from {lib.source})",
-                where="libraries",
-                remediation=(
-                    f"Upgrade {lib.name} to a version {hit.cve} does not affect.{fixed} If the "
-                    "library comes in through another dependency, raise that dependency or "
-                    "force the fixed version in Gradle, then upload the new build to confirm "
-                    "the marker is gone."
-                ),
-                references=[f"https://nvd.nist.gov/vuln/detail/{hit.cve}", _cwe(1395)],
-            )
+            yield component_finding(ctx.rules, ctx.base_rules, ctx.manifest.package, lib, hit)
     if left_out:
         ctx.capped.setdefault(COMPONENTS, []).append("vulnerable_component:")
         ctx.note(
@@ -1913,6 +1924,53 @@ def check_components(ctx: Context) -> Iterator[RawFinding]:
             f"{left_out} more known CVE(s) in bundled libraries are not reported one by one "
             f"(the first {MAX_CVE_FINDINGS} are)",
         )
+
+
+def component_key(library: str, cve: str) -> str:
+    """The key of the finding one CVE of one bundled library is."""
+    return f"vulnerable_component:{library}:{cve}"
+
+
+def component_finding(
+    rules: Mapping[str, apk_rules.ApkRule],
+    base_rules: Mapping[str, apk_rules.ApkRule],
+    package: str,
+    lib: Library,
+    hit: CveHit,
+) -> RawFinding:
+    """The finding one CVE of one bundled library is. It is built here for the
+    analysis of a build and for a newer feed held against a build on record
+    (app/scanning/rematch.py), so the two file the same finding."""
+    fixed = f" Version {hit.fixed_in} is the first that is not affected." if hit.fixed_in else ""
+    return _rule_finding(
+        rules,
+        base_rules,
+        package,
+        COMPONENTS,
+        component_key(lib.name, hit.cve),
+        title=f"Known-vulnerable library: {lib.name} {lib.version} ({hit.cve})",
+        description=(
+            f"The app bundles {lib.name} {lib.version}, which {hit.cve} affects. "
+            f"{hit.summary.strip()} "
+            "Whether the app can be attacked through it depends on whether it uses the "
+            "affected part of the library: the version says the flaw is present, not "
+            "that it is reachable."
+        ),
+        severity=hit.severity,
+        confidence=Confidence.MEDIUM,
+        cvss=hit.cvss[:100],
+        cve=hit.cve,
+        cwe=hit.cwe if _CWE_ID.match(hit.cwe) else "",
+        evidence=f"{lib.name} {lib.version}  (identified from {lib.source})",
+        where="libraries",
+        remediation=(
+            f"Upgrade {lib.name} to a version {hit.cve} does not affect.{fixed} If the "
+            "library comes in through another dependency, raise that dependency or "
+            "force the fixed version in Gradle, then upload the new build to confirm "
+            "the marker is gone."
+        ),
+        references=[f"https://nvd.nist.gov/vuln/detail/{hit.cve}", _cwe(1395)],
+    )
 
 
 RUNNERS = {

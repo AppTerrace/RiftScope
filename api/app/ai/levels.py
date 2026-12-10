@@ -32,6 +32,12 @@ is asked for that at Half (for the classes that need both keys, a few times a
 run) and at Full (for the read-only tactics too); below Half the engine's own
 order stands.
 
+Another answers questions and proposes nothing either: **Ask** (app/ai/ask),
+where a person asks about a project in words and a model reads the stored
+records to answer. One question is several calls and reads more of a project
+than any one agent does, so it is off at No AI and Less and on at Half and
+Full (:func:`answers`).
+
 The level is the installation's (Admin → AI settings; ``RS_AI_LEVEL`` where
 none is saved), and it is the most any project may use: a project may choose
 a lower one, never a higher. It needs a model to mean anything — with the
@@ -87,6 +93,8 @@ ROLE = {
     **dict.fromkeys(READS_FINDINGS, "reads_findings"),
     **dict.fromkeys(READS_A_WHOLE_THING, "reads_whole"),
 }
+# The role of Ask (app/ai/ask): what a month's spend counts its tokens under.
+ANSWERS = "answers"
 
 
 def parse(value: object, default: AiLevel = DEFAULT) -> AiLevel:
@@ -176,3 +184,14 @@ def decide(
             "the built-in guidance answered for the batch",
         )
     return _no(level, "compliance mapping asks a model at Full only")
+
+
+def answers(level: AiLevel) -> Answer:
+    """Whether a model answers a question asked in words (Ask) at ``level``:
+    at Half and Full. Ask has no built-in form to fall back to; where the
+    answer is no, nothing answers, and ``why`` is what the screen says."""
+    if rank(level) >= rank(AiLevel.HALF):
+        return _YES
+    if level == AiLevel.NONE:
+        return _no(level, "no model is asked anything")
+    return _no(level, "questions are answered at Half and Full")

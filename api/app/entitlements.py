@@ -64,6 +64,9 @@ class Feature(StrEnum):
     SCAN_DESTRUCTIVE = "scan.destructive"
     SCAN_SCHEDULES = "scan.schedules"
     API_TOKENS = "api_tokens"
+    # An outside agent reading and proposing through the Model Context
+    # Protocol endpoint (app/agent_access.py). It rests on API tokens.
+    AGENT_ACCESS = "agent_access"
     NOTIFICATIONS = "notifications"
     CONTENT_UPDATES = "content.updates"
     FOCUS = "focus"
@@ -99,6 +102,7 @@ FEATURE_LABELS: dict[Feature, str] = {
     Feature.SCAN_DESTRUCTIVE: "Destructive testing",
     Feature.SCAN_SCHEDULES: "Scheduled scans",
     Feature.API_TOKENS: "API tokens",
+    Feature.AGENT_ACCESS: "Agent access",
     Feature.NOTIFICATIONS: "Notifications",
     Feature.CONTENT_UPDATES: "Definition updates",
     Feature.FOCUS: "Focus scans and function catalogs",
@@ -125,6 +129,7 @@ _STANDARD = _COMMUNITY | {
     Feature.SCAN_DESTRUCTIVE,
     Feature.SCAN_SCHEDULES,
     Feature.API_TOKENS,
+    Feature.AGENT_ACCESS,
     Feature.NOTIFICATIONS,
     Feature.CONTENT_UPDATES,
 }
@@ -181,6 +186,7 @@ _LEGACY_MODULES: dict[str, frozenset[Feature]] = {
             Feature.SCAN_DESTRUCTIVE,
             Feature.SCAN_SCHEDULES,
             Feature.API_TOKENS,
+            Feature.AGENT_ACCESS,
             Feature.NOTIFICATIONS,
             Feature.CONTENT_UPDATES,
             Feature.TRACKERS,
@@ -555,6 +561,19 @@ def require_feature(*features: Feature) -> Any:
     return Depends(checker)
 
 
+def declares(*features: Feature) -> Callable[[Any], Any]:
+    """Mark a dependency that asks for these features itself, where
+    :func:`require_feature` cannot be used: the agent endpoint signs a token
+    in by its own rule (a read-only token may post to it). The coverage test
+    reads the mark as it reads ``require_feature``'s."""
+
+    def mark(checker: Any) -> Any:
+        checker.__rs_features__ = features
+        return checker
+
+    return mark
+
+
 def _current_dep(db: DbSession, _: CurrentUser) -> Entitlements:
     return current(db)
 
@@ -593,6 +612,11 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/sign-in/group-mapping"),
         ("POST", "/ai/proposals/{proposal_id}/promote"),
         ("POST", "/ai/proposals/{proposal_id}/reject"),
+        # What a question would send (it sends nothing, and says where the
+        # licence would refuse the question), and deleting one's own
+        # conversation. Asking itself declares ai.models.
+        ("POST", "/ai/ask/preview"),
+        ("DELETE", "/ai/ask/conversations/{conversation_id}"),
         ("DELETE", "/tokens/{token_id}"),
         ("DELETE", "/users/{user_id}"),  # only ever frees a seat
         # Account recovery by an admin: it takes no seat and turns on nothing.
@@ -645,6 +669,8 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         # it starts nothing the approval did not.
         ("POST", "/scans/{scan_id}/sign-in-code"),
         ("DELETE", "/schedules/{schedule_id}"),
+        # Stopping a watch removes the schedules it made, like the line above.
+        ("DELETE", "/targets/{target_id}/watch"),
         ("POST", "/schedules/{schedule_id}/disable"),
         ("POST", "/findings/{finding_id}/false-positive-rule"),
         ("PATCH", "/suppression-rules/{rule_id}"),
@@ -705,12 +731,19 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("PATCH", "/projects/{project_id}/testers/{tester_id}"),
         ("DELETE", "/projects/{project_id}/testers/{tester_id}"),
         ("POST", "/reports/{report_id}/release"),
+        # A draft written through an agent, confirmed into the manual finding
+        # a person may always write, or thrown away.
+        ("POST", "/finding-drafts/{draft_id}/confirm"),
+        ("POST", "/finding-drafts/{draft_id}/discard"),
     }
 )
 
 # Routes whose feature or limit depends on the request; the handler checks.
 HANDLER_GATED: frozenset[tuple[str, str]] = frozenset(
     {
+        # Turning agent access on asks for agent_access; off is always
+        # reachable. The endpoint itself declares the feature.
+        ("PUT", "/system/agent-access"),
         ("POST", "/ai/proposals"),  # model-backed only with ai.models
         ("POST", "/ai/batch"),  # the same proposals, several at once
         ("POST", "/ai/proposals/{proposal_id}/approve"),  # a planned scan's features

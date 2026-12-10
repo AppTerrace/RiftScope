@@ -56,6 +56,7 @@ export const FEATURES: { key: Feature; label: string; plural?: boolean }[] = [
   { key: "scan.destructive", label: "Destructive testing" },
   { key: "scan.schedules", label: "Scheduled scans", plural: true },
   { key: "api_tokens", label: "API tokens", plural: true },
+  { key: "agent_access", label: "Agent access" },
   { key: "notifications", label: "Notifications", plural: true },
   { key: "content.updates", label: "Definition updates", plural: true },
   { key: "focus", label: "Focus scans and function catalogs", plural: true },

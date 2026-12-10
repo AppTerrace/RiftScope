@@ -246,7 +246,7 @@ describe("AiSettingsPage", () => {
           since: "2026-11-01T00:00:00Z",
           proposals: 42,
           tokens: 120500,
-          by_role: { plans: 20500, reads_findings: 100000 },
+          by_role: { plans: 20000, reads_findings: 100000, answers: 500 },
           cap: 100000,
           reached: true,
         },
@@ -257,10 +257,12 @@ describe("AiSettingsPage", () => {
     const month = await screen.findByLabelText("This month");
     expect(month).toHaveTextContent("120,500 / 100,000 tokens");
     expect(month).toHaveTextContent("42 proposals by a model");
-    expect(month).toHaveTextContent("Planning 20,500");
+    expect(month).toHaveTextContent("Planning 20,000");
     expect(month).toHaveTextContent("Reading findings 100,000");
+    // What questions asked on a project's Ask tab cost counts toward the same cap.
+    expect(month).toHaveTextContent("Answering questions 500");
     expect(month).not.toHaveTextContent("Apps and reports");
-    expect(month).toHaveTextContent("Cap reached: the built-in proposer answers");
+    expect(month).toHaveTextContent("Cap reached: the built-in proposer answers, and Ask answers nothing");
   });
 
   it("says the level is idle while no model answers, and refuses a cap that is no number", async () => {

@@ -214,10 +214,11 @@ export function checkRerun(f: Retestable & Pick<Finding, "status">, canRun: bool
 export type Marked = Pick<FindingRow, "lead" | "engine"> & {
   latest_run?: LatestRun | null;
   known_exploited?: boolean;
+  feed_matched_at?: string | null;
 };
 
 export interface Marker {
-  key: "lead" | "exploited" | "not_checked" | "gone";
+  key: "lead" | "feed" | "exploited" | "not_checked" | "gone";
   label: string;
   reason: string;
 }
@@ -235,6 +236,15 @@ export function findingMarkers(f: Marked, { client = false }: { client?: boolean
       label: "Unconfirmed",
       reason:
         "An engine reported it without being sure, and nobody has looked at it yet. Reports list it apart until someone confirms it.",
+    });
+  }
+  if (f.feed_matched_at) {
+    out.push({
+      key: "feed",
+      label: "From the feed, not re-observed",
+      reason: app
+        ? "A newer CVE feed matched a library of the latest build on record. The file was not read again; the next build that shows it makes it an ordinary finding."
+        : "A newer CVE feed matched a version a scan had recorded. Nothing was sent to the target; the next scan that sees it makes it an ordinary finding.",
     });
   }
   if (f.known_exploited) {
@@ -264,6 +274,16 @@ export function findingMarkers(f: Marked, { client = false }: { client?: boolean
     });
   }
   return out;
+}
+
+/** How often a finding was seen and when last — or, for one a newer CVE
+ *  feed filed and nothing has seen, that and when it was matched. */
+export function sightings(
+  f: Pick<Finding, "times_seen" | "last_seen_at" | "feed_matched_at">,
+  when: (iso: string) => string,
+): string {
+  if (f.feed_matched_at) return `Not observed · matched by the CVE feed ${when(f.feed_matched_at)}`;
+  return `${f.times_seen.toLocaleString()} time${f.times_seen === 1 ? "" : "s"} · last ${when(f.last_seen_at)}`;
 }
 
 /* ── Runs ─────────────────────────────────────────────────────────────────── */

@@ -164,6 +164,12 @@ A scan's page shows what it found and what it tested.
   A check that did not finish has not shown the target to be clean. Findings
   it reported earlier are not treated as fixed.
 - **Requests** — every request the scan sent, which a check's line filters.
+- **What changed** since the target's previous scan: findings that are new,
+  reopened or no longer seen. Under it, **New on the target** counts the
+  hosts, open ports and API functions this scan saw that the target's last
+  ten completed scans had not; a count opens their names. A kind of thing no
+  earlier scan looked for says *not compared*. A target's first scan and a
+  retest say nothing here.
 
 A result that says **Partial results** means some checks did not finish; ask
 an administrator, who can see why, and plan the scan again.
@@ -387,6 +393,26 @@ once, like a plan, and then runs unattended while that approval stands;
 changing what or when it runs asks for approval again. A schedule never runs
 tests that change the target.
 
+**Watch** sets the schedules up for you. Switching it on, in the Schedules
+panel of a target's Runs tab, makes two: a Full scan at Passive intensity
+every week and one at Active intensity every 30 days (for a network range,
+its hosts and their services every week). They wait for approval like any
+schedule. Switching Watch off removes the schedules it made and leaves your
+own.
+
+Between scans, two things can tell you something changed, if a notification
+channel asks for them (**Admin → Notifications**):
+
+- **Something new appeared**: a scan saw a host, an open port or an API
+  function its earlier scans had not.
+- **CVE feed matched**: a newer CVE feed names a flaw in a version already
+  on record, the libraries of an Android app's newest build or the server
+  banner of a web target. Nothing is sent to the target for it. Such a
+  finding says *Matched by the CVE feed* until a build, a scan or a retest
+  sees it.
+
+A webhook channel can be given the format of Slack or Microsoft Teams.
+
 ## A model that writes requests
 
 Off unless you switch it on, and only in a round of a pentest that asks for
@@ -416,6 +442,111 @@ It never sends DELETE and never names another host.
 shown. A finding it led to says so in its description. What it suspected
 and nothing could check is listed under next steps, for you to test by hand.
 An administrator can read every step.
+
+## Asking a question
+
+On a project's page and on a target's, the **Ask** tab takes a question in
+words: which findings were never retested, what changed since the last scan,
+which functions were not tested as a second account.
+
+**What it is.** The model your administrator configured reads the project's
+stored records — findings, scans, rounds, coverage, the request log — as you,
+with your role, and answers from them. It reads one project: the one whose
+page you asked on. It sends nothing to a target and changes nothing.
+
+**What it needs.** A model configured by an administrator (the built-in
+proposer cannot answer a question), the **Half** AI level or above, for the
+installation and for the project, and an edition with model-backed AI. Where
+one is missing, the tab says which, and which setting would change it.
+
+**What you see.** The answer, with each record it names as a link to that
+record's page, and under it the records that were read for it. An answer may
+name only a record that was read: a claim about any other is removed before
+you see it, and the answer says that one was left out. A link is there so
+that you can check what the answer says of a record; read the record before
+you rely on it. Under each answer stands which model answered, whether what
+it read left the installation, and how many values were masked first.
+
+An answer may suggest work: a rating, fix advice, the next round. Each is a
+button that asks the named agent for a proposal, which then waits in
+**Approvals** like any other. Nothing happens until a person approves it.
+
+**What is sent.** Secrets and stored credentials are masked before a model
+reads anything, in your question too. What a design document says stays out
+of a model outside the installation unless the project allows it. **See what
+a question sends** shows the first thing the model would be handed, and
+where it would go, without asking it.
+
+**What it costs and what is kept.** One question is held to a fixed number of
+readings, turns and seconds; one that needs more is not answered, and says
+so. Its tokens count toward the month's cap; once the cap is reached, nothing
+is answered until the month ends. Your conversations are yours alone: nobody
+else can open them, whatever their role. You can delete one, and they are
+deleted with the project. That a question was asked — by whom, of which
+model, how much was masked — stays in the audit log and the oversight
+record, without its words.
+
+## Connecting an assistant
+
+Off unless an administrator switches it on.
+
+**What it is.** RiftScope answers the Model Context Protocol (MCP), so an
+assistant you already work with, such as Claude Code or the one in your
+editor, can read what you may read and prepare work for you. It signs in
+with one of your API tokens and acts as you, with your role. What a tool
+returns goes to the model of whoever connects: connect only an assistant
+your Rules of Engagement allow to see the results.
+
+**Setting it up.**
+
+1. An administrator turns on **Admin → Agent access**. The page shows the
+   address, `https://<your RiftScope>/api/mcp`, and a configuration to copy.
+2. Make a token: your name at the top right → **API tokens**. A read-only
+   token gives the assistant the tools that read and none that propose.
+3. Give the assistant the address and the token. In Claude Code:
+
+   ```
+   claude mcp add --transport http riftscope https://<your RiftScope>/api/mcp \
+     --header "Authorization: Bearer rs_…"
+   ```
+
+   Another client takes the configuration the page shows, in its own
+   settings file.
+
+Revoking the token ends the access at once. A client viewer's token is
+refused.
+
+**What it can do.** Read projects, targets, findings with their evidence and
+fix advice, scans and pentest rounds, coverage, what the scans learned of a
+target, its approved functions, the difference between two scans, and the
+proposals that wait. And prepare three things, each of which a person
+decides in RiftScope:
+
+| It can | Which ends as |
+|---|---|
+| Plan a scan of a target, from a profile or a saved preset | A plan in **Approvals**, like any other |
+| Ask one of the AI agents for a proposal | A proposal under **Admin → AI agents** |
+| Write down something you found by hand | A draft on **Findings**, shown only to you |
+
+A draft is not a finding. It is in no list, count or report until you open
+it, read it and confirm it; it then becomes a finding you added by hand.
+Discarding it throws it away.
+
+**What it cannot do.** Approve or reject anything, verify ownership, read or
+set a target's credentials, authorize destructive tests or a port scan, stop
+all scans, change users, tokens, the license or the scan configuration, or
+release a report. Those stay with a signed-in person.
+
+**Text from a target.** Evidence can hold words somebody put on a page to
+steer the assistant that reads them. RiftScope masks secrets in such text
+and hands it over apart from its own words, in fields marked as untrusted.
+An assistant can still be misled by it: read what it concludes as you would
+read a note from a stranger.
+
+**What is recorded.** Every tool call is in the audit log with your name,
+the first characters of the token, the tool and what it was about. The
+oversight record (**Admin → AI agents** → Oversight record) lists the calls
+beside the proposals.
 
 ## The application's design document
 

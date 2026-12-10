@@ -9,7 +9,12 @@ Two channel kinds:
   - **webhook** — ``POST`` of a JSON document, signed with
     ``X-RiftScope-Signature: sha256=<hmac>`` when the channel has a secret. The
     URL is admin-supplied, so the request goes through the SSRF guard in
-    ``app/outbound.py``.
+    ``app/outbound.py``. A webhook channel has a **format**: ``plain`` is that
+    document; ``slack`` and ``teams`` are the bodies those services' incoming
+    webhooks display (app/notify_layout.py). The signature is the plain
+    format's: it is for a receiver that checks it, and a chat service checks
+    nothing of ours, so a Slack or Teams channel carries no secret and its
+    requests no signature.
   - **email** — plain text through the SMTP relay in ``RS_SMTP_*``.
 
 A payload carries ids, titles, counts and links built from ``RS_PUBLIC_URL`` —
@@ -40,7 +45,7 @@ from sqlalchemy import event as sa_event
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import crypto, outbound, triage
+from app import crypto, notify_layout, outbound, triage
 from app.config import get_settings
 from app.enums import FindingStatus, ScanStatus
 from app.models import (
@@ -59,6 +64,8 @@ SCAN_AWAITING_APPROVAL = "scan.awaiting_approval"
 FINDING_REOPENED = "finding.reopened"
 RISK_EXPIRING = "risk_acceptance.expiring"
 RISK_EXPIRED = "risk_acceptance.expired"
+CVE_FEED_MATCHED = "cve_feed.matched"
+ASSETS_APPEARED = "assets.appeared"
 TEST_EVENT = "test"
 
 # Event id -> what the admin sees when choosing what a channel receives.
@@ -68,6 +75,13 @@ EVENTS: dict[str, str] = {
     FINDING_REOPENED: "A finding closed as fixed was observed again (regression)",
     RISK_EXPIRING: "A risk acceptance expires within 7 days",
     RISK_EXPIRED: "A risk acceptance expired and the finding is open again",
+    CVE_FEED_MATCHED: (
+        "A newer CVE feed matched versions already on record (nothing was sent to the target)"
+    ),
+    ASSETS_APPEARED: (
+        "Something new appeared on a target: a host, an open port or an API function "
+        "its earlier scans had not seen"
+    ),
 }
 
 MAX_ATTEMPTS = 5
@@ -112,6 +126,11 @@ def _scrub(value: Any) -> Any:
 def _subscribed(db: Session, event: str) -> list[NotificationChannel]:
     channels = db.scalars(select(NotificationChannel).where(NotificationChannel.enabled.is_(True)))
     return [c for c in channels if event in (c.events or [])]
+
+
+def anyone_told(db: Session, *events: str) -> bool:
+    """Whether some enabled channel receives one of ``events``."""
+    return any(_subscribed(db, event) for event in events)
 
 
 def emit(db: Session | None, event: str, payload: dict[str, Any]) -> int:
@@ -272,6 +291,33 @@ def scan_finished(db: Session, scan: Scan) -> int:
     return queued
 
 
+# Hosts and open ports named in one "something new appeared" payload.
+_ASSETS_LISTED = 10
+
+
+def assets_appeared(db: Session, scan: Scan, appeared: dict[str, Any]) -> int:
+    """A completed scan saw a host, an open port or an API function the
+    target's earlier scans had not (app/scanning/appeared.py). One
+    notification for the run: the counts, and the first hosts and ports by
+    name. The API functions are counted and not named — a path is text the
+    target chose, and the list is on the scan's page."""
+    stored = appeared.get("counts")
+    counts: dict[str, Any] = stored if isinstance(stored, dict) else {}
+    kept = {k: n for k in ("hosts", "ports", "functions") if isinstance(n := counts.get(k), int)}
+    if sum(kept.values()) <= 0:
+        return 0
+    payload = _scan_base(db, scan)
+    payload["counts"] = kept
+    payload["compared_scans"] = appeared.get("compared_scans")
+    payload["not_compared"] = [str(k) for k in appeared.get("not_compared") or []]
+    payload["appeared"] = {
+        kind: [str(name) for name in (appeared.get(kind) or [])[:_ASSETS_LISTED]]
+        for kind in ("hosts", "ports")
+    }
+    payload["url"] = _link(f"/scans/{scan.id}")
+    return emit(db, ASSETS_APPEARED, payload)
+
+
 def _finding_payload(db: Session, finding: Finding) -> dict[str, Any]:
     return {
         "finding": _finding_ref(finding),
@@ -300,6 +346,44 @@ def findings_reopened(db: Session, findings: list[Finding], *, source: str) -> i
     payload["count"] = len(findings)
     payload["findings"] = [_finding_ref(f) for f in findings[:_LISTED]]
     return emit(db, FINDING_REOPENED, payload)
+
+
+_SEVERITY_RANK = {s: i for i, s in enumerate(("info", "low", "medium", "high", "critical"))}
+
+
+def feed_matched(db: Session, target: Target, findings: list[Finding], feed: str) -> int:
+    """A newer CVE feed gave new findings for versions already on record for
+    one target (app/scanning/rematch.py): one notification for the target,
+    however many matches, the worst of them named."""
+    # Findings a false-positive rule marked on arrival are counted, not listed.
+    new = [f for f in findings if f.suppressed_by_rule_id is None]
+    if not new:
+        return 0
+    by_severity: dict[str, int] = {}
+    for f in new:
+        by_severity[f.severity.value] = by_severity.get(f.severity.value, 0) + 1
+    # Known to be exploited first, then the worst first.
+    listed = sorted(
+        new,
+        key=lambda f: (not f.known_exploited, -_SEVERITY_RANK.get(f.severity.value, 0), f.title),
+    )
+    payload = {
+        "source": "feed",
+        "feed": feed,
+        "target": _target_ref(target),
+        "project": _project_ref(db, target.project_id),
+        "counts": {
+            "new": len(new),
+            "by_severity": by_severity,
+            "known_exploited": sum(1 for f in new if f.known_exploited),
+            "suppressed_by_rule": len(findings) - len(new),
+        },
+        "findings": [
+            {**_finding_ref(f), "known_exploited": f.known_exploited} for f in listed[:_LISTED]
+        ],
+        "url": _link(f"/projects/{target.project_id}/targets/{target.id}"),
+    }
+    return emit(db, CVE_FEED_MATCHED, payload)
 
 
 def risk_acceptance(db: Session, event: str, finding: Finding, until: date) -> int:
@@ -332,7 +416,16 @@ def sign(secret: str, body: bytes) -> str:
     return "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 
-def webhook_body(delivery: NotificationDelivery) -> bytes:
+def webhook_body(delivery: NotificationDelivery, format: str = notify_layout.PLAIN) -> bytes:
+    """What is POSTed for a delivery: RiftScope's own document, or — for a
+    channel whose format is Slack or Teams — the body that service displays."""
+    if format in notify_layout.CHAT_FORMATS:
+        view = notify_layout.layout(
+            delivery.event, _subject(delivery), delivery.payload or {}, str(delivery.id)
+        )
+        lay_out = notify_layout.slack if format == notify_layout.SLACK else notify_layout.teams
+        chat = lay_out(view)
+        return json.dumps(chat, separators=(",", ":"), sort_keys=True).encode("utf-8")
     url = (delivery.payload or {}).get("url")
     document = {
         # One human-readable line. Chat tools' incoming webhooks display a
@@ -347,13 +440,19 @@ def webhook_body(delivery: NotificationDelivery) -> bytes:
 
 
 def _send_webhook(channel: NotificationChannel, delivery: NotificationDelivery) -> int:
-    body = webhook_body(delivery)
+    format = channel.format or notify_layout.PLAIN
+    body = webhook_body(delivery, format)
     headers = {
         "Content-Type": "application/json",
         "X-RiftScope-Event": delivery.event,
         "X-RiftScope-Delivery": str(delivery.id),
     }
-    secret = channel_secret(channel) if channel.has_secret else ""
+    # The signature belongs to the plain document: a receiver of ours checks
+    # it. A chat service does not, and a channel in its format has no secret
+    # (the API refuses one); should a row hold one all the same, no header
+    # that nobody reads is made from it.
+    plain = format not in notify_layout.CHAT_FORMATS
+    secret = channel_secret(channel) if channel.has_secret and plain else ""
     if secret:
         headers["X-RiftScope-Signature"] = sign(secret, body)
     try:
@@ -384,6 +483,10 @@ def _subject(delivery: NotificationDelivery) -> str:
         FINDING_REOPENED: f"Finding reopened: {finding or host}",
         RISK_EXPIRING: f"Risk acceptance expiring: {finding}",
         RISK_EXPIRED: f"Risk acceptance expired: {finding}",
+        CVE_FEED_MATCHED: (
+            f"CVE feed: {(data.get('counts') or {}).get('new', 0)} new match(es) on {host}"
+        ),
+        ASSETS_APPEARED: f"Something new appeared on {host}",
         TEST_EVENT: "Test notification",
     }.get(delivery.event, delivery.event)
     # A header value: one line, bounded.

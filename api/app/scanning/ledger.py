@@ -185,7 +185,7 @@ def counts(document: Any) -> dict[str, int]:
     return {k: int(document.get(k) or 0) for k in ("places", "tested", "not_tested")}
 
 
-def _spot(shape: Any) -> tuple[str, str, str, str] | None:
+def _spot(shape: Any) -> Key | None:
     if not isinstance(shape, dict):
         return None
     return (
@@ -196,16 +196,18 @@ def _spot(shape: Any) -> tuple[str, str, str, str] | None:
     )
 
 
-def across(rounds: Iterable[tuple[Any, Any]]) -> dict[str, Any]:
-    """The rounds of a pentest read together, oldest first: each as its
-    stored places and its stored ledger. A place one round asked at is
-    tested, whatever a later, narrower round said of it; of a place no round
-    asked at, the latest reason given stands.
+def standing(rounds: Iterable[tuple[Any, Any]]) -> dict[Key, tuple[str, str]]:
+    """Each place the rounds of a pentest knew — oldest first, each as its
+    stored places and its stored ledger — with the verdict that stands for
+    it ("": no family of any round fitted it) and, for a place no round
+    asked at, why. A place one round asked at is tested, whatever a later,
+    narrower round said of it; of a place no round asked at, the latest
+    reason given stands. A round that kept no ledger says nothing.
 
-    ``{"places", "tested", "not_tested", "why_not": {reason: n}}`` — zeros
-    where no round kept a ledger."""
-    best: dict[tuple[str, str, str, str], str] = {}
-    why: dict[tuple[str, str, str, str], str] = {}
+    What :func:`across` counts, and what a map of the target shows place by
+    place (app/assets)."""
+    best: dict[Key, str] = {}
+    why: dict[Key, str] = {}
     for stored_places, stored in rounds:
         shapes = stored_places.get("places") if isinstance(stored_places, dict) else None
         marks = stored.get("by_place") if isinstance(stored, dict) else None
@@ -223,15 +225,34 @@ def across(rounds: Iterable[tuple[Any, Any]]) -> dict[str, Any]:
             spot = _spot(gap)
             if spot is not None and isinstance(gap.get("why"), str):
                 why[spot] = gap["why"]
-    tested = sum(1 for verdict in best.values() if verdict in TESTED)
+    return {
+        spot: (
+            verdict,
+            ""
+            if verdict in TESTED
+            else why.get(spot) or (NO_FAMILY_FITS if not verdict else NOT_REACHED),
+        )
+        for spot, verdict in best.items()
+    }
+
+
+def across(rounds: Iterable[tuple[Any, Any]]) -> dict[str, Any]:
+    """The rounds of a pentest read together, oldest first: each as its
+    stored places and its stored ledger. A place one round asked at is
+    tested, whatever a later, narrower round said of it; of a place no round
+    asked at, the latest reason given stands (:func:`standing`).
+
+    ``{"places", "tested", "not_tested", "why_not": {reason: n}}`` — zeros
+    where no round kept a ledger."""
+    stands = standing(rounds)
+    tested = sum(1 for verdict, _why in stands.values() if verdict in TESTED)
     reasons: dict[str, int] = {}
-    for spot, verdict in best.items():
+    for verdict, reason in stands.values():
         if verdict not in TESTED:
-            reason = why.get(spot) or (NO_FAMILY_FITS if not verdict else NOT_REACHED)
             reasons[reason] = reasons.get(reason, 0) + 1
     return {
-        "places": len(best),
+        "places": len(stands),
         "tested": tested,
-        "not_tested": len(best) - tested,
+        "not_tested": len(stands) - tested,
         "why_not": dict(sorted(reasons.items(), key=lambda kv: -kv[1])),
     }

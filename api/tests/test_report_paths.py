@@ -156,3 +156,127 @@ def test_a_high_lead_is_described_as_unconfirmed_and_counted_in_nothing(
     assert f"{high} of them are rated High or Critical" in summary
     assert _gen(client, target.project_id, "technical", "docx").status_code == 201
     assert _gen(client, target.project_id, "executive", "docx").status_code == 201
+
+
+def _dataset_in(db, project_id, lang):
+    from app.models import Project, User
+    from app.reporting.dataset import build_dataset
+
+    db.expire_all()
+    return build_dataset(db, db.get(Project, project_id), lang, db.query(User).first())
+
+
+def test_a_report_lists_the_places_no_test_got_through_at(
+    client, make_user, login, make_project, db, vuln_server, monkeypatch
+) -> None:
+    """The method counts the places that were not tested; the technical
+    report names them, with the engine's reason for each, in both
+    languages. Read from the same ledgers the count is read from."""
+    import io
+
+    from docx import Document
+
+    from app.models import Scan
+    from app.reporting import dataset as dataset_r
+    from app.reporting import docx_report
+    from app.reporting import html as html_r
+    from app.scanning import ledger, places
+
+    target = _scanned(client, make_user, login, make_project, db, vuln_server)
+    base = f"http://localhost:{vuln_server}"
+    kept = places.Places()
+    kept.extend(places.of_address(f"{base}/list?sort=asc&page=2"))
+    kept.extend(places.of_cookies(f"{base}/", "theme=dark"))
+    by_name = {p.name: p for p in kept}
+    beyond = "the check is tried at 40 places, and this one is past them"
+
+    def keep(held: ledger.Ledger) -> None:
+        for scan in db.query(Scan).filter(Scan.target_id == target.id):
+            scan.places, scan.ledger = kept.document(), held.document(kept)
+        db.commit()
+
+    # Every place asked at: there is nothing to list.
+    whole = ledger.Ledger()
+    for place in kept:
+        whole.say("input_reflection", place, ledger.CLEAN)
+    keep(whole)
+    data = _dataset(db, target.project_id)
+    assert data["coverage"]["places_untested"] == {
+        "total": 0,
+        "by_reason": [],
+        "places": [],
+        "more": 0,
+    }
+    assert "Places not tested" not in html_r.render_html(data, "technical", "en")
+
+    # One asked at, one beyond a check's bound, one no test is tried at.
+    part = ledger.Ledger()
+    part.say("input_reflection", by_name["sort"], ledger.CLEAN)
+    part.say("input_reflection", by_name["page"], ledger.NOT_SENT, beyond)
+    keep(part)
+    data = _dataset(db, target.project_id)
+    coverage = data["coverage"]
+    untested = coverage["places_untested"]
+    assert (coverage["places_known"], coverage["places_not_tested"]) == (3, 2)
+    assert untested["total"] == coverage["places_not_tested"] and untested["more"] == 0
+    # The most frequent reason first; of two as frequent, by the alphabet.
+    assert untested["by_reason"] == [
+        {"why": ledger.NO_FAMILY_FITS, "n": 1},
+        {"why": beyond, "n": 1},
+    ]
+    assert untested["places"] == [
+        {
+            "target": "localhost",
+            "method": "GET",
+            "path": "/",
+            "kind": "cookie",
+            "name": "theme",
+            "state": "",
+            "why": ledger.NO_FAMILY_FITS,
+        },
+        {
+            "target": "localhost",
+            "method": "GET",
+            "path": "/list",
+            "kind": "query",
+            "name": "page",
+            "state": "not_sent",
+            "why": beyond,
+        },
+    ]
+
+    page = html_r.render_html(data, "technical", "en")
+    assert "Places not tested" in page and "2 places" in page
+    assert page.count(beyond) == 2  # counted by reason, and beside its place
+    assert "Not sent" in page and "No test fits" in page
+    assert "GET /list" in page and ">theme<" in page
+    assert "Not listed here" not in page
+    # The value a place held is not in a ledger, and so not in a report.
+    assert "theme=dark" not in page and "sort=asc" not in page
+    bahasa = html_r.render_html(_dataset_in(db, target.project_id, "id"), "technical", "id")
+    assert "Tempat yang tidak diuji" in bahasa and "2 tempat" in bahasa
+    assert "Tidak dikirim" in bahasa and "Tidak ada uji yang cocok" in bahasa
+    # The executive report says how many, and lists none.
+    assert "Places not tested" not in html_r.render_html(data, "executive", "en")
+
+    for lang, heading, state in (
+        ("en", "Places not tested (2)", "Not sent"),
+        ("id", "Tempat yang tidak diuji (2)", "Tidak dikirim"),
+    ):
+        rendered = docx_report.render_docx(
+            _dataset_in(db, target.project_id, lang), "technical", lang
+        )
+        word = Document(io.BytesIO(rendered))
+        assert heading in "\n".join(p.text for p in word.paragraphs)
+        cells = "\n".join(c.text for t in word.tables for row in t.rows for c in row.cells)
+        assert beyond in cells and state in cells and "theme (cookie)" in cells
+
+    # A long list is cut, and says by how much; the counts are of all.
+    monkeypatch.setattr(dataset_r, "MAX_UNTESTED_LISTED", 1)
+    cut = _dataset(db, target.project_id)["coverage"]["places_untested"]
+    assert (cut["total"], len(cut["places"]), cut["more"]) == (2, 1, 1)
+    assert sum(row["n"] for row in cut["by_reason"]) == 2
+    short = html_r.render_html(_dataset(db, target.project_id), "technical", "en")
+    assert "Not listed here: 1 more." in short
+    assert _gen(client, target.project_id, "technical", "docx").status_code == 201
+    assert _gen(client, target.project_id, "technical", "docx", lang="id").status_code == 201

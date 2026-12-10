@@ -53,6 +53,7 @@ import {
   type CadenceDraft,
 } from "./schedules";
 import { TimeZoneSelect } from "./TimeZoneSelect";
+import { WatchRow } from "./WatchRow";
 import { EditionLock } from "@/features/licensing/EditionLock";
 
 /** A target's recurring scans. A schedule runs only under a standing approval,
@@ -76,6 +77,8 @@ export function SchedulesPanel({ targetId, range = false }: { targetId: string; 
   });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: key });
+    // Where the watch stands follows from the schedules it made.
+    void qc.invalidateQueries({ queryKey: ["target", targetId, "watch"] });
     // A run that started shows up in the target's scans and on the dashboard.
     void qc.invalidateQueries({ queryKey: ["target", targetId, "scans"] });
     void qc.invalidateQueries({ queryKey: ["scans"] });
@@ -144,10 +147,11 @@ export function SchedulesPanel({ targetId, range = false }: { targetId: string; 
           of the schedules already made. */}
       {locked && (
         <div className="space-y-1 border-b border-border px-3.5 py-2.5 last:border-b-0">
-          <EditionLock feature="scan.schedules" />
+          <EditionLock feature="scan.schedules" name="Watch and scheduled scans" plural />
           {schedules.length > 0 && <p className="text-xs text-fg-muted">Schedules are kept; their runs are skipped.</p>}
         </div>
       )}
+      <WatchRow targetId={targetId} licensed={licensed} onChanged={refresh} />
       {query.isPending ? (
         <TableSkeleton rows={2} cols={3} />
       ) : query.isError ? (
@@ -170,6 +174,11 @@ export function SchedulesPanel({ targetId, range = false }: { targetId: string; 
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium text-fg">{s.name}</span>
+                      {s.watch && (
+                        <Badge tone="outline" mono title="Made by Watch; switching Watch off deletes it">
+                          watch
+                        </Badge>
+                      )}
                       {!s.enabled ? (
                         <Badge tone="outline" mono>
                           {s.last_result === "disabled" ? "disabled" : "paused"}

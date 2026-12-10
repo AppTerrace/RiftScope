@@ -5,6 +5,12 @@ A webhook's signing secret is write-only: it is encrypted at rest and the API
 only ever says whether one is set. Audit entries name the channel and the
 webhook's host, never the full URL (chat webhook URLs embed a token) or the
 secret.
+
+A webhook channel has a format (app/notify_layout.py): plain, Slack or Teams.
+A Slack or Teams channel is not signed, since the service checks no signature
+of ours: the API refuses a signing secret on one, and a change of format
+that would leave one behind, so that no channel reads "signed" where
+nothing checks.
 """
 
 import re
@@ -17,7 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
-from app import audit, crypto, notify, outbound
+from app import audit, crypto, notify, notify_layout, outbound
 from app.config import get_settings
 from app.deps import DbSession, client_ip, require
 from app.entitlements import Feature, require_feature
@@ -59,9 +65,14 @@ def _clean_recipients(v: list[str]) -> list[str]:
     return out
 
 
+Format = Literal["plain", "slack", "teams"]
+
+
 class ChannelIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     kind: Literal["webhook", "email"]
+    # How a webhook's body is laid out; an email channel has the one.
+    format: Format = "plain"
     url: str = Field(default="", max_length=2048)
     recipients: list[str] = Field(default_factory=list, max_length=MAX_RECIPIENTS)
     # Write-only. Create: optional. Update: omit (or null) to keep the stored
@@ -79,6 +90,7 @@ class ChannelPatch(BaseModel):
     """Partial update; only the fields sent change."""
 
     name: str | None = Field(default=None, min_length=1, max_length=120)
+    format: Format | None = None
     url: str | None = Field(default=None, max_length=2048)
     recipients: list[str] | None = Field(default=None, max_length=MAX_RECIPIENTS)
     secret: str | None = Field(default=None, max_length=200)
@@ -107,6 +119,7 @@ class ChannelOut(BaseModel):
     id: uuid.UUID
     name: str
     kind: str
+    format: str = "plain"
     url: str
     recipients: list[str]
     has_secret: bool
@@ -137,6 +150,8 @@ class DeliveryOut(BaseModel):
 
 class NotificationMetaOut(BaseModel):
     events: list[dict[str, str]]
+    # The formats a webhook channel can have, plain first.
+    formats: list[dict[str, str]] = Field(default_factory=list)
     smtp_configured: bool
     smtp_from: str
     allow_http: bool
@@ -196,6 +211,24 @@ def _check_destination(kind: str, url: str, recipients: list[str]) -> None:
         )
 
 
+def _check_format(kind: str, format: str, signed: bool) -> None:
+    """A format is a webhook's, and a chat format is not signed: Slack and
+    Teams check no signature of ours, and a secret kept on such a channel
+    would say "signed" of requests nothing verifies."""
+    if kind != "webhook":
+        if format != notify_layout.PLAIN:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "Only a webhook channel has a format"
+            )
+        return
+    if format in notify_layout.CHAT_FORMATS and signed:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"A {notify_layout.FORMAT_LABELS[format]} channel is not signed: the service checks "
+            "no signature. Remove the signing secret, or keep the plain format",
+        )
+
+
 def _audit(
     db: DbSession, actor: User, request: Request, action: str, channel: NotificationChannel, **more
 ) -> None:
@@ -209,6 +242,7 @@ def _audit(
     if channel.kind == "webhook":
         details["host"] = _host(channel.url)
         details["signed"] = channel.has_secret
+        details["format"] = channel.format
     else:
         details["recipients"] = len(channel.recipients or [])
     audit.record(
@@ -235,6 +269,7 @@ def notification_meta(_: Admin) -> NotificationMetaOut:
     s = get_settings()
     return NotificationMetaOut(
         events=[{"id": k, "label": v} for k, v in notify.EVENTS.items()],
+        formats=[{"id": k, "label": notify_layout.FORMAT_LABELS[k]} for k in notify_layout.FORMATS],
         smtp_configured=s.smtp_configured,
         smtp_from=s.smtp_from if s.smtp_configured else "",
         allow_http=s.notify_allow_http,
@@ -260,9 +295,11 @@ def create_channel(body: ChannelIn, actor: Admin, db: DbSession, request: Reques
     recipients = body.recipients if body.kind == "email" else []
     _check_destination(body.kind, url, recipients)
     secret = (body.secret or "").strip() if body.kind == "webhook" else ""
+    _check_format(body.kind, body.format, bool(secret))
     channel = NotificationChannel(
         name=body.name,
         kind=body.kind,
+        format=body.format,
         url=url,
         recipients=recipients,
         secret_enc=crypto.encrypt_json({"secret": secret}) if secret else None,
@@ -308,11 +345,20 @@ def update_channel(
             channel.secret_enc = crypto.encrypt_json({"secret": secret}) if secret else None
             channel.has_secret = bool(secret)
             changed.append("secret")
-    elif fields.get("recipients") is not None:
-        recipients = fields["recipients"]
-        _check_destination("email", "", recipients)
-        channel.recipients = recipients
-        changed.append("recipients")
+        if fields.get("format") is not None and fields["format"] != channel.format:
+            channel.format = fields["format"]
+            changed.append("format")
+        # Judged as the channel would stand after this change: a secret set
+        # here on a Slack channel, or a format chosen over a secret kept.
+        _check_format("webhook", channel.format, channel.has_secret)
+    else:
+        if fields.get("format") is not None:
+            _check_format(channel.kind, fields["format"], False)
+        if fields.get("recipients") is not None:
+            recipients = fields["recipients"]
+            _check_destination("email", "", recipients)
+            channel.recipients = recipients
+            changed.append("recipients")
     if changed:
         db.flush()
         _audit(db, actor, request, "notification_channel.update", channel, changed=changed)

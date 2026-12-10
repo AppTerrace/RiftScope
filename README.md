@@ -2787,6 +2787,152 @@ approved scan, a schedule) is checked again when it starts.
     role of an account that was there before the run, and a lower account
     raising its own.
 
+- **Agent access** *(done; `docs/plan-2026-12-10-next-features.md`, Part A)*:
+  RiftScope answers the Model Context Protocol at `/api/mcp`, so an
+  assistant a tester or a developer already works with can read what its
+  owner may read and prepare work (`api/app/agent_tools/`, the tools;
+  `api/app/agent_mcp.py`, the protocol; **Admin → Agent access**, off until
+  an administrator turns it on; Standard and above, `agent_access`).
+  - **It signs in with a personal API token** and acts as that person, with
+    their role and their organization; a read-only token gets the tools
+    that read; a client viewer's token is refused.
+  - **Fourteen tools read**: projects, targets, findings, scans and rounds,
+    coverage, facts, approved functions, the comparison of two scans, the
+    request log, waiting proposals. **Three prepare**: a scan plan that
+    waits in Approvals, a proposal that waits under AI agents, and a draft
+    of a finding that only its owner sees, on the Findings page, to confirm
+    or discard. Until confirmed a draft is in no list, count or report.
+  - **No tool approves**, verifies ownership, returns a stored credential,
+    changes an authorization or sends anything to a target, and a test
+    walks the tools and fails where one could reach a route held to a
+    person.
+  - **Text a target wrote is data**: masked, and handed over in fields
+    marked untrusted and fenced. The tools that prepare take ids the
+    reading tools returned, never an address.
+  - **Every call is in the audit log and the oversight record.** What a
+    tool returns goes to the model of whoever connects:
+    `RS_MCP_ENABLED=false` holds agent access off whatever the page says,
+    and an air-gapped installation holds it off unless that is `true`.
+    `RS_MCP_CALLS_PER_MINUTE` (60) limits each token.
+  - **Not done**: a run by hand from a real client (an automated test
+    speaks to the running application with the protocol's own client
+    library); signing in by the protocol's OAuth flow.
+- **Requests across scans** *(done; the same plan, Part D)*: a target's
+  **Requests** tab lists every request its scans sent and every request
+  they held back, across all its scans or the rounds of one pentest
+  (`api/app/request_log.py`; `GET /api/targets/{id}/requests`,
+  `GET /api/pentests/{id}/requests`). Filtered by scan or round, check,
+  method, status band, sent or held back, and the start of a path; the
+  filters are in the address. A request that was held back says why as one
+  of a fixed list of reasons, with a count of each. A request that is a
+  finding's kept proof links to the finding, where exactly one row of the
+  log matches it. The filtered list exports as CSV (`…/requests.csv`),
+  oldest first, up to 50,000 rows, guarded against spreadsheet formulas;
+  each export is in the audit log. **Addresses are masked when read**, as a
+  finding's proof is: a key the target put in its own link is no longer
+  shown in any request list (a token that is a plain path segment still
+  is). Only the address, status and time of a request are kept; headers and
+  bodies are kept for a finding's proof only.
+- **Assets and the map** *(done; the same plan, Part B)*: two views of
+  what the runs already kept (`api/app/assets/`); opening them sends
+  nothing to a target.
+  - **A project's Assets tab** (`GET /api/projects/{id}/assets`): one row
+    for each thing its scans and build analyses found — the registered
+    targets, the hosts and services around them, the API an application's
+    pages call, the storage addresses its pages name — with technology,
+    open findings, and when it was first and last seen. Each says whether
+    it is a registered target, inside one, or *seen, not in scope*.
+  - **A target's Map tab** (`GET /api/targets/{id}/map`): the target as a
+    tree that opens level by level — origin, pages and API functions, the
+    places a value can be put in, open findings — each place with how the
+    newest pentest left it (tested, finding, cut short, not sent and why).
+    The untested part can be shown alone; a finding a follow-up reached
+    says what led to it.
+  - **The technical report lists the places not tested**, by reason and
+    then by place (the first 60), in both languages, HTML and Word.
+  - **What the stored data does not give**: a state for hosts and
+    services (listed, or with a finding), a verdict for scans from before
+    the ledger existed, and when a port was first seen.
+- **Watch** *(done; the same plan, Part E)*: keeping an eye on a target
+  between engagements, made of what already exists. Nothing here approves
+  a run or widens what a schedule may do.
+  - **The Watch switch** (`api/app/scanning/watch.py`;
+    `GET/POST/DELETE /api/targets/{id}/watch`): one switch on the target
+    page makes ordinary schedules from a named recipe — a Full scan at
+    Passive intensity every week and one at Active intensity every 30
+    days; for a network range, its hosts and services every week — each
+    marked with the recipe that made it (`scan_schedules.watch`).
+    Switching it off removes those and leaves a person's own. The
+    schedules wait for a person's standing approval like any other; each
+    run is checked at the gate, the kill switch and the licence when it
+    starts. Needs `scan.schedules`.
+  - **A newer CVE feed is held against the versions on record**
+    (`api/app/scanning/rematch.py`, a minute job of `sweeps.py`): the
+    libraries of each Android app's newest build and the `Server` and
+    `X-Powered-By` banners a web target's newest scan recorded are matched
+    against a feed that has not been passed yet, with no request to any
+    target. A new match is filed exactly as the live check would file it
+    and marked `feed_matched_at` (shown as *Matched by the CVE feed*, not
+    as observed, until a build, a scan or a retest sees it); a finding
+    already on file is not touched. One notification a target
+    (`cve_feed.matched`). Needs `content.updates`. Not matched, because
+    what is stored does not say enough: an iOS build's frameworks, a
+    product the catalogue recognised, a page's script libraries.
+  - **Something new appeared** (`api/app/scanning/appeared.py`, a finish
+    hook of `dispatch.py`): a completed scan is set against what the
+    target's last ten completed scans saw together, retests left out — a
+    host that answers now, a port that is open now, a call the pages make
+    now — from what each run kept (`assets.assets_as_of_scan`). Kept as
+    `summary.appeared`, shown in the run's *What changed* panel, and sent
+    as the event `assets.appeared`: counts, and the hosts and ports by
+    name; API functions are counted and not named outside the
+    installation. A kind no earlier run looked for is not compared, and a
+    target's first scan says nothing.
+  - **Channel formats** (`api/app/notify_layout.py`): a webhook channel
+    can be laid out for Slack or Microsoft Teams. Such a channel is not
+    signed, and its messages carry states and counts, never the text a
+    run recorded about itself. Neither body has been posted to the real
+    service yet; the shapes are held to the published formats by tests.
+- **Ask** *(built to step C.3; the same plan, Part C)*: a question about
+  one project, in words, answered from its stored records
+  (`api/app/ai/ask/`, `POST /api/ai/ask`; the Ask tab of a project and of
+  a target, for whoever holds `ai:propose`).
+  - **What answers.** The model the installation is configured with, in a
+    bounded exchange (8 turns, 24 readings, 200,000 tokens, 120 seconds)
+    over the read tools of the agent tool layer, called as the person who
+    asked and with their role. The built-in proposer answers no question:
+    where no model may answer, nothing does, and the tab says which
+    setting would change it.
+  - **One project, in code.** Every id a call names is looked up before
+    the tool runs; a record of another project is refused whatever the
+    model was told by a page it read (`ask/front.py`). No propose tool is
+    offered, and `list_projects` is not.
+  - **The citation check** (`ask/citations.py`). An answer names a record
+    as a reference; a reference to a record no tool returned is removed
+    with its claim, and the answer says one was left out. The check proves
+    a named record was read. It cannot check what a sentence says about
+    that record, so every reference is a link and the guide says to read
+    the record before relying on it.
+  - **The rules the other agents keep** (`ask/rules.py`): `ai.models` in
+    the licence, the AI level Half or Full for the installation and the
+    project (the new role *Answers*), the month's cap, and
+    `RS_AIR_GAPPED=true` refusing a hosted model. A design document's text
+    stays out of a model outside the installation unless the project's
+    `allow_design_to_model` is set.
+  - **An answer does nothing.** A suggestion is a button that asks for an
+    ordinary proposal, which waits in Approvals.
+  - **What is kept** (migration `0076c`: `ai_conversations`,
+    `ai_messages`): the question as it was sent, masked; conversations
+    belong to the person who asked and go with the project. Each question
+    is an `ai.ask` line of the audit log and a row of the oversight
+    record, with states and counts and without its words. `POST
+    /api/ai/ask/preview` shows the exact first prompt and where it would
+    go; it asks no model and stores nothing.
+  - **Not done:** step C.4, the twenty fixed questions answered by a real
+    model and judged by hand. No hosted model has been called: every model
+    in the tests is a scripted stand-in or a mocked transport, so the
+    hosted provider's tool exchange has not met the real service.
+
 ## Repository layout
 
 ```

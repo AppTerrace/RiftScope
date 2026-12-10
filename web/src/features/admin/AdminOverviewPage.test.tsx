@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { UserRow } from "@/lib/types";
@@ -94,6 +94,22 @@ describe("AdminOverviewPage", () => {
     const notifications = await area("Notifications");
     expect(await within(notifications).findByText("Email can't send")).toBeInTheDocument();
     expect(within(notifications).getByText("1 email channel without mail settings on this server")).toBeInTheDocument();
+  });
+
+  it("says whether an assistant may connect, and shows no card where that could not be read", async () => {
+    const access = { enabled: true, on: true, held_off: "", licensed: true, endpoint: "/api/mcp", calls_per_minute: 60, updated_at: null, updated_by_name: "", tools: [] };
+    serve((path) => (path === "/system/agent-access" ? access : undefined));
+    const first = renderApp(<AdminOverviewPage />, { permissions: ADMIN });
+    const card = await area("Agent access");
+    expect(await within(card).findByText("On")).toBeInTheDocument();
+    expect(within(card).getByText("What a tool returns goes to the model of whoever connects")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Open agent access" })).toHaveAttribute("href", "/admin/agent-access");
+    first.unmount();
+
+    serve();
+    renderApp(<AdminOverviewPage />, { permissions: ADMIN });
+    await area("Users");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Agent access" })).not.toBeInTheDocument());
   });
 
   it("says what the AI answers with, what waits, and when the license ends", async () => {

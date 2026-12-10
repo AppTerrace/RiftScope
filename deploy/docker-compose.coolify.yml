@@ -133,6 +133,10 @@ services:
       RS_SMTP_IMPLICIT_TLS: "${RS_SMTP_IMPLICIT_TLS:-}"
       RS_NOTIFY_ALLOW_HTTP: "${RS_NOTIFY_ALLOW_HTTP:-false}"
       RS_NOTIFY_ALLOW_PRIVATE: "${RS_NOTIFY_ALLOW_PRIVATE:-false}"
+      # Agent access (Admin → Agent access). Blank: the switch on that page
+      # decides. false: held off whatever the page says.
+      RS_MCP_ENABLED: "${RS_MCP_ENABLED:-}"
+      RS_MCP_CALLS_PER_MINUTE: "${RS_MCP_CALLS_PER_MINUTE:-60}"
       # The callback listener's address as targets reach it (out-of-band
       # checks); unset, none is planned.
       RS_OAST_PUBLIC_URL: "${RS_OAST_PUBLIC_URL:-}"

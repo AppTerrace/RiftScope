@@ -120,7 +120,17 @@ describe("a web target's page", () => {
       expect(screen.queryByRole("heading", { name: elsewhere })).not.toBeInTheDocument();
     }
     expect(await screen.findByRole("tab", { name: "Runs, 0" })).toBeInTheDocument();
-    expect(tabNames()).toEqual(["Overview", "Findings, 0 open", "Runs, 0", "Coverage", "Design", "Settings", "Activity"]);
+    expect(tabNames()).toEqual([
+      "Overview",
+      "Findings, 0 open",
+      "Runs, 0",
+      "Requests",
+      "Coverage",
+      "Map",
+      "Design",
+      "Settings",
+      "Activity",
+    ]);
     // One state in the header, in place of the Verified, READY and Actionable badges.
     expect(screen.getByRole("button", { name: /^Ready to scan/ })).toBeInTheDocument();
     expect(screen.queryByText("Actionable")).not.toBeInTheDocument();
@@ -189,7 +199,9 @@ describe("a web target's page", () => {
       "Overview",
       "Findings · 0",
       "Runs · 0",
+      "Requests",
       "Coverage",
+      "Map",
       "Design",
       "Settings",
       "Activity",
@@ -209,6 +221,108 @@ describe("a web target's page", () => {
     for (const present of ["Pentest", "Scans", "Schedules"]) {
       expect(await screen.findByRole("heading", { name: present })).toBeInTheDocument();
     }
+  });
+
+  it("keeps what its scans sent and held back a tab of its own, asked for only when opened", async () => {
+    const log = {
+      rows: [],
+      next_cursor: null,
+      counts: { total: 0, refused: 0, bands: {}, refused_why: [], scans: {}, checks: {}, methods: {} },
+      scans: [],
+      export_cap: 50000,
+      kept_days: 180,
+    };
+    const calls = serve("/targets/t1", (path) => (path.startsWith("/targets/t1/requests?") ? log : undefined));
+    await screen.findByRole("heading", { name: "Risk now" });
+    expect(calls.some((c) => c.includes("/requests"))).toBe(false);
+    await userEvent.click(screen.getByRole("tab", { name: "Requests" }));
+    expect(screen.getByTestId("where")).toHaveTextContent("/targets/t1?tab=requests");
+    expect(await screen.findByRole("heading", { name: "Requests" })).toBeInTheDocument();
+    expect(await screen.findByText("No requests on record")).toBeInTheDocument();
+    expect(calls).toContain("GET /targets/t1/requests?order=newest&limit=100");
+  });
+
+  it("has no Requests tab for someone who may not read targets", async () => {
+    serve("/targets/t1", undefined, ["findings:read", "projects:read"]);
+    await screen.findByRole("heading", { level: 1, name: "Shop" });
+    expect(screen.queryByRole("tab", { name: "Requests" })).not.toBeInTheDocument();
+  });
+
+  it("draws the target place by place under Map, asked for only when the tab opens", async () => {
+    const map = {
+      target_id: "t1",
+      target_type: "web_app",
+      basis: { kind: "scan", scan_ids: ["s1"], as_of: "2026-12-04T10:00:00Z", has_ledger: true },
+      root: {
+        id: "origin:https://shop.example",
+        kind: "origin",
+        label: "https://shop.example",
+        state: "untested",
+        counts: { places: 1, untested: 1 },
+        children: [
+          {
+            id: "page:GET /",
+            kind: "page",
+            label: "/",
+            method: "GET",
+            state: "untested",
+            counts: { places: 1, untested: 1 },
+            children: [
+              { id: "place:GET / cookie theme", kind: "place", label: "theme", state: "not_sent", place_kind: "cookie" },
+            ],
+          },
+        ],
+      },
+      why_not: { "needs both keys": 1 },
+    };
+    const calls = serve("/targets/t1", (path) => (path === "/targets/t1/map" ? map : undefined));
+    await screen.findByRole("heading", { name: "Risk now" });
+    expect(calls).not.toContain("GET /targets/t1/map");
+    await userEvent.click(screen.getByRole("tab", { name: "Map" }));
+    expect(await screen.findByRole("heading", { name: "Map" })).toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Map of the target" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("radio", { name: /Untested/ }));
+    expect(screen.getByTestId("where")).toHaveTextContent("/targets/t1?tab=map&show=untested");
+    // Another tab does not carry the map's filter along.
+    await userEvent.click(screen.getByRole("tab", { name: "Coverage" }));
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/targets\/t1\?tab=coverage$/);
+  });
+
+  it("has no Map tab for someone who may not read findings, and never asks for it", async () => {
+    const calls = serve("/targets/t1?tab=map", undefined, ["targets:read", "projects:read"]);
+    expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "Map" })).not.toBeInTheDocument();
+    expect(calls).not.toContain("GET /targets/t1/map");
+  });
+
+  it("has an Ask tab after Design for someone who may ask the agents, asking about this target", async () => {
+    const ready = { state: "ready", says: "", setting: "", model: "local-model", leaves_installation: false };
+    const calls = serve(
+      "/targets/t1",
+      (path, method) => {
+        if (method !== "GET") return undefined;
+        if (path === "/ai/ask/status?project_id=p1") return ready;
+        if (path === "/ai/ask/conversations?project_id=p1&target_id=t1") return [];
+        return undefined;
+      },
+      [...PERMISSIONS, "ai:propose"],
+    );
+    await screen.findByRole("heading", { name: "Risk now" });
+    // Beside Requests and Map, which stay where they were.
+    expect(tabNames().slice(3)).toEqual(["Requests", "Coverage", "Map", "Design", "Ask", "Settings", "Activity"]);
+    expect(calls.some((c) => c.includes("/ai/ask"))).toBe(false);
+    await userEvent.click(screen.getByRole("tab", { name: "Ask" }));
+    expect(screen.getByTestId("where")).toHaveTextContent("/targets/t1?tab=ask");
+    expect(await screen.findByText("Ask about this target")).toBeInTheDocument();
+    expect(calls).toContain("GET /ai/ask/status?project_id=p1");
+    expect(calls).toContain("GET /ai/ask/conversations?project_id=p1&target_id=t1");
+  });
+
+  it("has no Ask tab for someone who may not ask the agents, and never asks for it", async () => {
+    const calls = serve("/targets/t1?tab=ask");
+    expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "Ask" })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.includes("/ai/ask"))).toBe(false);
   });
 
   it("keeps ownership, the login, scan settings, catalog and flows under Settings", async () => {

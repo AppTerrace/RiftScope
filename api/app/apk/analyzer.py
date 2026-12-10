@@ -215,7 +215,15 @@ def _metadata(ctx: checks.Context, apk: ApkArchive) -> dict[str, Any]:
         "native_abis": c.native_abis,
         # Third-party libraries identified, for the tester and the CVE check.
         "libraries": [
-            {"name": lib.name, "version": lib.version, "source": lib.source}
+            # ``names``: what a CVE feed may know it by, kept so that a newer
+            # feed can be held against this build without the file
+            # (app/scanning/rematch.py).
+            {
+                "name": lib.name,
+                "version": lib.version,
+                "source": lib.source,
+                "names": list(lib.names),
+            }
             for lib in c.libraries.all()[:MAX_LISTED_LIBRARIES]
         ],
         "library_count": len(c.libraries),

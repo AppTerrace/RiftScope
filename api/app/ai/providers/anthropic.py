@@ -12,6 +12,12 @@ JSON object; the boundary preamble instructs the model to return only that.
 Why a reply ends is checked before its content is read: a reply cut off at the token
 limit or declined by a safety classifier arrives as an ordinary HTTP 200, and parsing
 its text would only report "not valid JSON".
+
+An exchange with tools (``converse``, for Ask) is the same Messages API with
+``tools``: the model's turn ends in ``tool_use`` where it asks for some, and the
+caller's answers go back as ``tool_result`` blocks in one user message. The
+model's own turn is handed back exactly as it came (``Turn.carry``): its
+thinking blocks belong to the exchange and must return unchanged.
 """
 
 from __future__ import annotations
@@ -23,12 +29,18 @@ from typing import Any
 from app.ai.providers.base import (
     AiMode,
     Generation,
+    InvalidModelOutput,
     ModelRefused,
     ModelTimeout,
     Provider,
     ProviderError,
     ProviderInfo,
+    Said,
+    ToolCall,
+    ToolSpec,
+    Turn,
     as_int,
+    cut_off,
     parse_json_object,
     truncated,
 )
@@ -187,15 +199,7 @@ class AnthropicProvider(Provider):
 
         stop = getattr(msg, "stop_reason", None)
         if stop == "refusal":
-            details = getattr(msg, "stop_details", None)
-            category = getattr(details, "category", None)
-            explanation = getattr(details, "explanation", None)
-            reason = "the hosted model declined this request"
-            if category:
-                reason += f" (category: {category})"
-            if isinstance(explanation, str) and explanation.strip():
-                reason += f": {explanation.strip()[:300]}"
-            raise ModelRefused(reason)
+            raise _refusal(msg)
         if stop == "max_tokens":
             raise truncated(budget)
         if stop == "model_context_window_exceeded":
@@ -203,35 +207,103 @@ class AnthropicProvider(Provider):
         if stop not in (None, "end_turn", "stop_sequence"):
             raise ProviderError(f"the hosted model stopped without an answer (stop_reason: {stop})")
 
-        text = "".join(
-            block.text
-            for block in (getattr(msg, "content", None) or [])
-            if getattr(block, "type", None) == "text" and isinstance(block.text, str)
-        )
-        usage_raw = getattr(msg, "usage", None)
-        usage = {
-            "input_tokens": as_int(getattr(usage_raw, "input_tokens", 0)),
-            "output_tokens": as_int(getattr(usage_raw, "output_tokens", 0)),
-        }
-        # What was read from the provider's cache and written to it, where
-        # there was any: priced apart (app/ai/pricing.py).
-        for name in ("cache_read_input_tokens", "cache_creation_input_tokens"):
-            count = as_int(getattr(usage_raw, name, 0))
-            if count:
-                usage[name] = count
-        # The model that answered: another than the one asked where the
-        # provider's fallback took a declined request over.
-        served = model
-        if any(getattr(b, "type", None) == "fallback" for b in getattr(msg, "content", None) or []):
-            named = getattr(msg, "model", None)
-            served = named if isinstance(named, str) and named else model
-            usage["fallbacks"] = 1
+        text = _text(msg)
+        served, usage = _served(msg, model)
         return Generation(
             data=parse_json_object(text),
             raw_text=text,
             model=served,
             mode=AiMode.ANTHROPIC,
             usage=usage,
+        )
+
+    def converse(
+        self,
+        system: str,
+        messages: list[Said],
+        tools: list[ToolSpec],
+        *,
+        max_tokens: int,
+        timeout_s: int,
+        effort: str = "",
+        fixed: int = 0,
+    ) -> Turn:
+        try:
+            import anthropic
+        except ImportError as e:  # optional dependency
+            raise ProviderError(
+                "the 'anthropic' package is required for the hosted provider "
+                "(pip install anthropic), or switch RS_AI_MODE to self_hosted"
+            ) from e
+
+        budget = min(max_tokens + THINKING_HEADROOM, max(MAX_NON_STREAMING_TOKENS, max_tokens))
+        model = self.info.model
+        shape: dict[str, Any] = {"effort": effort} if effort in EFFORTS else {}
+        rescue = (
+            self._fallback
+            and model not in _FALLBACK_REFUSED
+            and not model.startswith(_NO_PROVIDER_FALLBACK)
+        )
+        request: dict[str, Any] = {
+            "model": model,
+            "max_tokens": budget,
+            "system": system_blocks(system, fixed),
+            "thinking": {"type": "adaptive"},
+            "messages": _messages(messages),
+        }
+        if tools:
+            # (The model chooses whether to call one: a forced choice is
+            # refused by the current models.)
+            request["tools"] = [
+                {"name": tool.name, "description": tool.description, "input_schema": tool.schema}
+                for tool in tools
+            ]
+        try:
+            client = anthropic.Anthropic(
+                api_key=self._api_key,
+                timeout=max(1.0, timeout_s / (MAX_RETRIES + 1)),
+                max_retries=MAX_RETRIES,
+            )
+            msg = self._send(anthropic, client, request, shape, rescue=rescue, schema=None)
+        except anthropic.APITimeoutError as e:
+            raise ModelTimeout(f"the hosted model did not answer within {timeout_s}s") from e
+        except anthropic.AnthropicError as e:
+            raise ProviderError(f"hosted model call failed: {e}") from e
+
+        stop = getattr(msg, "stop_reason", None)
+        if stop == "refusal":
+            raise _refusal(msg)
+        if stop == "max_tokens":
+            raise cut_off(budget)
+        if stop == "model_context_window_exceeded":
+            raise ProviderError("the request did not fit in the hosted model's context window")
+        if stop not in (None, "end_turn", "stop_sequence", "tool_use"):
+            raise ProviderError(f"the hosted model stopped without an answer (stop_reason: {stop})")
+
+        content = list(getattr(msg, "content", None) or [])
+        calls = [
+            ToolCall(
+                id=str(getattr(block, "id", ""))[:120],
+                name=str(getattr(block, "name", ""))[:120],
+                arguments=given if isinstance(given, dict) else {},
+                invalid="" if isinstance(given, dict) else "the arguments are not a JSON object",
+            )
+            for block in content
+            if getattr(block, "type", None) == "tool_use"
+            for given in [getattr(block, "input", None)]
+        ]
+        text = _text(msg)
+        if not calls and not text.strip():
+            raise InvalidModelOutput("the hosted model returned neither text nor a tool call")
+        served, usage = _served(msg, model)
+        return Turn(
+            text=text,
+            calls=calls,
+            model=served,
+            mode=AiMode.ANTHROPIC,
+            usage=usage,
+            # Every block of the turn, thinking included, as it came.
+            carry=content,
         )
 
     def _send(
@@ -275,3 +347,84 @@ class AnthropicProvider(Provider):
         if "format" in shape and schema:
             _SCHEMA_REFUSED.add(_schema_key(model, schema))
         return msg
+
+
+def _refusal(msg: Any) -> ModelRefused:
+    details = getattr(msg, "stop_details", None)
+    category = getattr(details, "category", None)
+    explanation = getattr(details, "explanation", None)
+    reason = "the hosted model declined this request"
+    if category:
+        reason += f" (category: {category})"
+    if isinstance(explanation, str) and explanation.strip():
+        reason += f": {explanation.strip()[:300]}"
+    return ModelRefused(reason)
+
+
+def _text(msg: Any) -> str:
+    return "".join(
+        block.text
+        for block in (getattr(msg, "content", None) or [])
+        if getattr(block, "type", None) == "text" and isinstance(block.text, str)
+    )
+
+
+def _served(msg: Any, model: str) -> tuple[str, dict[str, int]]:
+    """(the model that answered, the call's token counts)."""
+    usage_raw = getattr(msg, "usage", None)
+    usage = {
+        "input_tokens": as_int(getattr(usage_raw, "input_tokens", 0)),
+        "output_tokens": as_int(getattr(usage_raw, "output_tokens", 0)),
+    }
+    # What was read from the provider's cache and written to it, where
+    # there was any: priced apart (app/ai/pricing.py).
+    for name in ("cache_read_input_tokens", "cache_creation_input_tokens"):
+        count = as_int(getattr(usage_raw, name, 0))
+        if count:
+            usage[name] = count
+    # The model that answered: another than the one asked where the
+    # provider's fallback took a declined request over.
+    served = model
+    if any(getattr(b, "type", None) == "fallback" for b in getattr(msg, "content", None) or []):
+        named = getattr(msg, "model", None)
+        served = named if isinstance(named, str) and named else model
+        usage["fallbacks"] = 1
+    return served, usage
+
+
+def _messages(messages: list[Said]) -> list[dict[str, Any]]:
+    """An exchange as the Messages API holds it. The model's own turn goes
+    back as it came where the provider gave it (``carry``); the answers to
+    its calls are one user message, every answer in it."""
+    out: list[dict[str, Any]] = []
+    for said in messages:
+        if said.role == "tool":
+            out.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": result.call_id,
+                            "content": result.content,
+                            **({"is_error": True} if result.error else {}),
+                        }
+                        for result in said.results
+                    ],
+                }
+            )
+        elif said.role == "assistant":
+            if said.carry is not None:
+                out.append({"role": "assistant", "content": said.carry})
+                continue
+            blocks: list[dict[str, Any]] = (
+                [{"type": "text", "text": said.text}] if said.text else []
+            )
+            blocks += [
+                {"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments}
+                for call in said.calls
+            ]
+            out.append({"role": "assistant", "content": blocks or said.text})
+        else:
+            out.append({"role": "user", "content": said.text})
+    return out
