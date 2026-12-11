@@ -12,8 +12,9 @@ function whereItGoes(p: AiPreview): string {
     const why = p.note ? `No model is called: ${p.note}.` : "No model is called.";
     return `${why} The built-in proposer works from this, on this installation.`;
   }
+  // Outside: a hosted model, or a self-hosted one at a public address.
   return p.leaves_installation
-    ? "This is sent to the hosted model, outside this installation."
+    ? "This is sent to a model outside this installation."
     : "This is sent to your self-hosted model. It does not leave your network.";
 }
 
