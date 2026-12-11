@@ -22,6 +22,16 @@ built before versions were released is in `README.md`, *Build phases*.
   before. The digest a new report prints for each list changes, because
   each list file gained the three lines that name it
   (`docs/adr/0021-standards-registry.md`).
+- **The compliance frameworks and the weakness classes are data files
+  too.** PCI DSS, ISO/IEC 27001, ASVS 4.0.3 and 5.0.0, MASVS, OJK, Bank
+  Indonesia, UU PDP and BSSN are each a file with its version, where it was
+  read, what it was checked against, and its controls with a title in both
+  languages. Which controls a class of weakness bears on is one more file,
+  which says the version of each framework it was written for. No proposal
+  changes. A report's *Standards and versions* table now gives, for each
+  framework, where it was read, when, and the digest of its file, and names
+  the two files that are this product's own choices where a mapping rests
+  on them.
 - **A released image carries the vendor's key and no signing tools.** The
   release job builds the API image with the vendor's public key inside and
   with `RS_RELEASE=1`, and the build stops unless the image holds an Ed25519

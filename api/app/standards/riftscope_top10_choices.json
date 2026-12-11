@@ -2,7 +2,7 @@
  "id": "riftscope_top10_choices",
  "version": "1",
  "kind": "crosswalk",
- "standard": "RiftScope's choices where the OWASP lists leave a question open",
+ "standard": "Choices where the OWASP lists leave a question open (this product's own)",
  "source": "docs/adr/0021-standards-registry.md",
  "retrieved": "2026-12-11",
  "note": "None of this is OWASP's own table. Each part says what it settles and what it rests on. A finding filed by one of these carries the origin 'ours' or 'continued', never 'cwe'.",

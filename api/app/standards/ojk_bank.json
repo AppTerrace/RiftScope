@@ -1,0 +1,89 @@
+{
+ "id": "ojk_bank",
+ "version": "POJK 11/2022, SEOJK 29/2022, POJK 21/2023",
+ "kind": "controls",
+ "standard": "OJK — commercial banks (POJK 11/POJK.03/2022, SEOJK 29/SEOJK.03/2022, POJK 21/2023)",
+ "standard_id": "OJK — bank umum (POJK 11/POJK.03/2022, SEOJK 29/SEOJK.03/2022, POJK 21/2023)",
+ "short": "OJK",
+ "source": "https://ojk.go.id/id/regulasi/Documents/Pages/Penyelenggaraan-Teknologi-Informasi-Oleh-Bank-Umum/POJK%2011%20-%2003%20-%202022.pdf",
+ "retrieved": "2026-11-21",
+ "note": "Read in the regulator's own published text on 21 November 2026. Each control is cited by the article, section or annex it was read in. Titles are our own short descriptions of what a provision asks for, not its wording. None of this is legal advice. POJK 34/2025 (rural banks, from mid-December 2026) is not mapped.",
+ "titles": "ours",
+ "applies_to": "any",
+ "citation": [
+  [
+   "POJK 11/POJK.03/2022 — Penyelenggaraan Teknologi Informasi oleh Bank Umum",
+   "https://ojk.go.id/id/regulasi/Documents/Pages/Penyelenggaraan-Teknologi-Informasi-Oleh-Bank-Umum/POJK%2011%20-%2003%20-%202022.pdf"
+  ],
+  [
+   "SEOJK 29/SEOJK.03/2022 — Ketahanan dan Keamanan Siber bagi Bank Umum",
+   "https://www.ojk.go.id/id/regulasi/Documents/Pages/Ketahanan-dan-Keamanan-Siber-Bagi-Bank-Umum/SEOJK%2029%20SEOJK.03%202022.pdf"
+  ],
+  [
+   "POJK 21/2023 — Layanan Digital oleh Bank Umum",
+   "https://ojk.go.id/id/regulasi/Documents/Pages/Layanan-Digital-oleh-Bank-Umum/POJK%2021%20Tahun%202023.%20Layanan%20Digital%20oleh%20Bank%20Umum.pdf"
+  ],
+  [
+   "PADK OJK 1/2026 — Penyelenggaraan Teknologi Informasi oleh Bank Umum (Format 3.2.14: the shape of a vulnerability-test result a bank reports)",
+   "https://ojk.go.id/id/regulasi/Documents/Pages/PADK-1-Tahun-2026-Penyelenggaraan-Teknologi-Informasi-oleh-Bank-Umum/PADK%201%20Tahun%202026%20Penyelenggaraan%20Teknologi%20Informasi%20oleh%20Bank%20Umum.pdf"
+  ]
+ ],
+ "testing": [
+  "POJK 11/2022 Ps. 24",
+  "SEOJK 29/2022 VII"
+ ],
+ "controls": {
+  "POJK 11/2022 Ps. 16": {
+   "en": "Information security is carried out effectively: the confidentiality, integrity and availability of the information the bank holds, by its risk",
+   "id": "Pengamanan informasi dilaksanakan secara efektif: kerahasiaan, integritas, dan ketersediaan informasi yang dikelola bank, sesuai risikonya"
+  },
+  "POJK 11/2022 Ps. 17": {
+   "en": "The communication network the bank provides keeps confidentiality, integrity and availability",
+   "id": "Jaringan komunikasi yang disediakan bank menjaga kerahasiaan, integritas, dan ketersediaan"
+  },
+  "POJK 11/2022 Ps. 21": {
+   "en": "Cyber resilience: assets, threats and vulnerabilities are identified, assets protected, incidents detected, handled and recovered from",
+   "id": "Ketahanan siber: aset, ancaman, dan kerentanan diidentifikasi, aset dilindungi, insiden dideteksi, ditanggulangi, dan dipulihkan"
+  },
+  "POJK 11/2022 Ps. 24": {
+   "en": "Cyber security is tested by vulnerability analysis periodically — a penetration test is the example its elucidation gives — and the result goes to OJK with the report on the state of the bank's IT",
+   "id": "Keamanan siber diuji berdasarkan analisis kerentanan secara berkala — penjelasannya memberi penetration test sebagai contoh — dan hasilnya disampaikan kepada OJK bersama laporan kondisi terkini penyelenggaraan TI bank"
+  },
+  "POJK 11/2022 Ps. 44": {
+   "en": "The principles of personal data protection are applied wherever the bank processes personal data",
+   "id": "Prinsip pelindungan data pribadi diterapkan di setiap pemrosesan data pribadi oleh bank"
+  },
+  "POJK 11/2022 Ps. 54(2)": {
+   "en": "An audit trail of all IT activity is available for supervision, enforcement, disputes, verification and testing",
+   "id": "Jejak audit atas seluruh kegiatan penyelenggaraan TI tersedia untuk pengawasan, penegakan hukum, sengketa, verifikasi, dan pengujian"
+  },
+  "SEOJK 29/2022 IV.3.e": {
+   "en": "Data and information security is managed to protect its confidentiality, integrity and availability",
+   "id": "Keamanan data dan informasi dikelola untuk melindungi kerahasiaan, integritas, dan ketersediaannya"
+  },
+  "SEOJK 29/2022 IV.3.f": {
+   "en": "Networks, hardware and software are protected",
+   "id": "Jaringan, perangkat keras, dan perangkat lunak dilindungi"
+  },
+  "SEOJK 29/2022 IV.3.g": {
+   "en": "Access and users are managed so that nothing is done without authorization on devices, network infrastructure and system components",
+   "id": "Akses dan pengguna dikelola agar tidak ada tindakan tanpa otorisasi pada perangkat, infrastruktur jaringan, dan komponen sistem"
+  },
+  "SEOJK 29/2022 IV.3.i": {
+   "en": "Secure coding is applied in developing systems and applications, to keep their vulnerabilities to a minimum",
+   "id": "Secure coding diterapkan dalam pengembangan sistem dan aplikasi untuk meminimalkan kerentanannya"
+  },
+  "SEOJK 29/2022 IV.3.j": {
+   "en": "Patching is carried out well, and every component of software, network, database and operating system is kept reliable and current",
+   "id": "Patching berjalan baik, dan seluruh komponen perangkat lunak, jaringan, basis data, dan sistem operasi dijaga andal dan mutakhir"
+  },
+  "SEOJK 29/2022 VII": {
+   "en": "Security testing by vulnerability analysis begins with identifying vulnerabilities and goes on to a penetration test, periodically, on the software and hardware the bank uses",
+   "id": "Pengujian keamanan berdasarkan analisis kerentanan diawali identifikasi kerentanan dan dilanjutkan penetration test, secara berkala, pada perangkat lunak dan perangkat keras yang digunakan bank"
+  },
+  "POJK 21/2023 Ps. 9(1)": {
+   "en": "A financial transaction is verified with at least two authentication factors",
+   "id": "Transaksi keuangan diverifikasi dengan sedikitnya dua faktor autentikasi"
+  }
+ }
+}

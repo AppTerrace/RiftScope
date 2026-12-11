@@ -328,15 +328,45 @@ def _list_entry(key: str) -> dict[str, Any]:
 
 
 def _framework_entry(standard: str, version: str) -> dict[str, Any]:
-    fw = compliance.FRAMEWORKS.get(standard)
+    fw = compliance.all_frameworks().get(standard)
+    read = registry.find(standard, version)
+    if read is not None and read.kind == registry.CONTROLS:
+        # The file this version's controls were read from.
+        return {
+            "standard": standard,
+            "version": version,
+            "title": read.title,
+            "source": read.published_at,
+            "retrieved": read.retrieved,
+            "file": read.file,
+            "sha256": read.sha256,
+        }
     if fw is None:
         return {"standard": standard, "version": version, "title": standard}
-    # A control approved under an older version is named by that version.
+    # A control approved under a version that is no longer installed is
+    # named by that version.
     title = fw.label if version == fw.version else f"{fw.short} ({version})"
     entry: dict[str, Any] = {"standard": standard, "version": version, "title": title}
     if fw.citation:
         entry["source"] = fw.citation[0][1]
     return entry
+
+
+def _ours(standard_id: str) -> dict[str, Any] | None:
+    """One of our own files (a crosswalk), in its newest version, as a
+    manifest names it."""
+    found = registry.versions(standard_id)
+    if not found:
+        return None
+    read = registry.get(standard_id, found[-1])
+    return {
+        "standard": read.id,
+        "version": read.version,
+        "title": read.title,
+        "source": read.source,
+        "file": read.file,
+        "sha256": read.sha256,
+    }
 
 
 def manifest(dataset: dict) -> list[dict[str, Any]]:
@@ -385,6 +415,13 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
             if epss.get("scored_on"):
                 scored_on.append(str(epss["scored_on"]))
     out = sorted(entries.values(), key=lambda e: (e["standard"], e["version"]))
+    # What is ours and no publisher's: the choices the lists leave open, and
+    # the classes that lead from a weakness to a framework's controls.
+    used = {standard for standard, _version in entries}
+    if used & {TOP10, API_TOP10}:
+        out += [made for made in [_ours(top10.CHOICES)] if made]
+    if used - {TOP10, API_TOP10}:
+        out += [made for made in [_ours(compliance.CLASSES)] if made]
     for version, count in ratings.items():
         if count:
             out.append(

@@ -1,0 +1,171 @@
+{
+ "id": "owasp_asvs",
+ "version": "4.0.3",
+ "kind": "controls",
+ "standard": "OWASP ASVS 4.0.3",
+ "standard_id": "OWASP ASVS 4.0.3",
+ "short": "ASVS",
+ "source": "https://github.com/OWASP/ASVS/tree/v4.0.3/4.0",
+ "retrieved": "2026-11-13",
+ "note": "Sections, not requirements: which requirement a finding fails is the assessor's to say. Identifiers, section names and the CWEs each section cites were checked in November 2026 against OWASP's own published files.",
+ "titles": "the publisher's section names",
+ "applies_to": "web",
+ "controls": {
+  "V2": {
+   "en": "Authentication",
+   "id": "Autentikasi"
+  },
+  "V2.1": {
+   "en": "Password security",
+   "id": "Keamanan kata sandi"
+  },
+  "V2.2": {
+   "en": "General authenticator security",
+   "id": "Keamanan autentikator secara umum"
+  },
+  "V2.4": {
+   "en": "Credential storage",
+   "id": "Penyimpanan kredensial"
+  },
+  "V2.10": {
+   "en": "Service authentication",
+   "id": "Autentikasi layanan"
+  },
+  "V3.2": {
+   "en": "Session binding",
+   "id": "Pengikatan sesi"
+  },
+  "V3.3": {
+   "en": "Session termination",
+   "id": "Pengakhiran sesi"
+  },
+  "V3.4": {
+   "en": "Cookie-based session management",
+   "id": "Manajemen sesi berbasis cookie"
+  },
+  "V3.5": {
+   "en": "Token-based session management",
+   "id": "Manajemen sesi berbasis token"
+  },
+  "V4.1": {
+   "en": "General access control design",
+   "id": "Rancangan kontrol akses secara umum"
+  },
+  "V4.2": {
+   "en": "Operation level access control",
+   "id": "Kontrol akses pada tingkat operasi"
+  },
+  "V4.3": {
+   "en": "Other access control considerations",
+   "id": "Pertimbangan kontrol akses lainnya"
+  },
+  "V5.1": {
+   "en": "Input validation",
+   "id": "Validasi masukan"
+  },
+  "V5.2": {
+   "en": "Sanitization and sandboxing",
+   "id": "Sanitasi dan sandboxing"
+  },
+  "V5.3": {
+   "en": "Output encoding and injection prevention",
+   "id": "Pengodean keluaran dan pencegahan injeksi"
+  },
+  "V5.4": {
+   "en": "Memory, string and unmanaged code",
+   "id": "Memori, string, dan kode tak terkelola"
+  },
+  "V5.5": {
+   "en": "Deserialization prevention",
+   "id": "Pencegahan deserialisasi"
+  },
+  "V6.2": {
+   "en": "Algorithms",
+   "id": "Algoritma"
+  },
+  "V6.3": {
+   "en": "Random values",
+   "id": "Nilai acak"
+  },
+  "V6.4": {
+   "en": "Secret management",
+   "id": "Pengelolaan rahasia"
+  },
+  "V7.1": {
+   "en": "Log content",
+   "id": "Isi log"
+  },
+  "V7.2": {
+   "en": "Log processing",
+   "id": "Pemrosesan log"
+  },
+  "V7.4": {
+   "en": "Error handling",
+   "id": "Penanganan galat"
+  },
+  "V8.1": {
+   "en": "General data protection",
+   "id": "Pelindungan data secara umum"
+  },
+  "V8.2": {
+   "en": "Client-side data protection",
+   "id": "Pelindungan data di sisi klien"
+  },
+  "V8.3": {
+   "en": "Sensitive private data",
+   "id": "Data pribadi yang sensitif"
+  },
+  "V9.1": {
+   "en": "Client communication security",
+   "id": "Keamanan komunikasi klien"
+  },
+  "V9.2": {
+   "en": "Server communication security",
+   "id": "Keamanan komunikasi server"
+  },
+  "V10.3": {
+   "en": "Application integrity",
+   "id": "Integritas aplikasi"
+  },
+  "V11.1": {
+   "en": "Business logic security",
+   "id": "Keamanan logika bisnis"
+  },
+  "V12.2": {
+   "en": "File integrity",
+   "id": "Integritas berkas"
+  },
+  "V12.3": {
+   "en": "File execution",
+   "id": "Eksekusi berkas"
+  },
+  "V12.5": {
+   "en": "File download",
+   "id": "Pengunduhan berkas"
+  },
+  "V12.6": {
+   "en": "SSRF protection",
+   "id": "Pelindungan terhadap SSRF"
+  },
+  "V14.1": {
+   "en": "Build and deploy",
+   "id": "Build dan penerapan"
+  },
+  "V14.2": {
+   "en": "Dependency",
+   "id": "Dependensi"
+  },
+  "V14.3": {
+   "en": "Unintended security disclosure",
+   "id": "Pengungkapan keamanan yang tidak disengaja"
+  },
+  "V14.4": {
+   "en": "HTTP security headers",
+   "id": "Header keamanan HTTP"
+  },
+  "V14.5": {
+   "en": "HTTP request header validation",
+   "id": "Validasi header permintaan HTTP"
+  }
+ }
+}

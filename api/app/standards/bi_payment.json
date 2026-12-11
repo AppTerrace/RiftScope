@@ -1,0 +1,107 @@
+{
+ "id": "bi_payment",
+ "version": "PBI 2/2024, PADG 24/2024, PBI 23/6/2021, PBI 23/7/2021, PADG 32/2025, SNAP 1.0.2",
+ "kind": "controls",
+ "standard": "Bank Indonesia — payment system (PBI 2/2024, PADG 24/2024, PBI 23/6/PBI/2021, PBI 23/7/PBI/2021, PADG 32/2025, SNAP v1.0.2)",
+ "standard_id": "Bank Indonesia — sistem pembayaran (PBI 2/2024, PADG 24/2024, PBI 23/6/PBI/2021, PBI 23/7/PBI/2021, SNAP v1.0.2)",
+ "short": "BI",
+ "source": "https://www.bi.go.id/id/publikasi/peraturan/Documents/PBI_022024.pdf",
+ "retrieved": "2026-11-22",
+ "note": "Read in the regulator's own published text on 21 November 2026 and again on 22 November 2026. PBI 10/2025 keeps PBI 23/6/PBI/2021 and PBI 23/7/PBI/2021 in force as far as they do not conflict with it (its Ps. 184); its implementing rule PADG 32/2025 states a payment service provider's testing duty anew (Ps. 169), so that duty is cited under both. Whether the two conflict is a lawyer's question. Titles are our own short descriptions. None of this is legal advice.",
+ "titles": "ours",
+ "applies_to": "any",
+ "citation": [
+  [
+   "PBI 2/2024 — Keamanan Sistem Informasi dan Ketahanan Siber",
+   "https://www.bi.go.id/id/publikasi/peraturan/Documents/PBI_022024.pdf"
+  ],
+  [
+   "PADG 24/2024 — Keamanan Sistem Informasi dan Ketahanan Siber (amended by PADG 29/2026, which leaves the articles cited here as they were)",
+   "https://www.bi.go.id/id/publikasi/peraturan/Documents/PADG_242024.pdf"
+  ],
+  [
+   "PBI 23/6/PBI/2021 — Penyedia Jasa Pembayaran (in force as far as not in conflict with PBI 10/2025)",
+   "https://www.bi.go.id/id/publikasi/peraturan/Documents/PBI_230621.pdf"
+  ],
+  [
+   "PBI 23/7/PBI/2021 — Penyelenggara Infrastruktur Sistem Pembayaran (in force as far as not in conflict with PBI 10/2025)",
+   "https://www.bi.go.id/id/publikasi/peraturan/Documents/PBI_230721.pdf"
+  ],
+  [
+   "PADG 32/2025 — Pengaturan Industri Sistem Pembayaran (implements PBI 10/2025; in force 31 March 2026)",
+   "https://www.bi.go.id/id/publikasi/peraturan/Documents/PADG-322025.pdf"
+  ],
+  [
+   "SNAP — Standar Nasional Open API Pembayaran, Standar Teknis dan Keamanan v1.0.2 (ASPI, September 2024)",
+   "https://apidevportal.aspi-indonesia.or.id/docs/standar-teknis-keamanan"
+  ]
+ ],
+ "testing": [
+  "PADG 24/2024 Ps. 29",
+  "PBI 23/6/2021 Ps. 71",
+  "PBI 23/7/2021 Ps. 88",
+  "PADG 32/2025 Ps. 169(1)"
+ ],
+ "controls": {
+  "PBI 2/2024 Ps. 30": {
+   "en": "Monitoring includes scanning for cyber vulnerabilities, consistently and continuously",
+   "id": "Pemantauan mencakup pemindaian kerentanan siber, secara konsisten dan berkelanjutan"
+  },
+  "PADG 24/2024 Ps. 22(a)": {
+   "en": "Logical and physical access to application systems and IT infrastructure is managed",
+   "id": "Akses logis dan fisik ke sistem aplikasi dan infrastruktur teknologi informasi dikelola"
+  },
+  "PADG 24/2024 Ps. 22(b)": {
+   "en": "Changes to the configuration of application systems and IT infrastructure are managed",
+   "id": "Perubahan konfigurasi sistem aplikasi dan infrastruktur teknologi informasi dikelola"
+  },
+  "PADG 24/2024 Ps. 23(c)": {
+   "en": "Secure coding in the development of application systems",
+   "id": "Secure coding dalam pengembangan sistem aplikasi"
+  },
+  "PADG 24/2024 Ps. 23(d)": {
+   "en": "Patching with current, tested versions of software",
+   "id": "Patching dengan versi perangkat lunak terkini yang telah teruji"
+  },
+  "PADG 24/2024 Ps. 23(e)": {
+   "en": "Authentication and authorization methods fit the cyber risk profile",
+   "id": "Metode otentikasi dan otorisasi sesuai profil risiko siber"
+  },
+  "PADG 24/2024 Ps. 24": {
+   "en": "Data and information are secured at every stage of their life — created, stored, transmitted, used, destroyed — and personal data protection law is complied with",
+   "id": "Data dan informasi diamankan di setiap tahap siklus hidupnya — diciptakan, disimpan, ditransmisikan, digunakan, dimusnahkan — dan ketentuan pelindungan data pribadi dipatuhi"
+  },
+  "PADG 24/2024 Ps. 27(c)": {
+   "en": "What monitoring of access finds is documented and kept as access records",
+   "id": "Hasil pemantauan akses didokumentasikan dan disimpan sebagai catatan akses"
+  },
+  "PADG 24/2024 Ps. 29": {
+   "en": "Application systems, IT infrastructure and data are scanned for cyber vulnerabilities — by a penetration test or a vulnerability assessment, as the elucidation of Ps. 26 has it — and the scanning is evaluated at least yearly",
+   "id": "Sistem aplikasi, infrastruktur teknologi informasi, dan data dipindai kerentanan sibernya — dengan uji penetrasi atau asesmen kerentanan, menurut penjelasan Ps. 26 — dan pemindaian dievaluasi sedikitnya setahun sekali"
+  },
+  "PBI 23/6/2021 Ps. 71": {
+   "en": "A payment service provider has its security tested in full (a penetration test) by a registered independent external IT auditor at least once a year",
+   "id": "Penyedia jasa pembayaran menjalani pengujian keamanan (penetration test) secara menyeluruh oleh auditor TI independen eksternal yang terdaftar, sedikitnya setahun sekali"
+  },
+  "PBI 23/7/2021 Ps. 88": {
+   "en": "A payment infrastructure operator has its security tested in full (a penetration test) by a registered independent external IT auditor at least once a year",
+   "id": "Penyelenggara infrastruktur sistem pembayaran menjalani pengujian keamanan (penetration test) secara menyeluruh oleh auditor TI independen eksternal yang terdaftar, sedikitnya setahun sekali"
+  },
+  "PADG 32/2025 Ps. 169(1)": {
+   "en": "A payment service provider of activity bundle 1 or 2 has its information technology audited, and its security tested end to end (a penetration test), by external auditors registered with the authority or the self-regulatory organization; the report of the test goes to Bank Indonesia within ten working days of its completion (Ps. 206)",
+   "id": "Penyedia jasa pembayaran dengan paket aktivitas 1 atau 2 menjalani audit teknologi informasi, dan pengujian keamanan (penetration test) secara menyeluruh (end-to-end), oleh auditor eksternal yang terdaftar di otoritas atau SRO; laporan pengujian disampaikan kepada Bank Indonesia paling lambat sepuluh hari kerja setelah selesai (Ps. 206)"
+  },
+  "SNAP 1.0.2 §2.1.10": {
+   "en": "A payment API is reached over TLS 1.3 (the allowance for TLS 1.2 with the listed cipher suites ended on 30 June 2026)",
+   "id": "API pembayaran diakses melalui TLS 1.3 (kelonggaran TLS 1.2 dengan cipher suite yang ditentukan berakhir 30 Juni 2026)"
+  },
+  "SNAP 1.0.2 §2.1.5": {
+   "en": "An access token is asked for with a signed request (X-SIGNATURE, SHA256withRSA) and is short-lived (900 seconds for B2B)",
+   "id": "Access token diminta dengan permintaan bertanda tangan (X-SIGNATURE, SHA256withRSA) dan berumur pendek (900 detik untuk B2B)"
+  },
+  "SNAP 1.0.2 §2.1.6": {
+   "en": "Every transaction request carries a signature (X-SIGNATURE) over its method, address, access token, body and timestamp",
+   "id": "Setiap permintaan transaksi membawa tanda tangan (X-SIGNATURE) atas metode, alamat, access token, isi, dan cap waktunya"
+  }
+ }
+}

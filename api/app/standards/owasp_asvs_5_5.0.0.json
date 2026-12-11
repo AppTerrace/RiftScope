@@ -1,0 +1,171 @@
+{
+ "id": "owasp_asvs_5",
+ "version": "5.0.0",
+ "kind": "controls",
+ "standard": "OWASP ASVS 5.0.0",
+ "standard_id": "OWASP ASVS 5.0.0",
+ "short": "ASVS 5.0",
+ "source": "https://github.com/OWASP/ASVS/tree/v5.0.0/5.0",
+ "retrieved": "2026-11-28",
+ "note": "Sections (and one chapter), not requirements. Identifiers and names were checked on 28 November 2026 against OWASP's own list of the 345 requirements (owasp_asvs_5.0.0.json; a test holds every identifier here to it). Version 5.0 publishes no CWE for a requirement, so each weakness class was placed by reading the requirements of the section named. Versions 4.0.3 and 5.0 number their chapters differently, so they are two frameworks here, with two ids.",
+ "titles": "the publisher's section names",
+ "applies_to": "web",
+ "controls": {
+  "V1.2": {
+   "en": "Injection prevention",
+   "id": "Pencegahan injeksi"
+  },
+  "V1.3": {
+   "en": "Sanitization",
+   "id": "Sanitasi"
+  },
+  "V1.4": {
+   "en": "Memory, string, and unmanaged code",
+   "id": "Memori, string, dan kode tidak terkelola"
+  },
+  "V1.5": {
+   "en": "Safe deserialization",
+   "id": "Deserialisasi yang aman"
+  },
+  "V2.2": {
+   "en": "Input validation",
+   "id": "Validasi masukan"
+  },
+  "V2.3": {
+   "en": "Business logic security",
+   "id": "Keamanan logika bisnis"
+  },
+  "V2.4": {
+   "en": "Anti-automation",
+   "id": "Anti-otomatisasi"
+  },
+  "V3.2": {
+   "en": "Unintended content interpretation",
+   "id": "Penafsiran konten yang tidak dimaksudkan"
+  },
+  "V3.3": {
+   "en": "Cookie setup",
+   "id": "Pengaturan cookie"
+  },
+  "V3.4": {
+   "en": "Browser security mechanism headers",
+   "id": "Header mekanisme keamanan peramban"
+  },
+  "V3.5": {
+   "en": "Browser origin separation",
+   "id": "Pemisahan asal (origin) di peramban"
+  },
+  "V3.6": {
+   "en": "External resource integrity",
+   "id": "Integritas sumber daya eksternal"
+  },
+  "V3.7": {
+   "en": "Other browser security considerations",
+   "id": "Pertimbangan keamanan peramban lainnya"
+  },
+  "V4.1": {
+   "en": "Generic web service security",
+   "id": "Keamanan layanan web secara umum"
+  },
+  "V5.2": {
+   "en": "File upload and content",
+   "id": "Unggahan dan isi berkas"
+  },
+  "V5.3": {
+   "en": "File storage",
+   "id": "Penyimpanan berkas"
+  },
+  "V6": {
+   "en": "Authentication",
+   "id": "Autentikasi"
+  },
+  "V6.2": {
+   "en": "Password security",
+   "id": "Keamanan kata sandi"
+  },
+  "V6.3": {
+   "en": "General authentication security",
+   "id": "Keamanan autentikasi secara umum"
+  },
+  "V7.2": {
+   "en": "Fundamental session management security",
+   "id": "Keamanan dasar manajemen sesi"
+  },
+  "V7.3": {
+   "en": "Session timeout",
+   "id": "Batas waktu sesi"
+  },
+  "V7.4": {
+   "en": "Session termination",
+   "id": "Pengakhiran sesi"
+  },
+  "V8.2": {
+   "en": "General authorization design",
+   "id": "Rancangan otorisasi secara umum"
+  },
+  "V8.3": {
+   "en": "Operation level authorization",
+   "id": "Otorisasi tingkat operasi"
+  },
+  "V9.1": {
+   "en": "Token source and integrity",
+   "id": "Sumber dan integritas token"
+  },
+  "V11.3": {
+   "en": "Encryption algorithms",
+   "id": "Algoritma enkripsi"
+  },
+  "V11.4": {
+   "en": "Hashing and hash-based functions",
+   "id": "Hash dan fungsi berbasis hash"
+  },
+  "V11.5": {
+   "en": "Random values",
+   "id": "Nilai acak"
+  },
+  "V12.1": {
+   "en": "General TLS security guidance",
+   "id": "Panduan umum keamanan TLS"
+  },
+  "V12.2": {
+   "en": "HTTPS communication with external facing services",
+   "id": "Komunikasi HTTPS dengan layanan yang menghadap ke luar"
+  },
+  "V12.3": {
+   "en": "General service to service communication security",
+   "id": "Keamanan komunikasi antarlayanan secara umum"
+  },
+  "V13.3": {
+   "en": "Secret management",
+   "id": "Pengelolaan rahasia"
+  },
+  "V13.4": {
+   "en": "Unintended information leakage",
+   "id": "Kebocoran informasi yang tidak disengaja"
+  },
+  "V14.2": {
+   "en": "General data protection",
+   "id": "Pelindungan data secara umum"
+  },
+  "V14.3": {
+   "en": "Client-side data protection",
+   "id": "Pelindungan data di sisi klien"
+  },
+  "V15.2": {
+   "en": "Security architecture and dependencies",
+   "id": "Arsitektur keamanan dan dependensi"
+  },
+  "V16.2": {
+   "en": "General logging",
+   "id": "Pencatatan log secara umum"
+  },
+  "V16.3": {
+   "en": "Security events",
+   "id": "Peristiwa keamanan"
+  },
+  "V16.5": {
+   "en": "Error handling",
+   "id": "Penanganan kesalahan"
+  }
+ }
+}

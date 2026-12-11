@@ -1,0 +1,37 @@
+{
+ "id": "uu_pdp",
+ "version": "UU 27/2022",
+ "kind": "controls",
+ "standard": "UU 27/2022 — Pelindungan Data Pribadi",
+ "standard_id": "UU 27/2022 — Pelindungan Data Pribadi",
+ "short": "UU PDP",
+ "source": "https://jdih.komdigi.go.id/produk_hukum/view/id/832/t/undangundang+nomor+27+tahun+2022",
+ "retrieved": "2026-11-21",
+ "note": "Read in the published text of the law on 21 November 2026. Suggested only for a finding classed as exposing personal data. Its implementing regulation (PP 33/2026) was not read and is not mapped. None of this is legal advice.",
+ "titles": "ours",
+ "applies_to": "any",
+ "citation": [
+  [
+   "Undang-Undang Nomor 27 Tahun 2022 tentang Pelindungan Data Pribadi",
+   "https://jdih.komdigi.go.id/produk_hukum/view/id/832/t/undangundang+nomor+27+tahun+2022"
+  ]
+ ],
+ "controls": {
+  "Ps. 35": {
+   "en": "The controller protects and secures the personal data it processes, by technical and operational measures fitted to the risk",
+   "id": "Pengendali melindungi dan memastikan keamanan data pribadi yang diprosesnya, dengan langkah teknis dan operasional sesuai risikonya"
+  },
+  "Ps. 36": {
+   "en": "The controller keeps personal data confidential while processing it",
+   "id": "Pengendali menjaga kerahasiaan data pribadi selama memprosesnya"
+  },
+  "Ps. 38": {
+   "en": "The controller protects personal data from unlawful processing",
+   "id": "Pengendali melindungi data pribadi dari pemrosesan yang tidak sah"
+  },
+  "Ps. 39": {
+   "en": "The controller prevents personal data from being accessed unlawfully, with a reliable, secure security system",
+   "id": "Pengendali mencegah data pribadi diakses secara tidak sah, dengan sistem keamanan yang andal dan aman"
+  }
+ }
+}

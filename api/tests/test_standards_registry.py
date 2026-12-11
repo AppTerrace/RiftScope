@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from app import mappings, top10
+from app import compliance, mappings, top10
 from app import standards_registry as registry
 from app.enums import Confidence
 from app.models import Project
@@ -265,3 +265,146 @@ def test_a_made_up_edition_is_stored_shown_counted_by_and_named_in_the_manifest(
     assert ("owasp_top10", "2029") in {(m.standard, m.version) for m in rows}
     assert set(mappings.shown(rows, finding, api=False)) == {"2021", "2025"}
     assert top10.edition_of(db.get(Project, target.project_id).owasp_top10) == "2021"
+
+
+# ── the controls catalogue is data too ───────────────────────────────────────
+
+
+def test_the_classes_name_only_what_the_framework_files_hold() -> None:
+    classes = registry.get(compliance.CLASSES, registry.versions(compliance.CLASSES)[-1]).document
+    held = compliance.all_controls()
+    # The version each framework was written for is the one installed and read.
+    for key, version in classes["written_for"].items():
+        assert compliance.all_frameworks()[key].version == version, key
+    assert classes["frameworks_in_order"] == list(compliance.all_frameworks())
+    for entry in classes["classes"]:
+        for key, controls in entry["controls"].items():
+            assert set(controls) <= set(held[key]), (entry["key"], key)
+        assert set(entry.get("basis", {})) <= set(entry["controls"]), entry["key"]
+    keys = {entry["key"] for entry in classes["classes"]}
+    assert len(keys) == len(classes["classes"])
+    assert set(classes["by_top10_2021"]["classes"].values()) <= keys
+    assert classes["known_vulnerability_class"] in keys
+    for framework, control in classes["every_vulnerability"]["controls"]:
+        assert control in held[framework], (framework, control)
+    for entry in classes["for_a_person_to_choose"]:
+        assert entry["control"] in held[entry["framework"]] and entry["why"].strip()
+    # Every control has a title in both languages, and every file of
+    # controls says what kind of target it is written for.
+    for read in registry.of_kind(registry.CONTROLS):
+        assert read.document["applies_to"] in (compliance.ANY, compliance.WEB, compliance.MOBILE)
+        assert read.document["note"].strip() and read.document["short"].strip(), read.path.name
+        for control, titles in read.document["controls"].items():
+            assert titles["en"].strip() and titles["id"].strip(), (read.id, control)
+
+
+def _made_up_framework(directory: Path) -> None:
+    document = {
+        "id": "made_up_rules",
+        "version": "1.0",
+        "kind": "controls",
+        "standard": "Made-up rules 1.0",
+        "standard_id": "Aturan rekaan 1.0",
+        "short": "MUR",
+        "source": "https://example.test/rules",
+        "retrieved": "2026-12-11",
+        "note": "Made up for a test.",
+        "applies_to": "any",
+        "testing": ["MU-2"],
+        "controls": {
+            "MU-1": {"en": "A made-up control", "id": "Kontrol rekaan"},
+            "MU-2": {"en": "A test is due every year", "id": "Pengujian wajib tiap tahun"},
+        },
+    }
+    (directory / "made_up_rules_1.0.json").write_text(json.dumps(document), encoding="utf-8")
+
+
+def test_a_framework_added_as_a_file_can_be_chosen_and_mapped_to(
+    tmp_path, db, make_user, make_target
+) -> None:
+    target = make_target(ready=True)
+    lead = make_user(Role.LEAD)
+    finding = _finding(db, target, confidence=Confidence.HIGH)
+    ref = {"framework": "made_up_rules", "control": "MU-1"}
+    before = list(compliance.all_frameworks())
+    _made_up_framework(tmp_path)
+    with registry.also_read(tmp_path):
+        # After the ones the classes order, and a project can be held to it.
+        assert list(compliance.all_frameworks()) == [*before, "made_up_rules"]
+        assert compliance.chosen(["made_up_rules", "nothing"]) == ("made_up_rules",)
+        assert compliance.normalize([ref, {**ref, "control": "MU-9"}]) == [ref]
+        shown = compliance.resolve([ref], "id")[0]
+        assert (
+            shown["title"] == "Kontrol rekaan" and shown["framework_label"] == "Aturan rekaan 1.0"
+        )
+        assert compliance.short_text([ref]) == "MUR MU-1"
+        assert [d["control"] for d in compliance.testing_duties(("made_up_rules",))] == ["MU-2"]
+        said = compliance.catalog_text(mobile=False, frameworks=("made_up_rules",))
+        assert said == "[made_up_rules] Made-up rules 1.0\n  MU-1: A made-up control\n" + (
+            "  MU-2: A test is due every year"
+        )
+        # No class names its controls, so nothing of it is proposed.
+        assert compliance.suggest("CWE-89", "", frameworks=("made_up_rules",))[0] == []
+        # A person maps a finding to it: stored with its version, and a
+        # report's list of standards names the file and its digest.
+        finding.compliance = [ref]
+        mappings.set_controls(db, finding)
+        db.commit()
+        db.expire_all()
+        project = db.get(Project, target.project_id)
+        project.compliance_frameworks = ["made_up_rules"]
+        db.commit()
+        db.expire_all()
+        data = build_dataset(db, db.get(Project, target.project_id), "en", lead)
+        by = {(e["standard"], e["version"]): e for e in data["standards"]}
+        entry = by[("made_up_rules", "1.0")]
+        assert entry["held_to"] is True and entry["findings"] == 1
+        assert entry["file"] == "made_up_rules_1.0.json" and len(entry["sha256"]) == 64
+        # And the file of classes that proposes controls is named beside it.
+        classes = by[(compliance.CLASSES, registry.versions(compliance.CLASSES)[-1])]
+        assert classes["file"] == "app/standards/riftscope_weakness_classes.json"
+    assert list(compliance.all_frameworks()) == before
+    # Taken away again: the mapping stays on record and is shown by its
+    # identifier alone; it is no longer a control the catalogue holds.
+    db.expire_all()
+    rows = mappings.of(db, [finding.id])[finding.id]
+    assert ("made_up_rules", "1.0", "MU-1") in {(m.standard, m.version, m.item) for m in rows}
+    assert compliance.normalize([ref]) == []
+    assert compliance.resolve([ref])[0]["title"] == ""
+
+
+def test_a_newer_version_of_a_framework_moves_nothing_until_the_classes_are_written_for_it(
+    tmp_path,
+) -> None:
+    proposed = compliance.suggest("CWE-89", "")
+    newer = dict(registry.get("pci_dss", "4.0.1").document)
+    newer["version"] = "9.9"
+    newer["standard"] = "PCI DSS v9.9, made up for a test"
+    newer["controls"] = {"1.1": {"en": "Software resists common attacks", "id": "Perangkat lunak"}}
+    (tmp_path / "pci_dss_9.9.json").write_text(json.dumps(newer), encoding="utf-8")
+    with registry.also_read(tmp_path):
+        assert registry.versions("pci_dss") == ("4.0.1", "9.9")
+        assert compliance.all_frameworks()["pci_dss"].version == "4.0.1"
+        assert compliance.suggest("CWE-89", "") == proposed
+        # The classes written for it: a file, with a version of its own.
+        classes = json.loads(registry.get(compliance.CLASSES, "1").path.read_text(encoding="utf-8"))
+        classes["version"] = "2"
+        classes["written_for"]["pci_dss"] = "9.9"
+        for entry in classes["classes"]:
+            if "pci_dss" in entry["controls"]:
+                entry["controls"]["pci_dss"] = ["1.1"]
+        classes["every_vulnerability"]["controls"] = [
+            pair for pair in classes["every_vulnerability"]["controls"] if pair[0] != "pci_dss"
+        ]
+        second = tmp_path / "more"
+        second.mkdir()
+        (second / "classes_2.json").write_text(json.dumps(classes), encoding="utf-8")
+        with registry.also_read(second):
+            assert compliance.all_frameworks()["pci_dss"].version == "9.9"
+            assert compliance.all_frameworks()["pci_dss"].label.startswith("PCI DSS v9.9")
+            refs, how = compliance.suggest("CWE-89", "")
+            assert {"framework": "pci_dss", "control": "1.1"}.items() <= refs[0].items()
+            assert how == proposed[1]
+        assert compliance.all_frameworks()["pci_dss"].version == "4.0.1"
+    assert registry.versions("pci_dss") == ("4.0.1",)
+    assert compliance.suggest("CWE-89", "") == proposed

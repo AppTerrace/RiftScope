@@ -1,0 +1,83 @@
+{
+ "id": "pci_dss",
+ "version": "4.0.1",
+ "kind": "controls",
+ "standard": "PCI DSS v4.0.1",
+ "standard_id": "PCI DSS v4.0.1",
+ "short": "PCI DSS",
+ "source": "https://www.pcisecuritystandards.org/document_library/",
+ "retrieved": "2026-11-13",
+ "note": "Identifiers and subjects were checked in November 2026 against published reproductions of the standard, whose official text is not freely readable; nobody who holds the standard has read this list against it. Titles are our own short descriptions of the requirement, not the standard's text (PCI DSS is copyrighted); the identifier is what an assessor looks up. Whether a requirement applies depends on scope (whether the system is in the cardholder data environment), which only a person knows.",
+ "titles": "ours",
+ "applies_to": "any",
+ "controls": {
+  "2.2.2": {
+   "en": "Vendor default accounts have their default password changed, or are removed or disabled",
+   "id": "Akun bawaan vendor diganti kata sandinya, atau dihapus atau dinonaktifkan"
+  },
+  "2.2.4": {
+   "en": "Only necessary services, protocols and functions are enabled",
+   "id": "Hanya layanan, protokol, dan fungsi yang diperlukan yang diaktifkan"
+  },
+  "2.2.6": {
+   "en": "System security parameters are configured to prevent misuse",
+   "id": "Parameter keamanan sistem dikonfigurasi untuk mencegah penyalahgunaan"
+  },
+  "4.2.1": {
+   "en": "Strong cryptography and valid certificates protect PAN sent over open, public networks",
+   "id": "Kriptografi yang kuat dan sertifikat yang sah melindungi PAN yang dikirim melalui jaringan publik terbuka"
+  },
+  "6.2.4": {
+   "en": "Bespoke and custom software is engineered to prevent common attacks (injection, attacks on data structures, cryptography misuse, business-logic abuse, access-control and authentication bypass)",
+   "id": "Perangkat lunak yang dibuat sendiri dirancang untuk mencegah serangan umum (injeksi, serangan terhadap struktur data, penyalahgunaan kriptografi, penyalahgunaan logika bisnis, serta pelewatan kontrol akses dan autentikasi)"
+  },
+  "6.3.1": {
+   "en": "Security vulnerabilities are identified and ranked by risk",
+   "id": "Kerentanan keamanan diidentifikasi dan diperingkat menurut risikonya"
+  },
+  "6.3.2": {
+   "en": "An inventory of bespoke, custom and third-party software components is kept",
+   "id": "Inventaris komponen perangkat lunak buatan sendiri dan pihak ketiga dipelihara"
+  },
+  "6.3.3": {
+   "en": "Known vulnerabilities are removed by installing security patches and updates",
+   "id": "Kerentanan yang diketahui dihilangkan dengan memasang patch dan pembaruan keamanan"
+  },
+  "6.4.3": {
+   "en": "Scripts loaded by payment pages are authorized and integrity-checked",
+   "id": "Skrip yang dimuat halaman pembayaran diotorisasi dan diperiksa integritasnya"
+  },
+  "7.3.1": {
+   "en": "An access control system restricts access by need to know",
+   "id": "Sistem kontrol akses membatasi akses menurut kebutuhan untuk mengetahui"
+  },
+  "8.2.8": {
+   "en": "An idle session requires re-authentication after 15 minutes",
+   "id": "Sesi yang tidak aktif meminta autentikasi ulang setelah 15 menit"
+  },
+  "8.3.1": {
+   "en": "All user access is authenticated with at least one factor",
+   "id": "Setiap akses pengguna diautentikasi dengan sedikitnya satu faktor"
+  },
+  "8.3.2": {
+   "en": "Authentication factors are unreadable in transit and in storage",
+   "id": "Faktor autentikasi tidak terbaca saat dikirim maupun disimpan"
+  },
+  "8.3.4": {
+   "en": "Repeated invalid authentication attempts lock the account",
+   "id": "Percobaan autentikasi yang gagal berulang kali mengunci akun"
+  },
+  "8.3.6": {
+   "en": "Passwords meet the minimum length and complexity",
+   "id": "Kata sandi memenuhi panjang dan kompleksitas minimum"
+  },
+  "8.6.2": {
+   "en": "Passwords of application and system accounts that allow interactive login are not hard-coded in scripts, configuration or source code",
+   "id": "Kata sandi akun aplikasi dan sistem yang dapat masuk secara interaktif tidak ditulis langsung dalam skrip, konfigurasi, atau kode sumber"
+  },
+  "10.2.1": {
+   "en": "Audit logs are enabled and active for all system components",
+   "id": "Log audit diaktifkan dan berjalan untuk semua komponen sistem"
+  }
+ }
+}

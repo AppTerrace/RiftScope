@@ -265,6 +265,23 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Skor sebagaimana diberikan umpan data; umpan tidak menyebutkan versi model "
         "yang menghitungnya.",
     },
+    "std.note.riftscope_top10_choices": {
+        "en": "Not OWASP's table: this product's own choices where the lists leave a "
+        "question open, each with its reason. How a category of one edition is carried on "
+        "in the next, and the entry of the API list for a weakness its pages do not settle.",
+        "id": "Bukan tabel OWASP: pilihan produk ini sendiri ketika daftar tidak "
+        "menentukannya, masing-masing dengan alasannya. Cara kategori suatu edisi "
+        "diteruskan ke edisi berikutnya, dan entri daftar API untuk kelemahan yang tidak "
+        "ditetapkan oleh halamannya.",
+    },
+    "std.note.riftscope_weakness_classes": {
+        "en": "Not a standard's table: this product's own list of which controls a class "
+        "of weakness bears on. It proposes; a mapping is on a finding only where a person "
+        "approved it.",
+        "id": "Bukan tabel suatu standar: daftar produk ini sendiri tentang kontrol mana "
+        "yang terkait dengan suatu kelas kelemahan. Daftar ini mengusulkan; pemetaan ada "
+        "pada temuan hanya jika disetujui seseorang.",
+    },
     "std.note.owasp_wstg": {
         "en": "The cases of the test coverage section. Which case a finding belongs to is "
         "worked out when the report is generated, not stored.",
