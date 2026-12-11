@@ -600,6 +600,8 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/auth/login"),
         ("POST", "/auth/logout"),
         ("POST", "/auth/password"),
+        # Confirming who is signed in before a sensitive action.
+        ("POST", "/auth/step-up"),
         # The second step of a sign-in, a SAML provider's answer, and a
         # person's own second factor: signing in, never gated.
         ("POST", "/auth/login/second-factor"),

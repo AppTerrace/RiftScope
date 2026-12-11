@@ -792,6 +792,119 @@ def _evidence_at_rest(db: Session) -> Check:
     )
 
 
+def _second_factor(db: Session) -> Check:
+    """Whether a second factor is required of the people who run scans and
+    manage the installation, and how many of them have one."""
+    from app import second_factor
+    from app.models import User
+    from app.rbac import Role
+
+    label = "Second factor"
+    settings = get_settings()
+    staff = [Role(r) for r in second_factor.STAFF_ROLES]
+    local = (
+        User.is_active.is_(True),
+        User.password_hash.is_not(None),
+        User.role.in_(staff),
+    )
+    accounts = int(db.scalar(select(func.count()).select_from(User).where(*local)) or 0)
+    without = int(
+        db.scalar(
+            select(func.count()).select_from(User).where(*local, User.totp_enabled_at.is_(None))
+        )
+        or 0
+    )
+    sso = "Accounts that sign in only through an identity provider are left to its own factor."
+    if settings.require_second_factor:
+        return Check(
+            "second_factor",
+            label,
+            OK,
+            "Required of every account that has a password. "
+            f"{accounts - without} of the {accounts} Admin, Lead and Tester account(s) with a "
+            f"password have set one up; the others can do nothing else until they have. {sso}",
+        )
+    missing = [r for r in second_factor.STAFF_ROLES if r not in settings.second_factor_role_names]
+    if not missing:
+        return Check(
+            "second_factor",
+            label,
+            OK,
+            "Required of "
+            + ", ".join(sorted(settings.second_factor_role_names))
+            + f" accounts that have a password. {accounts - without} of the {accounts} Admin, "
+            "Lead and Tester account(s) with a password have set one up; the others can do "
+            f"nothing else until they have. {sso}",
+        )
+    if accounts == 0:
+        return Check(
+            "second_factor",
+            label,
+            OK,
+            f"Not required of {', '.join(missing)} accounts, and none of them has a password "
+            f"here. {sso}",
+        )
+    return Check(
+        "second_factor",
+        label,
+        WARNING,
+        f"Not required of {', '.join(missing)} accounts: {without} of the {accounts} Admin, "
+        "Lead and Tester account(s) with a password have no second factor. These are the "
+        "accounts that run scans, approve them and manage the installation.",
+        "Set RS_SECOND_FACTOR_ROLES=Admin,Lead,Tester (a new installation's .env has it) and "
+        "restart: each such account is then asked to set one up before anything else. Tell "
+        "people first; they need an authenticator app. RS_REQUIRE_SECOND_FACTOR=true asks it "
+        "of every account with a password.",
+    )
+
+
+def one_firm(db: Session) -> Check:
+    """The deployment rule that one installation serves one testing firm
+    (docs/adr/0018-access-control.md), with what the installation itself
+    says of whose it is. Whether a second firm's people were given accounts
+    cannot be told from inside; what can is whether a firm is named at all."""
+    from app import report_identity
+    from app.models import Organization
+
+    label = "One firm per installation"
+    licensed = report_identity.license_name(db).strip()
+    held = report_identity.row(db)
+    named = (held.firm_name if held is not None else "").strip()
+    clients = int(
+        db.scalar(
+            select(func.count()).select_from(Organization).where(Organization.is_sample.is_(False))
+        )
+        or 0
+    )
+    rule = (
+        "Nothing in the application keeps two testing firms apart: a second firm takes an "
+        "installation of its own, with its own database and secret key."
+    )
+    if not licensed and not named:
+        return Check(
+            "one_firm",
+            label,
+            WARNING,
+            "Nothing states which testing firm this installation serves: no license names "
+            f"one and no firm name is set for its reports. {rule}",
+            "Set the firm's name under Admin → Report identity, or install the firm's license.",
+        )
+    firm = named or licensed
+    two_names = (
+        f" The license names {licensed}; its reports are issued as {named}."
+        if licensed and named and licensed.casefold() != named.casefold()
+        else ""
+    )
+    return Check(
+        "one_firm",
+        label,
+        OK,
+        f"This installation serves one testing firm: {firm}.{two_names} Its {clients} client "
+        "organization(s) are that firm's clients, kept apart by organization and, where a "
+        f"project is restricted, by membership. {rule}",
+    )
+
+
 def _scanner_keys(found: dict[str, Any], where: str, key: str) -> Check:
     """Whether a scanner could sign a session (it should not hold that key)."""
     label = "Scanner's keys"
@@ -1082,6 +1195,8 @@ def run(db: Session) -> dict[str, Any]:
         _keys(db),
         _evidence_at_rest(db),
         _database_role(db),
+        _second_factor(db),
+        one_firm(db),
         _address(),
         _disk(),
     ]

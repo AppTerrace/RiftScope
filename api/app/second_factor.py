@@ -74,10 +74,36 @@ def enrolled(user: User) -> bool:
     return user.totp_enabled_at is not None and user.totp_secret_enc is not None
 
 
+# The roles a new installation requires a second factor of (roadmap decision
+# 4): the people who run scans, approve them and manage the installation.
+STAFF_ROLES = ("Admin", "Lead", "Tester")
+
+
+def required_of(user: User) -> bool:
+    """The installation requires a second factor of this account: of every
+    account (``RS_REQUIRE_SECOND_FACTOR``), or of its role
+    (``RS_SECOND_FACTOR_ROLES``)."""
+    settings = get_settings()
+    return settings.require_second_factor or user.role.value in settings.second_factor_role_names
+
+
 def must_enrol(user: User) -> bool:
-    """The installation requires a second factor and this account, which has
-    a password, has not set one up yet."""
-    return get_settings().require_second_factor and is_local(user) and not enrolled(user)
+    """The installation requires a second factor of this account, which has
+    a password, and it has not set one up yet."""
+    return required_of(user) and is_local(user) and not enrolled(user)
+
+
+def suggested(user: User) -> bool:
+    """Not required, and worth setting up all the same: an Admin, Lead or
+    Tester with a password and no factor, on an installation that does not
+    require one of them. The web app says so once per session; nothing is
+    refused."""
+    return (
+        user.role.value in STAFF_ROLES
+        and is_local(user)
+        and not enrolled(user)
+        and not required_of(user)
+    )
 
 
 def encrypt_secret(secret: str) -> bytes:

@@ -3,6 +3,7 @@ stand-in identity provider that signs with a test key (tests/saml_idp.py).
 Each way an answer can be wrong has its test, beside the answers that are
 right."""
 
+import re
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
@@ -155,6 +156,8 @@ def test_the_compose_files_hand_the_sign_in_settings_to_the_api() -> None:
         "RS_SAML_AUTO_PROVISION",
         "RS_SAML_DEFAULT_ROLE",
         "RS_REQUIRE_SECOND_FACTOR",
+        "RS_SECOND_FACTOR_ROLES",
+        "RS_STEP_UP_MINUTES",
         # The groups claim of some OpenID Connect providers needs a scope of its own.
         "RS_OIDC_SCOPES",
     )
@@ -166,6 +169,9 @@ def test_the_compose_files_hand_the_sign_in_settings_to_the_api() -> None:
     example = (root / ".env.example").read_text()
     for name in ("RS_SAML_IDP_ENTITY_ID", "RS_SAML_IDP_CERTIFICATE", "RS_REQUIRE_SECOND_FACTOR"):
         assert name in example, name
+    # A new installation requires a second factor of the people who run scans
+    # and manage it; the compose files leave it empty for one from before.
+    assert re.search(r"^RS_SECOND_FACTOR_ROLES=Admin,Lead,Tester$", example, re.MULTILINE)
 
 
 # ── Answers that are right ──────────────────────────────────────────────────

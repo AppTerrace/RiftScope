@@ -31,6 +31,7 @@ def me_out(user: User) -> MeOut:
         **user_out(user).model_dump(),
         permissions=sorted(permissions_for(user.role)),
         must_enrol_second_factor=second_factor.must_enrol(user),
+        second_factor_suggested=second_factor.suggested(user),
         must_change_password=bool(user.must_change_password),
         recovery_codes_left=(
             second_factor.recovery_codes_left(db, user) if enrolled and db is not None else 0

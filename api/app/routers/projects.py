@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import api_tokens, audit, authorization, compliance, practice, top10
-from app.deps import DbSession, HumanOnly, client_ip, require
+from app.deps import DbSession, HumanOnly, StepUp, client_ip, require
 from app.documents import store_upload
 from app.entitlements import Feature, require_feature
 from app.enums import (
@@ -678,7 +678,7 @@ def resume_project(
 @router.post(
     "/{project_id}/destructive-authorization",
     response_model=ProjectOut,
-    dependencies=[HumanOnly, require_feature(Feature.SCAN_DESTRUCTIVE)],
+    dependencies=[HumanOnly, StepUp, require_feature(Feature.SCAN_DESTRUCTIVE)],
 )
 def authorize_destructive(
     project_id: uuid.UUID, actor: Manager, db: DbSession, request: Request
@@ -1033,7 +1033,9 @@ def remove_project(db: Session, eng: Project, actor: User, ip: str) -> None:
         db.delete(org)
 
 
-@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[HumanOnly])
+@router.delete(
+    "/{project_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[HumanOnly, StepUp]
+)
 def delete_project(project_id: uuid.UUID, actor: Deleter, db: DbSession, request: Request) -> None:
     """Permanently delete a project with everything recorded under it: its
     targets, scans, findings, reports, specs, app analyses, schedules, tracker

@@ -83,6 +83,10 @@ services:
       RS_SAML_DEFAULT_ROLE: ${RS_SAML_DEFAULT_ROLE:-Developer}
       # Every account with a password sets up a second factor before anything else.
       RS_REQUIRE_SECOND_FACTOR: ${RS_REQUIRE_SECOND_FACTOR:-false}
+      # The same for these roles only. .env.example sets Admin,Lead,Tester; an
+      # installation whose .env has no such line requires it of none.
+      RS_SECOND_FACTOR_ROLES: ${RS_SECOND_FACTOR_ROLES:-}
+      RS_STEP_UP_MINUTES: ${RS_STEP_UP_MINUTES:-10}
       # Turn off once SSO is live, so the only way in is the identity provider.
       RS_PASSWORD_LOGIN_ENABLED: ${RS_PASSWORD_LOGIN_ENABLED:-true}
       # Blank = follow RS_PUBLIC_URL: session cookies are Secure behind https.

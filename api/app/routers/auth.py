@@ -18,6 +18,7 @@ from app.schemas import (
     SecondFactorStartIn,
     SecondFactorStartOut,
     SecondStepOut,
+    StepUpIn,
 )
 from app.security import decode_session_token, hash_password, verify_password
 from app.serializers import me_out
@@ -359,6 +360,57 @@ def change_password(
         entity_id=user.id,
         ip=client_ip(request),
         details={"email": user.email},
+    )
+    db.commit()
+
+
+@router.post("/step-up", status_code=status.HTTP_204_NO_CONTENT, dependencies=[HumanOnly])
+def step_up(
+    body: StepUpIn, request: Request, response: Response, user: CurrentUser, db: DbSession
+) -> None:
+    """Confirm who is signed in, for an action that asks for a recent proof
+    of it (app/deps.py ``require_recent_sign_in``): deleting a project,
+    granting destructive testing, making an API token.
+
+    With a second factor: a code from the app, or a recovery code. Without
+    one: the password. An account that has neither here signs in through an
+    identity provider, and confirms by signing in again. A wrong answer
+    counts towards the account's lock, as at sign-in.
+
+    Answers with a new session, issued now; nothing else about the account
+    changes, and its other sessions stay."""
+    now = datetime.now(UTC)
+    if second_factor.enrolled(user):
+        if not body.code:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "Give a code from your authenticator app"
+            )
+        if _is_locked(user, now):
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, _TOO_MANY)
+        how = _check_code(db, user, body.code, request, during="step_up")
+    elif second_factor.is_local(user):
+        if not body.password:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Give your password")
+        _check_password(db, user, body.password, request, during="step_up")
+        how = "password"
+    else:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This account signs in through an identity provider: sign out and in again to confirm",
+        )
+    # A confirmation is not a sign-in: when the person last signed in stays.
+    signed_in_at = user.last_login_at
+    issue_session(response, user)
+    user.last_login_at = signed_in_at
+    audit.record(
+        db,
+        actor=user,
+        action="auth.step_up",
+        entity_type="user",
+        entity_id=user.id,
+        ip=client_ip(request),
+        # How it was confirmed, never the code or the password.
+        details={"method": how},
     )
     db.commit()
 

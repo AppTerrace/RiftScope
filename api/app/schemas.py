@@ -90,6 +90,9 @@ class MeOut(UserOut):
     # The installation requires a second factor and this account has not set
     # one up: it can do nothing else until it has (app/second_factor.py).
     must_enrol_second_factor: bool = False
+    # Not required, but this account runs scans or manages the installation
+    # and has no second factor: the web app suggests one.
+    second_factor_suggested: bool = False
     # The password was made for this account by someone else: it can do
     # nothing but change it until it has (POST /api/auth/password).
     must_change_password: bool = False
@@ -132,6 +135,15 @@ class RecoveryCodesOut(BaseModel):
     """Ten single-use recovery codes, shown this once; only their hashes are kept."""
 
     recovery_codes: list[str]
+
+
+class StepUpIn(BaseModel):
+    """Confirming who is signed in, before an action that asks for it: a code
+    (from the app, or a recovery code) where the account has a second
+    factor, its password where it has none."""
+
+    code: str | None = Field(default=None, min_length=1, max_length=64)
+    password: str | None = Field(default=None, min_length=1, max_length=1024)
 
 
 class SecondFactorChangeIn(BaseModel):

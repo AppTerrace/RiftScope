@@ -90,6 +90,16 @@ class Settings(BaseSettings):
     # sign-ins and keep working; a new one is refused until the factor is set
     # up. Wrong codes count towards the same lock as wrong passwords.
     require_second_factor: bool = False
+    # The same, for the accounts of these roles only (a comma-separated list
+    # of role names: Admin, Lead, Tester, Developer, ClientViewer). The
+    # example environment of a new installation names Admin, Lead and
+    # Tester; an installation from before leaves it empty and is told so by
+    # the system check, not held to it.
+    second_factor_roles: str = ""
+    # A sign-in older than this many minutes is confirmed again (a code, or
+    # the password where no factor is set up) before deleting a project,
+    # granting destructive testing or making an API token.
+    step_up_minutes: int = Field(default=10, ge=1, le=24 * 60)
 
     # OIDC SSO. Enabled when issuer + client id + secret are all set.
     oidc_issuer: str | None = None
@@ -615,6 +625,30 @@ class Settings(BaseSettings):
                 f"{how} must be smaller than RS_SCAN_EXECUTOR_TIMEOUT_SECONDS "
                 f"({self.scan_executor_timeout_seconds:g}): a scan has to end itself before "
                 "its executor is taken for lost, not after"
+            )
+        return None
+
+    @property
+    def second_factor_role_names(self) -> frozenset[str]:
+        """The role names of RS_SECOND_FACTOR_ROLES, as the roles spell them."""
+        from app.rbac import Role
+
+        by_lower = {r.value.lower(): r.value for r in Role}
+        asked = {n.strip().lower() for n in self.second_factor_roles.split(",") if n.strip()}
+        return frozenset(by_lower[n] for n in asked if n in by_lower)
+
+    @property
+    def second_factor_roles_problem(self) -> str | None:
+        """A name in RS_SECOND_FACTOR_ROLES that is no role (None = none): a
+        misspelt role would be an account left without the rule, silently."""
+        from app.rbac import Role
+
+        known = {r.value.lower() for r in Role}
+        asked = [n.strip() for n in self.second_factor_roles.split(",") if n.strip()]
+        unknown = [n for n in asked if n.lower() not in known]
+        if unknown:
+            return f"RS_SECOND_FACTOR_ROLES names {', '.join(unknown)}: the roles are " + ", ".join(
+                r.value for r in Role
             )
         return None
 

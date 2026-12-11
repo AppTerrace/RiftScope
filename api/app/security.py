@@ -38,6 +38,20 @@ def create_session_token(user_id: uuid.UUID, session_version: int) -> str:
     return keys.sign_note(payload)
 
 
+def session_issued_at(token: str) -> datetime | None:
+    """When a session token was issued, which is when its holder last proved
+    who they are: a session is issued at a sign-in, at a change of one's own
+    password or second factor, and at a confirmation (POST /auth/step-up),
+    and never renewed otherwise. None for a token that is not ours."""
+    try:
+        issued = keys.read_note(token).get("iat")
+    except jwt.PyJWTError:
+        return None
+    if isinstance(issued, int | float):
+        return datetime.fromtimestamp(issued, UTC)
+    return None
+
+
 def decode_session_token(token: str) -> tuple[uuid.UUID, int] | None:
     try:
         payload = keys.read_note(token)

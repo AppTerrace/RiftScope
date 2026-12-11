@@ -26,6 +26,7 @@ SIGNED_IN_ONLY = {
     # One's own account.
     "GET /auth/me": "who is signed in",
     "POST /auth/password": "one's own password, with the current one",
+    "POST /auth/step-up": "confirming who is signed in, with a code or the password",
     "POST /auth/second-factor/enrol": "one's own second factor",
     "POST /auth/second-factor/confirm": "one's own second factor",
     "POST /auth/second-factor/disable": "one's own second factor, with a code",

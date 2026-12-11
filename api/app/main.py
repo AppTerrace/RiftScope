@@ -94,6 +94,8 @@ def create_app() -> FastAPI:
         raise RuntimeError(problem)
     if problem := settings.capacity_problem:
         raise RuntimeError(problem)
+    if problem := settings.second_factor_roles_problem:
+        raise RuntimeError(problem)
     if warning := settings.database_password_warning:
         log.warning("%s", warning)
     # Retests and test logins are sent from here, and scans too where there
@@ -253,6 +255,14 @@ def create_app() -> FastAPI:
                     design_reader.recover(db, dispatch.EMBEDDED_OWNER)
                 seed_resolutions(db)
                 db.commit()
+                # One installation serves one testing firm
+                # (docs/adr/0018-access-control.md): said at start-up where
+                # nothing names the firm, and in the system check always.
+                from app import system_check
+
+                firm = system_check.one_firm(db)
+                if firm.state == system_check.WARNING:
+                    logging.getLogger("riftscope").warning("%s %s", firm.says, firm.fix)
         except Exception as e:  # DB may not be ready in some contexts
             logging.getLogger("riftscope").warning("startup sync skipped: %s", e)
         if embedded:

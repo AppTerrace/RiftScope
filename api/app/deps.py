@@ -1,5 +1,6 @@
 import ipaddress
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
@@ -10,7 +11,7 @@ from app.config import get_settings
 from app.db import get_db
 from app.models import User
 from app.rbac import Permission, has_permission
-from app.security import decode_session_token
+from app.security import decode_session_token, session_issued_at
 
 DbSession = Annotated[Session, Depends(get_db)]
 
@@ -113,6 +114,56 @@ def require_any(*permissions: Permission) -> Callable[[User], User]:
 
     checker.__rs_any_permissions__ = permissions  # type: ignore[attr-defined]
     return checker
+
+
+# The refusal of an action that asks for a recent proof of who is acting;
+# the web app asks for a code or the password and sends the action again.
+STEP_UP_REQUIRED = "step_up_required"
+
+
+def require_recent_sign_in(request: Request, user: CurrentUser) -> None:
+    """A person confirms who they are before an action that cannot be taken
+    back or that hands out access: deleting a project, granting destructive
+    testing, making an API token (roadmap decision 4).
+
+    Passed by a session issued in the last ``RS_STEP_UP_MINUTES``: a session
+    is issued when its holder proves who they are, and at no other time
+    (app/security.py ``session_issued_at``). An older one is refused with
+    ``step_up_required`` and how this account confirms: a code where it has
+    a second factor, its password where it has none, a new sign-in where it
+    has neither here (an account of an identity provider).
+
+    An API token is not a sign-in: the routes this guards refuse one already
+    (``HumanOnly``), and this does not let one through either."""
+    if api_tokens.request_token(request) is not None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "This action needs a signed-in person: API tokens cannot approve or grant",
+        )
+    token = request.cookies.get(get_settings().session_cookie)
+    issued = session_issued_at(token) if token else None
+    window = timedelta(minutes=get_settings().step_up_minutes)
+    if issued is not None and datetime.now(UTC) - issued <= window:
+        return
+    if second_factor.enrolled(user):
+        method = "code"
+    elif second_factor.is_local(user):
+        method = "password"
+    else:
+        method = "sign_in"
+    raise HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        {
+            "code": STEP_UP_REQUIRED,
+            "method": method,
+            "message": "Confirm that it is you: this action asks for it when the sign-in is "
+            f"more than {get_settings().step_up_minutes} minutes old",
+        },
+    )
+
+
+# Use as `dependencies=[StepUp]` on a route.
+StepUp = Depends(require_recent_sign_in)
 
 
 def require_human(request: Request, _: SignedInUser) -> None:

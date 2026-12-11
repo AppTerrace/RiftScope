@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 
 from app import api_tokens, audit
-from app.deps import CurrentUser, DbSession, HumanOnly, client_ip, require
+from app.deps import CurrentUser, DbSession, HumanOnly, StepUp, client_ip, require
 from app.entitlements import Feature, require_feature
 from app.models import ApiToken, User
 from app.rbac import Permission, has_permission
@@ -104,7 +104,7 @@ def list_all_tokens(_: UserManager, db: DbSession) -> list[ApiTokenOut]:
     "",
     response_model=ApiTokenCreatedOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[HumanOnly, require_feature(Feature.API_TOKENS)],
+    dependencies=[HumanOnly, StepUp, require_feature(Feature.API_TOKENS)],
 )
 def create_token(
     body: ApiTokenCreateIn, user: CurrentUser, db: DbSession, request: Request

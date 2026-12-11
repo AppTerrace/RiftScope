@@ -126,6 +126,10 @@ services:
       RS_SAML_DEFAULT_ROLE: "${RS_SAML_DEFAULT_ROLE:-Developer}"
       # A second factor for every account that has a password.
       RS_REQUIRE_SECOND_FACTOR: "${RS_REQUIRE_SECOND_FACTOR:-false}"
+      # The same for these roles only, e.g. Admin,Lead,Tester (recommended;
+      # empty here so that an existing deployment is not changed by an update).
+      RS_SECOND_FACTOR_ROLES: "${RS_SECOND_FACTOR_ROLES:-}"
+      RS_STEP_UP_MINUTES: "${RS_STEP_UP_MINUTES:-10}"
       RS_PASSWORD_LOGIN_ENABLED: "${RS_PASSWORD_LOGIN_ENABLED:-true}"
       # Email for notifications.
       RS_SMTP_HOST: "${RS_SMTP_HOST:-}"
