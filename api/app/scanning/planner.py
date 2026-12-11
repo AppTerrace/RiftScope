@@ -66,6 +66,7 @@ from app.scanning import (
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
 from app.scanning import graphql_mutations as graphql_mutation_tests
+from app.scanning import impact as impact_classes
 from app.scanning import render as rendering
 from app.scanning import settings as scan_settings
 from app.scanning.auth import MAX_LOGIN_REDIRECTS
@@ -101,6 +102,8 @@ _PASSIVE_CHECKS = [
     TestClass.SECURITY_HEADERS,
     TestClass.BANNER_DISCLOSURE,
     TestClass.INSECURE_COOKIES,
+    # (The one check here whose impact class is ``probes``: the page asked
+    # with an Origin header of another site. app/scanning/impact.py.)
     TestClass.CORS_MISCONFIG,
     TestClass.TRANSPORT_SECURITY,
     # Handshakes only: reads the certificate and which protocol versions answer.
@@ -589,10 +592,34 @@ class ScanPlan:
     # the place its class is aimed at: ``{"finding_id", "title", "class",
     # "endpoint", "param", "aim": {"path", "name"}}``. Empty for any other plan.
     retest_of: dict = field(default_factory=dict)
+    # What the plan's impact classes are worked out from, beside what it
+    # runs (app/scanning/impact.py): whether the scan asked for both keys of
+    # the destructive authorization, and whether its target has a login.
+    destructive: bool = False
+    signs_in: bool = False
+
+    @property
+    def impact(self) -> list[str]:
+        """The impact classes this plan carries, least first: what the run's
+        client holds every request to."""
+        labels: list[str] = [t.value for t in self.test_classes]
+        labels += [d.value for d in self.destructive_classes]
+        if self.crawl:
+            labels.append(impact_classes.CRAWL)
+        if self.model_requests:
+            labels.append(impact_classes.MODEL_REQUESTS)
+        return impact_classes.carried(
+            labels,
+            keys=self.destructive,
+            zap_active=self.zap_active,
+            discovers=bool(self.content_discovery.get("param_pages")),
+            signs_in=self.signs_in,
+        )
 
     def as_dict(self) -> dict:
         return {
             "test_classes": [t.value for t in self.test_classes],
+            "impact": self.impact,
             "severity_floor": self.severity_floor.value,
             "scope_hosts": self.scope_hosts,
             "estimated_requests": self.estimated_requests,
@@ -2087,6 +2114,8 @@ def build_plan(
         account_functions=[] if scoped else for_accounts,
         graphql_mutations=listed_mutations,
         retest_of=dict(retest_of) if retest_of else {},
+        destructive=destructive,
+        signs_in=login > 0 or bool(listed),
     )
 
 

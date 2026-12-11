@@ -114,6 +114,7 @@ from app.scanning import (
     function_writes,
     graphql_mutations,
     header_rules,
+    impact,
     input_tests,
     killswitch,
     ledger,
@@ -968,15 +969,38 @@ def _run_engines(
     return raw, report
 
 
+def _not_carried(client: ScopedHttpClient, label: str) -> str:
+    """Why what files its requests under ``label`` is not run by this plan:
+    its impact class is not one the approved plan carries ("" where it is).
+    The client would refuse each of its requests; this says it once."""
+    own = client.declares(label).impact
+    if client.carries is None or own in client.carries:
+        return ""
+    return f"not run — its impact class ({own.value}) is not one the approved plan carries"
+
+
 class RequestLog:
     """Turns each request the scan's client makes into a ScanRequest row, tagged
     with the check that sent it, and hands it to ``write`` as it happens."""
 
     def __init__(self, scan_id: uuid.UUID, write: Callable[[ScanRequest], None]) -> None:
         self.scan_id = scan_id
-        self.check = ""
+        # Told each new name the requests are filed under: the run's client,
+        # which holds what is sending to what it declared (impact.py).
+        self.follow: Callable[[str], None] | None = None
+        self._check = ""
         self.seq = 0
         self._write = write
+
+    @property
+    def check(self) -> str:
+        return self._check
+
+    @check.setter
+    def check(self, label: str) -> None:
+        self._check = label
+        if self.follow is not None:
+            self.follow(label)
 
     def __call__(self, rec: RequestRecord) -> None:
         self.seq += 1
@@ -1843,10 +1867,23 @@ def _run_scan(
         stage_was = request_log.check
         request_log.check = engine
         try:
+            # Counted under the engine's class in this plan: the proxy sees
+            # a request's method on plain HTTP only, so the class is the
+            # engine's, not one read off each request.
+            sent_as = impact.in_plan(engine, keys=allow_destructive, **impact.facts_of(scan.plan))
             for a in asked:
                 on_request(
-                    RequestRecord(client.masked(a.url), a.method, a.allowed, None, list(a.reasons))
+                    RequestRecord(
+                        client.masked(a.url),
+                        a.method,
+                        a.allowed,
+                        None,
+                        list(a.reasons),
+                        impact=sent_as.value,
+                    )
                 )
+                if a.allowed:
+                    client.count_sent(engine, sent_as)
         finally:
             request_log.check = stage_was
 
@@ -1870,6 +1907,23 @@ def _run_scan(
         **tsettings.client_options(),
     )
     cleanup.callback(client.close)
+    # What the approved plan carries, and nothing above it: every request is
+    # held to the impact class of whatever sends it (app/scanning/impact.py).
+    client.carries = impact.of_plan(scan.plan, keys=allow_destructive)
+    plan_facts = impact.facts_of(scan.plan)
+    client.declares = lambda label: impact.declared_in(label, **plan_facts)
+    request_log.follow = client.now_sending
+    client.now_sending(request_log.check)
+    # Each stage says its class in this plan and what was sent under each
+    # class while it ran: live on the run's progress, stored with the scan.
+    stages.account(
+        client.sent_by,
+        lambda key: (
+            impact.in_plan(key, keys=allow_destructive, **plan_facts).value
+            if key in impact.DECLARED
+            else ""
+        ),
+    )
     # However the run ends, what it had sent is on record for the scan row.
     cleanup.callback(_note_traffic, scan_id, client)
     # Kept past the run's own end: the failure it ends in is written after.
@@ -2871,6 +2925,12 @@ def _run_scan(
                 stages.skip(tc.value, check_detail[tc.value])
                 partial.append("the project no longer authorizes a port scan")
                 continue
+            if above_plan := _not_carried(client, tc.value):
+                check_requests[tc.value] = 0
+                check_detail[tc.value] = above_plan
+                stages.skip(tc.value, above_plan)
+                partial.append(f"{tc.value}: its impact class is not one the plan carries")
+                continue
             request_log.check = tc.value
             check_began = getattr(client, "exchange_seq", 0)
             stages.begin(tc.value, stage.CHECK)
@@ -3054,7 +3114,9 @@ def _run_scan(
             )
 
         engine_raw, engines_report = _run_engines(
-            engine_classes,
+            # (An engine whose class the plan does not carry is not started:
+            # the scope proxy holds an engine to scope, not to a class.)
+            [tc for tc in engine_classes if not _not_carried(client, tc.value)],
             target.base_url,
             ctx,
             nuclei_templates_dir,
@@ -3102,6 +3164,15 @@ def _run_scan(
             not_run=engine_not_run,
             seconds_left=lambda: client.seconds_left,
         )
+        for engine_tc in engine_classes:
+            if above_plan := _not_carried(client, engine_tc.value):
+                engines_report[engine_tc.value] = {
+                    "available": True,
+                    "findings": 0,
+                    "detail": above_plan,
+                }
+                stages.skip(engine_tc.value, above_plan)
+                partial.append(f"{engine_tc.value}: its impact class is not one the plan carries")
         if zap_attack is not None and TestClass.ZAP.value in engines_report:
             # A pause ZAP reported is asked again by the scan's own client:
             # what is not there twice was a slow answer, and is not filed.
@@ -3147,8 +3218,10 @@ def _run_scan(
                     }
                     continue
                 silent = target_silent()
-                if budget_spent or silent:
-                    not_run = f"not run — {spent_why if budget_spent else NOT_ANSWERING}"
+                if budget_spent or silent or _not_carried(client, dc.value):
+                    not_run = _not_carried(client, dc.value) or (
+                        f"not run — {spent_why if budget_spent else NOT_ANSWERING}"
+                    )
                     stages.skip(dc.value, not_run)
                     attack_report[dc.value] = {
                         "available": True,

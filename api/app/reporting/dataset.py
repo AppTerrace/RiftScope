@@ -51,7 +51,7 @@ from app.reporting import firm
 from app.reporting.methodology_text import TITLES as CASE_TITLES
 from app.reporting.mitigation import mitigation_for
 from app.reporting.proof import exchange_dict
-from app.scanning import cve_feed, exchanges, followups
+from app.scanning import cve_feed, exchanges, followups, impact
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
 _SEV_RANK = {s: i for i, s in enumerate(_SEVERITIES)}
@@ -583,6 +583,10 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
         analyses.setdefault(a.target_id, []).append(a)
     per_target = []
     requests = checks = 0
+    # What the latest run of each target sent under each impact class
+    # (app/scanning/impact.py), as its stages recorded it; a run from before
+    # they did adds nothing here.
+    sent_as: dict[str, dict[str, int]] = {}
     first: datetime | None = None
     last: datetime | None = None
     for t in targets:
@@ -618,6 +622,11 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
             )
         requests += reqs
         checks = max(checks, n_checks)
+        for at, stage in enumerate((newest.timeline or []) if newest else []):
+            if isinstance(stage, dict) and isinstance(stage.get("sent"), dict):
+                sent_as[f"{t.id}:{at}"] = {
+                    str(k): int(v) for k, v in stage["sent"].items() if isinstance(v, int)
+                }
         for s in mine:
             when = s.finished_at or s.created_at
             first = when if first is None or when < first else first
@@ -638,6 +647,8 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
     return {
         "scans_completed": len(scans),
         "requests_latest": requests,
+        # {class: requests}, least first; empty where no run recorded it.
+        "impact_sent": impact.totals(sent_as),
         "checks": checks,
         "first_scan_at": first.isoformat() if first else None,
         "last_scan_at": last.isoformat() if last else None,

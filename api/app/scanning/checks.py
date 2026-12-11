@@ -29,6 +29,7 @@ from app.scanning import (
     content_discovery,
     exchanges,
     graphql_check,
+    impact,
     input_tests,
     jslibs,
     markup,
@@ -1383,7 +1384,7 @@ def _action_link(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> 
     asked for (/cart/add?item=5), on a scan that may not change anything. A
     parameter probe keeps the page's own parameters, so each of its requests
     would repeat that change: the page is left alone, and the check says so."""
-    if getattr(getattr(client, "ctx", None), "allow_destructive", False):
+    if impact.may_write(client):
         return False
     word = action_word(base_url, getattr(client, "action_words", ()))
     if word is None:

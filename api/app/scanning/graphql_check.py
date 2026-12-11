@@ -64,7 +64,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
 from app.enums import Confidence, Severity
-from app.scanning import exchanges, graphql_mutations, reflection, resource_limits
+from app.scanning import exchanges, graphql_mutations, impact, reflection, resource_limits
 from app.scanning.normalize import RawFinding
 
 if TYPE_CHECKING:
@@ -255,7 +255,7 @@ def _find(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> _Endpoi
     from app.scanning import checks
 
     origin = checks._origin(base_url)
-    may_post = bool(getattr(getattr(client, "ctx", None), "allow_destructive", False))
+    may_post = impact.may_write(client)
     post_only: list[str] = []
     for path in checks.GRAPHQL_PATHS:
         endpoint = _Endpoint(client, origin + path, by_post=False)

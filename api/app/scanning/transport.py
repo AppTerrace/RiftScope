@@ -81,6 +81,9 @@ from app.scanning.auth import (
 )
 from app.scanning.client_cert import ClientCertificate
 from app.scanning.exchanges import Exchange
+from app.scanning.impact import WRITES, Declared, Impact
+from app.scanning.impact import of as declared_for
+from app.scanning.impact import tally as tally_impact
 from app.scanning.policy import EgressContext, evaluate, normalize_host
 from app.scanning.ratelimit import RateLimiter
 
@@ -145,6 +148,11 @@ class EgressDenied(Exception):
 
 class NonDestructiveViolation(Exception):
     pass
+
+
+class ImpactRefused(NonDestructiveViolation):
+    """A request under an impact class the scan's approved plan does not
+    carry (app/scanning/impact.py)."""
 
 
 class ScanHalted(Exception):
@@ -349,6 +357,9 @@ class RequestRecord:
     # kept, and the same request was sent once more (the next record). This
     # one is then not a request that looked at nothing.
     asked_again: bool = False
+    # The impact class it was sent or refused under (app/scanning/impact.py):
+    # "" where nothing named the check that sent it.
+    impact: str = ""
 
     @property
     def got_answer(self) -> bool:
@@ -1467,6 +1478,22 @@ class ScopedHttpClient:
         # Words this target's settings add to those that mark a link as doing
         # something when it is asked for (app/scanning/actions.py).
         self.action_words = frozenset(action_words)
+        # What is sending now, as the request log names it, and what it
+        # declared (app/scanning/impact.py). None: nothing named it (a client
+        # no run drives), and the context alone decides what may be sent.
+        self.sending = ""
+        self._declared: Declared | None = None
+        # Who says what a name declared: the table as it stands, or — set by
+        # the run — the table as it stands in the run's plan.
+        self.declares: Callable[[str], Declared] = declared_for
+        # The impact classes the run's approved plan carries. None: not
+        # restricted (a client built by hand); the runner always sets it.
+        self.carries: frozenset[Impact] | None = None
+        # Set while the sign-in machinery sends: its requests are a class of
+        # their own, whatever check was at work when a session had to be made.
+        self._impact_now: Impact | None = None
+        # What was sent, counted by label and class: {label: {class: n}}.
+        self.sent_by: dict[str, dict[str, int]] = {}
         # The addresses a POST may be sent to without the destructive
         # authorization: the functions a person marked as only reading
         # (patterns of whole paths; set by the run from its plan). Empty: none.
@@ -1738,9 +1765,89 @@ class ScopedHttpClient:
     def _record(self, rec: RequestRecord) -> None:
         if self._sending_as and not rec.who:
             rec.who = self._sending_as
+        if not rec.impact and self._declared is not None:
+            rec.impact = self._class_of(rec.method, rec.url).value
+        if rec.impact and rec.allowed:
+            tally_impact(self.sent_by, self.sending, rec.impact)
         self.records.append(rec)
         if self.on_record is not None:
             self.on_record(rec)
+
+    # ── impact classes (app/scanning/impact.py) ──────────────────────────────
+
+    def now_sending(self, label: str) -> None:
+        """What sends from here on, as the request log names it: its
+        declaration decides what it may send, and its requests are counted
+        under it. A name nothing declared is held to reading."""
+        self.sending = str(label)
+        self._declared = self.declares(str(label))
+
+    def may_write(self) -> bool:
+        """Whether what is sending now may send a request that changes state:
+        the scan holds both keys of the destructive authorization, and what
+        is sending declared that it writes in such a scan. A client nothing
+        named a check to is decided by the context alone."""
+        if not self.ctx.allow_destructive:
+            return False
+        if self._declared is None:
+            return True
+        if self._declared.in_scan(True) not in WRITES:
+            return False
+        return self.carries is None or bool(self.carries & WRITES)
+
+    def _class_of(self, method: str, url: str) -> Impact:
+        """The impact class of one request of what is sending now: its
+        declared class — or, for a request that writes (by its method, or a
+        link named for an action) from something whose own class is lower,
+        the class it declared for a scan that holds both keys. A request of
+        the sign-in machinery is ``signs_in`` whatever was at work."""
+        if self._impact_now is not None:
+            return self._impact_now
+        declared = self._declared or self.declares("")
+        own = declared.impact
+        if own in WRITES:
+            return own
+        writes = method.upper() in DESTRUCTIVE_METHODS and not (
+            method.upper() == "POST" and self.marked_reads_only(url)
+        )
+        if not writes:
+            try:
+                writes = action_word(url, self.action_words) is not None
+            except ValueError:
+                writes = False
+        if not writes:
+            return own
+        risen = declared.in_scan(True)
+        return risen if risen in WRITES else Impact.CHANGES_STATE
+
+    def _carried(self, method: str, url: str) -> None:
+        """Refuse a request under a class the run's plan does not carry.
+        Nothing is asked of a client no run drives."""
+        if self._declared is None or self.carries is None:
+            return
+        impact = self._class_of(method, url)
+        if impact in self.carries:
+            return
+        why = f"impact class not carried by this scan's plan: {impact.value}"
+        self._record(
+            RequestRecord(self._scrub(url), method, False, None, [why], impact=impact.value)
+        )
+        raise ImpactRefused(f"{method} {self._scrub(url)}: {why}")
+
+    @contextlib.contextmanager
+    def _signing_in(self) -> Iterator[None]:
+        """While the sign-in machinery sends: its requests are ``signs_in``."""
+        was = self._impact_now
+        self._impact_now = Impact.SIGNS_IN
+        try:
+            yield
+        finally:
+            self._impact_now = was
+
+    def count_sent(self, label: str, impact: Impact | str) -> None:
+        """One request something else sent for this run (an engine, through
+        the scope proxy), counted with the client's own."""
+        tally_impact(self.sent_by, label, impact)
 
     @property
     def request_count(self) -> int:
@@ -1855,7 +1962,9 @@ class ScopedHttpClient:
         if skip is not None and skip != "logout link":
             self._record(RequestRecord(self._scrub(url), "GET", False, None, [skip], who=label))
             raise EgressDenied(url, [skip])
-        return self._dispatch("GET", url, None, MAX_BODY_BYTES, None, False, session)
+        # Ending a session opened to be ended is signing an account out.
+        with self._signing_in():
+            return self._dispatch("GET", url, None, MAX_BODY_BYTES, None, False, session)
 
     def _halt_guard(self) -> None:
         if self.halt_check is not None and self.halt_check():
@@ -1921,8 +2030,9 @@ class ScopedHttpClient:
                 url, [f"{skip}: not requested without the destructive authorization"]
             )
         # A state-changing method is allowed only for an explicitly authorized
-        # destructive scan; everything else stays non-destructive by default.
-        authorized_destructive = method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
+        # destructive scan, and there only to what declared that it writes
+        # (app/scanning/impact.py); everything else stays non-destructive.
+        authorized_destructive = method in DESTRUCTIVE_METHODS and self.may_write()
         # …or, for a POST alone, to a function a person marked as one that
         # only reads (a search sent by POST): their word, given one function
         # at a time in the Function Catalog, and nobody else's.
@@ -1932,10 +2042,16 @@ class ScopedHttpClient:
             and not (method == "POST" and self.marked_reads_only(url))
         ):
             raise NonDestructiveViolation(
-                f"{method} is not allowed — RiftScope is non-destructive by default"
+                f"{method} is not allowed — "
+                + (
+                    f"{self.sending} declared that it sends nothing that changes state"
+                    if self.ctx.allow_destructive and method in DESTRUCTIVE_METHODS
+                    else "RiftScope is non-destructive by default"
+                )
             )
         if body is not None and method not in DESTRUCTIVE_METHODS:
             raise NonDestructiveViolation(f"{method} with a body is not a request a scan sends")
+        self._carried(method, url)
         resp = self._dispatch(method, url, headers, max_body, body, anonymous, session)
         auth = self.auth
         if (
@@ -2251,7 +2367,7 @@ class ScopedHttpClient:
             return "excluded path"
         if self.auth is not None and self.auth.should_skip(url):
             return "logout link"
-        if not self.ctx.allow_destructive:
+        if not self.may_write():
             # A scan asks with GET and takes GET for reading. A link named for
             # what it does (/cart/add, ?delete=1) is not read by asking.
             try:
@@ -2379,9 +2495,10 @@ class ScopedHttpClient:
         # header must reach the login page); what the login itself sets wins.
         ctx = self._refresh_context(url)
         extra = self.extra_headers if ctx is None else {}
-        status, resp_headers, text, _elapsed, _ips = self._egress_send(
-            method.upper(), url, _merge_headers(extra, headers) or None, body, ctx=ctx
-        )
+        with self._signing_in():
+            status, resp_headers, text, _elapsed, _ips = self._egress_send(
+                method.upper(), url, _merge_headers(extra, headers) or None, body, ctx=ctx
+            )
         return status, resp_headers, text
 
     def _refresh_context(self, url: str) -> EgressContext | None:
@@ -2491,9 +2608,11 @@ class ScopedHttpClient:
         except render.RenderUnavailable as e:
             raise AuthError(f"the browser this login needs did not start ({str(e)[:200]})") from e
         try:
-            return browser.sign_in(
-                spec, code, ask_code=session.person_code if spec.code_from_person else None
-            )
+            # Whatever the browser asks while it signs in is the sign-in's.
+            with self._signing_in():
+                return browser.sign_in(
+                    spec, code, ask_code=session.person_code if spec.code_from_person else None
+                )
         finally:
             browser.close()
 
@@ -2760,6 +2879,7 @@ class ScopedHttpClient:
             raise EgressDenied(url, [skip])
         if method not in SAFE_METHODS:
             raise NonDestructiveViolation(f"{method} is not a request a rendered page may send")
+        self._carried(method, url)
         send_url, headers = self._decorate(url, None)
         _ips, logged_url = self._vet(send_url, method)
         return send_url, self._as_sent(method, send_url, headers, None), logged_url
@@ -2778,12 +2898,11 @@ class ScopedHttpClient:
                 RequestRecord(self._scrub(url), method, False, None, ["logout link skipped"])
             )
             raise EgressDenied(url, ["logout link"])
-        if method not in SAFE_METHODS and not (
-            method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
-        ):
+        if method not in SAFE_METHODS and not (method in DESTRUCTIVE_METHODS and self.may_write()):
             raise NonDestructiveViolation(
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )
+        self._carried(method, url)
         send_url, headers = self._decorate(url, None)
         _ips, logged_url = self._vet(send_url, method)
         # A write of a flow carries a body the browser made: a rule that
@@ -2818,7 +2937,7 @@ class ScopedHttpClient:
         parts = urlsplit(url)
         if (
             method != "POST"
-            or not self.ctx.allow_destructive
+            or not self.may_write()
             or not endpoint_path
             or parts.path != endpoint_path
             or parts.query
@@ -2827,6 +2946,7 @@ class ScopedHttpClient:
             raise NonDestructiveViolation(f"{method} is not a request a rendered page may send")
         if self.would_skip(url) is not None:
             raise EgressDenied(url, ["logout link, or an address the target's settings exclude"])
+        self._carried(method, url)
         send_url, headers = self._decorate(url, None)
         _ips, logged_url = self._vet(send_url, method)
         sent = self._as_sent(method, send_url, headers, body.encode("utf-8"))
@@ -2849,13 +2969,14 @@ class ScopedHttpClient:
         None for one of the two that got no answer."""
         method = method.upper()
         self._halt_guard()
-        if method not in DESTRUCTIVE_METHODS or not self.ctx.allow_destructive:
+        if method not in DESTRUCTIVE_METHODS or not self.may_write():
             raise NonDestructiveViolation(
                 f"{method} is not sent as a pair — only a request the destructive "
                 "authorization allows is"
             )
         if self.would_skip(url) is not None:
             raise EgressDenied(url, ["not a request a scan sends"])
+        self._carried(method, url)
         send_url, sent_headers = self._decorate(url, headers, self.auth)
         vetted = [self._vet(send_url, method) for _ in range(2)]
         # Each of the two leaves with a signature of its own (its own nonce).
@@ -2983,6 +3104,7 @@ class ScopedHttpClient:
         netloc = (f"[{host}]" if ":" in host else host) + f":{port}"
         probe_url = urlunsplit(("https", netloc, "/", "", ""))
         method = version or "TLS"
+        self._carried(method, probe_url)
         ips, logged_url = self._vet(probe_url, method)
         t0 = time.monotonic()
         send = self.tls_sender or pinned_tls_handshake
@@ -3047,6 +3169,10 @@ class ScopedHttpClient:
         if not decision.allowed:
             self._record(RequestRecord(logged, "TCP", False, None, decision.reasons))
             return "", logged, decision.reasons
+        try:
+            self._carried("TCP", logged)
+        except ImpactRefused as e:
+            return "", logged, [str(e)]
         # One clock for the whole sweep when the caller names one: a sweep of
         # a range is paced as a whole, not once per address.
         self.rate_limiter.acquire(rate_key or host, interrupt=self.halt_check)

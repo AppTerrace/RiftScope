@@ -506,6 +506,34 @@ _STRINGS: dict[str, dict[str, str]] = {
         "id": " Mesin eksternal ({engines}) mengirim permintaannya melalui proksi yang "
         "menerapkan ruang lingkup yang sama.",
     },
+    # What the latest run of each target sent, by impact class
+    # (app/scanning/impact.py): {parts} is "reads 212, signing in 4, …".
+    "method.impact": {
+        "en": " By what a request can do to a target, the latest scan of each target sent: "
+        "{parts}.",
+        "id": " Menurut apa yang dapat dilakukan suatu permintaan terhadap target, pemindaian "
+        "terakhir tiap target mengirim: {parts}.",
+    },
+    "impact.reads": {
+        "en": "{n} that read as a visitor's browser does",
+        "id": "{n} yang membaca seperti peramban pengunjung",
+    },
+    "impact.signs_in": {
+        "en": "{n} that signed the test accounts in or out",
+        "id": "{n} untuk masuk atau keluar sebagai akun uji",
+    },
+    "impact.probes": {
+        "en": "{n} that read with input made to provoke",
+        "id": "{n} yang membaca dengan masukan yang dibuat untuk memancing reaksi",
+    },
+    "impact.changes_state": {
+        "en": "{n} that used the target's own functions that write",
+        "id": "{n} yang memakai fungsi tulis milik target",
+    },
+    "impact.destructive": {
+        "en": "{n} made to break in or break",
+        "id": "{n} yang dibuat untuk menerobos atau merusak",
+    },
     "method.scheduled": {
         "en": " {n} of the scans ran on a schedule a person approved once.",
         "id": " {n} dari pemindaian berjalan menurut jadwal yang disetujui seseorang satu kali.",
@@ -1277,6 +1305,13 @@ def method_text(dataset: dict, lang: str) -> str:
         text += t(lang, "method.scope_engines", engines=", ".join(coverage["engines_used"]))
     if coverage.get("scheduled_scans"):
         text += t(lang, "method.scheduled", n=coverage["scheduled_scans"])
+    sent_as = coverage.get("impact_sent") or {}
+    if sent_as:
+        text += t(
+            lang,
+            "method.impact",
+            parts=", ".join(t(lang, f"impact.{name}", n=f"{n:,}") for name, n in sent_as.items()),
+        )
     reported, person = coverage.get("findings_reported"), coverage.get("findings_person", 0)
     if reported:
         key = (
