@@ -6,8 +6,8 @@ from a model, is not text the product ships with: it is read here when a
 report is to be released, and a report whose text has one is not released
 until a person has edited it (docs/adr/0004).
 
-What is read: the prose of the findings the report lists, in the fields a
-person can change, and the texts written for the project's reports and for
+What is read: the prose of the findings the report prints (its body, those
+not observed again, and its leads), in the fields a person can change, and the texts written for the project's reports and for
 the cover in the report's language. What is not read:
 
 - material captured from the target (evidence, proof, attachments): it is
@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from app import claims, report_identity
 from app.models import Finding, ProjectReportText, Report
+from app.reporting import delta
 
 # The prose a person adds to any finding, and what each is called in a
 # sentence about it.
@@ -61,10 +62,13 @@ class Place:
 
 
 def _listed(report: Report) -> list[uuid.UUID]:
+    """Every finding the report prints: of its body, not observed again, and
+    its leads (a finding a person wrote with nothing behind it is a lead, and
+    its words are printed as a body finding's are)."""
     ids: list[uuid.UUID] = []
-    for key in report.snapshot or {}:
+    for key in delta.printed_of(report.snapshot):
         try:
-            ids.append(uuid.UUID(str(key)))
+            ids.append(uuid.UUID(key))
         except ValueError:
             continue
     return ids

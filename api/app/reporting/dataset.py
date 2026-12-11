@@ -1062,9 +1062,10 @@ def build_dataset(
     stack_by_id = {t.id: t.tech_stack for t in targets}
     url_by_id = {t.id: t.base_url for t in targets}
 
-    # What stands behind each finding, read again from what is stored: a
-    # report never rests on a state that went stale (app/signoff.py).
-    signoff.refresh_project(db, project.id)
+    # What stands behind each finding, read from what is stored now: a
+    # report never rests on a column that went stale, and reading changes
+    # no finding (app/signoff.py).
+    evidence_states = signoff.states(db, project.id)
     stmt = select(Finding).where(Finding.project_id == project.id)
     if wanted is not None:
         stmt = stmt.where(Finding.target_id.in_([t.id for t in targets]))
@@ -1106,11 +1107,12 @@ def build_dataset(
         # What stands behind it, who vouched for it, and — for a finding of
         # the body — why the report is held back from release, if it is
         # (app/signoff.py, app/reporting/release.py).
-        d["evidence_state"] = f.evidence_state
+        behind = evidence_states.get(f.id, f.evidence_state)
+        d["evidence_state"] = behind
         d["signed_off_at"] = f.signed_off_at.isoformat() if f.signed_off_at else None
         d["signed_off_by"] = signers.get(f.signed_off_by, "") if f.signed_off_by else ""
         d["signed_off_origin"] = f.signed_off_origin if signed else ""
-        d["awaiting"] = "" if lead else signoff.holding(f.status, signed, f.evidence_state)
+        d["awaiting"] = "" if lead else signoff.holding(f.status, signed, behind)
         if lead:
             leads.append(d)
         elif observed or not triage.is_active(f.status):

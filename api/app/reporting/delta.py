@@ -76,8 +76,26 @@ def build_snapshot(dataset: dict) -> dict:
         "evidence": len(held["evidence"]),
         "sign_off_refs": held["sign_off"][:_GATE_REFS],
         "evidence_refs": held["evidence"][:_GATE_REFS],
+        # The findings the report prints outside its body's own entries
+        # above: those not observed again, and the leads. What a person
+        # wrote on them is printed too, and is read before a release
+        # (app/reporting/wording.py).
+        "printed": [
+            str(f["id"]) for f in (*dataset.get("not_observed", []), *dataset.get("leads", []))
+        ],
     }
     return snapshot
+
+
+def printed_of(snapshot: dict | None) -> list[str]:
+    """The ids of every finding a report prints: the entries of its snapshot
+    and those its gate record lists beside them."""
+    ids = [str(key) for key in (snapshot or {}) if key != GATE]
+    gate = gate_of(snapshot)
+    also = gate.get("printed") if gate else None
+    if isinstance(also, list):
+        ids += [str(i) for i in also if str(i) not in set(ids)]
+    return ids
 
 
 def gate_of(snapshot: dict | None) -> dict | None:

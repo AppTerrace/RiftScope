@@ -394,7 +394,14 @@ def test_a_draft_marks_what_nobody_signed_off_and_is_not_released(
     assert client.post(f"/api/reports/{again['id']}/release").status_code == 200
     db.expire_all()
     gate = delta_mod.gate_of(db.get(Report, uuid.UUID(again["id"])).snapshot)
-    assert gate == {"v": 1, "sign_off": 0, "evidence": 0, "sign_off_refs": [], "evidence_refs": []}
+    assert gate == {
+        "v": 1,
+        "sign_off": 0,
+        "evidence": 0,
+        "sign_off_refs": [],
+        "evidence_refs": [],
+        "printed": [],
+    }
 
 
 def test_a_report_generated_before_sign_offs_were_recorded_is_generated_again(
@@ -438,6 +445,27 @@ def test_the_queue_lists_what_holds_a_report_back(
     assert client.get("/api/findings/summary?awaiting=true").json()["total"] == 1
     rest = {f["title"] for f in client.get("/api/findings?awaiting=false").json()}
     assert rest == {"A lead", "Called false", "Confirmed"}
+
+
+def test_a_report_reads_what_stands_behind_a_finding_and_changes_none(
+    db, make_target, make_user
+) -> None:
+    target = make_target(ready=True)
+    user = make_user(Role.LEAD)
+    # A column that went stale: text is stored, and the column says "none".
+    stale = _finding(db, target, "Stored with a stale column")
+    stale.evidence_state = signoff.NONE
+    db.commit()
+    db.expire_all()
+    data = build_dataset(db, db.get(Project, target.project_id), "en", user)
+    assert data["findings"][0]["evidence_state"] == "described"
+    assert data["findings"][0]["awaiting"] == "sign_off"
+    # Building a report's data wrote nothing: no finding was changed, so no
+    # lock on one is held while a report is rendered.
+    assert not db.dirty and not db.new
+    db.rollback()
+    db.expire_all()
+    assert db.get(Finding, stale.id).evidence_state == signoff.NONE
 
 
 def test_a_sign_off_makes_a_stored_report_out_of_date(

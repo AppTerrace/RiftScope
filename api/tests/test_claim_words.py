@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import os
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from app import claims
+from app import claims, signoff
 from app.enums import Confidence, FindingStatus, ScanEngine, Severity
 from app.models import Finding, Report
 from app.rbac import Role
@@ -147,6 +148,14 @@ def test_a_quoted_notice_of_another_party_is_read_past() -> None:
 
 
 def _finding(db, target, title: str, **over) -> Finding:
+    """A finding of a report's body: with something behind it and signed off
+    (app/signoff.py), so that a release is refused for its words alone."""
+    fields = {
+        "evidence": "The form took a one-letter password",
+        "signed_off_at": datetime.now(UTC),
+        "signed_off_origin": signoff.PERSON,
+        **over,
+    }
     row = Finding(
         project_id=target.project_id,
         target_id=target.id,
@@ -158,7 +167,7 @@ def _finding(db, target, title: str, **over) -> Finding:
         cwe="CWE-521",
         endpoint="/account",
         status=FindingStatus.OPEN,
-        **over,
+        **fields,
     )
     db.add(row)
     db.commit()
@@ -210,6 +219,26 @@ def test_a_report_whose_finding_text_has_a_claim_word_is_not_released_until_rewo
     second = _gen(client, target.project_id)
     assert second["version"] == 2
     assert _release(client, second["id"]).status_code == 200
+
+
+def test_a_lead_a_person_wrote_is_read_as_a_finding_of_the_body_is(client, db, scene) -> None:
+    _lead, target = scene
+    # Written by hand with nothing behind it and signed off by nobody: a lead.
+    # The report prints it among its leads, so its words are read too.
+    _finding(
+        db,
+        target,
+        f"The portal is not {ATTESTED}",
+        is_manual=True,
+        evidence="",
+        signed_off_at=None,
+        signed_off_origin="",
+    )
+    made = _gen(client, target.project_id)
+    assert made["finding_count"] == 0 and made["held"] is None
+    refused = _release(client, made["id"])
+    assert refused.status_code == 409, refused.text
+    assert f'the title of the finding "The portal is not {ATTESTED}"' in refused.json()["detail"]
 
 
 def test_every_place_is_counted_and_an_engines_own_text_is_not_read(client, db, scene) -> None:

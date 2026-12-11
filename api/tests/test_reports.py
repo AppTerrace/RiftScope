@@ -78,6 +78,12 @@ def test_generate_and_download_formats(
 ) -> None:
     login(make_user(Role.LEAD))
     eng_id, _ = _scanned_project(client, db, make_project, vuln_server)
+    # A report is released once a person has signed off each finding of its
+    # body (app/signoff.py): the scan's own are signed off here, one by one.
+    held = client.get("/api/findings?awaiting=true&limit=200").json()
+    assert held
+    for f in held:
+        assert client.post(f"/api/findings/{f['id']}/sign-off").status_code == 200, f["title"]
 
     cases = [
         ("executive", "pdf", b"%PDF-", "application/pdf"),

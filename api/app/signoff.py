@@ -62,9 +62,8 @@ _REFRESH = text(
     f"WHERE f.id = ANY(:ids) AND f.evidence_state IS DISTINCT FROM ({STATE_SQL}) "
     "RETURNING f.id"
 )
-_REFRESH_PROJECT = text(
-    f"UPDATE findings f SET evidence_state = {STATE_SQL} "  # noqa: S608 - constant text
-    f"WHERE f.project_id = :project AND f.evidence_state IS DISTINCT FROM ({STATE_SQL})"
+_STATES = text(
+    f"SELECT f.id, {STATE_SQL} FROM findings f WHERE f.project_id = :project"  # noqa: S608
 )
 
 
@@ -109,14 +108,13 @@ def refresh_ids(db: Session, ids: Iterable[uuid.UUID]) -> None:
     db.execute(_REFRESH, {"ids": wanted})
 
 
-def refresh_project(db: Session, project_id: uuid.UUID) -> None:
-    """As :func:`refresh`, for every finding of a project: what a report does
-    before it reads them, so that it never rests on a state that went stale."""
+def states(db: Session, project_id: uuid.UUID) -> dict[uuid.UUID, str]:
+    """The evidence state of every finding of a project, read from what is
+    stored now. What a report goes by, so that it never rests on a column
+    that went stale — and reads only: building a report's data changes no
+    finding and holds no lock on one."""
     db.flush()
-    db.execute(_REFRESH_PROJECT, {"project": project_id})
-    for row in list(db.identity_map.values()):
-        if isinstance(row, Finding) and row.project_id == project_id:
-            db.expire(row, ["evidence_state"])
+    return {row[0]: row[1] for row in db.execute(_STATES, {"project": project_id})}
 
 
 def sign(db: Session, finding: Finding, actor: User, *, now: datetime | None = None) -> None:

@@ -6,10 +6,12 @@ import csv
 import io
 import json
 import uuid
+from datetime import UTC, datetime
 
 from docx import Document
 from openpyxl import load_workbook
 
+from app import signoff
 from app.enums import Confidence, FindingStatus, ScanEngine, Severity
 from app.models import Finding
 from app.rbac import Role
@@ -118,7 +120,10 @@ def test_delta_every_transition_lands_in_exactly_one_group() -> None:
     # that did not change at all as far as either report is concerned.
     listed = [f["id"] for g in delta_mod.GROUPS for f in d[g]] + [r["id"] for r in d["removed"]]
     assert len(listed) == len(set(listed))
-    everything = set(base) | {f["id"] for f in now["findings"] + now["not_observed"]}
+    # (The snapshot's one key that is no finding's, the gate record, aside.)
+    everything = (set(base) - {delta_mod.GATE}) | {
+        f["id"] for f in now["findings"] + now["not_observed"]
+    }
     assert everything - set(listed) == {"closed-stays-closed", "never-in-a-report"}
 
     # Open then: 8 (the first eight rows). Open now: the 2 that stayed, 2 new, 3 reopened.
@@ -318,6 +323,10 @@ def test_exports_drop_control_characters_instead_of_failing() -> None:
 
 
 def _finding(db, target, title: str, status=FindingStatus.OPEN, **kw) -> Finding:
+    """A finding a person wrote, with something behind it and signed off: a
+    finding of a report's body (app/signoff.py). One called false is not
+    signed; ``signed=False`` leaves any other unsigned."""
+    signed = kw.get("signed", status != FindingStatus.FALSE_POSITIVE)
     f = Finding(
         project_id=target.project_id,
         target_id=target.id,
@@ -331,9 +340,11 @@ def _finding(db, target, title: str, status=FindingStatus.OPEN, **kw) -> Finding
         owasp_category="A03:2021",
         endpoint=kw.get("endpoint", "/search"),
         param="q",
-        evidence=kw.get("evidence", ""),
+        evidence=kw.get("evidence", "Seen by hand on the page."),
         status=status,
         is_manual=True,
+        signed_off_at=datetime.now(UTC) if signed else None,
+        signed_off_origin=signoff.PERSON if signed else "",
     )
     db.add(f)
     db.commit()

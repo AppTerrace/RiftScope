@@ -35,13 +35,17 @@ def current_findings(db: Session, project_id: uuid.UUID) -> Current:
     findings = list(db.scalars(select(Finding).where(Finding.project_id == project_id)))
     latest = latest_scans(db, {f.target_id for f in findings})
     apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
+    # What stands behind each, read as a report reads it (app/signoff.py).
+    behind = signoff.states(db, project_id)
     return {
         str(f.id): (
             str(f.target_id),
             f.status.value,
             f.severity.value,
             f.priority.value if f.priority else None,
-            signoff.holding(f.status, f.signed_off_at is not None, f.evidence_state),
+            signoff.holding(
+                f.status, f.signed_off_at is not None, behind.get(f.id, f.evidence_state)
+            ),
         )
         for f in findings
         # A lead is in no report's body, so it is in no report's snapshot.
