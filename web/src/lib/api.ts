@@ -58,6 +58,38 @@ function errorMessage(detail: unknown, fallback: string): string {
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
+/** How an account confirms who is signed in: a code where it has a second
+ *  factor, its password where it has none, a new sign-in where it signs in
+ *  through an identity provider. */
+export type StepUpMethod = "code" | "password" | "sign_in";
+
+export interface StepUpAsk {
+  method: StepUpMethod;
+  message: string;
+}
+
+/** Asks the person to confirm; resolves true once the server accepted it. */
+type StepUpHandler = (ask: StepUpAsk) => Promise<boolean>;
+
+let stepUpHandler: StepUpHandler | null = null;
+
+/** The app's one place that asks (features/auth/StepUpDialog.tsx) registers
+ *  here. An action the server refuses with `step_up_required` (deleting a
+ *  project, granting destructive testing, making an API token, when the
+ *  sign-in is not recent) is then sent again once the person has confirmed,
+ *  so no screen has to know which actions ask. */
+export function onStepUp(handler: StepUpHandler | null): void {
+  stepUpHandler = handler;
+}
+
+function stepUpAsk(status: number, detail: unknown): StepUpAsk | null {
+  if (status !== 403 || !detail || typeof detail !== "object") return null;
+  const d = detail as { code?: unknown; method?: unknown; message?: unknown };
+  if (d.code !== "step_up_required") return null;
+  const method = d.method === "code" || d.method === "password" ? d.method : "sign_in";
+  return { method, message: typeof d.message === "string" ? d.message : "Confirm that it is you" };
+}
+
 /** The server could not be reached at all (offline, a proxy down, the API
  *  stopped): `fetch` throws instead of answering. */
 export const UNREACHABLE = "Can't reach the server. Check your connection, then try again.";
@@ -96,6 +128,7 @@ async function sendBody<T>(
   path: string,
   body?: BodyInit,
   contentType?: string,
+  confirmed = false,
 ): Promise<{ data: T; headers: Headers }> {
   const headers: Record<string, string> = {};
   if (!SAFE.has(method)) headers["X-RiftScope-CSRF"] = "1";
@@ -114,6 +147,11 @@ async function sendBody<T>(
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (!res.ok) {
     const detail: unknown = data?.detail;
+    // Asked to confirm who is signed in: ask once, then send it again.
+    const ask = confirmed ? null : stepUpAsk(res.status, detail);
+    if (ask && stepUpHandler && (await stepUpHandler(ask))) {
+      return sendBody<T>(method, path, body, contentType, true);
+    }
     throw new ApiError(res.status, failureMessage(res.status, detail), detail);
   }
   return { data: data as T, headers: res.headers };

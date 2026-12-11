@@ -9,6 +9,7 @@ import { App } from "./App";
 import { ThemeProvider } from "./components/layout/ThemeProvider";
 import { Toaster, TooltipProvider } from "./components/ui";
 import { AuthProvider } from "./features/auth/AuthContext";
+import { StepUpDialog } from "./features/auth/StepUpDialog";
 import { ENTITLEMENTS_KEY } from "./features/licensing/useEntitlements";
 import { ApiError, licenseRefusal } from "./lib/api";
 import { applyTheme, getStoredTheme } from "./lib/theme";
@@ -61,6 +62,7 @@ createRoot(document.getElementById("root")!).render(
               <UnsavedChangesProvider>
                 <App />
               </UnsavedChangesProvider>
+              <StepUpDialog />
               <Toaster />
             </AuthProvider>
           </TooltipProvider>

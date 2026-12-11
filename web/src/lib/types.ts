@@ -22,6 +22,9 @@ export interface Me extends User {
   /** The installation requires a second factor and this account, which has a
    *  password, has none yet: it can do nothing else until it sets one up. */
   must_enrol_second_factor?: boolean;
+  /** Not required, but this account runs scans or manages the installation
+   *  and has no second factor. */
+  second_factor_suggested?: boolean;
   /** The password was made for this account by someone else: it can do
    *  nothing but change it until it has. */
   must_change_password?: boolean;
@@ -71,6 +74,8 @@ export interface GroupMapping {
 export interface SignInSettings {
   password_login_enabled: boolean;
   require_second_factor: boolean;
+  /** The roles a second factor is required of (RS_SECOND_FACTOR_ROLES). */
+  second_factor_roles?: string[];
   max_failed_logins: number;
   lockout_minutes: number;
   local_accounts: number;
