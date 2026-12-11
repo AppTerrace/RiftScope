@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # (app/dbroles.py; docs/guide/install.md). Unset: the same as above. Give
     # it only to the step that runs the migrations, not to the API or worker.
     migration_database_url: str = ""
+    # What the operator states about the disk under the database and the
+    # content volume. It cannot be checked from inside a container; the
+    # system check shows it as a statement (app/system_check.py).
+    storage_encrypted: bool = False
     # The roles the scanner and the callback listener connect as, and their
     # passwords (app/dbroles.py, "ensure"). Only the step that runs after the
     # migrations reads these: it makes the two roles, or sets their passwords,

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from sqlalchemy import select, text
 
-from app import evidence_integrity
+from app import atrest, evidence_integrity, key_rotation
 from app.enums import (
     Confidence,
     ScanEngine,
@@ -321,6 +321,10 @@ def test_the_migration_hashes_a_row_as_the_application_does(db, make_target) -> 
             _sent("/b", "plain"),
         ],
     )
+    # The migration ran when evidence was not yet stored encrypted
+    # (app/atrest.py): it reads the columns as they are, so the rows are put
+    # as it found them.
+    key_rotation.decrypt_evidence(db)
     rows = (
         db.execute(text("SELECT * FROM finding_exchanges WHERE finding_id = :f"), {"f": finding.id})
         .mappings()
@@ -344,6 +348,8 @@ def test_rows_from_before_digests_are_hashed_and_marked_as_hashed_late(db, make_
     ):
         db.execute(text(statement), {"f": finding.id})
     db.commit()
+    # As the migration found the rows: not yet encrypted (app/atrest.py).
+    key_rotation.decrypt_evidence(db)
 
     _migration().hash_existing(db.connection())
     db.commit()
@@ -409,11 +415,13 @@ def test_a_stage_checkpoint_keeps_a_proof_records_send_time() -> None:
         proof=[record, {"position": 1, "method": "GET", "url": "http://lab.test/2"}],
     )
     as_json = json.loads(json.dumps(checkpoints.to_json(finding)))
-    assert as_json["proof"][0]["sent_at"] == "2026-12-11T09:30:15.123456+00:00"
+    # The records are held encrypted, in one value (app/atrest.py).
+    held = json.loads(atrest.decrypt_text(as_json["proof"]))
+    assert held[0]["sent_at"] == "2026-12-11T09:30:15.123456+00:00"
     back = checkpoints.from_json(as_json)
     assert back.proof[0]["sent_at"] == sent
     assert "sent_at" not in back.proof[1]
     assert record["sent_at"] is sent, "the run's own record is left as it was"
     # A time nobody can read is a record whose send time is not known.
-    as_json["proof"][0]["sent_at"] = "yesterday"
-    assert checkpoints.from_json(as_json).proof[0]["sent_at"] is None
+    held[0]["sent_at"] = "yesterday"
+    assert checkpoints.from_json({**as_json, "proof": held}).proof[0]["sent_at"] is None

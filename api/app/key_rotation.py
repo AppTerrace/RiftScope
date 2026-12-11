@@ -22,6 +22,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app import audit, crypto, keys
+from app import evidence_rotation as evidence
 from app.models import (
     AiSettingsRow,
     NotificationChannel,
@@ -190,17 +191,79 @@ def _report(found: Standing) -> list[str]:
     return out
 
 
+def _evidence_report(found: evidence.Standing) -> list[str]:
+    out = [
+        f"{found.stored} stored evidence value(s): {found.total[evidence.CURRENT]} encrypted "
+        f"under the key in use, {found.total[evidence.EARLIER]} under an earlier key, "
+        f"{found.total[evidence.PLAIN]} not encrypted, "
+        f"{found.total[evidence.UNREADABLE]} under a key not held here."
+    ]
+    for name, counts in found.by_column.items():
+        if counts[evidence.EARLIER] or counts[evidence.PLAIN] or counts[evidence.UNREADABLE]:
+            out.append(
+                f"  {name}: {counts[evidence.EARLIER]} under an earlier key, "
+                f"{counts[evidence.PLAIN]} not encrypted, "
+                f"{counts[evidence.UNREADABLE]} under a key not held here"
+            )
+    return out
+
+
+def rotate_evidence(db: Session, say: Any = None) -> evidence.Standing:
+    """Encrypt the stored evidence that is not, and write what an earlier
+    key encrypted again under the key in use (app/evidence_rotation.py).
+    Returns how things stood afterwards."""
+    written = evidence.rotate(db, say)
+    after = evidence.standing(db)
+    if written:
+        audit.record(
+            db,
+            action="keys.rotate_evidence",
+            entity_type="installation",
+            details={
+                "rewritten": sum(written.values()),
+                "by_column": dict(written),
+                "key": keys.data_key().id,
+                "unreadable": after.total[evidence.UNREADABLE],
+            },
+        )
+        db.commit()
+    return after
+
+
+def decrypt_evidence(db: Session, say: Any = None) -> evidence.Standing:
+    """The way back: write the stored evidence plain again."""
+    written = evidence.decrypt_all(db, say)
+    after = evidence.standing(db)
+    if written:
+        audit.record(
+            db,
+            action="keys.decrypt_evidence",
+            entity_type="installation",
+            details={"rewritten": sum(written.values()), "by_column": dict(written)},
+        )
+        db.commit()
+    return after
+
+
 USAGE = (
-    "usage: python -m app.keys status | rotate\n"
-    "  status  which keys this process holds, and what is stored under which\n"
-    "  rotate  write the stored secrets again under the data key in use"
+    "usage: python -m app.keys status | rotate | decrypt-evidence --yes\n"
+    "  status            which keys this process holds, and what is stored under which\n"
+    "  rotate            write the stored secrets again under the data key in use, and\n"
+    "                    encrypt the stored evidence that is not yet encrypted under it\n"
+    "  decrypt-evidence  write the stored evidence unencrypted again: only before going\n"
+    "                    back to a version from before evidence was encrypted, with the\n"
+    "                    API and the scanner stopped"
 )
+
+
+def _progress(column: str, written: int) -> None:
+    print(f"  {column}: {written} written", flush=True)
 
 
 def main(args: list[str]) -> int:
     from app.db import get_sessionmaker
 
-    if args not in (["status"], ["rotate"]):
+    if args not in (["status"], ["rotate"], ["decrypt-evidence", "--yes"]):
         print(USAGE, file=sys.stderr)
         return 2
     if found := keys.problem():
@@ -211,9 +274,30 @@ def main(args: list[str]) -> int:
     if not keys.data_keys():
         return 2
     with get_sessionmaker()() as db:
+        if args[0] == "decrypt-evidence":
+            for line in _evidence_report(decrypt_evidence(db, _progress)):
+                print(line)
+            return 0
         found_now = rotate(db) if args == ["rotate"] else standing(db)
+        evidence_now = (
+            rotate_evidence(db, _progress) if args == ["rotate"] else evidence.standing(db)
+        )
     for line in _report(found_now):
         print(line)
+    for line in _evidence_report(evidence_now):
+        print(line)
+    if evidence_now.total[evidence.UNREADABLE]:
+        print(
+            "Evidence under a key not held here cannot be read. List that key in "
+            "RS_DATA_KEY_PREVIOUS and run rotate again.",
+            file=sys.stderr,
+        )
+        return 1
+    if args == ["rotate"] and (
+        evidence_now.total[evidence.PLAIN] or evidence_now.total[evidence.EARLIER]
+    ):
+        print("Evidence was stored or changed while this ran: run it again.", file=sys.stderr)
+        return 1
     if found_now.total[UNREADABLE]:
         print(
             "What cannot be read was encrypted under a key this process was not given. "

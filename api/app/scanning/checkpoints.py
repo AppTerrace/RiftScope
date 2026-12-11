@@ -23,6 +23,7 @@ found so far. A crash costs that one stage.
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections.abc import Callable
@@ -32,6 +33,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app import atrest
 from app.enums import Confidence, ScanEngine, Severity
 from app.models import ScanCheckpoint
 from app.scanning.normalize import NormalizedFinding
@@ -74,6 +76,21 @@ def _proof_in(record: dict[str, Any]) -> dict[str, Any]:
         return {**record, "sent_at": None}
 
 
+def _proof_records(held: Any) -> list[Any]:
+    """The proof records of a checkpoint row: encrypted in one value, or a
+    list as rows written before that hold them. What cannot be read is left
+    out, and the finding is kept without its proof."""
+    if isinstance(held, list):
+        return held
+    if not isinstance(held, str):
+        return []
+    try:
+        records = json.loads(atrest.decrypt_text(held))
+    except ValueError:
+        return []
+    return records if isinstance(records, list) else []
+
+
 def to_json(n: NormalizedFinding) -> dict[str, Any]:
     """One finding as a checkpoint row holds it."""
     out: dict[str, Any] = {name: getattr(n, name) for name in _TEXT}
@@ -82,7 +99,10 @@ def to_json(n: NormalizedFinding) -> dict[str, Any]:
     out["engine"] = n.engine.value
     out["cvss_score"] = float(n.cvss_score)
     out["references"] = [str(r) for r in n.references]
-    out["proof"] = [_proof_out(p) for p in n.proof]
+    # The proof is requests and answers: encrypted here as it is in the rows
+    # it ends up in (app/atrest.py), one value for the finding's records.
+    proof = [_proof_out(p) for p in n.proof]
+    out["proof"] = atrest.encrypt_text(json.dumps(proof, ensure_ascii=False)) if proof else []
     # ``extra`` carries the catalog function a Focus finding traces to (a UUID).
     out["extra"] = {k: str(v) if isinstance(v, uuid.UUID) else v for k, v in n.extra.items()}
     return out
@@ -117,7 +137,7 @@ def from_json(item: dict[str, Any]) -> NormalizedFinding:
         cvss_score=float(item.get("cvss_score") or 0.0),
         references=[str(r) for r in item.get("references") or []],
         extra=extra,
-        proof=[_proof_in(p) for p in item.get("proof") or [] if isinstance(p, dict)],
+        proof=[_proof_in(p) for p in _proof_records(item.get("proof")) if isinstance(p, dict)],
     )
 
 

@@ -730,6 +730,68 @@ def _keys(db: Session) -> Check:
     return Check("keys", label, OK, held + (" " + "; ".join(more) + "." if more else ""))
 
 
+def _evidence_at_rest(db: Session) -> Check:
+    """How much of the stored evidence is encrypted, and what is said of the
+    disk the rest is on (app/atrest.py, app/evidence_rotation.py)."""
+    from app import evidence_rotation as evidence
+    from app import keys
+
+    label = "Encryption at rest"
+    found = evidence.standing(db)
+    key = keys.data_key().id
+    unreadable = found.total[evidence.UNREADABLE]
+    waiting = found.total[evidence.PLAIN] + found.total[evidence.EARLIER]
+    if unreadable:
+        return Check(
+            "evidence_at_rest",
+            label,
+            PROBLEM,
+            f"{unreadable} stored evidence value(s) (of {found.stored}) are encrypted under a "
+            "key this installation does not hold: that proof, those files or reports cannot "
+            "be read.",
+            "List the earlier data key in RS_DATA_KEY_PREVIOUS and run `python -m app.keys "
+            "rotate`. `python -m app.keys status` says which tables.",
+        )
+    if waiting:
+        return Check(
+            "evidence_at_rest",
+            label,
+            WARNING,
+            f"{waiting} stored evidence value(s) (of {found.stored}) are not yet encrypted "
+            f"under the data key in use ({found.total[evidence.PLAIN]} not encrypted, "
+            f"{found.total[evidence.EARLIER]} under an earlier key). What is stored from now "
+            "on is.",
+            "Take a backup, then run `python -m app.keys rotate` in the API container. It "
+            'can be stopped and run again (docs/guide/install.md, "Encryption at rest").',
+        )
+    encrypted = (
+        f"The {found.stored} stored evidence value(s) (proof of findings, screenshots, attached "
+        f"files, documents, reports) are encrypted under the data key {key}."
+    )
+    rest = (
+        "Finding text, the request log and the files of the content volume are not encrypted "
+        "by the application: they rely on the disk."
+    )
+    if not get_settings().storage_encrypted:
+        return Check(
+            "evidence_at_rest",
+            label,
+            WARNING,
+            f"{encrypted} {rest} It has not been stated that the disk is encrypted.",
+            "Put the database's volume and the content volume on encrypted storage (LUKS, or "
+            "the platform's disk encryption), then set RS_STORAGE_ENCRYPTED=true. This "
+            "cannot be checked from inside a container: the setting records what you state "
+            '(docs/guide/install.md, "Encryption at rest").',
+        )
+    return Check(
+        "evidence_at_rest",
+        label,
+        OK,
+        f"{encrypted} {rest} The operator states that the disk is encrypted "
+        "(RS_STORAGE_ENCRYPTED); this is not checked.",
+    )
+
+
 def _scanner_keys(found: dict[str, Any], where: str, key: str) -> Check:
     """Whether a scanner could sign a session (it should not hold that key)."""
     label = "Scanner's keys"
@@ -1018,6 +1080,7 @@ def run(db: Session) -> dict[str, Any]:
         _audit_forward(db),
         _audit_checkpoints(db),
         _keys(db),
+        _evidence_at_rest(db),
         _database_role(db),
         _address(),
         _disk(),

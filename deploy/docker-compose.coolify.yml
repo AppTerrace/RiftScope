@@ -58,6 +58,7 @@ services:
       RS_PUBLIC_URL: "${SERVICE_URL_WEB}"
       RS_CORS_ORIGINS: '["${SERVICE_URL_WEB}"]'
       RS_COOKIE_SECURE: "true"
+      RS_STORAGE_ENCRYPTED: "${RS_STORAGE_ENCRYPTED:-false}"
       # Operator-provided (see header). Production rejects the bundled dev key.
       RS_VENDOR_PUBLIC_KEY: "${RS_VENDOR_PUBLIC_KEY}"
       # Optional: the vendor's Update Server (https), for Activate online and

@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
 from app.ai.types import AgentKind, ProposalStatus
+from app.atrest import EncryptedBytes, EncryptedJSON, EncryptedText
 from app.db import Base, TimestampMixin
 from app.enums import (
     CatalogFunctionStatus,
@@ -191,7 +192,7 @@ class Document(Base):
     content_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -1267,7 +1268,7 @@ class FindingAttachment(Base):
     size: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     caption: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     uploaded_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -1431,13 +1432,17 @@ class FindingExchange(Base):
     method: Mapped[str] = mapped_column(String(10), nullable=False)
     url: Mapped[str] = mapped_column(Text, nullable=False)
     # Headers as [name, value] pairs, in the order they were sent.
-    request_headers: Mapped[list[list[str]]] = mapped_column(JSONB, nullable=False, default=list)
-    request_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    request_headers: Mapped[list[list[str]]] = mapped_column(
+        EncryptedJSON, nullable=False, default=list
+    )
+    request_body: Mapped[str] = mapped_column(EncryptedText, nullable=False, default="")
     request_body_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     request_body_cut: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[int] = mapped_column(Integer, nullable=False)
-    response_headers: Mapped[list[list[str]]] = mapped_column(JSONB, nullable=False, default=list)
-    response_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    response_headers: Mapped[list[list[str]]] = mapped_column(
+        EncryptedJSON, nullable=False, default=list
+    )
+    response_body: Mapped[str] = mapped_column(EncryptedText, nullable=False, default="")
     # How long the answer was, before it was cut to what is kept.
     response_body_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     response_body_cut: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -1491,7 +1496,7 @@ class FindingScreenshot(Base):
     )
     content_type: Mapped[str] = mapped_column(String(40), nullable=False)
     size: Mapped[int] = mapped_column(Integer, nullable=False)
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -1550,7 +1555,7 @@ class SpecDocument(TimestampMixin, Base):
     )
     size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -1588,7 +1593,7 @@ class DesignDocument(TimestampMixin, Base):
     source_format: Mapped[str] = mapped_column(String(16), nullable=False, default="text")
     size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     pages: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # The document this one is a newer version of, where it is one.
     replaces_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -1936,7 +1941,7 @@ class Report(TimestampMixin, Base):
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     content_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    data: Mapped[bytes] = deferred(mapped_column(EncryptedBytes, nullable=False))
     # {finding_id: {status, severity, priority, title}} at generation time.
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     # The standards manifest: every standard and version the report was
@@ -1968,7 +1973,7 @@ class Report(TimestampMixin, Base):
     # The same document with "Draft" across every page: what a download gets
     # until the report is released. Empty for a data export, which is never
     # marked, and dropped at release.
-    draft_data: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    draft_data: Mapped[bytes | None] = deferred(mapped_column(EncryptedBytes, nullable=True))
     # SHA-256 of ``data`` (the document as released) and of ``draft_data``
     # ("" where there is none), taken when the report was generated — or, for
     # a report older than digests, by the migration ("migration").

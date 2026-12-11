@@ -12,7 +12,7 @@ import zipfile
 import pytest
 from sqlalchemy import text
 
-from app import evidence_integrity
+from app import atrest, evidence_integrity
 from app.enums import Confidence, FindingStatus, ScanEngine, Severity
 from app.models import AuditLog, Finding, Project, Report
 from app.rbac import Role
@@ -74,9 +74,12 @@ def test_a_generated_report_stores_the_digest_of_each_rendition_and_logs_it(
     stored = db.execute(
         text("SELECT data, draft_data FROM reports WHERE id = :id"), {"id": row.id}
     ).one()
-    assert row.sha256 == _sha(bytes(stored.data))
+    # The digest is of the document. What the database holds is the document
+    # encrypted (app/atrest.py), which is not what a recipient is given.
+    assert bytes(stored.data).startswith(b"RSE1")
+    assert row.sha256 == _sha(atrest.decrypt_bytes(bytes(stored.data)))
     assert stored.draft_data is not None, "a Word report has a marked draft rendition"
-    assert row.draft_sha256 == _sha(bytes(stored.draft_data))
+    assert row.draft_sha256 == _sha(atrest.decrypt_bytes(bytes(stored.draft_data)))
     assert row.sha256 != row.draft_sha256
     assert row.digest_origin == evidence_integrity.AT_CAPTURE
 

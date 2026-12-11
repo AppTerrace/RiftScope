@@ -21,6 +21,7 @@ the gate calls it with rows already loaded.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 import uuid
@@ -395,16 +396,13 @@ def gate_reasons(project: Project, target: Target, now: datetime) -> list[str]:
 
 def stored_document_intact(db: Session, record: Authorization) -> bool:
     """Whether the bytes of the record's document still have the hash the
-    record was made with. Computed by the database, so the document is not
-    read into this process; asked when a scan is approved and when it starts."""
+    record was made with; asked when a scan is approved and when it starts.
+    The document is stored encrypted (app/atrest.py), so the database cannot
+    hash it: it is read and hashed here, 15 MiB at most (app/documents.py)."""
     if record.document_id is None:
         return False
-    now = db.scalar(
-        select(func.encode(func.sha256(Document.data), "hex")).where(
-            Document.id == record.document_id
-        )
-    )
-    return bool(now) and now == record.document_sha256
+    data = db.scalar(select(Document.data).where(Document.id == record.document_id))
+    return data is not None and hashlib.sha256(data).hexdigest() == record.document_sha256
 
 
 TAMPERED = (
