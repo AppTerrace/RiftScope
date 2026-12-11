@@ -65,10 +65,81 @@ class Rule:
     # Literals one of which a match must contain: without any of them in the
     # text the pattern is not run at all.
     anchors: tuple[str, ...] = ()
+    # For a rule that masks a header line to its end: the header's name and
+    # colon, by themselves. Such a rule is applied by :func:`_sub_lines`.
+    head: re.Pattern[str] | None = None
 
 
 # Rules that need to preserve part of the match (a header name, a URL scheme, a
 # key) use a replacement function; the rest are straight substitutions.
+
+
+# A header line is masked to its end. Where the line is itself held in a
+# JSON string (a log entry, a tool's answer, a serialized context), its end is
+# the escaped line break or the string's closing quote, not the end of the
+# document's line: what stands beyond is not the header's. It is kept, and
+# read on for the next header.
+_ESCAPED = re.compile(r"\\.", re.DOTALL)
+_ESCAPED_BREAKS = ("u000a", "u000d")
+_LINE_END = re.compile(r"[\r\n]")
+
+
+def _string_end(text: str, start: int, stop: int) -> int:
+    """Where, from ``start``, the JSON string a header stands in ends its
+    line: at an escaped line break or the closing quote (``stop`` if neither
+    comes before it)."""
+    at = start
+    while at < stop:
+        char = text[at]
+        if char == '"':
+            return at
+        if char == "\\":
+            if text[at + 1 : at + 2] in ("n", "r") or (
+                text[at + 1 : at + 6].lower() in _ESCAPED_BREAKS
+            ):
+                return at
+            at += 2  # an escaped quote or backslash is part of the value
+            continue
+        at += 1
+    return stop
+
+
+def _sub_lines(
+    name: re.Pattern[str],
+    pattern: re.Pattern[str],
+    repl: Callable[[re.Match[str]], str],
+    text: str,
+) -> str:
+    """``pattern.sub(repl, text)`` for a rule that masks a header line to its
+    end (``name``: the header's name and colon), with the end of a line that
+    stands in a JSON string where that string ends it. Each character is
+    read a fixed number of times."""
+    out: list[str] = []
+    pos = 0
+    # Quotes are counted up to ``seen``; ``inside`` a quoted string there.
+    seen, inside = 0, False
+    line_end = -1  # where the line ``seen`` stands on ends
+    while True:
+        head = name.search(text, pos)
+        if head is None:
+            break
+        start = head.start()
+        if start > line_end:
+            # Another line: no string is open at its start, and its end is
+            # looked for once.
+            seen = max(text.rfind("\n", seen, start), text.rfind("\r", seen, start)) + 1
+            inside = False
+            broken = _LINE_END.search(text, start)
+            line_end = broken.start() if broken else len(text)
+        if _ESCAPED.sub("", text[seen:start]).count('"') % 2:
+            inside = not inside
+        end = _string_end(text, start, line_end) if inside else line_end
+        m = pattern.match(text, start, end)
+        out.append(text[pos:start])
+        out.append(repl(m) if m is not None else text[start:end])
+        pos = seen = end  # nothing between the two closes the string
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def _repl_header(kind: str) -> Callable[[re.Match[str]], str]:
@@ -234,18 +305,24 @@ _RULES: list[Rule] = [
         "auth_header",
         re.compile(r"(?P<name>(?:Proxy-)?Authorization):[ \t]*[^\r\n]+", re.IGNORECASE),
         _repl_header("auth_header"),
+        head=re.compile(r"(?:Proxy-)?Authorization:", re.IGNORECASE),
     ),
     Rule(
         "set_cookie",
         "cookie",
         re.compile(r"(?P<name>Set-Cookie):[ \t]*(?P<rest>[^\r\n]+)", re.IGNORECASE),
         _repl_set_cookie,
+        head=re.compile(r"Set-Cookie:", re.IGNORECASE),
     ),
     Rule(
         "cookie",
         "cookie",
-        re.compile(r"(?<![A-Za-z-])(?P<name>Cookie):[ \t]*[^\r\n]+", re.IGNORECASE),
+        # Not the end of another name ("Set-Cookie", "MyCookie"); the letter
+        # of an escaped line break before it ("\\nCookie:" in serialized
+        # text) is no part of a name.
+        re.compile(r"(?:(?<![A-Za-z-])|(?<=\\[nr]))(?P<name>Cookie):[ \t]*[^\r\n]+", re.IGNORECASE),
         _repl_header("cookie"),
+        head=re.compile(r"(?:(?<![A-Za-z-])|(?<=\\[nr]))Cookie:", re.IGNORECASE),
     ),
     # Quoted keys: "Authorization": "Basic …", "Cookie": "…", "sessionId": "…",
     # {"password": "…"}. The header-line rules above need the colon straight
@@ -317,7 +394,9 @@ _RULES: list[Rule] = [
         re.compile(
             r"(?<![a-zA-Z0-9+.\-])(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]{0,30})://"
             # The user may be empty: redis://:password@host, https://:token@host.
-            r"(?P<user>[^:/@\s]{0,200}):[^@/\s]{1,500}@"
+            # No double quote in either: a URI holds none unencoded (RFC 3986),
+            # and in serialized data it ends the string the address stands in.
+            r"(?P<user>[^:/@\s\"]{0,200}):[^@/\s\"]{1,500}@"
         ),
         _repl_url_creds,
     ),
@@ -416,6 +495,45 @@ _RULES: list[Rule] = [
         ),
         _mask("email"),
     ),
+    # PII a model is not sent (app/ai/providers/guard.py). Stored evidence
+    # keeps them (EVIDENCE_SKIP): a finding may be about exactly such a value.
+    #
+    # An Indonesian identity number (NIK), 16 digits: province 11–94, then
+    # regency and district, then the date of birth as DDMMYY (the day plus 40
+    # for a woman), then a serial. Before the card rules, which would take
+    # the same digits for a card.
+    Rule(
+        "national_id",
+        "national_id",
+        re.compile(
+            r"(?<![0-9])(?:1[1-9]|2[1]|3[1-6]|5[1-3]|6[1-5]|7[1-6]|8[1-2]|9[1-7])[0-9]{4}"
+            r"(?:0[1-9]|[12][0-9]|3[01]|4[1-9]|[56][0-9]|7[01])(?:0[1-9]|1[0-2])[0-9]{2}"
+            r"[0-9]{4}(?![0-9])"
+        ),
+        _mask("national_id"),
+    ),
+    # An Indonesian tax number (NPWP) as it is written: 99.999.999.9-999.999.
+    Rule(
+        "tax_id",
+        "tax_id",
+        re.compile(
+            r"(?<![0-9.])[0-9]{2}\.[0-9]{3}\.[0-9]{3}\.[0-9][-.][0-9]{3}\.[0-9]{3}(?![0-9])"
+        ),
+        _mask("tax_id"),
+    ),
+    # A telephone number: international, with its plus sign; or an Indonesian
+    # one as it is dialled (08…, or an area code in brackets).
+    Rule(
+        "phone",
+        "phone",
+        re.compile(
+            r"(?<![\w+])\+[1-9][0-9]{0,2}[ .\-]?(?:\(?[0-9]{1,4}\)?[ .\-]?){1,4}[0-9]{2,4}(?![0-9])"
+            r"|(?<![\w+.])08[1-9][0-9][ .\-]?[0-9]{3,4}[ .\-]?[0-9]{2,5}(?![0-9])"
+            r"|(?<![\w+.])\(0[2-9][0-9]{1,2}\)[ .\-]?[0-9]{3,4}[ .\-]?[0-9]{3,4}(?![0-9])"
+        ),
+        _mask("phone"),
+        anchors=("+", "08", "(0"),
+    ),
     # Payment cards. "pan" is the card-shaped 4-4-4-4 form; "card_number" is any
     # 13–16 digit run, which also catches timestamps — callers pick one.
     Rule(
@@ -439,13 +557,15 @@ _RULES: list[Rule] = [
     ),
 ]
 
-_PII_RULES = frozenset({"email"})
+_PII_RULES = frozenset({"email", "national_id", "tax_id", "phone"})
+# The PII a model is not sent and stored evidence keeps.
+_MODEL_ONLY_PII = frozenset({"national_id", "tax_id", "phone"})
 
 # What goes to a model: everything, with the broad card rule.
 MODEL_SKIP: frozenset[str] = frozenset({"pan"})
 # What is stored as evidence: keep hashes, ETags and timestamps readable — the
 # card-shaped rule only, and no blanket high-entropy rule.
-EVIDENCE_SKIP: frozenset[str] = frozenset({"card_number", "high_entropy"})
+EVIDENCE_SKIP: frozenset[str] = frozenset({"card_number", "high_entropy"}) | _MODEL_ONLY_PII
 
 
 _PLACEHOLDER = r"\[REDACTED:[a-z_]{1,40}\]"
@@ -495,7 +615,10 @@ def redact(
                 counts[_rule.kind] += 1
             return new
 
-        out = rule.pattern.sub(_counting_repl, out)
+        if rule.head is not None:
+            out = _sub_lines(rule.head, rule.pattern, _counting_repl, out)
+        else:
+            out = rule.pattern.sub(_counting_repl, out)
 
     return RedactionResult(out, dict(counts))
 

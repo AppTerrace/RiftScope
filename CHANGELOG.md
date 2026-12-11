@@ -206,6 +206,13 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **Masking of serialized data.** A masked `Authorization:` or `Cookie:`
+  line inside a JSON string now ends at the string's end, and each further
+  header in the same string is masked by itself; before, the rest of the
+  document's line was dropped with the first. A `Cookie:` header after an
+  escaped line break is now masked. An address followed by another quoted
+  value is no longer read as an address with credentials. Evidence already
+  stored is not rewritten.
 - **A finding's categories no longer follow an upgrade by themselves.**
   They were worked out from the mapping tables of the release in use each
   time a finding was shown, so a changed table refiled old findings
