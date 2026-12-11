@@ -102,6 +102,10 @@ def _clean() -> Iterator[None]:
     from app.design import reader as design_reader
 
     design_reader.wait_idle(30)
+    # A test that ran the worker's own main() in this process went through its
+    # shutdown, which tells the reader to begin nothing more. That holds for a
+    # process that is ending, not for the tests that come after it.
+    design_reader._stopping.clear()
     from app.offline import agent
 
     agent.wait_idle(30)
