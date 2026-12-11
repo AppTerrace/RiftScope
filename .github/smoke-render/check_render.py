@@ -175,6 +175,9 @@ client = ScopedHttpClient(
         window_start=now - timedelta(hours=1),
         window_end=now + timedelta(hours=1),
         allow_private_ips=True,
+        # A lab listener on the installation's own network, which a scan of a
+        # client's target is refused (RS_SCAN_DENIED_NETWORKS, "auto").
+        practice=True,
     ),
     rate_limiter=RateLimiter(50),
     excluded_paths=("/excluded",),

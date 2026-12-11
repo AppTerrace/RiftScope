@@ -37,6 +37,9 @@ export RS_TRUST_DEV_VENDOR_KEY=true
 export RS_PUBLIC_URL="http://127.0.0.1:$port"
 export RS_OFFLINE_DATA_DIR="$run/offline-data"
 export RS_SCAN_WORKER=embedded
+# The benchmark's targets run on this machine (127.0.0.1) or beside it: a lab,
+# which is what "none" is for. An installation denies its own addresses.
+export RS_SCAN_DENIED_NETWORKS="${RS_SCAN_DENIED_NETWORKS:-none}"
 if [ -n "${RS_BENCHMARK_CALLBACK:-}" ]; then
     export RS_OAST_PUBLIC_URL="$RS_BENCHMARK_CALLBACK"
     export RS_OAST_PORT="${RS_BENCHMARK_CALLBACK##*:}"

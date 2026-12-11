@@ -94,6 +94,13 @@ signatory's title and how to reach them, the most requests a second the
 document allows, an emergency contact, and how data is to be handled. Set up
 a draft completely (targets, switches) before you activate it.
 
+A login can sign in somewhere else than its target: at a single sign-on
+service, or where a token is renewed. Those **sign-in hosts** are part of
+the record. Activation records the ones the project's logins name; after
+that, a login with a new sign-in host is saved only once an amendment has
+named the host, and a host taken out of the record stops the targets whose
+logins still use it.
+
 Where the record names a rate, nothing sent to the project's targets goes
 above it: a plan asked for more is lowered and says so, a target's own
 ceiling (its *Scan settings*) can be lower and not higher, and a retest

@@ -215,4 +215,5 @@ export NODE_PATH=/usr/local/lib/node_modules_global
 export RS_CHROMIUM_PATH=/opt/pw-browsers/chromium-1243/chrome-linux64/chrome
 export PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
 ```
+Since `RS_SCAN_DENIED_NETWORKS` defaults to `auto` (the installation's own addresses are denied to every project), a run whose targets are on this machine also needs `export RS_SCAN_DENIED_NETWORKS=none` in `rs.env`: this lab is the case that value is for. **[not run again with it]**
 PDF rendering works with env vars only **[run]**: `node` must be on `PATH` (`/opt/node22/bin`, already there), `NODE_PATH` makes `require("playwright")` resolve, and either `RS_CHROMIUM_PATH` or `PLAYWRIGHT_BROWSERS_PATH` locates Chromium (with neither, Playwright looks in `~/.cache/ms-playwright` and fails). `/opt/pw-browsers/chromium` is a symlink to the same executable. In this shell the first and third were already inherited from the environment; they are now pinned in `rs.env`.

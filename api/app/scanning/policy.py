@@ -76,6 +76,14 @@ class EgressContext:
     # read in ``timezone``. None: any hour inside the window.
     daily_hours: tuple[str, str, tuple[int, ...]] | None = None
     timezone: str = "UTC"
+    # The hosts beside the target's own that a login may sign in at, by the
+    # record: a login's settings can name fewer and never others. None: no
+    # record to ask (a context built by hand, the sample project).
+    sign_in_permitted: frozenset[str] | None = None
+    # The sample project's scan of the installation's own practice target:
+    # the installation's own networks are not denied to it (the operator's
+    # listed ones still are). The gate lets the sample hold that target only.
+    practice: bool = False
 
     def __post_init__(self) -> None:
         # One spelling per host: lower-case, no trailing dot. ``evaluate`` reads
@@ -123,12 +131,14 @@ class EgressDecision:
 
 @functools.lru_cache(maxsize=8)
 def _denied_networks(raw: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
-    """The operator's deny list, parsed. An entry that is no network refuses
-    every address: a list that cannot be read must not be read as empty."""
+    """The operator's deny list, parsed: the networks it names, without what
+    ``auto`` stands for (:func:`denied_networks` adds that). An entry that is
+    no network refuses every address: a list that cannot be read must not be
+    read as empty."""
     out = []
     for part in raw.split(","):
         part = part.strip()
-        if not part:
+        if not part or part.lower() in ("auto", "none"):
             continue
         try:
             out.append(ipaddress.ip_network(part, strict=False))
@@ -137,17 +147,42 @@ def _denied_networks(raw: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Ne
     return tuple(out)
 
 
-def _denied_here(ip: str) -> bool:
-    """Whether ``ip`` is on the installation's deny list
-    (``RS_SCAN_DENIED_NETWORKS``): above every project's own switches."""
-    raw = get_settings().scan_denied_networks
-    if not raw.strip():
+def _asks_for_own(raw: str) -> bool:
+    return any(part.strip().lower() == "auto" for part in raw.split(","))
+
+
+def denied_networks(
+    raw: str | None = None, *, own: bool = True
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """The networks no scan of this installation reaches
+    (``RS_SCAN_DENIED_NETWORKS``): the ones the operator listed and, where
+    the setting says ``auto``, the installation's own. ``own=False`` leaves
+    the installation's own out: the sample project's practice target is a
+    service of the installation and is scanned there."""
+    if raw is None:
+        raw = get_settings().scan_denied_networks
+    listed = _denied_networks(raw)
+    if own and _asks_for_own(raw):
+        from app.scanning import own_networks
+
+        return (*listed, *(n for n in own_networks.own() if n not in listed))
+    return listed
+
+
+def _denied_here(ip: str, *, own: bool = True) -> bool:
+    """Whether ``ip`` is on the installation's deny list: above every
+    project's own switches."""
+    networks = denied_networks(own=own)
+    if not networks:
         return False
     try:
         address = ipaddress.ip_address(ip)
     except ValueError:
         return False
-    return any(address.version == net.version and address in net for net in _denied_networks(raw))
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    return any(address.version == net.version and address in net for net in networks)
 
 
 def ip_category(ip: str) -> str | None:
@@ -225,7 +260,7 @@ def evaluate(
 
     for ip in resolved_ips:
         category = ip_category(ip)
-        if _denied_here(ip):
+        if _denied_here(ip, own=not ctx.practice):
             reasons.append(
                 f"{ip} is on this installation's list of addresses no scan may reach "
                 "(RS_SCAN_DENIED_NETWORKS): no project can allow it"

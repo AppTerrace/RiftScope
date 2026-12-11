@@ -196,12 +196,21 @@ class Settings(BaseSettings):
     # log and stays with the finding.
     scan_request_log_days: int = Field(default=180, ge=0, le=3650)
     # Addresses no scan of this installation may reach, whatever a project's
-    # Rules of Engagement switches say: networks in CIDR form, separated by
-    # commas ("10.0.0.0/8, 192.168.50.0/24, fd00::/8"). A project's switch
-    # for private addresses is set by its Lead; this list is the operator's,
-    # read from the environment, and nothing in the application changes it.
-    # Put the installation's own network here when it tests other people's.
-    scan_denied_networks: str = ""
+    # Rules of Engagement switches say. A project's switch for private
+    # addresses is set by its Lead; this list is the operator's, read from
+    # the environment, and nothing in the application changes it.
+    #   auto (the default)  the installation itself: the loopback addresses
+    #                       of the process that scans and, in a container,
+    #                       the networks it sits on (where the database and
+    #                       the other services are); outside a container,
+    #                       the machine's own addresses
+    #                       (app/scanning/own_networks.py);
+    #   a list              networks in CIDR form, separated by commas
+    #                       ("auto, 10.0.0.0/8, fd00::/8"); "auto" may be one
+    #                       of them;
+    #   none, or empty      nothing is denied here: for a lab whose targets
+    #                       run on the installation's own machine or network.
+    scan_denied_networks: str = "auto"
     # Whether a Full scan crawls (and, where a browser is installed, draws
     # its pages in it) when whoever plans it says neither yes nor no. A scan
     # that does not crawl checks the base address and nothing else: on a

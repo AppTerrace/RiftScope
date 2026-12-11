@@ -22,6 +22,11 @@ os.environ.setdefault("RS_AI_LEVEL", "full")
 # crawl. That an installation's Full scan crawls, and a Quick scan does not,
 # is tested by setting it (tests/test_scan_defaults.py).
 os.environ.setdefault("RS_SCAN_FULL_CRAWLS", "false")
+# The targets of these tests are servers the tests start on this machine's
+# loopback address: the lab the "none" of this setting is for. That an
+# installation denies its own addresses unless told otherwise is tested by
+# setting it (tests/test_own_networks.py).
+os.environ.setdefault("RS_SCAN_DENIED_NETWORKS", "none")
 
 import pytest
 from alembic.config import Config
@@ -190,9 +195,15 @@ def _records_follow(session: Session) -> None:
         for project in projects:
             record = project.authorization
             scope = authorization.scope_of(sess, project)
+            # The sign-in hosts of logins written straight to the database.
+            signs_in = sorted(
+                set(record.sign_in_hosts or [] if record is not None else [])
+                | set(authorization.sign_in_hosts_of(sess, project))
+            )
             if (
                 record is not None
                 and record.scope == scope
+                and list(record.sign_in_hosts or []) == signs_in
                 and not authorization.exceeded(project, record)
             ):
                 continue
@@ -213,7 +224,9 @@ def _records_follow(session: Session) -> None:
                 origin=authorization.ACTIVATION if record is None else authorization.AMENDMENT,
                 document=document,
                 terms=authorization.Terms(
-                    note="written by the test fixtures", techniques=switched_on
+                    note="written by the test fixtures",
+                    techniques=switched_on,
+                    sign_in_hosts=signs_in,
                 ),
                 scope=scope,
                 window=window,
@@ -369,6 +382,33 @@ def permit(db: Session):
         db.commit()
 
     return _permit
+
+
+@pytest.fixture
+def name_sign_in_hosts(db: Session):
+    """Name hosts as sign-in hosts in a project's authorization on record:
+    what a person does with an amendment and its document, before a login
+    that signs in there can be saved through the API."""
+
+    def _name(project: Project, *hosts: str) -> None:
+        from app import authorization
+
+        record = project.authorization
+        assert record is not None, "an active project has a record"
+        authorization.issue(
+            db,
+            project,
+            None,
+            origin=authorization.AMENDMENT,
+            document=db.get(Document, project.roe_document_id),
+            terms=authorization.Terms(
+                note="written by the test fixtures",
+                sign_in_hosts=[*(record.sign_in_hosts or []), *hosts],
+            ),
+        )
+        db.commit()
+
+    return _name
 
 
 @pytest.fixture

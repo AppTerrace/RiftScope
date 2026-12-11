@@ -16,3 +16,4 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 | [0005](0005-authorization-record.md) | A project's authorization is a record in versions, and the gate holds the project inside it | accepted |
 | [0006](0006-project-halt.md) | The testing of one project can be halted, and resumed by a named person | accepted |
 | [0007](0007-rate-ceiling.md) | The record's rate ceiling binds every sender, and processes share one clock | accepted |
+| [0008](0008-who-receives-traffic.md) | A sign-in host is named in the authorization record, and the installation's own addresses are denied by default | accepted |

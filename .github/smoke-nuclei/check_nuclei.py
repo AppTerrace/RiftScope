@@ -211,6 +211,9 @@ ctx = EgressContext(
     window_start=now - timedelta(hours=1),
     window_end=now + timedelta(hours=1),
     allow_private_ips=True,  # the container's own address
+    # A lab listener on the installation's own network, which a scan of a
+    # client's target is refused (RS_SCAN_DENIED_NETWORKS, "auto").
+    practice=True,
 )
 
 proxied: list[tuple[str, int]] = []  # every connection the proxy was asked for

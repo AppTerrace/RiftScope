@@ -15,10 +15,13 @@ organization, and see nothing else.
 
 Do not share one installation between two firms that test, or hand a client's
 staff a tester's role in an installation that holds other clients: for that,
-run an installation each. Where an installation tests systems that are not
-its operator's own, set `RS_SCAN_DENIED_NETWORKS` to the installation's own
-networks (`deploy/README.md`), so that no project's switch for private
-addresses can turn a scan inward.
+run an installation each. No scan is sent to the installation itself: by
+default `RS_SCAN_DENIED_NETWORKS` is `auto`, which denies the addresses of
+the process that scans and the networks its container sits on, so that no
+project's switch for private addresses can turn a scan inward. Add your own
+internal networks to it (`auto, 10.0.0.0/8`) where the installation tests
+other people's systems; set it to `none` only for a lab whose targets run on
+the installation's own machine (`deploy/README.md`).
 
 ## What you need
 

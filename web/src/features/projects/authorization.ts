@@ -103,6 +103,8 @@ export interface AmendForm {
   note: string;
   techniques: Record<string, boolean>;
   outOfScope: string;
+  /** Hosts a login may sign in at beside its target: one a line. */
+  signInHosts: string;
   hours: HoursForm;
   approverName: string;
   approverTitle: string;
@@ -123,6 +125,7 @@ export function amendFormOf(record: Authorization): AmendForm {
     note: "",
     techniques: Object.fromEntries(TECHNIQUES.map((t) => [t.name, !!record.techniques[t.name]])),
     outOfScope: record.out_of_scope.join("\n"),
+    signInHosts: record.sign_in_hosts.join("\n"),
     hours: record.daily_hours
       ? { from: record.daily_hours.from, to: record.daily_hours.to, days: record.daily_hours.days }
       : { from: "", to: "", days: [] },
@@ -153,6 +156,8 @@ export function amendTerms(record: Authorization, form: AmendForm): Record<strin
   if (Object.keys(techniques).length > 0) out.techniques = techniques;
   const hosts = hostLines(form.outOfScope);
   if (!sameList(hosts, record.out_of_scope)) out.out_of_scope = hosts;
+  const signIn = hostLines(form.signInHosts);
+  if (!sameList([...signIn].sort(), [...record.sign_in_hosts].sort())) out.sign_in_hosts = signIn;
   const from = form.hours.from.trim();
   const to = form.hours.to.trim();
   const was = record.daily_hours;

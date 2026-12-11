@@ -140,6 +140,33 @@ built before versions were released is in `README.md`, *Build phases*.
   `PATCH /projects/{id}` gets 409 and must record an amendment first; and
   `PUT /projects/{id}/roe` is refused (409) in favour of the amendment.
   `POST /projects/{id}/activate` now takes an optional JSON body.
+- **No scan is sent to the installation itself.** `RS_SCAN_DENIED_NETWORKS`
+  now defaults to `auto`: the loopback addresses of the process that scans
+  and, in a container, the networks it sits on (the database, the scope
+  proxy, the other services). No project's switch for private addresses
+  opens them. Admin → System check shows the networks in force, and a
+  process that scans warns in its log at start when nothing is denied or
+  when scans may go through an environment proxy, saying what that removes.
+  The sample project's practice target is still scanned.
+
+  **When upgrading**: an installation that set no `RS_SCAN_DENIED_NETWORKS`
+  gets `auto`. If you scan lab targets that run on the installation's own
+  machine or on its Docker network, set `RS_SCAN_DENIED_NETWORKS=none` (or a
+  list of what to deny) for the API and the worker, or those scans are
+  refused with "on this installation's list of addresses no scan may reach".
+  A value you had set keeps its meaning.
+- **Sign-in hosts are part of the authorization on record.** A host a login
+  signs in at beside its target (single sign-on, a token's refresh address)
+  must be named in the project's record: activation records the ones the
+  logins name, an amendment adds or removes one (*Sign-in hosts* in the
+  Amend dialog). On an active project, saving a login that names another
+  host is refused until the amendment is recorded, and the scan's browser is
+  not let through to it. Clauses: `docs/adr/0008-who-receives-traffic.md`.
+
+  **When upgrading** (database migration 0080, no schema change): every
+  active project whose logins name a sign-in host gets one more version of
+  its record with those hosts added, marked as recorded at the upgrade;
+  nothing needs doing for scans to go on.
 - **A rate ceiling in the authorization on record.** The Activate dialog and
   an amendment take *Most requests a second*: the number the client's
   document allows. No plan, scan, retest, test login or external engine of

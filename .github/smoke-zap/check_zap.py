@@ -68,6 +68,9 @@ ctx = EgressContext(
     window_start=now - timedelta(hours=1),
     window_end=now + timedelta(hours=1),
     allow_private_ips=True,  # the compose network
+    # A lab listener on the installation's own network, which a scan of a
+    # client's target is refused (RS_SCAN_DENIED_NETWORKS, "auto").
+    practice=True,
 )
 
 seen: list[tuple[float, str, int]] = []  # every connection the proxy was asked for
@@ -198,6 +201,9 @@ site_ctx = EgressContext(
     window_start=now - timedelta(hours=1),
     window_end=now + timedelta(hours=1),
     allow_private_ips=True,  # the container's own address
+    # A lab listener on the installation's own network, which a scan of a
+    # client's target is refused (RS_SCAN_DENIED_NETWORKS, "auto").
+    practice=True,
 )
 with ProxyThread(site_ctx) as proxy:
     scoped = engines.ENGINES[ScanEngine.ZAP].run(
@@ -224,6 +230,9 @@ attack_ctx = EgressContext(
     window_start=now - timedelta(hours=1),
     window_end=now + timedelta(hours=1),
     allow_private_ips=True,
+    # A lab listener on the installation's own network, which a scan of a
+    # client's target is refused (RS_SCAN_DENIED_NETWORKS, "auto").
+    practice=True,
     allow_destructive=True,  # both keys: an attack sends POSTs
 )
 handed = zap.Active(

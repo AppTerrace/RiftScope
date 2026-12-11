@@ -30,9 +30,9 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
-from app.models import Authorization, Document, Project, Target, User
+from app.models import Authorization, Document, Project, Target, TargetIdentity, User
 
 # A technique the Rules of Engagement may permit, and the switch of a project
 # that turns it on. The record keeps the technique's name: a switch may be
@@ -117,6 +117,78 @@ def _host_entry(value: str) -> str:
             "(write a name as app.example.com or *.example.com, without a scheme or a path)"
         )
     return text
+
+
+_SIGN_IN_NAME = re.compile(
+    r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]{1,63})*$"
+)
+MAX_SIGN_IN_HOSTS = 50
+
+
+def sign_in_names(values: Any) -> list[str]:
+    """Sign-in hosts as a record keeps them: exact names, lower-case, without
+    a port (a login's settings say which port; the record says whose host),
+    no wildcard, no repeats."""
+    seen: dict[str, None] = {}
+    for value in values if isinstance(values, (list, tuple)) else []:
+        entry = str(value).strip().lower().rstrip(".")
+        if not entry:
+            continue
+        name, colon, port = entry.partition(":")
+        name = name.rstrip(".")
+        if (colon and not port.isdigit()) or not _SIGN_IN_NAME.match(name):
+            raise Invalid(
+                f'"{str(value).strip()[:80]}" is not a host name: a sign-in host is named '
+                "exactly (login.example.com), without a scheme, a path or a wildcard"
+            )
+        seen.setdefault(name)
+    if len(seen) > MAX_SIGN_IN_HOSTS:
+        raise Invalid(f"At most {MAX_SIGN_IN_HOSTS} sign-in hosts")
+    return list(seen)
+
+
+def _names_in(config: Any) -> list[str]:
+    """The sign-in hosts a stored login names, as names. A stored entry that
+    is not a name is skipped: it is refused where it would be used."""
+    out: list[str] = []
+    for value in (config or {}).get("sign_in_hosts") or []:
+        name = str(value).strip().lower().partition(":")[0].rstrip(".")
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def login_hosts(target: Target) -> list[str]:
+    """Every host beside the target's own that a login of ``target`` signs
+    in at: its own login's, and those of its further accounts."""
+    names = _names_in(getattr(target, "auth_config", None))
+    session = object_session(target)
+    if session is not None:
+        for config in session.scalars(
+            select(TargetIdentity.auth_config).where(TargetIdentity.target_id == target.id)
+        ):
+            names += [n for n in _names_in(config) if n not in names]
+    return names
+
+
+def sign_in_hosts_of(db: Session, project: Project) -> list[str]:
+    """The sign-in hosts of every login the project's targets have: what an
+    activation records, beside the targets themselves."""
+    names: list[str] = []
+    for target in db.scalars(select(Target).where(Target.project_id == project.id)):
+        names += [n for n in login_hosts(target) if n not in names]
+    return sorted(names)[:MAX_SIGN_IN_HOSTS]
+
+
+def login_beyond(project: Project, config: Any) -> list[str]:
+    """The sign-in hosts of a login about to be saved that the project's
+    authorization in force does not name. A draft has no record yet, and the
+    sample project signs in nowhere else."""
+    record = project.authorization
+    if record is None or project.is_sample:
+        return []
+    named = set(record.sign_in_hosts or [])
+    return [n for n in _names_in(config) if n not in named]
 
 
 def hosts(values: list[str] | None) -> list[str]:
@@ -288,6 +360,15 @@ def target_reasons(record: Authorization, target: Target) -> list[str]:
         reasons.append(
             f"This target is out of scope by the project's authorization ({_v(record)}): {denied}"
         )
+    named = set(record.sign_in_hosts or [])
+    unnamed = [h for h in login_hosts(target) if h not in named]
+    if unnamed:
+        reasons.append(
+            f"A login of this target signs in at {', '.join(unnamed[:5])}, which the project's "
+            f"authorization ({_v(record)}) does not name as a sign-in host: "
+            + AMEND
+            + " to add it, or take it out of the login"
+        )
     return reasons
 
 
@@ -426,10 +507,12 @@ def issue(
         out_of_scope=kept(
             None if terms.out_of_scope is None else hosts(terms.out_of_scope), "out_of_scope", []
         ),
+        # Named by whoever records the version; an activation that names
+        # none records the ones the targets' logins have at that moment.
         sign_in_hosts=kept(
-            None if terms.sign_in_hosts is None else hosts(terms.sign_in_hosts),
+            None if terms.sign_in_hosts is None else sign_in_names(terms.sign_in_hosts),
             "sign_in_hosts",
-            [],
+            sign_in_hosts_of(db, project),
         ),
         techniques=held,
         rate_ceiling=ceiling,

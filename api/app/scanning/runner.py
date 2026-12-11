@@ -506,6 +506,10 @@ def build_context(
             else None
         ),
         "timezone": record.timezone if record is not None else "UTC",
+        "sign_in_permitted": (
+            frozenset(record.sign_in_hosts or ()) if record is not None else None
+        ),
+        "practice": bool(getattr(project, "is_sample", False)),
     }
     if getattr(target, "type", None) == TargetType.NETWORK_RANGE:
         # The range's addresses are in scope, as addresses; no name is, and no

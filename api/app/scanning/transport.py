@@ -2396,7 +2396,7 @@ class ScopedHttpClient:
         if session is None or host in self.ctx.allowed_hosts:
             return None
         spec = session.spec
-        hosts = frozenset(spec.sign_in_hosts)
+        hosts = self._recorded(frozenset(spec.sign_in_hosts))
         if (
             not spec.refresh_url
             or url != spec.refresh_url
@@ -2408,10 +2408,21 @@ class ScopedHttpClient:
 
     # ── a login the scan's browser signs in to ───────────────────────────────
 
+    def _recorded(self, sign_in_hosts: frozenset[str]) -> frozenset[str]:
+        """``sign_in_hosts`` less the ones the project's authorization on
+        record does not name. The gate refuses a target whose login names
+        such a host before a scan starts; this is the same rule where the
+        request is made, for whatever reached here another way."""
+        permitted = self.ctx.sign_in_permitted
+        if permitted is None:
+            return sign_in_hosts
+        return frozenset(h for h in sign_in_hosts if h.lower().partition(":")[0] in permitted)
+
     def login_context(self, sign_in_hosts: frozenset[str]) -> EgressContext:
         """The scan's scope with the hosts a browser login may also reach
         while it signs in (single sign-on): named in the login's settings by
         whoever set it up, and nothing else's to use."""
+        sign_in_hosts = self._recorded(sign_in_hosts)
         if not sign_in_hosts:
             return self.ctx
         names, served_on = sign_in_places(sign_in_hosts)
@@ -2438,8 +2449,12 @@ class ScopedHttpClient:
         host = normalize_host(urlsplit(url).hostname or "")
         own = host in self.ctx.allowed_hosts
         logged = self._scrub(url.split("?", 1)[0].split("#", 1)[0])
-        if not own and host not in sign_in_places(sign_in_hosts)[0]:
-            reason = "not the target, and not a sign-in host of its login"
+        if not own and host not in sign_in_places(self._recorded(sign_in_hosts))[0]:
+            reason = (
+                "a sign-in host the project's authorization on record does not name"
+                if host in sign_in_places(sign_in_hosts)[0]
+                else "not the target, and not a sign-in host of its login"
+            )
             self._record(RequestRecord(logged, method, False, None, [reason], who="login"))
             raise EgressDenied(url, [reason])
         _ips, logged = self._vet(

@@ -136,6 +136,11 @@ export function AuthorizationPanel({
               <span className="font-mono text-xs break-all">{record.out_of_scope.join(", ")}</span>
             )}
           </Row>
+          {record.sign_in_hosts.length > 0 && (
+            <Row label="Sign-in hosts">
+              <span className="font-mono text-xs break-all">{record.sign_in_hosts.join(", ")}</span>
+            </Row>
+          )}
           <Row label="Permitted">{allowed.length ? allowed.join(" · ") : "Nothing beyond the ordinary checks"}</Row>
           {record.rate_ceiling !== null && (
             <Row label="Rate ceiling">
@@ -475,6 +480,22 @@ function Amend({
             placeholder={"payments.example.com\n10.20.0.0/16"}
             value={form.outOfScope}
             onChange={(ev) => set({ outOfScope: ev.target.value })}
+          />
+        </Field>
+
+        <Field
+          id="amend-sign-in"
+          label="Sign-in hosts"
+          hint="One host name a line, named exactly. Empty: logins sign in at their own target only."
+          tip="Hosts beside the targets that a login may sign in at: a single sign-on service, or the address a token is renewed at. The scan's browser types a password there, so the document has to say so. A login that names a host not listed here cannot be saved, and a host taken out stops the targets whose logins still use it."
+        >
+          <textarea
+            id="amend-sign-in"
+            rows={2}
+            className={cn(areaClass, "font-mono text-xs")}
+            placeholder={"login.example.com"}
+            value={form.signInHosts}
+            onChange={(ev) => set({ signInHosts: ev.target.value })}
           />
         </Field>
 

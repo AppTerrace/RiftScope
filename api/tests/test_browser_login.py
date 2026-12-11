@@ -501,7 +501,7 @@ def _recording_text(sso: Sso) -> str:
 
 
 def test_a_browser_login_is_stored_without_what_was_typed_and_its_hosts_are_audited(
-    client, db, make_user, login, make_project
+    client, db, make_user, login, make_project, name_sign_in_hosts
 ) -> None:
     from app.models import AuditLog
     from app.rbac import Role
@@ -509,6 +509,8 @@ def test_a_browser_login_is_stored_without_what_was_typed_and_its_hosts_are_audi
 
     with serving() as sso:
         target = _ready_target(db, make_project, sso.port)
+        # The record names the hosts first (tests/test_sign_in_hosts.py).
+        name_sign_in_hosts(target.project, "login.example.com", "sso.example.com")
         login(make_user(Role.ADMIN, email="admin@example.test"))
         body = {
             "kind": "browser",

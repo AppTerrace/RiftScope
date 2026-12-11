@@ -149,6 +149,24 @@ describe("what an amendment sends", () => {
   });
 });
 
+describe("the sign-in hosts of the record", () => {
+  it("are sent by an amendment only when the list changes, whatever its order", () => {
+    const r = record({ sign_in_hosts: ["idp.example", "login.example"] });
+    const form = amendFormOf(r);
+    form.note = "Single sign-on moved";
+    expect(form.signInHosts).toBe("idp.example\nlogin.example");
+    form.signInHosts = "login.example\nidp.example\n";
+    expect(amendTerms(r, form)).toEqual({ note: "Single sign-on moved" });
+    form.signInHosts = "login.example\nsso.example";
+    expect(amendTerms(r, form)).toEqual({
+      note: "Single sign-on moved",
+      sign_in_hosts: ["login.example", "sso.example"],
+    });
+    form.signInHosts = "";
+    expect(amendTerms(r, form)).toEqual({ note: "Single sign-on moved", sign_in_hosts: [] });
+  });
+});
+
 describe("the rate ceiling of the record", () => {
   it("is a whole number from 1 to 1,000, or empty", () => {
     for (const ok of ["", " ", "1", "5", "1000"]) expect(rateProblem(ok)).toBeNull();

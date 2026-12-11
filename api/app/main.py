@@ -89,6 +89,12 @@ def create_app() -> FastAPI:
         raise RuntimeError(problem)
     if warning := settings.database_password_warning:
         log.warning("%s", warning)
+    # Retests and test logins are sent from here, and scans too where there
+    # is no separate worker.
+    from app import system_check
+
+    for warning in system_check.egress_warnings():
+        log.warning("%s", warning)
 
     app = FastAPI(
         title="RiftScope API",

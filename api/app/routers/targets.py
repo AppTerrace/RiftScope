@@ -577,6 +577,7 @@ def set_target_auth(
         kind, config, secret = target_auth.to_storage(body, target)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    _hold_login(target.project, config)
     target.auth_kind = kind
     target.auth_config = config
     target.auth_secret_enc = encrypt_json(secret) if secret else None
@@ -696,6 +697,22 @@ def test_target_auth(
     )
     db.commit()
     return result
+
+
+def _hold_login(project: Project, config: dict) -> None:
+    """Refuse a login that signs in at a host the project's authorization on
+    record does not name. A sign-in host is somewhere the scan's browser
+    types a password: the client says which, in the document, and a draft
+    says it at activation."""
+    from app import authorization
+
+    unnamed = authorization.login_beyond(project, config)
+    if unnamed:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"The project's authorization on record does not name {', '.join(unnamed)} as a "
+            f"sign-in host: {authorization.AMEND} to add it, then save this login",
+        )
 
 
 def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
@@ -894,6 +911,7 @@ def set_target_identity(
         kind, config, secret = target_auth.to_storage(body, identity)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    _hold_login(target.project, config)
     config.pop("rank", None)  # an account's rank is its column
     if body.label is not None and body.label.strip() != identity.label:
         label = body.label.strip()

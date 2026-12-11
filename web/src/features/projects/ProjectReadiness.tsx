@@ -315,7 +315,8 @@ function Activate({ project: e, onDone }: { project: Project; onDone: () => void
           </p>
           <p>
             Recorded as version 1 of the project&apos;s authorization: the signed document, the window,{" "}
-            {count === 1 ? "its 1 target" : `its ${count} targets`}, and what it permits (
+            {count === 1 ? "its 1 target" : `its ${count} targets`}, the hosts their logins sign in at, and what it
+            permits (
             {on.length ? on.join(", ").toLowerCase() : "nothing beyond the ordinary checks"}). Going beyond that later
             needs an amendment with the signatory&apos;s written permission.
           </p>

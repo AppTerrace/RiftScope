@@ -73,6 +73,43 @@ def _engines() -> dict[str, bool]:
     }
 
 
+def denied_facts() -> dict[str, Any]:
+    """What ``RS_SCAN_DENIED_NETWORKS`` comes to in this process."""
+    from app.scanning import policy
+
+    raw = get_settings().scan_denied_networks
+    return {
+        "setting": raw.strip() or "none",
+        "networks": [str(n) for n in policy.denied_networks(raw)],
+    }
+
+
+def egress_warnings() -> list[str]:
+    """What an operator should read in the log when a process that scans
+    starts: each setting that takes one of a scan's own holds away, with
+    what it takes. Empty where the defaults stand."""
+    out: list[str] = []
+    denied = denied_facts()
+    if not denied["networks"]:
+        out.append(
+            "RS_SCAN_DENIED_NETWORKS is empty or none: no address is denied to every "
+            "project, so a project whose Rules of Engagement allow private addresses can "
+            "be pointed at this installation's own services. Right for a lab on this "
+            "machine only; the default (auto) denies the installation's own addresses."
+        )
+    proxy = proxy_facts()
+    if proxy["schemes"] and proxy["allowed"]:
+        named = ", ".join(f"{s.upper()}_PROXY" for s in proxy["schemes"])
+        out.append(
+            f"RS_SCAN_ALLOW_ENV_PROXY=true with {named} set: scans go through that proxy. "
+            "It looks every name up for itself, so a scan's connection is not held to the "
+            "address the scan vetted: the checks of private and denied addresses "
+            "(RS_SCAN_DENIED_NETWORKS included) are made on this process's own lookup and "
+            "bind nothing the proxy then connects to. Prefer NO_PROXY for the targets."
+        )
+    return out
+
+
 def proxy_facts() -> dict[str, Any]:
     """An outbound proxy named in this process's environment, and whether a
     scan may go through it: a scan cannot hold its connections to the address
@@ -94,6 +131,7 @@ def executor_environment() -> dict[str, Any]:
         "browser": render.probe(),
         "engines": _engines(),
         "proxy": proxy_facts(),
+        "denied": denied_facts(),
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
@@ -182,6 +220,37 @@ def _executor(db: Session) -> tuple[Check, list[Any]]:
             '"Running scans in a separate worker").',
         ),
         alive,
+    )
+
+
+def _denied(found: dict[str, Any] | None, where: str, key: str) -> Check:
+    """The addresses no scan of this process reaches, whatever a project's
+    switches say."""
+    label = "Addresses no scan may reach"
+    networks = [str(n) for n in (found or {}).get("networks") or []]
+    setting = str((found or {}).get("setting") or "none")
+    if not networks:
+        return Check(
+            key,
+            label,
+            WARNING,
+            "None (RS_SCAN_DENIED_NETWORKS is empty or none): a project whose Rules of "
+            "Engagement allow private addresses can be pointed at this installation's own "
+            "services.",
+            "Right for a lab whose targets run on this machine. Anywhere else, remove the "
+            "setting (the default, auto, denies the installation's own addresses) or list "
+            "the networks.",
+            where=where,
+        )
+    shown = ", ".join(networks[:8]) + (
+        f" and {len(networks) - 8} more" if len(networks) > 8 else ""
+    )
+    return Check(
+        key,
+        label,
+        OK,
+        f"{shown} (RS_SCAN_DENIED_NETWORKS={setting}). No project can allow them.",
+        where=where,
     )
 
 
@@ -560,11 +629,15 @@ def run(db: Session) -> dict[str, Any]:
             checks.append(_browser(env.get("browser"), f"worker {e.owner}", f"browser:{e.owner}"))
             if isinstance(env.get("proxy"), dict):
                 checks.append(_proxy(env["proxy"], f"worker {e.owner}", f"proxy:{e.owner}"))
+            if isinstance(env.get("denied"), dict):
+                checks.append(_denied(env["denied"], f"worker {e.owner}", f"denied:{e.owner}"))
         checks.append(_browser(here["browser"], "API (Test login)", "browser:api"))
         checks.append(_proxy(proxy_facts(), "API (retests, Test login)", "proxy:api"))
+        checks.append(_denied(denied_facts(), "API (retests, Test login)", "denied:api"))
     else:
         checks.append(_browser(here["browser"], "", "browser"))
         checks.append(_proxy(proxy_facts(), "", "proxy"))
+        checks.append(_denied(denied_facts(), "", "denied"))
     # The engines of the process that scans: a worker's own account where one
     # has given it, this process's otherwise (they are built from one image).
     engines = here["engines"]
