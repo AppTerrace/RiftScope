@@ -311,7 +311,7 @@ def test_a_due_schedule_creates_an_approved_scan_that_runs_through_the_queue(
     assert done["last_scan"]["schedule_id"] == sched["id"]
     assert _actions(db, scan.id) == ["scan.scheduled", "scan.start", "scan.executed"]
     entry = db.scalar(select(AuditLog).where(AuditLog.action == "scan.scheduled"))
-    assert entry.details["standing_approval_by"] == tester.email
+    assert entry.details["standing_approval_by"] == str(tester.id)
     assert entry.actor_id is None  # the scheduler, not a person, started it
 
 

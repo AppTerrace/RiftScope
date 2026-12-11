@@ -193,6 +193,11 @@ def test_the_exported_chain_can_be_checked_with_nothing_of_this_installation(
             "ip": line["ip"],
             "details": line["details"],
         }
+        # Entries since migration 0088 name their actor by a pseudonym, which
+        # is then a field of the line and of the hash; the address is empty.
+        if "actor_pseudonym" in line:
+            content["actor_pseudonym"] = line["actor_pseudonym"]
+            assert line["actor_email"] == ""
         canonical = json.dumps(content, sort_keys=True, separators=(",", ":"))
         assert line["prev_hash"] == previous
         assert line["hash"] == hashlib.sha256(f"{previous}\n{canonical}".encode()).hexdigest()

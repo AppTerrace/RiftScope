@@ -351,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
             action="user.second_factor_reset",
             entity_type="user",
             entity_id=user.id,
-            details={"email": user.email, "via": "command_line"},
+            details={"via": "command_line"},
         )
         db.commit()
     print(f"The second factor of {address} is reset: sign in with the password, set up a new one")

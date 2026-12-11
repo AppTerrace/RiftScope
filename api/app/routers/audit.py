@@ -113,7 +113,7 @@ def list_audit(
     if entity_type is not None:
         conds.append(AuditLog.entity_type.in_(_with_legacy(entity_type)))
     if actor is not None:
-        conds.append(AuditLog.actor_email == actor)
+        conds.append(audit_svc.by_actor(actor))
     if since is not None:
         conds.append(AuditLog.created_at >= since)
     if until is not None:
@@ -159,6 +159,10 @@ def _named_like(pattern: str) -> ColumnElement[bool]:
 
     return or_(
         AuditLog.actor_email.in_(select(User.email).where(like(User.name))),
+        # Entries since migration 0088 name the actor by account, not address.
+        AuditLog.actor_id.in_(
+            select(User.id).where(User.erased_at.is_(None), or_(like(User.name), like(User.email)))
+        ),
         AuditLog.target_id.in_(
             select(Target.id).where(or_(like(Target.label), like(Target.hostname)))
         ),
@@ -211,12 +215,15 @@ def _named(db: Session, entries: list[AuditLog]) -> list[AuditLogOut]:
         if e.project_id is not None:
             wanted["project"].add(e.project_id)
     names = {kind: _lookup(db, kind, ids) for kind, ids in wanted.items()}
+    # Earlier entries name their actor by address only where the account was
+    # not known; later ones by account. Both are looked up as they are now.
     emails = {e.actor_email for e in entries if e.actor_email}
-    people = (
+    by_address = (
         {u.email: u.name or u.email for u in db.scalars(select(User).where(User.email.in_(emails)))}
         if emails
         else {}
     )
+    people = audit_svc.actors(db, entries)
 
     out: list[AuditLogOut] = []
     for e in entries:
@@ -225,7 +232,9 @@ def _named(db: Session, entries: list[AuditLog]) -> list[AuditLogOut]:
         out.append(
             audit_out(e).model_copy(
                 update={
-                    "actor_name": people.get(e.actor_email, ""),
+                    "actor_email": audit_svc.actor_address(e, people),
+                    "actor_name": audit_svc.actor_name(e, people)
+                    or by_address.get(e.actor_email, ""),
                     "entity_name": names.get(kind, {}).get(entity, "") if entity else "",
                     "target_name": names["target"].get(e.target_id, "") if e.target_id else "",
                     "project_name": names["project"].get(e.project_id, "") if e.project_id else "",
@@ -243,8 +252,20 @@ def audit_facets(_: AuditReader, db: DbSession) -> AuditFacetsOut:
     return AuditFacetsOut(
         actions=distinct(AuditLog.action),
         entity_types=distinct(AuditLog.entity_type),
-        actors=list(
-            db.scalars(select(AuditLog.actor_email).distinct().order_by(AuditLog.actor_email))
+        # The addresses earlier entries were written with, and those of the
+        # accounts later entries name, as they are now.
+        actors=sorted(
+            set(db.scalars(select(AuditLog.actor_email).distinct()))
+            | set(
+                db.scalars(
+                    select(User.email).where(
+                        User.erased_at.is_(None),
+                        User.id.in_(
+                            select(AuditLog.actor_id).where(AuditLog.actor_id.is_not(None))
+                        ),
+                    )
+                )
+            )
         ),
     )
 

@@ -457,25 +457,19 @@ def test_user_lifecycle_is_audited_without_secrets(client, make_user, login, db,
     (create,) = _audit(db, "user.create")
     assert create.entity_type == "user" and create.entity_id == uid
     assert create.actor_id == admin.id
-    assert create.details == {
-        "email": "new@example.test",
-        "role": "Tester",
-        "organization_id": None,
-        "has_password": True,
-    }
+    # The entry is about the account by its id; the address is not written
+    # into the log (docs/adr/0019-privacy-controls.md).
+    assert create.details == {"role": "Tester", "organization_id": None, "has_password": True}
     (role_change,) = _audit(db, "user.role_change")
-    assert role_change.details == {
-        "email": "new@example.test",
-        "from": "Tester",
-        "to": "ClientViewer",
-    }
+    assert role_change.details == {"from": "Tester", "to": "ClientViewer"}
     (org_change,) = _audit(db, "user.organization_change")
-    assert org_change.details == {"email": "new@example.test", "from": None, "to": str(org.id)}
+    assert org_change.details == {"from": None, "to": str(org.id)}
     assert len(_audit(db, "user.deactivate")) == 1
     assert len(_audit(db, "user.activate")) == 1
 
     everything = " ".join(str(e.details) for e in db.query(AuditLog))
     assert NEW_PASSWORD not in everything
+    assert "new@example.test" not in everything
     assert client.get("/api/audit/verify").json()["ok"] is True
 
 
@@ -499,7 +493,7 @@ def test_password_change_is_audited_without_the_password(client, make_user, logi
     assert r.status_code == 204
     (entry,) = _audit(db, "user.password_change")
     assert entry.actor_id == user.id and entry.entity_id == str(user.id)
-    assert entry.details == {"email": user.email}
+    assert entry.details == {} and entry.entity_id == str(user.id)
     assert PASSWORD not in str(entry.details) and NEW_PASSWORD not in str(entry.details)
 
     # A wrong current password changes nothing and records nothing.

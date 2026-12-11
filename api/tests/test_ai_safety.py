@@ -1053,7 +1053,7 @@ def test_promotion_to_the_library_is_explicit_audited_and_admin_only(
         "widget.fixed()",
     )
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "resolution.promote")).one()
-    assert entry.actor_email == admin.email
+    assert entry.actor_id == admin.id and entry.actor_email == ""
     assert entry.details["replaced"] is True and entry.details["ai_proposal"] == p["id"]
     # What was replaced is in the audit record, so it is not lost.
     assert entry.details["previous"]["permanent_fix"] == "Rebuild the widget with the safe API."

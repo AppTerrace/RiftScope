@@ -797,7 +797,14 @@ class AuditLogOut(BaseModel):
 
     id: int
     created_at: datetime
+    actor_id: _uuid.UUID | None = None
+    # The address the entry was written with (entries from before migration
+    # 0088), else the account's as it is now; "" for no actor, for an account
+    # that is gone and for one whose personal data was erased.
     actor_email: str
+    # A keyed pseudonym of the actor's address (app/audit.py); "" on the
+    # entries that carry the address itself.
+    actor_pseudonym: str = ""
     action: str
     entity_type: str
     entity_id: str
@@ -806,8 +813,9 @@ class AuditLogOut(BaseModel):
     details: dict
     hash: str
     # Names for the ids above, looked up when the log is read (``GET /audit``):
-    # the log itself keeps ids and the actor's email only. "" when unknown or
-    # gone (a deleted target keeps its entries, not its name).
+    # the log itself keeps ids. "" when unknown or gone (a deleted target
+    # keeps its entries, not its name); "Erased account" for an actor whose
+    # personal data was erased.
     actor_name: str = ""
     entity_name: str = ""
     target_name: str = ""
@@ -3422,9 +3430,12 @@ class TargetSummaryOut(TargetRowOut):
 
 class UserRowOut(UserOut):
     """A user as the Users page lists them. ``locked_until`` is set while too
-    many failed sign-ins keep the account locked, and null otherwise."""
+    many failed sign-ins keep the account locked, and null otherwise.
+    ``erased_at`` is set once the account's personal data was erased
+    (app/privacy.py): the row is then a placeholder."""
 
     locked_until: datetime | None = None
+    erased_at: datetime | None = None
 
 
 class PasswordResetOut(BaseModel):

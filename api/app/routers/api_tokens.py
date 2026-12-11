@@ -181,7 +181,7 @@ def revoke_token(
             details={
                 "name": token.name,
                 "prefix": token.prefix,
-                "owner": token.user.email,
+                "owner": str(token.user_id),
                 "own": token.user_id == user.id,
             },
         )

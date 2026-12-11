@@ -7,16 +7,17 @@ log is a tamper-evident chain. The database also blocks UPDATE/DELETE/TRUNCATE
 """
 
 import hashlib
+import hmac
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, String, Text, cast, func, literal_column, select
+from sqlalchemy import ColumnElement, String, Text, and_, cast, func, literal_column, or_, select
 from sqlalchemy.orm import Session
 
-from app import api_tokens, scan_config_history
+from app import api_tokens, keys, scan_config_history
 from app.models import AuditLog, User
 
 GENESIS = "genesis"
@@ -30,9 +31,54 @@ def _canonical(content: dict[str, Any]) -> str:
     return json.dumps(content, sort_keys=True, separators=(",", ":"), default=str)
 
 
+# The label the pseudonym key is derived from the data key under.
+_PSEUDONYM_LABEL = b"riftscope.audit-pseudonym.v1"
+_PSEUDONYM_CHARS = 24
+
+
+def pseudonym(address: str, key: keys.Key | None = None) -> str:
+    """A keyed pseudonym of an e-mail address: the identifier of the data key
+    it was made under, a colon, and the first 24 hex characters of an
+    HMAC-SHA-256 of the address (lower case, trimmed) under a key derived
+    from that data key.
+
+    New entries carry this in place of the address (roadmap decision 7).
+    Whoever holds the key and an address can tell whether an entry is that
+    person's (``python -m app.privacy pseudonym``); the log alone does not
+    say whose it is, and a list of likely addresses does not help someone
+    who lacks the key. It is still personal data while the key exists: it
+    was made from an address and can be matched to one.
+
+    Empty for an empty address, and in a process that holds no data key."""
+    address = address.strip().lower()
+    if not address:
+        return ""
+    if key is None:
+        try:
+            key = keys.data_key()
+        except keys.NotHeld:
+            return ""
+    material = hmac.new(key.material, _PSEUDONYM_LABEL, hashlib.sha256).digest()
+    digest = hmac.new(material, address.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{key.id}:{digest[:_PSEUDONYM_CHARS]}"
+
+
+def pseudonyms(address: str) -> list[str]:
+    """The pseudonym of an address under every data key this process holds,
+    the one in use first: entries written before a change of key carry the
+    earlier key's."""
+    return [p for p in (pseudonym(address, key) for key in keys.data_keys()) if p]
+
+
 def _content(entry_fields: Mapping[Any, Any]) -> dict[str, Any]:
-    """The exact, ordered field set the hash is computed over."""
+    """The exact, ordered field set the hash is computed over.
+
+    ``actor_pseudonym`` is part of it only where an entry has one: an entry
+    from before the column existed is hashed over the fields it was written
+    with, so its hash still stands."""
+    named = entry_fields.get("actor_pseudonym")
     return {
+        **({"actor_pseudonym": named} if named else {}),
         "created_at": entry_fields["created_at"].astimezone(UTC).isoformat(),
         "actor_id": str(entry_fields["actor_id"]) if entry_fields["actor_id"] else None,
         "actor_email": entry_fields["actor_email"],
@@ -76,7 +122,10 @@ def record(
     fields: dict[str, Any] = {
         "created_at": datetime.now(UTC),
         "actor_id": actor.id if actor else None,
-        "actor_email": actor.email if actor else "",
+        # The address is not written: the account's id and a pseudonym of
+        # the address name the actor (see ``pseudonym``).
+        "actor_email": "",
+        "actor_pseudonym": pseudonym(actor.email) if actor else "",
         "action": action,
         "entity_type": entity_type,
         "entity_id": str(entity_id),
@@ -170,8 +219,13 @@ def export_line(e: AuditLog) -> dict[str, Any]:
     and its fields as compact JSON with sorted keys — ``at`` named
     ``created_at`` and ``project_id`` named ``engagement_id``, the rest as
     they are, ``id``, ``prev_hash`` and ``hash`` left out. The first entry's
-    ``prev_hash`` is ``genesis``. docs/guide/install.md shows it in code."""
+    ``prev_hash`` is ``genesis``. docs/guide/install.md shows it in code.
+
+    ``actor_pseudonym`` is a field of the entries that have one and is left
+    out of the others, as it is left out of their hash: the rule above holds
+    for both without knowing which is which."""
     return {
+        **({"actor_pseudonym": e.actor_pseudonym} if e.actor_pseudonym else {}),
         "id": e.id,
         "at": e.created_at.astimezone(UTC).isoformat(),
         "actor_id": str(e.actor_id) if e.actor_id else None,
@@ -193,6 +247,7 @@ _HASHED_COLUMNS = (
     AuditLog.created_at,
     AuditLog.actor_id,
     AuditLog.actor_email,
+    AuditLog.actor_pseudonym,
     AuditLog.action,
     AuditLog.entity_type,
     AuditLog.entity_id,
@@ -255,4 +310,52 @@ def search_text() -> ColumnElement[str]:
         + AuditLog.entity_id
         + sep
         + cast(AuditLog.details, Text)
+    )
+
+
+# What an entry's actor is called where the account's personal data was
+# erased (app/privacy.py): the log does not say who it was.
+ERASED = "Erased account"
+
+
+def actors(db: Session, entries: Iterable[Any]) -> dict[uuid.UUID, User]:
+    """The accounts the entries name as actor, by id: one query for a page."""
+    ids = {e.actor_id for e in entries if e.actor_id is not None}
+    if not ids:
+        return {}
+    return {u.id: u for u in db.scalars(select(User).where(User.id.in_(ids)))}
+
+
+def actor_address(entry: Any, people: Mapping[uuid.UUID, User]) -> str:
+    """The address to show for an entry's actor: the one it was written with
+    (entries from before migration 0088), else the account's as it is now.
+    Empty where there is no actor, where the account is gone, and where its
+    personal data was erased."""
+    if entry.actor_email:
+        return str(entry.actor_email)
+    user = people.get(entry.actor_id) if entry.actor_id else None
+    if user is None or user.erased_at is not None:
+        return ""
+    return user.email
+
+
+def actor_name(entry: Any, people: Mapping[uuid.UUID, User]) -> str:
+    """The name to show for an entry's actor, as the account is now."""
+    user = people.get(entry.actor_id) if entry.actor_id else None
+    if user is None:
+        return ""
+    if user.erased_at is not None:
+        return ERASED
+    return user.name or user.email
+
+
+def by_actor(address: str) -> ColumnElement[bool]:
+    """Entries whose actor is the person with this address: written with it
+    (earlier entries), or by the account that has it now. The empty address
+    asks for the entries no account wrote."""
+    if not address:
+        return and_(AuditLog.actor_email == "", AuditLog.actor_id.is_(None))
+    return or_(
+        AuditLog.actor_email == address,
+        AuditLog.actor_id.in_(select(User.id).where(User.email == address)),
     )

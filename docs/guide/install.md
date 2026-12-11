@@ -224,6 +224,8 @@ def check(lines):  # the lines, oldest first, as parsed JSON
         fields = {k: line[k] for k in ("actor_id", "actor_email", "action",
                   "entity_type", "entity_id", "target_id", "ip", "details")}
         fields["created_at"], fields["engagement_id"] = line["at"], line["project_id"]
+        if "actor_pseudonym" in line:  # entries since migration 0088
+            fields["actor_pseudonym"] = line["actor_pseudonym"]
         body = json.dumps(fields, sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(f"{previous}\n{body}".encode()).hexdigest()
         assert line["prev_hash"] == previous and line["hash"] == digest, line["id"]

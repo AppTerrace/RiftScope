@@ -138,11 +138,17 @@ def _document(doc: Document | None, who: _People) -> dict[str, Any] | None:
     }
 
 
-def _entry(row: AuditLog) -> dict[str, Any]:
+def _entry(row: AuditLog, people: dict[uuid.UUID, User]) -> dict[str, Any]:
+    """An entry as the pack hands it over. ``actor`` is the address the entry
+    was written with, else the account's as it is now, else what an erased
+    account is called; the account's id and the pseudonym the entry carries
+    are given beside it (app/audit.py)."""
     return {
         "id": row.id,
         "at": _when(row.created_at),
-        "actor": row.actor_email,
+        "actor": audit.actor_address(row, people) or audit.actor_name(row, people),
+        "actor_id": str(row.actor_id) if row.actor_id else None,
+        "actor_pseudonym": row.actor_pseudonym,
         "action": row.action,
         "entity_type": row.entity_type,
         "entity_id": row.entity_id,
@@ -218,7 +224,7 @@ def build(db: Session, project: Project, lang: str, actor: User) -> tuple[bytes,
         **_coverage_and_findings(db, pack, project, lang, actor, entries),
         **_reports(db, pack, project, who),
     }
-    _audit_log(pack, entries)
+    _audit_log(db, pack, entries)
     verified, first_bad, chain_entries = audit.verify_chain(db)
     manifest: dict[str, Any] = {
         "pack": "RiftScope audit pack",
@@ -265,6 +271,7 @@ def manifest_hash(manifest: dict[str, Any]) -> str:
 def _authorization(
     db: Session, pack: _Pack, project: Project, entries: list[AuditLog], who: _People
 ) -> dict[str, int]:
+    people = audit.actors(db, entries)
     roe = None
     if project.roe_document_id is not None:
         roe = db.get(Document, project.roe_document_id, options=[undefer(Document.data)])
@@ -295,7 +302,7 @@ def _authorization(
             "compliance_frameworks": list(compliance.chosen(project.compliance_frameworks)),
             # Who changed what of the project, and when: the grants among it.
             "decisions": [
-                _entry(e)
+                _entry(e, people)
                 for e in entries
                 if e.entity_type == "project" or e.action.startswith("project.")
             ],
@@ -495,6 +502,7 @@ def _coverage_and_findings(
     actor: User,
     entries: list[AuditLog],
 ) -> dict[str, int]:
+    people = audit.actors(db, entries)
     dataset = build_dataset(db, project, lang, actor, with_proof=True)
     for matrix in dataset.get("methodology") or []:
         pack.json(f"04-coverage/{_slug(matrix['hostname'], matrix['target_id'])}.json", matrix)
@@ -505,7 +513,7 @@ def _coverage_and_findings(
     history: dict[str, list[dict[str, Any]]] = {}
     for e in entries:
         if e.entity_type == "finding":
-            history.setdefault(e.entity_id, []).append(_entry(e))
+            history.setdefault(e.entity_id, []).append(_entry(e, people))
     rows = [*dataset["findings"], *dataset["not_observed"]]
     proofs = 0
     index = []
@@ -687,8 +695,9 @@ def _reports(db: Session, pack: _Pack, project: Project, who: _People) -> dict[s
 # ── 07 Audit log ─────────────────────────────────────────────────────────────
 
 
-def _audit_log(pack: _Pack, entries: list[AuditLog]) -> None:
-    rows = [_entry(e) for e in entries]
+def _audit_log(db: Session, pack: _Pack, entries: list[AuditLog]) -> None:
+    people = audit.actors(db, entries)
+    rows = [_entry(e, people) for e in entries]
     pack.json("07-audit-log/audit-log.json", rows)
     out = io.StringIO()
     writer = csv.writer(out)
@@ -696,6 +705,8 @@ def _audit_log(pack: _Pack, entries: list[AuditLog]) -> None:
         "id",
         "at",
         "actor",
+        "actor_id",
+        "actor_pseudonym",
         "action",
         "entity_type",
         "entity_id",

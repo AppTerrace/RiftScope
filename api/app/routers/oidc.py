@@ -99,7 +99,7 @@ def finish_federated_sign_in(db: Session, identity: FederatedIdentity, ip: str) 
         entity_type="user",
         entity_id=user.id,
         ip=ip,
-        details={"email": user.email, "method": method},
+        details={"method": method},
     )
     db.commit()
     return response

@@ -124,8 +124,5 @@ def test_auto_provisioning_is_audited(db: Session, monkeypatch) -> None:
     db.commit()
     (entry,) = db.query(AuditLog).filter(AuditLog.action == "user.create").all()
     assert entry.entity_id == str(user.id) and entry.ip == "203.0.113.9"
-    assert entry.details == {
-        "email": "n@example.test",
-        "role": "Developer",
-        "via": "sso_auto_provision",
-    }
+    # The account is the entry's subject, by id: the address is not written.
+    assert entry.details == {"role": "Developer", "via": "sso_auto_provision"}

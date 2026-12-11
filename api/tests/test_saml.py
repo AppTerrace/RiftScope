@@ -188,7 +188,7 @@ def test_a_signed_answer_signs_in(client, saml_on, ana, db, where) -> None:
     assert (linked.saml_issuer, linked.saml_subject) == (idp.ENTITY_ID, "ana@example.test")
     assert client.get("/api/auth/me").json()["sso_linked"] is True
     (entry,) = _logins(db)
-    assert entry.details == {"email": ana.email, "method": "saml"}
+    assert entry.details == {"method": "saml"} and entry.actor_id == ana.id
     link = db.scalars(select(AuditLog).where(AuditLog.action == "user.sso_link")).one()
     assert link.details["via"] == "saml"
     # The state is spent with the answer.

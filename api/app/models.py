@@ -131,6 +131,10 @@ class User(TimestampMixin, Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Bumped on password change / deactivation to revoke outstanding sessions.
     session_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # When this account's personal data was erased (app/privacy.py). The row
+    # stays, because work records refer to it by id; its address and name are
+    # placeholders, and it cannot sign in or be enabled again.
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class RecoveryCode(Base):
@@ -599,7 +603,15 @@ class AuditLog(Base):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True, index=True
     )
+    # Entries written before migration 0088 name their actor by address here
+    # and keep it: an entry is never rewritten. Newer ones leave it empty and
+    # carry ``actor_pseudonym``, a keyed pseudonym of the address
+    # (app/audit.py ``pseudonym``): with ``actor_id`` it says who acted
+    # without the log holding the address.
     actor_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
+    actor_pseudonym: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
     entity_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
@@ -2023,6 +2035,32 @@ class Report(TimestampMixin, Base):
 
     generator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[generated_by])
     releaser: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[released_by])
+
+
+class RetentionSettingsRow(Base):
+    """Single-row store for how long each class of data is kept after its
+    project was closed (AI logs: after they were written), in days
+    (app/retention.py). 0 keeps a class for good, which is where every
+    installation starts: nothing is removed until an administrator sets a
+    period."""
+
+    __tablename__ = "retention_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    # Requests and answers that prove a finding, screenshots, attached files.
+    proof_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Stored reports and their drafts.
+    report_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Findings, with everything that hangs from them.
+    finding_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    # What the AI layer was asked and answered, by age.
+    ai_log_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ReportSettingsRow(Base):

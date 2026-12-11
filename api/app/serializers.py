@@ -617,4 +617,4 @@ def user_row_out(user: User, now: datetime | None = None) -> UserRowOut:
     """A user for the Users page: ``locked_until`` only while the lock holds."""
     now = now or datetime.now(UTC)
     locked = user.locked_until if user.locked_until and user.locked_until > now else None
-    return UserRowOut(**user_out(user).model_dump(), locked_until=locked)
+    return UserRowOut(**user_out(user).model_dump(), locked_until=locked, erased_at=user.erased_at)

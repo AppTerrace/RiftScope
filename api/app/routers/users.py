@@ -95,8 +95,8 @@ def create_user(
         entity_type="user",
         entity_id=user.id,
         ip=client_ip(request),
+        # The account is named by its id (entity_id), never by its address.
         details={
-            "email": user.email,
             "role": user.role.value,
             "organization_id": str(user.organization_id) if user.organization_id else None,
             # Whether a password was set, never the password itself.
@@ -105,6 +105,16 @@ def create_user(
     )
     db.commit()
     return user_row_out(user)
+
+
+def _not_erased(user: User) -> None:
+    """An account whose personal data was erased is a placeholder for the
+    records that refer to it (app/privacy.py): it is not changed, given a
+    password or enabled again."""
+    if user.erased_at is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This account was erased and cannot be changed"
+        )
 
 
 def active_admin_count(db: Session) -> int:
@@ -126,6 +136,7 @@ def update_user(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    _not_erased(user)
 
     loses_admin = (
         user.role == Role.ADMIN
@@ -169,7 +180,7 @@ def update_user(
             entity_type="user",
             entity_id=user.id,
             ip=ip,
-            details={"email": user.email, **details},
+            details=details,
         )
 
     revoke = False
@@ -229,6 +240,7 @@ def reset_password(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    _not_erased(user)
     if user.id == actor.id:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Change your own password from your account menu"
@@ -248,7 +260,7 @@ def reset_password(
         entity_id=user.id,
         ip=client_ip(request),
         # That it happened, never the password.
-        details={"email": user.email, "unlocked": was_locked},
+        details={"unlocked": was_locked},
     )
     db.commit()
     return PasswordResetOut(password=password)
@@ -275,6 +287,7 @@ def reset_second_factor(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    _not_erased(user)
     if user.id == actor.id:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Turn your own second factor off from your account"
@@ -295,7 +308,7 @@ def reset_second_factor(
         entity_id=user.id,
         ip=client_ip(request),
         # That it happened, never the secret or a code.
-        details={"email": user.email, "had_factor": had_factor, "unlocked": was_locked},
+        details={"had_factor": had_factor, "unlocked": was_locked},
     )
     db.commit()
 
@@ -313,9 +326,9 @@ def delete_user(user_id: uuid.UUID, actor: UserManager, db: DbSession, request: 
 
     Projects, targets, scans, findings, reports and settings name who created
     or approved them, and that must stay true, so an account that appears on
-    any of them is disabled instead. The database decides: its foreign keys
-    refuse the delete while such a row exists. The audit log names actors by
-    email and keeps no key to users, so it reads the same afterwards. Personal
+    any of them is disabled instead (or erased: app/privacy.py). The database
+    decides: its foreign keys refuse the delete while such a row exists. The
+    audit log keeps no key to users, so its entries stay as they are. Personal
     API tokens go with the account; a finding assigned to it becomes unassigned.
     """
     user = db.get(User, user_id)
@@ -341,6 +354,8 @@ def delete_user(user_id: uuid.UUID, actor: UserManager, db: DbSession, request: 
         entity_type="user",
         entity_id=user_id,
         ip=client_ip(request),
-        details={"email": email, "role": role.value},
+        # The row is gone, and with it what the id stood for: the entry keeps
+        # a pseudonym of the address, not the address (app/audit.py).
+        details={"account": audit.pseudonym(email), "role": role.value},
     )
     db.commit()

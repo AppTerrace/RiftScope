@@ -249,7 +249,7 @@ def test_admin_lists_and_revokes_any_token_others_cannot(client, db, make_user, 
     assert r.status_code == 200 and r.json()["status"] == "revoked"
     assert _bearer(theirs["token"]).get("/api/auth/me").status_code == 401
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "api_token.revoke")).one()
-    assert entry.details["own"] is False and entry.details["owner"] == tester.email
+    assert entry.details["own"] is False and entry.details["owner"] == str(tester.id)
     assert entry.actor_id == admin.id
 
 

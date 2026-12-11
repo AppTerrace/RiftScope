@@ -201,11 +201,9 @@ def test_the_second_step_signs_in_and_is_audited(client, enrolled, db, clock) ->
     assert client.get("/api/auth/me").status_code == 200
     assert client.cookies.get(second_factor.PENDING_COOKIE) is None
     login_entry = _last(db, "auth.login")
-    assert login_entry.details == {
-        "email": user.email,
-        "method": "password",
-        "second_factor": "totp",
-    }
+    # Who signed in is the entry's actor, by id: the address is not written.
+    assert login_entry.actor_id == user.id
+    assert login_entry.details == {"method": "password", "second_factor": "totp"}
 
 
 def test_a_code_is_taken_once_and_the_window_is_one_step_either_side(
@@ -439,7 +437,7 @@ def test_an_administrator_resets_someone_elses_factor(
     assert _password(_client(), user).status_code == 200
     entry = db.scalars(select(AuditLog).where(AuditLog.action == "user.second_factor_reset")).one()
     assert entry.actor_id == admin.id and entry.entity_id == str(user.id)
-    assert entry.details == {"email": user.email, "had_factor": True, "unlocked": False}
+    assert entry.details == {"had_factor": True, "unlocked": False}
     # Nothing left to reset; and an administrator's own factor is not reset here.
     assert client.post(f"/api/users/{user.id}/second-factor/reset").status_code == 409
     assert client.post(f"/api/users/{admin.id}/second-factor/reset").status_code == 409
@@ -478,7 +476,7 @@ def test_the_last_administrator_is_reset_from_the_servers_shell(
     assert _password(client, admin).status_code == 200
     entry = _last(db, "user.second_factor_reset")
     assert entry.actor_id is None
-    assert entry.details == {"email": admin.email, "via": "command_line"}
+    assert entry.details == {"via": "command_line"} and entry.entity_id == str(admin.id)
     # Nothing left to take away.
     assert second_factor.main(["reset", admin.email]) == 1
 

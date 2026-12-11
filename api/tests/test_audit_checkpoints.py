@@ -57,6 +57,7 @@ def _rewrite(db, entry_id: int, prev: str | None = None, **changed) -> None:
             "created_at": row.created_at,
             "actor_id": row.actor_id,
             "actor_email": row.actor_email,
+            "actor_pseudonym": row.actor_pseudonym,
             "action": row.action,
             "entity_type": row.entity_type,
             "entity_id": row.entity_id,

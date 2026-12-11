@@ -265,7 +265,7 @@ def add_tester(
         entity_id=eng.id,
         project_id=eng.id,
         ip=client_ip(request),
-        details={"user": user.email, "role_in_test": body.role_in_test},
+        details={"user": str(user.id), "role_in_test": body.role_in_test},
     )
     db.commit()
     db.refresh(row)
@@ -293,7 +293,7 @@ def update_tester(
         entity_id=eng.id,
         project_id=eng.id,
         ip=client_ip(request),
-        details={"user": row.user.email, "role_in_test": body.role_in_test},
+        details={"user": str(row.user_id), "role_in_test": body.role_in_test},
     )
     db.commit()
     db.refresh(row)
@@ -306,7 +306,7 @@ def remove_tester(
 ) -> None:
     eng = get_project_or_404(db, actor, project_id)
     row = _tester_or_404(db, eng.id, tester_id)
-    email = row.user.email
+    user_id = row.user_id
     db.delete(row)
     audit.record(
         db,
@@ -316,6 +316,6 @@ def remove_tester(
         entity_id=eng.id,
         project_id=eng.id,
         ip=client_ip(request),
-        details={"user": email},
+        details={"user": str(user_id)},
     )
     db.commit()

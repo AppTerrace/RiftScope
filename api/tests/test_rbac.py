@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app import audit
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
 
 
@@ -124,9 +125,14 @@ def test_signing_in_alone_does_not_block_deletion(client: TestClient, make_user,
     tester = make_user(Role.TESTER)
     login(tester)
     login(admin)
-    assert client.delete(f"/api/users/{tester.id}").status_code == 204
+    tester_id, tester_email = tester.id, tester.email
+    assert client.delete(f"/api/users/{tester_id}").status_code == 204
     logins = client.get("/api/audit", params={"action": "auth.login"}).json()["items"]
-    assert any(e["actor_email"] == tester.email for e in logins)
+    # The entry names the account by id and a pseudonym of its address, not
+    # by the address: with the account gone, the log does not say whose it was.
+    theirs = [e for e in logins if e["actor_id"] == str(tester_id)]
+    assert theirs and all(e["actor_email"] == "" for e in theirs)
+    assert all(e["actor_pseudonym"] == audit.pseudonym(tester_email) for e in theirs)
 
 
 def test_delete_user_guards(client: TestClient, make_user, login) -> None:

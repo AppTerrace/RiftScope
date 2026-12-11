@@ -44,7 +44,8 @@ def test_every_kind_of_change_leaves_a_version(client, db, make_user, login) -> 
         newest = versions[-1]
         assert newest.action == expected_action
         assert newest.document == exports[-1]
-        assert newest.actor_id == admin.id and newest.actor_email == admin.email
+        # Named by account; the address is looked up when the list is read.
+        assert newest.actor_id == admin.id and newest.actor_email == ""
         assert newest.summary, expected_action
 
     _settings(client, rate_active=6.0, user_agent="AcmeScan/1.0")

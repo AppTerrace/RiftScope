@@ -88,7 +88,7 @@ def _record_failed_login(
         entity_id=user.id,
         ip=ip,
         # Never the password (or the code) that was tried.
-        details={"email": user.email, "during": during},
+        details={"during": during},
     )
     db.commit()
 
@@ -176,7 +176,7 @@ def login(
         entity_type="user",
         entity_id=user.id,
         ip=client_ip(request),
-        details={"email": user.email, "method": "password"},
+        details={"method": "password"},
     )
     db.commit()
     return me_out(user)
@@ -251,7 +251,6 @@ def login_second_factor(body: CodeIn, request: Request, response: Response, db: 
     issue_session(response, user)
     second_factor.clear_pending(response)
     details: dict[str, object] = {
-        "email": user.email,
         "method": pending.method,
         # The second step passed, and with what (never the code itself).
         "second_factor": kind,
@@ -302,7 +301,6 @@ def logout(request: Request, response: Response, db: DbSession) -> None:
                 entity_type="user",
                 entity_id=user_id,
                 ip=client_ip(request),
-                details={"email": user.email if user else ""},
             )
         db.commit()
     clear_session(response)
@@ -359,7 +357,6 @@ def change_password(
         entity_type="user",
         entity_id=user.id,
         ip=client_ip(request),
-        details={"email": user.email},
     )
     db.commit()
 
@@ -515,7 +512,7 @@ def confirm_enrolment(
         entity_id=user.id,
         ip=client_ip(request),
         # That it happened, never the secret or a code.
-        details={"email": user.email, "recovery_codes": len(codes)},
+        details={"recovery_codes": len(codes)},
     )
     db.commit()
     return RecoveryCodesOut(recovery_codes=codes)
@@ -542,7 +539,7 @@ def renew_recovery_codes(
         entity_type="user",
         entity_id=user.id,
         ip=client_ip(request),
-        details={"email": user.email, "second_factor": kind, "recovery_codes": len(codes)},
+        details={"second_factor": kind, "recovery_codes": len(codes)},
     )
     db.commit()
     return RecoveryCodesOut(recovery_codes=codes)
@@ -570,6 +567,6 @@ def disable_second_factor(
         entity_type="user",
         entity_id=user.id,
         ip=client_ip(request),
-        details={"email": user.email, "second_factor": kind},
+        details={"second_factor": kind},
     )
     db.commit()
