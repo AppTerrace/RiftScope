@@ -125,8 +125,17 @@ DECLARED: dict[str, Declared] = {
     TestClass.VERBOSE_ERRORS: Declared(
         _P, sends="one address that is not there, with a quote in a parameter"
     ),
-    TestClass.INPUT_REFLECTION: Declared(_P, _C, "a marker in each parameter of a page"),
-    TestClass.OPEN_REDIRECT: Declared(_P, _C, "another site's address in redirect parameters"),
+    TestClass.INPUT_REFLECTION: Declared(
+        _P,
+        _C,
+        "a marker in each parameter of a page; with both keys also of a page named for an action",
+    ),
+    TestClass.OPEN_REDIRECT: Declared(
+        _P,
+        _C,
+        "another site's address in redirect parameters; with both keys also of a page "
+        "named for an action",
+    ),
     TestClass.HTTP_METHODS: Declared(_R, sends="one OPTIONS request"),
     TestClass.API_EXPOSURE: Declared(
         _P, sends="the usual addresses of API documentation and a GraphQL schema"
@@ -134,30 +143,34 @@ DECLARED: dict[str, Declared] = {
     TestClass.HOST_HEADER: Declared(_P, sends="one GET with forwarded-host headers"),
     TestClass.INJECTION_PROBES: Declared(
         _P,
-        _C,
+        _D,
         "template arithmetic, a line break and a file path in each parameter; with both "
-        "keys the same in the bodies of functions that write",
+        "keys the same in the bodies of functions that write, and in the parameters of a "
+        "page named for an action",
     ),
     TestClass.OUT_OF_BAND: Declared(
-        _P, _C, "the callback listener's address in parameters that take an address"
+        _P,
+        _C,
+        "the callback listener's address in parameters that take an address; with both "
+        "keys also of a page named for an action",
     ),
     TestClass.GRAPHQL: Declared(
         _P,
-        _C,
-        "queries by GET with a quote in an argument; with both keys queries by POST and "
-        "the mutations the plan lists",
+        _D,
+        "queries by GET with a quote in an argument; with both keys queries by POST and, "
+        "of the mutations the plan lists, those that make something: sent with marked "
+        "markup, the callback listener's address or an echo command",
     ),
     TestClass.ACCESS_MATRIX: Declared(
         _P,
         _C,
-        "each page asked as each test account and as nobody; with both keys the "
-        "properties the plan lists, sent changed",
+        "each page asked as each test account and as nobody, by GET and HEAD; with both "
+        "keys also the links named for an action",
     ),
     TestClass.SESSION_MANAGEMENT: Declared(
         _P,
-        _C,
-        "pages asked with an old, a changed and no session; one spare session signed out "
-        "(counted as signs_in)",
+        sends="pages asked by GET with an old, a changed and no session; one spare session "
+        "signed out (counted as signs_in)",
     ),
     # ── what Thorough adds ───────────────────────────────────────────────────
     TestClass.DIRECTORY_LISTING: Declared(_P, sends="the directories of the pages read"),
@@ -200,9 +213,10 @@ DECLARED: dict[str, Declared] = {
     # ── requests a model writes ──────────────────────────────────────────────
     MODEL_REQUESTS: Declared(
         _P,
-        _C,
-        "requests a model wrote, each checked before it is sent: a GET of a path, a place "
-        "asked as another account; with both keys values by POST, PUT and PATCH",
+        _D,
+        "requests a model wrote, each screened before it is sent: a GET of a path, a place "
+        "asked as another account; with both keys a value the model wrote, held to the "
+        "rules of the attack classes' own values, by GET, POST, PUT or PATCH",
     ),
 }
 
@@ -251,7 +265,11 @@ def carried(
     if signs_in:
         have.add(Impact.SIGNS_IN)
     for label in labels:
-        have.add(in_plan(label, keys=keys, zap_active=zap_active, discovers=discovers))
+        declared = declared_in(label, zap_active=zap_active, discovers=discovers)
+        # With both keys a check still sends what it sends without them, and
+        # what it rises to beside it: both are the plan's.
+        have.add(declared.impact)
+        have.add(declared.in_scan(keys))
     if not keys:
         have -= WRITES
     return [i.value for i in ORDER if i in have]

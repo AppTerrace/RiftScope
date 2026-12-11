@@ -32,16 +32,16 @@ The name is the one the request log and the scan's timeline file its requests un
 | `page_content` | `reads` | – | the pages already read |
 | `client_scripts` | `reads` | – | the script files the pages load, and the source maps those name |
 | `verbose_errors` | `probes` | – | one address that is not there, with a quote in a parameter |
-| `input_reflection` | `probes` | `changes_state` | a marker in each parameter of a page |
-| `open_redirect` | `probes` | `changes_state` | another site's address in redirect parameters |
+| `input_reflection` | `probes` | `changes_state` | a marker in each parameter of a page; with both keys also of a page named for an action |
+| `open_redirect` | `probes` | `changes_state` | another site's address in redirect parameters; with both keys also of a page named for an action |
 | `http_methods` | `reads` | – | one OPTIONS request |
 | `api_exposure` | `probes` | – | the usual addresses of API documentation and a GraphQL schema |
 | `host_header` | `probes` | – | one GET with forwarded-host headers |
-| `injection_probes` | `probes` | `changes_state` | template arithmetic, a line break and a file path in each parameter; with both keys the same in the bodies of functions that write |
-| `out_of_band` | `probes` | `changes_state` | the callback listener's address in parameters that take an address |
-| `graphql` | `probes` | `changes_state` | queries by GET with a quote in an argument; with both keys queries by POST and the mutations the plan lists |
-| `access_matrix` | `probes` | `changes_state` | each page asked as each test account and as nobody; with both keys the properties the plan lists, sent changed |
-| `session_management` | `probes` | `changes_state` | pages asked with an old, a changed and no session; one spare session signed out (counted as signs_in) |
+| `injection_probes` | `probes` | `destructive` | template arithmetic, a line break and a file path in each parameter; with both keys the same in the bodies of functions that write, and in the parameters of a page named for an action |
+| `out_of_band` | `probes` | `changes_state` | the callback listener's address in parameters that take an address; with both keys also of a page named for an action |
+| `graphql` | `probes` | `destructive` | queries by GET with a quote in an argument; with both keys queries by POST and, of the mutations the plan lists, those that make something: sent with marked markup, the callback listener's address or an echo command |
+| `access_matrix` | `probes` | `changes_state` | each page asked as each test account and as nobody, by GET and HEAD; with both keys also the links named for an action |
+| `session_management` | `probes` | – | pages asked by GET with an old, a changed and no session; one spare session signed out (counted as signs_in) |
 | `directory_listing` | `probes` | – | the directories of the pages read |
 | `sensitive_files` | `probes` | – | a list of file names sites leave behind |
 | `input_validation` | not run in safe mode | `changes_state` | each approved form once valid, then once for each test of a field |
@@ -56,7 +56,7 @@ The name is the one the request log and the scan's timeline file its requests un
 | `api_access_control` | not run in safe mode | `changes_state` | the approved functions asked as each account, their writes included |
 | `api_input_validation` | not run in safe mode | `changes_state` | the writes of the approved functions, each breaking one stated rule |
 | `business_flow` | not run in safe mode | `changes_state` | the one recorded flow, run again with one thing wrong each time |
-| `model_requests` | `probes` | `changes_state` | requests a model wrote, each checked before it is sent: a GET of a path, a place asked as another account; with both keys values by POST, PUT and PATCH |
+| `model_requests` | `probes` | `destructive` | requests a model wrote, each screened before it is sent: a GET of a path, a place asked as another account; with both keys a value the model wrote, held to the rules of the attack classes' own values, by GET, POST, PUT or PATCH |
 
 ## What a scan of each intensity carries
 

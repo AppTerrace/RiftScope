@@ -2808,6 +2808,26 @@ def _run_scan(
             budget_spent, spent_why = True, NOT_ANSWERING
         return True
 
+    def left_by_engines(url: str) -> str | None:
+        """Why an address is not handed to the external engines (None: it
+        is). The list is one for every engine of the run, so it is the list
+        of whichever of them may do least: an address named for what it does
+        is handed over only where each engine that runs declared a write for
+        this plan — whatever check happened to send last."""
+        least = min(
+            (tc.value for tc in engine_classes),
+            key=lambda name: impact.ORDER.index(
+                impact.in_plan(name, keys=allow_destructive, **plan_facts)
+            ),
+            default="",
+        )
+        stage_was = request_log.check
+        request_log.check = least
+        try:
+            return client.would_skip(url)
+        finally:
+            request_log.check = stage_was
+
     def engine_not_run() -> str:
         """Why an engine is not started ("" = it is)."""
         if budget_spent:
@@ -3094,9 +3114,17 @@ def _run_scan(
             # itself finds nothing.
             pages = [url for url, _fid in attack_pages()]
             pages += engine_urls(target.base_url, scoped, tsettings.excluded_paths)
-            requests_to_attack, zap_left = attacks.requests_of(
-                client, list(dict.fromkeys(pages)), zap.MAX_SEEDS
-            )
+            # Read for ZAP, and so under ZAP's name: what it may be handed
+            # is decided by what ZAP declared for this plan, not by whatever
+            # check sent last.
+            stage_was = request_log.check
+            request_log.check = TestClass.ZAP.value
+            try:
+                requests_to_attack, zap_left = attacks.requests_of(
+                    client, list(dict.fromkeys(pages)), zap.MAX_SEEDS
+                )
+            finally:
+                request_log.check = stage_was
             zap_attack = zap.Active(
                 tuple(zap.Seed(m, u, b) for m, u, b in requests_to_attack),
                 stored_xss=bool(scan.plan.get("zap_active_stored_xss")),
@@ -3138,7 +3166,7 @@ def _run_scan(
             urls=with_crawled(
                 engine_urls(target.base_url, scoped, tsettings.excluded_paths),
                 crawler,
-                client.would_skip,
+                left_by_engines,
             ),
             zap_timeout=int(
                 scan.plan.get("zap_timeout_seconds", scan_settings.DEFAULTS.zap_timeout_seconds)
@@ -3873,7 +3901,7 @@ def _run_scan(
     addresses = list(
         dict.fromkeys(
             urlsplit(u).path or "/"
-            for u in with_crawled(engine_urls(target.base_url, scoped), crawler, client.would_skip)
+            for u in with_crawled(engine_urls(target.base_url, scoped), crawler, left_by_engines)
         )
     )
     for name, entry in engines_report.items():

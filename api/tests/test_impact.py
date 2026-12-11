@@ -114,6 +114,14 @@ def test_the_classes_a_plan_carries() -> None:
     # ZAP attacks only where the plan says so.
     assert impact.carried(["zap"], keys=True) == ["reads"]
     assert impact.carried(["zap"], keys=True, zap_active=True) == ["reads", "destructive"]
+    # With both keys a check sends what it sends without them and what it
+    # rises to: a plan of one check carries both (a pentest round is such a
+    # plan), or its own probes would be refused.
+    assert impact.carried(["graphql"], keys=True) == ["reads", "probes", "destructive"]
+    assert impact.carried(["access_matrix"], keys=True) == ["reads", "probes", "changes_state"]
+    # A check that sends no write with both keys either carries none there.
+    assert impact.carried(["session_management"], keys=True) == ["reads", "probes"]
+    assert impact.carried(["graphql"], keys=False) == ["reads", "probes"]
     # The crawl of a plan that looks for parameter names asks about names
     # the site never linked: a probe, in that plan and in no other.
     assert impact.carried(["crawl"], keys=False) == ["reads"]
@@ -241,7 +249,7 @@ def test_with_both_keys_only_what_declared_a_write_may_send_one() -> None:
     client.now_sending("active_sql_injection")
     client.request("POST", f"http://{HOST}/parcels", body=b"note='--")
     client.get(f"http://{HOST}/parcels?id=1'--")
-    # A check that rises: its reads are probes, its writes change state.
+    # A check that rises: its reads are probes, its writes are attacks.
     client.now_sending("injection_probes")
     client.get(f"http://{HOST}/search?q=x")
     client.request("POST", f"http://{HOST}/parcels", body=b"note={{7*7}}")
@@ -250,7 +258,7 @@ def test_with_both_keys_only_what_declared_a_write_may_send_one() -> None:
     assert client.sent_by == {
         "api_access_control": {"changes_state": 1},
         "active_sql_injection": {"destructive": 2},
-        "injection_probes": {"probes": 1, "changes_state": 1},
+        "injection_probes": {"probes": 1, "destructive": 1},
         "crawl": {"changes_state": 1},
     }
 
