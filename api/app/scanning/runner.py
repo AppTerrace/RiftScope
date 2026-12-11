@@ -46,10 +46,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlsplit
 
-from sqlalchemy import ColumnElement, and_, delete, or_, select
+from sqlalchemy import ColumnElement, and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import audit, suppressions, target_identities, triage
+from app import audit, evidence_integrity, suppressions, target_identities, triage
 from app import flows as target_flows
 from app.ai import composer as ai_composer
 from app.ai import director as ai_director
@@ -4762,8 +4762,9 @@ def _keep_proof(
     scan_id: uuid.UUID | None,
     room: int,
 ) -> int:
-    """Store the proof a run brought for a finding in place of what an earlier
-    run kept — a retest's stays beside it — and its screenshot. Returns what
+    """Store the proof a run brought for a finding as its current proof — what
+    an earlier run kept is kept and marked superseded, a retest's stays
+    beside it — and its screenshot, each with its digest. Returns what
     is left of the store's room: past it, a finding is stored without proof."""
     rows = []
     for row in n.proof:
@@ -4772,14 +4773,27 @@ def _keep_proof(
             break
         room -= cost
         rows.append(row)
+    now = datetime.now(UTC)
     if rows:
+        # What an earlier run kept stays, marked as no longer current: proof
+        # is evidence of what was seen then (SP 800-115 §7.4).
         db.execute(
-            delete(FindingExchange).where(
+            update(FindingExchange)
+            .where(
                 FindingExchange.finding_id == finding.id,
                 FindingExchange.role != exchanges.RETEST,
+                FindingExchange.superseded_at.is_(None),
             )
+            .values(superseded_at=now)
         )
-        db.add_all(FindingExchange(finding_id=finding.id, scan_id=scan_id, **row) for row in rows)
+        db.add_all(
+            FindingExchange(
+                finding_id=finding.id,
+                scan_id=scan_id,
+                **evidence_integrity.sealed(row, finding.id),
+            )
+            for row in rows
+        )
     if n.screenshot is not None:
         data, content_type = n.screenshot
         if (
@@ -4788,7 +4802,14 @@ def _keep_proof(
             and len(data) <= room
         ):
             room -= len(data)
-            db.execute(delete(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
+            db.execute(
+                update(FindingScreenshot)
+                .where(
+                    FindingScreenshot.finding_id == finding.id,
+                    FindingScreenshot.superseded_at.is_(None),
+                )
+                .values(superseded_at=now)
+            )
             db.add(
                 FindingScreenshot(
                     finding_id=finding.id,
@@ -4796,6 +4817,7 @@ def _keep_proof(
                     content_type=content_type,
                     size=len(data),
                     data=data,
+                    **evidence_integrity.sealed_picture(data),
                 )
             )
     db.flush()

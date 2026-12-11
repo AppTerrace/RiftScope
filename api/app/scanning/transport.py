@@ -61,7 +61,7 @@ import zlib
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
@@ -144,6 +144,12 @@ class EgressDenied(Exception):
         self.url = url
         self.reasons = reasons
         super().__init__(f"Egress denied for {url}: {'; '.join(reasons)}")
+
+
+def _sent_at(elapsed_ms: int) -> datetime:
+    """When a request that was just answered was sent, by this machine's
+    clock: now, less the time the answer took."""
+    return datetime.now(UTC) - timedelta(milliseconds=max(0, int(elapsed_ms)))
 
 
 class NonDestructiveViolation(Exception):
@@ -2472,6 +2478,7 @@ class ScopedHttpClient:
             who=who,
             seq=self.exchange_seq,
             scrub=scrub if renewed is not sent_with else sent_with,
+            sent_at=_sent_at(elapsed),
         )
         self.exchanges.append(exchange)
         return ScopedResponse(
@@ -3047,6 +3054,7 @@ class ScopedHttpClient:
                 who="",
                 seq=self.exchange_seq,
                 scrub=self._scrub,
+                sent_at=_sent_at(elapsed),
             )
             self.exchanges.append(exchange)
             out.append(

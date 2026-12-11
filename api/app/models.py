@@ -1361,10 +1361,18 @@ class FindingExchange(Base):
     """A request a scan sent and the answer it got, kept as proof of a finding
     (app/scanning/exchanges.py): masked before it is written, and cut to size.
 
-    The newest scan that reported the finding replaces what an earlier one
-    kept; a retest keeps its own (role ``retest``) beside them."""
+    The newest scan that reported the finding supersedes what an earlier one
+    kept (``superseded_at``; nothing is deleted); a retest keeps its own
+    (role ``retest``) beside them, and a newer retest supersedes that."""
 
     __tablename__ = "finding_exchanges"
+    __table_args__ = (
+        Index(
+            "ix_finding_exchanges_current",
+            "finding_id",
+            postgresql_where=text("superseded_at IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     finding_id: Mapped[uuid.UUID] = mapped_column(
@@ -1393,20 +1401,48 @@ class FindingExchange(Base):
     response_body_cut: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     elapsed_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     note: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    # When the row was stored — which is when the finding was, not when the
+    # request was sent: that is ``sent_at``.
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # When the request was sent, by this installation's clock. None where
+    # nobody recorded it: a row from before it was kept, an engine's own
+    # request, an imported finding.
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # SHA-256 of the row as stored, in a canonical form, the name of that
+    # form, and where it was taken: "capture", or "migration" for a row that
+    # was here before digests were (app/evidence_integrity.py).
+    digest: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    digest_alg: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    digest_origin: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="", server_default=""
+    )
+    # Set when a newer scan (or, for a retest's, a newer retest) stored proof
+    # of the same finding: the row is kept, and is no longer the current one.
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class FindingScreenshot(Base):
-    """What the scan's browser showed when it witnessed a finding: one picture
-    a finding, kept only where the project keeps screenshots."""
+    """What the scan's browser showed when it witnessed a finding: one current
+    picture a finding, kept only where the project keeps screenshots. A newer
+    scan's picture supersedes it; the older one is kept."""
 
     __tablename__ = "finding_screenshots"
+    __table_args__ = (
+        Index(
+            "uq_finding_screenshot_current",
+            "finding_id",
+            unique=True,
+            postgresql_where=text("superseded_at IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     finding_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, unique=True
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False
     )
     scan_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
@@ -1417,6 +1453,15 @@ class FindingScreenshot(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # SHA-256 of ``data``, and the rest as for a kept exchange.
+    digest: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    digest_alg: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="", server_default=""
+    )
+    digest_origin: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="", server_default=""
+    )
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ResolutionGuide(TimestampMixin, Base):

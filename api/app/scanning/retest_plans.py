@@ -242,6 +242,7 @@ def _pages(db: Session, target: Target, finding: Finding, name: str) -> list[dic
         .where(
             FindingExchange.finding_id == finding.id,
             FindingExchange.role != exchange_proof.RETEST,
+            FindingExchange.superseded_at.is_(None),
         )
         .order_by(FindingExchange.position)
     )

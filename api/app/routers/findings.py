@@ -14,8 +14,9 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import String, and_, case, cast, func, not_, or_, select
+from sqlalchemy.orm import undefer
 
-from app import audit, entitlements, finding_text, notify, sarif, triage
+from app import audit, entitlements, evidence_integrity, finding_text, notify, sarif, triage
 from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require, require_any
@@ -837,12 +838,20 @@ def finding_history(
     return out
 
 
-def _exchanges(db: DbSession, finding_id: uuid.UUID) -> list[FindingExchange]:
+def _exchanges(
+    db: DbSession, finding_id: uuid.UUID, *, earlier: bool = False
+) -> list[FindingExchange]:
     """A finding's kept requests and answers: the scan's first, in the order
-    its check gave them, then a retest's."""
+    its check gave them, then a retest's. The current ones — or, with
+    ``earlier``, those a newer scan or retest superseded."""
+    current = (
+        FindingExchange.superseded_at.is_not(None)
+        if earlier
+        else FindingExchange.superseded_at.is_(None)
+    )
     rows = db.scalars(
         select(FindingExchange)
-        .where(FindingExchange.finding_id == finding_id)
+        .where(FindingExchange.finding_id == finding_id, current)
         .order_by(
             (FindingExchange.role == exchanges.RETEST).asc(),
             FindingExchange.position,
@@ -850,6 +859,33 @@ def _exchanges(db: DbSession, finding_id: uuid.UUID) -> list[FindingExchange]:
         )
     ).all()
     return list(rows)
+
+
+def _screenshot(db: DbSession, finding_id: uuid.UUID) -> FindingScreenshot | None:
+    """The finding's current screenshot, with its bytes."""
+    return db.scalar(
+        select(FindingScreenshot)
+        .where(
+            FindingScreenshot.finding_id == finding_id,
+            FindingScreenshot.superseded_at.is_(None),
+        )
+        .options(undefer(FindingScreenshot.data))
+    )
+
+
+def _evidence_changed(
+    db: DbSession, user: User, request: Request, finding: Finding, records: list[str]
+) -> None:
+    """Write to the audit log that stored evidence of a finding no longer
+    matches its digest: once an hour a reader, like a read."""
+    _read(
+        db,
+        user,
+        request,
+        finding,
+        "evidence.changed",
+        {"records": records[:50], "found_by": "a read of the finding's proof"},
+    )
 
 
 @router.get("/findings/{finding_id}/proof", response_model=FindingProofOut)
@@ -860,15 +896,32 @@ def get_finding_proof(
     got them — masked — and whether a screenshot was kept."""
     finding = _get_finding(db, user, finding_id)
     _read(db, user, request, finding, "finding.proof_read")
-    rows = []
-    for row in _exchanges(db, finding.id):
+    changed: list[str] = []
+
+    def shown(row: FindingExchange) -> FindingExchangeOut:
         out = FindingExchangeOut.model_validate(row)
         out.curl = exchanges.curl(row)
-        rows.append(out)
-    shot = db.scalar(select(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
+        # Held to its digest each time it is read: a record changed after it
+        # was stored says so, here and in the audit log.
+        out.intact = evidence_integrity.exchange_intact(row)
+        if out.intact is False:
+            changed.append(f"exchange {row.id}")
+        return out
+
+    rows = [shown(row) for row in _exchanges(db, finding.id)]
+    earlier = [shown(row) for row in _exchanges(db, finding.id, earlier=True)]
+    earlier.sort(key=lambda e: e.superseded_at or e.created_at, reverse=True)
+    shot = _screenshot(db, finding.id)
+    picture = None
+    if shot is not None:
+        picture = FindingScreenshotOut.model_validate(shot)
+        picture.intact = evidence_integrity.screenshot_intact(shot)
+        if picture.intact is False:
+            changed.append(f"screenshot {shot.id}")
+    if changed:
+        _evidence_changed(db, user, request, finding, changed)
     return FindingProofOut(
-        exchanges=rows,
-        screenshot=FindingScreenshotOut.model_validate(shot) if shot is not None else None,
+        exchanges=rows, screenshot=picture, earlier=earlier, changed=len(changed)
     )
 
 
@@ -908,10 +961,13 @@ def get_finding_screenshot(
 ) -> Response:
     """What the scan's browser showed when it witnessed the finding."""
     finding = _get_finding(db, user, finding_id)
-    shot = db.scalar(select(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
+    shot = _screenshot(db, finding.id)
     if shot is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No screenshot was kept for this finding")
     _read(db, user, request, finding, "finding.proof_read")
+    intact = evidence_integrity.screenshot_intact(shot)
+    if intact is False:
+        _evidence_changed(db, user, request, finding, [f"screenshot {shot.id}"])
     return Response(
         shot.data,
         media_type=shot.content_type,
@@ -919,6 +975,10 @@ def get_finding_screenshot(
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
             "Content-Disposition": "inline",
+            # The digest taken when the picture was stored, and whether these
+            # bytes still match it.
+            "X-Evidence-Digest": f"{shot.digest_alg}:{shot.digest}" if shot.digest else "",
+            "X-Evidence-Integrity": {True: "intact", False: "changed", None: "no-digest"}[intact],
         },
     )
 

@@ -28,7 +28,7 @@ from fastapi import status as http
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_, or_, select
 
-from app import audit, finding_text, imports, triage, uploads
+from app import audit, evidence_integrity, finding_text, imports, triage, uploads
 from app.deps import DbSession, client_ip, require
 from app.enums import FindingStatus, ScanEngine
 from app.imports.common import Item, host_of
@@ -131,7 +131,13 @@ def _keep_exchanges(db: DbSession, finding: Finding, item: Item, tool: str) -> N
         row = exchanges.stored(
             exchanges.Proof(ex, exchanges.PROOF, _NOTE.get(tool, "")), exchanges.no_mask, position
         )
-        db.add(FindingExchange(finding_id=finding.id, scan_id=None, **row))
+        db.add(
+            FindingExchange(
+                finding_id=finding.id,
+                scan_id=None,
+                **evidence_integrity.sealed(row, finding.id),
+            )
+        )
 
 
 def _also_reported(finding: Finding, tool: str, actor: User, now: str) -> None:

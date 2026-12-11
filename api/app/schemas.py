@@ -1695,7 +1695,20 @@ class FindingExchangeOut(BaseModel):
     response_body_cut: bool
     elapsed_ms: int
     note: str
+    # When the row was stored, and when the request was sent (None: not
+    # recorded — an older row, an engine's own request, an import).
     created_at: datetime
+    sent_at: datetime | None = None
+    # SHA-256 of the stored record, the name of its canonical form, and where
+    # it was taken: "capture", or "migration" for a row older than digests.
+    digest: str = ""
+    digest_alg: str = ""
+    digest_origin: str = ""
+    # Whether the stored record still matches its digest, checked as this
+    # was read. None: it has no digest to be held to.
+    intact: bool | None = None
+    # Set on a record a newer scan or retest superseded.
+    superseded_at: datetime | None = None
     # The same request as a command to send it again. A session is masked in
     # it: whoever replays it puts their own in its place.
     curl: str = ""
@@ -1707,11 +1720,21 @@ class FindingScreenshotOut(BaseModel):
     content_type: str
     size: int
     created_at: datetime
+    digest: str = ""
+    digest_alg: str = ""
+    digest_origin: str = ""
+    intact: bool | None = None
 
 
 class FindingProofOut(BaseModel):
     exchanges: list[FindingExchangeOut]
     screenshot: FindingScreenshotOut | None = None
+    # What a newer scan or retest superseded, newest first: kept, not shown
+    # as the finding's proof.
+    earlier: list[FindingExchangeOut] = []
+    # How many of these records (the screenshot among them) no longer match
+    # the digest taken when they were stored.
+    changed: int = 0
 
 
 class FindingStepOut(BaseModel):

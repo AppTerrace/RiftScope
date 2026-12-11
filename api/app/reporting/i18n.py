@@ -149,6 +149,21 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Sessions and secrets are masked; long answers are cut.",
         "id": "Sesi dan rahasia disamarkan; jawaban panjang dipotong.",
     },
+    # Under a kept request: the record itself (app/evidence_integrity.py).
+    "proof.sent": {"en": "sent {when}", "id": "dikirim {when}"},
+    "proof.digest": {
+        "en": "SHA-256 of the stored record, taken when it was stored: {digest}",
+        "id": "SHA-256 catatan tersimpan, diambil saat disimpan: {digest}",
+    },
+    "proof.digest_migrated": {
+        "en": "SHA-256 of the stored record, taken at an upgrade after it was stored: {digest}",
+        "id": "SHA-256 catatan tersimpan, diambil saat pemutakhiran setelah disimpan: {digest}",
+    },
+    "proof.changed": {
+        "en": "THE STORED RECORD NO LONGER MATCHES THIS DIGEST: it was changed after it was stored",
+        "id": "CATATAN TERSIMPAN TIDAK LAGI COCOK DENGAN DIGEST INI: catatan diubah setelah "
+        "disimpan",
+    },
     "fld.assignee": {"en": "Assignee", "id": "Penanggung jawab"},
     "fld.compliance": {"en": "Compliance", "id": "Kepatuhan"},
     "fld.trace": {"en": "Traced to spec function", "id": "Ditelusuri ke fungsi spesifikasi"},

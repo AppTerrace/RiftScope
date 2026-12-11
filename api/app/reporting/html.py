@@ -41,7 +41,12 @@ from app.reporting.i18n import (
     status_label,
     t,
 )
-from app.reporting.proof import PRINTED_ANSWER_LINES, PRINTED_REQUEST_LINES, printed
+from app.reporting.proof import (
+    PRINTED_ANSWER_LINES,
+    PRINTED_REQUEST_LINES,
+    integrity_line,
+    printed,
+)
 from app.reporting.theme import SEV_COLOR, SEV_ORDER, SEVERITY, STATUS, STATUS_ORDER
 
 # Rating scale, left to right: least to most severe, and the ramp step each uses.
@@ -1624,6 +1629,8 @@ def _finding_detail(f: dict, lang: str) -> str:
             said += f" · {t(lang, 'proof.as')} {kept['who']}"
         if kept.get("note"):
             said += f" · {kept['note']}"
+        if record := integrity_line(kept, lang):
+            said += f" · {record}"
         body += block(
             t(lang, "fld.proof_request"),
             _term(_listing(printed(kept["request"], PRINTED_REQUEST_LINES), f["param"]), said),

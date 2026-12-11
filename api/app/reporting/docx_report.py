@@ -49,7 +49,12 @@ from app.reporting.i18n import (
     status_label,
     t,
 )
-from app.reporting.proof import PRINTED_ANSWER_LINES, PRINTED_REQUEST_LINES, printed
+from app.reporting.proof import (
+    PRINTED_ANSWER_LINES,
+    PRINTED_REQUEST_LINES,
+    integrity_line,
+    printed,
+)
 from app.reporting.textsafe import scrub
 from app.reporting.theme import (
     CARD,
@@ -1428,6 +1433,8 @@ def _finding_block(ctx: _Ctx, f: dict) -> None:
         said = t(lang, f"proof.role.{kept['role']}")
         if kept.get("who"):
             said += f" · {t(lang, 'proof.as')} {kept['who']}"
+        if record := integrity_line(kept, lang):
+            said += f" · {record}"
         _block_label(doc, t(lang, "fld.proof_request"))
         (cell,) = _row(_table(doc, [W]), split=True)
         _code(cell, printed(kept["request"], PRINTED_REQUEST_LINES), caption=said)

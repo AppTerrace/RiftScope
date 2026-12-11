@@ -7,6 +7,17 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **Evidence with a digest and a send time, kept across scans.** Each
+  request and answer kept as proof of a finding, and each screenshot, is
+  stored with a SHA-256 digest; a request also with the time it was sent.
+  The record is checked against its digest whenever it is opened and
+  whenever a report is built: one that was changed after it was stored says
+  so on the finding, in the report and in the audit log. Proof an earlier
+  scan kept is no longer deleted when a newer scan reports the finding
+  again; it is listed under *Earlier proof*. Reports print the send time and
+  the digest under each request. Migration 0081 hashes existing records and
+  marks them as hashed at the upgrade; stored proof now grows with each
+  scan (docs/adr/0011-evidence-integrity.md).
 - **Impact classes, and safe mode held by them.** Everything that sends a
   request for a scan now declares what its requests can do: *reads*, *signs
   in*, *probes with input*, *changes state* or *destructive*. A plan lists

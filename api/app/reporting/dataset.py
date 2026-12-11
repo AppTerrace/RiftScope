@@ -17,7 +17,15 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
 
-from app import compliance, methodology, pentests, report_identity, top10, triage
+from app import (
+    compliance,
+    evidence_integrity,
+    methodology,
+    pentests,
+    report_identity,
+    top10,
+    triage,
+)
 from app.ai.types import ProposalStatus
 from app.apk.scope import ApkScope
 from app.enums import (
@@ -270,7 +278,10 @@ def _attach_proof(db: Session, rows: list[dict]) -> None:
         return
     kept = db.scalars(
         select(FindingExchange)
-        .where(FindingExchange.finding_id.in_(list(by_id)))
+        .where(
+            FindingExchange.finding_id.in_(list(by_id)),
+            FindingExchange.superseded_at.is_(None),
+        )
         .order_by(
             FindingExchange.finding_id,
             (FindingExchange.role == "retest").asc(),
@@ -289,7 +300,10 @@ def _attach_proof(db: Session, rows: list[dict]) -> None:
         ]
     shots = db.scalars(
         select(FindingScreenshot)
-        .where(FindingScreenshot.finding_id.in_(list(by_id)))
+        .where(
+            FindingScreenshot.finding_id.in_(list(by_id)),
+            FindingScreenshot.superseded_at.is_(None),
+        )
         .options(undefer(FindingScreenshot.data))
     ).all()
     for shot in shots:
@@ -297,6 +311,9 @@ def _attach_proof(db: Session, rows: list[dict]) -> None:
             "content_type": shot.content_type,
             "size": shot.size,
             "data": base64.b64encode(shot.data).decode("ascii"),
+            "digest": shot.digest,
+            "digest_alg": shot.digest_alg,
+            "intact": evidence_integrity.screenshot_intact(shot),
         }
 
 

@@ -359,6 +359,18 @@ Every change is listed under **History** with what was changed, and kept in
 the audit log with what each field was and became. Secrets typed into the
 evidence or the steps are masked when they are saved.
 
+**Requests kept** on a finding is what the scan sent and what it was
+answered, masked. Each record has a tab **Record**: when the request was
+sent, when the record was stored, and the SHA-256 digest taken when it was
+stored. The record is checked against its digest every time it is opened and
+every time a report is built. One that no longer matches is marked *Changed
+after it was stored*, in the application and in the report, and the audit
+log gets an entry: do not rely on it, and run the check again. Proof an
+earlier scan kept is not replaced when a newer scan reports the finding
+again; it is listed under **Earlier proof**. Records from before digests
+were kept say that their digest was taken at an upgrade, and records of an
+external engine or an import carry no send time.
+
 **Attachments** on the Details tab takes PNG and JPEG pictures, PDFs, text
 files and HAR recordings, 15 MB each and 20 a finding, each with a caption.
 The technical report prints the pictures as evidence figures. A file is kept
