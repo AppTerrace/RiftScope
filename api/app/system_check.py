@@ -84,6 +84,15 @@ def denied_facts() -> dict[str, Any]:
     }
 
 
+def hold_facts() -> dict[str, Any]:
+    """Whether an engine started by this process is held to the scope proxy
+    by the kernel (app/scanning/engine_hold.py). Tries it once: a fraction of
+    a second, on this machine's loopback interface only."""
+    from app.scanning import engine_hold
+
+    return dict(engine_hold.facts())
+
+
 def egress_warnings() -> list[str]:
     """What an operator should read in the log when a process that scans
     starts: each setting that takes one of a scan's own holds away, with
@@ -107,7 +116,32 @@ def egress_warnings() -> list[str]:
             "(RS_SCAN_DENIED_NETWORKS included) are made on this process's own lookup and "
             "bind nothing the proxy then connects to. Prefer NO_PROXY for the targets."
         )
+    hold = hold_facts()
+    if hold["mode"] == "off":
+        out.append(
+            "RS_ENGINE_HOLD=off: Nuclei and ZAP are told to send everything through the "
+            "scope proxy and are not made to. The default (auto) starts them in a network "
+            "whose only way out is that proxy, where the host allows it."
+        )
+    elif not hold["works"]:
+        out.append(
+            "This host does not allow the engine hold ("
+            + str(hold["why"])
+            + "): Nuclei and ZAP "
+            + (
+                "do not run (RS_ENGINE_HOLD=required). "
+                if hold["mode"] == "required"
+                else "are told to send everything through the scope proxy and are not made to. "
+            )
+            + _hold_fix()
+        )
     return out
+
+
+def _hold_fix() -> str:
+    from app.scanning import engine_hold
+
+    return engine_hold.HOW_TO_ALLOW
 
 
 def proxy_facts() -> dict[str, Any]:
@@ -132,6 +166,7 @@ def executor_environment() -> dict[str, Any]:
         "engines": _engines(),
         "proxy": proxy_facts(),
         "denied": denied_facts(),
+        "hold": hold_facts(),
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
@@ -250,6 +285,51 @@ def _denied(found: dict[str, Any] | None, where: str, key: str) -> Check:
         label,
         OK,
         f"{shown} (RS_SCAN_DENIED_NETWORKS={setting}). No project can allow them.",
+        where=where,
+    )
+
+
+def _hold(found: dict[str, Any] | None, where: str, key: str) -> Check:
+    """Whether Nuclei and ZAP are held to the scope proxy below themselves."""
+    label = "Engines held to the scope proxy"
+    mode = str((found or {}).get("mode") or "auto")
+    told = "Nuclei and ZAP are told to send everything through the scope proxy and are not made to"
+    if mode == "off":
+        return Check(
+            key,
+            label,
+            WARNING,
+            f"Off (RS_ENGINE_HOLD=off): {told}.",
+            "Remove the setting: the default (auto) starts them in a network whose only "
+            "way out is the scope proxy, where the host allows it.",
+            where=where,
+        )
+    if (found or {}).get("works"):
+        return Check(
+            key,
+            label,
+            OK,
+            "Nuclei and ZAP are started in a network of their own, whose only way out is "
+            f"the scope proxy (RS_ENGINE_HOLD={mode}).",
+            where=where,
+        )
+    why = str((found or {}).get("why") or "the host refused")
+    if mode == "required":
+        return Check(
+            key,
+            label,
+            PROBLEM,
+            f"This host does not allow it ({why}), and RS_ENGINE_HOLD=required: Nuclei "
+            "and ZAP do not run.",
+            _hold_fix(),
+            where=where,
+        )
+    return Check(
+        key,
+        label,
+        WARNING,
+        f"This host does not allow it ({why}): {told}.",
+        _hold_fix(),
         where=where,
     )
 
@@ -621,6 +701,7 @@ def run(db: Session) -> dict[str, Any]:
     # This process: it runs the scans where there is no worker, and "Test
     # login" starts a browser here either way.
     here = executor_environment()
+    hold_here = here.get("hold") if isinstance(here.get("hold"), dict) else hold_facts()
     external = dispatch.is_external()
     workers = [e for e in alive if e.kind == "worker"]
     if external:
@@ -631,13 +712,18 @@ def run(db: Session) -> dict[str, Any]:
                 checks.append(_proxy(env["proxy"], f"worker {e.owner}", f"proxy:{e.owner}"))
             if isinstance(env.get("denied"), dict):
                 checks.append(_denied(env["denied"], f"worker {e.owner}", f"denied:{e.owner}"))
+            if isinstance(env.get("hold"), dict):
+                checks.append(_hold(env["hold"], f"worker {e.owner}", f"hold:{e.owner}"))
         checks.append(_browser(here["browser"], "API (Test login)", "browser:api"))
         checks.append(_proxy(proxy_facts(), "API (retests, Test login)", "proxy:api"))
         checks.append(_denied(denied_facts(), "API (retests, Test login)", "denied:api"))
+        # A retest of a Nuclei finding starts Nuclei in the API process.
+        checks.append(_hold(hold_here, "API (retests)", "hold:api"))
     else:
         checks.append(_browser(here["browser"], "", "browser"))
         checks.append(_proxy(proxy_facts(), "", "proxy"))
         checks.append(_denied(denied_facts(), "", "denied"))
+        checks.append(_hold(hold_here, "", "hold"))
     # The engines of the process that scans: a worker's own account where one
     # has given it, this process's otherwise (they are built from one image).
     engines = here["engines"]

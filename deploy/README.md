@@ -749,6 +749,7 @@ The two processes share only the database:
 | `RS_AUDIT_FORWARD_CA_FILE` | *(empty)* | A CA bundle for a collector whose certificate a private CA signed. |
 | `RS_AUDIT_FORWARD_START` | `beginning` | Where a collector named for the first time (or a changed address) starts: `beginning`, the whole log, or `now`. |
 | `RS_SCAN_DENIED_NETWORKS` | `auto` | Networks no scan of this installation may reach, whatever a project's Rules of Engagement switches say. `auto`: the installation itself, that is the loopback addresses of the process that scans and, in a container, the networks it sits on (where the database and the other services are); outside a container, the machine's own addresses. A list: CIDR blocks separated by commas, e.g. `auto, 10.0.0.0/8, fd00::/8`; a list without `auto` is that list alone. `none` (or empty) denies nothing: only for a lab whose targets run on the installation's own machine or Docker network. The ownership check obeys it too. A list that cannot be read refuses every address. The sample project's practice target is exempt from what `auto` adds. Admin → System check shows what is in force. |
+| `RS_ENGINE_HOLD` | `auto` | Whether Nuclei and ZAP are held to the scope proxy by the kernel, not only told to use it. `auto`: each is started in a network namespace of its own that holds a loopback interface and nothing else, where the only way out is the scope proxy; a connection the engine opens by itself (IPv4 or IPv6) reaches nothing. This needs a host that lets an ordinary user make user namespaces, the same condition as the browser's sandbox (`RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json`); where the host refuses, the engines run as before and Admin → System check and the log say so. `required`: never outside one; where the host refuses, Nuclei and ZAP do not run and the scan says why. `off`: told only. Set on the processes that scan (the worker, and the API for retests). |
 | `RS_SCAN_ALLOW_ENV_PROXY` | `false` | Whether a scan may go through an outbound proxy named in the environment of the process that scans (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`). Through one, a scan cannot hold its connection to the address it vetted — the proxy looks the name up again — so by default such a request is refused and the scan says so. Prefer `NO_PROXY` for the targets. |
 | `RS_SCAN_POLL_SECONDS` | `2` | How often the executor looks for queued scans, stop requests and the kill switch. This is the worst-case delay before a Stop or the kill switch reaches a scan run by the worker. |
 | `RS_SCHEDULE_TICK_SECONDS` | `30` | How often due schedules are checked. |
@@ -1123,6 +1124,20 @@ Defense in depth on the host:
   **denies egress by default** and allows only the target hosts/IPs named in the
   active project's signed Rules of Engagement.
 - The `data` network is already `internal: true`; keep it that way.
+- **The engines are held to the scope proxy where the host allows it.** With
+  `RS_ENGINE_HOLD=auto` (the default) Nuclei and ZAP are each started in a
+  network namespace of their own: a loopback interface, no route, and one
+  port on which the scope proxy answers. What an engine sends past its proxy
+  setting then goes nowhere, over IPv4 and IPv6 alike, without a firewall
+  rule and without knowing the target's addresses. It needs what the
+  browser's sandbox needs (user namespaces: `RS_SECCOMP_PROFILE`, see "The
+  sandbox"). Admin → System check has a row, *Engines held to the scope
+  proxy*, that says whether it is in force on each process that scans, and a
+  scan's details say of each engine run that it was started that way. Set
+  `RS_ENGINE_HOLD=required` where an engine must never run without it. It
+  holds the engines' processes only: the built-in checks and the scan's
+  browser send through RiftScope's own client, which is the scope check. The
+  firewall below holds the whole container, and is still worth having.
 - **Hold the external engines to the scope proxy at the network layer.** Nuclei
   and ZAP are other people's programs. RiftScope hands Nuclei only templates
   that speak HTTP alone (a template with an `http:` and a `tcp:` block would

@@ -27,6 +27,11 @@ os.environ.setdefault("RS_SCAN_FULL_CRAWLS", "false")
 # installation denies its own addresses unless told otherwise is tested by
 # setting it (tests/test_own_networks.py).
 os.environ.setdefault("RS_SCAN_DENIED_NETWORKS", "none")
+# The tests put programs in the engines' places, many of which answer without
+# a network at all and are checked by the command they were started with. The
+# engine hold wraps that command, so it is off here and switched on by the
+# tests of the hold itself (tests/test_engine_hold.py).
+os.environ.setdefault("RS_ENGINE_HOLD", "off")
 
 import pytest
 from alembic.config import Config

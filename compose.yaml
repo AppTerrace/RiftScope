@@ -143,6 +143,12 @@ services:
       # RS_RENDER_NO_SANDBOX=true still means "off".
       RS_RENDER_SANDBOX: ${RS_RENDER_SANDBOX:-auto}
       RS_RENDER_NO_SANDBOX: ${RS_RENDER_NO_SANDBOX:-false}
+      # Nuclei and ZAP are told to use the scope proxy. "auto": they are also
+      # started in a network of their own, whose only way out is that proxy,
+      # where the host allows it (the same condition as the browser's
+      # sandbox: security_opt below) — Admin → System check says which.
+      # "required": never outside one. "off": as before.
+      RS_ENGINE_HOLD: ${RS_ENGINE_HOLD:-auto}
     volumes:
       - content-data:/data/offline
     networks: [default, mobsf, practice]
@@ -239,6 +245,12 @@ services:
       # RS_RENDER_NO_SANDBOX=true still means "off".
       RS_RENDER_SANDBOX: ${RS_RENDER_SANDBOX:-auto}
       RS_RENDER_NO_SANDBOX: ${RS_RENDER_NO_SANDBOX:-false}
+      # Nuclei and ZAP are told to use the scope proxy. "auto": they are also
+      # started in a network of their own, whose only way out is that proxy,
+      # where the host allows it (the same condition as the browser's
+      # sandbox: security_opt below) — Admin → System check says which.
+      # "required": never outside one. "off": as before.
+      RS_ENGINE_HOLD: ${RS_ENGINE_HOLD:-auto}
     volumes:
       - content-data:/data/offline
     networks: [default, mobsf, practice]

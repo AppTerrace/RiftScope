@@ -47,7 +47,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 from app.enums import ScanEngine
-from app.scanning import engines, zap, zap_rules
+from app.scanning import engine_hold, engines, zap, zap_rules
 from app.scanning.policy import EgressContext
 from app.scanning.proxy_thread import ProxyThread
 
@@ -323,6 +323,17 @@ for path, headers in scoped_received:
         )
 if scoped_denials:
     problems.append(f"the scoped run asked for something out of scope: {scoped_denials[:5]}")
+
+# The hold (app/scanning/engine_hold.py): where this host allows it, each of
+# the three runs above was started in a network whose only way out was the
+# scope proxy, and still did everything checked above.
+hold = engine_hold.facts()
+confined = [r.confined for r in (result, scoped, attacked)]
+print(f"hold: {hold}; the runs were confined: {confined}")
+if hold["works"] and not all(confined):
+    problems.append("the host allows the hold and a run was started outside it")
+elif not hold["works"]:
+    print(f"note: this host does not allow the hold ({hold['why']}); ZAP ran as before")
 
 for problem in dict.fromkeys(problems):
     print(f"FAILED: {problem}", file=sys.stderr)

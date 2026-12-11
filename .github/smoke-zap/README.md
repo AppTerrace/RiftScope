@@ -30,3 +30,8 @@ page that is only linked is never asked for, and no DELETE, PUT or TRACE
 arrives. The plan's schema and the rule ids were taken from ZAP's
 documentation; this run is where the image's own ZAP is asked whether it
 agrees.
+
+Where the host allows the engine hold (`api/app/scanning/engine_hold.py`), the
+check also fails unless all three runs were started in a cell, whose only way
+out is the scope proxy, and still did everything above. Where the host does
+not allow it, the check says so and goes on.

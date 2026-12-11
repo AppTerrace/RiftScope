@@ -31,6 +31,7 @@ import http.server
 import logging
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -38,7 +39,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 from app.enums import ScanEngine, Severity
-from app.scanning import engines
+from app.scanning import engine_hold, engines
 from app.scanning.policy import EgressContext
 from app.scanning.proxy_thread import ProxyThread
 
@@ -388,6 +389,106 @@ if [(e.matched, e.status, e.matched_at) for e in miss.exchanges] != [(False, 404
     )
 if sorted(path for _method, path, _headers in retest_requests) != ["/smoke-get", "/smoke-miss"]:
     problems.append(f"the retest runs asked for {[p for _m, p, _h in retest_requests]}")
+
+# The hold (app/scanning/engine_hold.py). Where this host allows it, Nuclei was
+# started in a network of its own; a template that speaks TCP by itself, which
+# no HTTP proxy sees, then reaches a listener inside that network and nothing
+# outside it. Nuclei is started here without the screen, and only in a cell.
+TCP = (
+    'tcp:\n  - host:\n      - "{{Hostname}}"\n    inputs:\n      - data: "smoke-tcp\\r\\n"\n'
+    "    read-size: 16\n    matchers:\n      - type: word\n        words:\n"
+    '          - "smoke"\n'
+)
+# Inside the cell: optionally a listener of the cell's own, then Nuclei, then
+# whether that listener was reached.
+INSIDE = """
+import socket, subprocess, sys, threading
+where, library, proxy = sys.argv[1], sys.argv[2], sys.argv[3]
+reached = []
+if where == "inside":
+    own = socket.socket()
+    own.bind(("127.0.0.1", 0))
+    own.listen(8)
+    where = "127.0.0.1:%d" % own.getsockname()[1]
+    def answer():
+        while True:
+            conn, _ = own.accept()
+            reached.append(1)
+            conn.sendall(b"smoke-inside")
+            conn.close()
+    threading.Thread(target=answer, daemon=True).start()
+done = subprocess.run(
+    ["nuclei", "-u", where, "-t", library, "-jsonl", "-silent", "-disable-update-check",
+     "-no-interactsh", "-proxy", proxy, "-timeout", "3", "-retries", "0"],
+    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+)
+print("reached" if reached else "not reached", "matched" if "smoke-tcp-alone" in done.stdout else "")
+"""
+hold = engine_hold.facts()
+print(f"hold: {hold}; the scan's run was confined: {result.confined}")
+if not hold["works"]:
+    print(f"note: this host does not allow the hold ({hold['why']}); Nuclei ran as before")
+else:
+    if not result.confined or not all(r.confined for r in retests.values()):
+        problems.append("the host allows the hold and a run was started outside it")
+    outside_seen: list[str] = []
+    outside = socket.socket()
+    outside.bind((address, 0))
+    outside.listen(8)
+
+    def _outside() -> None:
+        while True:
+            try:
+                conn, peer = outside.accept()
+            except OSError:
+                return
+            outside_seen.append(str(peer))
+            conn.close()
+
+    threading.Thread(target=_outside, daemon=True).start()
+    tcp_ctx = EgressContext(
+        allowed_hosts=frozenset({host}),
+        allowed_ports=frozenset({outside.getsockname()[1]}),
+        window_start=now - timedelta(hours=1),
+        window_end=now + timedelta(hours=1),
+        allow_private_ips=True,
+        practice=True,
+    )
+    with tempfile.TemporaryDirectory(prefix="smoke-hold-") as work:
+        home, tmp, library = (os.path.join(work, d) for d in ("home", "tmp", "templates"))
+        for directory in (home, tmp, library):
+            os.mkdir(directory, 0o700)
+        with open(os.path.join(library, "tcp.yaml"), "w", encoding="utf-8") as fh:
+            fh.write(template("smoke-tcp-alone", "info", TCP))
+        said = {}
+        with ProxyThread(tcp_ctx) as proxy:
+            for where in ("inside", f"{host}:{outside.getsockname()[1]}"):
+                done = subprocess.run(
+                    engine_hold.cell_command(
+                        [sys.executable, "-I", "-c", INSIDE, where, library, proxy.proxy_url],
+                        ("127.0.0.1", proxy.port),
+                    ),
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=LIMIT,
+                    env=engines.child_environment(home, tmp),
+                    cwd=work,
+                    check=False,
+                )
+                said[where] = done.stdout.strip()
+                print(f"hold, tcp template at {where}: {said[where]!r} {done.stderr[-200:]!r}")
+            asked = proxy.allowed + proxy.denied
+    if said.get("inside") != "reached matched":
+        problems.append(
+            "the tcp template did not reach a listener inside the cell: the check "
+            f"that follows shows nothing ({said.get('inside')!r})"
+        )
+    if outside_seen:
+        problems.append(f"a tcp template in the cell reached a listener outside it: {outside_seen}")
+    if asked:
+        problems.append(f"the tcp template went through the scope proxy ({asked} asked for)")
+    outside.close()
 
 for problem in dict.fromkeys(problems):
     print(f"FAILED: {problem}", file=sys.stderr)

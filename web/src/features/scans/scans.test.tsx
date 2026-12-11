@@ -113,6 +113,7 @@ describe("scan detail · an engine stopped at its time limit", () => {
         detail: "stopped at its 900 s time limit, 62% through its requests — what it found is kept",
         refused: 3,
         refused_example: "app.example:43800 — port 43800 on app.example is not in the project scope",
+        confined: true,
       },
     },
   };
@@ -169,6 +170,7 @@ describe("scan detail · an engine stopped at its time limit", () => {
     expect(screen.getByText(/3 out-of-scope connections blocked by the scope proxy/)).toHaveTextContent(
       "app.example:43800",
     );
+    expect(screen.getByText("Started in a network of its own: its only way out was the scope proxy.")).toBeInTheDocument();
     // Opening the details does not filter the request log to the check.
     expect(within(dialog).getByRole("button", { name: "Nuclei" })).toHaveAttribute("aria-pressed", "false");
   });

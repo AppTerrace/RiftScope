@@ -43,7 +43,7 @@ import yaml
 from app import workdirs
 from app.config import get_settings
 from app.enums import Confidence, ScanEngine, Severity
-from app.scanning import nuclei_screen, zap, zap_rules
+from app.scanning import engine_hold, nuclei_screen, zap, zap_rules
 from app.scanning import settings as scan_settings
 from app.scanning.normalize import RawFinding, canonical_cves
 from app.scanning.policy import scope_ports
@@ -144,6 +144,10 @@ class EngineResult:
     # What the engine noted that is no finding (ZAP's informational alerts),
     # each kind once with how many places: kept with the run's coverage.
     noted: tuple[str, ...] = ()
+    # The engine was started in a network of its own, whose only way out was
+    # the scope proxy (app/scanning/engine_hold.py). False: it was told to
+    # use the proxy and not made to.
+    confined: bool = False
 
 
 class Addresses(list[str]):
@@ -643,20 +647,28 @@ class NucleiEngine(Engine):
                 with open(targets_file, "w", encoding="utf-8") as fh:
                     fh.write("\n".join([base_url, *extra]) + "\n")
             headers_file, unsendable = _write_headers(work, auth_headers, user_agent)
+            command = self.command(
+                base_url,
+                proxy_url,
+                library,
+                headers_file,
+                rate_limit,
+                targets_file,
+                request_timeout=request_timeout,
+                severities=severities,
+                allow_intrusive=allow_unsafe_methods,
+                raw=raw,
+            )
+            try:
+                # In a network of its own where the host allows it: what
+                # Nuclei sends past its proxy then goes nowhere.
+                argv = engine_hold.command(command, proxy_url)
+            except engine_hold.Unavailable as e:
+                return EngineResult(self.engine, True, [], f"not run — {e}", **held)
+            confined = argv is not command
             try:
                 proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
-                    self.command(
-                        base_url,
-                        proxy_url,
-                        library,
-                        headers_file,
-                        rate_limit,
-                        targets_file,
-                        request_timeout=request_timeout,
-                        severities=severities,
-                        allow_intrusive=allow_unsafe_methods,
-                        raw=raw,
-                    ),
+                    argv,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     # Nothing to read: Nuclei takes targets from a standard
@@ -739,6 +751,7 @@ class NucleiEngine(Engine):
             errors=stats.get("errors"),
             incomplete="; ".join(gaps),
             exchanges=tuple(output.exchanges),
+            confined=confined,
             **ran,
             **held,
         )
@@ -1042,16 +1055,24 @@ class ZapEngine(Engine):
             # may take it before this one asks. ZAP then stops at once and
             # says so; it is started once more, with another port.
             for attempt in (1, 2):
+                command = self.command(
+                    proxy_url,
+                    home,
+                    plan_path,
+                    port=zap.free_port(),
+                    user_agent=user_agent,
+                    rate_limit=rate_limit,
+                )
+                try:
+                    # In a network of its own where the host allows it: an
+                    # add-on that connects by itself then reaches nothing.
+                    argv = engine_hold.command(command, proxy_url)
+                except engine_hold.Unavailable as e:
+                    return EngineResult(self.engine, True, [], f"not run — {e}")
+                confined = argv is not command
                 try:
                     proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
-                        self.command(
-                            proxy_url,
-                            home,
-                            plan_path,
-                            port=zap.free_port(),
-                            user_agent=user_agent,
-                            rate_limit=rate_limit,
-                        ),
+                        argv,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                         stdin=subprocess.DEVNULL,
@@ -1145,6 +1166,7 @@ class ZapEngine(Engine):
             stopped == "timeout",
             incomplete=incomplete,
             noted=tuple(zap.noted(report or "", base_url)) if written else (),
+            confined=confined,
         )
 
 

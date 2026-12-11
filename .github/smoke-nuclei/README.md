@@ -30,6 +30,12 @@ scope proxy that allows the server and nothing else, and fails unless:
   `"matcher-status": false` and what the target answered — which is how a
   retest tells "gone" from "the target was not answering".
 
+Where the host allows the engine hold (`api/app/scanning/engine_hold.py`), the
+check also fails unless each run above was started in a cell, and unless a
+template with a `tcp:` block, run without the screen, reaches a listener
+inside the cell and nothing at a listener outside it. Where the host does not
+allow it, the check says so and goes on.
+
 A failure here is about Nuclei's behaviour, not about the screen. The options
 in `NucleiEngine.command` and what the screen expects Nuclei to load were
 tried against Nuclei 3.11.1; this is what says so again when the pinned

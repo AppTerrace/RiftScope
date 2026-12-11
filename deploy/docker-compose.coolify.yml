@@ -101,6 +101,9 @@ services:
       # mean the same as in the repository's compose.yaml and .env.example.
       # The scan's browser: auto | required | off (see security_opt above).
       RS_RENDER_SANDBOX: "${RS_RENDER_SANDBOX:-auto}"
+      # Nuclei and ZAP in a network whose only way out is the scope proxy:
+      # auto | required | off (the same condition as the browser's sandbox).
+      RS_ENGINE_HOLD: "${RS_ENGINE_HOLD:-auto}"
       RS_RENDER_NO_SANDBOX: "${RS_RENDER_NO_SANDBOX:-false}"
       # Single sign-on (OpenID Connect).
       RS_OIDC_ISSUER: "${RS_OIDC_ISSUER:-}"

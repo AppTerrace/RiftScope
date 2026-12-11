@@ -170,6 +170,17 @@ class Settings(BaseSettings):
     # The older switch: true means "off" above, whatever render_sandbox says.
     render_no_sandbox: bool = False
 
+    # ── Engines (app/scanning/engine_hold.py) ───────────────────────────────
+    # Nuclei and ZAP are told to send everything through the scope proxy.
+    # "auto" (the default) also starts them in a network namespace of their
+    # own, whose only way out is that proxy, where the host lets an ordinary
+    # user make user namespaces (the condition of the browser's sandbox:
+    # deploy/seccomp-chromium.json), and as before where it does not; the
+    # system check says which. "required" never starts an engine outside
+    # one: where the host refuses, the engine does not run and the scan says
+    # so. "off" does not try.
+    engine_hold: Literal["auto", "required", "off"] = "auto"
+
     # ── Scan execution ──────────────────────────────────────────────────────
     # Where approved scans run. "embedded": in threads of the API process (the
     # single-process default). "external": the API only queues them and a

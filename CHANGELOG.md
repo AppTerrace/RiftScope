@@ -7,6 +7,20 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **Nuclei and ZAP are held to the scope proxy.** Each is started in a
+  network of its own that holds a loopback interface and nothing else; its
+  only way out is the scope proxy, so a request an engine sends by itself
+  (a template that opens its own socket, over IPv4 or IPv6) reaches nothing.
+  It needs a host that allows user namespaces, as the browser's sandbox does
+  (`RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json`). Admin → System
+  check has a row for it, and a scan's details say of each engine run that
+  it was started that way. `RS_ENGINE_HOLD`: `auto` (the default; where the
+  host refuses, the engines run as before and the system check warns),
+  `required` (they do not run without it) or `off`.
+  **When upgrading**: nothing to do where `RS_SECCOMP_PROFILE` names
+  `deploy/seccomp-chromium.json`; the engines are then held from the first
+  scan. Without the profile nothing changes but a warning in the system
+  check.
 - **Agent access.** An assistant that speaks the Model Context Protocol can
   connect to `/api/mcp` with a personal API token, read what its owner may
   read, and prepare a scan plan, a proposal or a draft of a finding, each of

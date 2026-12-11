@@ -576,6 +576,8 @@ export interface Scan {
       /** Connections an engine tried outside the scope, which the scope proxy refused (count, and the first). */
       refused?: number;
       refused_example?: string;
+      /** An engine that was started in a network of its own, whose only way out was the scope proxy. */
+      confined?: boolean;
       /** Templates an engine left out on purpose, in a sentence: it ran all it was allowed to. */
       held_back?: string;
       /** What an engine said that is no finding: ZAP's informational alerts, each kind once

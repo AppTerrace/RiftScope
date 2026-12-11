@@ -893,6 +893,9 @@ def _run_engines(
             # the engine speaking.
             "cut_short": any(m in result.detail for m in _ENGINE_CUT_SHORT),
         }
+        if result.confined:
+            # Started in a network whose only way out was the scope proxy.
+            entry["confined"] = True
         report[tc.value] = entry
         if crashed:
             entry["failed"] = True

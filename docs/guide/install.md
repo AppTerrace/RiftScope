@@ -88,6 +88,17 @@ Chromium keep its sandbox. Where a host still refuses it, the browser runs
 without the sandbox and the system check says so. `RS_RENDER_SANDBOX=required`
 forbids that; scans then say that their browser did not start.
 
+### Nuclei and ZAP are held to the scope proxy
+
+Nuclei and ZAP are told to send everything through RiftScope's scope proxy,
+which refuses what is out of scope. With the same Docker profile they are
+also started in a network of their own, whose only way out is that proxy, so
+a request an engine sends by itself reaches nothing. The system check row
+*Engines held to the scope proxy* says whether this is in force. Where a host
+refuses it, the engines run as before and the row is a warning;
+`RS_ENGINE_HOLD=required` forbids that, and scans then say that the engine
+did not run.
+
 ## Then
 
 - **License.** Without one RiftScope runs as Community (2 tester seats, 5
