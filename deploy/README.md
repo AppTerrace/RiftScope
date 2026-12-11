@@ -672,9 +672,14 @@ From the directory the stack is started from:
 deploy/backup.sh /srv/backups
 ```
 
-It writes `/srv/backups/riftscope-<UTC time>/` with `database.dump`
-(`pg_dump`, custom format), `content.tar.gz` and a `MANIFEST` (version,
-database revision, checksums), and checks that the dump can be read back.
+It writes `/srv/backups/riftscope-<UTC time>/` with `database.dump.enc`
+(`pg_dump`, custom format), `content.tar.gz.enc` and a `MANIFEST` (version,
+database revision, the data key's identifier, checksums), and checks that
+both can be read back. The two files are encrypted by the api container
+under a key derived from the data key before they reach the backup
+directory; the checksums are of the encrypted files. `--plain` after the
+directory writes `database.dump` and `content.tar.gz` unencrypted, as
+before, for a destination that encrypts by itself.
 Scans may run meanwhile: the dump is one consistent moment, and a scan running
 at that moment is restored as one that was interrupted. Run it on a schedule
 (cron) and copy the directory off the host.
@@ -695,9 +700,12 @@ backup was taken under — the same installation, or a new one on another host:
 deploy/restore.sh /srv/backups/riftscope-20261126T093516Z --yes
 ```
 
-It **replaces** what is there: it checks the checksums, stops the api (and the
-worker), empties the database and loads the dump, replaces the content volume,
-and starts them again. The api applies the migrations a newer version adds. A
+It **replaces** what is there: it checks the checksums and, for an encrypted
+backup, that this installation holds its data key and that both files
+decrypt from end to end; only then it stops the api (and the worker), empties
+the database and loads the dump, replaces the content volume, and starts
+them again. A backup from before backups were encrypted (`database.dump`,
+`content.tar.gz`) restores as it always did. The api applies the migrations a newer version adds. A
 backup from a *newer* version than the images that run is refused. Afterwards,
 sign in and open **Admin → System check**.
 
