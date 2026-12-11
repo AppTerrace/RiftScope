@@ -16,10 +16,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app import audit, crypto
-from app.deps import CurrentUser, DbSession, client_ip, require
+from app.deps import DbSession, client_ip, require, require_any
 from app.entitlements import Feature, require_feature
 from app.models import Finding, FindingIssueLink, TrackerConnection, User
-from app.rbac import Permission, has_permission
+from app.rbac import Permission
 from app.scoping import get_project_or_404, get_target_or_404
 from app.trackers import service
 from app.trackers.base import TrackerError
@@ -28,6 +28,9 @@ router = APIRouter(tags=["issue trackers"])
 
 Manager = Annotated[User, Depends(require(Permission.PROJECTS_MANAGE))]
 Triager = Annotated[User, Depends(require(Permission.FINDINGS_TRIAGE))]
+TrackerReader = Annotated[
+    User, Depends(require_any(Permission.PROJECTS_MANAGE, Permission.FINDINGS_TRIAGE))
+]
 Reader = Annotated[User, Depends(require(Permission.FINDINGS_READ))]
 
 
@@ -144,17 +147,9 @@ def _get_finding(db: DbSession, user: User, finding_id: uuid.UUID) -> Finding:
 
 
 @router.get("/projects/{project_id}/tracker", response_model=TrackerOut | None)
-def get_tracker(project_id: uuid.UUID, user: CurrentUser, db: DbSession) -> TrackerOut | None:
+def get_tracker(project_id: uuid.UUID, user: TrackerReader, db: DbSession) -> TrackerOut | None:
     """The project's tracker connection (no token), or null. For the people who
     manage it or file issues through it."""
-    if not (
-        has_permission(user.role, Permission.PROJECTS_MANAGE)
-        or has_permission(user.role, Permission.FINDINGS_TRIAGE)
-    ):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            f"Missing permission: {Permission.PROJECTS_MANAGE} or {Permission.FINDINGS_TRIAGE}",
-        )
     get_project_or_404(db, user, project_id)
     conn = service.connection_for(db, project_id)
     return _tracker_out(db, conn) if conn is not None else None

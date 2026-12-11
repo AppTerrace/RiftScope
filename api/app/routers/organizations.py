@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app import audit
-from app.deps import CurrentUser, DbSession, client_ip, require
+from app.deps import DbSession, client_ip, require, require_any
 from app.entitlements import Limit, assert_limit
 from app.models import Organization, User
 from app.rbac import Permission
@@ -17,18 +17,12 @@ from app.serializers import org_out
 router = APIRouter(prefix="/organizations", tags=["organizations"])
 
 OrgManager = Annotated[User, Depends(require(Permission.ORGS_MANAGE))]
+# Project readers may need the list to make sense of projects.
+OrgReader = Annotated[User, Depends(require_any(Permission.ORGS_MANAGE, Permission.PROJECTS_READ))]
 
 
 @router.get("", response_model=list[OrganizationOut])
-def list_orgs(user: CurrentUser, db: DbSession) -> list[OrganizationOut]:
-    # Project readers may need the org list to make sense of projects.
-    from app.rbac import has_permission
-
-    if not (
-        has_permission(user.role, Permission.ORGS_MANAGE)
-        or has_permission(user.role, Permission.PROJECTS_READ)
-    ):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission: projects:read")
+def list_orgs(user: OrgReader, db: DbSession) -> list[OrganizationOut]:
     # The sample project's organization is no client: it is not listed.
     stmt = select(Organization).where(Organization.is_sample.is_(False)).order_by(Organization.name)
     if not is_restricted(user):
