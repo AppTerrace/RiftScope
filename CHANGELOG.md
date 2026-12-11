@@ -1153,6 +1153,8 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **react-router 7.18.7.** The web app's router is updated from 7.18.4,
+  for which the package audit listed two high advisories, fixed in 7.18.5.
 - **A scan no longer goes through an outbound proxy it was not told to
   use.** Where the environment of the process that scans names a proxy for a
   target (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`), the proxy looks the
