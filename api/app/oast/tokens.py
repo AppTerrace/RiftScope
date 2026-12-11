@@ -20,6 +20,7 @@ import re
 import secrets
 from urllib.parse import urlsplit
 
+from app import keys
 from app.config import get_settings
 
 RANDOM_CHARS = 20
@@ -35,8 +36,7 @@ _ZONE = re.compile(rf"^(?=.{{1,150}}$){_LABEL}(?:\.{_LABEL})+$")
 
 
 def _key() -> bytes:
-    secret = get_settings().secret_key.encode("utf-8")
-    return hmac.new(secret, b"riftscope-oast-v1", hashlib.sha256).digest()
+    return keys.callback_key().material
 
 
 def _sign(random_part: str) -> str:

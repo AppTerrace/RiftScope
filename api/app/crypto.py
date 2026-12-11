@@ -1,54 +1,82 @@
-"""Symmetric encryption for secrets stored at rest (target scan credentials).
+"""Symmetric encryption for the secrets stored in the database.
 
-Target auth secrets — a bearer token, a session cookie, an API key, a login
-password — are encrypted before they touch the database and only decrypted in
-the worker that performs the login. The key is derived from the application
-``secret_key`` (the same value that already protects sessions) via HKDF, so no
-new secret has to be provisioned; rotating ``RS_SECRET_KEY`` rotates this key
-too (and, like sessions, invalidates anything encrypted under the old one).
+A target's sign-in secret, a notification channel's, a tracker's token, the
+model's API key, a second factor's seed: each is encrypted before it touches
+the database. The key is the installation's data key (app/keys.py): its own
+secret, ``RS_DATA_KEY``, or, where that is not set, one derived from
+``RS_SECRET_KEY`` as before the two were separate.
 
-Fernet gives us authenticated encryption (AES-128-CBC + HMAC-SHA256) with a
+Fernet gives authenticated encryption (AES-128-CBC + HMAC-SHA256) with a
 versioned token format, so a tampered or truncated ciphertext fails closed.
+
+What is stored names the key it was encrypted under::
+
+    rsk1.<key identifier>.<Fernet token>
+
+so that a changed key can be told from a damaged ciphertext, and what still
+depends on an earlier key can be counted and written again
+(``python -m app.keys status`` and ``rotate``). A ciphertext from before
+keys had identifiers is a bare Fernet token; it is tried against every key
+this process holds.
 """
 
 from __future__ import annotations
 
-import base64
 import json
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from app.config import get_settings
+from app import keys
 
-# A fixed, non-secret context label so the derived key is specific to this use
-# and can't be confused with a key derived for some other purpose later.
-_INFO = b"riftscope.target-auth.v1"
+_ENVELOPE = b"rsk1"
+# A ciphertext that names no key (written before keys had identifiers).
+UNNAMED = ""
 
 
 class SecretDecryptError(Exception):
-    """Raised when a stored secret cannot be decrypted (wrong/rotated key or
-    tampered ciphertext)."""
+    """Raised when a stored secret cannot be decrypted (a key this process
+    does not hold, or a tampered ciphertext)."""
 
 
-def _fernet() -> Fernet:
-    secret = get_settings().secret_key.encode("utf-8")
-    hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_INFO)
-    key = base64.urlsafe_b64encode(hkdf.derive(secret))
-    return Fernet(key)
+def key_of(token: bytes) -> str:
+    """The identifier of the key ``token`` says it was encrypted under;
+    ``UNNAMED`` for a ciphertext that names none."""
+    return _split(bytes(token))[0]
+
+
+def _split(token: bytes) -> tuple[str, bytes]:
+    if token.startswith(_ENVELOPE + b"."):
+        _, _, rest = token.partition(b".")
+        named, dot, body = rest.partition(b".")
+        if dot and named:
+            return named.decode("ascii", "replace"), body
+    return UNNAMED, token
 
 
 def encrypt_bytes(plaintext: bytes) -> bytes:
-    return _fernet().encrypt(plaintext)
+    key = keys.data_key()
+    sealed = Fernet(key.material).encrypt(plaintext)
+    return _ENVELOPE + b"." + key.id.encode("ascii") + b"." + sealed
 
 
 def decrypt_bytes(token: bytes) -> bytes:
-    try:
-        return _fernet().decrypt(token)
-    except InvalidToken as e:
-        raise SecretDecryptError("stored secret could not be decrypted") from e
+    named, body = _split(bytes(token))
+    held = keys.data_keys()
+    if named != UNNAMED:
+        held = [k for k in held if k.id == named]
+    for key in held:
+        try:
+            return Fernet(key.material).decrypt(body)
+        except InvalidToken:
+            continue
+    raise SecretDecryptError("stored secret could not be decrypted")
+
+
+def is_current(token: bytes) -> bool:
+    """Whether ``token`` is encrypted under the key in use."""
+    held = keys.data_keys()
+    return bool(held) and key_of(token) == held[0].id
 
 
 def encrypt_json(value: dict[str, Any]) -> bytes:

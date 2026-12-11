@@ -156,6 +156,28 @@ def proxy_facts() -> dict[str, Any]:
     }
 
 
+def key_facts() -> dict[str, Any]:
+    """Which keys this process holds, by purpose: identifiers only."""
+    from app import keys
+
+    return {"session": bool(keys.scanner_holds_session_key())}
+
+
+def database_facts() -> dict[str, Any]:
+    """What the database account of this process could do to the accounts
+    (app/dbroles.py): a scanner's should be able to do nothing."""
+    from app import dbroles
+    from app.db import get_sessionmaker
+
+    try:
+        with get_sessionmaker()() as db:
+            role = str(db.execute(text("SELECT current_user")).scalar_one())
+            return {"role": role, "accounts": dbroles.reach(db)["accounts"]}
+    except Exception:
+        log.exception("could not look at the database account's rights")
+        return {}
+
+
 def executor_environment() -> dict[str, Any]:
     """What a scan would find of the host this process runs on. Starts and
     stops Chromium once (a few seconds)."""
@@ -167,6 +189,8 @@ def executor_environment() -> dict[str, Any]:
         "proxy": proxy_facts(),
         "denied": denied_facts(),
         "hold": hold_facts(),
+        "keys": key_facts(),
+        "database": database_facts(),
         "checked_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
@@ -641,6 +665,123 @@ def _audit_forward(db: Session) -> Check:
     )
 
 
+def _keys(db: Session) -> Check:
+    """The keys of this installation, by identifier, and whether what is
+    stored can be read with them (app/keys.py, app/key_rotation.py)."""
+    from app import key_rotation, keys
+
+    label = "Keys"
+    session, data = keys.session_keys(), keys.data_keys()
+    callback = keys.callback_key()
+    found = key_rotation.standing(db)
+    held = (
+        f"Sessions are signed with key {session[0].id}, stored secrets are encrypted under "
+        f"key {data[0].id}, callback tokens are signed with key {callback.id}."
+    )
+    unreadable = found.total[key_rotation.UNREADABLE]
+    earlier = found.total[key_rotation.EARLIER]
+    if unreadable:
+        return Check(
+            "keys",
+            label,
+            PROBLEM,
+            f"{unreadable} stored secret(s) cannot be read with the keys this installation "
+            f"holds (of {found.stored}). {held}",
+            "They were encrypted under an earlier key. List that key in "
+            "RS_DATA_KEY_PREVIOUS and run `python -m app.keys rotate`, or enter those "
+            "secrets again (target sign-ins, channels, trackers, the model's key, second "
+            "factors). `python -m app.keys status` says which tables.",
+        )
+    if earlier:
+        return Check(
+            "keys",
+            label,
+            WARNING,
+            f"{earlier} stored secret(s) are still encrypted under an earlier key (of "
+            f"{found.stored}). {held}",
+            "Run `python -m app.keys rotate` in the API container. A scanner that holds "
+            "only RS_DATA_KEY cannot read them until then.",
+        )
+    shared = [
+        name
+        for name, own in (("RS_DATA_KEY", data[0].own), ("RS_OAST_KEY", callback.own))
+        if not own
+    ]
+    if shared:
+        return Check(
+            "keys",
+            label,
+            WARNING,
+            f"One secret does more than one job: {' and '.join(shared)} "
+            f"{'is' if len(shared) == 1 else 'are'} not set, so RS_SECRET_KEY, which signs "
+            f"sessions, also {'does that work' if len(shared) == 1 else 'does theirs'}. A "
+            "process given one of these keys holds them all.",
+            "Set " + " and ".join(shared) + " to values of their own (openssl rand -hex 32), "
+            'then run `python -m app.keys rotate` (docs/guide/install.md, "Keys").',
+        )
+    more = []
+    if len(session) > 1:
+        more.append(f"{len(session) - 1} earlier session key(s) are still honoured")
+    if len(data) > 1:
+        more.append(
+            f"{len(data) - 1} earlier data key(s) are still held, and nothing is stored "
+            "under them: they can be removed"
+        )
+    return Check("keys", label, OK, held + (" " + "; ".join(more) + "." if more else ""))
+
+
+def _scanner_keys(found: dict[str, Any], where: str, key: str) -> Check:
+    """Whether a scanner could sign a session (it should not hold that key)."""
+    label = "Scanner's keys"
+    if found.get("session"):
+        return Check(
+            key,
+            label,
+            WARNING,
+            "This scanner holds RS_SECRET_KEY, which signs sessions. It runs a browser on "
+            "pages a target wrote: code that ran in it could sign in as anyone.",
+            "Give the scanner RS_DATA_KEY (and RS_OAST_KEY for callbacks) and remove "
+            'RS_SECRET_KEY from its environment (docs/guide/install.md, "Keys").',
+            where=where,
+        )
+    return Check(
+        key,
+        label,
+        OK,
+        "This scanner holds no session key: it cannot sign a session.",
+        where=where,
+    )
+
+
+def _scanner_role(found: dict[str, Any], where: str, key: str) -> Check:
+    """Whether a scanner's database account could change the accounts."""
+    label = "Scanner's database account"
+    role = str(found.get("role") or "its account")
+    held = [str(x) for x in found.get("accounts") or []]
+    if held:
+        shown = ", ".join(held[:4]) + (f" and {len(held) - 4} more" if len(held) > 4 else "")
+        return Check(
+            key,
+            label,
+            WARNING,
+            f"This scanner connects as {role}, which can change accounts, tokens or what "
+            f"vouches for the installation ({shown}). It runs a browser on pages a target "
+            "wrote: code that ran in it could make itself an administrator.",
+            "Give the scanner a role of its own: set RS_WORKER_DB_PASSWORD (the shipped "
+            "stack then makes the role), or `python -m app.dbroles grant-scanner <role>` "
+            '(docs/guide/install.md, "Database accounts for the scanner and the listener").',
+            where=where,
+        )
+    return Check(
+        key,
+        label,
+        OK,
+        f"This scanner connects as {role}, which cannot change an account, an API token, "
+        "the sign-in settings, the license, an authorization record or a checkpoint.",
+        where=where,
+    )
+
+
 def _database_role(db: Session) -> Check:
     """Whether the role this process connects as could rewrite the audit log
     (app/dbroles.py)."""
@@ -835,6 +976,12 @@ def run(db: Session) -> dict[str, Any]:
                 checks.append(_denied(env["denied"], f"worker {e.owner}", f"denied:{e.owner}"))
             if isinstance(env.get("hold"), dict):
                 checks.append(_hold(env["hold"], f"worker {e.owner}", f"hold:{e.owner}"))
+            if isinstance(env.get("keys"), dict):
+                checks.append(_scanner_keys(env["keys"], f"worker {e.owner}", f"keys:{e.owner}"))
+            if isinstance(env.get("database"), dict) and env["database"]:
+                checks.append(
+                    _scanner_role(env["database"], f"worker {e.owner}", f"dbrole:{e.owner}")
+                )
         checks.append(_browser(here["browser"], "API (Test login)", "browser:api"))
         checks.append(_proxy(proxy_facts(), "API (retests, Test login)", "proxy:api"))
         checks.append(_denied(denied_facts(), "API (retests, Test login)", "denied:api"))
@@ -870,6 +1017,7 @@ def run(db: Session) -> dict[str, Any]:
         _updates(),
         _audit_forward(db),
         _audit_checkpoints(db),
+        _keys(db),
         _database_role(db),
         _address(),
         _disk(),

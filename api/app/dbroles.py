@@ -17,8 +17,27 @@ cannot touch a trigger. This module gives that second role its rights
 upgrade) and says which kind of role a connection is (the system check).
 docs/guide/install.md has the steps.
 
-Creating the role and choosing its password is the operator's: this module
+Creating that role and choosing its password is the operator's: ``grant``
 grants, it does not create.
+
+The scanner and the callback listener
+-------------------------------------
+Two more processes connect to the database, and neither needs what the API
+needs. The scanner runs a browser on pages a target wrote; the callback
+listener is reached by the targets themselves. Each gets a role of its own:
+
+- the scanner's (``grant-scanner``) has the application's rights, less the
+  accounts and what vouches for the installation: it cannot change a user,
+  read or write an API token or a recovery code, change how people sign in,
+  change the license, write an authorization record or sign a checkpoint;
+- the listener's (``grant-listener``) reaches the three tables of the
+  out-of-band check and nothing else.
+
+``ensure`` does both for the shipped stack: where the passwords of the two
+roles are given (``RS_WORKER_DB_PASSWORD``, ``RS_CALLBACK_DB_PASSWORD``) and
+this connection may create roles, it creates them or sets their passwords,
+and grants. The API's start command runs it after the migrations. The
+password is hashed here (SCRAM-SHA-256) and only the hash is sent.
 """
 
 from __future__ import annotations
@@ -38,7 +57,30 @@ APPEND_ONLY = ("audit_log", "audit_checkpoints", "authorizations")
 # anything the application does.
 WITHHELD = ("UPDATE", "DELETE", "TRUNCATE", "TRIGGER", "REFERENCES")
 
+# The scanner's role: nothing at all on these…
+SCANNER_NOTHING = ("user_recovery_codes", "api_tokens", "saml_replay")
+# …and read only on these. (The audit log it reads and appends to, as the
+# application does: it writes what a scan did.)
+SCANNER_READ_ONLY = (
+    "users",
+    "sign_in_settings",
+    "agent_access_settings",
+    "license_records",
+    "authorizations",
+    "audit_checkpoints",
+)
+# The callback listener's role: these rights and no other.
+LISTENER = {
+    "oob_hits": "SELECT, INSERT, DELETE",
+    "oob_probes": "SELECT, DELETE",
+    "oob_listener": "SELECT, INSERT, UPDATE",
+}
+LISTENER_SEQUENCE = "oob_hits_id_seq"
+
+APPLICATION, SCANNER, LISTENER_KIND = "application", "scanner", "listener"
+
 _ROLE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+_SCRAM = re.compile(r"^SCRAM-SHA-256\$[0-9]+:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$")
 
 
 class RoleError(ValueError):
@@ -78,9 +120,44 @@ def statements(role: str) -> list[str]:
     ]
 
 
-def grant(db: Session, role: str) -> None:
-    """Give ``role`` the application's rights. Run as the owner of the tables.
-    The caller commits."""
+def scanner_statements(role: str) -> list[str]:
+    """What gives ``role`` the scanner's rights: the application's, less the
+    accounts and what vouches for the installation."""
+    r = _quoted(role)
+    nothing = ", ".join(SCANNER_NOTHING)
+    read_only = ", ".join(SCANNER_READ_ONLY)
+    return [
+        *statements(role),
+        f"REVOKE ALL ON {nothing} FROM {r}",
+        f"REVOKE ALL ON {read_only} FROM {r}",
+        f"GRANT SELECT ON {read_only} TO {r}",
+    ]
+
+
+def listener_statements(role: str) -> list[str]:
+    """What leaves ``role`` with the callback listener's rights and no other.
+    Run again after an upgrade, it takes away whatever a default gave it."""
+    r = _quoted(role)
+    return [
+        f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {r}",
+        f"REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {r}",
+        f"GRANT USAGE ON SCHEMA public TO {r}",
+        *(f"GRANT {rights} ON {table} TO {r}" for table, rights in LISTENER.items()),
+        f"GRANT USAGE, SELECT ON SEQUENCE {LISTENER_SEQUENCE} TO {r}",
+    ]
+
+
+_STATEMENTS = {
+    APPLICATION: statements,
+    SCANNER: scanner_statements,
+    LISTENER_KIND: listener_statements,
+}
+
+
+def grant(db: Session, role: str, kind: str = APPLICATION) -> None:
+    """Give ``role`` the rights of its kind: the application's, the scanner's
+    or the callback listener's. Run as the owner of the tables. The caller
+    commits."""
     quoted = _quoted(role)
     me = db.execute(text("SELECT current_user")).scalar_one()
     if role == me:
@@ -98,8 +175,49 @@ def grant(db: Session, role: str) -> None:
         )
     if found.rolsuper:
         raise RoleError(f"{role} is a superuser: no grant or trigger holds for it.")
-    for statement in statements(role):
+    for statement in _STATEMENTS[kind](role):
         db.execute(text(statement))
+
+
+def _may_create_roles(db: Session) -> bool:
+    return bool(
+        db.execute(
+            text("SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user")
+        ).scalar()
+    )
+
+
+def _verifier(db: Session, role: str, password: str) -> str:
+    """The SCRAM-SHA-256 verifier of ``password``, made on this side of the
+    connection: the password itself is never part of a statement."""
+    raw = db.connection().connection.driver_connection
+    made = raw.pgconn.encrypt_password(  # type: ignore[union-attr]
+        password.encode("utf-8"), role.encode("utf-8"), b"scram-sha-256"
+    ).decode("ascii")
+    if not _SCRAM.match(made):
+        raise RoleError("The database driver did not return a SCRAM-SHA-256 verifier.")
+    return made
+
+
+def ensure(db: Session, role: str, password: str, kind: str) -> str:
+    """Create ``role`` with ``password``, or set its password, and give it
+    the rights of its kind. Returns what was done, in a word. The caller
+    commits."""
+    quoted = _quoted(role)
+    if not _may_create_roles(db):
+        raise RoleError(
+            "This connection may not create roles. As a database administrator: "
+            f"CREATE ROLE {quoted} LOGIN PASSWORD '...'; then "
+            f"python -m app.dbroles grant-{kind} {role}"
+        )
+    exists = db.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": role}).first()
+    verifier = _verifier(db, role, password)
+    verb = "ALTER" if exists else "CREATE"
+    # exec_driver_sql: the verifier holds ``:`` and ``$``, which are not
+    # parameters. It matched _SCRAM above, so it holds no quote.
+    db.connection().exec_driver_sql(f"{verb} ROLE {quoted} LOGIN PASSWORD '{verifier}'")
+    grant(db, role, kind)
+    return "updated" if exists else "created"
 
 
 @dataclass
@@ -146,25 +264,104 @@ def standing(db: Session) -> Standing:
     return out
 
 
+def reach(db: Session) -> dict[str, list[str]]:
+    """What the role of this connection can do that a scanner's or a
+    listener's role should not: ``accounts`` (the tables a scanner must not
+    write, with the right held) and ``beyond`` (tables other than the
+    listener's three that it can read)."""
+    accounts: list[str] = []
+    for table in (*SCANNER_NOTHING, *SCANNER_READ_ONLY):
+        for privilege in ("INSERT", "UPDATE", "DELETE"):
+            if db.execute(
+                text("SELECT has_table_privilege(current_user, :t, :p)"),
+                {"t": table, "p": privilege},
+            ).scalar():
+                accounts.append(f"{table}: {privilege}")
+                break
+    beyond = [
+        str(name)
+        for name in db.execute(
+            text(
+                "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() "
+                "AND has_table_privilege(current_user, "
+                "quote_ident(schemaname) || '.' || quote_ident(tablename), 'SELECT') "
+                "ORDER BY tablename"
+            )
+        ).scalars()
+        if name not in LISTENER
+    ]
+    return {"accounts": accounts, "beyond": beyond}
+
+
+_SAYS = {
+    APPLICATION: "may read and write rows, and only read and append on "
+    + ", ".join(APPEND_ONLY)
+    + ".",
+    SCANNER: "has the scanner's rights: the application's, without writing accounts, "
+    "sign-in settings, the license, authorization records or checkpoints, and without "
+    "any access to API tokens and recovery codes.",
+    LISTENER_KIND: "reaches the callback tables (" + ", ".join(LISTENER) + ") and nothing else.",
+}
+_COMMANDS = {"grant": APPLICATION, "grant-scanner": SCANNER, "grant-listener": LISTENER_KIND}
+USAGE = (
+    "usage: python -m app.dbroles grant <application-role>\n"
+    "       python -m app.dbroles grant-scanner <scanner-role>\n"
+    "       python -m app.dbroles grant-listener <listener-role>\n"
+    "       python -m app.dbroles ensure"
+)
+
+
+def _ensure_from_settings(db: Session) -> list[str]:
+    """What ``ensure`` did, a line per role. Never raises for a role it
+    could not make: the API starts all the same, and the line says why."""
+    settings = get_settings()
+    out: list[str] = []
+    wanted = (
+        (settings.worker_db_role, settings.worker_db_password, SCANNER),
+        (settings.callback_db_role, settings.callback_db_password, LISTENER_KIND),
+    )
+    may_create = _may_create_roles(db)
+    for role, password, kind in wanted:
+        if not password.strip():
+            continue  # not asked for: a stack without that process
+        exists = db.execute(
+            text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": role.strip()}
+        ).first()
+        if exists and not may_create:
+            continue  # made by a database administrator, who also grants
+        try:
+            done = ensure(db, role.strip(), password.strip(), kind)
+            db.commit()
+            out.append(f"{kind}: role {role} {done}. It {_SAYS[kind]}")
+        except RoleError as e:
+            db.rollback()
+            out.append(f"{kind}: {e}")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if len(args) != 2 or args[0] != "grant":
-        print("usage: python -m app.dbroles grant <application-role>", file=sys.stderr)
+    ensure_all = args == ["ensure"]
+    if not ensure_all and (len(args) != 2 or args[0] not in _COMMANDS):
+        print(USAGE, file=sys.stderr)
         return 2
     settings = get_settings()
     engine = create_engine(settings.migration_database_url or settings.database_url)
     try:
         with Session(engine) as db:
-            grant(db, args[1])
+            if ensure_all:
+                for line in _ensure_from_settings(db):
+                    print(line)
+                return 0
+            kind = _COMMANDS[args[0]]
+            grant(db, args[1], kind)
             db.commit()
     except RoleError as e:
         print(str(e), file=sys.stderr)
         return 1
     finally:
         engine.dispose()
-    print(
-        f"{args[1]} may read and write rows, and only read and append on {', '.join(APPEND_ONLY)}."
-    )
+    print(f"{args[1]} {_SAYS[kind]}")
     return 0
 
 

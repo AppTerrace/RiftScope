@@ -117,6 +117,8 @@ jobs:
           echo "RS_ADMIN_PASSWORD=ci-admin-password-123" >> .env
           echo "RS_DB_PASSWORD=ci-db-$(openssl rand -hex 16)" >> .env
           echo "RS_MOBSF_API_KEY=ci-mobsf-$(openssl rand -hex 16)" >> .env
+          echo "RS_DATA_KEY=ci-data-$(openssl rand -hex 16)" >> .env
+          echo "RS_WORKER_DB_PASSWORD=ci-worker-$(openssl rand -hex 16)" >> .env
           # As .env.example has it: the profile that lets Chromium keep its sandbox.
           echo "RS_SECCOMP_PROFILE=./deploy/seccomp-chromium.json" >> .env
           docker compose up -d --build

@@ -35,9 +35,32 @@ class Settings(BaseSettings):
     # (app/dbroles.py; docs/guide/install.md). Unset: the same as above. Give
     # it only to the step that runs the migrations, not to the API or worker.
     migration_database_url: str = ""
+    # The roles the scanner and the callback listener connect as, and their
+    # passwords (app/dbroles.py, "ensure"). Only the step that runs after the
+    # migrations reads these: it makes the two roles, or sets their passwords,
+    # and gives each the rights it needs and no more. A password left unset:
+    # no role is made for that process.
+    worker_db_role: str = "riftscope_worker"
+    worker_db_password: str = ""
+    callback_db_role: str = "riftscope_callback"
+    callback_db_password: str = ""
 
-    # Session signing. MUST be overridden outside development.
+    # Session signing. MUST be overridden outside development. Only the API
+    # needs it (app/keys.py says which process needs which key).
     secret_key: str = "dev-insecure-change-me"  # noqa: S105  (rejected in production)
+    # Session keys replaced since, separated by commas: a session signed with
+    # one is honoured until it expires. Remove an entry a day after the change.
+    secret_key_previous: str = ""
+    # Encrypts the secrets stored in the database. Unset: derived from
+    # ``secret_key``, as before the two were separate. The API and the scanner
+    # need it. After setting or changing it: python -m app.keys rotate.
+    data_key: str = ""
+    # Data keys replaced since, separated by commas: what they encrypted is
+    # still read, until ``python -m app.keys rotate`` has written it again.
+    data_key_previous: str = ""
+    # Signs the tokens of the out-of-band check. Unset: derived from
+    # ``secret_key``. The callback listener needs this key and no other.
+    oast_key: str = ""
     session_cookie: str = "rs_session"
     session_ttl_minutes: int = 60 * 8
     # Whether the session cookies carry ``Secure``. Left unset, it follows the

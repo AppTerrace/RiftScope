@@ -31,7 +31,23 @@ services:
       - seccomp=${RS_SECCOMP_PROFILE:-builtin}
     environment:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:?set RS_DB_PASSWORD in .env}@db:5432/riftscope
+      # One key per purpose (docs/guide/install.md, "Keys"). This one signs
+      # sessions; only the api holds it.
       RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
+      RS_SECRET_KEY_PREVIOUS: ${RS_SECRET_KEY_PREVIOUS:-}
+      # Encrypts the secrets stored in the database; the worker holds it too.
+      # After setting or changing it:
+      #   docker compose exec api python -m app.keys rotate
+      RS_DATA_KEY: ${RS_DATA_KEY:?set RS_DATA_KEY in .env (openssl rand -hex 32), then run - docker compose exec api python -m app.keys rotate}
+      RS_DATA_KEY_PREVIOUS: ${RS_DATA_KEY_PREVIOUS:-}
+      # Signs the tokens of the out-of-band check; the worker and the
+      # callback listener hold it too. Needed with RS_OAST_PUBLIC_URL.
+      RS_OAST_KEY: ${RS_OAST_KEY:-}
+      # The database accounts of the worker and the callback listener. The
+      # api makes them when it starts (python -m app.dbroles ensure): each
+      # reaches what its process needs and no more.
+      RS_WORKER_DB_PASSWORD: ${RS_WORKER_DB_PASSWORD:?set RS_WORKER_DB_PASSWORD in .env (openssl rand -hex 24)}
+      RS_CALLBACK_DB_PASSWORD: ${RS_CALLBACK_DB_PASSWORD:-}
       # Production unless said otherwise: the development modes accept a short
       # secret key and, when asked, the vendor key whose private half is public.
       RS_ENV: ${RS_ENV:-production}
@@ -161,10 +177,13 @@ services:
   # The scanner: claims approved scans from the database and runs them, fires
   # due schedules, and runs the deep analysis of uploaded APKs (MobSF, jadx and
   # apktool, the AI review). Same image as the api, another command. It needs
-  # what the api has to do that work: the database, the secret key (it decrypts
-  # stored target credentials), the content volume, a way to the authorized
-  # targets (the default network) and to MobSF. See deploy/README.md, "Running
-  # scans in a separate worker".
+  # the database, the data key (it decrypts stored target credentials), the
+  # content volume, a way to the authorized targets (the default network) and
+  # to MobSF. It runs a browser on pages a target wrote, so it is given less
+  # than the api: no session key (it cannot sign anyone in), and a database
+  # account of its own that cannot change accounts, API tokens, the license
+  # or an authorization record. See deploy/README.md, "Running scans in a
+  # separate worker".
   worker:
     build: ./api
     command: ["python", "-m", "app.worker"]
@@ -184,10 +203,14 @@ services:
     security_opt:
       - seccomp=${RS_SECCOMP_PROFILE:-builtin}
     environment:
-      RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:?set RS_DB_PASSWORD in .env}@db:5432/riftscope
-      RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
+      # The worker's own account (app/dbroles.py); the api makes it.
+      RS_DATABASE_URL: postgresql+psycopg://riftscope_worker:${RS_WORKER_DB_PASSWORD:?set RS_WORKER_DB_PASSWORD in .env (openssl rand -hex 24)}@db:5432/riftscope
+      # No RS_SECRET_KEY here: the worker cannot sign a session.
+      RS_DATA_KEY: ${RS_DATA_KEY:?set RS_DATA_KEY in .env (openssl rand -hex 32)}
+      RS_DATA_KEY_PREVIOUS: ${RS_DATA_KEY_PREVIOUS:-}
+      RS_OAST_KEY: ${RS_OAST_KEY:-}
       # Production unless said otherwise: the development modes accept a short
-      # secret key and, when asked, the vendor key whose private half is public.
+      # key and, when asked, the vendor key whose private half is public.
       RS_ENV: ${RS_ENV:-production}
       # The vendor's public key, when the image has none built in
       # (api/vendor-keys). Unset, RiftScope runs as Community.
@@ -303,16 +326,21 @@ services:
   # with RS_OAST_PUBLIC_URL set to its address as the targets see it (e.g.
   # http://10.20.0.5:8787). It serves nothing: every request gets the same two
   # bytes, and only a request for a token this installation made is written
-  # down. It needs the database and the secret key (to recognise its tokens),
-  # and no way to the targets.
+  # down. It is given the least of all: the callback tokens' key and no other
+  # (it does not start if it finds the session key or the data key in its
+  # environment), and a database account that reaches the three callback
+  # tables and nothing else. Set RS_OAST_KEY and RS_CALLBACK_DB_PASSWORD in
+  # .env before starting it.
   callback:
     build: ./api
     command: ["python", "-m", "app.oast"]
     profiles: ["callback"]
     restart: unless-stopped
     environment:
-      RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:?set RS_DB_PASSWORD in .env}@db:5432/riftscope
-      RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
+      # Not ":?": compose reads this service's lines even when its profile is
+      # off. The listener says what is missing when it starts.
+      RS_DATABASE_URL: postgresql+psycopg://riftscope_callback:${RS_CALLBACK_DB_PASSWORD:-}@db:5432/riftscope
+      RS_OAST_KEY: ${RS_OAST_KEY:-}
       RS_ENV: ${RS_ENV:-production}
       RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
       RS_OAST_PORT: "8787"

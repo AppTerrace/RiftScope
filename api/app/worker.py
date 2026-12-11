@@ -43,7 +43,7 @@ import signal
 import threading
 import time
 
-from app import workdirs
+from app import keys, workdirs
 from app.apk import pipeline
 from app.config import get_settings
 from app.db import get_sessionmaker
@@ -110,10 +110,16 @@ def main() -> None:
     # …which would have the HTTP library log every request's address, a
     # credential in it included (app/logquiet.py).
     quiet_http_libraries()
-    # The same key the API refuses to start on: it decrypts the stored target
-    # credentials this process uses.
-    if problem := get_settings().secret_key_problem:
+    # The scanner reads the stored target credentials with the data key, and
+    # signs callback tokens. It needs no session key (app/keys.py).
+    if problem := keys.scanner_problem():
         raise SystemExit(f"{problem}. Generate one with: openssl rand -hex 32")
+    if keys.scanner_holds_session_key():
+        logging.getLogger("riftscope").warning(
+            "The scanner was given RS_SECRET_KEY, which signs sessions. It runs a browser on "
+            "pages a target wrote and does not need that key: give it RS_DATA_KEY (and "
+            "RS_OAST_KEY for callbacks) instead, and remove RS_SECRET_KEY from its environment"
+        )
     if problem := get_settings().scan_executor_problem:
         raise SystemExit(problem)
     if warning := get_settings().database_password_warning:

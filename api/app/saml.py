@@ -58,6 +58,7 @@ from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app import keys
 from app.config import get_settings
 from app.models import SamlReplay
 
@@ -207,15 +208,13 @@ def issue_state(response: Response, request_id: str) -> None:
     brings back."""
     settings = get_settings()
     now = datetime.now(UTC)
-    token = jwt.encode(
+    token = keys.sign_note(
         {
             "rid": request_id,
             "aud": _STATE_AUDIENCE,
             "iat": now,
             "exp": now + timedelta(minutes=STATE_MINUTES),
-        },
-        settings.secret_key,
-        algorithm="HS256",
+        }
     )
     response.set_cookie(
         STATE_COOKIE,
@@ -235,10 +234,8 @@ def read_state(request: Request) -> str | None:
     if not token or len(token) > 2000:
         return None
     try:
-        payload = jwt.decode(
+        payload = keys.read_note(
             token,
-            get_settings().secret_key,
-            algorithms=["HS256"],
             audience=_STATE_AUDIENCE,
             options={"require": ["exp", "aud", "rid"]},
         )

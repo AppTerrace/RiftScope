@@ -154,4 +154,4 @@ EXPOSE 8000
 ENTRYPOINT ["riftscope-entrypoint"]
 # Apply migrations, seed the admin + resolution library, then serve. `exec`
 # makes uvicorn the process that receives the stop signal.
-CMD ["sh", "-c", "alembic upgrade head && python -m app.seed && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "alembic upgrade head && python -m app.dbroles ensure && python -m app.seed && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]

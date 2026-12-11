@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import APP_VERSION
+from app import APP_VERSION, keys
 from app import api_tokens as token_auth
 from app.admission import AdmissionMiddleware
 from app.body_limit import BodyLimitMiddleware
@@ -81,6 +81,8 @@ CSRF_EXEMPT = frozenset({"/api/auth/saml/acs", "/api/mcp"})
 def create_app() -> FastAPI:
     settings = get_settings()
     if problem := settings.secret_key_problem:
+        raise RuntimeError(f"{problem}. Generate one with: openssl rand -hex 32")
+    if problem := keys.problem(settings):
         raise RuntimeError(f"{problem}. Generate one with: openssl rand -hex 32")
     if problem := trust.problem(settings):
         raise RuntimeError(problem)

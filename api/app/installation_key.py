@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from app.config import get_settings
+from app import keys
 from app.offline import signing
 
 ALG = "ed25519/v1"
@@ -31,7 +31,7 @@ _INFO = b"riftscope.installation-signing.v1"
 
 
 def signer() -> signing.LocalSigner:
-    secret = get_settings().secret_key.encode("utf-8")
+    secret = keys.session_secret().encode("utf-8")
     seed = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_INFO).derive(secret)
     return signing.LocalSigner(Ed25519PrivateKey.from_private_bytes(seed))
 

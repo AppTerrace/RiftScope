@@ -5,6 +5,7 @@ import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
+from app import keys
 from app.config import get_settings
 
 _hasher = PasswordHasher()
@@ -34,12 +35,12 @@ def create_session_token(user_id: uuid.UUID, session_version: int) -> str:
         "iat": now,
         "exp": now + timedelta(minutes=settings.session_ttl_minutes),
     }
-    return jwt.encode(payload, settings.secret_key, algorithm="HS256")
+    return keys.sign_note(payload)
 
 
 def decode_session_token(token: str) -> tuple[uuid.UUID, int] | None:
     try:
-        payload = jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])
+        payload = keys.read_note(token)
         return uuid.UUID(payload["sub"]), int(payload["ver"])
     except (jwt.PyJWTError, KeyError, ValueError):
         return None

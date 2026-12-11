@@ -40,7 +40,7 @@ from fastapi import Request, Response
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import crypto, totp
+from app import crypto, keys, totp
 from app.config import get_settings
 from app.models import RecoveryCode, User
 
@@ -90,7 +90,7 @@ def _decrypt(token: bytes | None) -> str | None:
     try:
         return crypto.decrypt_bytes(bytes(token)).decode("ascii")
     except (crypto.SecretDecryptError, UnicodeDecodeError):
-        # RS_SECRET_KEY changed since: the factor cannot be read, so no code
+        # The data key changed since: the factor cannot be read, so no code
         # matches it. A recovery code still does, or an administrator resets it.
         return None
 
@@ -245,7 +245,7 @@ def issue_pending(
     }
     if link is not None:
         claims["link"] = link
-    token = jwt.encode(claims, settings.secret_key, algorithm="HS256")
+    token = keys.sign_note(claims)
     response.set_cookie(
         PENDING_COOKIE,
         token,
@@ -264,10 +264,8 @@ def read_pending(request: Request) -> Pending | None:
     if not token or len(token) > 4000:
         return None
     try:
-        payload = jwt.decode(
+        payload = keys.read_note(
             token,
-            get_settings().secret_key,
-            algorithms=["HS256"],
             audience=_PENDING_AUDIENCE,
             options={"require": ["exp", "sub", "aud"]},
         )
