@@ -152,6 +152,11 @@ def test_a_process_that_scans_says_at_start_what_a_weakened_setting_removes(
         "all_proxy",
     ):
         monkeypatch.delenv(name, raising=False)
+    # The engine hold has a line of its own here (tests/test_engine_hold.py),
+    # and the suite runs with it off: this test is of the other two settings.
+    monkeypatch.setattr(
+        system_check, "hold_facts", lambda: {"mode": "auto", "works": True, "why": ""}
+    )
     denied("auto", own=("127.0.0.0/8",))
     assert system_check.egress_warnings() == []
     denied("none")
