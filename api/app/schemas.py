@@ -788,10 +788,57 @@ class AuditFacetsOut(BaseModel):
     actors: list[str]
 
 
-class AuditVerifyOut(BaseModel):
+class AuditGapOut(BaseModel):
+    """A stretch without a signed checkpoint."""
+
+    after: datetime
+    before: datetime
+
+
+class AuditCheckpointsOut(BaseModel):
+    """How the signed checkpoints stand against the log
+    (app/audit_checkpoints.py)."""
+
     ok: bool
+    count: int
+    newest_seq: int | None = None
+    newest_at: datetime | None = None
+    newest_through_id: int | None = None
+    # Entries after the newest checkpoint: the chain alone covers them.
+    entries_after: int = 0
+    # SHA-256 of the key checkpoints are signed with now.
+    key_fingerprint: str = ""
+    problems: list[str] = []
+    gaps: list[AuditGapOut] = []
+
+
+class AuditVerifyOut(BaseModel):
+    # The chain verifies and every checkpoint holds.
+    ok: bool
+    # The chain alone: every entry has the hash its content and the entry
+    # before it give.
+    chain_ok: bool = True
     entries: int
     first_bad_id: int | None
+    checkpoints: AuditCheckpointsOut | None = None
+
+
+class AuditCheckpointOut(BaseModel):
+    seq: int
+    created_at: datetime
+    through_id: int
+    scope: str
+    chain_ok: bool
+    key_fingerprint: str
+    # What was signed, exactly, and the signature (base64, Ed25519).
+    statement: str
+    signature: str
+
+
+class AuditCheckpointKeyOut(BaseModel):
+    alg: str
+    fingerprint: str
+    public_key_pem: str
 
 
 class TargetRowOut(TargetOut):

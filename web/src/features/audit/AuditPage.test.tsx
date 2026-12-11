@@ -26,6 +26,65 @@ describe("AuditPage · chain verification", () => {
     expect(await screen.findByText("Chain intact")).toBeInTheDocument();
     expect(screen.queryByText("Couldn't verify the chain")).not.toBeInTheDocument();
   });
+
+  const CHECKPOINTS = {
+    ok: true,
+    count: 3,
+    newest_seq: 3,
+    newest_at: "2026-12-11T09:00:00Z",
+    newest_through_id: 40,
+    entries_after: 2,
+    key_fingerprint: "ab".repeat(32),
+    problems: [],
+    gaps: [],
+  };
+
+  function serve(verify: object) {
+    stubApi((_method, path) => {
+      if (path.startsWith("/audit?")) return { items: [], total: 0, limit: 50, offset: 0 };
+      if (path === "/audit/facets") return { actions: [], entity_types: [], actors: [] };
+      if (path === "/audit/verify") return verify;
+      return undefined;
+    });
+    renderApp(<AuditPage />, { permissions: ["audit:read"], url: "/audit" });
+  }
+
+  it("shows what the signed checkpoints cover, and the key's fingerprint, behind a tip", async () => {
+    serve({ ok: true, chain_ok: true, entries: 42, first_bad_id: null, checkpoints: CHECKPOINTS });
+    expect(await screen.findByText("Chain intact")).toBeInTheDocument();
+    expect(screen.queryByText("ab".repeat(32))).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Signed checkpoints of the audit log" }));
+    expect(await screen.findByText(/3 signed\. The newest/)).toHaveTextContent(
+      "covers the log up to entry #40; 2 newer entries are held by the chain only until the next one.",
+    );
+    expect(screen.getByText("ab".repeat(32))).toBeInTheDocument();
+  });
+
+  it("says that a chain which verifies does not match a checkpoint, and which", async () => {
+    const problem = "Checkpoint 2: the log no longer has, at entry 17, the hash this checkpoint signed.";
+    serve({
+      ok: false,
+      chain_ok: true,
+      entries: 42,
+      first_bad_id: null,
+      checkpoints: {
+        ...CHECKPOINTS,
+        ok: false,
+        problems: [problem],
+        gaps: [{ after: "2026-12-01T09:00:00Z", before: "2026-12-08T09:00:00Z" }],
+      },
+    });
+    expect(await screen.findByText("Does not match a signed checkpoint")).toBeInTheDocument();
+    expect(screen.queryByText(/Broken at/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Signed checkpoints of the audit log" }));
+    expect(await screen.findByText(problem)).toBeInTheDocument();
+    expect(screen.getByText(/No checkpoint between/)).toBeInTheDocument();
+  });
+
+  it("names the entry where the chain itself is broken", async () => {
+    serve({ ok: false, chain_ok: false, entries: 42, first_bad_id: 9, checkpoints: CHECKPOINTS });
+    expect(await screen.findByText("Broken at #9")).toBeInTheDocument();
+  });
 });
 
 const ROWS = [

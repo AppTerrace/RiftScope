@@ -30,6 +30,11 @@ class Settings(BaseSettings):
 
     env: str = "development"
     database_url: str = "postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope"
+    # The connection the migrations use, where the application connects as a
+    # role of its own that cannot change the schema or rewrite the audit log
+    # (app/dbroles.py; docs/guide/install.md). Unset: the same as above. Give
+    # it only to the step that runs the migrations, not to the API or worker.
+    migration_database_url: str = ""
 
     # Session signing. MUST be overridden outside development.
     secret_key: str = "dev-insecure-change-me"  # noqa: S105  (rejected in production)
@@ -434,6 +439,15 @@ class Settings(BaseSettings):
     # Where a collector named for the first time starts: "beginning" (the whole
     # log, which lets it check the chain from its first entry) or "now".
     audit_forward_start: str = "beginning"
+
+    # Signed checkpoints of the audit log (app/audit_checkpoints.py) are
+    # signed with a key derived from ``secret_key``. After that secret is
+    # changed, the checkpoints signed before are signed with a key this
+    # installation no longer holds: list here the fingerprints (SHA-256, hex)
+    # of the earlier keys, separated by commas, for them to be accepted. The
+    # fingerprint of the key in use is shown on the system check page and by
+    # GET /api/audit/checkpoints/key; write it down outside this installation.
+    audit_checkpoint_keys: str = ""
 
     # Background workers (notification sender, hourly sweep). They start only
     # from the app's startup hook; set false to keep this process from running

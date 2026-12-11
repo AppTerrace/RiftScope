@@ -11,10 +11,12 @@ from sqlalchemy import ColumnElement, String, and_, cast, func, not_, or_, selec
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app import audit as audit_svc
+from app import audit_checkpoints
 from app.deps import DbSession, require
 from app.models import (
     AiProposal,
     ApkAnalysis,
+    AuditCheckpoint,
     AuditLog,
     Finding,
     Organization,
@@ -24,7 +26,16 @@ from app.models import (
     User,
 )
 from app.rbac import Permission
-from app.schemas import AuditFacetsOut, AuditLogOut, AuditPageOut, AuditVerifyOut
+from app.schemas import (
+    AuditCheckpointKeyOut,
+    AuditCheckpointOut,
+    AuditCheckpointsOut,
+    AuditFacetsOut,
+    AuditGapOut,
+    AuditLogOut,
+    AuditPageOut,
+    AuditVerifyOut,
+)
 from app.serializers import audit_out
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -222,10 +233,75 @@ def audit_facets(_: AuditReader, db: DbSession) -> AuditFacetsOut:
     )
 
 
+def checkpoints_out(db: Session) -> AuditCheckpointsOut:
+    found = audit_checkpoints.standing(db)
+    return AuditCheckpointsOut(
+        ok=found.ok,
+        count=found.count,
+        newest_seq=found.newest_seq,
+        newest_at=found.newest_at,
+        newest_through_id=found.newest_through_id,
+        entries_after=found.entries_after,
+        key_fingerprint=found.key,
+        problems=found.problems,
+        gaps=[AuditGapOut(after=a, before=b) for a, b in found.gaps],
+    )
+
+
 @router.get("/verify", response_model=AuditVerifyOut)
 def verify_audit(_: AuditReader, db: DbSession) -> AuditVerifyOut:
-    ok, first_bad, entries = audit_svc.verify_chain(db)
-    return AuditVerifyOut(ok=ok, entries=entries, first_bad_id=first_bad)
+    """Recompute the chain, and hold every signed checkpoint against it: a
+    chain that was recomputed after a change verifies by itself, and no
+    longer has the hash a checkpoint signed."""
+    chain_ok, first_bad, entries = audit_svc.verify_chain(db)
+    checkpoints = checkpoints_out(db)
+    return AuditVerifyOut(
+        ok=chain_ok and checkpoints.ok,
+        chain_ok=chain_ok,
+        entries=entries,
+        first_bad_id=first_bad,
+        checkpoints=checkpoints,
+    )
+
+
+@router.get("/checkpoints", response_model=list[AuditCheckpointOut])
+def list_checkpoints(
+    _: AuditReader,
+    db: DbSession,
+    before: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[AuditCheckpointOut]:
+    """The signed checkpoints, newest first, each with the statement that was
+    signed and its signature: what someone needs to check one without this
+    installation, given the public key (``/checkpoints/key``)."""
+    q = select(AuditCheckpoint).order_by(AuditCheckpoint.seq.desc()).limit(limit)
+    if before is not None:
+        q = q.where(AuditCheckpoint.seq < before)
+    return [
+        AuditCheckpointOut(
+            seq=c.seq,
+            created_at=c.created_at,
+            through_id=c.through_id,
+            scope=c.scope,
+            chain_ok=c.chain_ok,
+            key_fingerprint=c.key_fingerprint,
+            statement=c.statement,
+            signature=c.signature,
+        )
+        for c in db.scalars(q)
+    ]
+
+
+@router.get("/checkpoints/key", response_model=AuditCheckpointKeyOut)
+def checkpoint_key(_: AuditReader) -> AuditCheckpointKeyOut:
+    """The public key checkpoints are signed with now. Its fingerprint is
+    what to write down outside this installation."""
+    pem = audit_checkpoints.signer().public_key_pem().decode()
+    return AuditCheckpointKeyOut(
+        alg=audit_checkpoints.ALG,
+        fingerprint=audit_checkpoints.fingerprint(pem),
+        public_key_pem=pem,
+    )
 
 
 # How many entries one export hands over; ``after`` asks for the next lot.

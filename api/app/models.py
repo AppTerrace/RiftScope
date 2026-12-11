@@ -2081,6 +2081,33 @@ class DefinitionPackage(TimestampMixin, Base):
     installed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
+class AuditCheckpoint(Base):
+    """Where the audit chain stood at a moment, signed with a key that is not
+    in the database (app/audit_checkpoints.py). Append-only, like the log:
+    UPDATE, DELETE and TRUNCATE are rejected by triggers (migration 0083).
+
+    ``statement`` is the exact text that was signed (compact JSON with sorted
+    keys); the other columns repeat parts of it for queries and are checked
+    against it. ``signature`` is base64 of an Ed25519 signature;
+    ``public_key`` the PEM of the key it was made with, and
+    ``key_fingerprint`` the SHA-256 of that key's raw bytes."""
+
+    __tablename__ = "audit_checkpoints"
+
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # The newest audit entry the checkpoint covers.
+    through_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # "full": the whole chain was walked; "since_last": from the entry the
+    # checkpoint before this one signed.
+    scope: Mapped[str] = mapped_column(String(16), nullable=False)
+    chain_ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False)
+    signature: Mapped[str] = mapped_column(Text, nullable=False)
+    public_key: Mapped[str] = mapped_column(Text, nullable=False)
+    key_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class AuditForwardState(Base):
     """How far the audit log has been pushed to the operator's collector
     (app/audit_forward.py). One row.

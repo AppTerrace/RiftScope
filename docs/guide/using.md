@@ -723,7 +723,7 @@ to see it.
 | A way to stop | The kill switch halts all scanning within seconds; Halt testing stops one project until a named person lifts it; Stop ends one scan; a withdrawn authorization ends a running scan | **Scans**, a project's page |
 | A model that cannot act alone | A model proposes; where a project allows it, a model may write a request, which the engine holds to its rules, sends and judges. Nothing a model says is a finding, and a model's doubt about a finding asks for a second look and dismisses nothing | *A model that writes requests*, above |
 | Findings that rest on evidence | Code decides what an answer showed; each finding keeps the request and the answer; what the engine was not sure of is listed apart as a lead | A finding's page; `docs/scan-flow.md` sections 12 and 13 |
-| A record that can be audited | An append-only log chained by hashes, with every plan, approval, start, stop and decision; every request a scan sent; every prompt and answer of a model | **Audit**; `GET /api/audit/export` |
+| A record that can be audited | An append-only log chained by hashes and checkpointed with a signature every hour, with every plan, approval, start, stop and decision; every request a scan sent; every prompt and answer of a model | **Audit**; `GET /api/audit/export` |
 | Saying what was not tested | Coverage per check, a ledger per place, the cases left to a person | A scan's **Coverage**; a target's **Coverage** tab |
 
 The draft is not final, and RiftScope claims no conformance to it. The table

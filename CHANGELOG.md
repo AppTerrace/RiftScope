@@ -7,6 +7,26 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **Signed checkpoints of the audit log.** Once an hour, when the log has
+  grown (and at least once a day), the chain is verified and where it
+  stands is signed with a key that is not in the database. A chain that was
+  recomputed after a change verifies by itself and no longer matches the
+  checkpoint: *Admin → Audit* says so and which one, and the system check
+  has a row for it. Each checkpoint is also an entry of the log
+  (`audit.checkpoint`), so it is exported and forwarded with the rest.
+  `GET /api/audit/verify` gains `chain_ok` and `checkpoints`, and its `ok`
+  now also requires that every checkpoint holds. New:
+  `GET /api/audit/checkpoints`, `GET /api/audit/checkpoints/key`,
+  `RS_AUDIT_CHECKPOINT_KEYS`. Write the signing key's fingerprint down
+  outside the installation; after a change of `RS_SECRET_KEY`, list the
+  earlier fingerprint (docs/guide/install.md; docs/adr/0012-audit-checkpoints.md).
+- **A database role for the application (optional).** `python -m
+  app.dbroles grant <role>` gives a second PostgreSQL role the
+  application's rights without the right to change or remove rows of the
+  audit log, its checkpoints and the authorization records, or to switch
+  their triggers off. `RS_MIGRATION_DATABASE_URL` is the owner's connection
+  for migrations. The system check's new *Database role* row warns where
+  the application connects as the owner of its tables, which is the default.
 - **A digest on every stored report.** A report's file gets a SHA-256
   digest when it is generated (the released document and, where there is
   one, the draft rendition). The digest is in the audit entries of the

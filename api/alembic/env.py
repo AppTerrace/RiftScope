@@ -14,16 +14,21 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
+def _url() -> str:
+    """The owner's connection where the application has a role of its own
+    (app/dbroles.py), the application's otherwise."""
+    settings = get_settings()
+    return settings.migration_database_url or settings.database_url
+
+
 def run_migrations_offline() -> None:
-    context.configure(
-        url=get_settings().database_url, target_metadata=target_metadata, literal_binds=True
-    )
+    context.configure(url=_url(), target_metadata=target_metadata, literal_binds=True)
     with context.begin_transaction():
         context.run_migrations()
 
 
 def run_migrations_online() -> None:
-    engine = create_engine(get_settings().database_url)
+    engine = create_engine(_url())
     with engine.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():

@@ -1,0 +1,60 @@
+# 0012. The audit log is checkpointed with a signature, and the application can have a database role that cannot rewrite it
+
+- Status: accepted (third part of roadmap package P0-6)
+- Date: 2026-12-11
+- Matrix rows: A7
+
+## Context
+
+The gap matrix cites ASVS 5.0.0 V16.4.2 for row A7 as "logs are protected from unauthorized access and cannot be modified".
+
+The audit log was a SHA-256 hash chain with triggers that reject UPDATE, DELETE and TRUNCATE. Two things were open:
+
+1. A hash chain holds against a change that leaves the later hashes alone. Whoever can write to the table can change an entry and recompute every later hash. The chain that is left is a valid chain, and the verify route passed it.
+2. The application connects as the role that owns the tables (in the shipped compose files, a superuser). That role can switch the triggers off. So "whoever can write to the table" included anyone who got to run SQL as the application.
+
+Nothing verified the chain unless a person pressed the button.
+
+## Decision
+
+### Signed checkpoints
+
+1. A table, `audit_checkpoints` (migration 0083, within the approved M3). A checkpoint is a statement and a signature. The statement says: its number, the time, the id and hash of the newest audit entry, how many entries there were up to it, whether the chain verified and from where it was walked, the first bad entry if it did not, the link to the checkpoint before it, and the fingerprint of the key. It is stored as the exact text that was signed (compact JSON, sorted keys).
+2. The signature is Ed25519. The key's seed is derived from `RS_SECRET_KEY` with HKDF-SHA-256 under a label of its own. The private key exists in memory only; it is not in the database.
+3. The hourly sweep writes a checkpoint when the log has grown, and at least once in 24 hours when it has not. It walks the whole chain at least once in 24 hours, and otherwise only the entries since the newest checkpoint, after checking that the entry that checkpoint signed still has the signed hash. A chain found broken is signed as found, and is walked whole every time after.
+4. Each checkpoint is also an entry of the audit log (`audit.checkpoint`, with the signature). It is exported and forwarded with the rest, so a copy of the signature leaves the database where the operator forwards the log.
+5. The verify route (`GET /api/audit/verify`) now recomputes the chain and holds every checkpoint against it: the signature, the key, the link to the checkpoint before, and that the log still has, at the entry the checkpoint signed, the hash it signed and as many entries before it. `ok` is both; `chain_ok` is the chain alone.
+6. A checkpoint is accepted only if it was signed with this installation's key, or with a key whose fingerprint the operator listed in `RS_AUDIT_CHECKPOINT_KEYS` (the keys of earlier secrets). A checkpoint validly signed with any other key is reported, not accepted.
+7. The table is append-only by triggers, as the log is.
+8. The system check has a row for the newest checkpoint: none yet, stale, not signed here, or not matching the log. `GET /api/audit/checkpoints` lists them with statement and signature, and `GET /api/audit/checkpoints/key` gives the public key and its fingerprint.
+
+### A database role for the application
+
+9. `python -m app.dbroles grant <role>` gives a second role the application's rights: read and write rows, read and append only on `audit_log`, `audit_checkpoints` and `authorizations`, read only on `alembic_version`. The role owns nothing, so it cannot switch a trigger off, change the schema or drop a table.
+10. `RS_MIGRATION_DATABASE_URL` is the owner's connection for the migrations where the application has such a role. It is meant for the step that runs the migrations only.
+11. The system check says which kind of role the application connects as. Connecting as the owner or a superuser is a warning, with what that role can do.
+12. This is optional and off by default. The shipped compose files still connect as the owner. `docs/guide/install.md` has the steps.
+
+## What a checkpoint does and does not show
+
+- An entry changed or removed at or before a checkpoint, with every later hash recomputed: caught. The hash at the checkpoint's entry is no longer the one that was signed. There is a test for a change and one for a removal.
+- An entry changed after the newest checkpoint, with later hashes recomputed: not caught by a checkpoint. Entries wait at most about an hour for one while the sweep runs. There is a test that states this.
+- Whoever holds both `RS_SECRET_KEY` and write access to the database can sign anything. The API and the worker hold that secret. Separating this key from the session secret, or keeping it in an HSM, belongs to roadmap package P0-10 (keys and secrets).
+- Whoever can delete rows of `audit_checkpoints` can remove the newest checkpoints together with the changes they would show. What remains verifies. What then shows it: the stretch of time without a checkpoint, which the verify route reports; the `audit.checkpoint` entries, unless those are removed too; and a copy held elsewhere (the collector the log is forwarded to, an export). Only the copy held elsewhere settles it. With the application's own database role (decision 9) the application cannot delete those rows at all.
+- The fingerprint of the signing key is the anchor. An operator who has written it down outside the installation can tell this installation's checkpoints from any others. One who has not is trusting the configuration.
+- A checkpoint says the chain verified. It says nothing about whether the entries are true.
+
+## What was not done
+
+- No external timestamp (RFC 3161) and no public transparency log. An air-gapped installation has neither.
+- The digests of stored proof (ADR 0011) are not anchored by a checkpoint. A report's digest is, through the audit entry of its generation, but no route compares the two yet.
+- The shipped compose files were not changed to use two roles, and the two-role setup was not run with them. It was run against PostgreSQL 16 directly: the tests connect as a role given the application's rights and check what it can and cannot do to the three tables, and that it can read, write and delete an ordinary row. The rest of the application was not exercised as that role.
+- A manifest of a released report signed with this key is the next part of the package.
+
+## Consequences
+
+- Migration 0083 adds one table and changes nothing existing. Its downgrade drops the table and the checkpoints in it; their signatures remain in the audit log's `audit.checkpoint` entries.
+- `GET /api/audit/verify` gains `chain_ok` and `checkpoints`; `ok` now also requires that every checkpoint holds.
+- Changing `RS_SECRET_KEY` changes the signing key. Checkpoints signed before are then reported as signed with a key this installation does not hold, until the earlier fingerprint is listed in `RS_AUDIT_CHECKPOINT_KEYS`.
+- The audit log gains about one entry an hour while it is in use, and one a day while it is not.
+- The system check shows a warning on every installation that connects as the owner of the tables, which is every installation that has not set up the second role.

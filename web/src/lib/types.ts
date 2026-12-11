@@ -463,10 +463,31 @@ export interface AuditFacets {
   actors: string[];
 }
 
-export interface AuditVerification {
+/** How the signed checkpoints of the audit log stand against it. */
+export interface AuditCheckpoints {
   ok: boolean;
+  count: number;
+  newest_seq: number | null;
+  newest_at: string | null;
+  newest_through_id: number | null;
+  /** Entries after the newest checkpoint: the chain alone covers them. */
+  entries_after: number;
+  /** SHA-256 of the key checkpoints are signed with now. */
+  key_fingerprint: string;
+  /** One sentence for each checkpoint that does not hold. */
+  problems: string[];
+  /** Stretches without a checkpoint. */
+  gaps: { after: string; before: string }[];
+}
+
+export interface AuditVerification {
+  /** The chain verifies and every checkpoint holds. */
+  ok: boolean;
+  /** The chain alone. Absent from an older server: read as `ok`. */
+  chain_ok?: boolean;
   entries: number;
   first_bad_id: number | null;
+  checkpoints?: AuditCheckpoints | null;
 }
 
 // ── Phase 2 ──────────────────────────────────────────────────────────────

@@ -24,10 +24,10 @@ import os
 import shutil
 import tempfile
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -641,6 +641,127 @@ def _audit_forward(db: Session) -> Check:
     )
 
 
+def _database_role(db: Session) -> Check:
+    """Whether the role this process connects as could rewrite the audit log
+    (app/dbroles.py)."""
+    from app import dbroles
+
+    label = "Database role"
+    found = dbroles.standing(db)
+    fix = (
+        "Optional hardening: give the application a role of its own "
+        '(docs/guide/install.md, "A database role for the application").'
+    )
+    if found.superuser or found.owns:
+        what = "is a superuser" if found.superuser else "owns the audit log's tables"
+        return Check(
+            "database_role",
+            label,
+            WARNING,
+            f"The application connects as {found.role}, which {what}: that role can switch "
+            "the append-only triggers off and rewrite entries. Signed checkpoints show such "
+            "a change afterwards; they do not prevent it.",
+            fix,
+        )
+    if found.holds:
+        return Check(
+            "database_role",
+            label,
+            WARNING,
+            f"The application connects as {found.role}, which holds rights the append-only "
+            f"tables should not give it ({', '.join(found.holds)}).",
+            "Run `python -m app.dbroles grant " + found.role + "` as the owner of the tables.",
+        )
+    return Check(
+        "database_role",
+        label,
+        OK,
+        f"The application connects as {found.role}, which can read and append to the audit "
+        "log, its checkpoints and the authorization records, and cannot change or remove "
+        "their rows or touch their triggers.",
+    )
+
+
+# The sweep signs a checkpoint at least once a day; older than this and it is
+# not running. Entries may wait for the hourly sweep, not for much longer.
+CHECKPOINT_STALE = timedelta(hours=26)
+CHECKPOINT_BEHIND = timedelta(hours=2)
+
+
+def _audit_checkpoints(db: Session) -> Check:
+    """The newest signed checkpoint of the audit log: that there is one, that
+    it is recent, that it was signed here and that the log still has the
+    entry it signed. The whole walk is Admin → Audit → Verify; this reads a
+    few rows."""
+    from app import audit_checkpoints as cp
+    from app.models import AuditCheckpoint, AuditLog
+
+    label = "Audit log checkpoints"
+    key = cp.fingerprint(cp.signer().public_key_pem())
+    newest = db.scalar(select(AuditCheckpoint).order_by(AuditCheckpoint.seq.desc()).limit(1))
+    if newest is None:
+        if db.scalar(select(AuditLog.id).limit(1)) is None:
+            return Check("audit_checkpoints", label, OK, "The audit log is empty: nothing to sign.")
+        return Check(
+            "audit_checkpoints",
+            label,
+            WARNING,
+            "No checkpoint has been signed yet: the audit log is held by its hash chain "
+            "only, which whoever can write to its table can recompute.",
+            "The hourly sweep signs the first one within a minute or two of start-up. "
+            "If this stays, the background workers are off in every API process "
+            "(RS_BACKGROUND_JOBS).",
+        )
+    said = cp.read(newest)
+    now = datetime.now(UTC)
+    if not cp.signature_holds(newest) or cp.fingerprint(newest.public_key) not in (
+        cp.trusted_fingerprints()
+    ):
+        return Check(
+            "audit_checkpoints",
+            label,
+            PROBLEM,
+            f"Checkpoint {newest.seq} was not signed with a key this installation holds.",
+            "If RS_SECRET_KEY was changed, list the earlier key's fingerprint in "
+            "RS_AUDIT_CHECKPOINT_KEYS. Otherwise treat the audit log as changed: "
+            "Admin → Audit → Verify says what does not hold.",
+        )
+    if said.get("chain_ok") is False or not cp._anchor_holds(db, said):
+        return Check(
+            "audit_checkpoints",
+            label,
+            PROBLEM,
+            f"The audit log does not match checkpoint {newest.seq}, signed "
+            f"{newest.created_at:%Y-%m-%d %H:%M} UTC: entries were changed or removed.",
+            "Admin → Audit → Verify says which. Compare with a copy held elsewhere "
+            "(an export, the collector the log is forwarded to) before relying on the log.",
+        )
+    waiting = db.execute(
+        select(func.count(), func.min(AuditLog.created_at))
+        .where(AuditLog.id > newest.through_id)
+        .where(AuditLog.action != cp.ACTION)
+    ).one()
+    stale = now - newest.created_at > CHECKPOINT_STALE
+    behind = waiting[1] is not None and now - waiting[1] > CHECKPOINT_BEHIND
+    if stale or behind:
+        return Check(
+            "audit_checkpoints",
+            label,
+            WARNING,
+            f"The newest checkpoint ({newest.seq}) was signed {newest.created_at:%Y-%m-%d %H:%M} "
+            f"UTC; {waiting[0]} entries since are held by the hash chain only.",
+            "The hourly sweep signs them. If this stays, the background workers are off "
+            "in every API process (RS_BACKGROUND_JOBS).",
+        )
+    return Check(
+        "audit_checkpoints",
+        label,
+        OK,
+        f"{newest.seq} signed; the newest at {newest.created_at:%Y-%m-%d %H:%M} UTC covers "
+        f"the log up to entry {newest.through_id}. Signing key fingerprint (SHA-256): {key}.",
+    )
+
+
 def _address() -> Check:
     s = get_settings()
     url = (s.public_url or "").strip()
@@ -748,6 +869,8 @@ def run(db: Session) -> dict[str, Any]:
         _mail(),
         _updates(),
         _audit_forward(db),
+        _audit_checkpoints(db),
+        _database_role(db),
         _address(),
         _disk(),
     ]

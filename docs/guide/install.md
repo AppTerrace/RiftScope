@@ -185,6 +185,109 @@ def check(lines):  # the lines, oldest first, as parsed JSON
         previous = line["hash"]
 ```
 
+## Signed checkpoints of the audit log
+
+A hash chain shows a changed entry as long as the later hashes are left
+alone. Someone who can write to the table can recompute them. So once an
+hour, when the log has grown (and at least once a day), RiftScope verifies
+the chain and signs where it stands: the id and hash of the newest entry and
+how many entries there were. A chain recomputed after a change no longer has
+that hash at that entry, and **Admin → Audit** then says *Does not match a
+signed checkpoint* and which one. The system check has a row for the newest
+checkpoint.
+
+The signing key is derived from `RS_SECRET_KEY` and is not in the database.
+Its fingerprint is under the ⓘ beside the chain's status on **Admin →
+Audit**, in the system check, and at `GET /api/audit/checkpoints/key`.
+**Write the fingerprint down somewhere else.** It is what tells this
+installation's checkpoints from any that someone else signed.
+
+If `RS_SECRET_KEY` is changed, the key changes with it, and the checkpoints
+signed before are reported as signed with a key this installation does not
+hold. List the earlier fingerprint to accept them:
+
+```bash
+RS_AUDIT_CHECKPOINT_KEYS=<fingerprint>[,<fingerprint>...]
+```
+
+What a checkpoint cannot show: a change to entries newer than the newest
+checkpoint; anything done by someone who holds both `RS_SECRET_KEY` and the
+database; and the removal of the newest checkpoints themselves, which leaves
+only a stretch of time without any (reported on the same page). Each
+checkpoint is also an entry of the log, with its signature, so the collector
+of the section above holds a copy that RiftScope cannot change.
+
+A checkpoint can be checked without RiftScope. `GET /api/audit/checkpoints`
+gives each one's `statement` and `signature`:
+
+```python
+import base64, json
+from cryptography.hazmat.primitives import serialization
+
+def check(checkpoint, public_key_pem, lines):  # lines: the exported log, parsed
+    key = serialization.load_pem_public_key(public_key_pem.encode())
+    key.verify(base64.b64decode(checkpoint["signature"]),
+               checkpoint["statement"].encode())  # raises if it does not hold
+    said = json.loads(checkpoint["statement"])
+    entry = next(line for line in lines if line["id"] == said["through_id"])
+    assert entry["hash"] == said["through_hash"]
+    assert sum(1 for line in lines if line["id"] <= said["through_id"]) == said["entries"]
+```
+
+## A database role for the application
+
+Optional hardening. As installed, the application connects to PostgreSQL as
+the role that owns its tables. That role can switch off the triggers that
+keep the audit log, its checkpoints and the authorization records
+append-only. The system check says so (*Database role*). With a second role
+the application can read and append to those three tables and nothing else
+there, and cannot change the schema.
+
+This was checked against PostgreSQL 16 directly, not with the shipped
+compose files, and the application as a whole has not been run this way:
+try it on a copy first, and keep the previous settings to go back to.
+
+1. Create the role, as the database's owner:
+
+   ```bash
+   docker compose exec db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+     -c "CREATE ROLE riftscope_app LOGIN PASSWORD '<a new password>'"
+   ```
+
+2. Give it the application's rights (run where `RS_DATABASE_URL` is still
+   the owner's):
+
+   ```bash
+   docker compose exec api python -m app.dbroles grant riftscope_app
+   ```
+
+3. Point the API (and the worker, where the stack has one) at the new role,
+   in an override file beside the compose file, and restart:
+
+   ```yaml
+   services:
+     api:
+       environment:
+         RS_DATABASE_URL: postgresql+psycopg://riftscope_app:<password>@db:5432/riftscope
+   ```
+
+4. Open the system check: *Database role* now says the application cannot
+   change or remove rows of the three tables.
+
+**Upgrades change with this.** The API can no longer apply database changes
+when it starts; it stops with a permission error until they are applied.
+Before starting a new version, run the migrations and the grant as the
+owner, in a one-off container that alone gets the owner's connection:
+
+```bash
+docker compose run --rm \
+  -e RS_MIGRATION_DATABASE_URL=postgresql+psycopg://<owner>:<password>@db:5432/riftscope \
+  api sh -c "alembic upgrade head && python -m app.dbroles grant riftscope_app"
+```
+
+To go back: remove the override, so that the application connects as the
+owner again.
+
 ## If something is wrong
 
 | What you see | Where to look |

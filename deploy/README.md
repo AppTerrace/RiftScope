@@ -633,7 +633,10 @@ content bundles, uploaded apps waiting for analysis). A third thing is not
 data and matters as much: **`RS_SECRET_KEY`**. It encrypts the stored
 credentials of targets, so a backup restored under another key has every
 target's login unreadable, and every second factor's codes refused (recovery
-codes still work). Keep the key with the backups, and not in the same
+codes still work). The key that signs the checkpoints of the audit log is
+derived from it too: under another key the earlier checkpoints are reported
+as not signed here, until their key's fingerprint is listed in
+`RS_AUDIT_CHECKPOINT_KEYS`. Keep the key with the backups, and not in the same
 place.
 
 ### Back up
@@ -744,6 +747,8 @@ The two processes share only the database:
 | `RS_AUDIT_FORWARD_URL` | *(empty)* | A collector's HTTP input (a SIEM) to which the audit log is pushed once a minute, as lines of JSON with their hashes, oldest first; an entry is sent again until the collector answers 2xx. Empty: nothing is pushed. `docs/guide/install.md`, *Send the audit log to a SIEM*. |
 | `RS_AUDIT_FORWARD_AUTHORIZATION` | *(empty)* | The value of the header that carries the collector's key (`Bearer …`, `Splunk …`). Kept out of every log, answer and record. |
 | `RS_AUDIT_FORWARD_HEADER` | `Authorization` | The header that value goes in. |
+| `RS_AUDIT_CHECKPOINT_KEYS` | *(empty)* | Fingerprints (SHA-256, hex, comma-separated) of earlier keys whose signed checkpoints of the audit log are accepted. Needed only after `RS_SECRET_KEY` was changed: the key that signs checkpoints is derived from it. `docs/guide/install.md`, *Signed checkpoints of the audit log*. |
+| `RS_MIGRATION_DATABASE_URL` | *(empty)* | The owner's connection for the database migrations, where the application connects as a role of its own that cannot rewrite the audit log. Give it only to the step that runs the migrations. Empty: migrations use `RS_DATABASE_URL`. `docs/guide/install.md`, *A database role for the application*. |
 | `RS_AUDIT_FORWARD_BATCH` | `500` | Entries a request carries. One run of the minute's housekeeping sends at most twenty requests. |
 | `RS_AUDIT_FORWARD_ALLOW_HTTP` | `false` | Allow a collector over plain HTTP (one inside the network). |
 | `RS_AUDIT_FORWARD_CA_FILE` | *(empty)* | A CA bundle for a collector whose certificate a private CA signed. |

@@ -7,7 +7,9 @@ Once an hour (``JOBS``):
   - findings a false-positive rule marked return to ``open`` once the rule has
     expired (``app/suppressions.py``);
   - findings linked to an external issue are synced with their tracker
-    (``app/trackers/service.py``).
+    (``app/trackers/service.py``);
+  - the audit chain is verified and, where the log has grown or a day has
+    passed, a checkpoint of it is signed (``app/audit_checkpoints.py``).
 
 Once a minute (``MINUTE_JOBS``), because it is cheap and worth doing promptly:
   - a finding closed in RiftScope gets its "closed" comment on the external issue;
@@ -127,8 +129,15 @@ def _late_callbacks(db: Session) -> dict[str, int]:
     return late.sweep(db)
 
 
+def _audit_checkpoint(db: Session) -> dict[str, Any]:
+    from app import audit_checkpoints
+
+    return audit_checkpoints.sweep(db)
+
+
 Job = Callable[[Session], Any]
 JOBS: dict[str, Job] = {
+    "audit_checkpoint": _audit_checkpoint,
     "request_log_retention": _request_log_retention,
     "risk_acceptance": _risk_acceptance,
     "suppression_expiry": _suppression_expiry,

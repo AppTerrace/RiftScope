@@ -202,17 +202,25 @@ _HASHED_COLUMNS = (
 )
 
 
-def verify_chain(db: Session) -> tuple[bool, int | None, int]:
+def verify_chain(
+    db: Session, *, after_id: int = 0, prev_hash: str = GENESIS, until_id: int | None = None
+) -> tuple[bool, int | None, int]:
     """Recompute the whole chain. Returns (ok, first_bad_id, entries).
+
+    ``after_id`` and ``prev_hash`` walk only the entries after one whose hash
+    is known (a signed checkpoint's, app/audit_checkpoints.py), and
+    ``until_id`` stops at an entry; ``entries`` is then how many were walked.
 
     Walks the log in id-ordered batches of plain rows (keyset, not OFFSET) rather
     than loading every entry as an ORM object: the log only grows, and holding
     it all in the session made this the slowest request in the app.
     """
     cols = select(AuditLog.id, AuditLog.prev_hash, AuditLog.hash, *_HASHED_COLUMNS)
-    prev = GENESIS
+    if until_id is not None:
+        cols = cols.where(AuditLog.id <= until_id)
+    prev = prev_hash
     entries = 0
-    last_id = 0
+    last_id = after_id
     while batch := db.execute(
         cols.where(AuditLog.id > last_id).order_by(AuditLog.id).limit(_VERIFY_BATCH)
     ).all():
