@@ -76,6 +76,8 @@ CSRF_HEADER = "x-riftscope-csrf"
 # request that carries the session cookie. Exempt, so that a client without
 # a token is answered 401, as its protocol expects, not "Missing CSRF header".
 CSRF_EXEMPT = frozenset({"/api/auth/saml/acs", "/api/mcp"})
+# A year, and the names under this one: what deploy/nginx.conf sends too.
+HSTS = "max-age=31536000; includeSubDomains"
 
 
 def create_app() -> FastAPI:
@@ -146,6 +148,11 @@ def create_app() -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         response.headers.setdefault("Cache-Control", "no-store")
+        if settings.secure_cookies:
+            # The public address is https: say so to the browser, for an API
+            # reached without the shipped web server in front (which sends
+            # its own and hides this one: deploy/nginx.conf).
+            response.headers.setdefault("Strict-Transport-Security", HSTS)
         return response
 
     # Holds OIDC state/nonce/PKCE verifier during the redirect round-trip only.
