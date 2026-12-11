@@ -283,8 +283,14 @@ HUMAN_ONLY = {
     ("POST", "/api/projects/{project_id}/destructive-authorization"),
     # Naming who may open a restricted project grants access to it.
     ("PUT", "/api/projects/{project_id}/access"),
-    # Deciding how long records are kept cannot be taken back.
+    # Deciding how long records are kept, erasing a person's account and
+    # deleting a client with its projects cannot be taken back.
     ("PUT", "/api/system/retention"),
+    ("POST", "/api/users/{user_id}/erase"),
+    ("POST", "/api/organizations/{org_id}/delete"),
+    # What is held about a person is handed to a person.
+    ("GET", "/api/auth/personal-data"),
+    ("GET", "/api/users/{user_id}/personal-data"),
     ("POST", "/api/system/resume"),
     ("POST", "/api/users"),
     ("PATCH", "/api/users/{user_id}"),

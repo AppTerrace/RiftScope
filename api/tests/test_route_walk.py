@@ -305,6 +305,10 @@ def _walk(insider: TestClient, outsider: TestClient, ids: dict[str, uuid.UUID]):
 # through a record the fixture makes.
 NOT_WALKED = {
     "/system/scan-config/history/{version_id}/preview",
+    # About an account, not a record of the project: what is held about a
+    # person, for an administrator only, and an administrator opens every
+    # project (tests/test_privacy.py holds what the file says to whom).
+    "/users/{user_id}/personal-data",
 }
 
 # Routes that refuse the member too, for a reason other than access (the

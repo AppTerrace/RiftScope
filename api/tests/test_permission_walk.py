@@ -31,6 +31,7 @@ SIGNED_IN_ONLY = {
     "POST /auth/second-factor/confirm": "one's own second factor",
     "POST /auth/second-factor/disable": "one's own second factor, with a code",
     "POST /auth/second-factor/recovery-codes": "one's own recovery codes, with a code",
+    "GET /auth/personal-data": "what is held about the person who asks",
     # One's own API tokens: a token carries no more than its owner's role.
     "GET /tokens": "one's own tokens",
     "POST /tokens": "one's own token",
