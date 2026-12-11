@@ -7,6 +7,29 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A released image carries the vendor's key and no signing tools.** The
+  release job builds the API image with the vendor's public key inside and
+  with `RS_RELEASE=1`, and the build stops unless the image holds an Ed25519
+  public key that is not the development key, no private key, and none of
+  the tools that sign licenses and bundles. Such an image trusts that key
+  alone: `RS_VENDOR_PUBLIC_KEY` cannot add another.
+  `python -m app.offline.trust release-check` asks any image or checkout
+  the same question. A build from source is as before: no key inside, and
+  it trusts the one `RS_VENDOR_PUBLIC_KEY` names.
+- **The image file for an installation without a network is signed, and
+  checked before it is loaded.** `deploy/save-images.sh` writes the file
+  with a list of its images, a checksum file and an Ed25519 signature;
+  `deploy/verify-images.sh <directory> <vendor-public-key.pem>` ends 0 only
+  when the signature is that key's and the files match, and with `--loaded`
+  checks after `docker load` that the images on the host are the ones the
+  signed list names. The public key has to reach the installation by
+  another way than the file (`deploy/README.md`, §2).
+- **Images are scanned for known vulnerabilities.** `deploy/image-scan.sh`
+  runs Trivy on the two built images and fails on a vulnerability rated HIGH
+  or CRITICAL that has a fixed version. It runs in CI, in the release job
+  before an image is pushed, and by `tools/gate.sh … --images`. What is
+  shipped with despite a finding is listed, with a reason and an end date,
+  in `deploy/image-scan-exceptions.yaml`.
 - **Retention periods.** **Admin → Data retention** holds a number of days
   for proof, reports, findings and AI logs (`GET` and `PUT
   /api/system/retention`, `GET /api/system/retention/preview`). The first
@@ -372,6 +395,31 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **What the images are built from is named exactly.** Every base image in
+  the Dockerfiles and every image in the compose files is named by tag and
+  by digest (`docker-compose.offline.yml` keeps `postgres:16` by tag, for an
+  image loaded from a file). The API image takes its Debian packages from
+  one dated snapshot of the archive, upgrades the base image's packages to
+  that level, and installs one named version of Chromium (156.0.8078.149,
+  from the snapshot of 11 December 2026). pip and npm are no longer in the
+  API image: uv installs the environment, and Playwright's driver is
+  installed in a build stage and copied in. **If you build your own
+  images**: the build now reaches `snapshot.debian.org` in place of
+  `deb.debian.org`, and a build host that allows named hosts only needs the
+  new name.
+- **Newer versions inside the images, after the first image scan.** The web
+  image is built on nginx 1.30 (the stable line) in place of 1.27, and
+  applies Alpine's package fixes at build. Playwright's driver is 1.63.0 in
+  place of 1.49.1, and jadx is 1.5.7 in place of 1.5.1. The nginx
+  configuration is unchanged. The scan passes with 28 dated exceptions, all
+  in other projects' programs (Nuclei 3.11.1's compiled-in Go modules, and
+  guava inside jadx and apktool) whose newest releases do not carry the fix;
+  they end on 31 January 2027 (`docs/adr/0020-release-integrity.md`).
+- **The signing tools are not in an image built from the repository root.**
+  A new `.dockerignore` keeps `api/tools`, the development key, tests, local
+  environments and `.env` files out of the images `docker-compose.offline.yml`,
+  `docker-compose.coolify.yml` and the release job build. The tools are run
+  from a checkout, as `deploy/README.md` describes.
 - **The audit log names a person by account id and a pseudonym, not by
   e-mail address.** Entries written from this version on carry
   `actor_id` and `actor_pseudonym` (an HMAC of the address under a key

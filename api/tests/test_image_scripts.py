@@ -90,10 +90,14 @@ def env(tmp_path):
     }
 
 
-def _run(script: Path, *args: str, env: dict, **more: str) -> subprocess.CompletedProcess:
+def _run(
+    script: Path, *args: str, env: dict, key: Path | None = None, **more: str
+) -> subprocess.CompletedProcess:
+    """Run a script; `key` is the file the signing key's setting names."""
+    signing = {"RS_RELEASE_SIGNING_KEY": str(key)} if key else {}
     return subprocess.run(  # noqa: S603
         ["sh", str(script), *args],  # noqa: S607
-        env={**env, **more},
+        env={**env, **signing, **more},
         capture_output=True,
         text=True,
         timeout=120,
@@ -106,7 +110,7 @@ def saved(tmp_path, env):
     """A signed set, the vendor's key pair, and another key pair."""
     private, public, key_id = _pair(tmp_path, "vendor")
     out = tmp_path / "out"
-    r = _run(SAVE, str(out), env=env, RS_RELEASE_SIGNING_KEY=str(private))
+    r = _run(SAVE, str(out), env=env, key=private)
     assert r.returncode == 0, r.stderr
     assert f"Signed with the key {key_id}" in r.stdout
     return out, public, key_id
@@ -170,7 +174,7 @@ def test_another_key_s_signature_is_not_the_vendor_s(saved, env, tmp_path) -> No
     out, public, _ = saved
     intruder_private, intruder_public, _ = _pair(tmp_path, "intruder")
     # Signed again by someone else: verifies against their key only.
-    r = _run(SAVE, "--sign-only", str(out), env=env, RS_RELEASE_SIGNING_KEY=str(intruder_private))
+    r = _run(SAVE, "--sign-only", str(out), env=env, key=intruder_private)
     assert r.returncode == 0, r.stderr
     assert _run(VERIFY, str(out), str(intruder_public), env=env).returncode == 0
     r = _run(VERIFY, str(out), str(public), env=env)
@@ -189,7 +193,7 @@ def test_what_is_missing_or_added_is_not_verified(saved, env, tmp_path) -> None:
     sums = out / "SHA256SUMS"
     kept = sums.read_text()
     sums.write_text(kept + "0" * 64 + "  extra\n")
-    _run(SAVE, "--sign-only", str(out), env=env, RS_RELEASE_SIGNING_KEY=str(private))
+    _run(SAVE, "--sign-only", str(out), env=env, key=private)
     r = _run(VERIFY, str(out), str(public), env=env)
     assert r.returncode == 1
     sums.write_text(kept)
@@ -232,12 +236,12 @@ def test_a_set_saved_elsewhere_is_signed_later(env, tmp_path) -> None:
     out = tmp_path / "out"
     assert _run(SAVE, str(out), env=env).returncode == 0
     private, public, key_id = _pair(tmp_path, "vendor")
-    r = _run(SAVE, "--sign-only", str(out), env=env, RS_RELEASE_SIGNING_KEY=str(private))
+    r = _run(SAVE, "--sign-only", str(out), env=env, key=private)
     assert r.returncode == 0 and key_id in r.stdout
     assert _run(VERIFY, str(out), str(public), env=env).returncode == 0
     # Not a set whose files changed since the checksums were made.
     (out / "IMAGES").write_text("riftscope/api:offline sha256:" + "0" * 64 + "\n")
-    r = _run(SAVE, "--sign-only", str(out), env=env, RS_RELEASE_SIGNING_KEY=str(private))
+    r = _run(SAVE, "--sign-only", str(out), env=env, key=private)
     assert r.returncode == 1 and "not signed" in r.stderr
 
 

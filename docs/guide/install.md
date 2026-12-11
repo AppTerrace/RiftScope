@@ -540,6 +540,40 @@ short or changed is refused while the stack still holds what it held. Where
 the destination encrypts by itself, `deploy/backup.sh <directory> --plain`
 writes the files as before.
 
+## A released version, and how to check it
+
+What this guide installs is built from the source on your machine. A
+**released version** is two images the vendor built (`riftscope-api` and
+`riftscope-web`, named by the version), and for an installation without a
+network, one image file. They differ from your own build in two ways.
+
+- **The key is inside.** A released API image carries the vendor's public
+  key, and that key is the only one it trusts: `RS_VENDOR_PUBLIC_KEY` cannot
+  add another, and the tools that sign licenses are not in the image.
+  **System → Licensing & Offline** says of the trusted key *Built into this
+  build*. Your
+  own build has no key inside and trusts the one `RS_VENDOR_PUBLIC_KEY`
+  names. To ask an image what it is:
+
+  ```bash
+  docker compose exec api python -m app.offline.trust release-check
+  ```
+
+  It answers `release check: this build trusts <identifier>` for a released
+  image, and says why not for any other.
+
+- **The image file is signed.** It comes as a directory: the file, a list of
+  the images in it, a checksum file and a signature. Before `docker load`,
+  check it with the vendor's public key, which must have reached you by
+  another way than the file did:
+
+  ```bash
+  deploy/verify-images.sh riftscope-images vendor-release-public.pem
+  ```
+
+  Load the file only when this prints `Verified:`. `deploy/README.md`, §2,
+  has the whole sequence, with the check after loading.
+
 ## Personal data
 
 What the product does with data about people, and what it leaves to you.

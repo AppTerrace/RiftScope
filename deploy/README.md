@@ -85,20 +85,42 @@ On a **connected build host**, from the repo root:
 docker compose -f deploy/docker-compose.offline.yml build
 ```
 
-This produces `riftscope/api:offline` and `riftscope/web:offline`. Save them to
-a tarball for transfer to the air-gapped host:
+This produces `riftscope/api:offline` and `riftscope/web:offline`. Save them,
+with the database image, into one directory for transfer to the air-gapped
+host:
 
 ```bash
-docker save riftscope/api:offline riftscope/web:offline postgres:16 \
-  | gzip > riftscope-images.tar.gz
+RS_RELEASE_SIGNING_KEY=/path/to/release-private.pem \
+  deploy/save-images.sh --require-signature riftscope-images
 ```
 
-Carry `riftscope-images.tar.gz`, the `deploy/` directory, and your first content
-bundle + license across the gap on removable media. On the **air-gapped host**:
+The directory then holds `riftscope-images.tar.gz`, `IMAGES` (each image's
+name and a fingerprint of its layers), `SHA256SUMS` and `SHA256SUMS.sig`, an Ed25519 signature of the
+checksum file. The key is the vendor's and never belongs on the host that
+runs RiftScope. Where it is kept away from the build host, save without it
+(`deploy/save-images.sh riftscope-images`, which says the set is unsigned)
+and sign where the key is: `deploy/save-images.sh --sign-only riftscope-images`.
+A released version's set is an artifact of its release job, made the same way.
+
+Carry that directory, the `deploy/` directory, and your first content bundle +
+license across the gap on removable media. On the **air-gapped host**, check
+the file before loading it:
 
 ```bash
-docker load < riftscope-images.tar.gz
+deploy/verify-images.sh riftscope-images vendor-release-public.pem
+docker load < riftscope-images/riftscope-images.tar.gz
+deploy/verify-images.sh --loaded riftscope-images vendor-release-public.pem
 ```
+
+The first command ends 0 and prints `Verified:` only when the signature is that
+key's and both files match their checksums; anything else prints
+`NOT VERIFIED` and the file is not to be loaded. The third compares the
+layers of the images now on the host with the signed list, and prints
+`NOT THE VERIFIED IMAGES` when another image stands under one of the names. **The public key
+must reach you by another way than the media**: a key carried beside the file
+proves nothing. The script prints the key's identifier; compare it with the
+one the vendor publishes. It needs `sha256sum` and OpenSSL 3, and sends
+nothing anywhere.
 
 ---
 
@@ -270,8 +292,15 @@ full model, the feature matrix and the license format are in
 
    ```bash
    cp vendor-license-public.pem api/vendor-keys/vendor-2026.pem
-   docker compose -f deploy/docker-compose.offline.yml build
+   docker compose -f deploy/docker-compose.offline.yml build --build-arg RS_RELEASE=1
    ```
+
+   `RS_RELEASE=1` makes the build stop unless the image carries a vendor
+   public key, no private key, not the development key, and none of the
+   signing tools (`python -m app.offline.trust release-check`, which also
+   runs on a built image). The release job builds this way. The signing tools
+   (`api/tools`) are kept out of every image built from the repository root
+   by `.dockerignore`.
 
 2. **`RS_VENDOR_PUBLIC_KEY`** — used only when nothing is built in (a build from
    source).
@@ -751,7 +780,7 @@ compose project (`-p`).
    used for a while.
 3. Get the new version: released images (`ghcr.io/<owner>/riftscope-api:<version>`
    and `riftscope-web:<version>`), or the new source and `docker compose build`.
-   Air-gapped: `docker load` the new tarball (§2).
+   Air-gapped: verify the new image file, then `docker load` it (§2).
 4. `docker compose up -d`. The api applies the database migrations when it
    starts, then makes the scanner's and the callback listener's database
    accounts where their passwords are set; the worker starts beside it and,
