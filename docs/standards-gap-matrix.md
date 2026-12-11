@@ -3,6 +3,7 @@
 Phase 1 audit of RiftScope and its Update Server against the standards baseline and workstreams A to F. Read-only: no code was changed, no scan or test was run, no host outside this repository's own files was touched except the standards bodies' public pages.
 
 - Audited: RiftScope at commit `3e3bb58`, Update Server at commit `bbd202c`, on 11 December 2026.
+- Owner decisions of 11 December 2026 are applied: not sold in the EU; SaaS is one stack per customer firm; network testing is in scope. The plan that follows from this matrix is `docs/standards-roadmap.md`.
 - Each row is one requirement: its standard reference, a status, evidence as `file:line`, what is absent, an effort and a priority.
 - This document records a mapping and its evidence. It makes no statement that the product satisfies any standard; that judgement belongs to an assessor.
 
@@ -22,15 +23,15 @@ Phase 1 audit of RiftScope and its Update Server against the standards baseline 
 
 | | met | partial | missing | not applicable | total |
 |---|---|---|---|---|---|
-| All rows | 30 | 132 | 48 | 3 | 213 |
+| All rows | 30 | 122 | 45 | 3 | 200 |
 
 Rows that are partial or missing, by priority:
 
 | Priority | partial | missing | total |
 |---|---|---|---|
-| P0 | 34 | 11 | 45 |
-| P1 | 87 | 15 | 102 |
-| P2 | 11 | 22 | 33 |
+| P0 | 31 | 9 | 40 |
+| P1 | 80 | 15 | 95 |
+| P2 | 11 | 21 | 32 |
 
 ### What an assessor would raise first
 
@@ -45,7 +46,7 @@ These are the P0 rows that matter most, in one place.
 7. **Findings and evidence are stored unencrypted, and one secret signs sessions and protects stored credentials**; the two services most exposed to targets hold that secret (E3, V13).
 8. **Privacy controls are thin**: one retention period, no erasure of a person, no breach workflow (E7a to E7c).
 9. **The product image ships with no trust anchor and with the vendor's signing tools inside**, and the air-gapped image tarball is unauthenticated (E11b, E10b).
-10. **Vulnerability handling is a placeholder**: no contact, no response time, no support period, no reporting process (CRA-8, CRA-10, CRA-11).
+10. **Vulnerability handling is a placeholder**: `SECURITY.md` has no contact and no response time, and no support period is declared (PO.2, RV.1, RV.2).
 
 ## 2. Standards baseline
 
@@ -71,7 +72,7 @@ Each standard's primary source was read on 11 December 2026. "Listed" is the ver
 | NIST CSF | 2.0 | 2.0 (CSWP 29, 26 February 2024) | no | csrc.nist.gov |
 | OWASP ASVS | 5.0 | 5.0.0, 30 May 2025 (253 requirements at Levels 1 and 2) | no | github.com/OWASP/ASVS, tag v5.0.0 |
 | NIST SSDF | SP 800-218 | v1.1, 3 February 2022. Rev. 1 (SSDF v1.2) is an initial public draft of 17 December 2025, not final | no | csrc.nist.gov |
-| EU Cyber Resilience Act | readiness | Regulation (EU) 2024/2847. Article 71: applies from 11 December 2027; **Article 14 (reporting) applies from 11 September 2026, so it is already in force**. First harmonised standards (EN 40000-1-1, EN 40000-1-2) published 18 November 2026; citation in the Official Journal not confirmed | n/a | eur-lex.europa.eu |
+| EU Cyber Resilience Act | readiness, if sold in the EU | Regulation (EU) 2024/2847; Article 14 (reporting) has applied since 11 September 2026, the rest applies from 11 December 2027 | not applicable | eur-lex.europa.eu. The owner stated on 11 December 2026 that the product is not sold on the EU market, so no row maps to it |
 | NIST IR 8547 | no version | **Final, 27 October 2026** (it was a draft until then): quantum-vulnerable public-key cryptography "deprecate[d] ... after 2030 and disallow[ed] ... after 2035" | now final | csrc.nist.gov/pubs/ir/8547/final |
 | FIPS 203, 204, 205 | named | All final, 13 August 2024. FIPS 206 (FN-DSA) and an HQC standard are not yet published as drafts | no | csrc.nist.gov |
 | CycloneDX | no version | v1.7 (ECMA-424, second edition, December 2025); 2.0 announced, not released | n/a | cyclonedx.org, ecma-international.org |
@@ -200,7 +201,7 @@ The product carries its own methodology catalogue: the 97 cases of WSTG v4.2 plu
 | M-115-1 | Network discovery | NIST SP 800-115 §4.1 | partial | `api/app/scanning/netscan.py:30` | TCP connect on a few ports; no ICMP, ARP or UDP; ranges up to 1,024 addresses | M | P1 |
 | M-115-2 | Port and service identification | NIST SP 800-115 §4.2 | partial | `api/app/scanning/netscan.py:10`, `api/app/scanning/netscan.py:386` | TCP only; a service is known by its banner or assumed from its port; no UDP, no OS fingerprint | M | P1 |
 | M-115-3 | Vulnerability scanning | NIST SP 800-115 §4.3 | partial | `api/app/scanning/netscan.py:188`, `api/app/scanning/cve_feed.py:1` | Banner version against the CVE feed, plus exposure classes; no credentialed scan; Nuclei's non-HTTP protocols are screened out (`api/app/scanning/nuclei_screen.py:4`) | L | P1 |
-| M-115-4 | Password cracking | NIST SP 800-115 §5.1 | missing | `api/app/scanning/attacks.py:1448` | Web sign-in only (a few default passwords, lockout); no network-service login test, no offline cracking. If the product is web and API only, mark this not applicable and say so in the report | L | P2 |
+| M-115-4 | Password cracking | NIST SP 800-115 §5.1 | missing | `api/app/scanning/attacks.py:1448` | Web sign-in only (a few default passwords, lockout); no default-credential test of a network service, no offline cracking. In scope: the owner confirmed network testing on 11 December 2026 | L | P1 |
 | M-115-5 | Penetration testing (attack phase) | NIST SP 800-115 §5.2 | partial | `api/app/scanning/tactics.py:20`, `api/app/scanning/netscan.py:211` | Web proof tier only; no network exploitation | L | P2 |
 | WSTG-INFO | Information gathering | WSTG v4.2 §4.1 | partial | `api/app/methodology.py:442`, `api/app/scanning/checks.py:1010` | INFO-01 and INFO-10 have no check (shown as a person's); INFO-02 reads four headers | M | P1 |
 | WSTG-CONF | Configuration and deployment management | WSTG v4.2 §4.2 | met | `api/app/methodology.py:459`, `api/app/scanning/checks.py:1922` | CONF-09 needs host access (a person's); CONF-06 sends OPTIONS only | S | P1 |
@@ -312,7 +313,7 @@ The ASVS rows are at chapter level. ASVS 5.0.0 has 253 requirements at Levels 1 
 | ID | Requirement | Standard reference | Status | Evidence | Gap | Effort | Priority |
 |---|---|---|---|---|---|---|---|
 | E1a | Tenant isolation between a firm's clients | ASVS 5.0.0 V8.2.2, V8.4.1 | partial | `api/app/scoping.py:21`, `api/app/scoping.py:41`, `api/tests/test_request_log_view.py:689` | A static pass over all 336 route handlers and about 60 read by hand found every ID route reaching an organization check. Absent: project membership (staff see all clients), any database-level isolation, and a test that enumerates routes for a scope check | L | P0 |
-| E1b | Tenant isolation between customer firms in SaaS | ASVS 5.0.0 V8.4.1 ("multi-tenant applications use cross-tenant controls") | missing | `api/app/audit_forward.py:15`, `api/app/models.py:226` | Nothing in the code separates two firms. SaaS today has to be one stack (database and secret key) per firm; that is a deployment rule nobody has written down | S (document) or L (build) | P0 |
+| E1b | Tenant isolation between customer firms in SaaS | ASVS 5.0.0 V8.4.1 ("multi-tenant applications use cross-tenant controls") | missing | `api/app/audit_forward.py:15`, `api/app/models.py:226` | Decided by the owner on 11 December 2026: SaaS is one stack (database and secret key) per customer firm, so no cross-firm control is built. What is missing is the written deployment rule and a start-up check that one stack serves one firm | S | P0 |
 | E2 | Encryption in transit | ASVS 5.0.0 V12.2.1, V12.3.1, V3.4.1 | partial | `deploy/nginx.conf:4`, `compose.yaml:33`, `compose.yaml:97`, `api/app/outbound.py:9` | The shipped stack listens on plain HTTP and leaves TLS to a proxy in front; no HSTS. API to database and API to MobSF are unencrypted inside the compose network. The session cookie is `Secure` only when the public address is https. Outbound webhooks are https-only | M | P0 |
 | E3 | Encryption at rest for findings and evidence | ASVS 5.0.0 V14.2.4; GDPR Art. 32(1)(a) | partial | `api/app/crypto.py:28`, `api/app/crypto.py:36`, `api/app/models.py:1137`, `deploy/backup.sh:37` | Only secrets are encrypted. Findings, proof, screenshots, attachments, reports, the request log and the backup dump are plaintext. One secret signs sessions and derives the encryption key; no key identifier, no rotation (rotating it makes stored secrets unreadable, `api/app/crypto.py:7`). Needs a schema migration or volume-level encryption | L | P0 |
 | E4 | RBAC | ASVS 5.0.0 V8.2.1, V8.3.1 | partial | `api/app/rbac.py:58`, `api/app/deps.py:67`, `api/tests/test_rbac.py:12` | Five fixed roles and 24 permissions, checked per route; approvals refuse API tokens. A route with no dependency is public and no test asserts that every route declares a permission; no per-project roles | S | P0 |
@@ -383,25 +384,9 @@ Evidence in the Update Server repository is written `UpdateServer:path:line`.
 | RV.2 | Assess, prioritize and remediate vulnerabilities | SSDF RV.2 | partial | `CHANGELOG.md:1046`, `SECURITY.md:17` | No triage timescales, no advisories | S | P1 |
 | RV.3 | Analyze vulnerabilities to identify their root causes | SSDF RV.3 | partial | `docs/REVIEW.md:9` | No root-cause process | S | P1 |
 
-### EU Cyber Resilience Act readiness (Regulation (EU) 2024/2847)
+### EU Cyber Resilience Act (Regulation (EU) 2024/2847)
 
-This applies if the product is placed on the EU market. Rows record readiness, not conformity.
-
-| ID | Requirement | Standard reference | Status | Evidence | Gap | Effort | Priority |
-|---|---|---|---|---|---|---|---|
-| CRA-1 | A documented cybersecurity risk assessment | Art. 13(2)-(3); Annex I Part I(1) | partial | `docs/review-2026-11-12.md:1` | Reviews exist; no risk assessment document | M | P0 |
-| CRA-2 | No known exploitable vulnerabilities at release | Annex I Part I(2)(a) | partial | `.github/workflows/ci.yml:83`, `.github/workflows/release.yml:26` | The release job has no vulnerability gate or image scan | S | P1 |
-| CRA-3 | Secure by default, with a reset to the original state | Annex I Part I(2)(b) | partial | `compose.yaml:9`, `api/app/config.py:477` | No reset function found | M | P1 |
-| CRA-4 | Security updates, automatic where applicable, separate from feature updates | Annex I Part I(2)(c); Part II(2) | partial | `api/app/offline/agent.py:11` | Definition checks are opt-in; product updates are manual; security and feature updates are not separated | L | P1 |
-| CRA-5 | Access control, confidentiality, integrity, data minimisation, availability, attack surface, logging | Annex I Part I(2)(d)-(l) | partial | `api/app/crypto.py:38`, `deploy/nginx.conf:4` | See sections 12 and 3. Weakest seen here: one secret both signs sessions and derives the key for stored credentials, with no rotation path; TLS is left to a proxy in front | M | P1 |
-| CRA-6 | SBOM | Annex I Part II(1) | partial | `.github/workflows/release.yml:50` | As E8 | S | P1 |
-| CRA-7 | Vulnerability handling, testing, disclosure of fixed vulnerabilities | Annex I Part II(2)-(4) | partial | `CHANGELOG.md:1046` | No advisory or CVE publication process | S | P1 |
-| CRA-8 | Coordinated vulnerability disclosure policy and a contact | Annex I Part II(5)-(6) | partial | `SECURITY.md:8`, `SECURITY.md:13` | The contact and the response time are placeholders; no security.txt; the Update Server has no SECURITY.md | S | P0 |
-| CRA-9 | Secure distribution of updates, without delay and free of charge | Annex I Part II(7)-(8) | partial | `api/app/offline/online.py:73`, `api/app/offline/service.py:401` | Definitions are signed; product images are not. Definition updates stop at the license's update end date: whether a security update can be withheld by license needs a legal reading of Part II(8) | M | P0 |
-| CRA-10 | Reporting of actively exploited vulnerabilities and severe incidents | Art. 14 | missing | `SECURITY.md:1` | No process | S | P0 |
-| CRA-11 | A declared support period | Art. 13(8) | missing | `SECURITY.md:17`, `docs/legal/EULA-DRAFT.md:104` | Only "the latest released version" | S | P0 |
-| CRA-12 | User information and technical documentation | Annex II; Annex VII | partial | `docs/guide/install.md:1`, `deploy/README.md:1` | Guides exist; no Annex II set, no Annex VII file | M | P1 |
-| CRA-13 | Conformity assessment process | Art. 32; Annex VIII | missing | none | No process. The product class (default, important or critical under Annex III/IV) is not determined; that decision is a legal one | M | P1 |
+Not applicable: the owner stated on 11 December 2026 that the product is not sold on the EU market. The thirteen readiness rows of the first issue of this matrix (CRA-1 to CRA-13) are withdrawn. What they pointed at that other standards also ask for stays open under those rows: the security contact and response time (PO.2, RV.1, RV.2), the SBOM (E8), image integrity (E10, E10b) and key separation (E3, V11). If the product is later offered in the EU, the rows are in this file's history at commit `573d2bf`.
 
 ## 14. Requirements judged not applicable
 
@@ -411,8 +396,7 @@ This applies if the product is placed on the EU market. Rows record readiness, n
 | LLM04:2026, LLM05:2026, LLM07:2026 and ASI08 to ASI10 as scanner tests | They need access to a target's training, supply chain or operations, or a human judge. Proposed as review items, not checks |
 | ASVS 5.0.0 V17 (WebRTC), V4.3 (GraphQL), V4.4 (WebSocket), V10 authorization-server sections | The product has none of these |
 | NIST SP 800-115 §4.4 (wireless scanning), §5.3 (social engineering), §3 (review techniques that need host access) | Outside a web and API testing product |
-| NIST SP 800-115 §5.1 (password cracking) | Applies only if network-service testing is in the product's scope; that is the owner's call (M-115-4) |
-| EU Cyber Resilience Act rows | Apply only if the product is placed on the EU market |
+| EU Cyber Resilience Act | The product is not sold on the EU market (owner, 11 December 2026) |
 
 ## 15. Limits of this audit
 
@@ -421,4 +405,4 @@ This applies if the product is placed on the EU market. Rows record readiness, n
 - Branch protection and CI state were read from the GitHub API on 11 December 2026; other repository settings (who can push, required reviews, secret scanning settings) were not visible.
 - Two paths are reported from code reading without a reproduction: the local-to-hosted model fallback (C4b) and the two low-severity authorization gaps under V8.
 - Three primary sources could not be reached and are marked in section 2: the PTES site, the PCI DSS requirement text and Indonesia's official regulation portals.
-- Legal questions are flagged, not answered: the product's class under the Cyber Resilience Act, whether a license may end security updates (CRA-9), and what the PDP Law's implementing regulation requires.
+- A legal question is flagged, not answered: what the PDP Law's implementing regulation requires.
