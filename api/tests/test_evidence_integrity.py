@@ -375,3 +375,45 @@ def test_a_row_with_no_digest_is_not_called_intact_or_changed(db, make_target) -
     (row,) = db.scalars(select(FindingExchange).where(FindingExchange.finding_id == finding.id))
     assert evidence_integrity.exchange_intact(row) is None
     assert report_proof.exchange_dict(row)["intact"] is None
+
+
+def test_a_stage_checkpoint_keeps_a_proof_records_send_time() -> None:
+    """A run writes down what each stage found, as JSON, for the case that it
+    dies (app/scanning/checkpoints.py). A proof record's send time is a
+    datetime: it has to go in as text and come back as the same moment, or
+    the checkpoint is not written at all and the proof of a run that died is
+    lost. (It was, for one commit: the whole suite found it.)"""
+    import json
+    from datetime import UTC, datetime
+
+    from app.enums import Confidence, ScanEngine, Severity
+    from app.scanning import checkpoints
+    from app.scanning.normalize import NormalizedFinding
+
+    sent = datetime(2026, 12, 11, 9, 30, 15, 123456, tzinfo=UTC)
+    record = {"position": 0, "method": "GET", "url": "http://lab.test/", "sent_at": sent}
+    finding = NormalizedFinding(
+        fingerprint="fp",
+        title="Reflected input",
+        description="",
+        severity=Severity.MEDIUM,
+        confidence=Confidence.HIGH,
+        engine=ScanEngine.BASELINE,
+        cwe="CWE-79",
+        owasp_category="",
+        cvss_vector="",
+        cvss_score=0.0,
+        endpoint="/",
+        param="q",
+        evidence="",
+        proof=[record, {"position": 1, "method": "GET", "url": "http://lab.test/2"}],
+    )
+    as_json = json.loads(json.dumps(checkpoints.to_json(finding)))
+    assert as_json["proof"][0]["sent_at"] == "2026-12-11T09:30:15.123456+00:00"
+    back = checkpoints.from_json(as_json)
+    assert back.proof[0]["sent_at"] == sent
+    assert "sent_at" not in back.proof[1]
+    assert record["sent_at"] is sent, "the run's own record is left as it was"
+    # A time nobody can read is a record whose send time is not known.
+    as_json["proof"][0]["sent_at"] = "yesterday"
+    assert checkpoints.from_json(as_json).proof[0]["sent_at"] is None

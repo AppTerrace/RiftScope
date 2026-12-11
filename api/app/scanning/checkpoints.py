@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -54,6 +55,25 @@ _TEXT = (
 )
 
 
+def _proof_out(record: dict[str, Any]) -> dict[str, Any]:
+    """A proof record as JSON holds it: the time it was sent is a datetime in
+    the run and text in a checkpoint."""
+    sent = record.get("sent_at")
+    return {**record, "sent_at": sent.isoformat()} if isinstance(sent, datetime) else dict(record)
+
+
+def _proof_in(record: dict[str, Any]) -> dict[str, Any]:
+    """The same record as the store takes it. A time that cannot be read is
+    left out: the record is then stored as one whose send time is not known."""
+    sent = record.get("sent_at")
+    if not isinstance(sent, str):
+        return record
+    try:
+        return {**record, "sent_at": datetime.fromisoformat(sent)}
+    except ValueError:
+        return {**record, "sent_at": None}
+
+
 def to_json(n: NormalizedFinding) -> dict[str, Any]:
     """One finding as a checkpoint row holds it."""
     out: dict[str, Any] = {name: getattr(n, name) for name in _TEXT}
@@ -62,7 +82,7 @@ def to_json(n: NormalizedFinding) -> dict[str, Any]:
     out["engine"] = n.engine.value
     out["cvss_score"] = float(n.cvss_score)
     out["references"] = [str(r) for r in n.references]
-    out["proof"] = list(n.proof)
+    out["proof"] = [_proof_out(p) for p in n.proof]
     # ``extra`` carries the catalog function a Focus finding traces to (a UUID).
     out["extra"] = {k: str(v) if isinstance(v, uuid.UUID) else v for k, v in n.extra.items()}
     return out
@@ -97,7 +117,7 @@ def from_json(item: dict[str, Any]) -> NormalizedFinding:
         cvss_score=float(item.get("cvss_score") or 0.0),
         references=[str(r) for r in item.get("references") or []],
         extra=extra,
-        proof=[p for p in item.get("proof") or [] if isinstance(p, dict)],
+        proof=[_proof_in(p) for p in item.get("proof") or [] if isinstance(p, dict)],
     )
 
 
