@@ -57,6 +57,7 @@ import { toast } from "@/lib/toast";
 import type { ComplianceFramework, Project } from "@/lib/types";
 import { useNow } from "@/lib/useNow";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
+import { outsideRecord } from "./authorization";
 import { EditDetailsDialog } from "./EditDetailsDialog";
 import { ProjectFindingsPanel } from "./ProjectFindingsPanel";
 import { ActivateButton, BeforeFirstScanPanel, ToActivatePanel } from "./ProjectReadiness";
@@ -296,7 +297,11 @@ export function ProjectDetailPage() {
               <PracticePanel />
             ) : (
               e.status !== "draft" && (
-                <RoeStatusPanel project={e} onSettings={editable ? () => setParams({ tab: "settings" }) : undefined} />
+                <RoeStatusPanel
+                  project={e}
+                  outside={outsideRecord(e.authorization, targetRows ?? []).length}
+                  onSettings={editable ? () => setParams({ tab: "settings" }) : undefined}
+                />
               )
             )}
           </div>
@@ -487,15 +492,29 @@ function PracticePanel() {
 
 /** The Rules of Engagement at a glance: on file or not, who signed them, and
  *  what is missing. A Lead or Admin changes them under Settings. */
-function RoeStatusPanel({ project: e, onSettings }: { project: Project; onSettings?: () => void }) {
+function RoeStatusPanel({
+  project: e,
+  outside,
+  onSettings,
+}: {
+  project: Project;
+  /** Targets the authorization on record does not cover. */
+  outside: number;
+  onSettings?: () => void;
+}) {
   const missing = roeParts(e);
+  const record = e.authorization ?? null;
   return (
     <Panel>
       <PanelHeader
         eyebrow="Authorization"
         title="Rules of Engagement"
         actions={
-          e.roe_document ? (
+          record ? (
+            <Badge tone="accent" mono>
+              version {record.version}
+            </Badge>
+          ) : e.roe_document ? (
             <Badge tone="accent" mono>
               <CircleCheck /> on file
             </Badge>
@@ -527,13 +546,18 @@ function RoeStatusPanel({ project: e, onSettings }: { project: Project; onSettin
         {missing.length > 0 && e.roe_document && (
           <p className="text-[var(--sev-medium)]">Missing: {roeMissingWords(e)}.</p>
         )}
+        {outside > 0 && (
+          <p className="text-[var(--sev-medium)]">
+            {outside === 1 ? "1 target is" : `${outside} targets are`} not in the authorization on record.
+          </p>
+        )}
         {onSettings && (
           <button
             type="button"
             onClick={onSettings}
             className="text-xs font-medium text-accent-text underline-offset-2 hover:text-fg hover:underline"
           >
-            Change in Settings
+            {record ? "Amend in Settings" : "Change in Settings"}
           </button>
         )}
       </PanelBody>

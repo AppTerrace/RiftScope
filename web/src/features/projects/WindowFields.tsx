@@ -29,7 +29,7 @@ export function WindowFields({
       >
         <TimeZoneSelect id={`${id}-zone`} value={value.timezone} onChange={onZone} />
       </Field>
-      <End
+      <WindowEnd
         id={`${id}-start`}
         label="Window opens"
         timeLabel="Opens at"
@@ -37,7 +37,7 @@ export function WindowFields({
         echo={momentEcho(value.timezone, start)}
         onChange={(start) => onChange({ ...value, start })}
       />
-      <End
+      <WindowEnd
         id={`${id}-end`}
         label="Window closes"
         timeLabel="Closes at"
@@ -51,7 +51,8 @@ export function WindowFields({
   );
 }
 
-function End({
+/** One end of a window: a date and a 24-hour time on the window's clock. */
+export function WindowEnd({
   id,
   label,
   timeLabel,

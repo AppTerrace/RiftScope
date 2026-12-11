@@ -3,7 +3,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
-import type { FindingRow, Report, ScanRow } from "@/lib/types";
+import type { Authorization, FindingRow, Report, ScanRow } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 
 /** The project's targets, oldest first, each with its state, open findings and last run. */
@@ -35,6 +35,15 @@ export function projectReportsQuery(projectId: string) {
   return {
     queryKey: ["reports", projectId],
     queryFn: () => api.get<Report[]>(`/projects/${projectId}/reports`),
+  };
+}
+
+/** Every version of the project's authorization record, newest first.
+ *  Under the project's key, so a change to the project reads it again. */
+export function projectAuthorizationsQuery(projectId: string) {
+  return {
+    queryKey: ["project", projectId, "authorizations"],
+    queryFn: () => api.get<Authorization[]>(`/projects/${projectId}/authorizations`),
   };
 }
 

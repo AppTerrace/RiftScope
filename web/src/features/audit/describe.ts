@@ -168,7 +168,11 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     case "project.update":
       return did("edited the details of ", thing);
     case "project.activate":
-      return did("activated ", thing);
+      return num(d.version)
+        ? did("activated ", thing, `, its authorization on record as version ${num(d.version)}`)
+        : did("activated ", thing);
+    case "project.authorization_amend":
+      return did("amended the authorization of ", thing, `: version ${num(d.version)} is in force`);
     case "project.close":
       return did("closed ", thing);
     case "project.delete":

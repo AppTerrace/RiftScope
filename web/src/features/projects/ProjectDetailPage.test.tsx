@@ -1,11 +1,11 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dayDate, daySpan, dayTime } from "@/lib/format";
 import { toastStore } from "@/lib/toast";
-import type { FindingRow, Project, Report, ScanRow } from "@/lib/types";
+import type { Authorization, FindingRow, Project, Report, ScanRow } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 import { entitlements } from "@/test/entitlements";
 import { apiError, renderApp, stubApi } from "@/test/harness";
@@ -1231,5 +1231,177 @@ describe("ProjectDetailPage · deleting the project", () => {
     );
     expect(screen.getByRole("dialog", { name: "Delete this project?" })).toBeInTheDocument();
     expect(screen.queryByText("The projects list")).not.toBeInTheDocument();
+  });
+});
+
+/** The authorization an active project has on record. */
+const authorization = (over: Partial<Authorization> = {}): Authorization => ({
+  id: "a1",
+  project_id: "p1",
+  version: 1,
+  origin: "activation",
+  in_force: true,
+  approver_name: "A. Signer",
+  approver_title: "CISO",
+  approver_organization: "Acme",
+  approver_contact: "",
+  signed_on: "2026-01-01",
+  window_start: "2026-01-01T00:00:00Z",
+  window_end: "2027-01-01T00:00:00Z",
+  timezone: "UTC",
+  daily_hours: null,
+  scope: [{ target_id: "t1", type: "web_app", hostname: "shop.example", base_url: "https://shop.example" }],
+  out_of_scope: ["pay.example"],
+  sign_in_hosts: [],
+  techniques: { port_scan: true },
+  rate_ceiling: null,
+  emergency_contact: "",
+  data_handling: "",
+  document_id: "d1",
+  document_sha256: "ab".repeat(32),
+  document_filename: "roe.pdf",
+  note: "",
+  created_by_name: "Lead",
+  created_at: "2026-01-01T00:00:00Z",
+  ...over,
+});
+
+// jsdom has no ResizeObserver, which a Radix checkbox inside a form measures itself with.
+class NoopResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+describe("ProjectDetailPage · the authorization on record", () => {
+  const MANAGE = ["projects:read", "projects:manage", "targets:read"];
+  beforeEach(() => vi.stubGlobal("ResizeObserver", NoopResizeObserver));
+
+  it("shows the version in force in place of the form, with what it permits", async () => {
+    serve(project({ allow_port_scan: true, authorization: authorization() }), {
+      targets: [summary("t1", "shop.example")],
+    });
+    renderPage(MANAGE, "settings");
+    const card = await panel("Rules of Engagement");
+    expect(card.getByText("version 1")).toBeInTheDocument();
+    expect(card.getByRole("link", { name: /roe\.pdf/ })).toHaveAttribute("href", "/api/documents/d1");
+    expect(card.getByText("A. Signer, CISO, Acme")).toBeInTheDocument();
+    expect(card.getByText("Any hour")).toBeInTheDocument();
+    expect(card.getByText("1 target")).toBeInTheDocument();
+    expect(card.getByText("pay.example")).toBeInTheDocument();
+    expect(card.getByText("Port scans")).toBeInTheDocument();
+    // The record is not a form: nothing of it is typed over.
+    expect(screen.queryByLabelText("Signed by")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Replace document/ })).not.toBeInTheDocument();
+    expect(card.getByRole("button", { name: "Amend…" })).toBeInTheDocument();
+  });
+
+  it("names the targets the version in force does not cover", async () => {
+    serve(project({ authorization: authorization() }), {
+      targets: [summary("t1", "shop.example"), summary("t2", "new.example")],
+    });
+    renderPage(MANAGE, "settings");
+    const card = await panel("Rules of Engagement");
+    expect(await card.findByText(/1 target is not in this version and cannot be tested: new\.example\./)).toBeInTheDocument();
+  });
+
+  it("opens the amendment, with the technique ticked, where a switch goes beyond the record", async () => {
+    const { sent } = serve(project({ authorization: authorization() }));
+    renderPage(MANAGE, "settings");
+    await userEvent.click(await screen.findByRole("switch", { name: "Allow private and internal addresses" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Amend the authorization" }));
+    expect(dialog.getByRole("checkbox", { name: "Private and internal addresses" })).toBeChecked();
+    expect(dialog.getByRole("checkbox", { name: "Port scans" })).toBeChecked();
+    expect(dialog.getByRole("checkbox", { name: "Destructive testing" })).not.toBeChecked();
+    // Nothing was switched: the record comes first.
+    expect(sent).toEqual([]);
+    expect(dialog.getByRole("button", { name: "Record version 2" })).toBeDisabled();
+  });
+
+  it("switches on what the record covers the ordinary way", async () => {
+    const { sent } = serve(project({ authorization: authorization() }));
+    renderPage(MANAGE, "settings");
+    await userEvent.click(await screen.findByRole("switch", { name: "Allow port scans" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Record that the RoE allows port scans?" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Record" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ method: "PATCH", path: "/projects/p1", body: { allow_port_scan: true } }]));
+  });
+
+  it("records an amendment: the note, the document, and only the terms that changed", async () => {
+    const made = authorization({ id: "a2", version: 2, origin: "amendment", techniques: { port_scan: true, proof: true } });
+    const { sent } = serve(project({ authorization: authorization() }), {
+      targets: [summary("t1", "shop.example")],
+      extra: (method, path) => (method === "POST" && path === "/projects/p1/authorization" ? made : undefined),
+    });
+    renderPage(MANAGE, "settings");
+    await userEvent.click(await (await panel("Rules of Engagement")).findByRole("button", { name: "Amend…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Amend the authorization" }));
+    const record = dialog.getByRole("button", { name: "Record version 2" });
+    expect(record).toBeDisabled();
+
+    await fill(dialog.getByLabelText("What changes, and why"), "Proof of impact added by letter of 3 March");
+    await userEvent.upload(
+      screen.getByLabelText("The signatory's written permission"),
+      new File(["%PDF"], "letter.pdf", { type: "application/pdf" }),
+    );
+    await userEvent.click(dialog.getByRole("checkbox", { name: "Proof of impact" }));
+    expect(record).toBeEnabled();
+    await userEvent.click(record);
+
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ method: "POST", path: "/projects/p1/authorization" });
+    const form = sent[0]!.body as FormData;
+    expect((form.get("file") as File).name).toBe("letter.pdf");
+    expect(JSON.parse(form.get("terms") as string)).toEqual({
+      note: "Proof of impact added by letter of 3 March",
+      techniques: { proof: true },
+    });
+    await vi.waitFor(() =>
+      expect(toastStore.getSnapshot()).toContainEqual(
+        expect.objectContaining({ title: "Authorization amended: version 2 is in force", tone: "success" }),
+      ),
+    );
+  });
+
+  it("shows the record, and no way to amend it, to whoever cannot manage the project", async () => {
+    serve(project({ authorization: authorization() }));
+    renderPage(["projects:read"], "settings");
+    const card = await panel("Rules of Engagement");
+    expect(card.getByText("version 1")).toBeInTheDocument();
+    expect(card.queryByRole("button", { name: "Amend…" })).not.toBeInTheDocument();
+  });
+
+  it("says on the overview which version is in force and that a target is outside it", async () => {
+    serve(project({ authorization: authorization() }), {
+      targets: [summary("t1", "shop.example"), summary("t2", "new.example")],
+    });
+    renderPage([...MANAGE]);
+    const card = await panel("Rules of Engagement");
+    expect(card.getByText("version 1")).toBeInTheDocument();
+    expect(await card.findByText("1 target is not in the authorization on record.")).toBeInTheDocument();
+    expect(card.getByRole("button", { name: "Amend in Settings" })).toBeInTheDocument();
+  });
+
+  it("sends with the activation what was typed of the document's other terms", async () => {
+    const { sent } = serve(draft({ roe_document: project().roe_document, roe_signed_by: "A. Signer", roe_signed_on: "2026-01-01" }), {
+      targets: [summary("t1", "shop.example")],
+    });
+    renderPage(MANAGE);
+    await userEvent.click(await screen.findByRole("button", { name: "Activate" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Activate project?" }));
+    expect(await dialog.findByText(/Recorded as version 1 of the project's authorization/)).toBeInTheDocument();
+    await userEvent.click(dialog.getByText("More of what the document says (optional)"));
+    await fill(dialog.getByLabelText("Out of scope"), "pay.example");
+    await fill(dialog.getByLabelText("Emergency contact"), "SOC, +62 21 555 0100");
+    await userEvent.click(dialog.getByRole("button", { name: "Activate" }));
+    await vi.waitFor(() =>
+      expect(sent).toEqual([
+        {
+          method: "POST",
+          path: "/projects/p1/activate",
+          body: { out_of_scope: ["pay.example"], emergency_contact: "SOC, +62 21 555 0100" },
+        },
+      ]),
+    );
   });
 });

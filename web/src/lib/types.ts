@@ -145,6 +145,47 @@ export interface DocumentMeta {
   uploaded_at: string;
 }
 
+/** One version of a project's authorization record: what the client's
+ *  signatory permitted, and the document that says so. Never changed once
+ *  recorded; an amendment is the next version. */
+export interface Authorization {
+  id: string;
+  project_id: string;
+  version: number;
+  /** How the version came to be: at activation, by an amendment, or from the
+   *  project's own fields when records were introduced. */
+  origin: "activation" | "amendment" | "migration";
+  in_force: boolean;
+  project_name?: string;
+  organization_name?: string;
+  project_exists?: boolean;
+  approver_name: string;
+  approver_title: string;
+  approver_organization: string;
+  approver_contact: string;
+  signed_on: string | null;
+  window_start: string;
+  window_end: string;
+  timezone: string;
+  /** Hours of the day testing is allowed in, in `timezone`; null: any hour.
+   *  `days`: ISO weekdays, 1 (Monday) to 7. */
+  daily_hours: { from: string; to: string; days: number[] } | null;
+  scope: { target_id: string; type: string; hostname: string; base_url: string }[];
+  out_of_scope: string[];
+  sign_in_hosts: string[];
+  /** What the document permits, by technique (see features/projects/authorization.ts). */
+  techniques: Record<string, boolean>;
+  rate_ceiling: number | null;
+  emergency_contact: string;
+  data_handling: string;
+  document_id: string | null;
+  document_sha256: string;
+  document_filename: string;
+  note: string;
+  created_by_name: string;
+  created_at: string;
+}
+
 export interface Project {
   id: string;
   organization_id: string;
@@ -171,6 +212,8 @@ export interface Project {
   destructive_authorized_at: string | null;
   /** The RoE authorizes scanning private, internal and loopback addresses. */
   allow_private_ips: boolean;
+  /** The RoE authorizes testing a cloud metadata address. */
+  allow_metadata_ip?: boolean;
   /** The RoE authorizes a port scan of the targets' hosts. */
   allow_port_scan: boolean;
   /** The RoE allows proof of impact: one harmless fact read where a weakness is proven. */
@@ -191,6 +234,9 @@ export interface Project {
   owasp_top10?: "2021" | "2025";
   window_open: boolean;
   created_at: string;
+  /** The version of its authorization record in force: none on a draft and
+   *  on the sample project. */
+  authorization?: Authorization | null;
 }
 
 export interface Target {

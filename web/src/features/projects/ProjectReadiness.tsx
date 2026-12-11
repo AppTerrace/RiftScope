@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, FileText, Play, TriangleAlert } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -9,6 +9,9 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
+  Field,
+  Input,
+  inputClass,
   Panel,
   PanelHeader,
 } from "@/components/ui";
@@ -16,12 +19,15 @@ import { useAuth } from "@/features/auth/useAuth";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
 import { TargetStateChip } from "@/features/targets/TargetStateChip";
 import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { dayDate, dayTimeIn, displayAddress } from "@/lib/format";
 import { targetPath } from "@/lib/nav";
 import { toast } from "@/lib/toast";
 import type { Project } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
-import { invalidateProject } from "./queries";
+import { activationTerms, EMPTY_ACTIVATION, hoursProblem, TECHNIQUES, type ActivationForm } from "./authorization";
+import { HoursFields } from "./AuthorizationPanel";
+import { invalidateProject, projectTargetsQuery } from "./queries";
 import { activationBlocker, firstScanNeeds, inWords, roeMissingWords, roeParts, type NetworkGrant } from "./readiness";
 import { RoeForm } from "./RoeForm";
 
@@ -240,22 +246,14 @@ export function BeforeFirstScanPanel({
   );
 }
 
+const areaClass = cn(inputClass, "h-auto min-h-[4.5rem] resize-y py-1.5 leading-5");
+
 /** A draft's Activate: named for what it waits for while it cannot be
- *  activated ("Activate · the RoE is missing"); once it can, it asks first. */
+ *  activated ("Activate · the RoE is missing"); once it can, it shows what
+ *  is recorded as the project's authorization and asks first. */
 export function ActivateButton({ project: e }: { project: Project }) {
-  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const blocker = activationBlocker(e);
-  const activate = useMutation({
-    mutationFn: () => api.post<Project>(`/projects/${e.id}/activate`),
-    onSuccess: () => {
-      invalidateProject(qc, e.id);
-      setOpen(false);
-      toast("Project activated", { tone: "success" });
-    },
-    onError: (err) => toast("Can't activate", { tone: "error", description: (err as ApiError).message }),
-  });
-
   if (blocker) {
     return (
       <Button variant="secondary" disabled>
@@ -268,24 +266,115 @@ export function ActivateButton({ project: e }: { project: Project }) {
       <Button variant="primary" onClick={() => setOpen(true)}>
         <Play /> Activate
       </Button>
-      <DialogContent
-        title="Activate project?"
-        description={`Scans can then run on its verified targets, from ${dayTimeIn(e.window_start, e.timezone)} to ${dayTimeIn(e.window_end, e.timezone)}.`}
-        footer={
-          <>
-            <DialogClose asChild>
-              <Button size="sm">Cancel</Button>
-            </DialogClose>
-            <Button size="sm" variant="primary" loading={activate.isPending} onClick={() => activate.mutate()}>
-              Activate
-            </Button>
-          </>
-        }
-      >
-        <p className="text-sm text-fg-muted">
-          Signed by <span className="text-fg">{e.roe_signed_by}</span> on {dayDate(e.roe_signed_on)}.
-        </p>
-      </DialogContent>
+      {/* Mounted while open: each opening starts from the project as it is. */}
+      {open && <Activate project={e} onDone={() => setOpen(false)} />}
     </Dialog>
+  );
+}
+
+function Activate({ project: e, onDone }: { project: Project; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState<ActivationForm>(EMPTY_ACTIVATION);
+  const set = (patch: Partial<ActivationForm>) => setForm((f) => ({ ...f, ...patch }));
+  const targets = useQuery(projectTargetsQuery(e.id));
+  const count = (targets.data ?? []).filter((t) => t.status !== "retired").length;
+  const on = TECHNIQUES.filter((t) => !!(e as unknown as Record<string, unknown>)[t.field]).map((t) => t.label);
+  const hoursError = hoursProblem(form.hours);
+  const terms = activationTerms(form);
+  const activate = useMutation({
+    mutationFn: () => api.post<Project>(`/projects/${e.id}/activate`, terms),
+    onSuccess: () => {
+      invalidateProject(qc, e.id);
+      onDone();
+      toast("Project activated", { tone: "success", description: "Its authorization is on record as version 1." });
+    },
+    onError: (err) => toast("Can't activate", { tone: "error", description: (err as ApiError).message }),
+  });
+  return (
+    <DialogContent
+      className="max-w-[520px]"
+      title="Activate project?"
+      description={`Scans can then run on its verified targets, from ${dayTimeIn(e.window_start, e.timezone)} to ${dayTimeIn(e.window_end, e.timezone)}.`}
+      dirty={Object.keys(terms).length > 0}
+      footer={
+        <>
+          <DialogClose asChild>
+            <Button size="sm">Cancel</Button>
+          </DialogClose>
+          <Button size="sm" variant="primary" disabled={!!hoursError} loading={activate.isPending} onClick={() => activate.mutate()}>
+            Activate
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="space-y-1 text-sm text-fg-muted">
+          <p>
+            Signed by <span className="text-fg">{e.roe_signed_by}</span> on {dayDate(e.roe_signed_on)}.
+          </p>
+          <p>
+            Recorded as version 1 of the project&apos;s authorization: the signed document, the window,{" "}
+            {count === 1 ? "its 1 target" : `its ${count} targets`}, and what it permits (
+            {on.length ? on.join(", ").toLowerCase() : "nothing beyond the ordinary checks"}). Going beyond that later
+            needs an amendment with the signatory&apos;s written permission.
+          </p>
+        </div>
+        <details className="rounded-[var(--radius-md)] border border-border px-3 py-2">
+          <summary className="cursor-pointer text-sm text-fg">More of what the document says (optional)</summary>
+          <div className="mt-3 space-y-3">
+            <Field
+              id="activate-out"
+              label="Out of scope"
+              hint="One host, address or network a line. *.example.com covers every name under it."
+              tip="Hosts the document says must not be touched. Nothing is sent to them, whichever target a request started from."
+            >
+              <textarea
+                id="activate-out"
+                rows={3}
+                className={cn(areaClass, "font-mono text-xs")}
+                placeholder={"payments.example.com\n10.20.0.0/16"}
+                value={form.outOfScope}
+                onChange={(ev) => set({ outOfScope: ev.target.value })}
+              />
+            </Field>
+            <HoursFields id="activate-hours" value={form.hours} onChange={(hours) => set({ hours })} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field id="activate-title" label="Signatory's title">
+                <Input id="activate-title" maxLength={200} value={form.approverTitle} onChange={(ev) => set({ approverTitle: ev.target.value })} />
+              </Field>
+              <Field id="activate-org" label="Signatory's organization">
+                <Input
+                  id="activate-org"
+                  maxLength={200}
+                  value={form.approverOrganization}
+                  onChange={(ev) => set({ approverOrganization: ev.target.value })}
+                />
+              </Field>
+            </div>
+            <Field id="activate-contact" label="How to reach the signatory">
+              <Input id="activate-contact" maxLength={200} value={form.approverContact} onChange={(ev) => set({ approverContact: ev.target.value })} />
+            </Field>
+            <Field id="activate-emergency" label="Emergency contact" tip="Who the testers call when something breaks, at any hour of the window.">
+              <Input
+                id="activate-emergency"
+                maxLength={400}
+                value={form.emergencyContact}
+                onChange={(ev) => set({ emergencyContact: ev.target.value })}
+              />
+            </Field>
+            <Field id="activate-data" label="Data handling" tip="What the document says about data met during the test: what may be kept, for how long, and how it is destroyed.">
+              <textarea
+                id="activate-data"
+                rows={2}
+                maxLength={5000}
+                className={areaClass}
+                value={form.dataHandling}
+                onChange={(ev) => set({ dataHandling: ev.target.value })}
+              />
+            </Field>
+          </div>
+        </details>
+      </div>
+    </DialogContent>
   );
 }
