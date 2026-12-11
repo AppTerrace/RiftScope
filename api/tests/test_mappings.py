@@ -494,7 +494,7 @@ def test_a_stored_report_says_which_standards_and_versions_it_used(
         entry = by[mappings.LISTS[key]]
         assert entry["findings"] == 1 and entry["computed"] == 0
         assert entry["source"].startswith("https://") and entry["retrieved"]
-        assert entry["sha256"] == mappings._file_digest(key) and len(entry["sha256"]) == 64
+        assert entry["sha256"] == top10.standard(key).sha256 and len(entry["sha256"]) == 64
         assert (API / entry["file"]).is_file()
     # The ratings its findings carry, by version.
     assert by[("cvss", "3.1")]["findings"] == 1 and by[("cvss", "4.0")]["findings"] == 1
@@ -537,7 +537,7 @@ def test_the_printed_report_lists_its_standards_and_versions(db, make_user, make
     lead = make_user(Role.LEAD)
     db.expire_all()
     project = db.get(Project, target.project_id)
-    digest = mappings._file_digest(top10.Y2025)
+    digest = top10.standard(top10.Y2025).sha256
 
     for lang, heading, worked_out in (
         ("en", "Standards and versions", "1 not on record: worked out when this report"),

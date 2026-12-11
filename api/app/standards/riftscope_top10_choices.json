@@ -1,0 +1,114 @@
+{
+ "id": "riftscope_top10_choices",
+ "version": "1",
+ "kind": "crosswalk",
+ "standard": "RiftScope's choices where the OWASP lists leave a question open",
+ "source": "docs/adr/0021-standards-registry.md",
+ "retrieved": "2026-12-11",
+ "note": "None of this is OWASP's own table. Each part says what it settles and what it rests on. A finding filed by one of these carries the origin 'ours' or 'continued', never 'cwe'.",
+ "stored_edition": {
+  "is": "2021",
+  "why": "A finding stores one category, that of the 2021 list, which every check has written since the first. Later editions are worked out from the weakness."
+ },
+ "new_projects_count_by": {
+  "is": "2025",
+  "why": "OWASP presents the 2025 list as its current one. A project from before the choice existed keeps 2021."
+ },
+ "one_of_two": {
+  "why": "A weakness two categories of one list name: which of them it is read as.",
+  "owasp_top10/2021": {
+   "259": {
+    "is": "A07:2021",
+    "why": "A hard-coded password is listed under cryptography and under authentication in 2021; the 2025 list has it under authentication alone."
+   }
+  }
+ },
+ "continues": {
+  "why": "Where a weakness is on no list of the newer edition (OWASP lists 249 for 2025, of the thousand or so there are), the category of the older edition is carried on. The table is our reading of OWASP's own account of the new list (its introduction, read on 28 November 2026). Server-side request forgery is folded into broken access control; the tenth category of 2025 is new and is reached by weakness alone.",
+  "owasp_top10/2025": {
+   "from": "2021",
+   "map": {
+    "A01:2021": "A01:2025",
+    "A02:2021": "A04:2025",
+    "A03:2021": "A05:2025",
+    "A04:2021": "A06:2025",
+    "A05:2021": "A02:2025",
+    "A06:2021": "A03:2025",
+    "A07:2021": "A07:2025",
+    "A08:2021": "A08:2025",
+    "A09:2021": "A09:2025",
+    "A10:2021": "A01:2025"
+   }
+  }
+ },
+ "api": {
+  "why": "The API Security Top 10 has no mapping of its own beyond the CWEs each page cites. Where one entry alone cites a weakness, that is the standard's answer. Where two do, or none does, the choice is ours and follows where the coverage catalogue (app/methodology.py) files it.",
+  "owasp_api_top10/2023": {
+   "ours": {
+    "285": {"is": "API5:2023", "why": "Cited by API1 and API5; the object level has its own number (639)."},
+    "319": {"is": "API8:2023", "why": "Cited by API8 and API10."},
+    "862": {"is": "API5:2023", "why": "Cited by no entry."},
+    "863": {"is": "API5:2023", "why": "Cited by no entry."},
+    "306": {"is": "API5:2023", "why": "Cited by no entry."},
+    "269": {"is": "API5:2023", "why": "A lower account that makes an account of a higher role: the function was not the caller's to call (app/scanning/function_writes.py)."},
+    "287": {"is": "API2:2023", "why": "Cited by no entry."},
+    "347": {"is": "API2:2023", "why": "Cited by no entry."},
+    "321": {"is": "API2:2023", "why": "Cited by no entry."},
+    "613": {"is": "API2:2023", "why": "Cited by no entry."},
+    "1392": {"is": "API2:2023", "why": "Cited by no entry."}
+   },
+   "left_out": {
+    "cwes": [20, 200],
+    "why": "The tenth entry cites both; half of every list could claim them."
+   }
+  }
+ },
+ "names_id": {
+  "why": "Category names in Bahasa Indonesia. Those of 2021 are OWASP's own translation of that list (the navigation of its site). The 2025 list and the API list have no translation by OWASP, and theirs are ours.",
+  "owasp_top10/2021": {
+   "from": "OWASP's translation",
+   "names": {
+    "A01:2021": "Kerusakan Akses Kontrol",
+    "A02:2021": "Kegagalan Kriptografi",
+    "A03:2021": "Injeksi",
+    "A04:2021": "Insecure Design",
+    "A05:2021": "Kesalahan Konfigurasi Keamanan",
+    "A06:2021": "Komponen yang Rentan dan Kedaluwarsa",
+    "A07:2021": "Kegagalan Identifikasi dan Otentikasi",
+    "A08:2021": "Kegagalan Integritas Data dan Perangkat Lunak",
+    "A09:2021": "Kegagalan dalam Keamanan Logging dan Monitoring",
+    "A10:2021": "Server-Side Request Forgery (SSRF)"
+   }
+  },
+  "owasp_top10/2025": {
+   "from": "ours",
+   "names": {
+    "A01:2025": "Kerusakan Kontrol Akses",
+    "A02:2025": "Kesalahan Konfigurasi Keamanan",
+    "A03:2025": "Kegagalan Rantai Pasok Perangkat Lunak",
+    "A04:2025": "Kegagalan Kriptografi",
+    "A05:2025": "Injeksi",
+    "A06:2025": "Desain yang Tidak Aman",
+    "A07:2025": "Kegagalan Autentikasi",
+    "A08:2025": "Kegagalan Integritas Perangkat Lunak atau Data",
+    "A09:2025": "Kegagalan Pencatatan Log dan Peringatan Keamanan",
+    "A10:2025": "Kesalahan Penanganan Kondisi Tak Terduga"
+   }
+  },
+  "owasp_api_top10/2023": {
+   "from": "ours",
+   "names": {
+    "API1:2023": "Otorisasi Tingkat Objek yang Rusak",
+    "API2:2023": "Autentikasi yang Rusak",
+    "API3:2023": "Otorisasi Tingkat Properti Objek yang Rusak",
+    "API4:2023": "Konsumsi Sumber Daya Tanpa Batas",
+    "API5:2023": "Otorisasi Tingkat Fungsi yang Rusak",
+    "API6:2023": "Akses Tanpa Batas ke Alur Bisnis yang Sensitif",
+    "API7:2023": "Server Side Request Forgery",
+    "API8:2023": "Kesalahan Konfigurasi Keamanan",
+    "API9:2023": "Pengelolaan Inventaris yang Tidak Tepat",
+    "API10:2023": "Konsumsi API yang Tidak Aman"
+   }
+  }
+ }
+}

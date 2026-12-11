@@ -159,7 +159,7 @@ def create_project(
         # What a project starts with, until somebody chooses otherwise: the
         # current editions. (One that was there before keeps what it had.)
         compliance_frameworks=list(compliance.NEW_PROJECT_FRAMEWORKS),
-        owasp_top10=top10.NEW_PROJECT_EDITION,
+        owasp_top10=top10.new_project_edition(),
     )
     db.add(eng)
     db.flush()

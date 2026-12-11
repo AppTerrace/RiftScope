@@ -7,6 +7,21 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A standard is a data file the application finds, not a name in the
+  code.** Every file under `app/standards` now says which standard and
+  version it is, and a loader reads the directory
+  (`app/standards_registry.py`). An edition of the OWASP Top 10 that is
+  added as a file is read like the two before it: findings are filed under
+  it, a project can be set to count by it (`PATCH /api/projects/{id}`,
+  `owasp_top10`), and a report's table and its list of standards name it.
+  The choices that are RiftScope's and not OWASP's (how the 2021 list is
+  carried on in 2025, the API list where its pages leave it open, the names
+  in Bahasa Indonesia) are one more file with a version of its own and the
+  reason beside each (`riftscope_top10_choices.json`). No finding is filed
+  differently: a test holds every answer of the tables to what they gave
+  before. The digest a new report prints for each list changes, because
+  each list file gained the three lines that name it
+  (`docs/adr/0021-standards-registry.md`).
 - **A released image carries the vendor's key and no signing tools.** The
   release job builds the API image with the vendor's public key inside and
   with `RS_RELEASE=1`, and the build stops unless the image holds an Ed25519

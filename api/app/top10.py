@@ -26,9 +26,20 @@ Where a category comes from:
   mapping of its own beyond the CWEs each page cites
   (``app/standards/owasp_api_top10_2023.json``). Those are used where one
   entry cites the weakness; where two do, or none does, the choice is ours
-  (:data:`_API_OURS`) and follows where the coverage catalog
+  (:func:`api_ours`) and follows where the coverage catalog
   (app/methodology.py) files it. Two numbers the tenth entry cites — CWE-20
   and CWE-200 — are left out: half of every list could claim them.
+
+None of the tables is in this module. Each list is a file the registry
+found (app/standards_registry.py), and an edition that is added as a file is
+read like the two before it: :func:`editions` names it, a finding is filed
+under it by its weakness, and a project can count by it. What is ours and
+not OWASP's — which of two categories a weakness is read as, how one edition
+is carried on in the next, the API list where its pages leave it open, the
+names in Bahasa Indonesia — is one more file, with a version of its own and
+the reason beside each choice (``riftscope_top10_choices.json``). A list
+that says itself what it continues (``continues`` in its file) is taken at
+its word before ours.
 
 An engine that names a weakness and no category (ZAP, Nuclei) has its 2021
 category filled in from the weakness when its finding is normalized
@@ -41,106 +52,58 @@ list have none, and theirs are ours.
 
 from __future__ import annotations
 
-import json
 import re
-from functools import cache
-from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
+from app import standards_registry as registry
+
+# The lists, as the registry names them (app/standards_registry.py).
+TOP10, API_TOP10 = "owasp_top10", "owasp_api_top10"
+CHOICES = "riftscope_top10_choices"
+
 Y2021, Y2025 = "2021", "2025"
-EDITIONS = (Y2021, Y2025)
-# What a project had before it could choose, and what a new one starts with.
-LEGACY_EDITION = Y2021
-NEW_PROJECT_EDITION = Y2025
 API_2023 = "api_2023"
-
-_DATA = Path(__file__).parent / "standards"
-_FILES = {
-    Y2021: "owasp_top10_2021.json",
-    Y2025: "owasp_top10_2025.json",
-    API_2023: "owasp_api_top10_2023.json",
-}
-
-# A weakness two categories of one list name: which of them it is read as.
-_ONE_OF_TWO = {(Y2021, 259): "A07:2021"}
-
-# Each category of 2021, as the 2025 list carries it on.
-CONTINUES_AS = {
-    "A01:2021": "A01:2025",
-    "A02:2021": "A04:2025",
-    "A03:2021": "A05:2025",
-    "A04:2021": "A06:2025",
-    "A05:2021": "A02:2025",
-    "A06:2021": "A03:2025",
-    "A07:2021": "A07:2025",
-    "A08:2021": "A08:2025",
-    "A09:2021": "A09:2025",
-    "A10:2021": "A01:2025",
-}
-
-# The API list, where its pages do not settle it: a weakness two entries
-# cite, and weaknesses the engine files that no entry cites.
-_API_OURS = {
-    285: "API5:2023",  # cited by API1 and API5; the object level has its own number (639)
-    319: "API8:2023",  # cited by API8 and API10
-    862: "API5:2023",
-    863: "API5:2023",
-    306: "API5:2023",
-    # A lower account that makes an account of a higher role: the function
-    # was not the caller's to call (app/scanning/function_writes.py).
-    269: "API5:2023",
-    287: "API2:2023",
-    347: "API2:2023",
-    321: "API2:2023",
-    613: "API2:2023",
-    1392: "API2:2023",
-}
-_API_LEFT_OUT = frozenset({20, 200})
-
-_NAMES_ID = {
-    # OWASP's translation of the 2021 list (the navigation of its site).
-    "A01:2021": "Kerusakan Akses Kontrol",
-    "A02:2021": "Kegagalan Kriptografi",
-    "A03:2021": "Injeksi",
-    "A04:2021": "Insecure Design",
-    "A05:2021": "Kesalahan Konfigurasi Keamanan",
-    "A06:2021": "Komponen yang Rentan dan Kedaluwarsa",
-    "A07:2021": "Kegagalan Identifikasi dan Otentikasi",
-    "A08:2021": "Kegagalan Integritas Data dan Perangkat Lunak",
-    "A09:2021": "Kegagalan dalam Keamanan Logging dan Monitoring",
-    "A10:2021": "Server-Side Request Forgery (SSRF)",
-    # Ours.
-    "A01:2025": "Kerusakan Kontrol Akses",
-    "A02:2025": "Kesalahan Konfigurasi Keamanan",
-    "A03:2025": "Kegagalan Rantai Pasok Perangkat Lunak",
-    "A04:2025": "Kegagalan Kriptografi",
-    "A05:2025": "Injeksi",
-    "A06:2025": "Desain yang Tidak Aman",
-    "A07:2025": "Kegagalan Autentikasi",
-    "A08:2025": "Kegagalan Integritas Perangkat Lunak atau Data",
-    "A09:2025": "Kegagalan Pencatatan Log dan Peringatan Keamanan",
-    "A10:2025": "Kesalahan Penanganan Kondisi Tak Terduga",
-    "API1:2023": "Otorisasi Tingkat Objek yang Rusak",
-    "API2:2023": "Autentikasi yang Rusak",
-    "API3:2023": "Otorisasi Tingkat Properti Objek yang Rusak",
-    "API4:2023": "Konsumsi Sumber Daya Tanpa Batas",
-    "API5:2023": "Otorisasi Tingkat Fungsi yang Rusak",
-    "API6:2023": "Akses Tanpa Batas ke Alur Bisnis yang Sensitif",
-    "API7:2023": "Server Side Request Forgery",
-    "API8:2023": "Kesalahan Konfigurasi Keamanan",
-    "API9:2023": "Pengelolaan Inventaris yang Tidak Tepat",
-    "API10:2023": "Konsumsi API yang Tidak Aman",
-}
+# What a project had before it could choose.
+LEGACY_EDITION = Y2021
 
 _CWE = re.compile(r"CWE-(\d+)", re.IGNORECASE)
 _CODE = re.compile(r"\b(A\d{2})(?::(\d{4}))?\b", re.IGNORECASE)
 
 
-@cache
+# ── the lists there are ──────────────────────────────────────────────────────
+
+
+def editions() -> tuple[str, ...]:
+    """The editions of the Top 10 that are installed, oldest first."""
+    return registry.versions(TOP10)
+
+
+def api_lists() -> tuple[str, ...]:
+    """The API lists that are installed, each by the key a finding is shown
+    with (``api_2023``), oldest first."""
+    return tuple(f"api_{version}" for version in registry.versions(API_TOP10))
+
+
+def lists() -> dict[str, tuple[str, str]]:
+    """Every list a finding can be filed under: the key it is shown with →
+    the standard and version a mapping names (app/mappings.py)."""
+    out = {edition: (TOP10, edition) for edition in editions()}
+    out.update({f"api_{version}": (API_TOP10, version) for version in registry.versions(API_TOP10)})
+    return out
+
+
+def standard(which: str) -> registry.Standard:
+    """The file one list was read from."""
+    try:
+        return registry.get(*lists()[which])
+    except KeyError:
+        raise registry.RegistryError(f"no Top 10 list {which!r} is installed") from None
+
+
 def document(which: str) -> dict[str, Any]:
     """One of the vendored lists, as it was fetched: with its source."""
-    loaded: dict[str, Any] = json.loads((_DATA / _FILES[which]).read_text(encoding="utf-8"))
-    return loaded
+    return standard(which).document
 
 
 def categories(which: str) -> dict[str, str]:
@@ -148,20 +111,113 @@ def categories(which: str) -> dict[str, str]:
     return {code: entry["name"] for code, entry in document(which)["categories"].items()}
 
 
-@cache
+# ── our own choices, where the lists leave one open ──────────────────────────
+
+
+@registry.cached
+def _choices() -> dict[str, Any]:
+    found = registry.versions(CHOICES)
+    return registry.get(CHOICES, found[-1]).document if found else {}
+
+
+def _chosen(part: str, which: str) -> dict[str, Any]:
+    named = "/".join(lists()[which])
+    section = _choices().get(part) or {}
+    value = section.get(named)
+    return value if isinstance(value, dict) else {}
+
+
+def stored_edition() -> str:
+    """The edition whose category a finding stores."""
+    return str((_choices().get("stored_edition") or {}).get("is") or Y2021)
+
+
+def new_project_edition() -> str:
+    """What a new project counts by until somebody chooses."""
+    wanted = str((_choices().get("new_projects_count_by") or {}).get("is") or "")
+    return wanted if wanted in editions() else editions()[-1]
+
+
+@registry.cached
+def one_of_two(which: str) -> dict[int, str]:
+    """A weakness two categories of ``which`` name: the one it is read as."""
+    return {int(cwe): entry["is"] for cwe, entry in _chosen("one_of_two", which).items()}
+
+
+@registry.cached
+def continues(which: str) -> tuple[str, dict[str, str]]:
+    """How the list before ``which`` is carried on in it: the edition it
+    continues, and each of that edition's categories as one of this. A list
+    that says so itself (``continues`` in its file) is taken at its word;
+    otherwise the reading is ours (the choices file). ("", {}) for a list
+    with neither."""
+    own = document(which).get("continues")
+    said = own if isinstance(own, dict) else _chosen("continues", which)
+    table = said.get("map")
+    carried = {str(k): str(v) for k, v in table.items()} if isinstance(table, dict) else {}
+    return str(said.get("from") or ""), carried
+
+
+@registry.cached
+def api_ours(which: str = API_2023) -> dict[int, str]:
+    """The API list, where its pages do not settle it: a weakness two
+    entries cite, and weaknesses the engine files that no entry cites."""
+    ours = _chosen("api", which).get("ours") or {}
+    return {int(cwe): entry["is"] for cwe, entry in ours.items()}
+
+
+@registry.cached
+def api_left_out(which: str = API_2023) -> frozenset[int]:
+    left = _chosen("api", which).get("left_out") or {}
+    return frozenset(int(cwe) for cwe in left.get("cwes") or [])
+
+
+@registry.cached
+def names_id() -> dict[str, str]:
+    """Category names in Bahasa Indonesia, by code."""
+    out: dict[str, str] = {}
+    for key, part in (_choices().get("names_id") or {}).items():
+        if isinstance(part, dict) and isinstance(part.get("names"), dict) and "/" in key:
+            out.update({str(code): str(said) for code, said in part["names"].items()})
+    return out
+
+
+@registry.cached
 def _by_cwe(which: str) -> dict[int, str]:
     cited: dict[int, list[str]] = {}
     for code, entry in document(which)["categories"].items():
         for cwe in entry["cwes"]:
             cited.setdefault(int(cwe), []).append(code)
-    if which == API_2023:
+    if lists()[which][0] == API_TOP10:
         # Only what one entry alone cites is the standard's own answer.
         out = {cwe: codes[0] for cwe, codes in cited.items() if len(codes) == 1}
-        out.update(_API_OURS)
-        return {cwe: code for cwe, code in out.items() if cwe not in _API_LEFT_OUT}
+        out.update(api_ours(which))
+        left = api_left_out(which)
+        return {cwe: code for cwe, code in out.items() if cwe not in left}
     out = {cwe: codes[0] for cwe, codes in cited.items()}
-    out.update({cwe: code for (edition, cwe), code in _ONE_OF_TWO.items() if edition == which})
+    out.update(one_of_two(which))
     return out
+
+
+# Names from before the tables were data: read when asked for, so that a list
+# that was added is seen (PEP 562).
+_COMPUTED: dict[str, Callable[[], Any]] = {
+    "EDITIONS": editions,
+    "NEW_PROJECT_EDITION": new_project_edition,
+    "CONTINUES_AS": lambda: continues(Y2025)[1],
+    "_API_OURS": api_ours,
+    "_API_LEFT_OUT": api_left_out,
+    "_NAMES_ID": names_id,
+    "_ONE_OF_TWO": lambda: {
+        (edition, cwe): code for edition in editions() for cwe, code in one_of_two(edition).items()
+    },
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _COMPUTED:
+        return _COMPUTED[name]()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _number(cwe: str) -> int | None:
@@ -180,22 +236,38 @@ def stored(owasp_category: str) -> str:
     """A stored category as its 2021 code (``A03`` and ``A03:2021`` are both
     ``A03:2021``); "" for none, and for one that names another year's list or
     another list altogether (the Mobile Top 10's ``M3``)."""
+    kept_as = stored_edition()
     m = _CODE.search(owasp_category or "")
-    if not m or m.group(2) not in (None, Y2021):
+    if not m or m.group(2) not in (None, kept_as):
         return ""
-    code = f"{m.group(1).upper()}:{Y2021}"
-    return code if code in categories(Y2021) else ""
+    code = f"{m.group(1).upper()}:{kept_as}"
+    return code if code in categories(kept_as) else ""
+
+
+def _carried(edition: str, earlier: dict[str, str]) -> tuple[str, str]:
+    """The category of ``edition`` that an earlier edition's category
+    continues as, with that earlier category ("", "" for none)."""
+    source, table = continues(edition)
+    before = earlier.get(source, "")
+    return (table.get(before, ""), before) if before else ("", "")
 
 
 def category(cwe: str, owasp_category: str, edition: str) -> str:
     """The category of ``edition`` a finding is filed under.
 
-    2021: what the finding stores, else what its weakness says. 2025: what
-    its weakness says, else what its 2021 category continues as."""
+    The stored edition (2021): what the finding stores, else what its
+    weakness says. A later one: what its weakness says, else what the
+    category of the edition before it continues as."""
     kept = stored(owasp_category)
-    if edition == Y2021:
-        return kept or from_cwe(cwe, Y2021)
-    return from_cwe(cwe, Y2025) or CONTINUES_AS.get(kept or from_cwe(cwe, Y2021), "")
+    found: dict[str, str] = {}
+    for each in editions():
+        if each == stored_edition():
+            found[each] = kept or from_cwe(cwe, each)
+        else:
+            found[each] = from_cwe(cwe, each) or _carried(each, found)[0]
+        if each == edition:
+            return found[each]
+    return ""
 
 
 # How a category was arrived at (app/mappings.py stores it with the
@@ -215,22 +287,40 @@ def derived(cwe: str, owasp_category: str, *, api: bool = False) -> dict[str, tu
     weakness = f"CWE-{number}" if number is not None else ""
     out: dict[str, tuple[str, str, str]] = {}
     kept = stored(owasp_category)
-    of_2021 = kept or from_cwe(cwe, Y2021)
-    if kept:
-        out[Y2021] = (kept, FILED, "")
-    elif of_2021:
-        out[Y2021] = (of_2021, BY_CWE, weakness)
     year = _CODE.search(written)
-    if year and year.group(2) == Y2025 and f"{year.group(1).upper()}:{Y2025}" in categories(Y2025):
-        # A person wrote the 2025 category: it is what they wrote.
-        out[Y2025] = (f"{year.group(1).upper()}:{Y2025}", WRITTEN, "")
-    elif from_cwe(cwe, Y2025):
-        out[Y2025] = (from_cwe(cwe, Y2025), BY_CWE, weakness)
-    elif CONTINUES_AS.get(of_2021):
-        out[Y2025] = (CONTINUES_AS[of_2021], CONTINUED, of_2021)
-    if api and api_category(cwe):
-        ours = number in _API_OURS
-        out[API_2023] = (api_category(cwe), OURS if ours else BY_CWE, weakness)
+    found: dict[str, str] = {}
+    for edition in editions():
+        by_weakness = from_cwe(cwe, edition)
+        if edition == stored_edition():
+            if kept:
+                out[edition] = (kept, FILED, "")
+            elif by_weakness:
+                out[edition] = (by_weakness, BY_CWE, weakness)
+        elif (
+            year
+            and year.group(2) == edition
+            and f"{year.group(1).upper()}:{edition}" in categories(edition)
+        ):
+            # A person wrote this edition's category: it is what they wrote.
+            out[edition] = (f"{year.group(1).upper()}:{edition}", WRITTEN, "")
+        elif by_weakness:
+            out[edition] = (by_weakness, BY_CWE, weakness)
+        else:
+            carried, before = _carried(edition, found)
+            if carried:
+                out[edition] = (carried, CONTINUED, before)
+        # What a later edition carries on: this edition's category by the
+        # finding's own filing and weakness, not by what a person wrote.
+        if edition == stored_edition():
+            found[edition] = kept or by_weakness
+        else:
+            found[edition] = by_weakness or _carried(edition, found)[0]
+    if api:
+        for which in api_lists():
+            filed = api_category(cwe, which)
+            if filed:
+                ours = number in api_ours(which)
+                out[which] = (filed, OURS if ours else BY_CWE, weakness)
     return out
 
 
@@ -244,20 +334,20 @@ def shown(cwe: str, owasp_category: str, *, api: bool = False) -> dict[str, str]
     }
 
 
-def api_category(cwe: str) -> str:
-    """The entry of the API Security Top 10 2023 a weakness belongs to ("" for
+def api_category(cwe: str, which: str = API_2023) -> str:
+    """The entry of the API Security Top 10 a weakness belongs to ("" for
     one that is no entry's)."""
     number = _number(cwe)
-    return _by_cwe(API_2023).get(number, "") if number is not None else ""
+    return _by_cwe(which).get(number, "") if number is not None else ""
 
 
 def name(code: str, lang: str = "en") -> str:
     """A category's name: OWASP's in English, and in Bahasa Indonesia as the
     module says above ("" for a code no list holds)."""
-    for which in _FILES:
+    for which in lists():
         names = categories(which)
         if code in names:
-            return _NAMES_ID.get(code, names[code]) if lang == "id" else names[code]
+            return names_id().get(code, names[code]) if lang == "id" else names[code]
     return ""
 
 
@@ -269,4 +359,4 @@ def label(code: str, lang: str = "en") -> str:
 
 def edition_of(raw: object) -> str:
     """The edition a project's reports count findings by, as stored."""
-    return raw if isinstance(raw, str) and raw in EDITIONS else LEGACY_EDITION
+    return raw if isinstance(raw, str) and raw in editions() else LEGACY_EDITION

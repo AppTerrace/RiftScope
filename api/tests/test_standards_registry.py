@@ -1,0 +1,267 @@
+"""Standards are versioned data found by a loader (app/standards_registry.py).
+
+What is held here:
+
+- the tables answer as they did when they were Python literals
+  (tests/fixtures/standards_snapshot.json, written before they were moved);
+- every file under app/standards says what it is, and the loader stops on
+  one that does not;
+- a version that is added as a file, with no change to code, maps findings:
+  it is shown, stored, counted by and named in a report's manifest.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pytest
+
+from app import mappings, top10
+from app import standards_registry as registry
+from app.enums import Confidence
+from app.models import Project
+from app.rbac import Role
+from app.reporting.dataset import build_dataset
+from app.schemas import ProjectUpdateIn
+from tests import standards_snapshot
+from tests.test_ai import _finding
+
+SNAPSHOT = Path(__file__).parent / "fixtures" / "standards_snapshot.json"
+
+
+def _differences(was: object, now: object, at: str = "") -> list[str]:
+    if isinstance(was, dict) and isinstance(now, dict):
+        out: list[str] = []
+        for key in sorted(set(was) | set(now)):
+            if key not in was or key not in now:
+                out.append(f"{at}/{key}: {'added' if key not in was else 'gone'}")
+            else:
+                out += _differences(was[key], now[key], f"{at}/{key}")
+        return out
+    return [] if was == now else [f"{at}: {str(was)[:80]!r} became {str(now)[:80]!r}"]
+
+
+def test_the_tables_answer_as_they_did_before_they_were_data() -> None:
+    was = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    now = json.loads(json.dumps(standards_snapshot.build(), ensure_ascii=False))
+    assert _differences(was, now)[:20] == []
+
+
+# ── what a file has to say ───────────────────────────────────────────────────
+
+
+def test_every_file_of_the_directory_is_read_and_says_what_it_is() -> None:
+    read = registry.everything()
+    assert {s.path.name for s in read} == {p.name for p in registry.BUILT_IN.glob("*.json")}
+    assert len({s.key for s in read}) == len(read)
+    for s in read:
+        assert s.kind in registry.KINDS and s.title.strip() and s.source.strip(), s.path.name
+        assert date.fromisoformat(s.retrieved) <= datetime.now(UTC).date(), s.path.name
+        assert len(s.sha256) == 64 and s.file == f"app/standards/{s.path.name}"
+    # What is OWASP's or a regulator's own says where on the web it was read.
+    for s in read:
+        if s.kind != registry.CROSSWALK:
+            assert s.source.startswith("https://"), s.path.name
+    assert registry.versions("owasp_top10") == ("2021", "2025")
+    assert registry.versions("owasp_api_top10") == ("2023",)
+    assert registry.get("owasp_asvs", "5.0.0").kind == registry.REQUIREMENTS
+    assert registry.find("owasp_top10", "2017") is None
+    with pytest.raises(registry.RegistryError, match="no owasp_top10 2017"):
+        registry.get("owasp_top10", "2017")
+
+
+def test_versions_are_ordered_as_numbers() -> None:
+    said = ["5.0.0", "4.0.3", "4.0.10", "2021", "v20.1", "v9", "2022 Amd 1", "2022"]
+    assert sorted(said, key=registry._ordering) == [
+        "4.0.3",
+        "4.0.10",
+        "5.0.0",
+        "2021",
+        "2022",
+        "2022 Amd 1",
+        "v9",
+        "v20.1",
+    ]
+
+
+_GOOD = {
+    "id": "made_up",
+    "version": "1",
+    "kind": "catalogue",
+    "standard": "A made-up list",
+    "source": "https://example.test/list",
+    "retrieved": "2026-12-11",
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ({"id": None}, "does not say its id"),
+        ({"version": " "}, "does not say its version"),
+        ({"retrieved": None, "source": None}, "does not say its source, retrieved"),
+        ({"id": "Made Up"}, "is not a lower-case name"),
+        ({"version": "x" * 121}, "cannot be stored"),
+        ({"version": 2029}, "version is not text"),
+        ({"kind": "poem"}, "is not one that is read"),
+        ({"retrieved": "last week"}, "retrieved is not a date"),
+        ({"id": "owasp_top10", "version": "2025"}, "already read from owasp_top10_2025.json"),
+    ],
+)
+def test_a_file_that_does_not_say_what_it_is_stops_the_loader(tmp_path, change, said) -> None:
+    document = {k: v for k, v in {**_GOOD, **change}.items() if v is not None}
+    (tmp_path / "made_up.json").write_text(json.dumps(document), encoding="utf-8")
+    with registry.also_read(tmp_path), pytest.raises(registry.RegistryError, match=said):
+        registry.everything()
+    # And nothing of it stays behind.
+    assert registry.find("made_up", "1") is None
+    assert top10.editions() == ("2021", "2025")
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '"a list"'])
+def test_a_file_that_is_not_a_json_object_stops_the_loader(tmp_path, text) -> None:
+    (tmp_path / "broken.json").write_text(text, encoding="utf-8")
+    with registry.also_read(tmp_path), pytest.raises(registry.RegistryError, match=r"broken\.json"):
+        registry.everything()
+
+
+def test_a_file_that_was_added_is_read_for_as_long_as_its_directory_is(tmp_path) -> None:
+    (tmp_path / "made_up.json").write_text(json.dumps(_GOOD), encoding="utf-8")
+    with registry.also_read(tmp_path):
+        added = registry.get("made_up", "1")
+        assert added.file == "made_up.json" and added in registry.of_kind(registry.CATALOGUE)
+    assert registry.find("made_up", "1") is None
+
+
+# ── a version that is added maps findings, with no change to code ────────────
+
+
+def _edition_2029(directory: Path) -> None:
+    """A list nobody has published: ten categories, one weakness moved, one
+    weakness of its own, and its own account of what it continues."""
+    names = [
+        "Broken Access Control",
+        "Injection",
+        "Unverified Model Output",
+        "Cryptographic Failures",
+        "Security Misconfiguration",
+        "Insecure Design",
+        "Authentication Failures",
+        "Software Supply Chain Failures",
+        "Logging and Alerting Failures",
+        "Mishandling of Exceptional Conditions",
+    ]
+    cwes = {2: [89, 79], 3: [1426], 7: [287]}
+    document = {
+        "id": "owasp_top10",
+        "version": "2029",
+        "kind": "weakness_list",
+        "standard": "A Top 10 of 2029, made up for a test",
+        "source": "https://example.test/top10/2029",
+        "published_at": "https://example.test/top10/2029/",
+        "retrieved": "2026-12-11",
+        "categories": {
+            f"A{n:02d}:2029": {"name": name, "cwes": cwes.get(n, [])}
+            for n, name in enumerate(names, start=1)
+        },
+        "continues": {
+            "from": "2025",
+            "map": {
+                "A01:2025": "A01:2029",
+                "A02:2025": "A05:2029",
+                "A03:2025": "A08:2029",
+                "A04:2025": "A04:2029",
+                "A05:2025": "A02:2029",
+                "A06:2025": "A06:2029",
+                "A07:2025": "A07:2029",
+                "A08:2025": "A08:2029",
+                "A09:2025": "A09:2029",
+                "A10:2025": "A10:2029",
+            },
+        },
+    }
+    (directory / "owasp_top10_2029.json").write_text(json.dumps(document), encoding="utf-8")
+
+
+def test_a_made_up_edition_files_a_finding_by_its_weakness_and_by_what_it_continues(
+    tmp_path,
+) -> None:
+    before = top10.derived("CWE-89", "A03:2021")
+    _edition_2029(tmp_path)
+    with registry.also_read(tmp_path):
+        assert top10.editions() == ("2021", "2025", "2029")
+        assert list(top10.categories("2029")) == [f"A{n:02d}:2029" for n in range(1, 11)]
+        # By the weakness, where the new list names it.
+        filed = top10.derived("CWE-89", "A03:2021")
+        assert filed["2029"] == ("A02:2029", top10.BY_CWE, "CWE-89")
+        assert {k: v for k, v in filed.items() if k != "2029"} == before
+        # A weakness only the new list knows.
+        assert top10.derived("CWE-1426", "") == {"2029": ("A03:2029", top10.BY_CWE, "CWE-1426")}
+        # Carried on from the edition before, which was itself carried on:
+        # request forgery is A10 of 2021, A01 of 2025 and so A01 of 2029.
+        carried = top10.derived("CWE-99999", "A10:2021")
+        assert carried["2025"] == ("A01:2025", top10.CONTINUED, "A10:2021")
+        assert carried["2029"] == ("A01:2029", top10.CONTINUED, "A01:2025")
+        assert top10.category("CWE-99999", "A10:2021", "2029") == "A01:2029"
+        assert top10.category("CWE-89", "", "2029") == "A02:2029"
+        # What a person wrote for the new edition is what they wrote.
+        assert top10.derived("CWE-89", "A07:2029")["2029"] == ("A07:2029", top10.WRITTEN, "")
+        assert top10.label("A03:2029") == "A03:2029 Unverified Model Output"
+        # No translation was installed with it: OWASP's name stands.
+        assert top10.name("A03:2029", "id") == "Unverified Model Output"
+        # A project can be set to count by it, and by no edition there is not.
+        assert ProjectUpdateIn(owasp_top10="2029").owasp_top10 == "2029"
+        assert top10.edition_of("2029") == "2029"
+    assert top10.editions() == ("2021", "2025")
+    assert top10.derived("CWE-89", "A03:2021") == before
+    assert top10.edition_of("2029") == "2021"
+    with pytest.raises(ValueError, match="not an edition"):
+        ProjectUpdateIn(owasp_top10="2029")
+
+
+def test_a_made_up_edition_is_stored_shown_counted_by_and_named_in_the_manifest(
+    tmp_path, db, make_user, make_target
+) -> None:
+    target = make_target(ready=True)
+    lead = make_user(Role.LEAD)
+    # CWE-89, filed under A03:2021; sure enough of to be in a report's table.
+    finding = _finding(db, target, confidence=Confidence.HIGH)
+    _edition_2029(tmp_path)
+    with registry.also_read(tmp_path):
+        mappings.issue(db, finding, api=False)
+        db.commit()
+        on_record = {
+            (m.standard, m.version): (m.item, m.origin, m.basis)
+            for m in mappings.of(db, [finding.id])[finding.id]
+        }
+        assert on_record[("owasp_top10", "2029")] == ("A02:2029", "cwe", "CWE-89")
+        assert on_record[("owasp_top10", "2025")] == ("A05:2025", "cwe", "CWE-89")
+        rows = mappings.of(db, [finding.id])[finding.id]
+        assert mappings.shown(rows, finding, api=False)["2029"] == "A02:2029"
+
+        db.expire_all()
+        project = db.get(Project, target.project_id)
+        project.owasp_top10 = "2029"
+        db.commit()
+        db.expire_all()
+        project = db.get(Project, target.project_id)
+        data = build_dataset(db, project, "en", lead)
+        table = data["owasp_top10"]
+        assert table["edition"] == "2029"
+        assert {r["code"]: r["total"] for r in table["rows"] if r["total"]} == {"A02:2029": 1}
+        by = {(e["standard"], e["version"]): e for e in data["standards"]}
+        entry = by[("owasp_top10", "2029")]
+        assert entry["counted_by"] is True and entry["findings"] == 1
+        assert entry["file"] == "owasp_top10_2029.json"
+        assert entry["sha256"] == registry.get("owasp_top10", "2029").sha256
+        assert entry["source"] == "https://example.test/top10/2029/"
+    # The list taken away again: what was filed stays on record, the lists
+    # that are installed are shown, and the project counts by the edition it
+    # had before any could be chosen.
+    db.expire_all()
+    rows = mappings.of(db, [finding.id])[finding.id]
+    assert ("owasp_top10", "2029") in {(m.standard, m.version) for m in rows}
+    assert set(mappings.shown(rows, finding, api=False)) == {"2021", "2025"}
+    assert top10.edition_of(db.get(Project, target.project_id).owasp_top10) == "2021"

@@ -66,6 +66,19 @@ def _known_zone(name: str) -> str:
 ZoneName = Annotated[str, Field(min_length=1, max_length=64), AfterValidator(_known_zone)]
 
 
+def _installed_edition(value: str) -> str:
+    from app import top10
+
+    if value not in top10.editions():
+        raise ValueError(f"not an edition of the Top 10 that is installed: {value}")
+    return value
+
+
+# An edition of the OWASP Top 10: one of those the registry holds
+# (app/standards_registry.py), so that a list that was added can be chosen.
+Top10Edition = Annotated[str, Field(max_length=4), AfterValidator(_installed_edition)]
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -394,7 +407,7 @@ class ProjectOut(BaseModel):
     # order (the default four where it chose none), and every one there is.
     compliance_frameworks: list[str] = Field(default_factory=list)
     # The edition of the OWASP Top 10 its reports count findings by.
-    owasp_top10: Literal["2021", "2025"] = "2021"
+    owasp_top10: str = "2021"
     allow_destructive: bool
     destructive_authorized_by: _uuid.UUID | None
     destructive_authorized_at: datetime | None
@@ -491,7 +504,7 @@ class ProjectUpdateIn(BaseModel):
     compliance_frameworks: list[str] | None = Field(default=None, max_length=12)
     # The edition of the OWASP Top 10 its reports count findings by. A
     # finding shows its category of both whichever is chosen.
-    owasp_top10: Literal["2021", "2025"] | None = None
+    owasp_top10: Top10Edition | None = None
 
     # Leaving a field out keeps its value. An explicit null is only meaningful
     # for the one column that can be empty; for the rest it is a client error,

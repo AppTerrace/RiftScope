@@ -37,30 +37,46 @@ docs/adr/0014-traceability.md has the decision.
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from functools import cache
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import compliance, top10
+from app import standards_registry as registry
 from app.enums import TargetType
 from app.models import Finding, FindingMapping, Target
 
-TOP10, API_TOP10 = "owasp_top10", "owasp_api_top10"
+TOP10, API_TOP10 = top10.TOP10, top10.API_TOP10
 CWE, CVSS, EPSS, WSTG = "cwe", "cvss", "epss", "owasp_wstg"
 
-# A list of app/top10.py, as a mapping names it: (standard, version).
-LISTS: dict[str, tuple[str, str]] = {
-    top10.Y2021: (TOP10, "2021"),
-    top10.Y2025: (TOP10, "2025"),
-    top10.API_2023: (API_TOP10, "2023"),
-}
-_KEY = {named: key for key, named in LISTS.items()}
+
+def lists() -> dict[str, tuple[str, str]]:
+    """A list of app/top10.py, as a mapping names it: the key a finding is
+    shown with → (standard, version). Every list that is installed."""
+    return top10.lists()
+
+
+@registry.cached
+def _keys() -> dict[tuple[str, str], str]:
+    return {named: key for key, named in top10.lists().items()}
+
+
+def _is_api_list(key: str | None) -> bool:
+    return key is not None and lists()[key][0] == API_TOP10
+
+
+def __getattr__(name: str) -> Any:
+    # The names from before the lists were found by a loader (PEP 562).
+    if name == "LISTS":
+        return lists()
+    if name == "_KEY":
+        return _keys()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 # Where a mapping came from, beside those of app/top10.py (the finding's own
 # stored category, OWASP's list of CWEs, the 2021 category carried on, our
@@ -96,7 +112,7 @@ def _lists(finding: Finding, api: bool) -> dict[tuple[str, str], tuple[str, str,
     ).items():
         # The stored category of a finding a person typed is what they wrote.
         origin = top10.WRITTEN if typed and how == top10.FILED else how
-        out[LISTS[key]] = (item, origin, basis)
+        out[lists()[key]] = (item, origin, basis)
     return out
 
 
@@ -135,7 +151,7 @@ def reissue(db: Session, finding: Finding, *, api: bool, dry_run: bool = False) 
     audit entry says it (``{"before": [...], "after": [...]}``), or ``None``
     where nothing did. The caller records it and commits."""
     db.flush()
-    rows = [m for m in _rows(db, finding.id) if (m.standard, m.version) in _KEY]
+    rows = [m for m in _rows(db, finding.id) if (m.standard, m.version) in _keys()]
     want = _lists(finding, api)
     before = {(m.standard, m.version): m.item for m in rows}
     after = {named: value[0] for named, value in want.items()}
@@ -196,7 +212,7 @@ def set_controls(db: Session, finding: Finding, origin: str = APPROVED, basis: s
     that stays approved keeps the version it was approved under. ``basis``:
     what the person approved (a model's proposal, by its id)."""
     db.flush()
-    rows = [m for m in _rows(db, finding.id) if (m.standard, m.version) not in _KEY]
+    rows = [m for m in _rows(db, finding.id) if (m.standard, m.version) not in _keys()]
     wanted: dict[tuple[str, str], None] = {}
     for ref in finding.compliance if isinstance(finding.compliance, list) else []:
         if isinstance(ref, dict) and ref.get("framework") and ref.get("control"):
@@ -244,7 +260,7 @@ def of(db: Session, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, list[FindingMap
 
 def issued(rows: Iterable[FindingMapping]) -> bool:
     """Whether a finding was ever filed under a list (app/top10.py)."""
-    return any((m.standard, m.version) in _KEY for m in rows)
+    return any((m.standard, m.version) in _keys() for m in rows)
 
 
 def shown(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> dict[str, str]:
@@ -256,10 +272,10 @@ def shown(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> dic
         return top10.shown(finding.cwe, finding.owasp_category, api=api)
     out = {}
     for m in kept:
-        key = _KEY.get((m.standard, m.version))
-        if key is not None and (key != top10.API_2023 or api):
+        key = _keys().get((m.standard, m.version))
+        if key is not None and (api or not _is_api_list(key)):
             out[key] = m.item
-    return {key: out[key] for key in LISTS if key in out}
+    return {key: out[key] for key in lists() if key in out}
 
 
 def listed(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> list[dict[str, str]]:
@@ -276,15 +292,13 @@ def listed(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> li
             "issued_at": m.issued_at.isoformat() if m.issued_at else "",
         }
         for m in kept
-        if (m.standard, m.version) not in _KEY
-        or _KEY[(m.standard, m.version)] != top10.API_2023
-        or api
+        if api or not _is_api_list(_keys().get((m.standard, m.version)))
     ]
     if not issued(kept):
         out += [
             {
-                "standard": LISTS[key][0],
-                "version": LISTS[key][1],
+                "standard": lists()[key][0],
+                "version": lists()[key][1],
                 "item": item,
                 "origin": COMPUTED,
                 "basis": basis,
@@ -300,23 +314,16 @@ def listed(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> li
 # ── A report's manifest ──────────────────────────────────────────────────────
 
 
-@cache
-def _file_digest(key: str) -> str:
-    path = top10._DATA / top10._FILES[key]
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _list_entry(key: str) -> dict[str, Any]:
-    document = top10.document(key)
-    standard, version = LISTS[key]
+    read = top10.standard(key)
     return {
-        "standard": standard,
-        "version": version,
-        "title": str(document.get("standard", "")),
-        "source": str(document.get("published_at") or document.get("source") or ""),
-        "retrieved": str(document.get("retrieved", "")),
-        "file": f"app/standards/{top10._FILES[key]}",
-        "sha256": _file_digest(key),
+        "standard": read.id,
+        "version": read.version,
+        "title": read.title,
+        "source": read.published_at,
+        "retrieved": read.retrieved,
+        "file": read.file,
+        "sha256": read.sha256,
     }
 
 
@@ -344,12 +351,12 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
         *dataset.get("not_observed", []),
         *dataset.get("leads", []),
     ]
-    counted_by = LISTS.get(str((dataset.get("owasp_top10") or {}).get("edition") or ""))
+    counted_by = lists().get(str((dataset.get("owasp_top10") or {}).get("edition") or ""))
     entries: dict[tuple[str, str], dict[str, Any]] = {}
 
     def entry(standard: str, version: str) -> dict[str, Any]:
         if (standard, version) not in entries:
-            key = _KEY.get((standard, version))
+            key = _keys().get((standard, version))
             made = _list_entry(key) if key else _framework_entry(standard, version)
             entries[(standard, version)] = {**made, "findings": 0, "computed": 0}
         return entries[(standard, version)]

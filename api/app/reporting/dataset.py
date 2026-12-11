@@ -498,7 +498,7 @@ def _owasp_label(row: dict, lang: str, edition: str) -> str:
     counts by first, then of the other, then of the API list. One filed under
     another list (an app's, under the Mobile Top 10) is shown as written."""
     filed = row["owasp"]
-    order = (edition, *(e for e in top10.EDITIONS if e != edition), top10.API_2023)
+    order = (edition, *(e for e in top10.editions() if e != edition), *top10.api_lists())
     said = [top10.label(filed[key], lang) for key in order if filed.get(key)]
     return " · ".join(said) or row["owasp_category"]
 
