@@ -47,6 +47,7 @@ import {
   Coverage,
   EndedNotice,
   FocusScope,
+  ImpactSent,
   IncompleteNotice,
   PartialNotice,
   PlanDetails,
@@ -512,6 +513,7 @@ function RunState({ scan }: { scan: ScanPageData }) {
       )}
       {ran && scan.partial_reason && !ended && <PartialNotice scan={scan} />}
       {ran && <ScanStats scan={scan} />}
+      {ran && <ImpactSent scan={scan} />}
     </>
   );
 }

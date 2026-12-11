@@ -153,6 +153,31 @@ RiftScope then shows the **plan**: the checks it will run, an estimate of the
 requests it will send, and anything it will leave out and why. Nothing has
 been sent at this point.
 
+Under *What it sends* the plan names the **impact classes** it carries: what
+its requests can do to the target. Every check declares one, and the run
+refuses a request under a class its plan does not carry.
+
+| Class | A request of it |
+|---|---|
+| **Reads** | What a visitor's browser could send: an address the site links or publishes. Nothing made to break anything. |
+| **Signs in** | Signing the test accounts in and out. |
+| **Probes with input** | A request that reads, carrying input made to provoke: an injection string, a forged header, a guessed path. |
+| **Changes state** | The target's own functions that write: a form sent, an object changed. What it makes stays. |
+| **Destructive** | Made to break in or break: attack payloads, guessed passwords, uploaded files. |
+
+A scan without the destructive authorization carries the first three at
+most. That is **safe mode**: it sends no request that changes state, except
+signing the test accounts in and out. The last two are carried only by a
+scan that holds both keys of the destructive authorization. Which check is
+of which class is listed in `docs/impact-classes.md`.
+
+Two limits. A link that changes something when it is merely requested, and
+is not named for what it does (no *add*, *delete* or the like in its
+address), is requested like any page: add such a word to the target's scan
+settings, or exclude the path. And inside an HTTPS connection RiftScope does
+not see what Nuclei or ZAP send; there their own settings hold them to their
+class.
+
 A sign-in can carry more than its method. Each is a switch under the
 target's **Login**, and each says what it does behind its ⓘ.
 
@@ -232,6 +257,10 @@ A scan's page shows what it found and what it tested.
   A check that did not finish has not shown the target to be clean. Findings
   it reported earlier are not treated as fixed.
 - **Requests** — every request the scan sent, which a check's line filters.
+- **Sent as** — how many requests the run sent under each impact class
+  (*1,240 Reads · 6 Signs in · 310 Probes with input*). A request refused
+  because its class is not one the plan carries is in the request log as
+  blocked, with that reason.
 - **What changed** since the target's previous scan: findings that are new,
   reopened or no longer seen. Under it, **New on the target** counts the
   hosts, open ports and API functions this scan saw that the target's last

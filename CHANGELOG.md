@@ -7,6 +7,20 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **Impact classes, and safe mode held by them.** Everything that sends a
+  request for a scan now declares what its requests can do: *reads*, *signs
+  in*, *probes with input*, *changes state* or *destructive*. A plan lists
+  the classes it carries, the person approving it sees them, and the run
+  refuses a request under any other. A scan without the destructive
+  authorization carries the first three at most: no request that changes
+  state, except signing the test accounts in and out. A scan's page shows
+  how many requests it sent under each class, and a report's method
+  paragraph gives the same for the latest scan of each target.
+  `docs/impact-classes.md` lists every check with its class.
+  **Changed for a scan that holds both keys**: a check that only reads
+  (security headers, page content and the others the list marks with a
+  dash) no longer follows a link named for an action and cannot send a
+  write. Before, both keys opened that to every check of the scan.
 - **Nuclei and ZAP are held to the scope proxy.** Each is started in a
   network of its own that holds a loopback interface and nothing else; its
   only way out is the scope proxy, so a request an engine sends by itself

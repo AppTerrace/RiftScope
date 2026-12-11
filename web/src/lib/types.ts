@@ -774,6 +774,9 @@ export interface ScopedEndpoint {
 
 export interface ScanPlan {
   test_classes: string[];
+  /** The impact classes the plan carries, least first (features/scans/impact.ts);
+   *  absent on plans made before they were listed. */
+  impact?: string[];
   severity_floor: Severity;
   scope_hosts: string[];
   estimated_requests: number;

@@ -31,6 +31,8 @@ import {
   summarizeCoverage,
   type CheckState,
 } from "./coverage";
+import { IMPACT_LABEL, sentByImpact, WRITES } from "./impact";
+import { ImpactTip } from "./PlanSummary";
 import { RunDetails } from "./RunDetails";
 import { PlanAgainButton } from "./ScanActions";
 import { PlannedInputTests } from "./ScanInputs";
@@ -277,6 +279,32 @@ export function ScanStats({ scan }: { scan: Scan }) {
         tone={scan.requests_blocked > 0 ? "danger" : undefined}
         sub="out of scope"
       />
+    </div>
+  );
+}
+
+/** What the run sent under each impact class, as its stages recorded it:
+ *  counts, with what the classes mean behind the tip. Nothing for a run from
+ *  before stages recorded it. */
+export function ImpactSent({ scan }: { scan: Scan }) {
+  const rows = sentByImpact(scan.timeline);
+  if (rows.length === 0) return null;
+  return (
+    <div
+      role="group"
+      aria-label="Requests sent, by impact class"
+      className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"
+    >
+      <span className="label-mono">Sent as</span>
+      {rows.map((r) => (
+        <span key={r.impact} className="whitespace-nowrap">
+          <span className={cn("font-medium tabular-nums", WRITES.has(r.impact) ? "text-danger" : "text-fg")}>
+            {r.sent.toLocaleString()}
+          </span>{" "}
+          <span className="text-fg-muted">{IMPACT_LABEL[r.impact]}</span>
+        </span>
+      ))}
+      <ImpactTip classes={rows.map((r) => r.impact)} />
     </div>
   );
 }
