@@ -90,9 +90,14 @@ targets the project has at that moment, what is switched on (private
 addresses, port scans, destructive testing and so on), and the document with
 its fingerprint. The Activate dialog also takes, under *More of what the
 document says*, the hosts that are out of scope, the hours of the day, the
-signatory's title and how to reach them, an emergency contact, and how data
-is to be handled. Set up a draft completely (targets, switches) before you
-activate it.
+signatory's title and how to reach them, the most requests a second the
+document allows, an emergency contact, and how data is to be handled. Set up
+a draft completely (targets, switches) before you activate it.
+
+Where the record names a rate, nothing sent to the project's targets goes
+above it: a plan asked for more is lowered and says so, a target's own
+ceiling (its *Scan settings*) can be lower and not higher, and a retest
+during a scan takes turns with the scan.
 
 From then on the project stays inside that record. Testing less is yours to
 decide: close the window earlier, switch something off. Going beyond it

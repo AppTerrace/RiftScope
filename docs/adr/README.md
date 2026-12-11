@@ -15,3 +15,4 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 | [0004](0004-claim-words.md) | Two claim words are written nowhere, and a report with one is not released | accepted |
 | [0005](0005-authorization-record.md) | A project's authorization is a record in versions, and the gate holds the project inside it | accepted |
 | [0006](0006-project-halt.md) | The testing of one project can be halted, and resumed by a named person | accepted |
+| [0007](0007-rate-ceiling.md) | The record's rate ceiling binds every sender, and processes share one clock | accepted |

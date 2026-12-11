@@ -25,7 +25,7 @@ import { targetPath } from "@/lib/nav";
 import { toast } from "@/lib/toast";
 import type { Project } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
-import { activationTerms, EMPTY_ACTIVATION, hoursProblem, TECHNIQUES, type ActivationForm } from "./authorization";
+import { activationTerms, EMPTY_ACTIVATION, hoursProblem, rateProblem, TECHNIQUES, type ActivationForm } from "./authorization";
 import { HoursFields } from "./AuthorizationPanel";
 import { invalidateProject, projectTargetsQuery } from "./queries";
 import { activationBlocker, firstScanNeeds, inWords, roeMissingWords, roeParts, type NetworkGrant } from "./readiness";
@@ -280,6 +280,7 @@ function Activate({ project: e, onDone }: { project: Project; onDone: () => void
   const count = (targets.data ?? []).filter((t) => t.status !== "retired").length;
   const on = TECHNIQUES.filter((t) => !!(e as unknown as Record<string, unknown>)[t.field]).map((t) => t.label);
   const hoursError = hoursProblem(form.hours);
+  const rateError = rateProblem(form.rateCeiling);
   const terms = activationTerms(form);
   const activate = useMutation({
     mutationFn: () => api.post<Project>(`/projects/${e.id}/activate`, terms),
@@ -301,7 +302,7 @@ function Activate({ project: e, onDone }: { project: Project; onDone: () => void
           <DialogClose asChild>
             <Button size="sm">Cancel</Button>
           </DialogClose>
-          <Button size="sm" variant="primary" disabled={!!hoursError} loading={activate.isPending} onClick={() => activate.mutate()}>
+          <Button size="sm" variant="primary" disabled={!!hoursError || !!rateError} loading={activate.isPending} onClick={() => activate.mutate()}>
             Activate
           </Button>
         </>
@@ -353,6 +354,23 @@ function Activate({ project: e, onDone }: { project: Project; onDone: () => void
             </div>
             <Field id="activate-contact" label="How to reach the signatory">
               <Input id="activate-contact" maxLength={200} value={form.approverContact} onChange={(ev) => set({ approverContact: ev.target.value })} />
+            </Field>
+            <Field
+              id="activate-rate"
+              label="Most requests a second"
+              hint="Empty: no ceiling in the document"
+              tip="The most requests a second the document allows against a target. No plan, engine or retest of the project goes above it, and a target's own ceiling can only be lower. Empty: no ceiling beyond each target's own and the installation's."
+              error={rateError}
+            >
+              <Input
+                id="activate-rate"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={4}
+                className="w-28 font-mono tabular-nums"
+                value={form.rateCeiling}
+                onChange={(ev) => set({ rateCeiling: ev.target.value })}
+              />
             </Field>
             <Field id="activate-emergency" label="Emergency contact" tip="Who the testers call when something breaks, at any hour of the window.">
               <Input

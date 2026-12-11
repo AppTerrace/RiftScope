@@ -28,6 +28,7 @@ import {
   hoursText,
   outsideRecord,
   permitted,
+  rateProblem,
   TECHNIQUES,
   WEEKDAYS,
   type AmendForm,
@@ -136,6 +137,11 @@ export function AuthorizationPanel({
             )}
           </Row>
           <Row label="Permitted">{allowed.length ? allowed.join(" · ") : "Nothing beyond the ordinary checks"}</Row>
+          {record.rate_ceiling !== null && (
+            <Row label="Rate ceiling">
+              {record.rate_ceiling === 1 ? "1 request a second" : `${record.rate_ceiling} requests a second`}
+            </Row>
+          )}
           {record.emergency_contact && <Row label="Emergency contact">{record.emergency_contact}</Row>}
           {record.data_handling && (
             <Row label="Data handling">
@@ -321,13 +327,14 @@ function Amend({
         ? "Must be after the window opens."
         : null;
   const hoursError = hoursProblem(form.hours);
+  const rateError = rateProblem(form.rateCeiling);
   const terms = amendTerms(record, {
     ...form,
     windowStart: startAt === null ? null : new Date(startAt).toISOString(),
     windowEnd: endAt === null ? null : new Date(endAt).toISOString(),
   });
   const noteMissing = form.note.trim().length < 3;
-  const ready = !!file && !noteMissing && !windowError && !hoursError;
+  const ready = !!file && !noteMissing && !windowError && !hoursError && !rateError;
   const dirty = !!file || form.note.trim() !== "" || Object.keys(terms).length > 1;
 
   const save = useMutation({
@@ -497,6 +504,23 @@ function Amend({
             </div>
             <Field id="amend-contact" label="How to reach the signatory">
               <Input id="amend-contact" maxLength={200} value={form.approverContact} onChange={(ev) => set({ approverContact: ev.target.value })} />
+            </Field>
+            <Field
+              id="amend-rate"
+              label="Most requests a second"
+              hint="Empty: no ceiling in the document"
+              tip="The most requests a second the document allows against a target. No plan, engine or retest of the project goes above it, and a target's own ceiling can only be lower. Empty: no ceiling beyond each target's own and the installation's."
+              error={rateError}
+            >
+              <Input
+                id="amend-rate"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={4}
+                className="w-28 font-mono tabular-nums"
+                value={form.rateCeiling}
+                onChange={(ev) => set({ rateCeiling: ev.target.value })}
+              />
             </Field>
             <Field id="amend-emergency" label="Emergency contact" tip="Who the testers call when something breaks, at any hour of the window.">
               <Input

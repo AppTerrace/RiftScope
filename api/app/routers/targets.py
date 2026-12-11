@@ -701,10 +701,9 @@ def test_target_auth(
 def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
     """Perform a one-shot login/credential probe and report the (scrubbed) outcome.
     ``spec`` is an unsaved configuration to try; None tries the stored one."""
-    from app.scanning import killswitch, target_settings
+    from app.scanning import killswitch, target_rate, target_settings
     from app.scanning import settings as scan_settings
     from app.scanning.auth import AuthError, AuthSession
-    from app.scanning.ratelimit import RateLimiter
     from app.scanning.runner import build_context
     from app.scanning.transport import EgressDenied, RequestFailed, ScanHalted, ScopedHttpClient
 
@@ -723,7 +722,10 @@ def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
     tsettings = target_settings.load(target)
     client = ScopedHttpClient(
         build_context(target, target.project),
-        rate_limiter=RateLimiter(tsettings.cap_rate(cfg.rate_active)),
+        # On the target's own clock, with whatever else is sending to it.
+        rate_limiter=target_rate.limiter(
+            target.id, tsettings.cap_rate(cfg.rate_active), ceiling=tsettings.max_rate_per_second
+        ),
         auth=session,
         halt_check=killswitch.is_halted,
         timeout=cfg.request_timeout_seconds,
@@ -1049,7 +1051,7 @@ def set_target_scan_settings(
         new = target_settings.TargetScanSettings(**body)
     except ValidationError as e:
         raise HTTPException(422, target_settings.validation_message(e)) from e
-    old = target_settings.load(target).model_dump(mode="json")
+    old = target_settings.own(target).model_dump(mode="json")
     current = new.model_dump(mode="json")
     changed = {k: {"from": old[k], "to": v} for k, v in current.items() if old[k] != v}
     if changed:

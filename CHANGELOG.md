@@ -140,6 +140,15 @@ built before versions were released is in `README.md`, *Build phases*.
   `PATCH /projects/{id}` gets 409 and must record an amendment first; and
   `PUT /projects/{id}/roe` is refused (409) in favour of the amendment.
   `POST /projects/{id}/activate` now takes an optional JSON body.
+- **A rate ceiling in the authorization on record.** The Activate dialog and
+  an amendment take *Most requests a second*: the number the client's
+  document allows. No plan, scan, retest, test login or external engine of
+  the project's targets goes above it; a target's own ceiling can be lower
+  and not higher. A plan it holds down says so, with the record's version.
+  The API server and a separate scan worker now take turns from one clock
+  (kept as a lock in the database), so a retest during a scan no longer adds
+  its rate to the scan's. An external engine over HTTPS still paces itself,
+  at the rate it is told. Clauses: `docs/adr/0007-rate-ceiling.md`.
 - **Halt the testing of one project.** A project's page has *Halt testing*
   for anyone who may run a scan: it asks why, ends the project's running
   scans at their next request (they keep what they found) and lets none of

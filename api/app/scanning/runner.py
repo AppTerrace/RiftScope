@@ -1847,7 +1847,7 @@ def _run_scan(
         ctx,
         # The target's clock, shared with whatever else this process sends
         # there meanwhile (a retest): together they keep to one rate.
-        rate_limiter=target_limiter(target.id, rate),
+        rate_limiter=target_limiter(target.id, rate, ceiling=tsettings.max_rate_per_second),
         halt_check=halted_now,
         on_record=on_request,
         auth=auth_session,

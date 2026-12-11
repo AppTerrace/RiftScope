@@ -12,6 +12,7 @@ import {
   outsideRecord,
   permits,
   permitted,
+  rateProblem,
 } from "./authorization";
 
 const record = (over: Partial<Authorization> = {}): Authorization => ({
@@ -145,6 +146,33 @@ describe("what an amendment sends", () => {
       clear_daily_hours: true,
       techniques: { port_scan: false },
     });
+  });
+});
+
+describe("the rate ceiling of the record", () => {
+  it("is a whole number from 1 to 1,000, or empty", () => {
+    for (const ok of ["", " ", "1", "5", "1000"]) expect(rateProblem(ok)).toBeNull();
+    for (const bad of ["0", "1001", "2.5", "-3", "five"]) expect(rateProblem(bad)).toBe("A whole number, 1 to 1,000");
+  });
+
+  it("is sent by an amendment only when it changes, and taken away when emptied", () => {
+    const r = record({ rate_ceiling: 5 });
+    const form = amendFormOf(r);
+    form.note = "Slower, at the client's asking";
+    expect(form.rateCeiling).toBe("5");
+    expect(amendTerms(r, form)).toEqual({ note: "Slower, at the client's asking" });
+    form.rateCeiling = " 2 ";
+    expect(amendTerms(r, form)).toEqual({ note: "Slower, at the client's asking", rate_ceiling: 2 });
+    form.rateCeiling = "";
+    expect(amendTerms(r, form)).toEqual({ note: "Slower, at the client's asking", clear_rate_ceiling: true });
+    // Nothing unreadable is sent.
+    form.rateCeiling = "fast";
+    expect(amendTerms(r, form)).toEqual({ note: "Slower, at the client's asking" });
+  });
+
+  it("is sent with an activation where one was typed", () => {
+    expect(activationTerms({ ...EMPTY_ACTIVATION, rateCeiling: "4" })).toEqual({ rate_ceiling: 4 });
+    expect(activationTerms({ ...EMPTY_ACTIVATION, rateCeiling: "0" })).toEqual({});
   });
 });
 

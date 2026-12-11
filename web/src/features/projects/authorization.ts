@@ -75,6 +75,14 @@ export function hoursProblem(h: HoursForm): string | null {
   return from === to ? "Must start and end at different times" : null;
 }
 
+/** The most requests a second the document allows, as typed: whole, 1 to
+ *  1,000. Empty is no ceiling. */
+export function rateProblem(text: string): string | null {
+  const t = text.trim();
+  if (!t) return null;
+  return /^\d{1,4}$/.test(t) && Number(t) >= 1 && Number(t) <= 1000 ? null : "A whole number, 1 to 1,000";
+}
+
 /** A target of the project the record in force does not let be tested: it
  *  was added after the record was made, or its address was changed since. */
 export function outsideRecord<T extends { id: string; hostname: string; base_url: string; status?: string }>(
@@ -101,6 +109,8 @@ export interface AmendForm {
   approverOrganization: string;
   approverContact: string;
   signedOn: string;
+  /** Requests a second, as typed; "" for no ceiling. */
+  rateCeiling: string;
   emergencyContact: string;
   dataHandling: string;
   /** The window's two moments (ISO), or null where the form's are unfinished. */
@@ -121,6 +131,7 @@ export function amendFormOf(record: Authorization): AmendForm {
     approverOrganization: record.approver_organization,
     approverContact: record.approver_contact,
     signedOn: record.signed_on ?? "",
+    rateCeiling: record.rate_ceiling === null ? "" : String(record.rate_ceiling),
     emergencyContact: record.emergency_contact,
     dataHandling: record.data_handling,
     windowStart: record.window_start,
@@ -167,6 +178,12 @@ export function amendTerms(record: Authorization, form: AmendForm): Record<strin
     if (now !== record[had]) out[name] = now;
   }
   if (form.signedOn && form.signedOn !== (record.signed_on ?? "")) out.signed_on = form.signedOn;
+  const rate = form.rateCeiling.trim();
+  if (!rate) {
+    if (record.rate_ceiling !== null) out.clear_rate_ceiling = true;
+  } else if (!rateProblem(rate) && Number(rate) !== record.rate_ceiling) {
+    out.rate_ceiling = Number(rate);
+  }
   const moved = (now: string | null, then: string) => now !== null && Date.parse(now) !== Date.parse(then);
   if (moved(form.windowStart, record.window_start)) out.window_start = form.windowStart;
   if (moved(form.windowEnd, record.window_end)) out.window_end = form.windowEnd;
@@ -181,6 +198,7 @@ export interface ActivationForm {
   approverTitle: string;
   approverOrganization: string;
   approverContact: string;
+  rateCeiling: string;
   emergencyContact: string;
   dataHandling: string;
 }
@@ -191,6 +209,7 @@ export const EMPTY_ACTIVATION: ActivationForm = {
   approverTitle: "",
   approverOrganization: "",
   approverContact: "",
+  rateCeiling: "",
   emergencyContact: "",
   dataHandling: "",
 };
@@ -217,5 +236,7 @@ export function activationTerms(form: ActivationForm): Record<string, unknown> {
     const value = (form[field] as string).trim();
     if (value) out[name] = value;
   }
+  const rate = form.rateCeiling.trim();
+  if (rate && !rateProblem(rate)) out.rate_ceiling = Number(rate);
   return out;
 }

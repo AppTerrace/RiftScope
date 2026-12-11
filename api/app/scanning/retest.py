@@ -653,7 +653,11 @@ def retest_finding(
         ctx,
         # One clock per target: three retests at once, or a retest beside a
         # scan, share the target's rate instead of each having it.
-        rate_limiter=target_rate.limiter(target_id, tsettings.cap_rate(cfg.rate_active)),
+        rate_limiter=target_rate.limiter(
+            target_id,
+            tsettings.cap_rate(cfg.rate_active),
+            ceiling=tsettings.max_rate_per_second,
+        ),
         halt_check=_halted,
         auth=auth_session,
         timeout=cfg.request_timeout_seconds,
@@ -779,7 +783,9 @@ def _retest_nuclei(
         # target's own rate and under the same policy as everything else.
         client = ScopedHttpClient(
             ctx,
-            rate_limiter=target_rate.limiter(target_id, rate),
+            rate_limiter=target_rate.limiter(
+                target_id, rate, ceiling=tsettings.max_rate_per_second
+            ),
             halt_check=_halted,
             auth=auth_session,
             timeout=cfg.request_timeout_seconds,
@@ -1020,7 +1026,11 @@ def _retest_as_accounts(
 
     client = ScopedHttpClient(
         ctx,
-        rate_limiter=target_rate.limiter(target_id, tsettings.cap_rate(cfg.rate_active)),
+        rate_limiter=target_rate.limiter(
+            target_id,
+            tsettings.cap_rate(cfg.rate_active),
+            ceiling=tsettings.max_rate_per_second,
+        ),
         halt_check=_halted,
         auth=auth_session,
         timeout=cfg.request_timeout_seconds,

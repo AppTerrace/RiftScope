@@ -1217,8 +1217,8 @@ def build_plan(
         )
     if rate < asked_rate:
         notes.append(
-            f"Rate capped at {rate:g} requests/second by this target's scan settings "
-            f"(the plan asked for {asked_rate:g})"
+            f"Rate capped at {rate:g} requests/second by "
+            f"{target_settings.rate_cap_source(target)} (the plan asked for {asked_rate:g})"
         )
     if tsettings.excluded_paths:
         shown = ", ".join(tsettings.excluded_paths[:5])
@@ -2005,8 +2005,8 @@ def build_plan(
             )
         if nuclei_ceiling < cfg.nuclei_rate_limit and nuclei_rate == nuclei_ceiling:
             notes.append(
-                f"Nuclei rate capped at {nuclei_rate} requests/second by this target's "
-                "scan settings"
+                f"Nuclei rate capped at {nuclei_rate} requests/second by "
+                f"{target_settings.rate_cap_source(target)}"
             )
         if rate < 1 and not (
             tsettings.max_rate_per_second is not None and tsettings.max_rate_per_second < 1
@@ -2225,8 +2225,8 @@ def _range_plan(
         )
     if rate < asked_rate:
         notes.append(
-            f"Rate capped at {rate:g} attempts/second by this target's scan settings "
-            f"(the plan asked for {asked_rate:g})"
+            f"Rate capped at {rate:g} attempts/second by "
+            f"{target_settings.rate_cap_source(target)} (the plan asked for {asked_rate:g})"
         )
     needs_second = cfg.needs_second_approver(destructive=False)
     if needs_second:
