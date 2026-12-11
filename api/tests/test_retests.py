@@ -219,7 +219,9 @@ def test_a_retest_by_hand_is_on_record_and_moves_the_finding_as_a_person_may(
     lead.name = "Priya Raman"
     db.commit()
     c = login(lead)
-    made = _manual(c, target)
+    # Written with something behind it: a finding with nothing on record is
+    # not confirmed further down (app/signoff.py).
+    made = _manual(c, target, evidence="Order 8 came back to customer 7's session")
     fid = made["id"]
     options = c.get(f"/api/findings/{fid}/retest-options").json()
     assert options["kind"] == "person" and "a person wrote this finding" in options["reason"]
