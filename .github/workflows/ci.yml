@@ -55,7 +55,7 @@ jobs:
       # the same Node + Playwright + Chromium path the API image ships.
       - name: PDF toolchain (Playwright + Chromium)
         run: |
-          npm install --no-save --no-package-lock playwright@1.49.1
+          npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps chromium
       - name: Pytest
         run: uv run pytest -q
@@ -109,6 +109,21 @@ jobs:
       - name: Web (what is shipped to the browser)
         working-directory: web
         run: pnpm audit --prod
+
+  images:
+    name: Images with a known high or critical vulnerability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the two images an installation runs
+        run: |
+          docker build -f deploy/Dockerfile.api -t riftscope/api:offline .
+          docker build -f deploy/Dockerfile.web -t riftscope/web:offline .
+      - name: Scan them
+        run: |
+          # Fails on one rated high or critical for which a fixed version
+          # exists and deploy/image-scan-exceptions.yaml does not list.
+          deploy/image-scan.sh riftscope/api:offline riftscope/web:offline
 
   compose:
     name: Docker Compose smoke test
@@ -223,7 +238,7 @@ jobs:
           # every page of the menu and of Admin, adds an organization, reads
           # the system check, reloads, signs out. Fails on a page that does
           # not come up, a script that throws, or a 5xx from the API.
-          npm install --no-save --no-package-lock playwright@1.49.1
+          npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps chromium
           node .github/smoke-web/check_web.cjs http://localhost:8080 admin@riftscope.local ci-admin-password-456
       - name: Tear down

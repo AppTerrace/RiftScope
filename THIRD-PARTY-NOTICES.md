@@ -155,7 +155,7 @@ Kept by hand: check it when a Dockerfile changes.
 |---|---|---|---|
 | Nuclei (ProjectDiscovery) | 3.11.1 | MIT | Run as a separate process by the scan engine |
 | ZAP (Zed Attack Proxy) | 2.17.0 | Apache-2.0 | Run as a separate process for passive scans |
-| jadx | 1.5.1 | Apache-2.0 | Run as a separate process to decompile uploaded APKs |
+| jadx | 1.5.7 | Apache-2.0 | Run as a separate process to decompile uploaded APKs |
 | Apktool | 2.11.1 | Apache-2.0 | Run as a separate process to decode uploaded APKs |
 | Chromium | Debian package | BSD-3-Clause and others | Renders reports to PDF |
 | Playwright | see `api/Dockerfile` | Apache-2.0 | Drives Chromium |

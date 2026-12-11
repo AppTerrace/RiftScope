@@ -45,7 +45,7 @@ def _commands(job: dict[str, Any]) -> list[str]:
     return lines
 
 
-@pytest.mark.parametrize("job", ["api", "web"])
+@pytest.mark.parametrize("job", ["api", "web", "images"])
 def test_the_gate_runs_every_command_of_the_ci_job(job: str) -> None:
     gate = GATE.read_text(encoding="utf-8")
     commands = _commands(_workflow("ci.yml")["jobs"][job])

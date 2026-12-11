@@ -1,0 +1,204 @@
+# Vulnerabilities the image scan (deploy/image-scan.sh) reports and this
+# repository has decided to ship with, each for a stated reason and until a
+# stated day. An entry past its day no longer counts: the scan fails again and
+# someone decides anew.
+#
+# The format is Trivy's (.trivyignore.yaml):
+#
+#   vulnerabilities:
+#     - id: CVE-2026-0000
+#       paths: ["opt/zap/lib/example.jar"]     # optional: only there
+#       statement: why it cannot be reached here, or why the fix cannot be taken yet
+#       expired_at: 2027-01-31
+#
+# Add an entry only with a statement someone else can check and a day no more
+# than 90 days ahead. Raising the package is the fix; this file is for the
+# time until then.
+vulnerabilities:
+  # ── guava, inside jadx and apktool ──
+  # jadx 1.5.7 is jadx's newest release, and no apktool release carries guava
+  # 33.7.2 (its newest, 3.0.3, has 33.6.0): the projects' release pages, read
+  # on 2026-12-11. Remove this entry when either tool is raised to a release
+  # with the fix.
+  - id: CVE-2026-102554
+    paths: ["opt/jadx/lib/jadx-1.5.7-all.jar", "opt/apktool.jar"]
+    statement: >-
+      A denial of service by memory allocation when guava deserializes its
+      collections, in the copy of guava inside jadx 1.5.7 and apktool 2.11.1.
+      No release of either tool carries the fixed guava yet. Each tool runs
+      as a separate process for one uploaded APK, under a memory limit and a
+      time limit, as the unprivileged service account (app/apk/decompile.py).
+    expired_at: 2027-01-31
+
+  # ── Go modules compiled into the Nuclei binary ──
+  # Nuclei 3.11.1 is Nuclei's newest release (its release page, read on
+  # 2026-12-11) and is built with the versions named below. The fix for each
+  # arrives with a Nuclei release: raise NUCLEI_VERSION in both Dockerfiles
+  # then, and remove the entries. Nothing here says a finding cannot be
+  # reached. What holds meanwhile: Nuclei runs as the unprivileged service
+  # account, reads the templates the installation was given (a signed bundle,
+  # an uploaded archive or a mounted directory), and is held to the scope
+  # proxy (docs/guide/install.md, "Nuclei and ZAP are held to the scope proxy").
+
+  - id: CVE-2026-100349
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In github.com/getkin/kin-openapi v0.144.0, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-100351
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In github.com/getkin/kin-openapi v0.144.0, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-100352
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In github.com/getkin/kin-openapi v0.144.0, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-100353
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In github.com/getkin/kin-openapi v0.144.0, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-100354
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In github.com/getkin/kin-openapi v0.144.0, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-71556
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In github.com/go-git/go-git/v5 v5.19.1, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-116587
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In github.com/go-jose/go-jose/v4 v4.1.4, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-116591
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In github.com/klauspost/compress v1.18.7, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-56854
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In golang.org/x/crypto v0.53.0, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-56864
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In golang.org/x/mod v0.37.0, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-56865
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In golang.org/x/mod v0.37.0, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-39821
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In golang.org/x/net v0.56.0 and stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-78661
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In golang.org/x/net v0.56.0, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-78669
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In golang.org/x/net v0.56.0 and stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-56851
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In golang.org/x/text v0.39.0, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-84304
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In google.golang.org/grpc v1.82.1, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-84445
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In google.golang.org/grpc v1.82.1, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-111943
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-33818
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-46600
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-56853
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-56858
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-56859
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-56860
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-56862
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-78667
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31
+  - id: CVE-2026-97031
+    paths: ["usr/local/bin/nuclei"]
+    statement: >-
+      In stdlib v1.26.5, compiled into the Nuclei 3.11.1 binary. Nuclei 3.11.1 is
+      its newest release; no release is built with the fixed version yet.
+    expired_at: 2027-01-31

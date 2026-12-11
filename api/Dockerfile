@@ -1,7 +1,40 @@
 # syntax=docker/dockerfile:1
-FROM python:3.12-slim AS base
+# Playwright's driver, installed where npm is and copied from there: npm and
+# the modules it carries inside itself never enter the image below. The
+# driver's own browser download is skipped; it drives Debian's Chromium.
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS playwright
+WORKDIR /app
+RUN npm init -y >/dev/null \
+ && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install playwright@1.63.0
+
+# Every image this file starts from is named by tag and by digest, and Debian
+# packages come from one dated snapshot, as in deploy/Dockerfile.api: move the
+# two files together.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
+
+# Debian packages come from one dated snapshot of the archive, not from the
+# archive as it stands on the day of the build: two builds of one commit
+# install the same Chromium, and a newer one arrives by a commit that changes
+# the two values below together (the build stops if they disagree). The image
+# scan in CI says when the snapshot has grown old (docs/adr/0020).
+# To move: pick a later time, build, and read the version that
+# `apt-cache policy chromium` names.
+ARG DEBIAN_SNAPSHOT=20261211T120000Z
+ARG CHROMIUM_VERSION=156.0.8078.149-1~deb13u1
+RUN set -eux; \
+    sources=/etc/apt/sources.list.d/debian.sources; \
+    sed -i \
+      -e "s|^URIs: http://deb.debian.org/debian-security\$|URIs: https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}|" \
+      -e "s|^URIs: http://deb.debian.org/debian\$|URIs: https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}|" \
+      "$sources"; \
+    # A base image whose sources are written another way must not fall back,
+    # unnoticed, to the archive of the day.
+    [ "$(grep -c "^URIs: https://snapshot.debian.org/archive/debian.*/${DEBIAN_SNAPSHOT}\$" "$sources")" = 2 ]; \
+    if grep -q "deb.debian.org" "$sources"; then exit 1; fi; \
+    # A snapshot's Release file is past its Valid-Until by design.
+    printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "5";\n' > /etc/apt/apt.conf.d/10snapshot
 
 # System deps: Node 22 + Chromium for the HTML->PDF renderer
 # (app/reporting/html_to_pdf.cjs, which drives Chromium through Playwright).
@@ -9,31 +42,34 @@ WORKDIR /app
 # here, rather than Playwright's CDN: a CDN download that failed used to be
 # skipped silently, and PDF export then broke at runtime ("Executable doesn't
 # exist at /ms-playwright/..."). If apt works, PDF export works.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl chromium fonts-liberation \
+# The packages the base image came with are brought to the snapshot's level
+# first: Debian publishes a security fix sooner than the base image is rebuilt.
+RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
+      ca-certificates curl "chromium=${CHROMIUM_VERSION}" fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
 
-# Node 22 and npm, taken from Node's official image rather than installed by a
-# script fetched and run as root at build time.
-COPY --from=node:22-slim /usr/local/bin/node /usr/local/bin/node
-COPY --from=node:22-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
- && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
- && node --version && npm --version
+# pip is not used: uv installs the environment below and nothing is installed
+# at runtime. It leaves the image, with the libraries it carries inside itself.
+RUN python -m pip uninstall -y --root-user-action=ignore pip
+
+# Node 22, taken from Node's official image rather than installed by a script
+# fetched and run as root at build time. The program alone: npm stays in the
+# stage above, because nothing is installed when the image runs.
+COPY --from=node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 /usr/local/bin/node /usr/local/bin/node
+RUN node --version
 
 # uv for fast, reproducible installs.
-COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.5.11@sha256:0ac957607303916420297a4c9c213bb33fbd3c888f9cd7f4f7273596ebf42b85 /uv /uvx /bin/
 
 COPY pyproject.toml uv.lock* ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --no-dev --no-install-project
 
 # The Playwright JS package drives the system Chromium above (RS_CHROMIUM_PATH);
-# it is installed in /app so `node app/reporting/html_to_pdf.cjs` resolves it,
-# and its own browser download is skipped.
+# it is in /app so that `node app/reporting/html_to_pdf.cjs` resolves it.
 ENV RS_CHROMIUM_PATH=/usr/bin/chromium
-RUN npm init -y >/dev/null \
- && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install playwright@1.49.1
+COPY --from=playwright /app/package.json /app/package-lock.json ./
+COPY --from=playwright /app/node_modules ./node_modules
 
 # Nuclei engine (optional, non-destructive config). Only the binary is baked in;
 # templates arrive at runtime (an uploaded archive, a signed nuclei_templates
@@ -69,9 +105,9 @@ RUN set -eux; \
 # Each download is held to a checksum, as Nuclei's and ZAP's are; change it
 # with the version. apktool's is the one its release notes publish
 # (apktool.org/blog), and the same file is on GitHub and Bitbucket. jadx
-# publishes none: this is the release asset's as downloaded on 2026-11-17.
-ARG JADX_VERSION=1.5.1
-ARG JADX_SHA256=12fd966431903b8e15c36e5007f19343475be7d8f2a55f082e7a929eeabc937e
+# publishes none: this is the release asset's as downloaded on 2026-12-11.
+ARG JADX_VERSION=1.5.7
+ARG JADX_SHA256=1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3
 ARG APKTOOL_VERSION=2.11.1
 ARG APKTOOL_SHA256=56d59c524fc764263ba8d345754d8daf55b1887818b15cd3b594f555d249e2db
 RUN set -eux; \

@@ -6,3 +6,6 @@ __pycache__
 .mypy_cache
 .env
 tests
+# The tools that sign licenses and bundles are run from a checkout. No image
+# carries them (docs/adr/0020-release-integrity.md).
+tools

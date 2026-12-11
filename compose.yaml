@@ -2,7 +2,8 @@ name: riftscope
 
 services:
   db:
-    image: postgres:16-alpine
+    # By tag and by digest: the tag says which release, the digest which bytes.
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     environment:
       POSTGRES_USER: riftscope
       # No fallback: a password that is in this repository is no password.
@@ -384,7 +385,7 @@ services:
   mobsf:
     # A named release, not `latest`: what analyses the uploaded APKs is the
     # version that was tried, until this line (or RS_MOBSF_IMAGE) says another.
-    image: ${RS_MOBSF_IMAGE:-opensecurity/mobile-security-framework-mobsf:v4.6.6}
+    image: ${RS_MOBSF_IMAGE:-opensecurity/mobile-security-framework-mobsf:v4.6.6@sha256:1108d19cf0e1dd1350f049d94f39c64fa9c029f4b5f17ef1dc33b489a149371e}
     restart: unless-stopped
     environment:
       MOBSF_API_KEY: ${RS_MOBSF_API_KEY:?set RS_MOBSF_API_KEY in .env (openssl rand -hex 32)}

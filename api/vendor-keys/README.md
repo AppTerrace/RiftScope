@@ -17,6 +17,20 @@ Update Server's **Signing keys** page (the license key's public PEM):
 cp vendor-license-public.pem api/vendor-keys/vendor-2026.pem
 ```
 
+The release job (`.github/workflows/release.yml`) does this from the
+repository variable `RS_VENDOR_PUBLIC_KEYS` and builds with `RS_RELEASE=1`,
+which makes the build check what it carries:
+
+```bash
+python -m app.offline.trust release-check
+```
+
+It ends 0 when there is at least one Ed25519 public key here, none of them is
+a private key or the development key, and the signing tools (`api/tools`) are
+not in the build; otherwise it says which of these does not hold, and the
+build stops. Run from a source checkout it says no: a checkout has no key
+here and has the tools (`docs/adr/0020-release-integrity.md`).
+
 If the Update Server signs content with a key of its own (its `content` role),
 put that public key here as well: package bundles (v2) and the packages in
 them are signed with it. Every key here is trusted for licenses and bundles
@@ -26,4 +40,4 @@ To rotate, add the new key beside the old one, release, re-issue licenses and
 bundles with the new key, then remove the old one in a later release.
 
 Never put a private key here. The development key (`deploy/dev-keys/`) does not
-belong here either: its private half is public.
+belong here either: its private half is public. `release-check` refuses both.

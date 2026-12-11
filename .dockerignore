@@ -1,0 +1,41 @@
+# The build context of deploy/Dockerfile.api and deploy/Dockerfile.web is the
+# repository root (docker-compose.offline.yml, docker-compose.coolify.yml and
+# the release job). Nothing below may reach an image layer. api/.dockerignore
+# and web/.dockerignore do the same for the root compose.yaml, whose context
+# is each directory.
+
+# The tools that sign licenses and content bundles, and the development key
+# whose private half is in the repository. An image an installation runs
+# verifies; it never signs (docs/adr/0020-release-integrity.md).
+api/tools
+deploy/dev-keys
+
+# Secrets, and what an installation generated.
+.env
+**/.env
+**/.env.*
+deploy/offline.env
+deploy/keys
+deploy/tls
+**/*.riftlicense
+**/*.riftbundle
+
+# Local environments, caches and runtime data.
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/node_modules
+web/dist
+web/coverage
+api/offline-data
+
+# Not part of either image.
+.git
+.github
+docs
+evidence
+tools
+api/tests

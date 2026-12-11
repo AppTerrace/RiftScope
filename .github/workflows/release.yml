@@ -11,6 +11,20 @@ name: Release
 # carries a software bill of materials and a provenance attestation
 # (docker buildx), which `docker buildx imagetools inspect` shows.
 #
+# The API image is built with RS_RELEASE=1 as well: it is closed. It carries
+# the vendor's public key, taken from the repository variable
+# RS_VENDOR_PUBLIC_KEYS (public keys in PEM; no secret), and it leaves out the
+# tools that sign licenses and bundles. With the variable empty the job
+# stops: a release without its trust anchor is not released. Both images are
+# scanned before either is pushed (deploy/image-scan.sh).
+#
+# The same images, saved for installations without a network, are kept as an
+# artifact of the run with a checksum file. They are signed here if the
+# secret RS_RELEASE_SIGNING_KEY holds the vendor's Ed25519 private key;
+# without it the artifact's name says it is unsigned, and it is signed where
+# the key is kept before it is handed to anyone
+# (deploy/save-images.sh --sign-only; docs/adr/0020).
+#
 # The tag must be the version the code names (api/app/__init__.py), so that
 # About says what the registry says.
 #
@@ -50,14 +64,43 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "IMAGE=ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+      - name: The vendor's public key goes into the build
+        env:
+          VENDOR_PUBLIC_KEYS: ${{ vars.RS_VENDOR_PUBLIC_KEYS }}
+        run: |
+          if [ -z "$VENDOR_PUBLIC_KEYS" ]; then
+            echo "The repository variable RS_VENDOR_PUBLIC_KEYS is empty."
+            echo "Set it to the vendor's Ed25519 public key (PEM), then tag again."
+            exit 1
+          fi
+          # The signing tools (api/tools) are kept out of every image by
+          # .dockerignore; the build below checks both, and so does the step
+          # after it, on the image as built.
+          printf '%s\n' "$VENDOR_PUBLIC_KEYS" > api/vendor-keys/vendor.pem
       - name: Sign in to the registry
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: A builder that can attach attestations
         run: docker buildx create --use --driver docker-container
-      - name: API image (every engine required)
+      - name: Build both images where they can be looked at
         run: |
           docker buildx build -f deploy/Dockerfile.api . \
             --build-arg RS_REQUIRE_ENGINES=1 \
+            --build-arg RS_RELEASE=1 \
+            --build-arg "RS_BUILD=${VERSION} (${GITHUB_SHA::12})" \
+            -t riftscope/api:offline --load
+          docker buildx build -f deploy/Dockerfile.web . \
+            -t riftscope/web:offline --load
+      - name: The API image trusts the vendor's key and carries no signing tools
+        run: |
+          docker run --rm --entrypoint /app/.venv/bin/python riftscope/api:offline \
+            -m app.offline.trust release-check
+      - name: No known high or critical vulnerability with a fix
+        run: deploy/image-scan.sh riftscope/api:offline riftscope/web:offline
+      - name: API image (every engine required, closed to the vendor's key)
+        run: |
+          docker buildx build -f deploy/Dockerfile.api . \
+            --build-arg RS_REQUIRE_ENGINES=1 \
+            --build-arg RS_RELEASE=1 \
             --build-arg "RS_BUILD=${VERSION} (${GITHUB_SHA::12})" \
             --sbom=true --provenance=mode=max \
             -t "$IMAGE/riftscope-api:$VERSION" --push
@@ -66,3 +109,25 @@ jobs:
           docker buildx build -f deploy/Dockerfile.web . \
             --sbom=true --provenance=mode=max \
             -t "$IMAGE/riftscope-web:$VERSION" --push
+      - name: The image file for installations without a network
+        env:
+          SIGNING_KEY: ${{ secrets.RS_RELEASE_SIGNING_KEY }}
+        run: |
+          set="riftscope-$VERSION-images"
+          if [ -n "$SIGNING_KEY" ]; then
+            umask 077
+            key=$(mktemp)
+            printf '%s\n' "$SIGNING_KEY" > "$key"
+            RS_RELEASE_SIGNING_KEY="$key" deploy/save-images.sh --require-signature "$set"
+            rm -f "$key"
+            echo "IMAGE_SET=$set" >> "$GITHUB_ENV"
+          else
+            deploy/save-images.sh "$set"
+            echo "IMAGE_SET=$set-UNSIGNED" >> "$GITHUB_ENV"
+          fi
+          echo "IMAGE_SET_DIR=$set" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.IMAGE_SET }}
+          path: ${{ env.IMAGE_SET_DIR }}
+          if-no-files-found: error

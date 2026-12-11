@@ -65,7 +65,7 @@ jobs:
       - name: Chromium (the crawl's browser)
         working-directory: api
         run: |
-          npm install --no-save --no-package-lock playwright@1.49.1
+          npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install --with-deps chromium
       - name: A RiftScope for the benchmark
         run: tools/benchmark/stack.sh start

@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-FROM node:22-alpine AS build
+# Each image is named by tag and by digest, as in deploy/Dockerfile.web.
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS build
 WORKDIR /app
 # Pin pnpm explicitly. Using corepack without a pinned version lets it pick a
 # default pnpm that can disagree with this repo's lockfile (lockfileVersion 9.0),
@@ -10,7 +11,12 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
 
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.30-alpine@sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c9432af54a0bb9a849 AS runtime
+# nginx's stable line. Alpine publishes a security fix sooner than this image
+# is rebuilt with it, so its packages are brought up to date here. Alpine keeps
+# no dated snapshot of its archive: unlike the API image's Debian packages,
+# these are the ones of the day of the build.
+RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 # Decides, when the container starts, how the server listens: plain HTTP on
 # 80, or TLS on 443 where a certificate is mounted (web-listen.sh). The base

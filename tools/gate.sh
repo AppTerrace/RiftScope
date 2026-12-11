@@ -10,6 +10,9 @@
 #   ... --audit                          also ask the advisory databases about
 #                                        the locked dependencies (needs a network)
 #   ... --no-web                         leave the web app out of a full run
+#   ... --images                         also build the two images and scan them
+#                                        for known vulnerabilities (needs Docker
+#                                        and a network)
 #
 # It needs PostgreSQL on localhost with the role the tests use
 # (riftscope/riftscope), uv, and for the web app Node with pnpm. Each shard of
@@ -27,7 +30,7 @@ mode=${1:-}
 case "$mode" in
 quick | full) shift ;;
 *)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
@@ -35,6 +38,7 @@ esac
 shards=4
 audit=0
 web=1
+images=0
 files=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -44,6 +48,7 @@ while [ $# -gt 0 ]; do
         ;;
     --audit) audit=1 ;;
     --no-web) web=0 ;;
+    --images) images=1 ;;
     -*)
         echo "gate: unknown option $1" >&2
         exit 2
@@ -144,6 +149,12 @@ audit_api() {
 if [ "$audit" = 1 ]; then
     step "audit: api" "$root/api" audit_api
     step "audit: web" "$root/web" pnpm audit --prod
+fi
+
+if [ "$images" = 1 ]; then
+    step "images: api" "$root" docker build -f deploy/Dockerfile.api -t riftscope/api:offline .
+    step "images: web" "$root" docker build -f deploy/Dockerfile.web -t riftscope/web:offline .
+    step "images: scan" "$root" deploy/image-scan.sh riftscope/api:offline riftscope/web:offline
 fi
 
 {
