@@ -7,6 +7,60 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **Retention periods.** **Admin → Data retention** holds a number of days
+  for proof, reports, findings and AI logs (`GET` and `PUT
+  /api/system/retention`, `GET /api/system/retention/preview`). The first
+  three count from the day a project was closed, AI logs from the day an
+  entry was written. An hourly sweep removes what is past its period and
+  writes what it removed to the audit log (`retention.sweep`), with counts.
+  A period that was set or changed is acted on a day later. The page shows
+  the request log's period (`RS_SCAN_REQUEST_LOG_DAYS`) and the backups'
+  beside them. **Admin → System check → Data retention** warns while no
+  period is set. Never removed: a project, its targets and scans, its
+  authorization record, the audit log.
+  **When upgrading**: database migration 0088 (one new table,
+  `retention_settings`; one column each on `users` and `audit_log`).
+  Nothing is removed: every installation starts with every period at 0,
+  which keeps a class for good.
+  **Going back**: `alembic downgrade 0087` drops the periods, the mark on
+  erased accounts and the pseudonyms of audit entries. An erased account
+  stays erased. Entries written under this version then have neither an
+  address nor a pseudonym, and their place in the chain no longer verifies
+  on the older version, which does not know the field: export the log
+  (`GET /api/audit/export`) before you go back.
+- **Old backups are removed when you say so.** `RS_BACKUP_KEEP_DAYS=<days>`
+  in the environment of `deploy/backup.sh` (default 0: every backup is
+  kept). After a good backup the script removes the backups it made longer
+  ago than that from the same directory, and writes which to the audit log
+  first; if that cannot be written it removes nothing and ends with
+  status 4.
+- **What is held about a person, as a file.** Anyone signed in downloads
+  their own (account menu, **What is held about me**; `GET
+  /api/auth/personal-data`); an administrator downloads another account's
+  from **Admin → Users** (`GET /api/users/{id}/personal-data`), without the
+  text of that person's AI conversations. Each download is written to the
+  audit log.
+- **Erasing an account.** **Admin → Users → Erase personal data…** (`POST
+  /api/users/{id}/erase`, a person with a recent sign-in, the address typed
+  to confirm). Tokens, recovery codes, AI conversations, unconfirmed drafts
+  and places on projects are removed; the address and name are replaced by a
+  placeholder and the sign-in is cleared; the answer lists what was removed,
+  rewritten and kept, and where the address is still found. The audit log,
+  stored reports and authorization records are not rewritten
+  (docs/adr/0019-privacy-controls.md).
+- **Deleting a client organization.** **Admin → Organizations → Delete
+  organization…** (`POST /api/organizations/{id}/delete`), with its
+  projects, once each of its people's accounts was erased or moved.
+  Authorization records and the audit log are kept.
+- **Masking a file at upload.** A `.txt`, `.log`, `.md` or `.har` file
+  attached to a finding can be stored with secrets and e-mail addresses
+  masked (form field `mask=true`). Pictures, PDFs and base64 bodies inside
+  a HAR are not read.
+- **Documents for the operator** in `docs/privacy/`: a record-of-processing
+  template, a runbook for a personal data breach that starts from the 3 × 24
+  hours of UU PDP Pasal 46, and a statement of where data is kept and what
+  leaves the installation. The law's implementing regulation (PP 33/2026)
+  was not read when they were written; have counsel read them against it.
 - **Restricted projects.** A project can be closed to everyone but the
   people named for it and administrators (**Project → Settings → Who can
   open it**; `GET` and `PUT /api/projects/{id}/access`). To anyone else the
@@ -318,6 +372,24 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **The audit log names a person by account id and a pseudonym, not by
+  e-mail address.** Entries written from this version on carry
+  `actor_id` and `actor_pseudonym` (an HMAC of the address under a key
+  derived from `RS_DATA_KEY`), and an empty `actor_email`. The pages show
+  the person's current name, looked up by id, or "A deleted account".
+  Entries written before keep the address they were written with: an entry
+  cannot be changed without breaking the chain. `python -m app.privacy
+  pseudonym <address>` gives the pseudonym to search for; the audit page's
+  filter by person finds both kinds.
+  **When upgrading**: whoever checks the chain outside the installation (a
+  SIEM, a script from the installation guide) must add `actor_pseudonym` to
+  the hashed fields of the entries that have one; the guide's snippet does
+  (*Send the audit log to a SIEM*). Lines forwarded or exported for new
+  entries no longer carry an address, so a SIEM rule keyed on `actor_email`
+  must move to `actor_id`. The `details` of entries about accounts, sign-in
+  and tokens no longer carry `email`; a scheduled scan's
+  `standing_approval_by` is now an account id. The audit pack names actors
+  the same way.
 - **A finding is assigned only to someone who can work on it.** The
   assignee must be able to open the finding's project (its client's rule,
   and its list of members where it is restricted) and cannot be a client

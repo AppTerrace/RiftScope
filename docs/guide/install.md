@@ -540,6 +540,123 @@ short or changed is refused while the stack still holds what it held. Where
 the destination encrypts by itself, `deploy/backup.sh <directory> --plain`
 writes the files as before.
 
+## Personal data
+
+What the product does with data about people, and what it leaves to you.
+The decisions and the clauses of Law 27 of 2022 (UU PDP) they start from are
+in `docs/adr/0019-privacy-controls.md`; three documents for you to fill in
+or follow (a record of processing, a breach runbook, a statement of where
+data is) are in `docs/privacy/`. None of it is legal advice, and the law's
+implementing regulation (PP 33/2026) was not read when it was written.
+
+**How long data is kept.** `Admin → Data retention` holds a number of days
+for four classes. Every installation starts with four zeros, and 0 keeps a
+class for good: nothing is removed until an administrator sets a period.
+
+| Class | What is removed | Counted from |
+|---|---|---|
+| Proof | Stored requests and answers, screenshots, attached files | The day the project was closed |
+| Reports | Stored reports, every version and format | The day the project was closed |
+| Findings | Findings and what hangs from them | The day the project was closed |
+| AI logs | The AI layer's decisions and steps, and people's conversations with it | The day each entry was written |
+
+An open project loses nothing, however old it is. A period that was set or
+changed is acted on a day later, so that a mistyped number can be put right;
+the page shows what each period would remove before you save it. The sweep
+runs every hour and writes what it removed to the audit log
+(`retention.sweep`), one entry per project and class, with counts. Never
+removed: the project, its targets and scans, its authorization record with
+the documents recorded with it, and the audit log. `Admin → System check →
+Data retention` warns while no period is set.
+
+Two more classes are set in the environment, and the page shows them beside
+the four:
+
+- `RS_SCAN_REQUEST_LOG_DAYS` (default 180): the log of every request a scan
+  sent.
+- `RS_BACKUP_KEEP_DAYS` (default 0, for good), read by `deploy/backup.sh`:
+  after a good backup the script removes the backups it made more than that
+  many days ago from the directory it writes to, and writes which to the
+  audit log first. If that cannot be written, nothing is removed and the
+  script ends with status 4. Copies kept elsewhere are yours to remove.
+
+Removed rows are gone from the database; backups taken earlier hold them
+until they too are removed.
+
+**What is held about a person.** Anyone signed in downloads their own file
+from the account menu, *What is held about me* (`GET
+/api/auth/personal-data`): one JSON document with their account, sign-in
+record, tokens by name, memberships, their conversations with the AI
+assistant, the audit entries by them or about them, and a count of the
+records that refer to them. An administrator downloads the file of another
+account from `Admin → Users` (`GET /api/users/{id}/personal-data`); that
+file gives the number of the person's AI conversations and not their text,
+which no route shows to anybody else. Each download is written to the
+audit log.
+
+**Erasing an account.** `Admin → Users`, the account's menu, *Erase
+personal data…*, after typing the account's address and signing in again
+if the last sign-in is not recent (`POST /api/users/{id}/erase`). It:
+
+- removes the account's API tokens, recovery codes, AI conversations,
+  unconfirmed finding drafts, and its places on projects;
+- replaces the address and the name with a placeholder that says nothing,
+  clears the password, the second factor and the identity provider's
+  subject, and deactivates the account. The row stays, so that findings,
+  approvals and reports it is named on still point at something;
+- rewrites the places that held the name or address as text outside the
+  audit log;
+- searches every text column of the database for the address afterwards and
+  shows where it is still found.
+
+It does not rewrite the audit log, stored reports, or authorization records.
+Entries the audit log writes from this version on name a person by account
+id and by a pseudonym (an HMAC of the address under a key derived from
+`RS_DATA_KEY`, with that key's identifier in front), and not by address; entries written before it keep the
+address, because an entry cannot be changed without breaking the chain that
+proves the rest. Whether those may stay after a person asks for erasure is
+a question for your counsel. To find one person's entries later:
+
+```bash
+docker compose exec api python -m app.privacy pseudonym person@example.test
+```
+
+The pseudonym can be worked out by whoever holds the key, so it is still
+personal data while the key exists. After the data key is rotated
+(*Keys*), new entries carry a pseudonym under the new key, and the command
+prints one for every data key the installation still holds.
+
+The last active administrator cannot be erased, nor your own account. The
+law asks you to tell the person that their data was erased (Pasal 45); the
+product does not send that notice.
+
+**Going back below this version.** `alembic downgrade 0087` drops the
+retention periods, the mark on erased accounts and the pseudonym column.
+Audit entries written under this version then no longer verify, because
+their hash covers a pseudonym the table no longer holds: take the audit
+export (`GET /api/audit/export`) first, and keep it. An erased account
+stays erased.
+
+**Deleting a client organization.** `Admin → Organizations`, open the
+organization, *Delete organization…*, after typing its name (`POST
+/api/organizations/{id}/delete`; needs the permissions to delete projects
+and to manage organizations, a person and not a token, and a recent
+sign-in). It is refused while a scan or an app analysis of one of its
+projects is under way. Its projects go with their
+targets, scans, findings, proof and reports. Kept: the authorization
+records and their documents (docs/adr/0005) and the audit log. It is refused
+while an account that was not erased belongs to the organization: those are
+people, and each is erased, or moved to another organization, first.
+
+**Masking a file at upload.** Attaching a `.txt`, `.log`, `.md` or `.har`
+file to a finding offers *Mask secrets and addresses*. The file is then
+stored with what the redaction rules recognize replaced (secrets, e-mail
+addresses, 16-digit card numbers; in a HAR, cookie and
+credential values),
+and the audit entry counts what was masked. Pictures, PDFs and
+base64-encoded bodies inside a HAR are not read; mask those before you
+attach them.
+
 ## If something is wrong
 
 | What you see | Where to look |
