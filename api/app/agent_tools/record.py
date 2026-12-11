@@ -15,6 +15,7 @@ built-in chat is the exception: it knows its model, and writes its own rows.)
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -75,13 +76,16 @@ def tool_call(
     )
 
 
-def oversight_rows(db: Session, *, since: datetime, limit: int) -> list[dict[str, Any]]:
+def oversight_rows(
+    db: Session, *, since: datetime, limit: int, only: Sequence[Any] = ()
+) -> list[dict[str, Any]]:
     """One row per answered tool call since ``since``, newest first, in the
-    shape of the oversight record's rows."""
+    shape of the oversight record's rows. ``only``: further conditions on
+    the audit entries, for a reader who may not see every project."""
     rows = db.execute(
         select(AuditLog, Project.name)
         .outerjoin(Project, Project.id == AuditLog.project_id)
-        .where(AuditLog.action == ACTION, AuditLog.created_at >= since)
+        .where(AuditLog.action == ACTION, AuditLog.created_at >= since, *only)
         .order_by(AuditLog.id.desc())
         .limit(limit)
     ).all()

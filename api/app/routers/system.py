@@ -71,6 +71,7 @@ from app.schemas import (
     WordlistEntryPatch,
     WordlistsOut,
 )
+from app.scoping import closed_projects
 from app.serializers import system_state_out
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -88,7 +89,7 @@ def scan_state(user: Reader, db: DbSession) -> SystemStateOut:
 
 @router.get("/scan-monitor", response_model=ScanMonitorOut)
 def scan_monitor(
-    _: Operator,
+    reader: Operator,
     db: DbSession,
     response: Response,
     strict: Annotated[bool, Query()] = False,
@@ -102,10 +103,12 @@ def scan_monitor(
     level ``danger`` stands — no executor to run what is waiting, or one that
     stopped responding with scans in its hands — so a plain HTTP check can
     page on it. The body is the same either way."""
+    closed = closed_projects(reader)
     snap = monitor.snapshot(
         db,
         external=dispatch.is_external(),
         timeout=get_settings().scan_executor_timeout_seconds,
+        closed=set(db.scalars(closed)) if closed is not None else (),
     )
     if strict and not snap["ok"]:
         response.status_code = http_status.HTTP_503_SERVICE_UNAVAILABLE

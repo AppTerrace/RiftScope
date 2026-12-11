@@ -282,6 +282,27 @@ class Authorization(Base):
     document: Mapped[Document | None] = relationship(lazy="joined")
 
 
+class ProjectMember(Base):
+    """Someone who may open a restricted project (app/scoping.py). The rows
+    of a project that is not restricted are kept and mean nothing until it
+    is."""
+
+    __tablename__ = "project_members"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    added_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class Project(TimestampMixin, Base):
     __tablename__ = "projects"
     __table_args__ = (
@@ -334,6 +355,13 @@ class Project(TimestampMixin, Base):
     # target, never by a request's body. See app/practice.py for what it may
     # and may not do.
     is_sample: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
+    # Restricted: only the people named in ``project_members`` and
+    # administrators can open it; to everyone else it does not exist
+    # (app/scoping.py). False unless someone restricts it.
+    restricted: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
 

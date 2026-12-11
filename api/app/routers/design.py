@@ -45,7 +45,7 @@ from app.schemas import (
     DesignRuleLedgerOut,
     DesignTextIn,
 )
-from app.scoping import can_see_organization, get_target_or_404
+from app.scoping import can_see_project, get_target_or_404
 from app.uploads import read_bounded
 
 router = APIRouter(tags=["design"])
@@ -79,11 +79,7 @@ def _document_out(db: DbSession, document: DesignDocument) -> DesignDocumentOut:
 def _get_document(db: DbSession, user: User, document_id: uuid.UUID) -> DesignDocument:
     document = db.get(DesignDocument, document_id)
     project = db.get(Project, document.project_id) if document is not None else None
-    if (
-        document is None
-        or project is None
-        or not can_see_organization(user, project.organization_id)
-    ):
+    if document is None or project is None or not can_see_project(user, project, db):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Design document not found")
     return document
 
@@ -91,7 +87,7 @@ def _get_document(db: DbSession, user: User, document_id: uuid.UUID) -> DesignDo
 def _get_item(db: DbSession, user: User, item_id: uuid.UUID) -> DesignItem:
     item = db.get(DesignItem, item_id)
     project = db.get(Project, item.project_id) if item is not None else None
-    if item is None or project is None or not can_see_organization(user, project.organization_id):
+    if item is None or project is None or not can_see_project(user, project, db):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Design item not found")
     return item
 

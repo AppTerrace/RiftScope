@@ -20,8 +20,6 @@ DocReader = Annotated[User, Depends(require(Permission.PROJECTS_READ))]
 def _visible_to(db: DbSession, user: User, document_id: uuid.UUID) -> bool:
     """A document belongs to the project whose RoE it is, or whose targets it
     is the authorization letter for; it is readable where that project is."""
-    if not is_restricted(user):
-        return True
     owners = select(Project.id).where(
         or_(
             Project.roe_document_id == document_id,
@@ -35,9 +33,12 @@ def _visible_to(db: DbSession, user: User, document_id: uuid.UUID) -> bool:
             ),
         )
     )
+    if db.scalar(visible_projects(owners, user).limit(1)) is not None:
+        return True
     # A document no project points at any more (a replaced RoE or letter) has no
     # owner to scope it by, so an organization-pinned user cannot read it.
-    return db.scalar(visible_projects(owners, user).limit(1)) is not None
+    # Staff can, as before; not one that belongs to a project closed to them.
+    return not is_restricted(user) and db.scalar(owners.limit(1)) is None
 
 
 @router.get("/{document_id}")

@@ -272,14 +272,14 @@ def ai_stats(user: Proposer, db: DbSession, days: Days = 30) -> AiStatsOut:
     """What became of the proposals made in the last ``days`` days: how many a
     person accepted, how long a decision took, how much was masked before a
     model, and an estimate of the time the accepted ones saved."""
-    return AiStatsOut(**service.stats(db, days=days))
+    return AiStatsOut(**service.stats(db, days=days, viewer=user))
 
 
 @router.get("/oversight", response_model=list[AiOversightRowOut])
 def ai_oversight(user: OversightReader, db: DbSession, days: Days = 90) -> list[AiOversightRowOut]:
     """The record of human oversight: one row per proposal, with who asked,
     what answered and where, and who decided. Newest first."""
-    return [AiOversightRowOut(**row) for row in service.oversight(db, days=days)]
+    return [AiOversightRowOut(**row) for row in service.oversight(db, days=days, viewer=user)]
 
 
 @router.get("/preview", response_model=AiPreviewOut)

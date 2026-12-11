@@ -36,6 +36,7 @@ from app.schemas import (
     AuditPageOut,
     AuditVerifyOut,
 )
+from app.scoping import closed_projects, not_closed
 from app.serializers import audit_out
 
 router = APIRouter(prefix="/audit", tags=["audit"])
@@ -66,9 +67,24 @@ def _like_escape(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _open_to(reader: User) -> list[ColumnElement[bool]]:
+    """Entries about a restricted project are for its members and
+    administrators (app/scoping.py). An entry is told to be about a project by
+    the project or the target it names, or by being about the project
+    itself; one that names neither is not held back."""
+    closed = closed_projects(reader)
+    if closed is None:
+        return []
+    closed_as_text = select(cast(Project.id, String)).where(Project.id.in_(closed))
+    return [
+        *not_closed(reader, AuditLog.project_id, AuditLog.target_id),
+        or_(AuditLog.entity_type.not_in((_NEW, _OLD)), AuditLog.entity_id.not_in(closed_as_text)),
+    ]
+
+
 @router.get("", response_model=AuditPageOut)
 def list_audit(
-    _: AuditReader,
+    reader: AuditReader,
     db: DbSession,
     q: Annotated[str | None, Query(max_length=200)] = None,
     action: str | None = None,
@@ -89,7 +105,7 @@ def list_audit(
     ``before_id`` (keyset: pass the last id seen; stays fast however deep you go).
     Each entry carries the names of the people and things it is about, as they
     are now."""
-    conds: list[ColumnElement[bool]] = []
+    conds: list[ColumnElement[bool]] = _open_to(reader)
     if no_sign_ins:
         conds.append(not_(AuditLog.action.like("auth.%")))
     if action is not None:
@@ -324,19 +340,34 @@ def export_audit(
 
     The screen's list shows names in place of ids and is paged for reading;
     this is the record itself, for a machine. Asking for it is written to
-    the log, as reading anything of weight is."""
+    the log, as reading anything of weight is.
+
+    An entry about a restricted project is handed to its members and to
+    administrators. Anyone else gets its place in the chain and nothing of
+    what it says: its id, the hash before it and its own, and ``withheld``.
+    The chain's links can still be followed across it; ``X-Audit-Withheld``
+    says how many there were."""
     rows = db.scalars(
         select(AuditLog).where(AuditLog.id > after).order_by(AuditLog.id).limit(limit + 1)
     ).all()
     more, rows = len(rows) > limit, list(rows[:limit])
     last = rows[-1].id if rows else after
+    shown = _open_to(actor)
+    open_ids = (
+        set(db.scalars(select(AuditLog.id).where(AuditLog.id.in_([e.id for e in rows]), *shown)))
+        if shown and rows
+        else {e.id for e in rows}
+    )
+    withheld = len(rows) - len(open_ids)
+
+    def line(e: AuditLog) -> dict[str, Any]:
+        if e.id in open_ids:
+            return audit_svc.export_line(e)
+        return {"id": e.id, "prev_hash": e.prev_hash, "hash": e.hash, "withheld": True}
 
     def lines() -> Iterable[bytes]:
         for e in rows:
-            yield (
-                json.dumps(audit_svc.export_line(e), sort_keys=True, separators=(",", ":")).encode()
-                + b"\n"
-            )
+            yield json.dumps(line(e), sort_keys=True, separators=(",", ":")).encode() + b"\n"
 
     audit_svc.record(
         db,
@@ -344,7 +375,7 @@ def export_audit(
         action="audit.export",
         entity_type="audit",
         entity_id="",
-        details={"after": after, "entries": len(rows), "last_id": last},
+        details={"after": after, "entries": len(rows), "last_id": last, "withheld": withheld},
     )
     db.commit()
     return StreamingResponse(
@@ -353,6 +384,7 @@ def export_audit(
         headers={
             "X-Audit-Last-Id": str(last),
             "X-Audit-More": "true" if more else "false",
+            "X-Audit-Withheld": str(withheld),
             "Content-Disposition": f'attachment; filename="audit-after-{after}.ndjson"',
         },
     )

@@ -47,6 +47,7 @@ from app.models import (
     Finding,
     FindingExchange,
     FindingScreenshot,
+    Project,
     ResolutionGuide,
     Scan,
     Target,
@@ -75,7 +76,13 @@ from app.schemas import (
     RiskAcceptIn,
     SeverityConfirmIn,
 )
-from app.scoping import get_project_or_404, get_target_or_404, is_restricted, visible_projects
+from app.scoping import (
+    can_see_project,
+    get_project_or_404,
+    get_target_or_404,
+    is_restricted,
+    visible_projects,
+)
 from app.serializers import finding_out, finding_row_out, resolution_guide_out, run_ref_out
 
 router = APIRouter(tags=["findings"])
@@ -684,8 +691,11 @@ def target_findings_sarif(
 
 
 @router.get("/assignees", response_model=list[AssigneeOut])
-def list_assignees(user: Triager, db: DbSession) -> list[AssigneeOut]:
-    """Active staff a finding can be assigned to.
+def list_assignees(
+    user: Triager, db: DbSession, project_id: uuid.UUID | None = None
+) -> list[AssigneeOut]:
+    """Active staff a finding can be assigned to; with ``project_id``, those
+    who can open that project (the rule a finding's assignment is held to).
 
     Only someone who can assign needs the list, so it takes the triage
     permission rather than read access: a client viewer must not be handed the
@@ -697,7 +707,12 @@ def list_assignees(user: Triager, db: DbSession) -> list[AssigneeOut]:
         .where(User.is_active.is_(True), User.role != Role.CLIENT_VIEWER)
         .order_by(User.name)
     )
-    return [AssigneeOut.model_validate(u) for u in users]
+    project = get_project_or_404(db, user, project_id) if project_id is not None else None
+    return [
+        AssigneeOut.model_validate(u)
+        for u in users
+        if project is None or can_see_project(u, project, db)
+    ]
 
 
 def _get_finding(
@@ -1181,6 +1196,19 @@ def update_finding(
             assignee = db.get(User, fields["assignee_id"])
             if assignee is None or not assignee.is_active:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown or inactive assignee")
+            # Whoever a finding is given to can open it. Someone pinned to
+            # another client could not, and their name would be shown to this
+            # one; nor someone a restricted project is closed to.
+            project = db.get(Project, finding.project_id)
+            if fields["assignee_id"] != finding.assignee_id and (
+                assignee.role == Role.CLIENT_VIEWER
+                or project is None
+                or not can_see_project(assignee, project, db)
+            ):
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    "The assignee cannot work on this project's findings",
+                )
         finding.assignee_id = fields["assignee_id"]
     if "priority" in fields:
         finding.priority = fields["priority"]

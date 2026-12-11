@@ -734,6 +734,8 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/ai/settings/models"),
         ("POST", "/ai/settings/test"),
         ("PUT", "/projects/{project_id}/ai-level"),
+        # Who may open a project is the installation's own access control.
+        ("PUT", "/projects/{project_id}/access"),
         # The values a tactic sends are scan configuration, like wordlists.
         ("POST", "/system/attack-values"),
         ("PATCH", "/system/attack-values/{value_id}"),

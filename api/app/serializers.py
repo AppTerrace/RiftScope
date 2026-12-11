@@ -86,6 +86,7 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         window_end=eng.window_end,
         timezone=eng.timezone,
         is_sample=eng.is_sample,
+        restricted=eng.restricted,
         roe_document=document_out(eng.roe_document) if eng.roe_document else None,
         roe_signed_by=eng.roe_signed_by,
         roe_signed_on=eng.roe_signed_on,

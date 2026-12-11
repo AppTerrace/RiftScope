@@ -35,6 +35,7 @@ import os
 import socket
 import time
 import uuid
+from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -390,8 +391,20 @@ def _running_view(db: Session, scan: Scan, now: datetime, states: dict[str, str]
     }
 
 
-def snapshot(db: Session, *, external: bool, timeout: float, hours: int = 24) -> dict[str, Any]:
-    """Whether scanning is healthy right now, and what it is doing."""
+def snapshot(
+    db: Session,
+    *,
+    external: bool,
+    timeout: float,
+    hours: int = 24,
+    closed: Collection[uuid.UUID] = (),
+) -> dict[str, Any]:
+    """Whether scanning is healthy right now, and what it is doing.
+
+    ``closed``: the projects whoever asks may not open (app/scoping.py). The
+    counts and the alerts are the installation's, whoever asks; a running
+    scan of such a project is counted and not shown, and an alert about it
+    does not say where it runs."""
     now = datetime.now(UTC)
     running = list(
         db.scalars(select(Scan).where(Scan.status == ScanStatus.RUNNING).order_by(Scan.started_at))
@@ -438,6 +451,9 @@ def snapshot(db: Session, *, external: bool, timeout: float, hours: int = 24) ->
             recent["partial"] = int(partial)
 
     running_views = [_running_view(db, s, now, states) for s in running]
+    for r in running_views:
+        if r["project_id"] in closed:
+            r["withheld"], r["target_hostname"] = True, "a restricted project"
 
     alerts: list[dict[str, Any]] = []
     if halted:
@@ -500,7 +516,7 @@ def snapshot(db: Session, *, external: bool, timeout: float, hours: int = 24) ->
                     f"The scan of {r['target_hostname']} has done nothing for "
                     f"{_ago(r['silent_seconds'] or 0)}"
                     + (f" (in {r['stage']})" if r["stage"] else ""),
-                    scan_id=str(r["id"]),
+                    scan_id=None if r.get("withheld") else str(r["id"]),
                 )
             )
     if not halted and working and oldest_wait is not None and oldest_wait > QUEUE_WAIT_WARN_SECONDS:
@@ -525,7 +541,8 @@ def snapshot(db: Session, *, external: bool, timeout: float, hours: int = 24) ->
             "oldest_wait_seconds": oldest_wait,
             "awaiting_approval": int(awaiting),
         },
-        "running": running_views,
+        "running": [r for r in running_views if not r.get("withheld")],
+        "running_withheld": sum(1 for r in running_views if r.get("withheld")),
         "recent": recent,
         "alerts": alerts,
     }

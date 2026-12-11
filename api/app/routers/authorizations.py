@@ -16,7 +16,7 @@ from app.deps import DbSession, require
 from app.models import Authorization, Project, User
 from app.rbac import Permission
 from app.schemas import AuthorizationOut
-from app.scoping import is_restricted
+from app.scoping import is_restricted, not_closed
 from app.serializers import authorization_out
 
 router = APIRouter(prefix="/authorizations", tags=["projects"])
@@ -41,6 +41,8 @@ def list_records(
     if is_restricted(user):
         return []
     stmt = select(Authorization).order_by(Authorization.created_at.desc(), Authorization.id)
+    # Not the records of a restricted project this reader is not a member of.
+    stmt = stmt.where(*not_closed(user, Authorization.project_id))
     if project_id is not None:
         stmt = stmt.where(Authorization.project_id == project_id)
     living = select(Project.id)

@@ -34,6 +34,7 @@ from app.models import (
     Organization,
     Pentest,
     Project,
+    ProjectMember,
     Report,
     Scan,
     ScanSchedule,
@@ -51,14 +52,22 @@ from app.schemas import (
     AuthorizationOut,
     AuthorizationTermsIn,
     DocumentOut,
+    ProjectAccessIn,
+    ProjectAccessOut,
     ProjectAiLevelIn,
     ProjectCreateIn,
     ProjectHaltIn,
     ProjectOut,
+    ProjectPersonOut,
     ProjectRowOut,
     ProjectUpdateIn,
 )
-from app.scoping import can_see_organization, get_project_or_404, visible_projects
+from app.scoping import (
+    can_see_organization,
+    get_project_or_404,
+    passes_restriction,
+    visible_projects,
+)
 from app.serializers import authorization_out, document_out, project_out
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -784,6 +793,98 @@ def set_ai_level(
         )
         db.commit()
     return project_out(eng)
+
+
+def _person(u: User) -> ProjectPersonOut:
+    return ProjectPersonOut(id=u.id, name=u.name, email=u.email, role=u.role)
+
+
+def _access_out(db: Session, eng: Project) -> ProjectAccessOut:
+    people = db.scalars(
+        select(User).where(User.is_active.is_(True)).order_by(User.name, User.email)
+    )
+    candidates = [u for u in people if can_see_organization(u, eng.organization_id)]
+    named = set(db.scalars(select(ProjectMember.user_id).where(ProjectMember.project_id == eng.id)))
+    return ProjectAccessOut(
+        restricted=eng.restricted,
+        members=[_person(u) for u in candidates if u.id in named],
+        candidates=[_person(u) for u in candidates],
+    )
+
+
+@router.get("/{project_id}/access", response_model=ProjectAccessOut)
+def get_access(project_id: uuid.UUID, actor: Manager, db: DbSession) -> ProjectAccessOut:
+    """Whether the project is restricted, who its members are, and who could
+    be named. For whoever manages projects and can open this one."""
+    return _access_out(db, get_project_or_404(db, actor, project_id))
+
+
+@router.put("/{project_id}/access", response_model=ProjectAccessOut, dependencies=[HumanOnly])
+def set_access(
+    project_id: uuid.UUID,
+    body: ProjectAccessIn,
+    actor: Manager,
+    db: DbSession,
+    request: Request,
+) -> ProjectAccessOut:
+    """Restrict a project to its named members, or open it again
+    (app/scoping.py). A restricted project is opened by its members and by
+    administrators; to anyone else it does not exist.
+
+    A member is an active account that could open the project if it were not
+    restricted: naming someone pinned to another client does not get them
+    past that rule, so it is refused here. Whoever restricts a project is on
+    the list, unless an administrator: one cannot close a project to oneself
+    and be left unable to open it again.
+
+    Granting access is a person's to do: an API token is refused."""
+    eng = get_project_or_404(db, actor, project_id)
+    wanted = set(body.member_ids)
+    people = {u.id: u for u in db.scalars(select(User).where(User.id.in_(wanted)))}
+    if any(
+        uid not in people
+        or not people[uid].is_active
+        or not can_see_organization(people[uid], eng.organization_id)
+        for uid in wanted
+    ):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "A member is an active account that could open this client's projects",
+        )
+    if body.restricted and not passes_restriction(actor) and actor.id not in wanted:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This would close the project to you: add yourself as a member",
+        )
+    rows = {
+        m.user_id: m
+        for m in db.scalars(select(ProjectMember).where(ProjectMember.project_id == eng.id))
+    }
+    added, removed = sorted(wanted - set(rows), key=str), sorted(set(rows) - wanted, key=str)
+    if added or removed or eng.restricted != body.restricted:
+        for uid in removed:
+            db.delete(rows[uid])
+        for uid in added:
+            db.add(ProjectMember(project_id=eng.id, user_id=uid, added_by=actor.id))
+        was, eng.restricted = eng.restricted, body.restricted
+        audit.record(
+            db,
+            actor=actor,
+            action="project.access",
+            entity_type="project",
+            entity_id=eng.id,
+            project_id=eng.id,
+            ip=client_ip(request),
+            # People by account id, not by name or address.
+            details={
+                "restricted": {"from": was, "to": body.restricted},
+                "added": [str(u) for u in added],
+                "removed": [str(u) for u in removed],
+                "members": len(wanted),
+            },
+        )
+        db.commit()
+    return _access_out(db, eng)
 
 
 @router.post("/{project_id}/close", response_model=ProjectOut)

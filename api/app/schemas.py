@@ -357,6 +357,8 @@ class ProjectOut(BaseModel):
     # The sample project (app/practice.py): around the install's practice
     # target, with no RoE, no client and no report.
     is_sample: bool = False
+    # Only its named members and administrators open it (app/scoping.py).
+    restricted: bool = False
     roe_document: DocumentOut | None
     roe_signed_by: str
     roe_signed_on: date | None
@@ -408,6 +410,30 @@ class ProjectAiLevelIn(BaseModel):
     """A project's own AI level. Null follows the installation's."""
 
     level: Literal["none", "less", "half", "full"] | None = None
+
+
+class ProjectAccessIn(BaseModel):
+    """Who may open a project. ``member_ids`` is the whole list, not a change
+    to it; it is kept while the project is not restricted and means nothing
+    until it is."""
+
+    restricted: bool
+    member_ids: list[_uuid.UUID] = Field(default_factory=list, max_length=500)
+
+
+class ProjectPersonOut(BaseModel):
+    id: _uuid.UUID
+    name: str
+    email: str
+    role: Role
+
+
+class ProjectAccessOut(BaseModel):
+    restricted: bool
+    members: list[ProjectPersonOut]
+    # Every account that could be named: active, and not pinned to another
+    # client. Members included.
+    candidates: list[ProjectPersonOut]
 
 
 class ProjectCreateIn(BaseModel):
@@ -1300,6 +1326,9 @@ class ScanMonitorOut(BaseModel):
     executors: list[ScanExecutorOut]
     queue: dict[str, float | int | None]
     running: list[ScanMonitorRunningOut]
+    # Running scans of restricted projects the reader is not a member of:
+    # counted in ``concurrency``, not listed.
+    running_withheld: int = 0
     # Scans that ended in the last ``hours``, by how they ended.
     recent: dict[str, int]
     alerts: list[ScanMonitorAlertOut]

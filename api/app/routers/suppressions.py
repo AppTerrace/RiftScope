@@ -18,7 +18,7 @@ from app.enums import FindingStatus
 from app.models import Finding, Project, SuppressionRule, Target, User
 from app.rbac import Permission, has_permission
 from app.schemas import FindingOut
-from app.scoping import get_target_or_404
+from app.scoping import can_see_project, get_target_or_404, not_closed
 from app.serializers import finding_out
 
 router = APIRouter(tags=["false-positive rules"])
@@ -120,6 +120,13 @@ def _get_rule(db: DbSession, user: User, rule_id: uuid.UUID) -> SuppressionRule:
     if rule is None or (
         user.organization_id is not None and rule.organization_id != user.organization_id
     ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "False-positive rule not found")
+    # A rule of one project or one target is that project's: not for someone
+    # a restricted project is closed to.
+    target = db.get(Target, rule.target_id) if rule.target_id is not None else None
+    project_id = rule.project_id or (target.project_id if target is not None else None)
+    project = db.get(Project, project_id) if project_id is not None else None
+    if project is not None and not can_see_project(user, project, db):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "False-positive rule not found")
     return rule
 
@@ -238,6 +245,7 @@ def list_rules(user: Triager, db: DbSession) -> list[SuppressionRuleOut]:
     stmt = select(SuppressionRule).order_by(SuppressionRule.created_at.desc())
     if user.organization_id is not None:
         stmt = stmt.where(SuppressionRule.organization_id == user.organization_id)
+    stmt = stmt.where(*not_closed(user, SuppressionRule.project_id, SuppressionRule.target_id))
     rules = list(db.scalars(stmt))
     counts = suppressions.suppressed_count(db, [r.id for r in rules])
     return [_rule_out(db, r, counts.get(r.id, 0)) for r in rules]

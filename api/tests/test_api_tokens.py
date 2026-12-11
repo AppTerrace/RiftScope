@@ -281,6 +281,8 @@ HUMAN_ONLY = {
     # wrote takes a signed-in Lead or Admin and a reason.
     ("DELETE", "/api/findings/{finding_id}"),
     ("POST", "/api/projects/{project_id}/destructive-authorization"),
+    # Naming who may open a restricted project grants access to it.
+    ("PUT", "/api/projects/{project_id}/access"),
     ("POST", "/api/system/resume"),
     ("POST", "/api/users"),
     ("PATCH", "/api/users/{user_id}"),

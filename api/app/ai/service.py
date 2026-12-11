@@ -13,6 +13,7 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -41,10 +42,19 @@ from app.ai.redaction import credential_scrubber, scrub_input, scrub_text
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import Settings, get_settings
 from app.enums import ResolutionStack, Severity
-from app.models import AiDecision, AiProposal, AiStep, Finding, Project, ResolutionGuide, User
+from app.models import (
+    AiDecision,
+    AiProposal,
+    AiStep,
+    AuditLog,
+    Finding,
+    Project,
+    ResolutionGuide,
+    User,
+)
 from app.reporting.textsafe import scrub as storable
 from app.scanning.auth import Scrubber
-from app.scoping import can_see_organization, is_restricted, visible_projects
+from app.scoping import can_see_project, is_restricted, readable
 
 
 class NotVisible(Exception):
@@ -52,11 +62,17 @@ class NotVisible(Exception):
 
 
 def _require_visible(db: Session, user: User | None, project_id: uuid.UUID | None) -> None:
-    """A person pinned to one organization proposes and reads only within it."""
-    if user is None or not is_restricted(user):
+    """A person proposes and reads only within the projects they may open:
+    their organization's where they are pinned to one, and not a restricted
+    project they are not a member of (app/scoping.py)."""
+    if user is None:
         return
     project = db.get(Project, project_id) if project_id is not None else None
-    if project is None or not can_see_organization(user, project.organization_id):
+    if project is None:
+        if is_restricted(user):
+            raise NotVisible("not found")
+        return
+    if not can_see_project(user, project, db):
         raise NotVisible("not found")
 
 
@@ -765,8 +781,12 @@ def _minutes_between(start: datetime, end: datetime | None) -> float | None:
     return max(0.0, (end - start).total_seconds() / 60)
 
 
-def stats(db: Session, *, days: int, settings: Settings | None = None) -> dict:
-    """What the AI layer did with the proposals made in the last ``days`` days.
+def stats(
+    db: Session, *, days: int, settings: Settings | None = None, viewer: User | None = None
+) -> dict:
+    """What the AI layer did with the proposals made in the last ``days`` days:
+    those ``viewer`` may read (app/scoping.py ``readable``), so that a person
+    pinned to one client is not given counts across the others.
 
     Everything but ``minutes_saved`` is counted from stored proposals. That one
     is an estimate — accepted proposals times ``minutes_for`` their agent — and
@@ -783,7 +803,7 @@ def stats(db: Session, *, days: int, settings: Settings | None = None) -> dict:
             AiProposal.usage,
             AiProposal.created_at,
             AiProposal.reviewed_at,
-        ).where(AiProposal.created_at >= since)
+        ).where(AiProposal.created_at >= since, *_read_by(viewer, AiProposal.project_id))
     ).all()
 
     per_agent: dict[AgentKind, Counter[str]] = {kind: Counter() for kind in AgentKind}
@@ -856,7 +876,14 @@ def stats(db: Session, *, days: int, settings: Settings | None = None) -> dict:
 OVERSIGHT_MAX = 5000
 
 
-def oversight(db: Session, *, days: int) -> list[dict]:
+def _read_by(viewer: User | None, column: Any) -> list[Any]:
+    """The condition ``readable`` gives for this viewer, as a list to spread
+    into a ``where``: empty where there is no viewer or nothing to leave out."""
+    mine = readable(viewer, column) if viewer is not None else None
+    return [] if mine is None else [mine]
+
+
+def oversight(db: Session, *, days: int, viewer: User | None = None) -> list[dict]:
     """One row per proposal made in the last ``days`` days, newest first: who
     asked, which model answered and where it ran, how much was masked before
     it, and who decided what, when. The record of human oversight an auditor
@@ -875,7 +902,7 @@ def oversight(db: Session, *, days: int) -> list[dict]:
     rows = db.execute(
         select(AiProposal, Project.name)
         .outerjoin(Project, Project.id == AiProposal.project_id)
-        .where(AiProposal.created_at >= since)
+        .where(AiProposal.created_at >= since, *_read_by(viewer, AiProposal.project_id))
         .order_by(AiProposal.created_at.desc(), AiProposal.id)
         .limit(OVERSIGHT_MAX)
     ).all()
@@ -912,8 +939,9 @@ def oversight(db: Session, *, days: int) -> list[dict]:
                 "applied_as": p.apply_ref,
             }
         )
-    out += agent_record.oversight_rows(db, since=since, limit=OVERSIGHT_MAX)
-    out += ask_service.oversight_rows(db, since=since, limit=OVERSIGHT_MAX)
+    only = _read_by(viewer, AuditLog.project_id)
+    out += agent_record.oversight_rows(db, since=since, limit=OVERSIGHT_MAX, only=only)
+    out += ask_service.oversight_rows(db, since=since, limit=OVERSIGHT_MAX, only=only)
     out.sort(key=lambda row: row["created_at"], reverse=True)
     return out[:OVERSIGHT_MAX]
 
@@ -937,9 +965,10 @@ def list_proposals(
     subject_id: uuid.UUID | None = None,
 ) -> list[AiProposal]:
     stmt = select(AiProposal).order_by(AiProposal.created_at.desc())
-    if viewer is not None and is_restricted(viewer):
-        # Only proposals about the organization a pinned person may see.
-        stmt = stmt.where(AiProposal.project_id.in_(visible_projects(select(Project.id), viewer)))
+    # Only proposals about the organization a pinned person may see; nor, for
+    # the team, those of a restricted project a reader is not a member of.
+    if viewer is not None and (mine := readable(viewer, AiProposal.project_id)) is not None:
+        stmt = stmt.where(mine)
     if status_filter is not None:
         stmt = stmt.where(AiProposal.status == status_filter)
     if agent_filter is not None:
