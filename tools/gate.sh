@@ -88,6 +88,7 @@ step "api: ruff check" "$root/api" uv run ruff check .
 step "api: ruff format" "$root/api" uv run ruff format --check .
 step "api: mypy" "$root/api" uv run mypy app
 step "api: migrations round trip" "$root/api" migrations
+step "repo: secret scan" "$root/api" uv run python ../tools/secret_scan.py
 
 tests_line() { # the "N passed" line of a pytest log
     grep -E '^[0-9]+ (passed|failed)|^=+ .*(passed|failed|error)' "$1" | tail -1

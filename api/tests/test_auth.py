@@ -258,40 +258,82 @@ def test_logout_without_a_valid_session_is_harmless(
     assert client.get("/api/auth/me").status_code == 200
 
 
-def test_seed_admin_is_idempotent(db: Session) -> None:
+def _admin_password(monkeypatch, password: str | None) -> None:
+    from app import seed
+    from app.config import Settings
+
+    monkeypatch.setattr(
+        seed, "get_settings", lambda: Settings(admin_password=password, _env_file=None)
+    )
+
+
+def test_seed_admin_is_idempotent(db: Session, monkeypatch) -> None:
+    _admin_password(monkeypatch, PASSWORD)
     first = seed_admin(db)
     assert first is not None and first.role == Role.ADMIN
     assert seed_admin(db) is None
     assert db.query(User).count() == 1
 
 
-def test_seed_admin_does_not_use_a_placeholder_or_short_password(
-    client: TestClient, db: Session, monkeypatch
-) -> None:
-    from app import seed
-    from app.config import Settings
+def _seed_log(monkeypatch, caplog):
+    """What app.seed writes to the log. (Alembic's logging setup, run once
+    for the test database, switches off every logger that existed before it.)"""
+    import logging
 
+    monkeypatch.setattr(logging.getLogger("riftscope.seed"), "disabled", False)
+    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="riftscope")
+    return caplog
+
+
+def test_seed_admin_does_not_use_a_placeholder_or_short_password(
+    client: TestClient, db: Session, monkeypatch, caplog
+) -> None:
+    _seed_log(monkeypatch, caplog)
     placeholder = "change-me-strong-admin-password"  # deploy/offline.env.example
-    for configured in (placeholder, "short"):
-        db.query(User).delete()
-        db.commit()
-        monkeypatch.setattr(
-            seed, "get_settings", lambda c=configured: Settings(admin_password=c, _env_file=None)
-        )
-        admin = seed_admin(db)
-        assert admin is not None
-        # It was not used: a password was generated (and printed once) instead.
-        r = client.post("/api/auth/login", json={"email": admin.email, "password": configured})
-        assert r.status_code == 401, configured
+    for configured in (placeholder, "short", "", None):
+        _admin_password(monkeypatch, configured)
+        caplog.clear()
+        # Not used, and nothing made up in its place: there is no administrator
+        # until someone creates one by hand, and the log says how.
+        assert seed_admin(db) is None
+        assert db.query(User).count() == 0
+        assert "python -m app.seed first-admin" in caplog.text
     # A real one is used as given.
-    db.query(User).delete()
-    db.commit()
-    monkeypatch.setattr(
-        seed, "get_settings", lambda: Settings(admin_password=PASSWORD, _env_file=None)
-    )
+    _admin_password(monkeypatch, PASSWORD)
+    caplog.clear()
     admin = seed_admin(db)
     r = client.post("/api/auth/login", json={"email": admin.email, "password": PASSWORD})
     assert r.status_code == 200
+    assert PASSWORD not in caplog.text and "Remove that setting" in caplog.text
+
+
+def test_the_first_administrators_generated_password_is_shown_once_and_never_logged(
+    client: TestClient, db: Session, monkeypatch, caplog, capsys
+) -> None:
+    from app import seed
+
+    _admin_password(monkeypatch, None)
+    _seed_log(monkeypatch, caplog)
+    assert seed.main(["first-admin"]) == 0
+    shown = capsys.readouterr()
+    password = next(
+        line.split(":", 1)[1].strip() for line in shown.out.splitlines() if "Password:" in line
+    )
+    assert len(password) >= 20 and "shown once" in shown.out
+    # To the terminal of whoever ran it; not to the log, not to stderr.
+    assert password not in caplog.text and password not in shown.err
+    admin = db.query(User).one()
+    assert admin.role == Role.ADMIN and password not in (admin.password_hash or "")
+    r = client.post("/api/auth/login", json={"email": admin.email, "password": password})
+    assert r.status_code == 200
+
+    # A second time there is nothing to create, and nothing is printed.
+    assert seed.main(["first-admin"]) == 1
+    again = capsys.readouterr()
+    assert "Password" not in again.out and "already" in again.err
+    assert seed.main([]) == 0 and seed.main(["something-else"]) == 2
+    assert db.query(User).count() == 1
 
 
 def test_auth_config_reports_sso_disabled_by_default(client: TestClient) -> None:

@@ -47,6 +47,10 @@ jobs:
         run: |
           uv run alembic upgrade head
           uv run alembic downgrade base
+      # Credentials in the tracked files (tools/secret_scan.py says which
+      # rules, and tools/secret-scan-allow.txt which samples are meant).
+      - name: Secret scan
+        run: uv run python ../tools/secret_scan.py
       # The report tests render real PDFs through app/reporting/html_to_pdf.cjs,
       # the same Node + Playwright + Chromium path the API image ships.
       - name: PDF toolchain (Playwright + Chromium)

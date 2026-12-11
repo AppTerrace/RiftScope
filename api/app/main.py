@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
@@ -12,6 +13,7 @@ from app import api_tokens as token_auth
 from app.admission import AdmissionMiddleware
 from app.body_limit import BodyLimitMiddleware
 from app.config import get_settings
+from app.deps import CurrentUser
 from app.logquiet import quiet_http_libraries
 from app.offline import online, trust
 from app.routers import (
@@ -101,12 +103,24 @@ def create_app() -> FastAPI:
     for warning in system_check.egress_warnings():
         log.warning("%s", warning)
 
+    # The description of the API, and the page that shows it, are served
+    # below to a signed-in person only: FastAPI's own routes for them take no
+    # sign-in, so they are off.
     app = FastAPI(
         title="RiftScope API",
         version=APP_VERSION,
-        docs_url="/api/docs",
-        openapi_url="/api/openapi.json",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
+
+    @app.get("/api/openapi.json", include_in_schema=False)
+    def api_description(_user: CurrentUser) -> JSONResponse:
+        return JSONResponse(app.openapi())
+
+    @app.get("/api/docs", include_in_schema=False)
+    def api_description_page(_user: CurrentUser) -> Response:
+        return get_swagger_ui_html(openapi_url="/api/openapi.json", title="RiftScope API")
 
     from app.offline.service import LicenseBlock
 
