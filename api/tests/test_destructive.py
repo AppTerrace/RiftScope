@@ -64,7 +64,8 @@ def test_grant_requires_signed_roe(client, make_user, login, make_project) -> No
 
 
 def test_grant_and_revoke_round_trip(client, make_user, login, make_project) -> None:
-    eng = make_project(status=ProjectStatus.ACTIVE)  # RoE complete
+    # RoE complete, and its authorization record permits destructive testing.
+    eng = make_project(status=ProjectStatus.ACTIVE, permits=("destructive",))
     login(make_user(Role.LEAD))
     r = client.post(f"/api/projects/{eng.id}/destructive-authorization")
     assert r.status_code == 200

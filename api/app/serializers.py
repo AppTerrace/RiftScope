@@ -42,9 +42,18 @@ def me_out(user: User) -> MeOut:
 from datetime import UTC, datetime  # noqa: E402
 
 from app import compliance, top10  # noqa: E402
-from app.models import AuditLog, Document, Organization, Project, Target, VerificationAttempt  # noqa: E402
+from app.models import (  # noqa: E402
+    AuditLog,
+    Authorization,
+    Document,
+    Organization,
+    Project,
+    Target,
+    VerificationAttempt,
+)
 from app.schemas import (  # noqa: E402
     AuditLogOut,
+    AuthorizationOut,
     DocumentOut,
     OrganizationOut,
     ProjectOut,
@@ -95,6 +104,46 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         destructive_authorized_at=eng.destructive_authorized_at,
         window_open=eng.window_start <= now < eng.window_end,
         created_at=eng.created_at,
+        authorization=(
+            authorization_out(eng.authorization, in_force=True) if eng.authorization else None
+        ),
+    )
+
+
+def authorization_out(
+    record: Authorization, *, in_force: bool = False, project_exists: bool = True
+) -> AuthorizationOut:
+    return AuthorizationOut(
+        id=record.id,
+        project_id=record.project_id,
+        version=record.version,
+        origin=record.origin,
+        in_force=in_force,
+        project_name=record.project_name,
+        organization_name=record.organization_name,
+        project_exists=project_exists,
+        approver_name=record.approver_name,
+        approver_title=record.approver_title,
+        approver_organization=record.approver_organization,
+        approver_contact=record.approver_contact,
+        signed_on=record.signed_on,
+        window_start=record.window_start,
+        window_end=record.window_end,
+        timezone=record.timezone,
+        daily_hours=record.daily_hours or None,
+        scope=[s for s in record.scope or [] if isinstance(s, dict)],
+        out_of_scope=list(record.out_of_scope or []),
+        sign_in_hosts=list(record.sign_in_hosts or []),
+        techniques={k: bool(v) for k, v in (record.techniques or {}).items()},
+        rate_ceiling=record.rate_ceiling,
+        emergency_contact=record.emergency_contact,
+        data_handling=record.data_handling,
+        document_id=record.document_id,
+        document_sha256=record.document_sha256,
+        document_filename=record.document_filename,
+        note=record.note,
+        created_by_name=record.created_by_name,
+        created_at=record.created_at,
     )
 
 

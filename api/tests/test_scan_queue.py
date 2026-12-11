@@ -398,7 +398,7 @@ def test_a_scan_ends_when_its_window_runs_out(
 
 
 def test_withdrawing_the_destructive_grant_ends_a_destructive_scan_that_is_running(
-    client, make_user, login, make_project, db, vuln_server, hold
+    client, make_user, login, make_project, db, vuln_server, hold, permit
 ) -> None:
     """A destructive scan runs under two keys. Taking the project's back used
     to stop the next one and leave the one that was sending: "a run keeps the
@@ -406,6 +406,7 @@ def test_withdrawing_the_destructive_grant_ends_a_destructive_scan_that_is_runni
     login(make_user(Role.ADMIN))
     entered, release = hold
     target = _ready_scannable_target(db, make_project, vuln_server)
+    permit(target.project, "destructive")
     grant = f"/api/projects/{target.project_id}/destructive-authorization"
     assert client.post(grant).status_code == 200
     scan = plan(client, target, intensity="thorough", destructive=True)
@@ -418,11 +419,12 @@ def test_withdrawing_the_destructive_grant_ends_a_destructive_scan_that_is_runni
 
 
 def test_withdrawing_the_destructive_grant_leaves_a_scan_that_never_needed_it(
-    client, make_user, login, make_project, db, vuln_server, hold
+    client, make_user, login, make_project, db, vuln_server, hold, permit
 ) -> None:
     login(make_user(Role.ADMIN))
     entered, release = hold
     target = _ready_scannable_target(db, make_project, vuln_server)
+    permit(target.project, "destructive")
     grant = f"/api/projects/{target.project_id}/destructive-authorization"
     assert client.post(grant).status_code == 200
     scan = plan(client, target, intensity="passive")

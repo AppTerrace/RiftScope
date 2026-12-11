@@ -13,3 +13,4 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 | [0002](0002-standards-programme-scope.md) | The scope of the standards programme | accepted |
 | [0003](0003-a-gate-run-outside-the-ci-service.md) | A gate that can be run outside the CI service | accepted |
 | [0004](0004-claim-words.md) | Two claim words are written nowhere, and a report with one is not released | accepted |
+| [0005](0005-authorization-record.md) | A project's authorization is a record in versions, and the gate holds the project inside it | accepted |

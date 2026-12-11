@@ -7,6 +7,7 @@ plans, approves and waits. Nothing of the gate is passed around.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -84,10 +85,17 @@ def reviewer(admin: Api, password: str) -> Api:
     return Api(admin.base, REVIEWER_EMAIL, password)
 
 
-def project(admin: Api, name: str, *, destructive: bool = True) -> dict[str, Any]:
+def project(
+    admin: Api, name: str, *, destructive: bool = True, model_requests: bool = False
+) -> dict[str, Any]:
     """An active project whose Rules of Engagement cover the benchmark's own
     containers: private addresses, and — unless ``destructive`` is off, for a
-    read-only run — destructive testing, the project's key of the two."""
+    read-only run — destructive testing, the project's key of the two. With
+    ``model_requests``, they also let a model write requests.
+
+    Everything the document permits is switched on while the project is a
+    draft: activation records it as version 1 of the project's authorization,
+    and an active project is held inside that record."""
     now = datetime.now(UTC)
     org = admin.post("/api/organizations", json={"name": name})
     made = admin.post(
@@ -104,6 +112,7 @@ def project(admin: Api, name: str, *, destructive: bool = True) -> dict[str, Any
         f"/api/projects/{pid}",
         json={
             "allow_private_ips": True,
+            "allow_model_requests": model_requests,
             "roe_signed_by": "RiftScope benchmark",
             "roe_signed_on": now.date().isoformat(),
         },
@@ -112,10 +121,28 @@ def project(admin: Api, name: str, *, destructive: bool = True) -> dict[str, Any
         f"/api/projects/{pid}/roe",
         files={"file": ("benchmark-roe.pdf", ROE, "application/pdf")},
     )
-    admin.post(f"/api/projects/{pid}/activate")
     if destructive:
         admin.post(f"/api/projects/{pid}/destructive-authorization")
+    admin.post(
+        f"/api/projects/{pid}/activate",
+        json={"emergency_contact": "Whoever runs the benchmark, at this terminal"},
+    )
     return made
+
+
+_RECORD = threading.Lock()  # one amendment of a project at a time
+
+
+def amend(admin: Api, project_id: str, note: str, **terms: Any) -> dict[str, Any]:
+    """The next version of the project's authorization, with the benchmark's
+    own document as the written permission. Without ``target_ids`` it puts
+    every target the project has in scope."""
+    with _RECORD:
+        return admin.post(
+            f"/api/projects/{project_id}/authorization",
+            files={"file": ("benchmark-roe.pdf", ROE, "application/pdf")},
+            data={"terms": json.dumps({"note": note, **terms})},
+        )
 
 
 _REVIEW = threading.Lock()  # the second person does one thing at a time
@@ -130,6 +157,8 @@ def target(
         json={"type": kind, "label": label, "base_url": url},
     )
     tid = made["id"]
+    # Added to an active project: it is in scope once the authorization says so.
+    amend(admin, project_id, f"The benchmark's target {label} is in scope.")
     admin.put(
         f"/api/targets/{tid}/verify/letter",
         files={"file": ("benchmark-letter.pdf", ROE, "application/pdf")},

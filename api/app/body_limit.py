@@ -68,9 +68,10 @@ _RULES: tuple[tuple[re.Pattern[str], Callable[[], int]], ...] = (
         re.compile(r"^/api/system/nuclei-templates$"),
         lambda: uploads.MAX_TEMPLATES_BYTES + _ENVELOPE,
     ),
-    # Signed documents: the Rules of Engagement and ownership letters.
+    # Signed documents: the Rules of Engagement, the written permission of an
+    # amendment to them (with its terms beside it) and ownership letters.
     (
-        re.compile(rf"^/api/projects/{_ID}/(?:roe|verify/letter)$"),
+        re.compile(rf"^/api/projects/{_ID}/(?:roe|authorization|verify/letter)$"),
         lambda: documents.MAX_BYTES + _ENVELOPE,
     ),
     (

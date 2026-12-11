@@ -446,11 +446,12 @@ def test_without_a_model_the_built_in_reader_reads_and_says_nothing_of_why(
 
 
 def test_a_hosted_model_is_not_handed_a_document_the_project_keeps_in(
-    model, make_user, login, make_target, db
+    model, make_user, login, make_target, db, permit
 ) -> None:
     provider = model(ai_mode="anthropic", ai_api_key="k", ai_model="claude-opus-5-5")
     c = login(make_user(Role.LEAD))
     target = make_target(ready=True)
+    permit(target.project, "design_to_model")  # the record allows it; the switch is still off
     doc_id = _upload(c, target).json()["id"]
     reader.wait_idle()
     doc = c.get(f"/api/design/{doc_id}").json()

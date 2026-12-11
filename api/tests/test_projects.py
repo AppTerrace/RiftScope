@@ -313,20 +313,19 @@ def test_a_window_outside_the_calendar_is_refused(client, make_user, login, make
     assert r.json()["window_end"] in ("2030-06-01T00:00:00Z", "2030-06-01T00:00:00+00:00")
 
 
-def test_replacing_the_roe_of_an_active_project_withdraws_the_destructive_grant(
+def test_replacing_the_roe_withdraws_the_destructive_grant(
     client, make_user, login, make_project, db
 ) -> None:
     """The grant was given against the document on file; another document has
     not been read for it."""
     login(make_user(Role.LEAD))
-    eng = make_project(status=ProjectStatus.ACTIVE)
+    eng = make_project(with_roe=True)
     assert client.post(f"/api/projects/{eng.id}/destructive-authorization").status_code == 200
     old = eng.roe_document_id
     r = client.put(f"/api/projects/{eng.id}/roe", files={"file": _pdf()})
     assert r.status_code == 200, r.text
     after = client.get(f"/api/projects/{eng.id}").json()
     assert after["allow_destructive"] is False and after["destructive_authorized_by"] is None
-    assert after["status"] == "active"  # the project itself carries on
     from app.models import AuditLog
 
     entry = db.query(AuditLog).filter(AuditLog.action == "project.roe_upload").one()
@@ -334,16 +333,38 @@ def test_replacing_the_roe_of_an_active_project_withdraws_the_destructive_grant(
     assert entry.details["destructive_authorization"] == "revoked"
 
 
+def test_the_document_of_an_active_project_changes_by_amendment_only(
+    client, make_user, login, make_project
+) -> None:
+    """An active project's document is the one its authorization record was
+    made with (tests/test_authorization.py has the amendment)."""
+    login(make_user(Role.LEAD))
+    eng = make_project(status=ProjectStatus.ACTIVE)
+    r = client.put(f"/api/projects/{eng.id}/roe", files={"file": _pdf()})
+    assert r.status_code == 409 and "amendment" in r.json()["detail"]
+    assert client.get(f"/api/projects/{eng.id}").json()["roe_document"]["id"] == str(
+        eng.roe_document_id
+    )
+
+
 def test_an_active_project_keeps_the_record_of_who_signed(
     client, make_user, login, make_project
 ) -> None:
     login(make_user(Role.LEAD))
     eng = make_project(status=ProjectStatus.ACTIVE)
-    for body in ({"roe_signed_by": ""}, {"roe_signed_by": "   "}, {"roe_signed_on": None}):
-        assert client.patch(f"/api/projects/{eng.id}", json=body).status_code == 409, body
-    # Correcting them is fine.
-    r = client.patch(f"/api/projects/{eng.id}", json={"roe_signed_by": "J. Client, CISO"})
-    assert r.status_code == 200 and r.json()["roe_signed_by"] == "J. Client, CISO"
+    for body in (
+        {"roe_signed_by": ""},
+        {"roe_signed_by": "   "},
+        {"roe_signed_on": None},
+        # Who signed is part of the authorization record: a correction is an
+        # amendment, with the document that says so.
+        {"roe_signed_by": "J. Client, CISO"},
+    ):
+        r = client.patch(f"/api/projects/{eng.id}", json=body)
+        assert r.status_code == 409 and "amendment" in r.json()["detail"], body
+    # Saying again what it says is no change.
+    same = client.patch(f"/api/projects/{eng.id}", json={"roe_signed_by": eng.roe_signed_by})
+    assert same.status_code == 200
 
 
 # ── Deleting a project ───────────────────────────────────────────────────────
@@ -418,7 +439,9 @@ def test_admin_deletes_a_project_with_everything_under_it(
         db.query(VerificationAttempt).filter(VerificationAttempt.target_id.in_(gone)).count() == 0
     )
     assert db.query(ScanRequest).count() == 0  # the scan's request log went with it
-    assert db.get(Document, roe_id) is None and db.get(Document, letter_id) is None
+    # The ownership letter goes. The Rules of Engagement stay, with the
+    # authorization record they were recorded in (tests/test_authorization.py).
+    assert db.get(Document, letter_id) is None and db.get(Document, roe_id) is not None
     # Another project is untouched.
     db.refresh(other)
     assert other.roe_document_id is not None and db.get(Document, other.roe_document_id)
@@ -437,8 +460,10 @@ def test_admin_deletes_a_project_with_everything_under_it(
         "apk_analyses": 0,
         "schedules": 0,
         "ai_proposals": 1,
-        "documents": 2,
+        "documents": 1,
     }
+    assert entry.details["kept"]["documents"] == 1
+    assert entry.details["kept"]["authorization_versions"] >= 1
     earlier = db.query(AuditLog).filter(
         AuditLog.project_id == project_id, AuditLog.action != "project.delete"
     )

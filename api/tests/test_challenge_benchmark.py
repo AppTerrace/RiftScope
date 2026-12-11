@@ -593,7 +593,11 @@ def test_a_read_only_project_is_not_given_the_destructive_authorization() -> Non
     riftscope.project(api, "read-only", destructive=False)  # type: ignore[arg-type]
     assert not any(p.endswith("/destructive-authorization") for p in api.posted)
     riftscope.project(api, "two keys")  # type: ignore[arg-type]
-    assert api.posted[-1] == "/api/projects/p1/destructive-authorization"
+    # Granted on the draft, so the record made at activation permits it.
+    assert api.posted[-2:] == [
+        "/api/projects/p1/destructive-authorization",
+        "/api/projects/p1/activate",
+    ]
 
 
 def test_the_model_mode_needs_a_model_and_asks_before_a_hosted_one() -> None:

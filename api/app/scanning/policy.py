@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urlsplit
 
+from app import authorization
 from app.config import get_settings
 
 # Addresses that answer for the cloud platform itself, not for anything the
@@ -67,6 +68,14 @@ class EgressContext:
     # scope as addresses. Only a literal address is matched against a range —
     # a name that resolves into one is not the range's, whoever answers for it.
     allowed_networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+    # From the project's authorization record (app/authorization.py). Hosts,
+    # addresses and networks nothing is sent to, whatever else is in scope: a
+    # name is refused as a name, and any name by the address it resolves to.
+    out_of_scope: tuple[str, ...] = ()
+    # The hours of the day requests may be sent in: (from, to, ISO weekdays),
+    # read in ``timezone``. None: any hour inside the window.
+    daily_hours: tuple[str, str, tuple[int, ...]] | None = None
+    timezone: str = "UTC"
 
     def __post_init__(self) -> None:
         # One spelling per host: lower-case, no trailing dot. ``evaluate`` reads
@@ -200,6 +209,17 @@ def evaluate(
         reasons.append(f"port {port} on {host} is not in the project scope")
     if not (ctx.window_start <= now < ctx.window_end):
         reasons.append("outside the authorization window")
+    elif ctx.daily_hours is not None and not authorization.within_hours(
+        {"from": ctx.daily_hours[0], "to": ctx.daily_hours[1], "days": list(ctx.daily_hours[2])},
+        ctx.timezone,
+        now,
+    ):
+        reasons.append("outside the hours of the day the authorization allows")
+    if ctx.out_of_scope:
+        for name in (host_l, *resolved_ips):
+            entry = authorization.host_denied(list(ctx.out_of_scope), name)
+            if entry:
+                reasons.append(f"{name} is out of scope by the project's authorization ({entry})")
     if not resolved_ips:
         reasons.append(f"{host} did not resolve to any address")
 

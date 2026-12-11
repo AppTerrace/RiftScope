@@ -329,6 +329,10 @@ HUMAN_ONLY = {
     # no ownership proof: a person makes it and a person removes it.
     ("POST", "/api/sample"),
     ("DELETE", "/api/sample"),
+    # The authorization record is a person's statement of what a signed
+    # document permits: version 1 at activation, the next by amendment.
+    ("POST", "/api/projects/{project_id}/activate"),
+    ("POST", "/api/projects/{project_id}/authorization"),
 }
 
 

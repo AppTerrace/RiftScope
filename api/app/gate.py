@@ -14,6 +14,13 @@ Any other target is actionable only when ALL hold:
   - the RoE, as the project records it, covers what testing this target takes
     at all: port scans for a network range, private addresses for a target at
     one, the cloud metadata address for that address (see ``roe_needs``).
+  - the project's authorization record (app/authorization.py) says the same:
+    there is a version in force, the project's window and switches are inside
+    it, its signed document is the one on file, the target is in its scope at
+    the address recorded and is not out of scope, and the time is inside its
+    window and its hours of the day. The project's own row says what the team
+    switched on; the record says what the signatory permitted in writing, and
+    a row that goes beyond it, whatever wrote it, opens nothing.
 
 One project goes without a signed RoE: the sample project (app/practice.py),
 which the system makes around the practice target that comes with the
@@ -26,7 +33,7 @@ import ipaddress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from app import practice
+from app import authorization, practice
 from app.enums import ProjectStatus, TargetStatus, TargetType, VerificationStatus
 from app.models import Target
 from app.scanning.policy import ip_category
@@ -151,6 +158,10 @@ def evaluate_target(target: Target, now: datetime | None = None) -> GateDecision
         if now >= eng.window_end:
             reasons.append("After the authorization window has closed")
         reasons.extend(ROE_REASONS[gap] for gap in roe_gaps(target))
+        # What the signatory permitted, in writing (app/authorization.py): the
+        # project's own fields are held inside it, and so is this target.
+        if eng.status == ProjectStatus.ACTIVE:
+            reasons.extend(authorization.gate_reasons(eng, target, now))
     # The sample project acts on the practice target only, and the practice
     # target is acted on in the sample project only.
     reasons.extend(practice.gate_reasons(target))

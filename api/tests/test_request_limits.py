@@ -26,6 +26,7 @@ def test_every_file_route_has_a_limit_of_its_own_and_the_rest_the_default() -> N
     assert limit_for("/api/system/nuclei-templates") >= uploads.MAX_TEMPLATES_BYTES
     for path in (
         f"/api/projects/{one}/roe",
+        f"/api/projects/{one}/authorization",
         f"/api/projects/{one}/verify/letter",
         f"/api/targets/{one}/verify/letter",
     ):

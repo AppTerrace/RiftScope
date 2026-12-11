@@ -220,9 +220,8 @@ def one(
             admin,
             f"Challenge {ch.id} {args.mode} {datetime.now(UTC):%Y-%m-%d %H:%M:%S}",
             destructive=args.mode != scoring.READ_ONLY,
+            model_requests=args.mode == scoring.MODEL,
         )
-        if args.mode == scoring.MODEL:
-            admin.patch(f"/api/projects/{made['id']}", json={"allow_model_requests": True})
         target = riftscope.target(admin, second, made["id"], "web_app", ch.id, running.url)
         tid = target["id"]
         began = time.monotonic()

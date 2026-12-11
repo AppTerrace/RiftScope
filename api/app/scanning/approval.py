@@ -10,13 +10,15 @@ grant, and — where the approval policy asks for it — a second person.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, entitlements, verification
+from app import audit, authorization, entitlements, verification
 from app.db import get_sessionmaker
 from app.enums import ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
@@ -65,6 +67,13 @@ def needs_second_person(db: Session, scan: Scan, actor: User) -> bool:
     )
 
 
+def plan_hash(plan: dict | None) -> str:
+    """The SHA-256 of a plan as it is stored: what an approval's audit entry
+    names, so that the plan a scan ran can be shown to be the one approved."""
+    canonical = json.dumps(plan or {}, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def approve(db: Session, scan: Scan, actor: User, *, note: str = "", ip: str = "") -> Scan:
     """Approve ``scan``'s plan as ``actor`` and hand it to the dispatcher.
 
@@ -98,6 +107,35 @@ def approve(db: Session, scan: Scan, actor: User, *, note: str = "", ip: str = "
         raise Refused(
             409, {"message": "Target is no longer actionable", "reasons": e.reasons}
         ) from e
+    # Is the signed document still the file the authorization was recorded
+    # with? Its stored bytes are hashed again before a person's approval lets
+    # anything be sent.
+    record = scan.target.project.authorization
+    if record is not None and not authorization.stored_document_intact(db, record):
+        scan.status = ScanStatus.BLOCKED
+        scan.blocked_reasons = [authorization.TAMPERED]
+        scan.finished_at = datetime.now(UTC)
+        audit.record(
+            db,
+            actor=actor,
+            action="scan.blocked",
+            entity_type="scan",
+            entity_id=scan.id,
+            project_id=scan.project_id,
+            target_id=scan.target_id,
+            ip=ip,
+            details={
+                "reasons": [authorization.TAMPERED],
+                "at": "approval",
+                "authorization_id": str(record.id),
+                "recorded_sha256": record.document_sha256,
+            },
+        )
+        db.commit()
+        raise Refused(
+            409,
+            {"message": "Target is no longer actionable", "reasons": [authorization.TAMPERED]},
+        )
     # Is the target still its owner's to offer? A proof that can be asked for
     # again — a DNS record, a challenge file — is asked for again before a
     # person's approval lets anything be sent. One that is gone refuses the
@@ -169,6 +207,10 @@ def approve(db: Session, scan: Scan, actor: User, *, note: str = "", ip: str = "
     scan.approved_by = actor.id
     scan.approved_at = datetime.now(UTC)
     scan.decision_note = note
+    # What was approved, and under which permission: the plan's hash as it
+    # stands at this moment, and the version of the project's authorization
+    # record in force. Either can be held against the scan later.
+    record = scan.target.project.authorization
     audit.record(
         db,
         actor=actor,
@@ -178,7 +220,12 @@ def approve(db: Session, scan: Scan, actor: User, *, note: str = "", ip: str = "
         project_id=scan.project_id,
         target_id=scan.target_id,
         ip=ip,
-        details={"note": note},
+        details={
+            "note": note,
+            "plan_sha256": plan_hash(scan.plan),
+            "authorization_version": record.version if record is not None else None,
+            "authorization_id": str(record.id) if record is not None else None,
+        },
     )
     db.commit()
 

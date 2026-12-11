@@ -198,6 +198,81 @@ class Document(Base):
     )
 
 
+class Authorization(Base):
+    """One version of what a project's signatory authorized (app/authorization.py).
+
+    The ceiling the gate holds a project to: its window and the hours of the
+    day, the hosts in scope and the ones not to be touched, the techniques
+    permitted, and the signed document with its hash. A row is never changed
+    or removed (the database refuses both): a change is the next version, with
+    its own document and the person who recorded it. ``project_id`` and the
+    names are kept by value, so the record is still there when the project
+    has been deleted.
+    """
+
+    __tablename__ = "authorizations"
+    __table_args__ = (
+        UniqueConstraint("project_id", "version", name="uq_authorization_project_version"),
+        CheckConstraint("version >= 1", name="ck_authorization_version"),
+        CheckConstraint("window_end > window_start", name="ck_authorization_window_order"),
+        CheckConstraint(
+            "origin IN ('activation', 'amendment', 'migration')", name="ck_authorization_origin"
+        ),
+        CheckConstraint(
+            "rate_ceiling IS NULL OR rate_ceiling >= 1", name="ck_authorization_rate_ceiling"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    # "activation": the first version, made when the project was activated.
+    # "amendment": a later one. "migration": made from a project's own fields
+    # when records were introduced; nobody was asked again.
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    project_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    organization_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    # Who gave the permission, on the client's side.
+    approver_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    approver_title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    approver_organization: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    approver_contact: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    signed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    # The hours of the day testing is allowed in, in ``timezone``:
+    # {"from": "22:00", "to": "05:00", "days": [1, …, 7]} (ISO weekdays of the
+    # hour a period starts in). None: any hour inside the window.
+    daily_hours: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # The targets in scope, by value: [{target_id, type, hostname, base_url}].
+    scope: Mapped[list[dict[str, str]]] = mapped_column(JSONB, nullable=False, default=list)
+    # Hosts, addresses and networks nothing may be sent to, whatever else says.
+    out_of_scope: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    sign_in_hosts: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    # {technique: bool}, the keys of ``app.authorization.TECHNIQUES``.
+    techniques: Mapped[dict[str, bool]] = mapped_column(JSONB, nullable=False, default=dict)
+    # Requests a second to one host, at most. None: the installation's cap.
+    rate_ceiling: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    emergency_contact: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    data_handling: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="RESTRICT"), nullable=True
+    )
+    # The document's hash when this version was recorded, kept beside the
+    # document's own: the gate compares the two, and the stored bytes.
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    document_filename: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    document: Mapped[Document | None] = relationship(lazy="joined")
+
+
 class Project(TimestampMixin, Base):
     __tablename__ = "projects"
     __table_args__ = (
@@ -319,6 +394,12 @@ class Project(TimestampMixin, Base):
     )
     roe_signed_by: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     roe_signed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # The version of its authorization in force (app/authorization.py): made
+    # at activation, replaced by each amendment. Empty on a draft, and on the
+    # sample project, which has no client to authorize anything.
+    authorization_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("authorizations.id", ondelete="RESTRICT"), nullable=True
+    )
 
     # Second authorization: destructive testing. Off by default; granted only when
     # the RoE explicitly authorizes it (see ck_project_destructive_requires_roe),
@@ -337,6 +418,7 @@ class Project(TimestampMixin, Base):
 
     organization: Mapped[Organization] = relationship(lazy="joined")
     roe_document: Mapped[Document | None] = relationship(lazy="joined")
+    authorization: Mapped[Authorization | None] = relationship(lazy="joined")
 
 
 class Target(TimestampMixin, Base):

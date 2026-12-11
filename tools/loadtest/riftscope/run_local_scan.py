@@ -103,6 +103,14 @@ def main() -> None:
                     json={"type": "web_app", "label": f"stub {i}", "base_url": f"{stub.url}/t{i}"},
                 )
             )
+            # Added to an active project: in scope once its authorization says so.
+            must(
+                c.post(
+                    f"/api/projects/{pid}/authorization",
+                    files={"file": ("roe.pdf", b"%PDF-1.4\n% loadtest RoE\n%%EOF\n", "application/pdf")},
+                    data={"terms": json.dumps({"note": f"Load test target {i} is in scope."})},
+                )
+            )
             v = must(c.get(f"/api/targets/{t['id']}/verification"))
             stub.state.tokens.add(v["token"])
             must(c.post(f"/api/targets/{t['id']}/verify/well-known"))

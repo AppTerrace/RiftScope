@@ -110,6 +110,36 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **A project's authorization is on record, in versions.** Activating a
+  project records version 1 of its authorization: who signed the Rules of
+  Engagement, the window, the targets in scope, what the document permits,
+  and the document with its hash. The Activate dialog also takes what the
+  document says about hosts out of scope, hours of the day, the signatory's
+  title and contact, an emergency contact and data handling (all optional).
+  From then on the project's settings stay inside the record: closing the
+  window earlier or switching something off is done as before, and opening
+  it wider, switching on something the record does not permit, adding a
+  target to scope, or changing the document or who signed it needs an
+  **amendment** (Settings → Rules of Engagement → Amend…): a note, the
+  signatory's written permission as a file, and the terms that change. Each
+  amendment is the next version; earlier versions are kept and listed.
+  Hosts out of scope are refused by every request of a scan, wherever it
+  started; outside the hours of the day nothing is sent. The signed
+  document is hashed again when a scan is approved and when it starts, and
+  the approval's audit entry names the plan's hash and the version it was
+  approved under. Deleting a project keeps its authorization versions and
+  their documents (`GET /api/authorizations?deleted=true`, for whoever
+  reads the audit log). Reasons and clauses: `docs/adr/0005-authorization-record.md`.
+
+  **When upgrading** (database migration 0078): every active or closed
+  project with its Rules of Engagement on file gets version 1 from the
+  fields it has, marked as recorded at the upgrade; nothing needs doing for
+  scans to go on. Afterwards, on an active project: a target added after
+  the upgrade is not tested until an amendment brings it into scope; an
+  API client that widened the window or switched a permission on with
+  `PATCH /projects/{id}` gets 409 and must record an amendment first; and
+  `PUT /projects/{id}/roe` is refused (409) in favour of the amendment.
+  `POST /projects/{id}/activate` now takes an optional JSON body.
 - **A report is not released while its text draws an auditor's conclusion.**
   Releasing is refused while the text people wrote for a report (a finding's
   title, description, impact, remediation, steps or notes; the executive

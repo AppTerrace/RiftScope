@@ -74,9 +74,40 @@ part is missing:
 
 - the target is ready and its ownership is verified;
 - its project is active, with a signed Rules of Engagement on file;
-- today is inside the project's authorization window;
+- today is inside the project's authorization window, and inside the hours
+  of the day the document allows, where it names any;
 - the Rules of Engagement cover what this target needs (port scans for a
-  network range, private addresses for a target at one).
+  network range, private addresses for a target at one);
+- the target is in the scope of the project's authorization on record, and
+  not among the hosts it puts out of scope.
+
+### The authorization on record
+
+Activating a project records what its Rules of Engagement permit as
+**version 1 of its authorization**: who signed and when, the window, the
+targets the project has at that moment, what is switched on (private
+addresses, port scans, destructive testing and so on), and the document with
+its fingerprint. The Activate dialog also takes, under *More of what the
+document says*, the hosts that are out of scope, the hours of the day, the
+signatory's title and how to reach them, an emergency contact, and how data
+is to be handled. Set up a draft completely (targets, switches) before you
+activate it.
+
+From then on the project stays inside that record. Testing less is yours to
+decide: close the window earlier, switch something off. Going beyond it
+needs the signatory's permission in writing, recorded as an **amendment**
+(the project's Settings → Rules of Engagement → **Amend…**): a sentence on
+what changes and why, the amended document or signed letter as a file, and
+the terms that change. That covers a longer window, a technique the record
+does not permit, a target added after activation, a new document, and a
+correction of who signed. An amendment is in force at once, and a scan it no
+longer covers stops. Earlier versions are kept and listed under the one in
+force, and all of them, with their documents, are kept when the project is
+deleted.
+
+A switch that the record does not cover opens the amendment instead of
+switching. An API token can neither activate a project nor amend its
+authorization.
 
 ## 3. Plan a scan
 

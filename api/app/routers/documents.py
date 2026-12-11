@@ -7,7 +7,7 @@ from sqlalchemy.orm import undefer
 
 from app.deps import DbSession, require
 from app.documents import content_disposition
-from app.models import Document, Project, Target, User
+from app.models import Authorization, Document, Project, Target, User
 from app.rbac import Permission
 from app.scoping import is_restricted, visible_projects
 
@@ -27,6 +27,11 @@ def _visible_to(db: DbSession, user: User, document_id: uuid.UUID) -> bool:
             Project.roe_document_id == document_id,
             Project.id.in_(
                 select(Target.project_id).where(Target.letter_document_id == document_id)
+            ),
+            # The document of a version of the project's authorization record,
+            # the one in force or an earlier one.
+            Project.id.in_(
+                select(Authorization.project_id).where(Authorization.document_id == document_id)
             ),
         )
     )

@@ -36,11 +36,13 @@ def test_an_audit_pack_holds_who_decided_what_and_no_secret(
         target = _target(db, make_project, shop.port)
         project_id = target.project_id
         c = login(make_user(Role.ADMIN, email="admin@example.test"))
-        roe = c.put(
-            f"/api/projects/{project_id}/roe",
+        # The project is active: its signed document changes with an amendment.
+        roe = c.post(
+            f"/api/projects/{project_id}/authorization",
             files={"file": ("Rules of Engagement.pdf", _PDF, "application/pdf")},
+            data={"terms": json.dumps({"note": "the signed Rules of Engagement, as a PDF"})},
         )
-        assert roe.status_code == 200, roe.text
+        assert roe.status_code == 201, roe.text
         assert (
             c.put(f"/api/targets/{target.id}/auth", json=_login(shop, "admin")).status_code == 200
         )

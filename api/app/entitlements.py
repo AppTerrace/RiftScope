@@ -659,6 +659,11 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("PATCH", "/projects/{project_id}"),
         ("PUT", "/projects/{project_id}/roe"),
         ("POST", "/projects/{project_id}/activate"),
+        # The record of what was authorized, and its amendments: a legal
+        # safeguard, in every edition. What an amendment permits is still
+        # asked of the license where the scan is planned (plan_refusal), and
+        # destructive testing keeps its own gated grant.
+        ("POST", "/projects/{project_id}/authorization"),
         ("POST", "/projects/{project_id}/close"),
         ("DELETE", "/projects/{project_id}"),
         # The sample project around the install's practice target: every

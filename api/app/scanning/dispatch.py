@@ -55,7 +55,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session, sessionmaker
 
-from app import audit, entitlements
+from app import audit, authorization, entitlements
 from app.config import SIGNAL_GRACE_POLLS, get_settings
 from app.enums import ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
@@ -307,6 +307,12 @@ def _claim(db: Session, owner: str) -> list[uuid.UUID]:
                 event = None
                 refusal = _start_refusal(scan, ent)
                 details: dict[str, Any] = {}
+                record = scan.target.project.authorization if not refusal else None
+                if record is not None and not authorization.stored_document_intact(db, record):
+                    # The signed document is hashed again before the first
+                    # request: it must be the file the record was made with.
+                    refusal = [authorization.TAMPERED]
+                    details = {"authorization_id": str(record.id)}
                 if not refusal:
                     # The gate and the license let it start. Is it still the
                     # plan that was approved?

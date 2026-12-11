@@ -67,9 +67,10 @@ def _pentest(db, make_project, make_user, login, *, destructive: bool = True):
 
 
 def test_the_switch_is_the_projects_and_each_thing_missing_is_said(
-    client, make_user, login, make_project, db, monkeypatch
+    client, make_user, login, make_project, db, monkeypatch, permit
 ) -> None:
     c, target, pentest = _pentest(db, make_project, make_user, login)
+    permit(target.project, "model_requests")  # the record allows it; the switch is still off
     shown = lambda: _shown(c, target)  # noqa: E731
 
     # No model configured: said, whatever the project allows.

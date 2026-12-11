@@ -2,11 +2,12 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app import api_tokens, audit, compliance, practice, top10
+from app import api_tokens, audit, authorization, compliance, practice, top10
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.entitlements import Feature, require_feature
@@ -24,6 +25,7 @@ from app.models import (
     AiConversation,
     AiProposal,
     ApkAnalysis,
+    Authorization,
     CatalogFunction,
     Document,
     Finding,
@@ -45,6 +47,9 @@ from app.models import (
 from app.rbac import Permission, has_permission
 from app.scanning import dispatch
 from app.schemas import (
+    AuthorizationAmendIn,
+    AuthorizationOut,
+    AuthorizationTermsIn,
     DocumentOut,
     ProjectAiLevelIn,
     ProjectCreateIn,
@@ -53,7 +58,7 @@ from app.schemas import (
     ProjectUpdateIn,
 )
 from app.scoping import can_see_organization, get_project_or_404, visible_projects
-from app.serializers import document_out, project_out
+from app.serializers import authorization_out, document_out, project_out
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -169,6 +174,43 @@ def _require_draft(eng: Project) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, practice.NO_CHANGES)
 
 
+def _amend_first(eng: Project, what: str) -> HTTPException:
+    version = eng.authorization.version if eng.authorization else 0
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        f"The project's authorization (version {version}) does not cover this: {what}. "
+        f"To change it, {authorization.AMEND} (the project's Settings, Rules of Engagement, Amend)",
+    )
+
+
+def _hold_to_authorization(eng: Project, data: dict, *, by_token: bool) -> None:
+    """Refuse a change to an active project's fields that goes beyond what
+    its authorization record permits, or that would rewrite what the record
+    says (NIST SP 800-115 section 7.2: a deviation needs the original
+    signatory's permission, normally in writing). A change that stays inside
+    the record is the team's to make."""
+    record = eng.authorization
+    if record is None:
+        return
+    signer = data.get("roe_signed_by", eng.roe_signed_by)
+    signed = data.get("roe_signed_on", eng.roe_signed_on)
+    if (signer or "").strip() != (eng.roe_signed_by or "").strip() or signed != eng.roe_signed_on:
+        raise _amend_first(eng, "who signed the Rules of Engagement, and when, are part of it")
+    over = authorization.beyond(eng, data)
+    if over:
+        raise _amend_first(eng, "; ".join(over))
+    # Inside the record a person may move the window; an API token may only
+    # shorten it, as it may only turn a switch off.
+    start = data.get("window_start", eng.window_start)
+    end = data.get("window_end", eng.window_end)
+    if by_token and (start < eng.window_start or end > eng.window_end):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Opening the test window earlier or closing it later needs a signed-in person, "
+            "not an API token",
+        )
+
+
 # The switches of a project that widen what its scans may reach or send, each
 # one a statement about what its Rules of Engagement allow.
 _SCOPE_SWITCHES = (
@@ -204,16 +246,8 @@ def update_project(
             + ", ".join(widened)
             + "): it needs a signed-in person, not an API token",
         )
-    if eng.status == ProjectStatus.ACTIVE and (
-        ("roe_signed_by" in data and not data["roe_signed_by"].strip())
-        or ("roe_signed_on" in data and data["roe_signed_on"] is None)
-    ):
-        # Activation required them; an active project must not lose the record
-        # of who signed its Rules of Engagement, and when.
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "An active project keeps who signed the RoE and the date; correct them, do not clear",
-        )
+    if eng.status == ProjectStatus.ACTIVE and not eng.is_sample:
+        _hold_to_authorization(eng, data, by_token=api_tokens.request_token(request) is not None)
     for field in (
         "name",
         "description",
@@ -275,6 +309,8 @@ async def upload_roe(
 ) -> DocumentOut:
     eng = get_project_or_404(db, actor, project_id)
     _require_draft(eng)
+    if eng.status == ProjectStatus.ACTIVE and eng.authorization is not None:
+        raise _amend_first(eng, "the signed document is the one its record was made with")
     doc = await store_upload(file, DocumentKind.ROE, actor)
     db.add(doc)
     db.flush()
@@ -305,14 +341,65 @@ async def upload_roe(
     return document_out(doc)
 
 
-@router.post("/{project_id}/activate", response_model=ProjectOut)
+def _terms(body: AuthorizationTermsIn | AuthorizationAmendIn) -> authorization.Terms:
+    daily = body.daily_hours
+    return authorization.Terms(
+        approver_name=body.approver_name,
+        approver_title=body.approver_title,
+        approver_organization=body.approver_organization,
+        approver_contact=body.approver_contact,
+        signed_on=body.signed_on,
+        out_of_scope=body.out_of_scope,
+        sign_in_hosts=body.sign_in_hosts,
+        daily_hours=({"from": daily.start, "to": daily.end, "days": daily.days} if daily else None),
+        clear_daily_hours=bool(getattr(body, "clear_daily_hours", False)),
+        rate_ceiling=body.rate_ceiling,
+        clear_rate_ceiling=bool(getattr(body, "clear_rate_ceiling", False)),
+        emergency_contact=body.emergency_contact,
+        data_handling=body.data_handling,
+        note=getattr(body, "note", ""),
+        techniques=dict(body.techniques),
+    )
+
+
+def _record_details(record: Authorization) -> dict:
+    """What an audit entry keeps of a version: enough to tell which one."""
+    return {
+        "authorization_id": str(record.id),
+        "version": record.version,
+        "document_id": str(record.document_id),
+        "sha256": record.document_sha256,
+        "approver": record.approver_name,
+        "window": f"{record.window_start.isoformat()} to {record.window_end.isoformat()}",
+        "techniques": sorted(k for k, v in (record.techniques or {}).items() if v),
+        "targets": len(record.scope or []),
+        "out_of_scope": len(record.out_of_scope or []),
+    }
+
+
+@router.post("/{project_id}/activate", response_model=ProjectOut, dependencies=[HumanOnly])
 def activate_project(
-    project_id: uuid.UUID, actor: Manager, db: DbSession, request: Request
+    project_id: uuid.UUID,
+    actor: Manager,
+    db: DbSession,
+    request: Request,
+    body: AuthorizationTermsIn | None = None,
 ) -> ProjectOut:
+    """Activate a project: from now on its targets can be tested, inside what
+    its Rules of Engagement permit. Activation records that as version 1 of
+    the project's authorization (app/authorization.py): the signatory, the
+    window, the targets in scope, the techniques permitted and the signed
+    document with its hash. The body adds what the project's own fields do
+    not hold (hosts out of scope, hours of the day, a rate ceiling, who to
+    call, how data is handled); all of it is optional. A signed-in person's
+    act, like an amendment: the record is a person's statement of what a
+    document says, and an API token cannot make it."""
     eng = get_project_or_404(db, actor, project_id)
     if eng.status == ProjectStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "A closed project cannot be reactivated")
-    if eng.roe_document_id is None:
+    if eng.status == ProjectStatus.ACTIVE and (eng.authorization is not None or eng.is_sample):
+        return project_out(eng)
+    if eng.roe_document_id is None or eng.roe_document is None:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Upload the signed Rules of Engagement before activating"
         )
@@ -320,6 +407,32 @@ def activate_project(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Record who signed the RoE and the date before activating"
         )
+    terms = _terms(body or AuthorizationTermsIn())
+    # The document permits at least what the project has switched on: a
+    # switch that is on is a statement that it does.
+    narrower = sorted(
+        authorization.LABELS[name]
+        for name, switch in authorization.TECHNIQUES.items()
+        if getattr(eng, switch) and terms.techniques.get(name) is False
+    )
+    if narrower:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "The project has switched on what this says the document does not permit ("
+            + ", ".join(narrower)
+            + "): switch it off first",
+        )
+    try:
+        record = authorization.issue(
+            db,
+            eng,
+            actor,
+            origin=authorization.ACTIVATION,
+            document=eng.roe_document,
+            terms=terms,
+        )
+    except authorization.Invalid as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     eng.status = ProjectStatus.ACTIVE
     eng.activated_at = datetime.now(UTC)
     audit.record(
@@ -330,10 +443,143 @@ def activate_project(
         entity_id=eng.id,
         project_id=eng.id,
         ip=client_ip(request),
-        details={},
+        details=_record_details(record),
     )
     db.commit()
     return project_out(eng)
+
+
+@router.get("/{project_id}/authorizations", response_model=list[AuthorizationOut])
+def list_authorizations(
+    project_id: uuid.UUID, user: Reader, db: DbSession
+) -> list[AuthorizationOut]:
+    """Every version of the project's authorization record, newest first."""
+    eng = get_project_or_404(db, user, project_id)
+    rows = db.scalars(
+        select(Authorization)
+        .where(Authorization.project_id == eng.id)
+        .order_by(Authorization.version.desc())
+    ).all()
+    return [authorization_out(r, in_force=r.id == eng.authorization_id) for r in rows]
+
+
+@router.post(
+    "/{project_id}/authorization",
+    response_model=AuthorizationOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[HumanOnly],
+)
+async def amend_authorization(
+    project_id: uuid.UUID,
+    actor: Manager,
+    db: DbSession,
+    request: Request,
+    file: UploadFile = File(...),
+    terms: str = Form(...),
+) -> AuthorizationOut:
+    """Record an amendment: the next version of an active project's
+    authorization, which is in force from this moment.
+
+    ``file`` is the signatory's written permission for the change (an amended
+    Rules of Engagement, a signed letter, a saved message). ``terms`` is a
+    JSON object (``AuthorizationAmendIn``): a note of what changed and why,
+    and the terms that change; what it does not name stays as it was. The
+    window it names becomes the project's window, and a technique it permits
+    or withdraws is switched on or off with it, except destructive testing,
+    which keeps its own grant. A signed-in person's act: an API token cannot.
+    """
+    eng = get_project_or_404(db, actor, project_id)
+    _require_draft(eng)
+    if eng.status != ProjectStatus.ACTIVE or eng.authorization is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Only an active project's authorization is amended: a draft is changed as it is, "
+            "and recorded when it is activated",
+        )
+    try:
+        body = AuthorizationAmendIn.model_validate_json(terms)
+    except ValidationError as e:
+        first = e.errors()[0]
+        where = ".".join(str(p) for p in first.get("loc", ()))
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, f"terms: {where}: {first.get('msg', 'invalid')}"
+        ) from e
+    before = eng.authorization
+    start = body.window_start or before.window_start
+    end = body.window_end or before.window_end
+    if end <= start:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The window must end after it starts")
+    scope = None
+    if body.target_ids is not None:
+        scope = authorization.scope_of(db, eng, set(body.target_ids))
+        if len(scope) != len(set(body.target_ids)):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "A target named is not one of this project's"
+            )
+    doc = await store_upload(file, DocumentKind.ROE, actor)
+    db.add(doc)
+    db.flush()
+    try:
+        record = authorization.issue(
+            db,
+            eng,
+            actor,
+            origin=authorization.AMENDMENT,
+            document=doc,
+            terms=_terms(body),
+            scope=scope,
+            window=(start, end),
+        )
+    except authorization.Invalid as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    # The project follows its record. The window named is the project's
+    # window; where none is named, the project's own stays, cut to the
+    # record's if it reached beyond.
+    if body.window_start is not None or body.window_end is not None:
+        eng.window_start, eng.window_end = start, end
+    else:
+        eng.window_start = max(eng.window_start, start)
+        eng.window_end = min(eng.window_end, end)
+        if eng.window_end <= eng.window_start:
+            eng.window_start, eng.window_end = start, end
+    applied: dict[str, bool] = {}
+    for name, allowed in body.techniques.items():
+        switch = authorization.TECHNIQUES[name]
+        if name == "destructive":
+            # Permitting it lifts the ceiling; granting it stays a person's
+            # separate act (and a license's). Withdrawing it takes the grant.
+            if not allowed and eng.allow_destructive:
+                eng.allow_destructive = False
+                eng.destructive_authorized_by = None
+                eng.destructive_authorized_at = None
+                applied[switch] = False
+            continue
+        if getattr(eng, switch) != allowed:
+            setattr(eng, switch, allowed)
+            applied[switch] = allowed
+    if body.approver_name is not None:
+        eng.roe_signed_by = record.approver_name
+    if body.signed_on is not None:
+        eng.roe_signed_on = record.signed_on
+    audit.record(
+        db,
+        actor=actor,
+        action="project.authorization_amend",
+        entity_type="project",
+        entity_id=eng.id,
+        project_id=eng.id,
+        ip=client_ip(request),
+        details={
+            **_record_details(record),
+            "replaces_version": before.version,
+            "note": record.note[:500],
+            "switched": applied,
+        },
+    )
+    db.commit()
+    # What the new version no longer permits stops now.
+    dispatch.enforce_gate(db)
+    return authorization_out(record, in_force=True)
 
 
 @router.post(
@@ -360,6 +606,12 @@ def authorize_destructive(
             status.HTTP_409_CONFLICT,
             "Complete the signed Rules of Engagement before authorizing destructive testing",
         )
+    if (
+        eng.status == ProjectStatus.ACTIVE
+        and eng.authorization is not None
+        and not (eng.authorization.techniques or {}).get("destructive")
+    ):
+        raise _amend_first(eng, authorization.LABELS["destructive"])
     eng.allow_destructive = True
     eng.destructive_authorized_by = actor.id
     eng.destructive_authorized_at = datetime.now(UTC)
@@ -515,6 +767,20 @@ def remove_project(db: Session, eng: Project, actor: User, ip: str) -> None:
         )
     )
     documents.discard(None)
+    # The authorization record outlives the project: its versions stay, and
+    # so do the documents they were recorded with. NIST SP 800-115 section
+    # 7.4.2 counts the ROE among the assessment data to keep ("Maintaining
+    # accurate records for an assessment provides an organization with an
+    # audit trail"); how long is the ROE's own to say (docs/adr/0005).
+    kept_documents = set(
+        db.scalars(
+            select(Authorization.document_id).where(
+                Authorization.project_id == eng.id, Authorization.document_id.is_not(None)
+            )
+        )
+    )
+    versions = _count(Authorization, Authorization.project_id == eng.id)
+    documents -= kept_documents
     removed = {
         "targets": _count(Target, Target.project_id == eng.id),
         "scans": _count(Scan, Scan.project_id == eng.id),
@@ -565,6 +831,7 @@ def remove_project(db: Session, eng: Project, actor: User, ip: str) -> None:
             "name": eng.name,
             "organization": eng.organization.name,
             "removed": {**removed, "documents": len(documents)},
+            "kept": {"authorization_versions": versions, "documents": len(kept_documents)},
         },
     )
     org = eng.organization
@@ -585,9 +852,14 @@ def remove_project(db: Session, eng: Project, actor: User, ip: str) -> None:
 def delete_project(project_id: uuid.UUID, actor: Deleter, db: DbSession, request: Request) -> None:
     """Permanently delete a project with everything recorded under it: its
     targets, scans, findings, reports, specs, app analyses, schedules, tracker
-    link, AI proposals and the documents uploaded for it (the RoE, ownership
-    letters). Admin only, and only by a signed-in person, not an API token.
-    The audit log keeps the record of the project and of this deletion.
+    link, AI proposals and the ownership letters uploaded for it. Admin only,
+    and only by a signed-in person, not an API token. The audit log keeps the
+    record of the project and of this deletion.
+
+    Kept: every version of the project's authorization record and the signed
+    documents they were recorded with (app/authorization.py). They are what
+    shows afterwards that the testing was permitted, and are listed under
+    ``GET /api/authorizations?deleted=true``.
 
     Refused while a scan or an app analysis of the project is under way: the
     engine would go on writing to what is being removed."""

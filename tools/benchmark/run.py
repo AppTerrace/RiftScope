@@ -375,13 +375,15 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
     ]
     version = _commit()
     when = f"{datetime.now(UTC):%Y-%m-%d}"
-    made = riftscope.project(admin, f"Benchmark {datetime.now(UTC):%Y-%m-%d %H:%M:%S}")
-    if args.model_requests:
-        # The project's Rules of Engagement let a model write requests
-        # (app/ai/composer.py). It then writes them only where the
-        # installation's AI level is Full and a model is configured: the
-        # family is in a round where it can run, and not otherwise.
-        admin.patch(f"/api/projects/{made['id']}", json={"allow_model_requests": True})
+    # With --model-requests the project's Rules of Engagement let a model
+    # write requests (app/ai/composer.py). It then writes them only where the
+    # installation's AI level is Full and a model is configured: the family
+    # is in a round where it can run, and not otherwise.
+    made = riftscope.project(
+        admin,
+        f"Benchmark {datetime.now(UTC):%Y-%m-%d %H:%M:%S}",
+        model_requests=bool(args.model_requests),
+    )
     run: dict[str, Any] = {"when": when, "version": version, "engines": engines, "targets": []}
     spent_before = _model_tokens(admin)
 

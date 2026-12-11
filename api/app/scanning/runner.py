@@ -494,6 +494,19 @@ class ScanOutcome:
 def build_context(
     target: Target, project: Project, allow_destructive: bool = False
 ) -> EgressContext:
+    # What the project's authorization record adds to its own fields: the
+    # hosts nothing is sent to and the hours of the day (app/authorization.py).
+    record = getattr(project, "authorization", None)
+    daily = record.daily_hours if record is not None else None
+    terms: dict[str, Any] = {
+        "out_of_scope": tuple(record.out_of_scope or ()) if record is not None else (),
+        "daily_hours": (
+            (str(daily["from"]), str(daily["to"]), tuple(daily.get("days") or range(1, 8)))
+            if daily
+            else None
+        ),
+        "timezone": record.timezone if record is not None else "UTC",
+    }
     if getattr(target, "type", None) == TargetType.NETWORK_RANGE:
         # The range's addresses are in scope, as addresses; no name is, and no
         # port until a sweep names the ones the plan lists.
@@ -505,6 +518,7 @@ def build_context(
             window_end=project.window_end,
             allow_private_ips=project.allow_private_ips,
             allow_metadata_ip=project.allow_metadata_ip,
+            **terms,
         )
     return EgressContext(
         # The policy compares names without a trailing dot, on both sides.
@@ -515,6 +529,7 @@ def build_context(
         allow_private_ips=project.allow_private_ips,
         allow_metadata_ip=project.allow_metadata_ip,
         allow_destructive=allow_destructive,
+        **terms,
     )
 
 

@@ -240,6 +240,103 @@ class DocumentOut(BaseModel):
     uploaded_at: datetime
 
 
+class DailyHoursIO(BaseModel):
+    """The hours of the day testing is allowed in, in the project's time
+    zone. A period that runs past midnight belongs to the day it starts on.
+    ``days``: ISO weekdays, 1 (Monday) to 7; empty means every day."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    start: str = Field(alias="from", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end: str = Field(alias="to", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    days: list[int] = Field(default_factory=list, max_length=7)
+
+
+class AuthorizationScopeOut(BaseModel):
+    target_id: str
+    type: str = ""
+    hostname: str = ""
+    base_url: str = ""
+
+
+class AuthorizationOut(BaseModel):
+    """One version of a project's authorization record (app/authorization.py):
+    what the client's signatory permitted, and the document that says so."""
+
+    id: _uuid.UUID
+    project_id: _uuid.UUID
+    version: int
+    # "activation", "amendment", or "migration" for a version made from the
+    # project's own fields when records were introduced.
+    origin: str
+    in_force: bool = False
+    project_name: str = ""
+    organization_name: str = ""
+    # False once the project has been deleted: the record is what remains.
+    project_exists: bool = True
+    approver_name: str
+    approver_title: str
+    approver_organization: str
+    approver_contact: str
+    signed_on: date | None
+    window_start: datetime
+    window_end: datetime
+    timezone: str
+    daily_hours: DailyHoursIO | None = None
+    scope: list[AuthorizationScopeOut]
+    out_of_scope: list[str]
+    sign_in_hosts: list[str]
+    techniques: dict[str, bool]
+    rate_ceiling: int | None
+    emergency_contact: str
+    data_handling: str
+    document_id: _uuid.UUID | None
+    document_sha256: str
+    document_filename: str
+    note: str
+    created_by_name: str
+    created_at: datetime
+
+
+class AuthorizationTermsIn(BaseModel):
+    """What an activation records beside the project's own fields. Every
+    field is optional: what is not said is recorded as empty, and the
+    project's page lists it as missing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    approver_name: str | None = Field(default=None, max_length=200)
+    approver_title: str | None = Field(default=None, max_length=200)
+    approver_organization: str | None = Field(default=None, max_length=200)
+    approver_contact: str | None = Field(default=None, max_length=200)
+    signed_on: date | None = None
+    out_of_scope: list[str] | None = Field(default=None, max_length=200)
+    sign_in_hosts: list[str] | None = Field(default=None, max_length=50)
+    daily_hours: DailyHoursIO | None = None
+    rate_ceiling: int | None = Field(default=None, ge=1, le=1000)
+    emergency_contact: str | None = Field(default=None, max_length=400)
+    data_handling: str | None = Field(default=None, max_length=5000)
+    # What the document permits, by technique (the keys of
+    # ``app.authorization.TECHNIQUES``). Not named: as the project's switch
+    # stands (activation), or as the version before had it (amendment).
+    techniques: dict[str, bool] = Field(default_factory=dict)
+
+
+class AuthorizationAmendIn(AuthorizationTermsIn):
+    """An amendment: the next version. What it does not name stays as the
+    version in force has it. ``note`` says what changed and why, and the
+    upload beside it is the signatory's written permission."""
+
+    note: str = Field(min_length=3, max_length=2000)
+    window_start: Instant | None = None
+    window_end: Instant | None = None
+    # The targets the new version puts in scope: all of the project's, unless
+    # named.
+    target_ids: list[_uuid.UUID] | None = Field(default=None, max_length=2000)
+    clear_daily_hours: bool = False
+    clear_rate_ceiling: bool = False
+
+
 class ProjectOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -286,6 +383,9 @@ class ProjectOut(BaseModel):
     destructive_authorized_at: datetime | None
     window_open: bool
     created_at: datetime
+    # The version of its authorization record in force: none on a draft and
+    # on the sample project.
+    authorization: AuthorizationOut | None = None
 
 
 class ProjectAiLevelIn(BaseModel):

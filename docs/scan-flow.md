@@ -31,6 +31,16 @@ what the target takes: port scans for a network range, private addresses for
 a target at one) is asked four times: when the plan is made, when it is
 approved, when it starts, and every few seconds while it runs.
 
+"RoE on file" is a record, not only a file (`api/app/authorization.py`,
+`docs/adr/0005-authorization-record.md`). Activating a project records
+version 1 of its authorization: the signatory, the window, the targets in
+scope, the hosts out of scope, the hours of the day, the techniques
+permitted, and the signed document with its hash. The gate refuses when the
+project's own window or switches reach beyond the version in force, when the
+target is not in its scope or is on its exclude list, outside its hours, and
+when the document on file is not the one it was recorded with. The
+document's stored bytes are hashed again at approval and at start.
+
 ```mermaid
 stateDiagram-v2
     direction LR
