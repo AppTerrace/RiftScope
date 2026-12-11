@@ -178,31 +178,44 @@ def round_out(db: Session, viewer: User | None, round_: RetestRound) -> RetestRo
     shown = {r.id: r for r in retests_out(db, viewer, records)}
     labels = target_labels(db, [finding.target_id for _i, finding, _s in rows])
     project = db.get(Project, round_.project_id)
+    items = [
+        RetestRoundItemOut(
+            finding_id=finding.id,
+            target_id=finding.target_id,
+            target_label=labels.get(finding.target_id, ""),
+            title=finding.shown_title,
+            severity=finding.severity,
+            cwe=finding.cwe,
+            endpoint=finding.endpoint,
+            param=finding.param,
+            kind=item.kind,
+            state=retests.shown_state(item, scan),
+            reason=item.reason,
+            status_before=item.status_before,
+            status_now=finding.status.value,
+            scan_id=item.scan_id,
+            scan_status=scan.status.value if scan is not None else "",
+            retest=shown.get(item.retest_id) if item.retest_id else None,
+            updated_at=item.updated_at,
+        )
+        for item, finding, scan in rows
+    ]
+    # The counts are taken from the items shown, not from the row read a
+    # moment earlier: an item the engine finished between the two reads would
+    # otherwise be "fixed" in the list and "running" in the counts.
+    states = [i.state for i in items]
+    over = retests.is_over(states)
+    summary = row.model_dump()
+    summary.update(
+        counts={s: states.count(s) for s in retests.STATES if s in states},
+        total=len(states),
+        over=over,
+        ended_at=max((i.updated_at for i in items if i.updated_at), default=None) if over else None,
+    )
     return RetestRoundOut(
-        **row.model_dump(),
+        **summary,
         project_name=project.name if project is not None else "",
-        items=[
-            RetestRoundItemOut(
-                finding_id=finding.id,
-                target_id=finding.target_id,
-                target_label=labels.get(finding.target_id, ""),
-                title=finding.shown_title,
-                severity=finding.severity,
-                cwe=finding.cwe,
-                endpoint=finding.endpoint,
-                param=finding.param,
-                kind=item.kind,
-                state=retests.shown_state(item, scan),
-                reason=item.reason,
-                status_before=item.status_before,
-                status_now=finding.status.value,
-                scan_id=item.scan_id,
-                scan_status=scan.status.value if scan is not None else "",
-                retest=shown.get(item.retest_id) if item.retest_id else None,
-                updated_at=item.updated_at,
-            )
-            for item, finding, scan in rows
-        ],
+        items=items,
     )
 
 

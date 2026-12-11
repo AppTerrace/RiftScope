@@ -599,6 +599,47 @@ def test_a_round_left_in_the_middle_is_taken_up_again(
     assert done["items"][0]["status_now"] == "reopened"
 
 
+def test_a_round_s_counts_are_those_of_the_items_it_shows(
+    client, db, make_user, login, make_project, site, monkeypatch
+) -> None:
+    """The engine finishes an item between the two reads a round's answer is
+    made of. The counts and the list must still say the same."""
+    from app import retest_view
+    from app.db import get_sessionmaker
+    from app.models import RetestRoundItem
+
+    target = _ready_scannable_target(db, make_project, site.port)
+    c = login(make_user(Role.LEAD))
+    one = _filed(db, target, engine=ScanEngine.ZAP, test_class="zap", param="zap-10038")
+    r = c.post(
+        f"/api/projects/{target.project.id}/retest-rounds", json={"finding_ids": [str(one.id)]}
+    )
+    round_id = r.json()["id"]
+    done = _round_over(c, round_id)
+    outcome = done["items"][0]["state"]
+    assert done["counts"] == {outcome: 1}
+    # As it is while the engine works on it.
+    db.expire_all()
+    item = db.scalars(select(RetestRoundItem)).one()
+    item.state = "running"
+    db.commit()
+
+    first_read = retest_view.round_rows
+
+    def then_the_engine_finishes(*args, **kwargs):
+        rows = first_read(*args, **kwargs)
+        with get_sessionmaker()() as other:
+            other.get(RetestRoundItem, item.id).state = outcome
+            other.commit()
+        return rows
+
+    monkeypatch.setattr(retest_view, "round_rows", then_the_engine_finishes)
+    shown = c.get(f"/api/retest-rounds/{round_id}").json()
+    assert shown["items"][0]["state"] == outcome
+    assert shown["counts"] == {outcome: 1} and shown["total"] == 1 and shown["over"] is True
+    assert shown["ended_at"] == shown["items"][0]["updated_at"]
+
+
 def test_a_round_waits_for_a_scan_of_the_target_to_end(
     client, db, make_user, login, make_project, site, monkeypatch
 ) -> None:

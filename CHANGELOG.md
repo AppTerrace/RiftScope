@@ -1305,6 +1305,10 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A retest round's counts agree with its list.** While the engine was
+  finishing an item, the round could for an instant show it as fixed in the
+  list and as running in the counts above it. The counts are now taken from
+  the items shown.
 - **An app's missing build protection is no longer mapped as a browser's.**
   A mobile app's finding filed under CWE-693 — *Native libraries without
   full RELRO*, an executable not built as PIE — was proposed the controls of
