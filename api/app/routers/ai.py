@@ -132,7 +132,7 @@ def read_settings(user: SettingsManager, db: DbSession) -> AiSettingsOut:
     return _settings_out(db)
 
 
-@router.put("/settings", response_model=AiSettingsOut)
+@router.put("/settings", response_model=AiSettingsOut, dependencies=[HumanOnly])
 def write_settings(
     body: AiSettingsIn, request: Request, actor: SettingsManager, db: DbSession
 ) -> AiSettingsOut:
@@ -156,7 +156,7 @@ def write_settings(
     return _settings_out(db)
 
 
-@router.put("/settings/level", response_model=AiSettingsOut)
+@router.put("/settings/level", response_model=AiSettingsOut, dependencies=[HumanOnly])
 def write_level(
     body: AiLevelIn, request: Request, actor: SettingsManager, db: DbSession
 ) -> AiSettingsOut:
@@ -180,7 +180,7 @@ def write_level(
     return _settings_out(db)
 
 
-@router.put("/settings/models", response_model=AiSettingsOut)
+@router.put("/settings/models", response_model=AiSettingsOut, dependencies=[HumanOnly])
 def write_models(
     body: AiModelsIn, request: Request, actor: SettingsManager, db: DbSession
 ) -> AiSettingsOut:

@@ -39,6 +39,29 @@ from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
 
+# The most a proposal plans. Intensity bounds how many requests a scan sends
+# and which probes it runs; how hard a target is tested is a person's choice.
+# A model may ask for less than this, never for more: a Thorough scan is
+# planned by a person, from Run scan. (The authorization record holds no
+# intensity of its own to read a higher ceiling from; its rate ceiling and
+# its techniques bind every plan, this one included: app/scanning/planner.py.)
+CEILING = ScanIntensity.ACTIVE
+_RANK = {
+    ScanIntensity.PASSIVE: 0,
+    ScanIntensity.SAFE: 1,
+    ScanIntensity.ACTIVE: 1,
+    ScanIntensity.THOROUGH: 2,
+}
+LOWERED = (
+    "The proposal asked for a Thorough scan. A proposal plans no higher than Active: "
+    "a Thorough scan is planned by a person, from Run scan."
+)
+
+
+def capped(intensity: ScanIntensity) -> ScanIntensity:
+    """``intensity``, or the ceiling where it is above it."""
+    return CEILING if _RANK[intensity] > _RANK[CEILING] else intensity
+
 
 class PlannerOut(BaseModel):
     profile: ScanProfile
@@ -57,13 +80,13 @@ class PlannerAgent(Agent):
     output_model = PlannerOut
     task_instructions = (
         "Propose a scan plan for one authorized target. Choose a profile (quick, full, "
-        "or focus), an intensity (passive, active, or thorough), and whether to focus on "
+        "or focus), an intensity (passive or active), and whether to focus on "
         "approved specification functions. Weigh the target type, its technology stack, "
         "the approved attack surface, and prior findings. Be conservative: non-destructive "
         "testing, appropriate to the authorization in place."
     )
     schema_hint = (
-        '{"profile": "quick|full|focus", "intensity": "passive|active|thorough", '
+        '{"profile": "quick|full|focus", "intensity": "passive|active", '
         '"use_focus": false, "rationale": "…", "notes": ["…"]}'
     )
 
@@ -132,6 +155,15 @@ class PlannerAgent(Agent):
             "notes": [],
         }
 
+    def finalize(self, payload: dict, inp: AgentInput) -> dict:
+        """Whoever answered, the plan is no higher than the ceiling, and says
+        so where it was lowered."""
+        asked = ScanIntensity(payload["intensity"])
+        if capped(asked) != asked:
+            notes = [n for n in payload.get("notes") or [] if n != LOWERED]
+            payload = {**payload, "intensity": capped(asked).value, "notes": [*notes, LOWERED]}
+        return payload
+
     def summarize(self, payload: dict, inp: AgentInput) -> tuple[str, str]:
         return (
             f"Scan plan — {payload['profile']} / {payload['intensity']}",
@@ -143,7 +175,9 @@ class PlannerAgent(Agent):
             raise AgentError("scanning is halted by the kill switch")
         p = proposal.proposed
         profile = ScanProfile(p["profile"])
-        intensity = ScanIntensity(p["intensity"])
+        # Capped here as well as when the proposal was stored: what runs is
+        # decided by this code, not by what a stored proposal says.
+        intensity = capped(ScanIntensity(p["intensity"]))
 
         target = db.get(Target, proposal.subject_id)
         if target is None:

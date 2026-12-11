@@ -206,6 +206,11 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **A proposed scan plan is Active at most.** A model that asks for
+  Thorough gets Active, and the proposal says so. Plan a Thorough scan
+  yourself, from Run scan.
+- **The AI settings take a signed-in person.** `PUT /api/ai/settings`,
+  `/settings/level` and `/settings/models` refuse an API token (403).
 - **Masking of serialized data.** A masked `Authorization:` or `Cookie:`
   line inside a JSON string now ends at the string's end, and each further
   header in the same string is masked by itself; before, the rest of the

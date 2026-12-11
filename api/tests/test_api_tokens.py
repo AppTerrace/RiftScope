@@ -298,6 +298,11 @@ HUMAN_ONLY = {
     ("POST", "/api/auth/second-factor/recovery-codes"),
     ("POST", "/api/auth/second-factor/disable"),
     ("POST", "/api/tokens"),
+    # Which model answers, where it is, and how much of the work it does:
+    # where a project's data may go is a signed-in person's decision.
+    ("PUT", "/api/ai/settings"),
+    ("PUT", "/api/ai/settings/level"),
+    ("PUT", "/api/ai/settings/models"),
     ("POST", "/api/schedules/{schedule_id}/approve"),
     # Starting a run under a standing approval is using that approval.
     ("POST", "/api/schedules/{schedule_id}/run"),
