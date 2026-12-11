@@ -1,0 +1,14 @@
+# Architecture decision records
+
+One file per decision that shapes how RiftScope is built: what was decided, why, and what follows from it. A record is written when the decision is taken, in the commit that first acts on it.
+
+- Copy `0000-template.md` to the next number and a short name.
+- A record is not edited after it is accepted, except to mark it superseded and name the record that replaces it.
+- Where a standard's wording drove the decision, quote the clause and name its source.
+- The plan documents under `docs/plan-*.md` hold the decisions taken before these records began; they are written up here as the code they describe is next changed.
+
+| No. | Decision | Status |
+|---|---|---|
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | accepted |
+| [0002](0002-standards-programme-scope.md) | The scope of the standards programme | accepted |
+| [0003](0003-a-gate-run-outside-the-ci-service.md) | A gate that can be run outside the CI service | accepted |
