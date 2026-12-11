@@ -15,7 +15,17 @@ organization, and see nothing else.
 
 Do not share one installation between two firms that test, or hand a client's
 staff a tester's role in an installation that holds other clients: for that,
-run an installation each. No scan is sent to the installation itself: by
+run an installation each, with a database and a secret key of its own. This
+is a rule you keep, not one the product enforces: nothing in it keeps two
+firms apart. **Admin → System check → One firm per installation** says which
+firm the installation names (from its license and **Admin → Report
+identity**) and warns, as the API's log does at start-up, where it names
+none. It cannot tell whose people were given accounts.
+
+Within the firm, a project can be closed to all but the people named for it
+(**Project → Settings → Who can open it**); *Restricted projects*, below.
+
+No scan is sent to the installation itself: by
 default `RS_SCAN_DENIED_NETWORKS` is `auto`, which denies the addresses of
 the process that scans and the networks its container sits on, so that no
 project's switch for private addresses can turn a scan inward. Add your own
@@ -66,8 +76,12 @@ the installation's own machine (`deploy/README.md`).
    ```
 
    Sign in at your address with it as `admin@riftscope.local` (or
-   `RS_ADMIN_EMAIL`). You are asked for a password of your own before
-   anything else. (If you set `RS_ADMIN_PASSWORD` instead, the account was
+   `RS_ADMIN_EMAIL`). You are first asked to set up a second factor: have
+   an authenticator app on a phone ready, and keep the ten recovery codes
+   it ends with. That is `RS_SECOND_FACTOR_ROLES=Admin,Lead,Tester` in the
+   `.env` you copied, and it is asked of each Admin, Lead and Tester you
+   add. Then you are asked for a password of your own before anything
+   else. (If you set `RS_ADMIN_PASSWORD` instead, the account was
    created with that password when the stack started: remove the setting
    from `.env` again. That password, too, is changed at the first sign-in.)
    The same holds for every account an administrator gives a password to,
@@ -123,9 +137,25 @@ did not run.
   `RS_OIDC_CLIENT_SECRET`) or SAML (`RS_SAML_IDP_ENTITY_ID`,
   `RS_SAML_IDP_SSO_URL`, `RS_SAML_IDP_CERTIFICATE`; https only).
   **Admin → Sign-in** gives roles by the provider's groups.
-  `RS_REQUIRE_SECOND_FACTOR=true` asks every account that has a password to
-  set up a code from an authenticator app before anything else
-  (`deploy/README.md`, *Sign-in*).
+  `RS_SECOND_FACTOR_ROLES` names the roles whose accounts set up a code from
+  an authenticator app before anything else (a new `.env` names Admin, Lead
+  and Tester); `RS_REQUIRE_SECOND_FACTOR=true` asks it of every account that
+  has a password (`deploy/README.md`, *Sign-in*).
+- **Restricted projects.** A project is open to all Admins, Leads and
+  Testers, and to the client's own people, until someone who manages
+  projects restricts it under **Project → Settings → Who can open it** and
+  names its members. After that only they and Admins can open it: to anyone
+  else the project and everything in it answers as though it did not exist,
+  and its entries are left out of the audit log they see. An audit export
+  taken by someone outside keeps such an entry's place with its id and
+  hashes only, so the chain still checks, and says how many it withheld; an
+  Admin's export holds everything. Notifications about a restricted project
+  still go to the installation's channels. Naming a client's person does
+  not show them another client's project.
+- **A confirmation before three actions.** Deleting a project, granting the
+  destructive-testing authorization and making an API token ask for a code
+  (the password, where the account has no second factor) when the sign-in
+  is more than ten minutes old (`RS_STEP_UP_MINUTES`).
 - **Mail.** `RS_SMTP_HOST` and its companions, then a channel under
   **Admin → Notifications**.
 

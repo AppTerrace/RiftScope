@@ -26,3 +26,4 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 | [0015](0015-ai-data-boundary.md) | Every call to a model goes through one boundary, and a request a model inside the installation declined stays inside | accepted |
 | [0016](0016-keys-roles-transport.md) | One key per purpose, a database account per process, and TLS the stack can end itself | accepted |
 | [0017](0017-encryption-at-rest.md) | Evidence and backups encrypted by the application; the rest by the disk | accepted |
+| [0018](0018-access-control.md) | A project can be closed to all but its named members; two tests walk every route for a permission and for what it shows of such a project; a second factor by role, and a confirmation before three actions | accepted |

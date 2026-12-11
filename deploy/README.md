@@ -600,6 +600,28 @@ after single sign-on too.
   must set one up before it can do anything else. Accounts that sign in only
   through the identity provider are left to that provider's second factor.
   API tokens keep working; a new one is refused until the factor is set up.
+- **`RS_SECOND_FACTOR_ROLES`** — the same, for the accounts of the roles it
+  names only: a comma-separated list of `Admin`, `Lead`, `Tester`,
+  `Developer`, `ClientViewer`. `.env.example` and
+  `deploy/offline.env.example` name `Admin,Lead,Tester`, the accounts that
+  run scans, approve them and manage the installation, so a new
+  installation asks it of them from the first sign-in. The compose files
+  pass the variable through and default it to empty: an installation from
+  before this setting, and a Coolify deployment, require nothing until you
+  set it. *Admin → System check → Second factor* says which of the three
+  roles it is not required of and how many of their accounts have none. A
+  name that is no role stops the API at start-up, so that a misspelt role
+  is not an account left out silently.
+- **`RS_STEP_UP_MINUTES`** (default `10`, from 1 to 1440) — deleting a
+  project, granting the destructive-testing authorization and making an
+  API token ask the person to confirm who they are when their sign-in is
+  older than this: a code from the app or a recovery code; the password
+  where the account has no factor; signing in again where the account has
+  no password here. The confirmation gives that browser a new session; the
+  earlier one stays valid until it expires, and the account's other
+  sessions are untouched. It is a check that the person at the keyboard is
+  the account's holder, and for an account without a factor it is the
+  password again, not a second factor.
 - **A lost phone and lost recovery codes**: *Admin → Users* → *Reset second
   factor*. A new password does not take the factor away. For the last
   administrator, whom nobody else can reset, from the server's shell:

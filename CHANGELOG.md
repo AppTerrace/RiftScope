@@ -7,6 +7,59 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **Restricted projects.** A project can be closed to everyone but the
+  people named for it and administrators (**Project → Settings → Who can
+  open it**; `GET` and `PUT /api/projects/{id}/access`). To anyone else the
+  project, its targets, findings, scans, reports, documents, authorization
+  records, suppression rules and AI proposals answer as though they did not
+  exist, and its entries are left out of the audit log they see. The audit
+  export keeps the place of such an entry with a line that holds its id and
+  its two hashes only, so that the chain can still be checked, and says how
+  many it withheld (`X-Audit-Withheld`). The scan monitor counts a running
+  scan the viewer cannot open without naming it. A project is open to all
+  staff, as before, until someone restricts it. A client's person who is
+  named still sees only their own organization. Administrators open every
+  project; notifications about a restricted project still go to the
+  installation's channels (docs/adr/0018-access-control.md, *What this does
+  not do*).
+  **When upgrading**: database migration 0087 (one column on `projects`,
+  one new table `project_members`); no project changes.
+  **Going back**: `alembic downgrade 0086` drops the lists of members, and
+  every restricted project is then open to all staff again. Write down who
+  was named before you do.
+- **A second factor by role.** `RS_SECOND_FACTOR_ROLES` names the roles
+  whose accounts must set up a code from an authenticator app before
+  anything else (accounts with a password; those that sign in only through
+  an identity provider are left to it, as with
+  `RS_REQUIRE_SECOND_FACTOR`). `.env.example` and
+  `deploy/offline.env.example` now carry
+  `RS_SECOND_FACTOR_ROLES=Admin,Lead,Tester`, so on a new installation the
+  first administrator needs an authenticator app at the first sign-in. A
+  name that is no role stops the API at start-up.
+  **When upgrading**: nothing changes for anyone, because your `.env` does
+  not have the line. **Admin → System check → Second factor** then warns
+  and says how many Admin, Lead and Tester accounts have no factor, and
+  those people see a line that suggests one (it can be put away; nothing is
+  refused). Add the line when your people have been told. A Coolify
+  deployment has no `.env.example`: set the variable there yourself.
+- **A confirmation before three actions.** Deleting a project, granting
+  the destructive-testing authorization and making an API token ask the
+  person to confirm who they are when their sign-in is more than
+  `RS_STEP_UP_MINUTES` (default 10) old: a code from the app or a recovery
+  code; the password where the account has no second factor; a new sign-in
+  where the account signs in through an identity provider. A wrong answer
+  counts towards the account's lock. Each confirmation is in the audit log
+  (`auth.step_up`, with how, never with what was typed).
+  **When upgrading**: a script of your own that does one of the three with
+  a session (an API token was refused for them before) gets `403` with
+  `step_up_required` once its sign-in is older than that; it confirms with
+  `POST /api/auth/step-up`.
+- **Admin → System check → One firm per installation.** Says which testing
+  firm the installation serves, from the license and the report identity,
+  and warns where neither names one (also in the API's log at start-up).
+  It states the rule; it cannot tell whether a second firm's people were
+  given accounts (docs/guide/install.md, *One installation, one testing
+  firm*).
 - **Evidence is encrypted before it is stored.** The requests and answers
   that prove a finding, screenshots, attachments, authorization documents,
   stored reports and their drafts, and uploaded API descriptions and design
@@ -265,6 +318,16 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **A finding is assigned only to someone who can work on it.** The
+  assignee must be able to open the finding's project (its client's rule,
+  and its list of members where it is restricted) and cannot be a client
+  viewer; before, any active account was taken, and its name then showed
+  to another client's people. The dialog offers only those people
+  (`GET /api/findings/assignees?project_id=`). An assignment made before
+  stays as it is.
+- **AI usage counts and the oversight list cover what the asker can
+  open.** A developer pinned to one client was given the counts of all
+  clients; now each person's figures are over the projects they can open.
 - **A backup's files have other names and are encrypted.**
   `database.dump.enc` and `content.tar.gz.enc` replace `database.dump` and
   `content.tar.gz`; a script of your own that copies them by name needs the
