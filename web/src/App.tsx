@@ -43,6 +43,9 @@ const ReportIdentityPage = lazyPage(() =>
 const AgentAccessPage = lazyPage(() =>
   import("@/features/system/AgentAccessPage").then((m) => m.AgentAccessPage),
 );
+const RetentionPage = lazyPage(() =>
+  import("@/features/system/RetentionPage").then((m) => m.RetentionPage),
+);
 const SystemCheckPage = lazyPage(() =>
   import("@/features/system/SystemCheckPage").then((m) => m.SystemCheckPage),
 );
@@ -262,6 +265,14 @@ export function App() {
             element={
               <ProtectedRoute permission="system:manage">
                 <AgentAccessPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="retention"
+            element={
+              <ProtectedRoute permission="system:manage">
+                <RetentionPage />
               </ProtectedRoute>
             }
           />

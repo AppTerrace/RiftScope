@@ -41,6 +41,7 @@ import { absoluteTime, dayTime } from "@/lib/format";
 import { auditActionLabel, auditEntityLabel } from "@/lib/labels";
 import type { AuditCheckpoints, AuditFacets, AuditVerification, NamedAuditEntry, NamedAuditPage } from "@/lib/types";
 import { DetailLine, Pieces, SentenceView } from "./AuditSentence";
+import { actorLabel } from "./actor";
 import { auditDetails, auditSentence, type Piece } from "./describe";
 
 const PAGE_SIZES = [25, 50, 100, 200] as const;
@@ -417,10 +418,10 @@ function AuditRow({ entry: e }: { entry: NamedAuditEntry }) {
         <DetailLine text={auditDetails(e.details)} />
       </Td>
       <Td className="min-w-0">
-        {e.actor_email ? (
-          <span className="flex min-w-0 items-center gap-2" title={e.actor_email}>
-            <Avatar name={e.actor_name || e.actor_email} size="sm" />
-            <span className="truncate text-fg-muted">{e.actor_name || e.actor_email}</span>
+        {actorLabel(e) ? (
+          <span className="flex min-w-0 items-center gap-2" title={e.actor_email || undefined}>
+            <Avatar name={actorLabel(e)} size="sm" />
+            <span className="truncate text-fg-muted">{actorLabel(e)}</span>
           </span>
         ) : (
           <span className="text-fg-subtle">RiftScope</span>

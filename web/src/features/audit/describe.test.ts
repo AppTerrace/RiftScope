@@ -160,6 +160,88 @@ describe("auditSentence", () => {
     );
   });
 
+  it("does not take an account that is gone for the system", () => {
+    // Entries name their actor by id: an erased account has a name to show…
+    const erased = entry({ actor_email: "", actor_name: "Erased account", actor_id: "u9", action: "scan.plan" });
+    expect(auditSentence(erased).who).toBe("Erased account");
+    // …a deleted one has none, and is still a person's doing…
+    const deleted = entry({ actor_email: "", actor_name: "", actor_id: "u9", action: "scan.plan" });
+    expect(auditSentence(deleted).who).toBe("A deleted account");
+    // …and what no account did is RiftScope's.
+    const system = entry({ actor_email: "", actor_name: "", actor_id: null, action: "scan.plan" });
+    expect(auditSentence(system).who).toBe("RiftScope");
+  });
+
+  it("says what was kept for how long, and what a sweep removed, in counts", () => {
+    const set = entry({
+      action: "retention.set",
+      entity_type: "system",
+      entity_id: "retention",
+      project_id: null,
+      target_id: null,
+      details: { from: {}, to: { proof: 90, report: 0, finding: 730, ai_log: 1 } },
+    });
+    expect(sentenceText(auditSentence(set))).toBe(
+      "Maya Okafor set how long data is kept: proof 90 days, reports kept, findings 730 days, AI logs 1 day",
+    );
+    const swept = entry({
+      actor_email: "",
+      actor_name: "",
+      actor_id: null,
+      action: "retention.sweep",
+      entity_type: "project",
+      entity_id: "p1",
+      target_id: null,
+      details: { class: "proof", days: 90, removed: { exchanges: 12, screenshots: 1, attachments: 0 } },
+    });
+    expect(sentenceText(auditSentence(swept))).toBe(
+      "RiftScope removed 12 kept requests and 1 screenshot past the retention period of 90 days from Q4 External Assessment",
+    );
+    const backups = entry({
+      actor_email: "",
+      actor_name: "",
+      actor_id: null,
+      action: "retention.sweep",
+      entity_type: "system",
+      entity_id: "backups",
+      project_id: null,
+      target_id: null,
+      details: { class: "backup", days: 30, removed: { backups: 2 }, names: ["a", "b"] },
+    });
+    expect(sentenceText(auditSentence(backups))).toBe(
+      "RiftScope removed 2 backups past the retention period of 30 days",
+    );
+  });
+
+  it("tells an erasure, a handed-over file and a deleted organization without an address", () => {
+    const erased = entry({
+      action: "user.erase",
+      entity_type: "user",
+      entity_id: "u9",
+      entity_name: "Erased account",
+      details: { account: "3f9a:0123", removed: {}, kept: {} },
+    });
+    expect(sentenceText(auditSentence(erased))).toBe("Maya Okafor erased the personal data of an account");
+    const own = entry({ action: "user.personal_data_export", entity_type: "user", details: { own: true } });
+    expect(sentenceText(auditSentence(own))).toBe("Maya Okafor took the file of what is held about them");
+    const other = entry({
+      action: "user.personal_data_export",
+      entity_type: "user",
+      entity_name: "Priya Raman",
+      details: { own: false },
+    });
+    expect(sentenceText(auditSentence(other))).toBe("Maya Okafor took the file of what is held about Priya Raman");
+    const org = entry({
+      action: "organization.delete",
+      entity_type: "organization",
+      entity_id: "o1",
+      details: { name: "Kestrel Bank", projects: ["A", "B"], erased_accounts_unpinned: 1 },
+    });
+    expect(sentenceText(auditSentence(org))).toBe(
+      "Maya Okafor deleted the organization Kestrel Bank with 2 projects",
+    );
+  });
+
   it("falls back to the action's own name for what it has no words for", () => {
     const s = auditSentence(entry({ action: "wordlist.bulk_add", entity_type: "wordlist", entity_id: "", details: {} }));
     expect(sentenceText(s)).toBe("Maya Okafor wordlist bulk add");

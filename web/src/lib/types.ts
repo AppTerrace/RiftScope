@@ -465,7 +465,13 @@ export interface GateDecision {
 export interface AuditEntry {
   id: number;
   created_at: string;
+  /** The actor's address as it is now; "" for the system, and for an account
+   *  that was deleted or whose personal data was erased. */
   actor_email: string;
+  /** The account that did it (null: the system). An entry names its actor by
+   *  this and by `actor_pseudonym`, not by an address. */
+  actor_id?: string | null;
+  actor_pseudonym?: string;
   action: string;
   entity_type: string;
   entity_id: string;
@@ -1481,7 +1487,44 @@ export interface FindingProof {
 export interface UserRow extends User {
   /** While failed sign-ins keep the account locked: until when. */
   locked_until?: string | null;
+  /** When the account's personal data was erased (null: it was not). The row
+   *  stays because work records refer to it; it can never sign in again. */
+  erased_at?: string | null;
 }
+
+/** What erasing an account's personal data did (`POST /users/{id}/erase`). */
+export interface EraseResult {
+  user: UserRow;
+  removed: Record<string, number>;
+  rewritten: Record<string, number>;
+  kept: Record<string, number>;
+  /** Where the address can still be read: table, column and rows. */
+  address_still_found: { table: string; column: string; rows: number }[];
+  not_searched: string[];
+  /** What new audit entries carry in place of the address. */
+  pseudonym: string;
+}
+
+/** Days each class of data is kept after its project was closed (`ai_log`:
+ *  after it was written); 0 keeps the class for good. */
+export interface RetentionPeriods {
+  proof: number;
+  report: number;
+  finding: number;
+  ai_log: number;
+}
+
+export interface Retention extends RetentionPeriods {
+  updated_at: string | null;
+  /** A change is acted on a day after it was made; null where no period is set. */
+  in_force_at: string | null;
+  /** Set on the server (RS_SCAN_REQUEST_LOG_DAYS), shown beside the others. */
+  request_log_days: number;
+  /** What the next sweep would remove: class, kind of record, rows. */
+  due: RetentionDue;
+}
+
+export type RetentionDue = Partial<Record<keyof RetentionPeriods, Record<string, number>>>;
 
 /** An audit entry with the names of what it is about, as they are now
  *  (`GET /audit`); "" when unknown or gone. */

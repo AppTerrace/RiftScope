@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Building2,
   Copy,
+  Download,
+  Eraser,
   Eye,
   EyeOff,
   KeyRound,
@@ -60,9 +62,12 @@ import { useAuth } from "@/features/auth/useAuth";
 import { editionLabel } from "@/features/licensing/editions";
 import { ENTITLEMENTS_KEY, useEntitlements, type EntitlementsView } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
+import { downloadFrom } from "@/lib/download";
 import { absoluteTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Organization, Role, UserRow } from "@/lib/types";
+
+import { EraseAccountDialog } from "./EraseAccountDialog";
 
 const ROLES: { value: Role; label: string; hint: string }[] = [
   { value: "Admin", label: "Admin", hint: "Everything, including people and the installation" },
@@ -127,6 +132,7 @@ export function UsersPage() {
   const [status, setStatus] = useState<StatusFilter>("any");
   const [confirmDisable, setConfirmDisable] = useState<UserRow | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<UserRow | null>(null);
+  const [erasing, setErasing] = useState<UserRow | null>(null);
   // A role picked in a row: nothing changes until it is confirmed.
   const [roleChange, setRoleChange] = useState<{ user: UserRow; role: Role } | null>(null);
   const [orgChange, setOrgChange] = useState<UserRow | null>(null);
@@ -316,12 +322,15 @@ export function UsersPage() {
                               </span>
                               {isSelf && <Badge mono>you</Badge>}
                             </div>
-                            <div className="truncate font-mono text-xs text-fg-subtle">{u.email}</div>
+                            {/* An erased account has no address: the row stands for the work it did. */}
+                            <div className="truncate font-mono text-xs text-fg-subtle">
+                              {u.erased_at ? `personal data erased ${stamp(u.erased_at)}` : u.email}
+                            </div>
                           </div>
                         </div>
                       </Td>
                       <Td className="py-1.5">
-                        {canManage && !isSelf ? (
+                        {canManage && !isSelf && !u.erased_at ? (
                           <Select
                             value={u.role}
                             disabled={busy}
@@ -349,7 +358,9 @@ export function UsersPage() {
                         </div>
                       </Td>
                       <Td>
-                        {!u.is_active ? (
+                        {u.erased_at ? (
+                          <StatusDot tone="pending" label="Erased" />
+                        ) : !u.is_active ? (
                           <StatusDot tone="pending" label="Disabled" />
                         ) : locked ? (
                           <span title={absoluteTime(locked)}>
@@ -373,10 +384,28 @@ export function UsersPage() {
                         <Td className="pr-2">
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${u.email}`} loading={busy}>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Actions for ${u.erased_at ? "an erased account" : u.email}`}
+                                loading={busy}
+                              >
                                 {!busy && <MoreHorizontal />}
                               </Button>
                             </DropdownMenuTrigger>
+                            {u.erased_at ? (
+                              // Nothing of an erased account can be changed: what is left of it
+                              // can be read, and the row deleted where no record refers to it.
+                              <DropdownMenuContent>
+                                <DropdownMenuItem onSelect={() => downloadFrom(`/api/users/${u.id}/personal-data`)}>
+                                  <Download /> What is held about it
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem destructive onSelect={() => setConfirmDelete(u)}>
+                                  <Trash2 /> Delete user…
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            ) : (
                             <DropdownMenuContent>
                               <DropdownMenuItem
                                 onSelect={() => {
@@ -406,6 +435,9 @@ export function UsersPage() {
                               >
                                 <KeyRound /> API tokens
                               </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => downloadFrom(`/api/users/${u.id}/personal-data`)}>
+                                <Download /> What is held about them
+                              </DropdownMenuItem>
                               <DropdownMenuSeparator />
                               {u.is_active ? (
                                 <DropdownMenuItem destructive disabled={isSelf} onSelect={() => setConfirmDisable(u)}>
@@ -416,10 +448,14 @@ export function UsersPage() {
                                   <Power /> Re-enable account
                                 </DropdownMenuItem>
                               )}
+                              <DropdownMenuItem destructive disabled={isSelf} onSelect={() => setErasing(u)}>
+                                <Eraser /> Erase personal data…
+                              </DropdownMenuItem>
                               <DropdownMenuItem destructive disabled={isSelf} onSelect={() => setConfirmDelete(u)}>
                                 <Trash2 /> Delete user…
                               </DropdownMenuItem>
                             </DropdownMenuContent>
+                            )}
                           </DropdownMenu>
                         </Td>
                       )}
@@ -470,6 +506,10 @@ export function UsersPage() {
             <Person user={confirmDisable} />
           </DialogContent>
         )}
+      </Dialog>
+
+      <Dialog open={!!erasing} onOpenChange={(o) => !o && setErasing(null)}>
+        {erasing && <EraseAccountDialog key={erasing.id} user={erasing} onDone={() => setErasing(null)} />}
       </Dialog>
 
       <Dialog open={!!confirmDelete} onOpenChange={(o) => !o && setConfirmDelete(null)}>

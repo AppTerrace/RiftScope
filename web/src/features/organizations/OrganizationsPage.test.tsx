@@ -79,3 +79,76 @@ describe("OrganizationsPage", () => {
     expect(within(panel).getByText("Tom Lindqvist · developer")).toBeInTheDocument();
   });
 });
+
+describe("OrganizationsPage · deleting an organization", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const DELETER = [...ADMIN, "projects:delete"];
+
+  function serveDelete(answer: () => unknown) {
+    const sent: unknown[] = [];
+    stubApi((method, path, body) => {
+      if (path === "/organizations") return ORGS;
+      if (path === "/projects") return PROJECTS;
+      if (path === "/users") return USERS;
+      if (method === "POST" && path === "/organizations/o2/delete") {
+        sent.push(body);
+        return answer();
+      }
+      return undefined;
+    });
+    return sent;
+  }
+
+  it("is asked for, takes the name typed, and says what went with it", async () => {
+    const sent = serveDelete(() => ({ projects: 2, erased_accounts_unpinned: 1 }));
+    renderApp(<OrganizationsPage />, { permissions: DELETER, url: "/admin/organizations" });
+    await userEvent.click(await screen.findByRole("button", { name: "Larkspur Health" }));
+    const panel = await screen.findByRole("dialog", { name: "Larkspur Health" });
+
+    // Nothing to type into until deleting is asked for.
+    expect(within(panel).queryByLabelText("Type Larkspur Health to delete it")).not.toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole("button", { name: "Delete organization…" }));
+    const confirm = within(panel).getByRole("button", { name: "Delete Larkspur Health and 2 projects" });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(within(panel).getByLabelText("Type Larkspur Health to delete it"), "larkspur health");
+    expect(confirm).toBeDisabled(); // as it is written
+    await userEvent.clear(within(panel).getByLabelText("Type Larkspur Health to delete it"));
+    await userEvent.type(within(panel).getByLabelText("Type Larkspur Health to delete it"), "Larkspur Health");
+    expect(sent).toEqual([]);
+
+    await userEvent.click(confirm);
+    await waitFor(() => expect(sent).toEqual([{ confirm: "Larkspur Health" }]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("says why it was refused, and can be left", async () => {
+    serveDelete(
+      () =>
+        new Response(
+          JSON.stringify({
+            detail: "1 account(s) are pinned to this organization: erase each, or change its organization, first",
+          }),
+          { status: 409, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+    renderApp(<OrganizationsPage />, { permissions: DELETER, url: "/admin/organizations" });
+    await userEvent.click(await screen.findByRole("button", { name: "Larkspur Health" }));
+    const panel = await screen.findByRole("dialog", { name: "Larkspur Health" });
+    await userEvent.click(within(panel).getByRole("button", { name: "Delete organization…" }));
+    await userEvent.type(within(panel).getByLabelText("Type Larkspur Health to delete it"), "Larkspur Health");
+    await userEvent.click(within(panel).getByRole("button", { name: /^Delete Larkspur Health and/ }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("1 account(s) are pinned");
+
+    await userEvent.click(within(panel).getByRole("button", { name: "Keep it" }));
+    expect(within(panel).getByRole("button", { name: "Delete organization…" })).toBeInTheDocument();
+  });
+
+  it("is not offered to someone who may not delete projects", async () => {
+    serveDelete(() => undefined);
+    renderApp(<OrganizationsPage />, { permissions: ADMIN, url: "/admin/organizations" });
+    await userEvent.click(await screen.findByRole("button", { name: "Larkspur Health" }));
+    const panel = await screen.findByRole("dialog", { name: "Larkspur Health" });
+    expect(within(panel).queryByRole("button", { name: "Delete organization…" })).not.toBeInTheDocument();
+  });
+});

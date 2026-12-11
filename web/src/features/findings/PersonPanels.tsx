@@ -7,11 +7,13 @@ import { useRef, useState, type ReactNode } from "react";
 import {
   Badge,
   Button,
+  Checkbox,
   Dialog,
   DialogClose,
   DialogContent,
   ErrorState,
   Field,
+  InfoTip,
   Input,
   Panel,
   PanelBody,
@@ -32,6 +34,7 @@ import {
   ATTACHMENT_MAX_MB,
   ATTACHMENTS_PER_FINDING,
   attachmentPath,
+  canBeMasked,
   CVSS31_START,
   fileSize,
   isPicture,
@@ -111,6 +114,8 @@ export function AttachmentsPanel({ finding: f }: { finding: Finding }) {
   const write = can("findings:write");
   const file = useRef<HTMLInputElement>(null);
   const [caption, setCaption] = useState("");
+  // Asked for per file, and off until asked: evidence is kept as it was made.
+  const [mask, setMask] = useState(false);
   const [removing, setRemoving] = useState<FindingAttachment | null>(null);
   const key = ["finding", f.id, "attachments"];
   const query = useQuery({
@@ -125,11 +130,21 @@ export function AttachmentsPanel({ finding: f }: { finding: Finding }) {
   };
   const attach = useMutation({
     mutationFn: (picked: File) =>
-      api.postFile<FindingAttachment>(`/findings/${f.id}/attachments`, picked, { caption: caption.trim() }),
+      api.postFile<FindingAttachment>(`/findings/${f.id}/attachments`, picked, {
+        caption: caption.trim(),
+        // A picture or a PDF cannot be masked by the server and is sent as it is.
+        ...(mask && canBeMasked(picked.name) ? { mask: "true" } : {}),
+      }),
     onSuccess: (a) => {
       changed();
       setCaption("");
-      toast("File attached", { tone: "success", description: a.filename });
+      const masked =
+        a.masked != null
+          ? ` · ${a.masked.toLocaleString("en")} ${a.masked === 1 ? "value" : "values"} masked`
+          : mask
+            ? " · stored as it was sent: a picture or a PDF cannot be masked here"
+            : "";
+      toast("File attached", { tone: "success", description: `${a.filename}${masked}` });
     },
     onError: (e) => toast("Couldn't attach", { tone: "error", description: (e as ApiError).message }),
   });
@@ -259,10 +274,33 @@ export function AttachmentsPanel({ finding: f }: { finding: Finding }) {
           >
             <Paperclip /> Attach a file
           </Button>
+          <div className="flex basis-full items-center gap-2">
+            <Checkbox
+              id="attachment-mask"
+              checked={mask}
+              onCheckedChange={(checked) => setMask(checked === true)}
+            />
+            <label htmlFor="attachment-mask" className="text-sm text-fg">
+              Mask secrets and personal data before storing
+            </label>
+            <InfoTip label="About masking a file">
+              <p>
+                For a text file (.txt, .log, .md) or a HAR recording: tokens, passwords, cookie values and
+                e-mail addresses are replaced before the file is stored. The file that is kept, and its
+                SHA-256, are the masked one.
+              </p>
+              <p>
+                A picture or a PDF cannot be masked here and is stored as it was sent: mask it before
+                attaching. In a HAR, a body recorded encoded (base64) is not read.
+              </p>
+            </InfoTip>
+          </div>
           {/* What leaks stays on the screen: a file is not evidence text. */}
-          <p className="basis-full text-xs text-fg-muted">
-            A file is kept as it is: sessions and passwords inside it are not masked.
-          </p>
+          {!mask && (
+            <p className="basis-full text-xs text-fg-muted">
+              A file is kept as it is: sessions and passwords inside it are not masked.
+            </p>
+          )}
         </div>
       )}
       {removing && (

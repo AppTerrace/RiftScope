@@ -117,10 +117,13 @@ export function ScanConfigHistoryPanel({ canManage }: { canManage: boolean }) {
                   </time>
                 </Td>
                 <Td>
-                  {v.actor_email ? (
+                  {v.actor_email || v.actor_name ? (
                     <>
                       <div className="text-sm text-fg">{v.actor_name || v.actor_email.split("@")[0]}</div>
-                      <div className="truncate font-mono text-xs text-fg-subtle">{v.actor_email}</div>
+                      {/* An erased account has a name to show and no address. */}
+                      {v.actor_email && (
+                        <div className="truncate font-mono text-xs text-fg-subtle">{v.actor_email}</div>
+                      )}
                     </>
                   ) : (
                     <span className="text-sm text-fg-subtle">System</span>

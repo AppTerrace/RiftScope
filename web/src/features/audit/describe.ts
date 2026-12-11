@@ -6,6 +6,8 @@ import { FINDING_STATUS, PRIORITY, REPORT_KIND, ROLE_LABEL, SCAN_PROFILE, auditA
 import { scanPath, targetPath } from "@/lib/nav";
 import type { FindingStatus, NamedAuditEntry, Priority, ReportKind, ScanProfile } from "@/lib/types";
 
+import { actorLabel } from "./actor";
+
 /** A piece of a sentence: words, or a name that links to its page. */
 export type Piece = string | { text: string; to?: string };
 
@@ -25,6 +27,50 @@ const filedUnder = (v: unknown): string =>
     .map((x) => x.replace(/^owasp_top10 /, "Top 10 ").replace(/^owasp_api_top10 /, "API Top 10 "))
     .join(", ") || "nothing";
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const joined = (parts: string[]): string =>
+  parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+
+const RETENTION_CLASS: Record<string, string> = {
+  proof: "proof",
+  report: "reports",
+  finding: "findings",
+  ai_log: "AI logs",
+};
+/** {proof: 90, report: 0, …} as "proof 90 days, reports kept, …". */
+function retentionPeriods(to: unknown): string {
+  const days = (to && typeof to === "object" ? to : {}) as Record<string, unknown>;
+  return Object.entries(RETENTION_CLASS)
+    .map(([key, label]) => {
+      const n = Number(days[key]) || 0;
+      return n > 0 ? `${label} ${plural(n, "day")}` : `${label} kept`;
+    })
+    .join(", ");
+}
+
+const REMOVED_KIND: Record<string, [string, string?]> = {
+  exchanges: ["kept request"],
+  screenshots: ["screenshot"],
+  attachments: ["attached file"],
+  reports: ["report"],
+  findings: ["finding"],
+  decisions: ["AI decision"],
+  steps: ["AI step"],
+  conversations: ["AI conversation"],
+  messages: ["AI message"],
+  backups: ["backup"],
+};
+/** {exchanges: 2, screenshots: 0} as "2 kept requests". */
+function retentionRemoved(removed: unknown): string {
+  const counts = (removed && typeof removed === "object" ? removed : {}) as Record<string, unknown>;
+  const parts = Object.entries(counts)
+    .filter(([, n]) => Number(n) > 0)
+    .map(([kind, n]) => {
+      const [one, many] = REMOVED_KIND[kind] ?? [kind.replace(/s$/, "")];
+      return plural(Number(n), one, many);
+    });
+  return joined(parts) || "nothing";
+}
 /** A note a person typed, cut to a line and quoted. */
 const quote = (s: string, max = 120) => `“${s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s}”`;
 const status = (v: unknown) =>
@@ -80,7 +126,7 @@ function scan(e: NamedAuditEntry, article: "a" | "the"): Piece {
 
 export function auditSentence(e: NamedAuditEntry): AuditSentence {
   const d = e.details;
-  const who = e.actor_name || e.actor_email || "RiftScope";
+  const who = actorLabel(e) || "RiftScope";
   const it = entity(e);
   const thing: Piece[] = it ? [it] : [];
   const did = (...pieces: (Piece | Piece[] | null | false | undefined)[]): AuditSentence => ({
@@ -107,14 +153,14 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     case "auth.logout":
       return did("signed out");
     case "auth.login_failed":
-      return { who: str(d.email) || who, did: ["could not sign in: wrong password"] };
+      return { who: str(d.email) || e.entity_name || who, did: ["could not sign in: wrong password"] };
     case "auth.second_factor_failed":
-      return { who: str(d.email) || who, did: ["entered a wrong second-factor code"] };
+      return { who: str(d.email) || e.entity_name || who, did: ["entered a wrong second-factor code"] };
     case "auth.lockout":
-      return { who: str(d.email) || who, did: ["was locked out after too many failed sign-ins"] };
+      return { who: str(d.email) || e.entity_name || who, did: ["was locked out after too many failed sign-ins"] };
     case "auth.login_refused":
       return {
-        who: str(d.email) || who,
+        who: str(d.email) || e.entity_name || who,
         did: [
           d.reason === "sso_no_group"
             ? "was refused at sign-in: in none of the mapped groups"
@@ -155,7 +201,24 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     case "user.deactivate":
       return did("disabled ", thing);
     case "user.delete":
-      return did("deleted the account of ", str(d.email) || "someone");
+      // Entries written before addresses were left out of the log name it.
+      return did("deleted the account of ", str(d.email) || "someone who had done no work here");
+    case "user.erase":
+      return did("erased the personal data of an account");
+    case "user.personal_data_export":
+      return d.own
+        ? did("took the file of what is held about them")
+        : did("took the file of what is held about ", thing.length ? thing : "an account");
+    case "organization.delete":
+      return did(`deleted the organization ${str(d.name)} with ${plural(list(d.projects).length, "project")}`);
+    case "retention.set":
+      return did("set how long data is kept: ", retentionPeriods(d.to));
+    case "retention.sweep":
+      return did(
+        `removed ${retentionRemoved(d.removed)} past the retention period of ${plural(Number(d.days) || 0, "day")}`,
+        d.class === "backup" || !thing.length ? "" : " from ",
+        d.class === "backup" ? "" : thing,
+      );
     case "user.password_reset":
       return did("reset the password of ", thing, d.unlocked ? " and lifted its lock" : "");
     case "api_token.create":

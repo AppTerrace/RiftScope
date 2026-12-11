@@ -401,6 +401,31 @@ describe("a finding a person works on", () => {
     await waitFor(() => expect(panel.queryByRole("link", { name: "order-8.png" })).not.toBeInTheDocument());
   });
 
+  it("asks for a text file to be masked only where that was ticked, and never for a picture", async () => {
+    const { sent } = serve(finding(), []);
+    renderPage(TESTER);
+    const panel = within(await screen.findByRole("region", { name: "Attachments" }));
+    const mask = await panel.findByRole("checkbox", { name: "Mask secrets and personal data before storing" });
+    expect(mask).not.toBeChecked();
+    expect(panel.getByText(/A file is kept as it is/)).toBeInTheDocument();
+
+    // Not ticked: sent as it is, with nothing said of masking.
+    await userEvent.upload(panel.getByLabelText("File to attach"), new File(["a"], "plain.txt", { type: "text/plain" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect((nth(sent, 0).body as FormData).get("mask")).toBeNull();
+
+    await userEvent.click(mask);
+    expect(panel.queryByText(/A file is kept as it is/)).not.toBeInTheDocument();
+    await userEvent.upload(panel.getByLabelText("File to attach"), new File(["{}"], "traffic.har", { type: "" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect((nth(sent, 1).body as FormData).get("mask")).toBe("true");
+
+    // A picture cannot be masked by the server: it is not asked to.
+    await userEvent.upload(panel.getByLabelText("File to attach"), new File(["x"], "screen.png", { type: "image/png" }));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect((nth(sent, 2).body as FormData).get("mask")).toBeNull();
+  });
+
   it("rates with CVSS 3.1: the server scores the vector the builder makes", async () => {
     const { sent } = serve(finding());
     renderPage(TESTER);

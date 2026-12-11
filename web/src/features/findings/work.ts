@@ -33,7 +33,13 @@ export interface FindingAttachment {
   uploaded_by_name: string;
   /** The retest by hand it is evidence of; null for the finding's own. */
   retest_id?: string | null;
+  /** In the answer to an upload that asked for masking: how many values
+   *  were masked before the file was stored. */
+  masked?: number | null;
 }
+
+/** The kinds of file the server can mask at upload: text, and a HAR. */
+export const canBeMasked = (filename: string): boolean => /\.(txt|log|md|har)$/i.test(filename);
 
 /** What the API accepts as an attachment, for the file chooser. The server
  *  decides by what the file holds. */

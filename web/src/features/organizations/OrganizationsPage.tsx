@@ -175,6 +175,7 @@ export function OrganizationsPage() {
             projects={projects.data ? projectsOf(opened.id) : undefined}
             people={users.data ? peopleOf(opened.id) : undefined}
             canManage={canManage}
+            canDelete={canManage && can("projects:delete")}
             onSaved={() => open(null)}
           />
         )}
@@ -190,17 +191,39 @@ function OrganizationPanel({
   projects,
   people,
   canManage,
+  canDelete,
   onSaved,
 }: {
   org: Organization;
   projects: Project[] | undefined;
   people: UserRow[] | undefined;
   canManage: boolean;
+  canDelete: boolean;
   onSaved: () => void;
 }) {
   const qc = useQueryClient();
   const [name, setName] = useState(org.name);
   const [notes, setNotes] = useState(org.notes);
+  // Deleting: asked for first, then the name is typed.
+  const [deleting, setDeleting] = useState(false);
+  const [typed, setTyped] = useState("");
+  const remove = useMutation({
+    mutationFn: () =>
+      api.post<{ projects: number; erased_accounts_unpinned: number }>(`/organizations/${org.id}/delete`, {
+        confirm: typed.trim(),
+      }),
+    onSuccess: (done) => {
+      qc.invalidateQueries({ queryKey: ["organizations"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      qc.invalidateQueries({ queryKey: ["users"] });
+      qc.invalidateQueries({ queryKey: ENTITLEMENTS_KEY });
+      toast(`${org.name} deleted`, {
+        tone: "success",
+        description: `With ${plural(done.projects, "project")}. Its authorization records are kept.`,
+      });
+      onSaved();
+    },
+  });
   const changed: Partial<Organization> = {
     ...(name.trim() !== org.name ? { name: name.trim() } : {}),
     ...(notes !== org.notes ? { notes } : {}),
@@ -311,6 +334,78 @@ function OrganizationPanel({
           </form>
         ) : (
           org.notes && <p className="text-sm whitespace-pre-wrap text-fg-muted">{org.notes}</p>
+        )}
+
+        {canDelete && (
+          <section aria-label="Delete organization" className="space-y-3 border-t border-border pt-3">
+            {!deleting ? (
+              <Button size="sm" variant="danger" onClick={() => setDeleting(true)}>
+                Delete organization…
+              </Button>
+            ) : (
+              <form
+                className="space-y-3"
+                onSubmit={(e: FormEvent) => {
+                  e.preventDefault();
+                  if (typed.trim() === org.name) remove.mutate();
+                }}
+              >
+                <Field
+                  id="delete-org-confirm"
+                  label={`Type ${org.name} to delete it`}
+                  tip={
+                    <>
+                      <p>
+                        The organization goes with every project of it: targets, scans, findings, reports and
+                        the rest, as deleting each project removes them. This cannot be taken back.
+                      </p>
+                      <p>
+                        Kept: each project&apos;s authorization record with its signed documents, and the audit
+                        log.
+                      </p>
+                      <p>
+                        Refused while a scan of one of its projects runs, and while an account is still pinned
+                        to it: erase each such account, or change its organization, first.
+                      </p>
+                    </>
+                  }
+                >
+                  <Input
+                    id="delete-org-confirm"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={typed}
+                    onChange={(e) => setTyped(e.target.value)}
+                  />
+                </Field>
+                {remove.isError && (
+                  <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
+                    {(remove.error as ApiError).message}
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    variant="danger"
+                    disabled={typed.trim() !== org.name}
+                    loading={remove.isPending}
+                  >
+                    Delete {org.name} and {projects ? plural(projects.length, "project") : "its projects"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setDeleting(false);
+                      setTyped("");
+                    }}
+                  >
+                    Keep it
+                  </Button>
+                </div>
+              </form>
+            )}
+          </section>
         )}
       </div>
     </DialogContent>

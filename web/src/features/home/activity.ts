@@ -2,6 +2,7 @@ import { PROPOSAL_KIND } from "@/features/approvals/items";
 import { FINDING_STATUS, REPORT_KIND, SCAN_PROFILE } from "@/lib/labels";
 import { scanPath, targetPath } from "@/lib/nav";
 import type { AuditEntry, FindingStatus, ReportKind, ScanProfile, ScanRow } from "@/lib/types";
+import { actorLabel } from "@/features/audit/actor";
 import type { AgentKind } from "@/lib/types_ext";
 import { capitalize, fmt, plural, scanName } from "./format";
 
@@ -58,7 +59,8 @@ export function describeAudit(e: AuditEntry, ctx: ActivityContext): string | nul
 }
 
 function sentence(e: AuditEntry, ctx: ActivityContext): string | null {
-  const who = e.actor_email ? ctx.person(e.actor_email) : "RiftScope";
+  // An account that is gone has no address any more: still a person's doing.
+  const who = e.actor_email ? ctx.person(e.actor_email) : actorLabel(e) || "RiftScope";
   const where = ctx.target(e.target_id);
   const of = where ? ` of ${where}` : "";
   const on = where ? ` on ${where}` : "";
