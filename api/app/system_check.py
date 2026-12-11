@@ -858,6 +858,58 @@ def _second_factor(db: Session) -> Check:
     )
 
 
+def _retention(db: Session) -> Check:
+    """Whether anything is ever removed: the periods an administrator set
+    per class of data, and what is past them now (app/retention.py)."""
+    from app import retention
+
+    label = "Data retention"
+    held = retention.periods(db)
+    request_log = get_settings().scan_request_log_days
+    log_line = (
+        f"The request log is kept {request_log} day(s) after a scan ends."
+        if request_log > 0
+        else "The request log is kept for good (RS_SCAN_REQUEST_LOG_DAYS=0)."
+    )
+    if not held.any:
+        return Check(
+            "retention",
+            label,
+            WARNING,
+            "No retention period is set: the proof of findings, reports, findings and AI "
+            f"logs of closed projects are kept for good. {log_line}",
+            "Set periods under Admin → Data retention, from what your contracts and the law "
+            "ask for. Nothing is removed for a day after a period is set, and what is "
+            "removed is written to the audit log.",
+        )
+    names = {
+        retention.PROOF: "proof",
+        retention.REPORT: "reports",
+        retention.FINDING: "findings",
+        retention.AI_LOG: "AI logs",
+    }
+    set_ = ", ".join(
+        f"{names[kind]} {held.days(kind)} day(s)" if held.days(kind) else f"{names[kind]} kept"
+        for kind in retention.CLASSES
+    )
+    waiting = sum(sum(counts.values()) for counts in retention.due(db, held).values())
+    in_force = held.in_force_at()
+    now = datetime.now(UTC)
+    when = (
+        f" The periods were changed and are acted on from {in_force:%Y-%m-%d %H:%M} UTC."
+        if in_force is not None and now < in_force
+        else ""
+    )
+    return Check(
+        "retention",
+        label,
+        OK,
+        f"After a project is closed (AI logs: after they were written): {set_}. "
+        f"{waiting} record(s) are past their period and go at the next hourly sweep.{when} "
+        f"{log_line}",
+    )
+
+
 def one_firm(db: Session) -> Check:
     """The deployment rule that one installation serves one testing firm
     (docs/adr/0018-access-control.md), with what the installation itself
@@ -1197,6 +1249,7 @@ def run(db: Session) -> dict[str, Any]:
         _database_role(db),
         _second_factor(db),
         one_firm(db),
+        _retention(db),
         _address(),
         _disk(),
     ]

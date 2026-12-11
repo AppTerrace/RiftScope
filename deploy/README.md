@@ -706,6 +706,15 @@ Scans may run meanwhile: the dump is one consistent moment, and a scan running
 at that moment is restored as one that was interrupted. Run it on a schedule
 (cron) and copy the directory off the host.
 
+`RS_BACKUP_KEEP_DAYS=<days>` in the script's environment makes it remove,
+after a good backup, the backups it made more than that many days ago from
+the same directory (default 0: every backup is kept). Which ones is written
+to the installation's audit log first; if that cannot be written, nothing is
+removed and the script ends with status 4, the new backup made. Only
+directories named `riftscope-<UTC time>` that hold a `MANIFEST` are touched.
+A value that is not a number ends the script with status 2 before anything
+is done. Copies kept off the host are yours to remove.
+
 For the offline or the Coolify stack, say how the stack is addressed:
 
 ```bash

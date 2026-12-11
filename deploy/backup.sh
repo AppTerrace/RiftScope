@@ -37,11 +37,28 @@
 #
 # Scans may run while it is taken: pg_dump reads one consistent moment. A
 # scan running at that moment is restored as one that was interrupted.
+#
+# How long backups are kept: RS_BACKUP_KEEP_DAYS (default 0: for good). With a
+# number of days, once the new backup is made and has opened again, the
+# backups in <directory> that this script made more than that many days ago
+# are removed. Which ones is written to the installation's audit log first
+# (action retention.sweep, class backup), and nothing is removed where that
+# could not be written: the script then ends with status 4, the new backup
+# made and the old ones still there. Only directories named as this script
+# names them, holding a MANIFEST, are touched, by the time in their name.
+# Copies kept elsewhere are yours to remove.
 set -eu
 
 COMPOSE=${RS_COMPOSE:-docker compose}
 root=backups
 plain=no
+keep_days=${RS_BACKUP_KEEP_DAYS:-0}
+case "$keep_days" in
+'' | *[!0-9]*)
+    echo "RS_BACKUP_KEEP_DAYS must be a number of days (0 keeps every backup)" >&2
+    exit 2
+    ;;
+esac
 for arg in "$@"; do
     case "$arg" in
     --plain) plain=yes ;;
@@ -134,3 +151,32 @@ if [ "$plain" = yes ]; then
 else
     echo "Encrypted under the data key $key. Keep RS_DATA_KEY (and RS_SECRET_KEY) with it, somewhere else: without the key this backup cannot be opened."
 fi
+
+# ── Backups past their period ────────────────────────────────────────────────
+[ "$keep_days" -gt 0 ] || exit 0
+before=$(($(date -u +%s) - keep_days * 86400))
+# GNU and BusyBox date read "@seconds"; BSD date reads "-r seconds".
+cutoff=$(date -u -d "@$before" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -r "$before" +%Y%m%dT%H%M%SZ)
+old=""
+for dir in "$root"/riftscope-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$dir/MANIFEST" ] || continue
+    [ "$dir" != "$out" ] || continue
+    name=${dir##*/}
+    # The names sort as their times do.
+    if expr "x${name#riftscope-}" \< "x$cutoff" >/dev/null; then
+        old="$old $name"
+    fi
+done
+if [ -z "$old" ]; then
+    echo "No backup in $root is older than $keep_days day(s)."
+    exit 0
+fi
+# shellcheck disable=SC2086  # the names hold no spaces: the pattern above
+if ! $COMPOSE exec -T api python -m app.retention backups-removed --days "$keep_days" $old; then
+    echo "The backup was made. Backups older than $keep_days day(s) were NOT removed: the removal could not be written to the audit log." >&2
+    exit 4
+fi
+for name in $old; do
+    rm -rf -- "${root:?}/$name"
+    echo "Removed $root/$name (older than $keep_days day(s))"
+done

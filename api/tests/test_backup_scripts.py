@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
@@ -140,8 +141,8 @@ def _run(stack, script: str, *args: str, **more: str) -> subprocess.CompletedPro
     )
 
 
-def _backup(stack, *args: str) -> Path:
-    done = _run(stack, "backup.sh", str(stack["tmp"] / "backups"), *args)
+def _backup(stack, *args: str, **more: str) -> Path:
+    done = _run(stack, "backup.sh", str(stack["tmp"] / "backups"), *args, **more)
     assert done.returncode == 0, done.stdout + done.stderr
     (made,) = [p for p in (stack["tmp"] / "backups").iterdir() if p not in stack.get("seen", [])]
     stack.setdefault("seen", []).append(made)
@@ -270,3 +271,117 @@ def test_a_dump_that_fails_is_not_passed_off_as_a_backup(stack) -> None:
     the backup."""
     done = _run(stack, "backup.sh", str(stack["tmp"] / "backups"), POSTGRES_DB="no_such_database")
     assert done.returncode != 0
+
+
+# ── Backups past their period (RS_BACKUP_KEEP_DAYS) ──────────────────────────
+
+
+def _earlier_backups(stack) -> dict[str, Path]:
+    """What a backup directory holds after some years: backups this script
+    made, and things that only look like them."""
+    root = stack["tmp"] / "backups"
+    root.mkdir(exist_ok=True)
+    recent = (datetime.now(UTC) - timedelta(days=3)).strftime("riftscope-%Y%m%dT%H%M%SZ")
+    made = {
+        "old": root / "riftscope-20200101T000000Z",
+        "older": root / "riftscope-20190615T120000Z",
+        "recent": root / recent,
+        "no_manifest": root / "riftscope-20200202T000000Z",
+        "other_name": root / "riftscope-20200303T000000Z-keep",
+        "elsewhere": stack["tmp"] / "elsewhere",
+    }
+    for name, path in made.items():
+        path.mkdir()
+        (path / "database.dump.enc").write_bytes(b"x")
+        if name != "no_manifest":
+            (path / "MANIFEST").write_text("taken_at=then\n")
+    # A link named as a backup is, to what it points at, not this script's.
+    made["link"] = root / "riftscope-20200404T000000Z"
+    made["link"].symlink_to(made["elsewhere"], target_is_directory=True)
+    stack.setdefault("seen", []).extend(made.values())
+    return made
+
+
+def _with_an_audit_log(stack) -> None:
+    """The audit log's table, in the stand-in's database."""
+    from sqlalchemy import create_engine
+
+    from app.models import AuditLog
+
+    engine = create_engine(stack["env"]["RS_DATABASE_URL"])
+    try:
+        AuditLog.__table__.create(engine)
+    finally:
+        engine.dispose()
+
+
+def test_backups_are_kept_for_good_unless_a_period_is_set(stack) -> None:
+    earlier = _earlier_backups(stack)
+    _backup(stack)
+    _backup(stack, RS_BACKUP_KEEP_DAYS="0")
+    assert all(path.exists() for path in earlier.values())
+
+
+def test_backups_past_their_period_go_and_the_audit_log_says_which(stack) -> None:
+    earlier = _earlier_backups(stack)
+    _with_an_audit_log(stack)
+    made = _backup(stack, RS_BACKUP_KEEP_DAYS="30")
+    gone = {name for name, path in earlier.items() if not path.exists()}
+    assert gone == {"old", "older"}
+    # What the link pointed at is where it was, and so is the backup just made.
+    assert (earlier["elsewhere"] / "MANIFEST").exists() and (made / "MANIFEST").exists()
+    with _database(stack["name"]) as db:
+        rows = db.execute(
+            "SELECT action, entity_type, entity_id, actor_id, details FROM audit_log"
+        ).fetchall()
+    assert rows == [
+        (
+            "retention.sweep",
+            "system",
+            "backups",
+            None,
+            {
+                "class": "backup",
+                "days": 30,
+                "removed": {"backups": 2},
+                "names": ["riftscope-20190615T120000Z", "riftscope-20200101T000000Z"],
+            },
+        )
+    ]
+    # Nothing left to remove: nothing more is written.
+    done = _run(stack, "backup.sh", str(stack["tmp"] / "backups"), RS_BACKUP_KEEP_DAYS="30")
+    assert done.returncode == 0 and "No backup in" in done.stdout
+    with _database(stack["name"]) as db:
+        assert db.execute("SELECT count(*) FROM audit_log").fetchone() == (1,)
+
+
+def test_nothing_is_removed_where_the_removal_could_not_be_written_down(stack) -> None:
+    earlier = _earlier_backups(stack)  # and no audit log in this database
+    done = _run(stack, "backup.sh", str(stack["tmp"] / "backups"), RS_BACKUP_KEEP_DAYS="30")
+    assert done.returncode == 4, done.stdout + done.stderr
+    assert "were NOT removed" in done.stderr
+    assert all(path.exists() for path in earlier.values())
+    # The backup itself was made.
+    new = [p for p in (stack["tmp"] / "backups").iterdir() if p not in stack["seen"]]
+    assert len(new) == 1 and (new[0] / "MANIFEST").exists()
+
+
+@pytest.mark.parametrize("days", ["soon", "-1", "3 days", "1.5"])
+def test_a_period_that_is_no_number_of_days_makes_no_backup(stack, days) -> None:
+    done = _run(stack, "backup.sh", str(stack["tmp"] / "backups"), RS_BACKUP_KEEP_DAYS=days)
+    assert done.returncode == 2 and "RS_BACKUP_KEEP_DAYS" in done.stderr
+    assert not (stack["tmp"] / "backups").exists()
+
+
+def test_the_command_that_writes_it_down_takes_only_this_script_s_names() -> None:
+    from app import retention
+
+    for argv in (
+        ["backups-removed", "--days", "0", "riftscope-20200101T000000Z"],
+        ["backups-removed", "--days", "30", "../../etc"],
+        ["backups-removed", "--days", "30", "riftscope-20200101T000000Z", "x"],
+        ["backups-removed", "--days", "30"],
+    ):
+        with pytest.raises(SystemExit) as refused:
+            retention.main(argv)
+        assert refused.value.code == 2

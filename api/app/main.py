@@ -42,6 +42,7 @@ from app.routers import (
     oidc,
     organizations,
     pentests,
+    privacy,
     projects,
     report_identity,
     report_writing,
@@ -352,6 +353,7 @@ def create_app() -> FastAPI:
         agent_access.router,
         ask.router,
         sample.router,
+        privacy.router,
     ):
         app.include_router(r, prefix="/api")
     return app

@@ -10,6 +10,9 @@ Once an hour (``JOBS``):
     (``app/trackers/service.py``);
   - the audit chain is verified and, where the log has grown or a day has
     passed, a checkpoint of it is signed (``app/audit_checkpoints.py``).
+  - proof, reports, findings and AI logs past the retention period set for
+    their class are removed, and what was removed is written to the audit
+    log (``app/retention.py``); nothing where no period is set.
 
 Once a minute (``MINUTE_JOBS``), because it is cheap and worth doing promptly:
   - a finding closed in RiftScope gets its "closed" comment on the external issue;
@@ -135,10 +138,19 @@ def _audit_checkpoint(db: Session) -> dict[str, Any]:
     return audit_checkpoints.sweep(db)
 
 
+def _retention(db: Session) -> dict[str, int]:
+    """Remove what is past the retention period an administrator set for
+    its class (app/retention.py). Nothing where none is set."""
+    from app import retention
+
+    return retention.sweep(db)
+
+
 Job = Callable[[Session], Any]
 JOBS: dict[str, Job] = {
     "audit_checkpoint": _audit_checkpoint,
     "request_log_retention": _request_log_retention,
+    "retention": _retention,
     "risk_acceptance": _risk_acceptance,
     "suppression_expiry": _suppression_expiry,
     "tracker_sync": _tracker_sync,
