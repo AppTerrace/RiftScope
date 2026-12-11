@@ -115,6 +115,11 @@ class Framework:
     key: str
     label: str  # as a report names it, with the version it was read from
     short: str  # in a badge or a table cell
+    # The version of the standard the controls below were read from: for a
+    # regulator's rules, the instruments by number and year. Stored with each
+    # control a finding is mapped to (app/mappings.py), so that a later
+    # version under the same key does not restate an older finding.
+    version: str = ""
     # Applies to findings on a mobile app only (and then stands in for ASVS).
     mobile: bool = False
     # For a regulator's rules: the instruments the controls are cited from —
@@ -144,15 +149,16 @@ _OJK = "https://ojk.go.id/id/regulasi/Documents/Pages"
 _BI = "https://www.bi.go.id/id/publikasi/peraturan/Documents"
 
 FRAMEWORKS: dict[str, Framework] = {
-    PCI: Framework(PCI, "PCI DSS v4.0.1", "PCI DSS"),
-    ISO: Framework(ISO, "ISO/IEC 27001:2022 Annex A", "ISO 27001"),
-    ASVS: Framework(ASVS, "OWASP ASVS 4.0.3", "ASVS"),
-    ASVS5: Framework(ASVS5, "OWASP ASVS 5.0.0", "ASVS 5.0"),
-    MASVS: Framework(MASVS, "OWASP MASVS 2.1", "MASVS", mobile=True),
+    PCI: Framework(PCI, "PCI DSS v4.0.1", "PCI DSS", version="4.0.1"),
+    ISO: Framework(ISO, "ISO/IEC 27001:2022 Annex A", "ISO 27001", version="2022"),
+    ASVS: Framework(ASVS, "OWASP ASVS 4.0.3", "ASVS", version="4.0.3"),
+    ASVS5: Framework(ASVS5, "OWASP ASVS 5.0.0", "ASVS 5.0", version="5.0.0"),
+    MASVS: Framework(MASVS, "OWASP MASVS 2.1", "MASVS", version="2.1", mobile=True),
     OJK: Framework(
         OJK,
         "OJK — commercial banks (POJK 11/POJK.03/2022, SEOJK 29/SEOJK.03/2022, POJK 21/2023)",
         "OJK",
+        version="POJK 11/2022, SEOJK 29/2022, POJK 21/2023",
         citation=(
             (
                 "POJK 11/POJK.03/2022 — Penyelenggaraan Teknologi Informasi oleh Bank Umum",
@@ -184,6 +190,7 @@ FRAMEWORKS: dict[str, Framework] = {
         "Bank Indonesia — payment system (PBI 2/2024, PADG 24/2024, PBI 23/6/PBI/2021, "
         "PBI 23/7/PBI/2021, PADG 32/2025, SNAP v1.0.2)",
         "BI",
+        version="PBI 2/2024, PADG 24/2024, PBI 23/6/2021, PBI 23/7/2021, PADG 32/2025, SNAP 1.0.2",
         citation=(
             (
                 "PBI 2/2024 — Keamanan Sistem Informasi dan Ketahanan Siber",
@@ -226,6 +233,7 @@ FRAMEWORKS: dict[str, Framework] = {
         PDP,
         "UU 27/2022 — Pelindungan Data Pribadi",
         "UU PDP",
+        version="UU 27/2022",
         citation=(
             (
                 "Undang-Undang Nomor 27 Tahun 2022 tentang Pelindungan Data Pribadi",
@@ -238,6 +246,7 @@ FRAMEWORKS: dict[str, Framework] = {
         BSSN,
         "BSSN — government electronic systems (Peraturan BSSN 4/2021, web applications)",
         "BSSN",
+        version="Peraturan BSSN 4/2021",
         citation=(
             (
                 "Peraturan BSSN Nomor 4 Tahun 2021 — Pedoman Manajemen Keamanan Informasi SPBE "

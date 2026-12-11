@@ -41,7 +41,7 @@ def me_out(user: User) -> MeOut:
 
 from datetime import UTC, datetime  # noqa: E402
 
-from app import compliance, top10  # noqa: E402
+from app import compliance, mappings, top10  # noqa: E402
 from app.models import (  # noqa: E402
     AuditLog,
     Authorization,
@@ -259,7 +259,7 @@ def finding_out(finding, viewer=None):
     ``GET /assignees``); leave it out for a caller already known to be staff."""
     from app import signoff, triage
     from app.enums import FindingStatus
-    from app.schemas import AssigneeOut, FindingOut, FindingTraceOut
+    from app.schemas import AssigneeOut, FindingMappingOut, FindingOut, FindingTraceOut
     from app.scoping import is_restricted
 
     order = {s: i for i, s in enumerate(FindingStatus)}
@@ -288,11 +288,12 @@ def finding_out(finding, viewer=None):
         signer = session.get(User, finding.signed_off_by)
         out.signed_off_by_name = (signer.name or signer.email) if signer is not None else ""
     target = session.get(Target, finding.target_id) if session is not None else None
-    filed = top10.shown(
-        finding.cwe,
-        finding.owasp_category,
-        api=target is not None and target.type == TargetType.API,
-    )
+    # What it is filed under, as on record (app/mappings.py); one never
+    # issued is read by today's tables, and its mappings say so.
+    api = target is not None and target.type == TargetType.API
+    issued = mappings.of(session, [finding.id])[finding.id] if session is not None else []
+    filed = mappings.shown(issued, finding, api=api)
+    out.mappings = [FindingMappingOut(**m) for m in mappings.listed(issued, finding, api=api)]
     out.owasp_2021 = filed.get(top10.Y2021, "")
     out.owasp_2025 = filed.get(top10.Y2025, "")
     out.owasp_api = filed.get(top10.API_2023, "")
@@ -439,7 +440,10 @@ def finding_row_out(
     assignee_name: str = "",
     found_by=None,
     last_seen_by=None,
+    issued=None,
 ):
+    """``issued``: the finding's mappings on record (app/mappings.py), where
+    the caller read them for the whole list."""
     from app import signoff, triage
     from app.schemas import FindingRowOut
 
@@ -459,7 +463,7 @@ def finding_row_out(
         cwe=finding.cwe,
         cve=finding.cve,
         owasp_category=finding.owasp_category,
-        owasp_2025=top10.shown(finding.cwe, finding.owasp_category).get(top10.Y2025, ""),
+        owasp_2025=mappings.shown(issued or [], finding, api=False).get(top10.Y2025, ""),
         endpoint=finding.endpoint,
         param=finding.param,
         engine=finding.engine,
@@ -552,6 +556,7 @@ def report_out(
         # Of what a download gets now (app/routers/reports.py).
         sha256=report.sha256 if released or not report.draft_sha256 else report.draft_sha256,
         digest_origin=report.digest_origin,
+        standards=report.standards,
         held=held,
         id=report.id,
         project_id=report.project_id,

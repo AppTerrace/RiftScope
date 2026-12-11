@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from fastapi import status as http
 from sqlalchemy import func, select
 
-from app import attachments, audit, cvss31, finding_text, signoff, triage
+from app import attachments, audit, cvss31, finding_text, mappings, signoff, triage
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import content_disposition
 from app.enums import Severity
@@ -158,6 +158,17 @@ def edit_finding_text(
         ip=client_ip(request),
         details={"changed": sorted(after), "before": before, "after": after},
     )
+    if {"cwe", "owasp_category"} & set(after):
+        # Its weakness or its category is another: it is filed again, and the
+        # audit log keeps what it was filed under (app/mappings.py).
+        refiled = mappings.reissue(db, finding, api=mappings.is_api(db, finding))
+        if refiled:
+            audit.record(
+                db,
+                actor=actor,
+                ip=client_ip(request),
+                **mappings.audit_event(finding, refiled, "edit"),
+            )
     db.commit()
     return finding_out(finding)
 

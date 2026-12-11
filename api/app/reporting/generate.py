@@ -56,6 +56,8 @@ class Rendered:
     snapshot: dict
     title: str
     finding_count: int
+    # Every standard and version the report used (app/mappings.py).
+    standards: list[dict] | None = None
     # The same document with "Draft" across every page: what is handed out
     # until a person releases the report. ``None`` for a data export.
     draft_body: bytes | None = None
@@ -270,4 +272,5 @@ def generate(
         title=firm_text.title_for(lang.value, kind.value, data["stats"]),
         finding_count=data["stats"]["total"],
         draft_body=draft_body,
+        standards=data.get("standards"),
     )

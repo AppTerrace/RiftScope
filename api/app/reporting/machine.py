@@ -41,8 +41,10 @@ def json_bytes(dataset: dict) -> bytes:
     requests and remediation), ``not_observed`` and ``leads``; ``coverage``
     and ``methodology`` (what was tested); ``identity`` (the testing firm),
     ``writing`` (what a person wrote, with who and when), ``testers``,
-    ``timeline``, ``totality`` (per target, whether its tests ran to the end)
-    and ``acceptances`` (who accepted which risk). Pictures are left out: a
+    ``timeline``, ``totality`` (per target, whether its tests ran to the end),
+    ``acceptances`` (who accepted which risk) and ``standards`` (every
+    standard and version the report used; each finding lists its own under
+    ``mappings``). Pictures are left out: a
     screenshot and the firm's logo are said to exist, with their type and
     size, and are in the PDF and Word reports."""
     lean = dict(dataset)
@@ -163,6 +165,9 @@ def sarif_bytes(dataset: dict) -> bytes:
                     "evidence_state": f.get("evidence_state", ""),
                     "signed_off": bool(f.get("signed_off_at")),
                     "signed_off_at": f.get("signed_off_at") or "",
+                    # Every mapping it was issued under, with the standard's
+                    # version and where each came from (app/mappings.py).
+                    "mappings": f.get("mappings", []),
                     "compliance": [
                         {"framework": c["framework_label"], "control": c["control"]}
                         for c in f.get("compliance", [])
@@ -177,5 +182,7 @@ def sarif_bytes(dataset: dict) -> bytes:
         version=dataset["meta"]["version"],
         information_uri="https://riftscope.local",
         automation_id=dataset["project"]["name"],
+        # Every standard and version the report used (app/mappings.py).
+        properties={"standards": dataset.get("standards", [])},
     )
     return json.dumps(doc, indent=2, ensure_ascii=False).encode("utf-8")

@@ -217,6 +217,60 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "{n} earlier entries are not listed here; the audit log holds them.",
         "id": "{n} entri yang lebih lama tidak dicantumkan di sini; log audit menyimpannya.",
     },
+    # Standards and versions (app/mappings.py).
+    "sec.standards": {"en": "Standards and versions", "id": "Standar dan versi"},
+    "n.standard.one": {"en": "{n} standard", "id": "{n} standar"},
+    "n.standard.many": {"en": "{n} standards", "id": "{n} standar"},
+    "std.text": {
+        "en": "Every standard this report refers to, in the version it used. A finding's "
+        "mapping says which item of a standard the finding bears on, as it was filed when "
+        "the finding was stored or last filed again. It does not say that the system meets "
+        "the standard.",
+        "id": "Setiap standar yang dirujuk laporan ini, dalam versi yang digunakan. Pemetaan "
+        "sebuah temuan menyatakan butir standar mana yang terkait dengan temuan itu, "
+        "sebagaimana dicatat saat temuan disimpan atau terakhir dicatat ulang. Pemetaan "
+        "tidak menyatakan bahwa sistem memenuhi standar tersebut.",
+    },
+    "std.col.standard": {"en": "Standard", "id": "Standar"},
+    "std.col.version": {"en": "Version", "id": "Versi"},
+    "std.col.findings": {"en": "Findings mapped", "id": "Temuan dipetakan"},
+    "std.col.source": {"en": "Source", "id": "Sumber"},
+    "std.counted_by": {
+        "en": "The Top 10 table of this report counts by this list.",
+        "id": "Tabel Top 10 laporan ini dihitung menurut daftar ini.",
+    },
+    "std.held_to": {
+        "en": "A framework this project is held to.",
+        "id": "Kerangka yang berlaku bagi proyek ini.",
+    },
+    "std.computed": {
+        "en": "{n} not on record: worked out when this report was generated",
+        "id": "{n} tidak tercatat: ditentukan saat laporan ini dibuat",
+    },
+    "std.retrieved": {"en": "read {date}", "id": "dibaca {date}"},
+    "std.digest": {
+        "en": "SHA-256 of the list as shipped: {digest}",
+        "id": "SHA-256 daftar sebagaimana disertakan: {digest}",
+    },
+    "std.as_of": {"en": "scores as of {date}", "id": "skor per {date}"},
+    "std.note.cwe": {
+        "en": "Identifiers as the checks and people filed them; no version of the CWE "
+        "list is shipped with this product.",
+        "id": "Pengenal sebagaimana dicatat oleh pemeriksaan dan orang; tidak ada versi "
+        "daftar CWE yang disertakan dalam produk ini.",
+    },
+    "std.note.epss": {
+        "en": "Scores as the feed gave them; the feed does not say which version of the "
+        "model scored them.",
+        "id": "Skor sebagaimana diberikan umpan data; umpan tidak menyebutkan versi model "
+        "yang menghitungnya.",
+    },
+    "std.note.owasp_wstg": {
+        "en": "The cases of the test coverage section. Which case a finding belongs to is "
+        "worked out when the report is generated, not stored.",
+        "id": "Kasus pada bagian cakupan pengujian. Kasus yang terkait dengan sebuah temuan "
+        "ditentukan saat laporan dibuat, tidak disimpan.",
+    },
     "tl.when": {"en": "When (UTC)", "id": "Waktu (UTC)"},
     "tl.what": {"en": "Event", "id": "Peristiwa"},
     "tl.who": {"en": "By", "id": "Oleh"},
@@ -530,3 +584,45 @@ def timeline_what(lang: str, entry: dict) -> str:
         fill["requests"] = f"{int(fill['requests']):,}"
     line = _t(lang, entry["key"], **fill)
     return f"{line} — {entry['target']}" if entry.get("target") else line
+
+
+# ── Standards and versions (app/mappings.py) ─────────────────────────────────
+
+
+def standards_rows(dataset: dict, lang: str) -> list[dict[str, str]]:
+    """A report's manifest as its table prints it, one row a standard and
+    version: the name with what it was used for, the version, how many
+    findings are mapped to it, and where it was read."""
+    from app.reporting.i18n import t
+
+    rows = []
+    for entry in dataset.get("standards") or []:
+        about = []
+        if entry.get("counted_by"):
+            about.append(t(lang, "std.counted_by"))
+        if entry.get("held_to"):
+            about.append(t(lang, "std.held_to"))
+        note = f"std.note.{entry.get('standard')}"
+        if note in STRINGS:
+            about.append(t(lang, note))
+        count = str(entry["findings"]) if "findings" in entry else "—"
+        if entry.get("computed"):
+            count += f" ({t(lang, 'std.computed', n=entry['computed'])})"
+        source = [str(entry.get("source") or "")]
+        if entry.get("retrieved"):
+            source.append(t(lang, "std.retrieved", date=entry["retrieved"]))
+        if entry.get("as_of"):
+            source.append(t(lang, "std.as_of", date=entry["as_of"]))
+        rows.append(
+            {
+                "title": str(entry.get("title") or entry.get("standard") or ""),
+                "about": " ".join(about),
+                "version": str(entry.get("version") or "") or "—",
+                "findings": count,
+                "source": " · ".join(part for part in source if part) or "—",
+                "digest": t(lang, "std.digest", digest=entry["sha256"])
+                if entry.get("sha256")
+                else "",
+            }
+        )
+    return rows

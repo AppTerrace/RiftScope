@@ -317,6 +317,10 @@ HUMAN_ONLY = {
     ("DELETE", "/api/targets/{target_id}/methodology/{item_id}"),
     # Releasing a report makes a draft what the client reads: a person's act.
     ("POST", "/api/reports/{report_id}/release"),
+    # Filing a project's findings again under the tables of the release in
+    # use changes what every later report says of them: a person asks, and
+    # the audit log names that person (app/routers/standards.py).
+    ("POST", "/api/projects/{project_id}/mappings/reissue"),
     # A text a report prints as written by a person, with that person's name.
     ("PUT", "/api/projects/{project_id}/report-texts/{section}/{lang}"),
     # Whether agents may connect at all: a switch a person sets (plan section 2).

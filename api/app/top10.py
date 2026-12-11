@@ -198,22 +198,50 @@ def category(cwe: str, owasp_category: str, edition: str) -> str:
     return from_cwe(cwe, Y2025) or CONTINUES_AS.get(kept or from_cwe(cwe, Y2021), "")
 
 
+# How a category was arrived at (app/mappings.py stores it with the
+# category): the finding's own stored category; OWASP's list of the CWEs
+# mapped to a category; the 2021 category as the 2025 list carries it on;
+# our own choice for the API list; what a person wrote.
+FILED, BY_CWE, CONTINUED, OURS, WRITTEN = "filed", "cwe", "continued", "ours", "person"
+
+
+def derived(cwe: str, owasp_category: str, *, api: bool = False) -> dict[str, tuple[str, str, str]]:
+    """The categories of :func:`shown`, each with how it was arrived at and
+    from what: ``{list: (category, how, basis)}``."""
+    written = (owasp_category or "").strip()
+    if written and not _CODE.search(written):
+        return {}
+    number = _number(cwe)
+    weakness = f"CWE-{number}" if number is not None else ""
+    out: dict[str, tuple[str, str, str]] = {}
+    kept = stored(owasp_category)
+    of_2021 = kept or from_cwe(cwe, Y2021)
+    if kept:
+        out[Y2021] = (kept, FILED, "")
+    elif of_2021:
+        out[Y2021] = (of_2021, BY_CWE, weakness)
+    year = _CODE.search(written)
+    if year and year.group(2) == Y2025 and f"{year.group(1).upper()}:{Y2025}" in categories(Y2025):
+        # A person wrote the 2025 category: it is what they wrote.
+        out[Y2025] = (f"{year.group(1).upper()}:{Y2025}", WRITTEN, "")
+    elif from_cwe(cwe, Y2025):
+        out[Y2025] = (from_cwe(cwe, Y2025), BY_CWE, weakness)
+    elif CONTINUES_AS.get(of_2021):
+        out[Y2025] = (CONTINUES_AS[of_2021], CONTINUED, of_2021)
+    if api and api_category(cwe):
+        ours = number in _API_OURS
+        out[API_2023] = (api_category(cwe), OURS if ours else BY_CWE, weakness)
+    return out
+
+
 def shown(cwe: str, owasp_category: str, *, api: bool = False) -> dict[str, str]:
     """The categories a finding is shown with: of 2021 and of 2025, and of
     the API list where ``api`` (its target is an API) — those there are. A
     finding filed under another list altogether (an app's, under the Mobile
     Top 10) is not read as the web lists'."""
-    written = (owasp_category or "").strip()
-    if written and not _CODE.search(written):
-        return {}
-    out = {edition: category(cwe, owasp_category, edition) for edition in EDITIONS}
-    year = _CODE.search(written)
-    if year and year.group(2) == Y2025 and f"{year.group(1).upper()}:{Y2025}" in categories(Y2025):
-        # A person wrote the 2025 category: it is what they wrote.
-        out[Y2025] = f"{year.group(1).upper()}:{Y2025}"
-    if api:
-        out[API_2023] = api_category(cwe)
-    return {key: code for key, code in out.items() if code}
+    return {
+        key: code for key, (code, _how, _basis) in derived(cwe, owasp_category, api=api).items()
+    }
 
 
 def api_category(cwe: str) -> str:

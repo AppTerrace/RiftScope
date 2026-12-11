@@ -49,7 +49,15 @@ from urllib.parse import parse_qsl, quote, urlsplit
 from sqlalchemy import ColumnElement, and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import audit, evidence_integrity, signoff, suppressions, target_identities, triage
+from app import (
+    audit,
+    evidence_integrity,
+    mappings,
+    signoff,
+    suppressions,
+    target_identities,
+    triage,
+)
 from app import flows as target_flows
 from app.ai import composer as ai_composer
 from app.ai import director as ai_director
@@ -4600,9 +4608,12 @@ def upsert_findings(
             .execution_options(populate_existing=True)
         ).all()
 
+    stored_on = db.get(Target, target_id)
+    api = stored_on is not None and stored_on.type == TargetType.API
     for n, existing, moved in resolved:
         owed: list[dict] = []
         suppressed = suggested = was_reopened = False
+        filed_as = (existing.cwe, existing.owasp_category) if existing is not None else None
         exploited = cve_feed.names_exploited(n.cve, known_exploited)
         try:
             with db.begin_nested():
@@ -4675,6 +4686,15 @@ def upsert_findings(
                 # by its text.
                 if finding.evidence_state != signoff.RECORDED:
                     finding.evidence_state = signoff.from_text(finding)
+                # Filed under the lists of today, on record; filed again only
+                # where this scan changed its weakness or its category
+                # (app/mappings.py).
+                if filed_as is None:
+                    mappings.issue(db, finding, api=api)
+                elif filed_as != (finding.cwe, finding.owasp_category):
+                    refiled = mappings.reissue(db, finding, api=api)
+                    if refiled:
+                        owed.append(mappings.audit_event(finding, refiled, "scan", scan_id))
         except Exception as e:
             if report is None:
                 raise

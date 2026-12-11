@@ -21,6 +21,7 @@ from app import (
     entitlements,
     evidence_integrity,
     finding_text,
+    mappings,
     notify,
     sarif,
     signoff,
@@ -37,6 +38,7 @@ from app.enums import (
     ResolutionStack,
     ScanEngine,
     Severity,
+    TargetType,
 )
 from app.findings_scope import latest_run, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
@@ -187,6 +189,7 @@ def _rows(db: DbSession, findings: list[Finding], *, ordered: bool = False) -> l
     apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
     names = _assignee_names(db, findings)
     runs = _runs_of(db, findings)
+    issued = mappings.of(db, [f.id for f in findings])
     out = [
         finding_row_out(
             f,
@@ -196,6 +199,7 @@ def _rows(db: DbSession, findings: list[Finding], *, ordered: bool = False) -> l
             assignee_name=names.get(f.assignee_id, "") if f.assignee_id else "",
             found_by=runs.get(f.first_scan_id) if f.first_scan_id else None,
             last_seen_by=runs.get(f.last_scan_id) if f.last_scan_id else None,
+            issued=issued.get(f.id),
         )
         for f in findings
     ]
@@ -592,7 +596,11 @@ def _sarif(
         else {}
     )
     document = sarif.build(
-        findings, targets, public_url=get_settings().public_url, min_severity=min_severity
+        findings,
+        targets,
+        public_url=get_settings().public_url,
+        min_severity=min_severity,
+        issued=mappings.of(db, [f.id for f in findings]),
     )
     # Findings taken away as a file: who took which, once an hour each.
     audit.record_read(
@@ -1086,6 +1094,8 @@ def create_manual_finding(
             pass
     else:
         signoff.refresh(db, [finding])
+    # Filed under the lists of today, on record (app/mappings.py).
+    mappings.issue(db, finding, api=target.type == TargetType.API)
     audit.record(
         db,
         actor=actor,

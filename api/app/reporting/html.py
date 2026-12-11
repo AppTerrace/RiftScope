@@ -1349,6 +1349,34 @@ def _timeline(dataset: dict, lang: str, num: str) -> str:
     )
 
 
+def _standards(dataset: dict, lang: str, num: str) -> str:
+    """Every standard and version the report used (app/mappings.py). Absent
+    from a report that used none."""
+    rows = firm_text.standards_rows(dataset, lang)
+    if not rows:
+        return ""
+    head = "".join(
+        f"<th>{_e(t(lang, key))}</th>"
+        for key in ("std.col.standard", "std.col.version", "std.col.findings", "std.col.source")
+    )
+    body = "".join(
+        f'<tr><td class="t">{_e(row["title"])}'
+        + (f'<div class="loc">{_e(row["about"])}</div>' if row["about"] else "")
+        + f'</td><td class="ref">{_e(row["version"])}</td><td>{_e(row["findings"])}</td>'
+        f'<td class="loc">{_e(row["source"])}'
+        + (f"<div>{_e(row['digest'])}</div>" if row["digest"] else "")
+        + "</td></tr>"
+        for row in rows
+    )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.standards"), _plural(lang, len(rows), "n.standard"))
+        + f'<p class="note">{_e(t(lang, "std.text"))}</p>'
+        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
 # ── finding detail (technical): the "ticket" ─────────────────────────────────
 
 _METHOD_LINE = re.compile(r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) ")
@@ -1862,6 +1890,10 @@ def _technical(dataset: dict, lang: str) -> str:
     events = (dataset.get("timeline") or {}).get("entries") or []
     if events:
         toc.append(("F", t(lang, "sec.timeline"), _plural(lang, len(events), "n.entry")))
+    if dataset.get("standards"):
+        toc.append(
+            ("G", t(lang, "sec.standards"), _plural(lang, len(dataset["standards"]), "n.standard"))
+        )
     details = "".join(_finding_detail(f, lang) for f in dataset["findings"]) or (
         f'<p class="muted">{_e(t(lang, "exec.clean"))}</p>'
     )
@@ -1896,6 +1928,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + _methodology(dataset, lang, "D")
         + _ojk_annex(dataset, lang, "E")
         + _timeline(dataset, lang, "F")
+        + _standards(dataset, lang, "G")
         + "</section></main>"
     )
 

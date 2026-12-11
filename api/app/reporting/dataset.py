@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, undefer
 from app import (
     compliance,
     evidence_integrity,
+    mappings,
     methodology,
     pentests,
     report_identity,
@@ -1077,6 +1078,8 @@ def build_dataset(
         else {}
     )
     idx = _resolution_index(db, {f.cwe for f in findings if f.cwe})
+    # What each finding was issued under, as on record (app/mappings.py).
+    issued = mappings.of(db, [f.id for f in findings])
     latest = latest_scans(db, {t.id for t in targets})
     apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
 
@@ -1102,8 +1105,12 @@ def build_dataset(
         d["known_exploited"] = f.known_exploited
         d["epss"] = _epss(exploitation, f.cve)
         # Its category of each edition of the Top 10, and of the API list on
-        # a target that is an API (app/top10.py).
-        d["owasp"] = top10.shown(f.cwe, f.owasp_category, api=api_by_id.get(f.target_id, False))
+        # a target that is an API: what it was issued under, not what today's
+        # tables would make of it (app/mappings.py). With every mapping it
+        # has, the version of each standard and where each came from.
+        on_api = api_by_id.get(f.target_id, False)
+        d["owasp"] = mappings.shown(issued[f.id], f, api=on_api)
+        d["mappings"] = mappings.listed(issued[f.id], f, api=on_api)
         # What stands behind it, who vouched for it, and — for a finding of
         # the body — why the report is held back from release, if it is
         # (app/signoff.py, app/reporting/release.py).
@@ -1162,6 +1169,14 @@ def build_dataset(
         # held to, and titled in the report's language.
         row["compliance"] = compliance.resolve(row["compliance"], lang, frameworks=frameworks)
         row["compliance_text"] = compliance.short_of(row["compliance"])
+        # Each control with the version of its framework it was approved
+        # under (app/mappings.py).
+        versions = {(m["standard"], m["item"]): m["version"] for m in row["mappings"]}
+        for ref in row["compliance"]:
+            fw = compliance.FRAMEWORKS.get(ref["framework"])
+            ref["version"] = versions.get(
+                (ref["framework"], ref["control"]), fw.version if fw else ""
+            )
 
     stats = _stats(current)
     stats["risk_rating"] = _risk_rating(stats)
@@ -1275,4 +1290,7 @@ def build_dataset(
         db, targets, latest, data["coverage"]["targets"], data["methodology"]
     )
     data["acceptances"] = firm.acceptances(db, current)
+    # Every standard and version this report used (app/mappings.py); stored
+    # on the report when it is generated.
+    data["standards"] = mappings.manifest(data)
     return data

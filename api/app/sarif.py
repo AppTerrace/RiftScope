@@ -30,9 +30,9 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from app import triage
-from app.enums import FindingStatus, Severity
-from app.models import Finding, Target
+from app import mappings, triage
+from app.enums import FindingStatus, Severity, TargetType
+from app.models import Finding, FindingMapping, Target
 
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 VERSION = "2.1.0"
@@ -95,8 +95,10 @@ def document(
     version: str = "",
     information_uri: str = "",
     automation_id: str = "",
+    properties: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The SARIF document around ``rules`` and ``results``."""
+    """The SARIF document around ``rules`` and ``results``. ``properties``:
+    the run's own property bag (a report's standards manifest)."""
     run: dict[str, Any] = {
         "tool": {
             "driver": {
@@ -110,6 +112,8 @@ def document(
     if automation_id:
         run["automationDetails"] = {"id": automation_id}
     run["results"] = results
+    if properties:
+        run["properties"] = properties
     return {"$schema": SCHEMA, "version": VERSION, "runs": [run]}
 
 
@@ -139,10 +143,12 @@ def build(
     version: str = "",
     public_url: str = "",
     min_severity: Severity = Severity.INFO,
+    issued: dict[Any, list[FindingMapping]] | None = None,
 ) -> dict[str, Any]:
     """The SARIF document for ``findings`` (``targets``: id -> target).
     ``public_url`` is where the web app is served, for a link to each
-    finding; ``min_severity`` leaves out what is below it."""
+    finding; ``min_severity`` leaves out what is below it. ``issued``: each
+    finding's mappings on record (app/mappings.py)."""
     floor = _ORDER.index(min_severity)
     rules: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
@@ -204,6 +210,13 @@ def build(
                 "cwe": f.cwe,
                 "cve": f.cve or "",
                 "owasp": f.owasp_category or "",
+                # Every mapping it was issued under, with the standard's
+                # version and where each came from (app/mappings.py).
+                "mappings": mappings.listed(
+                    (issued or {}).get(f.id, []),
+                    f,
+                    api=target is not None and target.type == TargetType.API,
+                ),
                 "target": target.hostname if target is not None else "",
                 "timesSeen": f.times_seen,
                 "lastSeen": f.last_seen_at.isoformat() if f.last_seen_at else "",

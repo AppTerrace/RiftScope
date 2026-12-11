@@ -23,7 +23,8 @@ them into one zip:
   ``04-coverage/``         the coverage matrix per target, with each mark a
                            person made
   ``05-findings/``         the tracker; each finding with its history from
-                           the audit log and its proof
+                           the audit log, its proof and the mappings it was
+                           issued under; the standards and versions used
   ``06-reports/``          the newest report of each kind, as generated
   ``07-audit-log/``        the project's audit entries with their hashes
 
@@ -541,6 +542,9 @@ def _coverage_and_findings(
                 "feed_matched_at",
                 "created_at",
                 "compliance",
+                # Every mapping it was issued under: the standard, its
+                # version, the item and where it came from (app/mappings.py).
+                "mappings",
                 # What stands behind it and who vouched for it
                 # (app/signoff.py); ``awaiting`` says what holds a report
                 # with it back from release, if anything.
@@ -587,6 +591,9 @@ def _coverage_and_findings(
             ext = "png" if "png" in str(shot.get("content_type")) else "jpg"
             pack.add(f"05-findings/{ref}.{ext}", base64.b64decode(shot["data"]))
     pack.json("05-findings/findings.json", index)
+    # Every standard and version the findings here are mapped to, with where
+    # each list was read and the digest of the file shipped (app/mappings.py).
+    pack.json("05-findings/standards.json", dataset.get("standards") or [])
     # What an engine reported without being sure and nobody has looked at
     # (triage.is_lead): on record, and not among the findings.
     leads = dataset.get("leads") or []
@@ -666,6 +673,9 @@ def _reports(db: Session, pack: _Pack, project: Project, who: _People) -> dict[s
                 "matches_record": evidence_integrity.file_intact(data.data, report.sha256),
                 "released": report.released_at is not None,
                 "manifest": signed,
+                # The standards and versions it was issued under, as stored
+                # when it was generated (null: generated before that was).
+                "standards": report.standards,
             }
         )
     pack.json(

@@ -822,10 +822,12 @@ _STRINGS: dict[str, dict[str, str]] = {
         "id": "Matriks cakupan per target, dengan setiap tanda yang dibuat orang",
     },
     "pack.part.findings": {
-        "en": "The tracker; each finding with its history from the audit log and the "
-        "request and answer kept as its proof",
-        "id": "Tracker; setiap temuan dengan riwayatnya dari log audit serta permintaan dan "
-        "jawaban yang disimpan sebagai buktinya",
+        "en": "The tracker; each finding with its history from the audit log, the "
+        "request and answer kept as its proof, and the mappings it was issued under; the "
+        "standards and versions used",
+        "id": "Tracker; setiap temuan dengan riwayatnya dari log audit, permintaan dan "
+        "jawaban yang disimpan sebagai buktinya, serta pemetaan saat temuan dicatat; standar "
+        "dan versi yang digunakan",
     },
     "pack.part.reports": {
         "en": "The newest report of each kind, as it was generated",

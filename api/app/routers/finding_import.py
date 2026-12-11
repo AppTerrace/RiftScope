@@ -28,9 +28,18 @@ from fastapi import status as http
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_, or_, select
 
-from app import audit, evidence_integrity, finding_text, imports, signoff, triage, uploads
+from app import (
+    audit,
+    evidence_integrity,
+    finding_text,
+    imports,
+    mappings,
+    signoff,
+    triage,
+    uploads,
+)
 from app.deps import DbSession, client_ip, require
-from app.enums import FindingStatus, ScanEngine
+from app.enums import FindingStatus, ScanEngine, TargetType
 from app.imports.common import Item, host_of
 from app.models import Finding, FindingExchange, Target, User
 from app.rbac import Permission
@@ -235,6 +244,7 @@ def _import(
         db.flush()
         _keep_exchanges(db, finding, item, tool)
         signoff.refresh(db, [finding])
+        mappings.issue(db, finding, api=target.type == TargetType.API)
         out.imported += 1
         example(out.imported_examples, item, finding_id=finding.id)
 

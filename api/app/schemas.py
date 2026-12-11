@@ -1587,6 +1587,39 @@ class FindingEpssOut(BaseModel):
     stale_after_days: int = 30
 
 
+class FindingMappingOut(BaseModel):
+    """One mapping a finding was issued under (app/mappings.py)."""
+
+    standard: str
+    version: str
+    item: str
+    # filed, cwe, continued, ours, person, ai_approved, migration; or
+    # computed: not on record, worked out from today's tables.
+    origin: str
+    basis: str = ""
+    issued_at: str = ""
+
+
+class MappingMoveOut(BaseModel):
+    """One finding today's tables file otherwise than it is on record."""
+
+    id: _uuid.UUID
+    title: str
+    before: list[str]
+    after: list[str]
+
+
+class MappingDriftOut(BaseModel):
+    """What today's mapping tables would move in a project, or did."""
+
+    findings: int = 0
+    moved: int = 0
+    # Findings with no mapping on record that today's tables give one.
+    never_issued: int = 0
+    # The first hundred of ``moved``.
+    moves: list[MappingMoveOut] = []
+
+
 class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -1607,6 +1640,9 @@ class FindingOut(BaseModel):
     owasp_2021: str = ""
     owasp_2025: str = ""
     owasp_api: str = ""
+    # Every mapping it was issued under, with the standard's version and
+    # where each came from (app/mappings.py).
+    mappings: list[FindingMappingOut] = []
     cwe: str
     cve: str
     endpoint: str
@@ -2385,6 +2421,9 @@ class ReportOut(BaseModel):
     # digests, hashed at an upgrade). "" where there is none.
     sha256: str = ""
     digest_origin: str = ""
+    # Every standard and version the report used (app/mappings.py); null for
+    # a report generated before that was recorded.
+    standards: list[dict[str, Any]] | None = None
     # What holds a draft back from release, as it was generated
     # (app/reporting/release.py): how many findings of its body nobody had
     # signed off, and how many had nothing on record behind them;

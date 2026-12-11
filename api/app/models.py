@@ -1222,6 +1222,35 @@ class Finding(TimestampMixin, Base):
         return self.person_cvss3_score if self.person_cvss3_vector else self.cvss_score
 
 
+class FindingMapping(Base):
+    """One mapping a finding was issued under: an item of one version of a
+    standard, and where it came from (app/mappings.py). Written when the
+    finding is filed and when its own weakness or category changes; a change
+    to a mapping table does not move it."""
+
+    __tablename__ = "finding_mappings"
+    __table_args__ = (
+        UniqueConstraint("finding_id", "standard", "version", "item", name="uq_finding_mapping"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # ``owasp_top10``, ``owasp_api_top10``, or a framework of app/compliance.py.
+    standard: Mapped[str] = mapped_column(String(32), nullable=False)
+    # ``2021``, ``4.0.1``; a regulator's instruments by number and year.
+    version: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    # ``A03:2021``, ``API5:2023``, a control's identifier.
+    item: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Where it came from: how it was arrived at, and from what.
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    basis: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    issued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class FindingAttachment(Base):
     """A file a person attached to a finding as evidence: a screenshot, a
     document, a recording of traffic. Stored as the project's documents are
@@ -1910,6 +1939,10 @@ class Report(TimestampMixin, Base):
     data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
     # {finding_id: {status, severity, priority, title}} at generation time.
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # The standards manifest: every standard and version the report was
+    # issued under, with where each list was read (app/mappings.py). Null on
+    # a report generated before that was recorded.
+    standards: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
     finding_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # The targets the report was narrowed to, as [{id, hostname}] at generation
     # time (kept by value: a target can be renamed or deleted later). Empty means

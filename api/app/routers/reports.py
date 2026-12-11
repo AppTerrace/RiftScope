@@ -241,6 +241,7 @@ def create_report(
         size=len(rendered.body),
         data=rendered.body,
         snapshot=rendered.snapshot,
+        standards=rendered.standards,
         finding_count=rendered.finding_count,
         scope_targets=[{"id": str(t.id), "hostname": t.hostname} for t in targets or []],
         base_report_id=base.id if base else None,

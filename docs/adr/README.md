@@ -22,3 +22,4 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 | [0011](0011-evidence-integrity.md) | Stored evidence and stored reports carry a digest; evidence also the time it was sent, and it is kept when newer evidence arrives | accepted |
 | [0012](0012-audit-checkpoints.md) | The audit log is checkpointed with a signature, a released report has a signed manifest, and the application can have a database role that cannot rewrite the log | accepted |
 | [0013](0013-evidence-gate.md) | A finding records what stands behind it and who signed it off, and a report is not released without both | accepted |
+| [0014](0014-traceability.md) | A finding keeps the mappings it was issued under, and a stored report says which standards and versions it used | accepted |

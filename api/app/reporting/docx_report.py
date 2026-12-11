@@ -1770,6 +1770,35 @@ def _testers(ctx: _Ctx, dataset: dict) -> None:
     )
 
 
+def _standards(ctx: _Ctx, dataset: dict) -> None:
+    """Every standard and version the report used (app/mappings.py)."""
+    doc, lang = ctx.doc, ctx.lang
+    rows = firm_text.standards_rows(dataset, lang)
+    if not rows:
+        return
+    _heading(ctx, t(lang, "sec.standards"))
+    _body(doc, t(lang, "std.text"), after=6)
+    _plain_table(
+        ctx,
+        [W - 6300, 900, 1700, 3700],
+        [
+            t(lang, "std.col.standard"),
+            t(lang, "std.col.version"),
+            t(lang, "std.col.findings"),
+            t(lang, "std.col.source"),
+        ],
+        [
+            [
+                "\n".join(part for part in (row["title"], row["about"]) if part),
+                row["version"],
+                row["findings"],
+                "\n".join(part for part in (row["source"], row["digest"]) if part),
+            ]
+            for row in rows
+        ],
+    )
+
+
 def _timeline(ctx: _Ctx, dataset: dict) -> None:
     """What was done and when, from the audit log, one line an event."""
     doc, lang = ctx.doc, ctx.lang
@@ -1938,6 +1967,7 @@ def render_docx(
         _written_section(ctx, dataset, "conclusion")
         _methodology_tables(ctx, dataset)
         _timeline(ctx, dataset)
+        _standards(ctx, dataset)
     elif kind == "delta":
         d = delta or {}
         net = d.get("net_change", 0)

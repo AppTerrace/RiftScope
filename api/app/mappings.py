@@ -1,0 +1,429 @@
+"""The mappings a finding was issued under, and the standards a report used.
+
+A finding is read against published lists: the OWASP Top 10 of 2021 and of
+2025, the API Security Top 10 of 2023, and the controls of the frameworks a
+project is held to. Until this module those were worked out each time a
+finding was shown, from the tables of the release that showed it: a changed
+table refiled every old finding, and nothing said so.
+
+Now each mapping is a row (``finding_mappings``): the standard, its version,
+the item, and where it came from — how it was arrived at, and from what.
+
+- It is written when the finding is filed (:func:`issue`), under the tables
+  of that day.
+- It is written again when the finding's own weakness or category changes
+  (:func:`reissue`): a person edited it, or a scan filed it anew. The audit
+  log keeps what it was.
+- A change to a mapping table moves nothing. A person who wants a project's
+  findings read under today's tables asks for it (:func:`reissue` again, per
+  finding, from the route in app/routers/standards.py), and the audit log
+  says which findings moved, from what to what.
+- The controls a person approved are stored with the version of the
+  framework they were approved under (:func:`set_controls`).
+
+A finding with no Top 10 row at all was never issued (it was stored by
+something that does not go through here): what is shown for it is worked out
+from today's tables and marked ``computed`` wherever it is exported, and a
+report's manifest counts such findings.
+
+A stored report carries a manifest (:func:`manifest`): every standard and
+version it used, where each list was read and when, and the digest of the
+vendored file. What is not versioned here is said there, not guessed: no
+version of the CWE list is vendored, and the feed does not say which EPSS
+model scored a CVE.
+
+docs/adr/0014-traceability.md has the decision.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from functools import cache
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import compliance, top10
+from app.enums import TargetType
+from app.models import Finding, FindingMapping, Target
+
+TOP10, API_TOP10 = "owasp_top10", "owasp_api_top10"
+CWE, CVSS, EPSS, WSTG = "cwe", "cvss", "epss", "owasp_wstg"
+
+# A list of app/top10.py, as a mapping names it: (standard, version).
+LISTS: dict[str, tuple[str, str]] = {
+    top10.Y2021: (TOP10, "2021"),
+    top10.Y2025: (TOP10, "2025"),
+    top10.API_2023: (API_TOP10, "2023"),
+}
+_KEY = {named: key for key, named in LISTS.items()}
+
+# Where a mapping came from, beside those of app/top10.py (the finding's own
+# stored category, OWASP's list of CWEs, the 2021 category carried on, our
+# choice for the API list, what a person wrote).
+APPROVED = "person"  # a control a person approved
+PROPOSED = "ai_approved"  # a control a model proposed and a person approved
+MIGRATION = "migration"  # derived when the table was introduced
+COMPUTED = "computed"  # not on record: worked out when shown. Never stored.
+
+ORIGINS = (
+    top10.FILED,
+    top10.BY_CWE,
+    top10.CONTINUED,
+    top10.OURS,
+    top10.WRITTEN,
+    PROPOSED,
+    MIGRATION,
+)
+
+
+def is_api(db: Session, finding: Finding) -> bool:
+    target = db.get(Target, finding.target_id)
+    return target is not None and target.type == TargetType.API
+
+
+def _lists(finding: Finding, api: bool) -> dict[tuple[str, str], tuple[str, str, str]]:
+    """The Top 10 mappings of ``finding`` under today's tables:
+    ``{(standard, version): (item, origin, basis)}``."""
+    typed = finding.is_manual and not getattr(finding, "source_tool", "")
+    out = {}
+    for key, (item, how, basis) in top10.derived(
+        finding.cwe, finding.owasp_category, api=api
+    ).items():
+        # The stored category of a finding a person typed is what they wrote.
+        origin = top10.WRITTEN if typed and how == top10.FILED else how
+        out[LISTS[key]] = (item, origin, basis)
+    return out
+
+
+def _rows(db: Session, finding_id: uuid.UUID) -> list[FindingMapping]:
+    return list(db.scalars(select(FindingMapping).where(FindingMapping.finding_id == finding_id)))
+
+
+def _said(rows: Iterable[tuple[str, str, str]]) -> list[str]:
+    return sorted(" ".join(part for part in row if part) for row in rows)
+
+
+def issue(db: Session, finding: Finding, *, api: bool) -> None:
+    """File ``finding`` under each list it is not filed under yet, by today's
+    tables. What is on record stays as it is."""
+    db.flush()
+    have = {(m.standard, m.version) for m in _rows(db, finding.id)}
+    now = datetime.now(UTC)
+    for (standard, version), (item, origin, basis) in _lists(finding, api).items():
+        if (standard, version) not in have:
+            db.add(
+                FindingMapping(
+                    finding_id=finding.id,
+                    standard=standard,
+                    version=version,
+                    item=item,
+                    origin=origin,
+                    basis=basis,
+                    issued_at=now,
+                )
+            )
+    db.flush()
+
+
+def reissue(db: Session, finding: Finding, *, api: bool, dry_run: bool = False) -> dict | None:
+    """File ``finding`` again under today's tables. Returns what moved, as an
+    audit entry says it (``{"before": [...], "after": [...]}``), or ``None``
+    where nothing did. The caller records it and commits."""
+    db.flush()
+    rows = [m for m in _rows(db, finding.id) if (m.standard, m.version) in _KEY]
+    want = _lists(finding, api)
+    before = {(m.standard, m.version): m.item for m in rows}
+    after = {named: value[0] for named, value in want.items()}
+    if before == after:
+        return None
+    moved = {
+        "before": _said((s, v, i) for (s, v), i in before.items()),
+        "after": _said((s, v, i) for (s, v), i in after.items()),
+    }
+    if dry_run:
+        return moved
+    now = datetime.now(UTC)
+    for m in rows:
+        if after.get((m.standard, m.version)) != m.item:
+            db.delete(m)
+    db.flush()
+    for (standard, version), (item, origin, basis) in want.items():
+        if before.get((standard, version)) != item:
+            db.add(
+                FindingMapping(
+                    finding_id=finding.id,
+                    standard=standard,
+                    version=version,
+                    item=item,
+                    origin=origin,
+                    basis=basis,
+                    issued_at=now,
+                )
+            )
+    db.flush()
+    return moved
+
+
+def audit_event(
+    finding: Finding, moved: dict, why: str, scan_id: uuid.UUID | None = None
+) -> dict[str, Any]:
+    """The audit entry of a finding filed again, as ``audit.record`` takes it
+    (without the actor): what it was filed under, what it is filed under
+    now, and why — ``scan`` (a scan changed its weakness or category),
+    ``edit`` (a person did), ``tables`` (a person asked for today's tables)."""
+    return {
+        "action": "finding.mappings",
+        "entity_type": "finding",
+        "entity_id": finding.id,
+        "project_id": finding.project_id,
+        "target_id": finding.target_id,
+        "details": {
+            **moved,
+            "why": why,
+            **({"scan_id": str(scan_id)} if scan_id else {}),
+        },
+    }
+
+
+def set_controls(db: Session, finding: Finding, origin: str = APPROVED, basis: str = "") -> None:
+    """Store the controls ``finding`` bears on (``finding.compliance``, as a
+    person approved them) with the version of each framework today. A control
+    that stays approved keeps the version it was approved under. ``basis``:
+    what the person approved (a model's proposal, by its id)."""
+    db.flush()
+    rows = [m for m in _rows(db, finding.id) if (m.standard, m.version) not in _KEY]
+    wanted: dict[tuple[str, str], None] = {}
+    for ref in finding.compliance if isinstance(finding.compliance, list) else []:
+        if isinstance(ref, dict) and ref.get("framework") and ref.get("control"):
+            wanted[(str(ref["framework"])[:32], str(ref["control"])[:64])] = None
+    kept = set()
+    for m in rows:
+        if (m.standard, m.item) in wanted:
+            kept.add((m.standard, m.item))
+        else:
+            db.delete(m)
+    now = datetime.now(UTC)
+    for framework, control in wanted:
+        if (framework, control) in kept:
+            continue
+        fw = compliance.FRAMEWORKS.get(framework)
+        db.add(
+            FindingMapping(
+                finding_id=finding.id,
+                standard=framework,
+                version=fw.version if fw else "",
+                item=control,
+                origin=origin,
+                basis=basis[:64],
+                issued_at=now,
+            )
+        )
+    db.flush()
+
+
+def of(db: Session, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, list[FindingMapping]]:
+    """The mappings on record of each finding, in one query."""
+    wanted = list(ids)
+    out: dict[uuid.UUID, list[FindingMapping]] = {i: [] for i in wanted}
+    if not wanted:
+        return out
+    rows = db.scalars(
+        select(FindingMapping)
+        .where(FindingMapping.finding_id.in_(wanted))
+        .order_by(FindingMapping.standard, FindingMapping.version, FindingMapping.item)
+    )
+    for m in rows:
+        out[m.finding_id].append(m)
+    return out
+
+
+def issued(rows: Iterable[FindingMapping]) -> bool:
+    """Whether a finding was ever filed under a list (app/top10.py)."""
+    return any((m.standard, m.version) in _KEY for m in rows)
+
+
+def shown(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> dict[str, str]:
+    """The categories ``finding`` is shown with, as :func:`app.top10.shown`
+    gives them: those on record; for a finding never issued, those of today's
+    tables. The API list's is shown on a target that is an API."""
+    kept = list(rows)
+    if not issued(kept):
+        return top10.shown(finding.cwe, finding.owasp_category, api=api)
+    out = {}
+    for m in kept:
+        key = _KEY.get((m.standard, m.version))
+        if key is not None and (key != top10.API_2023 or api):
+            out[key] = m.item
+    return {key: out[key] for key in LISTS if key in out}
+
+
+def listed(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> list[dict[str, str]]:
+    """Every mapping of ``finding`` as an export carries it: the standard, the
+    version, the item, where it came from and when it was issued."""
+    kept = list(rows)
+    out = [
+        {
+            "standard": m.standard,
+            "version": m.version,
+            "item": m.item,
+            "origin": m.origin,
+            "basis": m.basis,
+            "issued_at": m.issued_at.isoformat() if m.issued_at else "",
+        }
+        for m in kept
+        if (m.standard, m.version) not in _KEY
+        or _KEY[(m.standard, m.version)] != top10.API_2023
+        or api
+    ]
+    if not issued(kept):
+        out += [
+            {
+                "standard": LISTS[key][0],
+                "version": LISTS[key][1],
+                "item": item,
+                "origin": COMPUTED,
+                "basis": basis,
+                "issued_at": "",
+            }
+            for key, (item, _how, basis) in top10.derived(
+                finding.cwe, finding.owasp_category, api=api
+            ).items()
+        ]
+    return sorted(out, key=lambda m: (m["standard"], m["version"], m["item"]))
+
+
+# ── A report's manifest ──────────────────────────────────────────────────────
+
+
+@cache
+def _file_digest(key: str) -> str:
+    path = top10._DATA / top10._FILES[key]
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _list_entry(key: str) -> dict[str, Any]:
+    document = top10.document(key)
+    standard, version = LISTS[key]
+    return {
+        "standard": standard,
+        "version": version,
+        "title": str(document.get("standard", "")),
+        "source": str(document.get("published_at") or document.get("source") or ""),
+        "retrieved": str(document.get("retrieved", "")),
+        "file": f"app/standards/{top10._FILES[key]}",
+        "sha256": _file_digest(key),
+    }
+
+
+def _framework_entry(standard: str, version: str) -> dict[str, Any]:
+    fw = compliance.FRAMEWORKS.get(standard)
+    if fw is None:
+        return {"standard": standard, "version": version, "title": standard}
+    # A control approved under an older version is named by that version.
+    title = fw.label if version == fw.version else f"{fw.short} ({version})"
+    entry: dict[str, Any] = {"standard": standard, "version": version, "title": title}
+    if fw.citation:
+        entry["source"] = fw.citation[0][1]
+    return entry
+
+
+def manifest(dataset: dict) -> list[dict[str, Any]]:
+    """Every standard and version a report used: the lists and frameworks
+    its findings are mapped to, the list its table counts by, the versions of
+    the ratings its findings carry, and the testing guide its coverage section
+    follows. ``findings``: how many of the report's findings are mapped to the
+    entry on record; ``computed``: how many were never issued and were worked
+    out from today's tables."""
+    rows = [
+        *dataset.get("findings", []),
+        *dataset.get("not_observed", []),
+        *dataset.get("leads", []),
+    ]
+    counted_by = LISTS.get(str((dataset.get("owasp_top10") or {}).get("edition") or ""))
+    entries: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def entry(standard: str, version: str) -> dict[str, Any]:
+        if (standard, version) not in entries:
+            key = _KEY.get((standard, version))
+            made = _list_entry(key) if key else _framework_entry(standard, version)
+            entries[(standard, version)] = {**made, "findings": 0, "computed": 0}
+        return entries[(standard, version)]
+
+    if counted_by:
+        entry(*counted_by)["counted_by"] = True
+    for key in dataset.get("compliance_frameworks") or []:
+        fw = compliance.FRAMEWORKS.get(str(key))
+        if fw is not None:
+            entry(fw.key, fw.version)["held_to"] = True
+    ratings = {"3.0": 0, "3.1": 0, "4.0": 0}
+    with_cwe = scored = 0
+    scored_on: list[str] = []
+    for row in rows:
+        for m in row.get("mappings") or []:
+            made = entry(m["standard"], m["version"])
+            made["computed" if m["origin"] == COMPUTED else "findings"] += 1
+        for vector in (row.get("cvss3_vector"), row.get("cvss4_vector")):
+            version = str(vector or "")[5:8] if str(vector or "").startswith("CVSS:") else ""
+            if version in ratings:
+                ratings[version] += 1
+        with_cwe += bool(row.get("cwe"))
+        epss = row.get("epss")
+        if isinstance(epss, dict) and epss.get("known"):
+            scored += 1
+            if epss.get("scored_on"):
+                scored_on.append(str(epss["scored_on"]))
+    out = sorted(entries.values(), key=lambda e: (e["standard"], e["version"]))
+    for version, count in ratings.items():
+        if count:
+            out.append(
+                {
+                    "standard": CVSS,
+                    "version": version,
+                    "title": f"CVSS v{version}",
+                    "source": "https://www.first.org/cvss/",
+                    "findings": count,
+                }
+            )
+    if with_cwe:
+        out.append(
+            {
+                "standard": CWE,
+                "version": "",
+                "title": "CWE",
+                "source": "https://cwe.mitre.org/",
+                "findings": with_cwe,
+                "note": "Identifiers as the checks and people filed them; no version of "
+                "the CWE list is vendored.",
+            }
+        )
+    if scored:
+        out.append(
+            {
+                "standard": EPSS,
+                "version": "",
+                "title": "EPSS",
+                "source": "https://www.first.org/epss/",
+                "findings": scored,
+                "as_of": max(scored_on) if scored_on else "",
+                "note": "Scores as the feed gave them on the date shown; the feed does "
+                "not say which model version scored them.",
+            }
+        )
+    if dataset.get("methodology"):
+        out.append(
+            {
+                "standard": WSTG,
+                "version": "4.2",
+                "title": "OWASP Web Security Testing Guide v4.2",
+                # Where app/methodology.py read the guide's cases.
+                "source": "https://wstg.owasp.org/v4.2",
+                "note": "The cases of the coverage section. Which case a finding belongs "
+                "to is worked out when the report is generated, not stored.",
+            }
+        )
+    return out
