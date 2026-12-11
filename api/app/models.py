@@ -120,6 +120,14 @@ class User(TimestampMixin, Base):
     totp_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     totp_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
+    # The password was made for this account by someone else (the first
+    # administrator's, generated; one an administrator typed or had generated).
+    # Until its owner changes it, a session can do that and nothing else
+    # (app/deps.py; ASVS 5.0.0 V6.4.1).
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Bumped on password change / deactivation to revoke outstanding sessions.
     session_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

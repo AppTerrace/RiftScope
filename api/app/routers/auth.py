@@ -5,7 +5,7 @@ from sqlalchemy import case, func, or_, select, update
 
 from app import audit, federation, second_factor, totp
 from app.config import get_settings
-from app.deps import CurrentUser, DbSession, HumanOnly, SignedInUser, client_ip
+from app.deps import CurrentUser, DbSession, EnrolledUser, HumanOnly, SignedInUser, client_ip
 from app.models import User
 from app.schemas import (
     AuthConfigOut,
@@ -320,10 +320,15 @@ def change_password(
     body: PasswordChangeIn,
     request: Request,
     response: Response,
-    user: CurrentUser,
+    user: EnrolledUser,
     db: DbSession,
 ) -> None:
     """Change the signed-in person's own password.
+
+    The one thing an account can do while its password is one that was made
+    for it (``must_change_password``); the change lifts that. The new password
+    must then be another one: the same again would leave the password someone
+    else knows in place.
 
     A person only: an API token is not a session, and this route answers with
     one. Wrong guesses of the current password count towards the same lock as
@@ -334,7 +339,12 @@ def change_password(
     if not verify_password(body.current_password, user.password_hash):
         _record_failed_login(db, user, now, client_ip(request), during="password_change")
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
+    if body.new_password == body.current_password:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "The new password must differ from the current one"
+        )
     user.password_hash = hash_password(body.new_password)
+    user.must_change_password = False
     user.failed_logins = 0
     user.locked_until = None
     # Revoke every other session, then re-issue this one.

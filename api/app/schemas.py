@@ -90,6 +90,9 @@ class MeOut(UserOut):
     # The installation requires a second factor and this account has not set
     # one up: it can do nothing else until it has (app/second_factor.py).
     must_enrol_second_factor: bool = False
+    # The password was made for this account by someone else: it can do
+    # nothing but change it until it has (POST /api/auth/password).
+    must_change_password: bool = False
     recovery_codes_left: int = 0
 
 

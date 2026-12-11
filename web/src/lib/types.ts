@@ -22,6 +22,9 @@ export interface Me extends User {
   /** The installation requires a second factor and this account, which has a
    *  password, has none yet: it can do nothing else until it sets one up. */
   must_enrol_second_factor?: boolean;
+  /** The password was made for this account by someone else: it can do
+   *  nothing but change it until it has. */
+  must_change_password?: boolean;
   /** Unused recovery codes of the second factor. */
   recovery_codes_left?: number;
 }

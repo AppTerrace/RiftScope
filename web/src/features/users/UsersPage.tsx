@@ -800,7 +800,7 @@ function ResetPasswordForm({ user }: { user: UserRow }) {
     return (
       <DialogContent
         title={`New password for ${nameOf(user)}`}
-        description="Shown this once. Pass it on through a channel only they read; their sessions have ended."
+        description="Shown this once. Pass it on through a channel only they read; their sessions have ended. They are asked for a password of their own at the next sign-in."
         footer={
           <DialogClose asChild>
             <Button size="sm" variant="primary">
@@ -885,7 +885,9 @@ function CreateUserDialog({ ent }: { ent: EntitlementsView }) {
         tone: "success",
         description: [
           u.organization_name && `They see ${u.organization_name} only.`,
-          u.has_password ? "Share the password through a secure channel." : "They'll sign in with SSO.",
+          u.has_password
+            ? "Share the password through a secure channel. They choose their own at the first sign-in."
+            : "They'll sign in with SSO.",
         ]
           .filter(Boolean)
           .join(" "),

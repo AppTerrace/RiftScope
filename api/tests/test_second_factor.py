@@ -560,7 +560,7 @@ def test_the_rule_leaves_tokens_and_identity_provider_accounts_alone(
 def test_every_route_a_session_reaches_is_held_to_the_rule_but_enrolment() -> None:
     """A new route that took the signed-in user without the rule would be a
     way to work without the second factor the installation requires."""
-    from app.deps import get_current_user, get_signed_in_user
+    from app.deps import get_enrolled_user, get_signed_in_user
     from tests.test_api_tokens import _all_api_routes
 
     def uses(dependant, call) -> bool:
@@ -569,7 +569,8 @@ def test_every_route_a_session_reaches_is_held_to_the_rule_but_enrolment() -> No
     open_to_enrolling = {
         (method, route.path)
         for route in _all_api_routes()
-        if uses(route.dependant, get_signed_in_user) and not uses(route.dependant, get_current_user)
+        if uses(route.dependant, get_signed_in_user)
+        and not uses(route.dependant, get_enrolled_user)
         for method in route.methods
     }
     assert open_to_enrolling == {

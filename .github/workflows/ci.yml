@@ -143,6 +143,11 @@ jobs:
           curl -fsS -c jar -H 'X-RiftScope-CSRF: 1' -H 'Content-Type: application/json' \
             -d '{"email":"admin@riftscope.local","password":"ci-admin-password-123"}' \
             "$api/auth/login" > /dev/null
+          # The seeded password is changed before anything else can be done
+          # with the account; the session it answers with replaces the first.
+          curl -fsS -b jar -c jar -H 'X-RiftScope-CSRF: 1' -H 'Content-Type: application/json' \
+            -d '{"current_password":"ci-admin-password-123","new_password":"ci-admin-password-456"}' \
+            "$api/auth/password"
           for i in $(seq 1 90); do
             engines=$(curl -fsS -b jar "$api/system/apk-engines" || true)
             if echo "$engines" | jq -e '.mobsf.reachable == true and .jadx == true and .apktool == true' > /dev/null; then
@@ -220,7 +225,7 @@ jobs:
           # not come up, a script that throws, or a 5xx from the API.
           npm install --no-save --no-package-lock playwright@1.49.1
           npx playwright install --with-deps chromium
-          node .github/smoke-web/check_web.cjs http://localhost:8080 admin@riftscope.local ci-admin-password-123
+          node .github/smoke-web/check_web.cjs http://localhost:8080 admin@riftscope.local ci-admin-password-456
       - name: Tear down
         if: always()
         run: docker compose down -v

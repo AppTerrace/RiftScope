@@ -43,6 +43,11 @@ def _create(db: Session, password: str) -> User:
         name=s.admin_name,
         role=Role.ADMIN,
         password_hash=hash_password(password),
+        # A generated password was shown on a terminal; one from
+        # RS_ADMIN_PASSWORD stands in a file, or in the screen of the platform
+        # that generated it (Coolify). Either way its owner chooses another at
+        # the first sign-in.
+        must_change_password=True,
     )
     db.add(user)
     db.commit()
@@ -83,7 +88,7 @@ def seed_admin(db: Session) -> User | None:
     user = _create(db, password)
     log.warning(
         "Seeded admin %s with the password from RS_ADMIN_PASSWORD. Remove that setting "
-        "from the environment now, and change the password after the first sign-in",
+        "from the environment now; a new password is asked for at the first sign-in",
         user.email,
     )
     return user
@@ -118,8 +123,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Administrator: {user.email}")
     print(f"Password:      {password}")
     print(
-        "This is shown once and kept nowhere. Sign in, then change it "
-        "(the account menu, Change password)."
+        "This is shown once and kept nowhere. At the first sign-in you are asked "
+        "for a new password before anything else."
     )
     return 0
 

@@ -72,6 +72,11 @@ def login(email: str, password: str, timeout: float = 120.0) -> httpx.Client:
     r = c.post("/api/auth/login", json={"email": email, "password": password})
     if r.status_code != 200:
         raise SystemExit(f"login as {email} failed: {r.status_code} {r.text[:300]}")
+    if r.json().get("must_change_password"):
+        raise SystemExit(
+            f"{email} must choose a password first: sign in once in a browser, change it, "
+            "and give the new one here"
+        )
     return c
 
 

@@ -66,10 +66,12 @@ the installation's own machine (`deploy/README.md`).
    ```
 
    Sign in at your address with it as `admin@riftscope.local` (or
-   `RS_ADMIN_EMAIL`), then change it from the account menu. (If you set
-   `RS_ADMIN_PASSWORD` instead, the account was created with that password
-   when the stack started: remove the setting from `.env` again, and change
-   the password after signing in.)
+   `RS_ADMIN_EMAIL`). You are asked for a password of your own before
+   anything else. (If you set `RS_ADMIN_PASSWORD` instead, the account was
+   created with that password when the stack started: remove the setting
+   from `.env` again. That password, too, is changed at the first sign-in.)
+   The same holds for every account an administrator gives a password to,
+   and after **Reset password**: the person chooses their own first.
 
 ## Check the installation
 

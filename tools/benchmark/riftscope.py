@@ -48,6 +48,11 @@ class Api:
         r = self.http.post("/api/auth/login", json={"email": email, "password": password})
         if r.status_code != 200:
             raise Refused(f"sign-in as {email}: {r.status_code} {r.text[:200]}")
+        if r.json().get("must_change_password"):
+            raise Refused(
+                f"{email} must choose a password first: sign in once in a browser, "
+                "change it, and give the new one here"
+            )
 
     def call(self, method: str, path: str, *ok: int, **kw: Any) -> Any:
         r = self.http.request(method, path, **kw)

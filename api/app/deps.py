@@ -17,6 +17,9 @@ DbSession = Annotated[Session, Depends(get_db)]
 # The refusal a session gets everywhere while its account must still set up
 # a second factor; the web app shows the enrolment when it sees this code.
 SECOND_FACTOR_REQUIRED = "second_factor_required"
+# The same for an account whose password was made for it and not yet changed
+# by its owner; the web app shows the change of password.
+PASSWORD_CHANGE_REQUIRED = "password_change_required"  # noqa: S105  (a code, not a password)
 
 
 def get_signed_in_user(request: Request, db: DbSession) -> User:
@@ -45,17 +48,40 @@ def get_signed_in_user(request: Request, db: DbSession) -> User:
 SignedInUser = Annotated[User, Depends(get_signed_in_user)]
 
 
-def get_current_user(request: Request, user: SignedInUser) -> User:
+def get_enrolled_user(request: Request, user: SignedInUser) -> User:
     """The signed-in user, held to ``RS_REQUIRE_SECOND_FACTOR``: an account
     with a password and no second factor can do nothing until it sets one up.
     An API token is not a sign-in and is not held to it (a new one cannot be
-    made meanwhile: making one needs a session, which this refuses)."""
+    made meanwhile: making one needs a session, which this refuses).
+
+    Only the route that changes one's own password takes this directly;
+    everything else takes :func:`get_current_user`."""
     if api_tokens.request_token(request) is None and second_factor.must_enrol(user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             {
                 "code": SECOND_FACTOR_REQUIRED,
                 "message": "Set up a second factor first: this installation requires one",
+            },
+        )
+    return user
+
+
+EnrolledUser = Annotated[User, Depends(get_enrolled_user)]
+
+
+def get_current_user(request: Request, user: EnrolledUser) -> User:
+    """The signed-in user, held to both rules: the second factor (above), and
+    a password that was made for the account by someone else, which its
+    owner changes before anything else (``users.must_change_password``). An
+    API token made before keeps working, as it does while a second factor is
+    being set up; a new one needs a session, which this refuses."""
+    if api_tokens.request_token(request) is None and user.must_change_password:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {
+                "code": PASSWORD_CHANGE_REQUIRED,
+                "message": "Change your password first: the one you signed in with was set for you",
             },
         )
     return user

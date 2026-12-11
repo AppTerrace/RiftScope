@@ -78,6 +78,9 @@ def create_user(
         role=body.role,
         organization_id=_organization_for(db, body.role, body.organization_id),
         password_hash=hash_password(body.password) if body.password else None,
+        # A password an administrator typed for someone else is known to two
+        # people until its owner changes it.
+        must_change_password=bool(body.password),
     )
     db.add(user)
     try:
@@ -233,6 +236,7 @@ def reset_password(
     password = _new_password()
     was_locked = user.locked_until is not None and user.locked_until > datetime.now(UTC)
     user.password_hash = hash_password(password)
+    user.must_change_password = True
     user.failed_logins = 0
     user.locked_until = None
     user.session_version += 1

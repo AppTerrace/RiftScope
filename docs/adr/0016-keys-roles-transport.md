@@ -70,7 +70,7 @@ The standard the rows are held against is OWASP ASVS 5.0.0: V12.2.1 and V12.3.1 
 
 ## What this does not do
 
-- **The password is not changed at first sign-in.** The roadmap asks for it. It needs a mark on the user's record, which is a schema change outside the migrations approved so far. It waits for the owner's word; until then the guide and the command's own output say to change it.
+- ~~The password is not changed at first sign-in.~~ **Closed afterwards** (migration 0086, approved by the owner on 11 December 2026): `users.must_change_password` is set for the first administrator however the password was given, for an account an administrator types a password for, and by *Reset password*. While it is set, a session can change the password and nothing else, and the new password must be another one. Accounts that existed keep working as they are. What it still does not do: an initial password that is never used does not expire by time.
 - The scanner's role can still read the users table (it needs who requested a scan), which holds the Argon2 password hashes and the encrypted second-factor seeds, and the scanner holds the data key those seeds are under. Closing that needs a key the scanner is not given, or those columns moved out of its reach.
 - The scanner's role is the application's rights minus a list. A table added later is writable by it until the list names it. It was verified with one real scan run as that role, not with every kind of work the scanner does (APK analysis, design reading, schedules).
 - The listener's role can remove callback rows (it prunes old hits), so code that ran in it could hide a callback.

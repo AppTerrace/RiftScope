@@ -94,7 +94,9 @@ docker compose exec api python -m app.seed first-admin
 ```
 
 With a usable `RS_ADMIN_PASSWORD` in `.env` the account is created at the
-first boot instead: remove the setting afterwards and change the password.
+first boot instead: remove the setting afterwards. Either way the first
+sign-in asks for a password of your own before anything else, as does every
+account an administrator gives a password to.
 
 ## Local development
 

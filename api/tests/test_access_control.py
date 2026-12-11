@@ -196,6 +196,13 @@ def test_created_viewer_is_scoped_end_to_end(
 
     viewer = db.query(User).filter(User.email == "viewer@other.test").one()
     vc = _client_for(viewer)
+    # The password was typed by the administrator: the viewer chooses their own first.
+    assert vc.get("/api/projects").status_code == 403
+    r = vc.post(
+        "/api/auth/password",
+        json={"current_password": PASSWORD, "new_password": "the-viewers-own-password-1"},
+    )
+    assert r.status_code == 204, r.text
     assert [p["id"] for p in vc.get("/api/projects").json()] == [str(other_project.id)]
     assert vc.get("/api/auth/me").json()["organization_name"] == "Other Inc"
 

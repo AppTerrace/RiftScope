@@ -304,6 +304,17 @@ built before versions were released is in `README.md`, *Build phases*.
   `docker compose exec api python -m app.seed first-admin` creates it and
   shows a generated password once on your terminal. An installation that
   already has an administrator is not affected.
+- **A password that was made for an account is changed by its owner
+  first.** The first administrator's (generated, or from
+  `RS_ADMIN_PASSWORD`), one an administrator types when adding a person,
+  and one from **Reset password**: at the next sign-in the account can do
+  nothing but choose its own, which must be another one. Accounts that
+  exist keep working as they are. An API token made before keeps working.
+  **When upgrading**: a database migration (0086, one column on `users`;
+  `alembic downgrade 0085` takes it out again). A script of your own that
+  signs in as a freshly seeded administrator, or as an account it has just
+  made through the API, now has to change the password first
+  (`POST /api/auth/password`).
 - **The API description needs a sign-in.** `/api/docs` and
   `/api/openapi.json` answer 401 to a request without a session or an API
   token.

@@ -40,8 +40,8 @@ database stay internal.
    [§8](#8-keys-in-a-kmshsm)).
 3. Deploy. Coolify generates the session secret, database credentials and the
    first admin password (`SERVICE_*` magic variables) and shows them in its UI.
-   Sign in as `RS_ADMIN_EMAIL` with that generated password, and change it
-   from the account menu.
+   Sign in as `RS_ADMIN_EMAIL` with that generated password. You are asked
+   for a password of your own before anything else.
 
 The AI layer defaults to the built-in offline proposer; set `RS_AI_MODE` to
 `self_hosted` (with `RS_AI_BASE_URL`) or `anthropic` (with `RS_AI_API_KEY`) to use
