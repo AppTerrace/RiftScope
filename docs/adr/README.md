@@ -24,3 +24,4 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 | [0013](0013-evidence-gate.md) | A finding records what stands behind it and who signed it off, and a report is not released without both | accepted |
 | [0014](0014-traceability.md) | A finding keeps the mappings it was issued under, and a stored report says which standards and versions it used | accepted |
 | [0015](0015-ai-data-boundary.md) | Every call to a model goes through one boundary, and a request a model inside the installation declined stays inside | accepted |
+| [0016](0016-keys-roles-transport.md) | One key per purpose, a database account per process, and TLS the stack can end itself | accepted |

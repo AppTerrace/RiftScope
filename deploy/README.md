@@ -40,7 +40,8 @@ database stay internal.
    [§8](#8-keys-in-a-kmshsm)).
 3. Deploy. Coolify generates the session secret, database credentials and the
    first admin password (`SERVICE_*` magic variables) and shows them in its UI.
-   Sign in as `RS_ADMIN_EMAIL` with that generated password.
+   Sign in as `RS_ADMIN_EMAIL` with that generated password, and change it
+   from the account menu.
 
 The AI layer defaults to the built-in offline proposer; set `RS_AI_MODE` to
 `self_hosted` (with `RS_AI_BASE_URL`) or `anthropic` (with `RS_AI_API_KEY`) to use
@@ -111,8 +112,17 @@ cp deploy/offline.env.example deploy/offline.env
 You must set:
 
 - **`RS_SECRET_KEY`** — session signing secret. `openssl rand -hex 32`. The
-  API and the worker refuse to start on the placeholder from the example
-  file, and outside development on anything shorter than 32 characters.
+  API refuses to start on the placeholder from the example file, and outside
+  development on anything shorter than 32 characters.
+- **`RS_DATA_KEY`** — the key the secrets kept in the database are encrypted
+  under (targets' sign-ins, notification and tracker secrets, second-factor
+  seeds). `openssl rand -hex 32`, a value of its own. Optional in this stack,
+  where scans run inside the API process: unset, that key is derived from
+  `RS_SECRET_KEY` as before, and the system check says that one secret does
+  more than one job. Required where a separate worker runs
+  ([Running scans in a separate worker](#running-scans-in-a-separate-worker));
+  which process holds which key, and how a key is changed, is in
+  `docs/guide/install.md`, *Keys*.
 - **`RS_VENDOR_PUBLIC_KEY`** — the vendor Ed25519 **public** key (full PEM; two
   blocks while a key is rotated). The running system verifies every bundle and
   license against it. It **refuses to start** on a placeholder or on the
@@ -125,7 +135,8 @@ You must set:
 - **`RS_PUBLIC_URL`** / **`RS_COOKIE_SECURE`** — session cookies are marked
   Secure when the public URL is https; set `RS_COOKIE_SECURE` to `true` or
   `false` only to overrule that. A placeholder or short `RS_ADMIN_PASSWORD` is
-  not used: a password is generated and printed once instead.
+  not used, and no password is generated into the log: the api's log then
+  says that there is no administrator yet, and §4 says how to create one.
 
 `deploy/offline.env` holds secrets and is gitignored. Keep it `chmod 600`.
 
@@ -162,9 +173,19 @@ password is what stands between it and anything else on the compose network.
 docker compose -f deploy/docker-compose.offline.yml up -d
 ```
 
-The api container applies migrations, seeds the first admin + the resolution
-library, then serves. Reach the UI at `RS_PUBLIC_URL` (default
-`http://localhost:8080`). Sign in as the seeded admin.
+The api container applies migrations, seeds the resolution library, then
+serves. Reach the UI at `RS_PUBLIC_URL` (default `http://localhost:8080`).
+
+The first administrator is created from `RS_ADMIN_PASSWORD` when it holds a
+usable password (12 characters at least, not a placeholder): remove the
+setting again afterwards, and change the password after signing in. Without
+one, create the account by hand. The password is generated, shown once on
+your terminal and written nowhere, the log included:
+
+```bash
+docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml \
+  exec api python -m app.seed first-admin
+```
 
 Topology:
 
@@ -584,9 +605,12 @@ after single sign-on too.
   administrator, whom nobody else can reset, from the server's shell:
   `docker compose exec api python -m app.second_factor reset <email>`
   (written to the audit log too).
-- The factor's secret is encrypted with `RS_SECRET_KEY`. Changing the key
-  leaves recovery codes working and every app's codes refused until the
-  factor is reset.
+- The factor's secret is encrypted with the data key (`RS_DATA_KEY`; where
+  that is unset, a key derived from `RS_SECRET_KEY`). When the key is changed
+  with the earlier one listed in `RS_DATA_KEY_PREVIOUS`, the factors keep
+  working (`docs/guide/install.md`, *Keys*). Changed without that, recovery
+  codes still work and every app's codes are refused until the factor is
+  reset.
 
 **SAML.** RiftScope is the service provider: it sends the browser to the
 provider (HTTP-Redirect) and takes the provider's signed answer posted back
@@ -630,14 +654,15 @@ groups"`), and Entra ID only once its application is set to emit them.
 What an installation holds is in two places: the **database** (everything
 RiftScope records) and the **content volume** (uploaded Nuclei templates,
 content bundles, uploaded apps waiting for analysis). A third thing is not
-data and matters as much: **`RS_SECRET_KEY`**. It encrypts the stored
+data and matters as much: **the keys**. The data key (`RS_DATA_KEY`; where
+that is unset, the key derived from `RS_SECRET_KEY`) encrypts the stored
 credentials of targets, so a backup restored under another key has every
 target's login unreadable, and every second factor's codes refused (recovery
 codes still work). The key that signs the checkpoints of the audit log is
-derived from it too: under another key the earlier checkpoints are reported
-as not signed here, until their key's fingerprint is listed in
-`RS_AUDIT_CHECKPOINT_KEYS`. Keep the key with the backups, and not in the same
-place.
+derived from `RS_SECRET_KEY`: under another key the earlier checkpoints are
+reported as not signed here, until their key's fingerprint is listed in
+`RS_AUDIT_CHECKPOINT_KEYS`. Keep the keys with the backups, and not in the
+same place.
 
 ### Back up
 
@@ -663,8 +688,8 @@ RS_COMPOSE="docker compose --env-file deploy/offline.env -f deploy/docker-compos
 
 ### Restore
 
-Into a running stack whose `RS_SECRET_KEY` is the one the backup was taken
-under — the same installation, or a new one on another host:
+Into a running stack whose `RS_DATA_KEY` and `RS_SECRET_KEY` are the ones the
+backup was taken under — the same installation, or a new one on another host:
 
 ```bash
 deploy/restore.sh /srv/backups/riftscope-20261126T093516Z --yes
@@ -689,9 +714,11 @@ compose project (`-p`).
    and `riftscope-web:<version>`), or the new source and `docker compose build`.
    Air-gapped: `docker load` the new tarball (§2).
 4. `docker compose up -d`. The api applies the database migrations when it
-   starts; the worker starts beside it and, if it is first, is started again
-   once the schema is there. Scans that were running are marked *interrupted*
-   and what they had found is kept; scans waiting in the queue start afterwards.
+   starts, then makes the scanner's and the callback listener's database
+   accounts where their passwords are set; the worker starts beside it and,
+   if it is first, is started again once the schema and its account are
+   there. Scans that were running are marked *interrupted* and what they had
+   found is kept; scans waiting in the queue start afterwards.
 5. **Admin → System check**, and *About RiftScope* for the version and build.
 
 To go back: start the previous version's images and `deploy/restore.sh` the
@@ -715,15 +742,26 @@ To keep scans running across api restarts, run them in a second process:
 
 1. Set **`RS_SCAN_WORKER=external`** on the api. It then only queues approved
    scans; it never executes one.
-2. Start a worker from the same image with the same database settings:
-   `python -m app.worker`.
-   The root `compose.yaml` has it as the `worker` service, to copy.
+2. Start a worker from the same image: `python -m app.worker`. Give it the
+   database account made for it and not the API's: set
+   `RS_WORKER_DB_PASSWORD` for the api, which then makes the role
+   `riftscope_worker` when it starts, and put that role and password in the
+   worker's `RS_DATABASE_URL`. What the account cannot do is in
+   `docs/guide/install.md`, *Database accounts for the scanner and the
+   listener*. The root `compose.yaml` has it as the `worker` service, to copy.
 3. If you use Nuclei templates or content bundles, mount the **same content
    volume** (`RS_OFFLINE_DATA_DIR`) in both containers — the api stores what you
    upload, the worker reads it when it scans. The worker also needs the same
-   `RS_SECRET_KEY` (it decrypts stored target credentials) and the same network
-   reach to the authorized targets as the api had; the egress rules in
-   [Network posture](#network-posture) now apply to the worker's container.
+   **`RS_DATA_KEY`** as the api (it decrypts stored target credentials), and
+   `RS_OAST_KEY` where the callback listener is used. Do not give it
+   `RS_SECRET_KEY`: it works without, and code that ran in it could then not
+   sign anyone in; a worker that holds it says so in its log and in the
+   system check. Where the stack ran before with one secret, set
+   `RS_DATA_KEY` and run `python -m app.keys rotate` in the api's container
+   before the first scan (`docs/guide/install.md`, *Keys*). It needs the same
+   network reach to the authorized targets as the api had; the egress rules
+   in [Network posture](#network-posture) now apply to the worker's
+   container.
 4. If you switch **automatic updates** on (§6), the worker is the process that
    makes the scheduled check: give it the api's `RS_UPDATE_SERVER_URL` and
    `RS_AIR_GAPPED`, and a way out to the Update Server. With several workers,
@@ -908,9 +946,11 @@ Chromium for PDF reports; nothing is installed for this.
   | `off` | never tries the sandbox. `RS_RENDER_NO_SANDBOX=true`, the older switch, means the same. |
 
   Without the sandbox, a flaw in the browser is a flaw in that container —
-  which holds the database address and the secret key. Prefer the separate
-  worker (`RS_SCAN_WORKER=external`) for it, with `deploy/worker-egress.sh`
-  in place. **Admin → System check** says, for each process that starts a
+  which, where scans run inside the API process, holds the database's owner
+  account and every key. Prefer the separate worker
+  (`RS_SCAN_WORKER=external`) for it, with `deploy/worker-egress.sh` in
+  place: it holds the data key and a narrower database account, and not the
+  key that signs sessions. **Admin → System check** says, for each process that starts a
   browser, whether it starts and whether with its sandbox; so does
   `GET /api/system/checks`.
 - **Signing in.** A target whose login method is *Sign in with a browser*
@@ -1010,9 +1050,16 @@ docker compose --profile callback up -d
 | `RS_OAST_DNS_BIND_HOST` | `0.0.0.0` | Where the DNS responder binds. |
 
 - **It must be reachable from the targets**, not from the testers: put it on
-  the network the targets are on, and open that one port to them. It needs the
-  database and `RS_SECRET_KEY` (its tokens are signed with a key derived from
-  it), and no route to the targets itself.
+  the network the targets are on, and open that one port to them. It needs
+  the database and **`RS_OAST_KEY`** (its tokens are signed with it; the api
+  and the scanner hold the same value), and no route to the targets itself.
+  Give it nothing else: outside development it does not start if it finds
+  `RS_SECRET_KEY` or `RS_DATA_KEY` in its environment. Its database account
+  is `riftscope_callback`, which the api makes when
+  `RS_CALLBACK_DB_PASSWORD` is set and which reaches the three callback
+  tables only. Where `RS_OAST_KEY` is unset in the api and the scanner, the
+  tokens are signed with a key derived from `RS_SECRET_KEY` as before, which
+  a listener that must not hold that key cannot check: set `RS_OAST_KEY`.
 - **What it does.** Every request is answered with the same two bytes. A
   request whose path carries a token this installation made is written down
   (time, source address, method, path, User-Agent); anything else is answered
@@ -1168,7 +1215,14 @@ Defense in depth on the host:
   after anything that recreates it (the script's header says more), and name
   the Update Server's address too if this worker checks for updates by itself.
 - Terminate TLS in front of `web` (reverse proxy or the host) and set
-  `RS_COOKIE_SECURE=true`.
+  `RS_COOKIE_SECURE=true`; `web` then sends `Strict-Transport-Security`
+  whenever the proxy says the request came over https. Or let the stack end
+  TLS itself: `deploy/docker-compose.tls.yml`, an overlay for the root
+  `compose.yaml`, makes `web` listen with TLS 1.2 and 1.3 only and holds the
+  database to TLS connections whose certificate the api, the scanner and the
+  listener check (`docs/guide/install.md`, *TLS inside the stack*). The api
+  and the scanner still reach MobSF over plain HTTP, on a network that holds
+  only those services.
 - Content and entitlement never require egress, with these exceptions, all to
   `RS_UPDATE_SERVER_URL` over HTTPS when it is set and the install is not
   air-gapped: **Activate online** and **Check for updates**, which an

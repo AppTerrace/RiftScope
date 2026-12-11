@@ -52,14 +52,19 @@ These hold in every phase of the build:
 
 ```bash
 cp .env.example .env
-# Set RS_SECRET_KEY, RS_DB_PASSWORD and RS_MOBSF_API_KEY, each e.g.  openssl rand -hex 32
+# Set RS_SECRET_KEY, RS_DATA_KEY, RS_DB_PASSWORD, RS_WORKER_DB_PASSWORD and
+# RS_MOBSF_API_KEY, each a value of its own, e.g.  openssl rand -hex 32
 docker compose up --build
 ```
 
-The API (and the worker) refuse to start while `RS_SECRET_KEY` is still the
-placeholder from `.env.example`: it signs every session and derives the key
-that encrypts stored target credentials. `docker compose` does not start
-without `RS_DB_PASSWORD`: there is no built-in database password. An install
+There is one key per purpose: `RS_SECRET_KEY` signs every session and is
+given to the API only, `RS_DATA_KEY` encrypts stored target credentials and
+is given to the API and the scanner, and the scanner connects to the database
+with an account of its own (`RS_WORKER_DB_PASSWORD`) that cannot change user
+accounts. The API refuses to start while a key is still the placeholder from
+`.env.example` or equals another key (`docs/guide/install.md`, *Keys*).
+`docker compose` does not start without `RS_DB_PASSWORD`: there is no
+built-in database password. An install
 whose database was created before this was required sets the password that
 database has (`riftscope`, if none was ever set) and is told at every start to
 change it — `deploy/README.md`, "Database password", says how.
@@ -68,7 +73,7 @@ change it — `deploy/README.md`, "Database password", says how.
 developer's own machine.
 
 - Web UI: http://localhost:8080
-- API docs: http://localhost:8080/api/docs
+- API docs: http://localhost:8080/api/docs (after signing in)
 
 `compose.yaml` starts five services: `db`, `api`, `web`, the scanner
 (`worker`: it runs the scans and the deep analysis of uploaded APKs, so
@@ -77,9 +82,16 @@ that only the api and the worker reach). The first start pulls the MobSF
 image, which is large; it is a named release (`RS_MOBSF_IMAGE` to use
 another), not `latest`.
 
-On first boot an administrator is seeded from `RS_ADMIN_EMAIL`. If
-`RS_ADMIN_PASSWORD` is blank, a random password is generated and printed **once**
-in the `api` container logs (`docker compose logs api`).
+Create the first administrator (`RS_ADMIN_EMAIL`) once the stack is up. The
+password is generated, shown once on your terminal and written nowhere, the
+log included:
+
+```bash
+docker compose exec api python -m app.seed first-admin
+```
+
+With a usable `RS_ADMIN_PASSWORD` in `.env` the account is created at the
+first boot instead: remove the setting afterwards and change the password.
 
 ## Local development
 
@@ -90,7 +102,7 @@ cd api
 uv sync
 export RS_SECRET_KEY=dev RS_DATABASE_URL=postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope
 uv run alembic upgrade head
-uv run python -m app.seed
+uv run python -m app.seed first-admin   # shows the administrator's password once
 uv run uvicorn app.main:app --reload
 ```
 
@@ -618,7 +630,7 @@ approved scan, a schedule) is checked again when it starts.
   supplied only after ownership is verified; the login request goes through the
   same scope/window/address egress checks as every probe; logout links are
   skipped so a scan can't log itself out. Secrets are encrypted at rest
-  (`api/app/crypto.py`, a key derived from `RS_SECRET_KEY`), never returned by
+  (`api/app/crypto.py`, under the data key `RS_DATA_KEY`), never returned by
   the API, and scrubbed from saved evidence and request logs. A **Test login**
   button on the target page tries the credentials through the gate before a
   scan — the values on screen, saved or not (an unsaved edit is tried without

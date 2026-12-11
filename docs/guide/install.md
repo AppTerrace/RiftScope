@@ -30,20 +30,24 @@ the installation's own machine (`deploy/README.md`).
   Chromium, Nuclei, ZAP, jadx and apktool) and MobSF is larger.
 - A way from that host to the systems you are authorized to test, and no more
   than that (`deploy/README.md`, *Network posture*).
-- An address people will use, with TLS in front of it (a reverse proxy).
+- An address people will use, with TLS: a reverse proxy in front of the
+  stack, or the stack's own TLS listener (*TLS inside the stack*, below).
 
 ## Install
 
-1. Copy the settings and fill in the three secrets, each a long random value
-   (`openssl rand -hex 32`):
+1. Copy the settings and fill in the five secrets, each a long random value
+   of its own (`openssl rand -hex 32`):
 
    ```bash
    cp .env.example .env
    ```
 
-   Set `RS_SECRET_KEY`, `RS_DB_PASSWORD` and `RS_MOBSF_API_KEY`, and
-   `RS_PUBLIC_URL` to the address people will use. **Keep `RS_SECRET_KEY`
-   safe and backed up**: it encrypts the stored logins of targets.
+   Set `RS_SECRET_KEY`, `RS_DATA_KEY`, `RS_DB_PASSWORD`,
+   `RS_WORKER_DB_PASSWORD` and `RS_MOBSF_API_KEY`, and `RS_PUBLIC_URL` to the
+   address people will use. **Keep `RS_DATA_KEY` and `RS_SECRET_KEY` safe and
+   backed up**: the first encrypts the stored logins of targets, the second
+   is what the installation's signing key is made from. *Keys*, below, says
+   which process holds which.
 
 2. Start it:
 
@@ -54,13 +58,18 @@ the installation's own machine (`deploy/README.md`).
    Five things start: the database, the API, the scanner (`worker`), MobSF and
    the web application. The first start downloads and builds for a while.
 
-3. Sign in at your address as `admin@riftscope.local` (or `RS_ADMIN_EMAIL`).
-   If you set no `RS_ADMIN_PASSWORD`, the password was generated and printed
-   once:
+3. Create the first administrator. The password is generated, shown once on
+   your terminal and written nowhere, the log included:
 
    ```bash
-   docker compose logs api | grep -i password
+   docker compose exec api python -m app.seed first-admin
    ```
+
+   Sign in at your address with it as `admin@riftscope.local` (or
+   `RS_ADMIN_EMAIL`), then change it from the account menu. (If you set
+   `RS_ADMIN_PASSWORD` instead, the account was created with that password
+   when the stack started: remove the setting from `.env` again, and change
+   the password after signing in.)
 
 ## Check the installation
 
@@ -126,10 +135,11 @@ did not run.
   deploy/backup.sh /srv/backups
   ```
 
-  A backup is the database and the content volume. `RS_SECRET_KEY` is not in
-  it and is needed to use it.
+  A backup is the database and the content volume. The keys (`RS_DATA_KEY`,
+  `RS_SECRET_KEY`) are not in it and are needed to use it.
 
-- **Restore** into a running stack with the same `RS_SECRET_KEY`:
+- **Restore** into a running stack with the same `RS_DATA_KEY` and
+  `RS_SECRET_KEY`:
 
   ```bash
   deploy/restore.sh /srv/backups/riftscope-<time> --yes
@@ -261,8 +271,9 @@ try it on a copy first, and keep the previous settings to go back to.
    docker compose exec api python -m app.dbroles grant riftscope_app
    ```
 
-3. Point the API (and the worker, where the stack has one) at the new role,
-   in an override file beside the compose file, and restart:
+3. Point the API at the new role, in an override file beside the compose
+   file, and restart (the scanner keeps the account made for it: next
+   section):
 
    ```yaml
    services:
@@ -288,6 +299,141 @@ docker compose run --rm \
 To go back: remove the override, so that the application connects as the
 owner again.
 
+The scanner's and the callback listener's accounts (next section) are made
+by the same step where it may create roles: add `&& python -m app.dbroles
+ensure` to the command above, with `RS_WORKER_DB_PASSWORD` (and
+`RS_CALLBACK_DB_PASSWORD`) in that container's environment. Where it may
+not, create the two roles as a database administrator and give them their
+rights with `python -m app.dbroles grant-scanner <role>` and
+`grant-listener <role>`.
+
+## Database accounts for the scanner and the listener
+
+Three processes connect to the database, and they are not trusted alike.
+The scanner (`worker`) runs a browser on pages a target wrote. The callback
+listener is reached by the targets themselves. Neither is given the API's
+account:
+
+| Process | Account | What it can do |
+|---|---|---|
+| API | `riftscope` (or the role of the section above) | Everything the application does. |
+| Scanner | `riftscope_worker` | The same, except: it cannot change a user account, read or write an API token or a recovery code, change how people sign in, change the license, write an authorization record or sign a checkpoint of the audit log. |
+| Callback listener | `riftscope_callback` | Read, add and remove rows of the three callback tables. Nothing else. |
+
+The API makes both accounts when it starts, after the database changes
+(`python -m app.dbroles ensure`), with the passwords you set:
+`RS_WORKER_DB_PASSWORD`, and `RS_CALLBACK_DB_PASSWORD` where the callback
+listener is used. Only a hash of each password is sent to the database.
+Changing a password in `.env` and restarting the stack changes it there.
+
+The system check says, for each scanner, whether its account could change
+accounts (*Scanner's database account*). The listener says so in its own
+log when its account reaches more than the callback tables.
+
+What this does not do: the scanner can still read the accounts table (it
+needs who requested a scan), which holds the password hashes (Argon2) and
+the encrypted second-factor seeds, and it holds the data key those seeds are
+encrypted under.
+
+## Keys
+
+One key per purpose, each a long random value of its own:
+
+| Setting | What it does | Which process is given it |
+|---|---|---|
+| `RS_SECRET_KEY` | Signs sessions and the short-lived cookies of a sign-in. The key that signs the audit log's checkpoints and a released report's manifest is derived from it. | The API only. |
+| `RS_DATA_KEY` | Encrypts the secrets kept in the database: targets' sign-ins, notification and tracker secrets, the model's API key, second-factor seeds, the update token. | The API and the scanner. |
+| `RS_OAST_KEY` | Signs the tokens of the out-of-band check. Needed only with `RS_OAST_PUBLIC_URL`. | The API, the scanner and the callback listener. |
+
+The scanner is not given `RS_SECRET_KEY`: code that ran in it could not
+sign anyone in. The callback listener is given `RS_OAST_KEY` and nothing
+else, and outside development it does not start if it finds `RS_SECRET_KEY`
+or `RS_DATA_KEY` in its environment. The API does not start while a key is
+a placeholder, is shorter than 32 characters, or equals another of the
+three.
+
+Every key has an identifier: twelve characters made from the key, which do
+not help anyone to find it. A session names the key that signed it, and a
+stored secret names the key it is encrypted under. **Admin → System check →
+Keys** shows the identifiers in use and says when something is still stored
+under an earlier key, or cannot be read. So does:
+
+```bash
+docker compose exec api python -m app.keys status
+```
+
+**Changing the data key.** Put the new value in `RS_DATA_KEY` and the value
+it had in `RS_DATA_KEY_PREVIOUS`, restart, then write the stored secrets
+again under the new key:
+
+```bash
+docker compose exec api python -m app.keys rotate
+```
+
+It can be run again and interrupted; it leaves what it cannot read, and
+says how many. When `status` shows nothing under an earlier key, empty
+`RS_DATA_KEY_PREVIOUS`. The change is written to the audit log
+(`keys.rotate`, with the counts and the new key's identifier).
+
+**Changing the session key.** Put the new value in `RS_SECRET_KEY` and the
+value it had in `RS_SECRET_KEY_PREVIOUS`, and restart. People stay signed
+in; their sessions end when they expire (eight hours, unless
+`RS_SESSION_TTL_MINUTES` says otherwise), after which
+`RS_SECRET_KEY_PREVIOUS` can be emptied. Leaving it empty from the start
+signs everyone out at once, which is what you want if the key may be known
+to someone else. The installation's signing key changes with
+`RS_SECRET_KEY`: list the earlier key's fingerprint in
+`RS_AUDIT_CHECKPOINT_KEYS` (*Signed checkpoints of the audit log*, above).
+
+**An installation from before the keys were separate** had one secret,
+`RS_SECRET_KEY`, doing all three jobs. When upgrading: set `RS_DATA_KEY`
+(and `RS_OAST_KEY` if you use callbacks) to new values, start the stack,
+and run `python -m app.keys rotate` as above. Until then the stored
+secrets are still under the key derived from `RS_SECRET_KEY`, which the API
+can read and the scanner, no longer given that key, cannot: scans that sign
+in to a target fail until the command has run. The offline and Coolify
+stacks run scans inside the API process and work without `RS_DATA_KEY`;
+the system check then says that one secret does more than one job.
+
+## TLS inside the stack
+
+As shipped, the web server listens on plain HTTP and a proxy in front of it
+ends TLS (Coolify, a load balancer). Where there is no such proxy, or the
+traffic between the proxy and the stack must be encrypted too, an overlay
+turns TLS on inside the stack:
+
+```bash
+deploy/make-certs.sh internal          # the database's certificate
+# your certificate: deploy/tls/fullchain.pem and deploy/tls/privkey.pem
+docker compose -f compose.yaml -f deploy/docker-compose.tls.yml up -d
+```
+
+- **The web server** then listens on 443 with TLS 1.2 and 1.3 only, port 80
+  answers every request with a redirect to it, and every answer carries
+  `Strict-Transport-Security` for a year, subdomains included. It does not
+  start without the certificate. Use one your organization issues; for a
+  lab, `deploy/make-certs.sh web <hostname>` makes one that browsers trust
+  only where `deploy/tls/internal/ca.crt` is installed as trusted.
+- **The database** takes TLS connections only (`deploy/pg_hba.tls.conf`), and
+  the API, the scanner and the callback listener check its certificate
+  against the authority `make-certs.sh` made (`sslmode=verify-full`).
+- Set `RS_PUBLIC_URL` to the `https://` address: session cookies are then
+  marked Secure.
+- Certificates from `make-certs.sh` last 397 days. Run it again to renew
+  (the authority is kept, for ten years) and restart `db` and `web`.
+
+Behind a proxy that ends TLS, without the overlay, the web server sends
+`Strict-Transport-Security` whenever the proxy says the request came over
+https (`X-Forwarded-Proto`).
+
+Not covered: the API and the scanner reach MobSF over plain HTTP, on a
+network that holds only those three services and has no route out. MobSF's
+image serves no TLS.
+
+`python3 tools/tls-smoke.py` starts the database and the web server as the
+overlay starts them, on the machine it is run on, and checks each of the
+statements above.
+
 ## If something is wrong
 
 | What you see | Where to look |
@@ -296,7 +442,9 @@ owner again.
 | Approved scans stay *Queued* | The scanner is not running: `docker compose ps worker`, `docker compose logs worker`. |
 | Nobody can sign in after a restart | `docker compose logs api`: the API refuses to start on a placeholder `RS_SECRET_KEY`. |
 | Someone lost the phone with their codes | They sign in with a recovery code; without one, **Admin → Users** → *Reset second factor*. The last administrator: `docker compose exec api python -m app.second_factor reset <email>`. |
-| Every authenticator app's codes are refused | `RS_SECRET_KEY` changed since the factors were set up: recovery codes still work; reset the factors. |
+| Every authenticator app's codes are refused | The data key changed since the factors were set up, and the earlier one is not listed (`RS_DATA_KEY_PREVIOUS`; *Keys*). The system check's *Keys* line says how many stored secrets cannot be read. Recovery codes still work; list the earlier key, or reset the factors. |
+| The scanner does not start after an upgrade | `docker compose logs worker`: it names the setting it lacks (`RS_DATA_KEY`, or `RS_OAST_KEY` where callbacks are on). If it cannot sign in to the database, the API has not made its account yet: `docker compose logs api`, the lines after the migrations. |
+| A scan's sign-in fails after `RS_DATA_KEY` was set for the first time | The stored secrets are still under the earlier key, which the scanner no longer holds: `docker compose exec api python -m app.keys rotate`. |
 | SAML sign-in ends at "Single sign-on didn't complete" | `docker compose logs api` names what the answer lacked (*SAML answer refused: …*). RiftScope must be on https. |
 | A deploy stops with "opening seccomp profile failed" | `RS_SECCOMP_PROFILE` names a file that is not there. Point it at `deploy/seccomp-chromium.json`, or set it to `builtin`. |
 

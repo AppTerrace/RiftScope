@@ -7,6 +7,34 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **One key per purpose, with an identifier, and a command to change the
+  data key.** `RS_DATA_KEY` encrypts the secrets kept in the database and
+  `RS_OAST_KEY` signs callback tokens; `RS_SECRET_KEY` is left with signing
+  sessions. Each key has a twelve-character identifier that a session and a
+  stored secret carry, and that **Admin → System check → Keys** shows with
+  how much is still stored under an earlier key. `python -m app.keys
+  status` says the same; `python -m app.keys rotate` writes the stored
+  secrets again under the current key and records it in the audit log
+  (`keys.rotate`). Earlier keys are listed in `RS_DATA_KEY_PREVIOUS` and
+  `RS_SECRET_KEY_PREVIOUS`, so changing the session key no longer signs
+  everyone out (docs/guide/install.md, *Keys*;
+  docs/adr/0016-keys-roles-transport.md).
+- **The scanner and the callback listener have database accounts of their
+  own.** The API makes them when it starts (`RS_WORKER_DB_PASSWORD`,
+  `RS_CALLBACK_DB_PASSWORD`). The scanner's cannot change a user account,
+  an API token, how people sign in, the license, an authorization record or
+  an audit checkpoint; the listener's reaches the three callback tables
+  only. The system check has a row for each scanner's account and keys.
+- **TLS inside the stack (optional).** `deploy/docker-compose.tls.yml`
+  makes the web server listen with TLS 1.2 and 1.3 only (port 80 redirects)
+  and holds the database to TLS connections whose certificate the API, the
+  scanner and the listener check. `deploy/make-certs.sh` makes the
+  database's certificate. `Strict-Transport-Security` is now sent on every
+  answer that went out over https, also behind a proxy that ends TLS.
+  `tools/tls-smoke.py` checks a machine's stack against these statements
+  (docs/guide/install.md, *TLS inside the stack*).
+- **A secret scan in the gate.** `tools/secret_scan.py` runs the product's
+  own secret rules over every tracked file, in `tools/gate.sh` and in CI.
 - **One boundary for everything a model is sent.** Every call to a model
   now goes through one step that no part of the product can leave out. It
   masks secrets, e-mail addresses and, new, telephone numbers, Indonesian
@@ -216,6 +244,31 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **The scanner is no longer given the key that signs sessions, and the
+  callback listener is given the callback key only.** Outside development
+  the listener does not start with `RS_SECRET_KEY` or `RS_DATA_KEY` in its
+  environment, or without `RS_OAST_KEY`. A scanner that still holds
+  `RS_SECRET_KEY` runs, and its log and the system check say so. The API
+  does not start while two of the three keys are the same value.
+  **When upgrading** (no database migration): add `RS_DATA_KEY` and
+  `RS_WORKER_DB_PASSWORD` to `.env`, each a new random value (`openssl rand
+  -hex 32`); `docker compose` does not start without them. With the
+  callback listener, also `RS_OAST_KEY` and `RS_CALLBACK_DB_PASSWORD`.
+  Start the stack, then run `docker compose exec api python -m app.keys
+  rotate`: until it has run, the stored sign-ins of targets are under the
+  earlier key, which the scanner no longer holds, and a scan that signs in
+  to a target fails. The offline and Coolify stacks, where scans run inside
+  the API, need nothing new. A stack of your own that starts
+  `python -m app.worker` or `python -m app.oast.listener` gives them the
+  keys and accounts as `compose.yaml` now does.
+- **The first administrator's password is never written to the log.**
+  Without `RS_ADMIN_PASSWORD`, no account is created at the first start;
+  `docker compose exec api python -m app.seed first-admin` creates it and
+  shows a generated password once on your terminal. An installation that
+  already has an administrator is not affected.
+- **The API description needs a sign-in.** `/api/docs` and
+  `/api/openapi.json` answer 401 to a request without a session or an API
+  token.
 - **A request a model inside your network declined stays inside.** Where
   the reading seat is a model on your own network and a hosted model does
   the rest, a declined request used to be put to the hosted model. Now it
