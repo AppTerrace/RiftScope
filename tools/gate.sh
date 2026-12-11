@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# The gate: the checks of .github/workflows/ci.yml, run on this machine.
+#
+#   tools/gate.sh quick [TEST_FILE...]   lint, formatting, types, the migration
+#                                        round trip, and the named test files
+#                                        (paths under api/, e.g. tests/test_gate.py)
+#   tools/gate.sh full [--shards N]      the above with the whole test suite, in
+#                                        N parallel shards (default 4), and the
+#                                        web app's lint, types, tests and build
+#   ... --audit                          also ask the advisory databases about
+#                                        the locked dependencies (needs a network)
+#   ... --no-web                         leave the web app out of a full run
+#
+# It needs PostgreSQL on localhost with the role the tests use
+# (riftscope/riftscope), uv, and for the web app Node with pnpm. Each shard of
+# the suite gets its own database (riftscope_gate_1 ...): two runs of the suite
+# on one database break each other (tests/conftest.py creates it afresh).
+#
+# The last line says how the gate ended; the exit status is 0 only if every
+# step that ran passed. Logs are kept under $GATE_OUT (a fresh directory in
+# $TMPDIR unless set). docs/adr/0003 says why this exists.
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+mode=${1:-}
+case "$mode" in
+quick | full) shift ;;
+*)
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac
+
+shards=4
+audit=0
+web=1
+files=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --shards)
+        shards=$2
+        shift
+        ;;
+    --audit) audit=1 ;;
+    --no-web) web=0 ;;
+    -*)
+        echo "gate: unknown option $1" >&2
+        exit 2
+        ;;
+    *) files+=("$1") ;;
+    esac
+    shift
+done
+
+out=${GATE_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/riftscope-gate.XXXXXX")}
+mkdir -p "$out"
+db_base="postgresql+psycopg://riftscope:riftscope@localhost:5432"
+
+failed=()
+summary=()
+
+# step NAME DIRECTORY COMMAND...: run it, keep its log, note how it ended.
+step() {
+    local name=$1 dir=$2
+    shift 2
+    local log="$out/$(echo "$name" | tr ' /' '__').log" began=$SECONDS
+    if (cd "$dir" && "$@") >"$log" 2>&1; then
+        summary+=("PASS  $name ($((SECONDS - began))s)")
+    else
+        summary+=("FAIL  $name ($((SECONDS - began))s)  $log")
+        failed+=("$name")
+    fi
+    echo "${summary[-1]}"
+}
+
+migrations() {
+    export RS_DATABASE_URL="$db_base/riftscope_gate_m"
+    PGPASSWORD=riftscope psql -h localhost -U riftscope -d postgres -q \
+        -c 'DROP DATABASE IF EXISTS "riftscope_gate_m" WITH (FORCE)' \
+        -c 'CREATE DATABASE "riftscope_gate_m"' &&
+        uv run alembic upgrade head && uv run alembic downgrade base
+}
+
+# The commands below are the `run:` lines of the workflow's API job, in its
+# order. tests/test_gate_script.py holds the two together.
+step "api: ruff check" "$root/api" uv run ruff check .
+step "api: ruff format" "$root/api" uv run ruff format --check .
+step "api: mypy" "$root/api" uv run mypy app
+step "api: migrations round trip" "$root/api" migrations
+
+tests_line() { # the "N passed" line of a pytest log
+    grep -E '^[0-9]+ (passed|failed)|^=+ .*(passed|failed|error)' "$1" | tail -1
+}
+
+if [ "$mode" = quick ]; then
+    if [ ${#files[@]} -gt 0 ]; then
+        export RS_DATABASE_URL="$db_base/riftscope_gate_q"
+        step "api: pytest ${files[*]}" "$root/api" uv run pytest -q "${files[@]}"
+        summary+=("      $(tests_line "$out/$(echo "api: pytest ${files[*]}" | tr ' /' '__').log")")
+        echo "${summary[-1]}"
+    fi
+else
+    # The suite's files dealt into shards, largest first, so that the shards
+    # take about as long as each other.
+    mapfile -t all < <(cd "$root/api" && ls -S tests/test_*.py)
+    pids=()
+    began=$SECONDS
+    for n in $(seq 1 "$shards"); do
+        part=()
+        for i in "${!all[@]}"; do
+            [ $((i % shards + 1)) -eq "$n" ] && part+=("${all[$i]}")
+        done
+        (
+            cd "$root/api" &&
+                RS_DATABASE_URL="$db_base/riftscope_gate_$n" uv run pytest -q -p no:cacheprovider "${part[@]}"
+        ) >"$out/pytest-shard-$n.log" 2>&1 &
+        pids+=($!)
+    done
+    for n in $(seq 1 "$shards"); do
+        if wait "${pids[$((n - 1))]}"; then
+            summary+=("PASS  api: pytest shard $n of $shards  $(tests_line "$out/pytest-shard-$n.log")")
+        else
+            summary+=("FAIL  api: pytest shard $n of $shards  $(tests_line "$out/pytest-shard-$n.log")  $out/pytest-shard-$n.log")
+            failed+=("api: pytest shard $n")
+        fi
+        echo "${summary[-1]}"
+    done
+    echo "      (the suite took $((SECONDS - began))s)"
+    if [ "$web" = 1 ]; then
+        step "web: install" "$root/web" pnpm install --frozen-lockfile
+        step "web: eslint" "$root/web" pnpm lint
+        step "web: typecheck" "$root/web" pnpm exec tsc -b
+        step "web: unit tests" "$root/web" pnpm test
+        step "web: build" "$root/web" pnpm build
+    fi
+fi
+
+audit_api() {
+    uv export --no-dev --no-hashes --no-emit-project -o "$out/requirements.txt" &&
+        uvx pip-audit -r "$out/requirements.txt" --no-deps --disable-pip
+}
+if [ "$audit" = 1 ]; then
+    step "audit: api" "$root/api" audit_api
+    step "audit: web" "$root/web" pnpm audit --prod
+fi
+
+{
+    echo "gate $mode at $(git -C "$root" rev-parse --short HEAD 2>/dev/null)$(git -C "$root" diff --quiet 2>/dev/null || echo ' with uncommitted changes'), $(date -u +%Y-%m-%dT%H:%MZ)"
+    printf '%s\n' "${summary[@]}"
+} >"$out/summary.txt"
+
+if [ ${#failed[@]} -gt 0 ]; then
+    echo "gate: $mode FAILED (${#failed[@]}): ${failed[*]}. Logs in $out"
+    exit 1
+fi
+echo "gate: $mode passed. Logs in $out"

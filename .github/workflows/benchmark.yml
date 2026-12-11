@@ -1,13 +1,23 @@
 name: Benchmark
 
 # RiftScope against applications that are vulnerable on purpose, scored against
-# what each is known to have (tools/benchmark). Not on every push: a run takes
-# the better part of an hour. By hand (Actions > Benchmark > Run workflow), and
-# every night against main.
+# what each is known to have (tools/benchmark). The whole set takes the better
+# part of an hour: by hand (Actions > Benchmark > Run workflow), and every night
+# against main. On a pull request, and before a release, the short run: the
+# stand-in application and its hardened twin, which need neither ZAP nor an
+# image from a registry, and are held to their part of the baseline. A lost
+# weakness or a new false report fails either run (tools/benchmark/run.py).
 on:
   workflow_dispatch:
   schedule:
     - cron: "17 2 * * *"
+  pull_request:
+  workflow_call:
+    inputs:
+      quick:
+        description: Only the stand-in application and its hardened twin
+        type: boolean
+        default: false
 
 jobs:
   benchmark:
@@ -28,7 +38,7 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       RS_ADMIN_PASSWORD: Benchmark-admin-2026
-      RS_ZAP_PATH: /opt/zap/zap.sh
+      QUICK: ${{ github.event_name == 'pull_request' || inputs.quick == true }}
     steps:
       - uses: actions/checkout@v4
       # Where the benchmark's RiftScope keeps its log and files. Set in a step:
@@ -42,6 +52,7 @@ jobs:
       # The engines the image ships, at the versions and checksums of
       # api/Dockerfile, so that the scorecard is of the product as shipped.
       - name: ZAP
+        if: env.QUICK != 'true'
         run: |
           version=$(sed -n 's/^ARG ZAP_VERSION=//p' api/Dockerfile)
           sum=$(sed -n 's/^ARG ZAP_SHA256=//p' api/Dockerfile)
@@ -50,6 +61,7 @@ jobs:
           echo "${sum}  $RUNNER_TEMP/zap.tar.gz" | sha256sum -c -
           sudo mkdir -p /opt/zap
           sudo tar -xzf "$RUNNER_TEMP/zap.tar.gz" -C /opt/zap --strip-components=1 --no-same-owner
+          echo "RS_ZAP_PATH=/opt/zap/zap.sh" >> "$GITHUB_ENV"
       - name: Chromium (the crawl's browser)
         working-directory: api
         run: |
@@ -59,7 +71,12 @@ jobs:
         run: tools/benchmark/stack.sh start
       - name: Run and score
         working-directory: api
-        run: uv run python ../tools/benchmark/run.py --start
+        run: |
+          if [ "$QUICK" = true ]; then
+            uv run python ../tools/benchmark/run.py --start --only standin --only standin-hardened --no-scorecard
+          else
+            uv run python ../tools/benchmark/run.py --start
+          fi
       - name: The scorecard and what was found
         if: always()
         uses: actions/upload-artifact@v4

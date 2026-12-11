@@ -110,6 +110,12 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **The checks of a change can be run without the CI service.**
+  `tools/gate.sh quick` and `tools/gate.sh full` run what
+  `.github/workflows/ci.yml` runs, on any machine with PostgreSQL, uv, Node
+  and pnpm. The benchmark runs a short set on every pull request, and a
+  release publishes nothing before the CI workflow and that short set pass
+  (`docs/adr/0003-a-gate-run-outside-the-ci-service.md`).
 - **Verifying a target marks it ready.** A DNS or file check that passes,
   and a letter's approval, mark the target ready to scan in the same act
   when whoever does it may mark targets ready; a checkbox on the target's

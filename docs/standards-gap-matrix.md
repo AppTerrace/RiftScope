@@ -23,13 +23,13 @@ Phase 1 audit of RiftScope and its Update Server against the standards baseline 
 
 | | met | partial | missing | not applicable | total |
 |---|---|---|---|---|---|
-| All rows | 30 | 122 | 45 | 3 | 200 |
+| All rows | 30 | 123 | 44 | 3 | 200 |
 
 Rows that are partial or missing, by priority:
 
 | Priority | partial | missing | total |
 |---|---|---|---|
-| P0 | 31 | 9 | 40 |
+| P0 | 32 | 8 | 40 |
 | P1 | 80 | 15 | 95 |
 | P2 | 11 | 21 | 32 |
 
@@ -136,7 +136,7 @@ How a check becomes a finding: a built-in check is a Python function registered 
 | B4c | Focus is limited to functions listed in a spec document | Owner requirement B | partial | `api/app/scanning/focus.py:46`, `api/app/schemas.py:749`, `api/tests/test_focus_scope.py:88` | Enforced in the engine: approved catalogue functions are required, nothing is crawled, off-scope checks are dropped. But `focus_only: false` switches it off, host-level checks run if named, and nothing holds it at the egress. Functions can also come from a recorded session, not only a document | M | P1 |
 | B5a | Precision and recall measured against lab apps | Owner requirement B | partial | `tools/benchmark/score.py:282`, `tools/benchmark/targets/juice-shop.yaml:1` | Targets: Juice Shop, DVWA, VAmPI, DVGA, Gitea, an in-house stand-in, and three hardened twins. Counts are kept (found, in reach, false reports); neither rate is computed. Recall's denominator is the set a scan is marked able to reach (21 for Juice Shop). Nuclei templates are not measured | M | P1 |
 | B5b | crAPI and OWASP Benchmark are among the targets | Owner requirement B | missing | `tools/benchmark/targets/juice-shop.yaml:1` (directory listing: neither is present) | Not present | M | P1 |
-| B5c | The build fails on a regression | SSDF PW.8 | partial | `tools/benchmark/run.py:346`, `.github/workflows/benchmark.yml:8` | A gate exists (a lost weakness, more false reports than the baseline, or an unjudged finding fails the run), nightly and by hand, not on pull requests, and a release does not depend on it. It has not run: see CI-0 | S | P0 |
+| B5c | The build fails on a regression | SSDF PW.8 | partial | `tools/benchmark/run.py:346`, `.github/workflows/benchmark.yml`, `.github/workflows/release.yml`, `api/tests/test_gate_script.py` | The gate now also runs on every pull request for the benchmark's own application and its hardened twin, and a release publishes nothing before the CI workflow and that short set pass; the full set stays nightly. Two things keep this partial: the workflows have not run (see CI-0), and `baseline.json` has no entry for the two short-set targets, so until one is recorded the short set is held only to "no unjudged finding" | S | P0 |
 | SC1 | CVSS v4.0 with the full vector stored | CVSS v4.0 specification v1.2 | partial | `api/app/models.py:993`, `api/app/scanning/runner.py:4488`, `api/app/scanning/cvss4.py:65` | Vector and score are stored for every source. The vector is a mechanical translation of the 3.1 one, or one of five templates by severity when there is none (ZAP, manual, imports), until a person edits it. Tests check two scores, not FIRST's example set. The printed 4.0 score can disagree with the severity label of an unconfirmed finding | M | P1 |
 | SC2 | CVSS v3.1 kept alongside | CVSS v3.1 | partial | `api/app/models.py:941`, `api/tests/test_cvss31.py:52` | Kept, with a tested implementation. Empty for ZAP, imported and manual findings. The column accepts 2.0, 3.x and 4.0 vectors but reports label it "3.x" (`api/app/scanning/normalize.py:181`) | S | P1 |
 | SC3 | EPSS | FIRST EPSS (model v5) | partial | `api/app/scanning/cve_feed.py:992`, `api/tests/test_epss.py:236` | Looked up when shown, for findings that name a CVE; no column, so the score and model version at the time of the report are not kept. Not in SARIF or JSON, not used in priority | S | P1 |
@@ -358,7 +358,7 @@ Evidence in the Update Server repository is written `UpdateServer:path:line`.
 | F6 | Feed updates (CVE, KEV, EPSS, ATT&CK), also as offline bundles | Owner requirement F | partial | `UpdateServer:libs/riftdefs/src/riftdefs/vulnfeed.py:99`, `api/app/offline/agent.py:11` | NVD, KEV and EPSS exist with source, date and licence, and ship online and in bundles. A person runs the feed command; nothing schedules it. No ATT&CK. The `taxonomy` package has no content | M | P2 |
 | F7 | An ADR for every architectural decision | Owner requirement F | missing | `docs/plan-2026-11-21.md:1` | No `docs/adr`; decisions are prose inside the plan documents | M | P2 |
 | F8 | A deprecation policy | Owner requirement F | missing | `api/app/main.py:313`, `api/app/offline/package.py:54` | Format and engine versions exist; the product API is unversioned (`/api`); no written policy | S | P2 |
-| CI-0 | The CI gates run | SSDF PO.3, PO.4, PW.7, PW.8 | missing | `.github/workflows/ci.yml:1`; GitHub check run on `main`, 10 Dec 2026 | Every job of every workflow ends in two seconds with "The job was not started because your account is locked due to a billing issue". Lint, types, tests, the dependency audit, the smoke tests and the benchmark have not run. `main` has no branch protection | S (account) | P0 |
+| CI-0 | The CI gates run | SSDF PO.3, PO.4, PW.7, PW.8 | partial | `tools/gate.sh`, `api/tests/test_gate_script.py`, `docs/adr/0003-a-gate-run-outside-the-ci-service.md`; gate run of 11 Dec 2026 at `fa77d5b`; GitHub check run on `main`, 10 Dec 2026 | The checks of `ci.yml` now run from one script on any machine, and a test holds the script to the workflow. First full run, 11 Dec 2026: lint, formatting and types found three defects on `main` (fixed in `fa77d5b`); migrations round trip passed; the API suite passed (5,371 tests; 11 of them only on a second run in a clean checkout, the first having been disturbed by edits made while it ran). Not yet run here: the web steps and the dependency audit. Still open and the owner's: the hosted service starts no job (billing lock), and `main` has no branch protection, so nothing forces the gate before a merge | S (account) | P0 |
 
 ### NIST SSDF (SP 800-218 v1.1), judged from the repositories
 
@@ -406,3 +406,11 @@ Not applicable: the owner stated on 11 December 2026 that the product is not sol
 - Two paths are reported from code reading without a reproduction: the local-to-hosted model fallback (C4b) and the two low-severity authorization gaps under V8.
 - Three primary sources could not be reached and are marked in section 2: the PTES site, the PCI DSS requirement text and Indonesia's official regulation portals.
 - A legal question is flagged, not answered: what the PDP Law's implementing regulation requires.
+
+## 16. Changes since the audit
+
+One line per commit of the build phase that changed a row: the date, the roadmap package, the rows, and what changed. The rows above always describe the code at HEAD.
+
+| Date | Package | Rows | What changed |
+|---|---|---|---|
+| 11 Dec 2026 | P0-1 | CI-0, B5c | `tools/gate.sh` runs the CI checks without the CI service; the benchmark has a short set for pull requests; a release waits for both. First full gate run recorded in CI-0 |

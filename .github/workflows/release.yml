@@ -13,6 +13,9 @@ name: Release
 #
 # The tag must be the version the code names (api/app/__init__.py), so that
 # About says what the registry says.
+#
+# Nothing is published unless the CI workflow and the short benchmark pass on
+# the tagged commit: a tag alone does not make a release.
 
 on:
   push:
@@ -23,8 +26,17 @@ permissions:
   packages: write
 
 jobs:
+  ci:
+    name: The checks every change passes
+    uses: ./.github/workflows/ci.yml
+  benchmark:
+    name: Detection has not regressed
+    uses: ./.github/workflows/benchmark.yml
+    with:
+      quick: true
   images:
     name: Build and publish the images
+    needs: [ci, benchmark]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
