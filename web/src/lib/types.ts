@@ -1305,14 +1305,38 @@ export interface FindingExchange {
   response_body_cut: boolean;
   elapsed_ms: number;
   note: string;
+  /** When the record was stored. */
   created_at: string;
+  /** When the request was sent; null where nobody recorded it. */
+  sent_at?: string | null;
+  /** SHA-256 of the stored record, the name of its form, and where it was
+   *  taken: "capture", or "migration" for a record older than digests. */
+  digest?: string;
+  digest_alg?: string;
+  digest_origin?: string;
+  /** Whether the stored record still matches its digest; null: it has none. */
+  intact?: boolean | null;
+  /** Set on a record a newer scan or retest superseded. */
+  superseded_at?: string | null;
   /** The same request as a command to send it again. */
   curl: string;
 }
 
 export interface FindingProof {
   exchanges: FindingExchange[];
-  screenshot: { content_type: string; size: number; created_at: string } | null;
+  screenshot: {
+    content_type: string;
+    size: number;
+    created_at: string;
+    digest?: string;
+    digest_alg?: string;
+    digest_origin?: string;
+    intact?: boolean | null;
+  } | null;
+  /** What a newer scan or retest superseded, newest first. */
+  earlier?: FindingExchange[];
+  /** How many records no longer match the digest taken when they were stored. */
+  changed?: number;
 }
 
 // ── Area F (UX review 2): users, audit, about ─────────────────────────────
