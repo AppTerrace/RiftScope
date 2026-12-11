@@ -50,8 +50,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.ai import levels, pricing, prompts, routing
-from app.ai.providers import MODEL_MODES, AiConfigError, ProviderError, current_mode, model_provider
+from app.ai import boundary, levels, pricing, prompts, routing
+from app.ai.providers import (
+    MODEL_MODES,
+    AiConfigError,
+    ProviderError,
+    current_mode,
+    masks_pii,
+    model_provider,
+)
 from app.ai.providers.base import AiMode
 from app.scanning import composed, oracles
 
@@ -168,9 +175,12 @@ class Composer:
         project_allows: bool = False,
         masked: Any = None,
         max_tokens: int = MAX_RUN_TOKENS,
+        names: tuple[str, ...] = (),
     ) -> None:
         self._settings = settings
         self._masked = masked or (lambda text: text)
+        # The names the project's own records hold (app/ai/boundary.py).
+        self._names = names
         self.records: list[Record] = []
         self.tokens = 0
         self.max_tokens = max_tokens
@@ -317,25 +327,28 @@ class Composer:
         user = "\n\n".join(
             part
             for part in (
-                f"The case: {mask(case.about)[:300]}",
+                # What the case is about names a place of the target as the
+                # crawl read it: somebody else's text, and fenced as such.
+                "The case:\n" + prompts.fence(nonce, "case", mask(case.about)[:300]),
                 keys,
                 f"Model-written requests left in this run: {session.left}. Steps left in this "
                 f"case: {max(composed.MAX_STEPS - len(taken), self._extra_left)}.",
                 "The oracles:\n" + json.dumps(oracles.menu(), separators=(",", ":")),
                 "The places of this case:\n" + json.dumps(listed, separators=(",", ":")),
-                f"<<<DATA:{nonce} label=places>>>\n{named or '(none)'}\n<<<END:{nonce}>>>",
-                f"<<<DATA:{nonce} label=facts>>>\n"
-                + ("\n".join(f"- {mask(f)[:200]}" for f in case.facts) or "(none)")
-                + f"\n<<<END:{nonce}>>>",
-                f"<<<DATA:{nonce} label=accounts>>>\n{accounts or '(none beside the own)'}\n"
-                f"<<<END:{nonce}>>>",
+                prompts.fence(nonce, "places", named or "(none)"),
+                prompts.fence(
+                    nonce,
+                    "facts",
+                    "\n".join(f"- {mask(f)[:200]}" for f in case.facts) or "(none)",
+                ),
+                prompts.fence(nonce, "accounts", accounts or "(none beside the own)"),
                 ("The steps of this case so far, each with how the engine says it ended:\n")
-                + f"<<<DATA:{nonce} label=steps>>>\n{before}\n<<<END:{nonce}>>>"
+                + prompts.fence(nonce, "steps", before)
                 if taken
                 else "",
                 (
                     "The answer to the last step, masked and cut:\n"
-                    f"<<<DATA:{nonce} label=answer>>>\n{last}\n<<<END:{nonce}>>>"
+                    + prompts.fence(nonce, "answer", last)
                 )
                 if last
                 else "",
@@ -356,10 +369,16 @@ class Composer:
         role: str = routing.COMPOSER,
     ) -> dict[str, Any] | None:
         system, user = self.prompt(session, case, taken)
-        record.prompt = user
-        record.prompt_sha256 = hashlib.sha256((system + "\n" + user).encode()).hexdigest()
         at = routing.route(self._settings, role)
         record.model, record.seat = at.model, at.seat.value
+        # On record is what the model is sent: the prompt after the step
+        # every call goes through (app/ai/boundary.py), and its digest.
+        bound = boundary.with_mask(self._masked, boundary.Boundary(names=self._names))
+        sent = boundary.Pass(bound, pii=masks_pii(at.settings)).call(
+            system, user, prompts.fixed_of(PREAMBLE)
+        )
+        record.prompt = sent[1]
+        record.prompt_sha256 = hashlib.sha256((sent[0] + "\n" + sent[1]).encode()).hexdigest()
         try:
             asked = routing.ask(
                 self._settings,
@@ -367,6 +386,7 @@ class Composer:
                 lambda to: model_provider(to),  # this module's, as a test may replace it
                 system,
                 user,
+                boundary=bound,
                 max_tokens=MAX_OUTPUT_TOKENS,
                 fixed=prompts.fixed_of(PREAMBLE),
             )
@@ -450,7 +470,16 @@ def for_run(
         project_allows=bool(getattr(project, "allow_model_requests", False)),
         masked=masked,
         max_tokens=max_tokens,
+        names=_names(db, project),
     )
+
+
+def _names(db: Any, project: Any) -> tuple[str, ...]:
+    try:
+        return boundary.names_of(db, project.id)
+    except Exception:  # the AI layer's trouble is never a scan's
+        log.exception("the project's names could not be read for the composer")
+        return ()
 
 
 def may_write(db: Any, project: Any) -> str:

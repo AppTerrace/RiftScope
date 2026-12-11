@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, entitlements, triage
 from app import config as app_config
-from app.ai import levels, pricing, routing
+from app.ai import boundary, levels, pricing, routing
 from app.ai import settings as ai_settings
 from app.ai.agents import Agent, AgentError, AgentInput, get_agent
 from app.ai.agents.remediation import RemediationAgent
@@ -33,6 +33,8 @@ from app.ai.providers import (
     ModelRefused,
     ProviderError,
     current_mode,
+    leaves,
+    masks_pii,
     model_provider,
 )
 from app.ai.redaction import credential_scrubber, scrub_input, scrub_text
@@ -146,6 +148,8 @@ def _ask_model(
     scrubber: Scrubber,
     settings: Settings,
     deadline: float | None = None,
+    *,
+    bound: boundary.Boundary,
 ) -> tuple[dict, str, dict, int, str]:
     """Ask the model of ``role``'s seat (app/ai/routing.py) for each of the
     agent's batches and merge the validated answers. Returns (payload, model
@@ -190,6 +194,9 @@ def _ask_model(
                 lambda at: model_provider(at),
                 system,
                 user,
+                # Cleaned once more inside the provider call, by the one
+                # step no caller leaves out (app/ai/providers/guard.py).
+                boundary=bound,
                 max_tokens=agent.output_budget(batch),
                 timeout_s=max(1, int(remaining)),
                 schema=agent.output_schema(),
@@ -204,6 +211,13 @@ def _ask_model(
             break
         usage.update(asked.usage())
         usage["requests"] += 1
+        # What the boundary masked on the way out is on the proposal's record
+        # beside what the agent masked when it gathered.
+        for kind, n in asked.masked.items():
+            if kind != "credential":
+                inp.redaction = {**inp.redaction, kind: inp.redaction.get(kind, 0) + n}
+            else:
+                masked += n
         model_name, seat = gen.model or asked.route.model, asked.route.seat.value
     if not parts:
         raise ProviderError(f"{stopped or 'the model was not asked'}; nothing was proposed")
@@ -463,7 +477,15 @@ def propose(
         role = role_for(db, agent_kind, subject_id)
         try:
             merged, model_name, usage, masked_in_prompt, seat = _ask_model(
-                agent, inp, role, scrubber, settings, deadline
+                agent,
+                inp,
+                role,
+                scrubber,
+                settings,
+                deadline,
+                bound=boundary.Boundary(
+                    scrub=scrubber, names=boundary.names_of(db, inp.project_id)
+                ),
             )
         except ProviderError as e:
             # The prompt was sent, or tried: that a model was asked about this
@@ -558,6 +580,9 @@ def _audit_failed_call(
                 "says": storable(str(error))[:300],
                 # Every model that declined, where the last of them did too.
                 "refusals": getattr(error, "refusals", None) or [],
+                # A model inside the installation declined, and the request
+                # was not put to one outside (app/ai/routing.py).
+                "stayed_inside": bool(getattr(error, "stayed_inside", False)),
                 "redaction": inp.redaction,
             },
         )
@@ -613,11 +638,20 @@ def preview(
     redaction = dict(inp.redaction)
     if masked:
         redaction["credential"] = masked
+    # What is shown is what would be sent: the step every call goes through
+    # (app/ai/boundary.py) is applied here as it is there.
+    at = routing.route(settings, role_for(db, agent_kind, subject_id)).settings
+    run = boundary.Pass(
+        boundary.Boundary(names=boundary.names_of(db, inp.project_id)), pii=masks_pii(at)
+    )
+    system, user, _ = run.call(system, user)
+    for kind, n in run.hits.items():
+        redaction[kind] = redaction.get(kind, 0) + n
     return {
         "agent": agent_kind,
         "mode": mode.value,
         "model_called": mode in MODEL_MODES,
-        "leaves_installation": mode == AiMode.ANTHROPIC,
+        "leaves_installation": mode in MODEL_MODES and leaves(at),
         "system": system,
         "user": user,
         "calls": len(batches),

@@ -31,7 +31,7 @@ from typing import Any
 from app.ai import pricing, routing
 from app.ai.ask import prompt
 from app.ai.ask.front import Front
-from app.ai.providers import ModelRefused, ProviderError, model_provider
+from app.ai.providers import ModelRefused, ProviderError, guarded, model_provider
 from app.ai.providers.base import Said, ToolResult
 
 # Turns of the model in one question: each is one call to it.
@@ -87,12 +87,15 @@ def run(front: Front, route: routing.Route, messages: list[Said]) -> Outcome:
     usage: Counter[str] = Counter()
     exchange = list(messages)
     specs = front.specs()
-    deadline = time.monotonic() + _bound(route.settings)
     each = int(getattr(route.settings, "ai_timeout_s", 60) or 60)
     try:
         # Looked up when it is called: the provider a test put in this
         # module's place is the one that is asked.
-        provider = model_provider(route.settings)
+        # Behind the boundary whoever it is (app/ai/providers/guard.py):
+        # the question, and every record read for it, is cleaned on its way.
+        provider = guarded(model_provider(route.settings), route.settings)
+        bound = front.boundary()
+        deadline = time.monotonic() + _bound(route.settings)
         effort = route.effort if provider.takes_effort else ""
         while True:
             left = deadline - time.monotonic()
@@ -109,6 +112,7 @@ def run(front: Front, route: routing.Route, messages: list[Said]) -> Outcome:
                 prompt.SYSTEM,
                 exchange,
                 specs,
+                boundary=bound,
                 max_tokens=TURN_TOKENS,
                 timeout_s=max(1, min(each, int(left))),
                 effort=effort,

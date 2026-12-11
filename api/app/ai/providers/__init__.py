@@ -30,6 +30,7 @@ from app.ai.providers.base import (
     ProviderError,
     ProviderInfo,
 )
+from app.ai.providers.guard import Guarded
 from app.ai.providers.self_hosted import SelfHostedProvider
 
 __all__ = [
@@ -46,7 +47,11 @@ __all__ = [
     "Provider",
     "ProviderError",
     "ProviderInfo",
+    "Guarded",
     "current_mode",
+    "guarded",
+    "leaves",
+    "masks_pii",
     "model_provider",
 ]
 
@@ -121,8 +126,41 @@ def public_address_of(base_url: str, resolve=socket.getaddrinfo) -> str:
     return why
 
 
+def leaves(settings) -> bool:
+    """Whether a call made with these settings goes outside the installation:
+    to a hosted model, or to a self-hosted one at a public address."""
+    try:
+        mode = current_mode(settings)
+    except AiConfigError:
+        return False
+    if mode == AiMode.ANTHROPIC:
+        return True
+    return mode == AiMode.SELF_HOSTED and bool(
+        public_address_of(getattr(settings, "ai_base_url", "") or "")
+    )
+
+
+def masks_pii(settings) -> bool:
+    """Whether personal data is masked in a call made with these settings: a
+    backend outside the installation is never sent it, whatever
+    ``RS_AI_REDACT_PII`` says."""
+    return leaves(settings) or bool(getattr(settings, "ai_redact_pii", True))
+
+
+def guarded(provider: Provider, settings) -> Guarded:
+    """``provider`` behind the boundary (itself, where it already is)."""
+    if isinstance(provider, Guarded):
+        return provider
+    return Guarded(provider, pii=masks_pii(settings))
+
+
 def model_provider(settings) -> Provider:
-    """Build the model backend for a model-backed mode."""
+    """The model backend of a model-backed mode, behind the boundary
+    (app/ai/providers/guard.py): no caller is handed a bare one."""
+    return guarded(_backend(settings), settings)
+
+
+def _backend(settings) -> Provider:
     mode = current_mode(settings)
     if mode == AiMode.SELF_HOSTED:
         return SelfHostedProvider(settings.ai_base_url, settings.ai_model, settings.ai_api_key)

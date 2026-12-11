@@ -660,6 +660,33 @@ shown. A finding it led to says so in its description. What it suspected
 and nothing could check is listed under next steps, for you to test by hand.
 An administrator can read every step.
 
+## What a model is sent
+
+Whatever asks a model (a proposal, a report summary, a scan's director, a
+model that writes requests, a design reading, a question) goes through one
+step first.
+
+- **Secrets** are masked: stored credentials of the project's targets,
+  tokens, keys, cookies, card numbers.
+- **Personal data** is masked: e-mail addresses, telephone numbers,
+  Indonesian identity (NIK) and tax (NPWP) numbers. An administrator can
+  leave these in for a model inside your own network
+  (`RS_AI_REDACT_PII=false`); a model outside the installation is never sent
+  them.
+- **Names** on the project's own records go out as stand-ins such as
+  `[NAME:1]`: the client organization, the project, the people named on it
+  and on its authorization, its testers. They are put back in the answer,
+  so what you read names them. A name of fewer than four letters, or one
+  that stands on none of these records, is not replaced.
+- **A request a model inside your network declined** is not passed on to a
+  model outside it. A proposal for it is not made, and says so; a design
+  section is read by the built-in reader. A design document is the
+  exception, where the project's switch allows it.
+
+**See what the model receives** on a proposal shows the text after this step, and
+how many values of each kind were masked. Stored evidence is not changed by
+any of this.
+
 ## Asking a question
 
 On a project's page and on a target's, the **Ask** tab takes a question in
@@ -688,8 +715,9 @@ An answer may suggest work: a rating, fix advice, the next round. Each is a
 button that asks the named agent for a proposal, which then waits in
 **Approvals** like any other. Nothing happens until a person approves it.
 
-**What is sent.** Secrets and stored credentials are masked before a model
-reads anything, in your question too. What a design document says stays out
+**What is sent.** Secrets, personal data and the project's names are masked
+before a model reads anything, in your question too (see *What a model is
+sent*). What a design document says stays out
 of a model outside the installation unless the project allows it. **See what
 a question sends** shows the first thing the model would be handed, and
 where it would go, without asking it.

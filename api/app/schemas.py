@@ -3100,7 +3100,8 @@ class AiPreviewOut(BaseModel):
     mode: str
     # False with the built-in proposer: it computes on this installation.
     model_called: bool
-    # True only for a hosted model.
+    # The model is outside the installation: a hosted one, or a self-hosted
+    # one at a public address.
     leaves_installation: bool
     system: str
     user: str

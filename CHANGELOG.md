@@ -7,6 +7,16 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **One boundary for everything a model is sent.** Every call to a model
+  now goes through one step that no part of the product can leave out. It
+  masks secrets, e-mail addresses and, new, telephone numbers, Indonesian
+  identity numbers (NIK) and tax numbers (NPWP). The names on a project's
+  own records (the client organization, the project, the people named on it
+  and on its authorization, its testers) go out as stand-ins and are put
+  back in the model's answer, so a stored proposal or summary still names
+  them. Stored evidence is not changed by this: it keeps telephone and
+  identity numbers as before. **See what the model receives** shows the same
+  text the model would get (docs/adr/0015-ai-data-boundary.md).
 - **A finding keeps the mappings it was issued under, and a report says
   which standards and versions it used.** Each mapping of a finding (its
   category of the OWASP Top 10 of 2021 and of 2025, of the API Security
@@ -206,6 +216,14 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **A request a model inside your network declined stays inside.** Where
+  the reading seat is a model on your own network and a hosted model does
+  the rest, a declined request used to be put to the hosted model. Now it
+  is not: a proposal for it is not made and says why, and a design section
+  is read by the built-in reader. The one exception is a design document
+  where the project's switch lets it be read outside the installation.
+- **A hosted model is never sent personal data.** `RS_AI_REDACT_PII=false`
+  now leaves personal data in only for a model inside the installation.
 - **A proposed scan plan is Active at most.** A model that asks for
   Thorough gets Active, and the proposal says so. Plan a Thorough scan
   yourself, from Run scan.

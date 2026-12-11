@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from app.ai.boundary import Boundary
 from app.ai.providers.base import Generation, ModelRefused, Provider
 from app.ai.types import AgentKind
 
@@ -317,6 +318,11 @@ def chain(settings: Any, role: str) -> list[Route]:
     return out
 
 
+STAYED_INSIDE = (
+    "It was not put to the model outside the installation: what this request carries stays inside."
+)
+
+
 @dataclass
 class Asked:
     """One answered call: what the model gave, where it was asked, and which
@@ -325,6 +331,8 @@ class Asked:
     gen: Generation
     route: Route
     refusals: list[dict[str, str]] = field(default_factory=list)
+    # What the boundary masked on the way out, by kind (app/ai/boundary.py).
+    masked: dict[str, int] = field(default_factory=dict)
 
     def usage(self) -> dict[str, int]:
         """The call's token counts, with how many models declined first."""
@@ -345,6 +353,7 @@ def ask(
     system: str,
     user: str,
     *,
+    boundary: Boundary,
     max_tokens: int,
     timeout_s: int | None = None,
     **more: Any,
@@ -353,14 +362,32 @@ def ask(
     once. ``build`` makes a provider from a route's settings (the caller's
     own ``model_provider``, so a test's stand-in is the one asked).
 
+    ``boundary`` (app/ai/boundary.py) is not optional: what is sent is
+    cleaned by it inside the provider call (app/ai/providers/guard.py), and
+    it says whether a request a model inside the installation declined may
+    be put to one outside. Where it may not, the refusal stands
+    (``.stayed_inside`` on the error) and the caller's built-in form answers.
+
     ``timeout_s`` bounds each attempt (the route's own bound where it is
     shorter). ``more`` is handed to ``generate`` where the provider takes it
     (``schema``, ``fixed``). Raises what the provider raises; a refusal by
     the last route is raised with every refusal on it (``.refusals``)."""
+    from app.ai.providers import guarded, leaves
+
     refusals: list[dict[str, str]] = []
     routes = chain(settings, role)
+    inside = not leaves(routes[0].settings)
+    declined: ModelRefused | None = None
     for position, at in enumerate(routes):
-        provider = build(at.settings)
+        if declined is not None and inside and leaves(at.settings) and not boundary.may_leave:
+            # The model inside the installation declined. What the call
+            # carries was meant to stay inside, and does: the refusal stands,
+            # and says why no other model was asked.
+            kept = ModelRefused(f"{declined} {STAYED_INSIDE}")
+            kept.refusals = refusals  # type: ignore[attr-defined]
+            kept.stayed_inside = True  # type: ignore[attr-defined]
+            raise kept from declined
+        provider = guarded(build(at.settings), at.settings)
         bound = int(getattr(at.settings, "ai_timeout_s", 60) or 60)
         extras: dict[str, Any] = {}
         if at.effort and provider.takes_effort:
@@ -377,6 +404,7 @@ def ask(
             gen = provider.generate(
                 system,
                 user,
+                boundary=boundary,
                 max_tokens=max_tokens,
                 timeout_s=max(1, min(bound, timeout_s) if timeout_s else bound),
                 **extras,
@@ -393,8 +421,9 @@ def ask(
             if position == len(routes) - 1:
                 e.refusals = refusals  # type: ignore[attr-defined]
                 raise
+            declined = e
             continue
-        return Asked(gen, at, refusals)
+        return Asked(gen, at, refusals, dict(provider.last_hits))
     raise AssertionError("a role has at least one route")  # pragma: no cover
 
 

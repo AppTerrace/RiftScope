@@ -343,7 +343,11 @@ class Settings(BaseSettings):
     # Kept under the reverse proxy's 300 s read timeout.
     ai_total_timeout_s: int = 240
     ai_max_evidence_chars: int = 6000  # evidence is truncated to this before redaction
-    ai_redact_pii: bool = True  # redact emails/PII in addition to secrets
+    # Mask personal data (e-mail addresses, telephone numbers, NIK, NPWP) in
+    # what a model is sent, in addition to secrets. False leaves it in for a
+    # model inside the installation only: a call that leaves the installation
+    # is never sent it (app/ai/boundary.py).
+    ai_redact_pii: bool = True
     # Minutes of a person's work an accepted proposal stands in for, by agent
     # kind — the console's "time saved" estimate is accepted proposals times
     # these. Agents carry defaults; set what your own team measures, as JSON:

@@ -11,8 +11,9 @@ import types
 import pytest
 
 from app.ai import prompts
+from app.ai.boundary import NO_PROJECT
+from app.ai.providers import Guarded, model_provider
 from app.ai.providers import anthropic as hosted
-from app.ai.providers import model_provider
 from app.ai.providers.anthropic import AnthropicProvider, system_blocks
 from app.ai.providers.base import ModelRefused
 
@@ -93,6 +94,9 @@ def _provider(monkeypatch, *replies, model="claude-opus-5-5", fallback=False):
 
 
 def _ask(provider, **more):
+    if isinstance(provider, Guarded):
+        # What ``model_provider`` hands out is asked with a boundary.
+        more["boundary"] = NO_PROJECT
     return provider.generate("rules. delimiter", "user", max_tokens=600, timeout_s=30, **more)
 
 
