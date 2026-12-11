@@ -1130,7 +1130,7 @@ def _mark_verified(target: Target, method: VerificationMethod, actor: User) -> N
     target.verified_by = actor.id
 
 
-def _ready_with_verification(db: Session, target: Target, actor: User, ip: str | None) -> None:
+def _ready_with_verification(db: Session, target: Target, actor: User, ip: str) -> None:
     """Mark a target just verified ready, as `POST /targets/{id}/ready` would.
 
     Only for someone who may mark targets ready, only from draft (a retired

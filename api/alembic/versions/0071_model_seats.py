@@ -32,9 +32,7 @@ def upgrade() -> None:
     op.add_column("ai_settings", sa.Column("prices", postgresql.JSONB(), nullable=True))
     op.add_column("ai_settings", sa.Column("monthly_cost_cap", sa.Numeric(12, 2), nullable=True))
     for table in ("ai_proposals", "ai_decisions", "ai_steps"):
-        op.add_column(
-            table, sa.Column("seat", sa.String(16), nullable=False, server_default="")
-        )
+        op.add_column(table, sa.Column("seat", sa.String(16), nullable=False, server_default=""))
 
 
 def downgrade() -> None:
