@@ -4,16 +4,24 @@ Stored as the project's documents are (app/documents.py): the bytes and their
 SHA-256, never changed once written. What a file *is* is decided by what it
 holds, not by the type or the name its sender gave it: a picture is a picture
 by its first bytes, and a file that is none of the accepted kinds is refused.
+
+A file a person attaches was made outside the scan, and nothing of the
+scan's masking has been over it. ``mask`` offers it at upload for the two
+kinds that are text: a plain-text file, and a HAR recording, which is where
+session cookies and tokens are most often attached by accident. A picture or
+a PDF cannot be masked here and is stored as it was sent.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
+from typing import Any
 
 from fastapi import HTTPException, UploadFile, status
 
-from app import documents, uploads
+from app import documents, redaction, uploads
 from app.models import FindingAttachment, User
 from app.scanning.normalize import storable
 
@@ -88,3 +96,77 @@ async def read(upload: UploadFile, caption: str, actor: User) -> FindingAttachme
         data=data,
         uploaded_by=actor.id,
     )
+
+
+# ── Masking at upload ────────────────────────────────────────────────────────
+
+MASKABLE = (TEXT, HAR)
+_NOT_MASKABLE = (
+    "Only a plain-text file or a HAR recording can be masked here. Mask a picture or a "
+    "PDF before attaching it, or attach it as it is"
+)
+_COOKIE = "[REDACTED:cookie]"
+
+
+def _redact(text: str, hits: Counter[str]) -> str:
+    # As stored evidence is masked (app/scanning/exchanges.py): secrets and
+    # addresses, with hashes and timestamps left readable.
+    result = redaction.redact(text, skip=redaction.EVIDENCE_SKIP)
+    hits.update(result.hits)
+    return result.text
+
+
+def _masked_pair(name: str, value: str, hits: Counter[str]) -> str:
+    """The value of a header, query parameter or form field, masked as the
+    line ``name: value`` is: the rules that know a secret by the name
+    beside it see the name."""
+    head = f"{name}: "
+    line = _redact(head + value, hits)
+    return line[len(head) :] if line.startswith(head) else line
+
+
+def _masked_har(node: Any, hits: Counter[str], under: str = "") -> Any:
+    if isinstance(node, list):
+        return [_masked_har(item, hits, under) for item in node]
+    if isinstance(node, dict):
+        out = {key: _masked_har(value, hits, key) for key, value in node.items()}
+        name, value = node.get("name"), node.get("value")
+        if isinstance(name, str) and isinstance(value, str) and value:
+            if under == "cookies":
+                # A cookie's value is a session, whatever it looks like.
+                out["value"] = _COOKIE
+                hits["cookie"] += 1
+            else:
+                out["value"] = _masked_pair(name, value, hits)
+        return out
+    if isinstance(node, str) and under not in ("name", "value"):
+        if under == "url" and "?" in node:
+            # A pair at a time: everything after ``token=`` is otherwise
+            # taken for the token.
+            head, _, query = node.partition("?")
+            return _redact(head, hits) + "?" + "&".join(_redact(p, hits) for p in query.split("&"))
+        return _redact(node, hits)
+    return node
+
+
+def mask(row: FindingAttachment) -> dict[str, int]:
+    """Mask secrets and personal data in an attachment not yet stored, in
+    place, and return how many values of each kind were masked. The size
+    and the SHA-256 are then of the masked file: the one that is kept.
+
+    What it does not reach: a picture, a PDF (refused, so that nobody takes
+    one for masked), and a body a HAR holds encoded (base64), which is not
+    read."""
+    if row.content_type not in MASKABLE:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _NOT_MASKABLE)
+    hits: Counter[str] = Counter()
+    if row.content_type == HAR:
+        masked = json.dumps(
+            _masked_har(json.loads(row.data), hits), ensure_ascii=False, separators=(",", ":")
+        ).encode()
+    else:
+        masked = _redact(row.data.decode("utf-8"), hits).encode()
+    row.data = masked
+    row.size = len(masked)
+    row.sha256 = hashlib.sha256(masked).hexdigest()
+    return dict(hits)

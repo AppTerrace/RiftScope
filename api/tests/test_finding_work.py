@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import struct
+import uuid
 import zlib
 
 import docx
@@ -858,3 +859,144 @@ def test_a_finding_counts_for_the_case_a_person_says_it_belongs_to(
     finding = db.get(Finding, made["id"])
     assert methodology._finding_is_of(finding, item) is True
     assert methodology._finding_is_of(finding, methodology.BY_ID["WSTG-BUSL-02"]) is False
+
+
+# ── Masking a file at upload (roadmap P0-13) ─────────────────────────────────
+
+TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI3In0.KESTRELsignature0123456789"
+SESSION = "s3ss10n-KESTREL-7781-value"
+DIGEST = hashlib.sha256(b"kept").hexdigest()
+
+
+def _masked(client, finding_id, name: str, data: bytes):
+    return client.post(
+        f"/api/findings/{finding_id}/attachments",
+        files={"file": (name, data, "application/octet-stream")},
+        data={"caption": "", "mask": "true"},
+    )
+
+
+def test_a_text_file_is_masked_before_it_is_stored_where_that_is_asked(
+    client, db, make_user, login, make_target, org
+) -> None:
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER, email="priya@example.test"))
+    fid = _manual(client, target)["id"]
+    notes = (
+        "Replayed as customer 7.\n"
+        f"Authorization: Bearer {TOKEN}\n"
+        f"Cookie: session={SESSION}; theme=dark\n"
+        "password: hunter2-KESTREL\n"
+        "Reported by ana.pratama@example.test\n"
+        f"Body hash {DIGEST} at 2026-01-02T03:04:05Z\n"
+    ).encode()
+
+    r = _masked(client, fid, "notes.txt", notes)
+    assert r.status_code == 201, r.text
+    made = r.json()
+    assert made["masked"] == 4
+    kept = client.get(f"/api/findings/{fid}/attachments/{made['id']}").content
+    assert kept.decode() == (
+        "Replayed as customer 7.\n"
+        "Authorization: [REDACTED:auth_header]\n"
+        "Cookie: [REDACTED:cookie]\n"
+        "password: [REDACTED:secret]\n"
+        "Reported by [REDACTED:email]\n"
+        # What a reader needs to check the evidence is still there.
+        f"Body hash {DIGEST} at 2026-01-02T03:04:05Z\n"
+    )
+    # The size and the hash are of the file that is kept.
+    assert made["size"] == len(kept) and made["sha256"] == hashlib.sha256(kept).hexdigest()
+    row = db.get(FindingAttachment, uuid.UUID(made["id"]))
+    assert row.data == kept
+    entry = db.scalars(
+        select(AuditLog).where(AuditLog.action == "finding.attachment_add").order_by(AuditLog.id)
+    ).all()[-1]
+    assert entry.details["masked"] == {"auth_header": 1, "cookie": 1, "secret": 1, "email": 1}
+    assert entry.details["sha256"] == made["sha256"]
+    for secret in (TOKEN, SESSION, "hunter2-KESTREL", "ana.pratama"):
+        assert secret not in json.dumps(entry.details)
+
+    # Not asked for: stored as it was sent, and the answer says nothing of masking.
+    plain = _attach(client, fid, "as-sent.txt", notes).json()
+    assert plain["masked"] is None and plain["sha256"] == hashlib.sha256(notes).hexdigest()
+    listed = client.get(f"/api/findings/{fid}/attachments").json()
+    assert [a["masked"] for a in listed] == [None, None]
+
+
+def test_a_har_recording_is_masked_and_is_still_a_har(
+    client, db, make_user, login, make_target, org
+) -> None:
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER, email="priya@example.test"))
+    fid = _manual(client, target)["id"]
+    har = {
+        "log": {
+            "version": "1.2",
+            "entries": [
+                {
+                    "request": {
+                        "method": "POST",
+                        "url": f"https://shop.example.test/api/orders/8?token={TOKEN}&page=2",
+                        "headers": [
+                            {"name": "Authorization", "value": f"Bearer {TOKEN}"},
+                            {"name": "Cookie", "value": f"session={SESSION}"},
+                            {"name": "Accept", "value": "application/json"},
+                        ],
+                        "cookies": [{"name": "session", "value": SESSION}],
+                        "queryString": [
+                            {"name": "token", "value": TOKEN},
+                            {"name": "page", "value": "2"},
+                        ],
+                        "postData": {
+                            "mimeType": "application/json",
+                            "text": '{"password": "hunter2-KESTREL", "quantity": 3}',
+                        },
+                    },
+                    "response": {
+                        "status": 200,
+                        "headers": [{"name": "Set-Cookie", "value": f"session={SESSION}; Path=/"}],
+                        "cookies": [{"name": "session", "value": SESSION, "path": "/"}],
+                        "content": {"mimeType": "application/json", "text": '{"order": 8}'},
+                    },
+                }
+            ],
+        }
+    }
+    r = _masked(client, fid, "traffic.har", json.dumps(har).encode())
+    assert r.status_code == 201, r.text
+    made = r.json()
+    assert made["content_type"] == "application/json" and made["masked"] >= 8
+    kept = client.get(f"/api/findings/{fid}/attachments/{made['id']}").content
+    for secret in (TOKEN, SESSION, "hunter2-KESTREL"):
+        assert secret.encode() not in kept
+    read = json.loads(kept)
+    request = read["log"]["entries"][0]["request"]
+    response = read["log"]["entries"][0]["response"]
+    # What it recorded can still be read: which request, which headers and
+    # cookies by name, how it was answered.
+    assert request["method"] == "POST" and response["status"] == 200
+    assert request["url"].startswith("https://shop.example.test/api/orders/8?token=")
+    assert request["url"].endswith("&page=2")
+    assert [h["name"] for h in request["headers"]] == ["Authorization", "Cookie", "Accept"]
+    assert request["headers"][2]["value"] == "application/json"
+    assert request["cookies"] == [{"name": "session", "value": "[REDACTED:cookie]"}]
+    assert request["queryString"][1] == {"name": "page", "value": "2"}
+    assert json.loads(request["postData"]["text"])["quantity"] == 3
+    assert response["cookies"][0]["path"] == "/"
+    assert response["content"]["text"] == '{"order": 8}'
+    assert made["sha256"] == hashlib.sha256(kept).hexdigest()
+
+
+def test_a_picture_or_a_pdf_is_not_taken_for_masked(
+    client, db, make_user, login, make_target, org
+) -> None:
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER, email="priya@example.test"))
+    fid = _manual(client, target)["id"]
+    for name, data in (("screen.png", _png()), ("letter.pdf", b"%PDF-1.7\n%%EOF\n")):
+        r = _masked(client, fid, name, data)
+        assert r.status_code == 422, r.text
+        assert "Only a plain-text file or a HAR recording can be masked here" in r.json()["detail"]
+    assert client.get(f"/api/findings/{fid}/attachments").json() == []
+    assert db.scalars(select(FindingAttachment)).all() == []

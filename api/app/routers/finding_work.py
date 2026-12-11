@@ -17,6 +17,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi import status as http
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 
 from app import attachments, audit, cvss31, finding_text, mappings, signoff, triage
@@ -328,10 +329,17 @@ async def add_attachment(
     request: Request,
     file: Annotated[UploadFile, File()],
     caption: Annotated[str, Form(max_length=attachments.MAX_CAPTION)] = "",
+    mask: Annotated[bool, Form()] = False,
 ) -> FindingAttachmentOut:
     """Attach a file to a finding as evidence: a PNG or JPEG picture, a PDF,
     a plain-text file or a HAR recording, within the size of a document and
-    the number a finding takes."""
+    the number a finding takes.
+
+    ``mask``: mask secrets and personal data in the file before it is
+    stored (app/attachments.py ``mask``), for a plain-text file or a HAR
+    recording; refused for a picture or a PDF, which cannot be masked here.
+    The answer's ``masked`` says how many values were, and the file kept is
+    the masked one."""
     finding = _get_finding(db, actor, finding_id, to_change=True)
     have = db.scalar(
         select(func.count())
@@ -344,6 +352,7 @@ async def add_attachment(
             f"A finding takes {attachments.MAX_PER_FINDING} attachments: remove one first",
         )
     row = await attachments.read(file, caption, actor)
+    masked = await run_in_threadpool(attachments.mask, row) if mask else None
     row.finding_id = finding.id
     db.add(row)
     signoff.refresh(db, [finding])
@@ -363,10 +372,14 @@ async def add_attachment(
             "size": row.size,
             "sha256": row.sha256,
             "caption": row.caption,
+            # Counts by kind, where masking was asked for: never a value.
+            **({"masked": masked} if masked is not None else {}),
         },
     )
     db.commit()
-    return _attachment_out(row, {actor.id: actor.name or "A team member"})
+    out = _attachment_out(row, {actor.id: actor.name or "A team member"})
+    out.masked = sum(masked.values()) if masked is not None else None
+    return out
 
 
 @router.get("/findings/{finding_id}/attachments/{attachment_id}")

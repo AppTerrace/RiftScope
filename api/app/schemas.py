@@ -2114,6 +2114,9 @@ class FindingAttachmentOut(BaseModel):
     uploaded_by_name: str = ""
     # The retest by hand this file is evidence of (null: the finding's own).
     retest_id: _uuid.UUID | None = None
+    # In the answer to an upload that asked for masking: how many values
+    # were masked in the file before it was stored. Null everywhere else.
+    masked: int | None = None
 
 
 class ImportExampleOut(BaseModel):
