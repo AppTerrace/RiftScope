@@ -206,9 +206,9 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
           : `verified the audit log up to entry #${num(d.through_id)} and signed checkpoint ${num(d.seq)}`,
       );
     case "report.changed":
-      return did("was refused a report that is no longer the file that was stored", project(e) ? [" · ", project(e)] : []);
+      return did("was refused a report that is no longer the file that was stored", project(e) && " · ", project(e));
     case "report.manifest":
-      return did("took the signed manifest of a released report", project(e) ? [" of ", project(e)] : []);
+      return did("took the signed manifest of a released report", project(e) && " of ", project(e));
     case "evidence.changed":
       return did("opened proof that was changed after it was stored", onTarget(e, "on"));
 

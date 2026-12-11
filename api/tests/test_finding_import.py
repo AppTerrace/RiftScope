@@ -173,18 +173,20 @@ def test_a_burp_issues_export_is_imported_with_its_requests_masked(
     assert SESSION not in stored and BEARER not in stored
     assert len(db.scalars(select(FindingExchange)).all()) == 2
 
-    # It says which tool it came from and who imported it; it is established,
-    # not a lead; and the engine has no check to retest it with.
+    # It says which tool it came from and who imported it; it is a lead until
+    # a person signs it off (another tool's word is not a person's), with its
+    # requests on record behind it; and the engine has no check to retest it.
     shown = client.get(f"/api/findings/{xss.id}").json()
     assert shown["source_tool"] == "burp" and shown["imported_by_name"] == "Priya Raman"
-    assert shown["is_manual"] is True and shown["lead"] is False
+    assert shown["is_manual"] is True and shown["lead"] is True
+    assert shown["evidence_state"] == "recorded" and shown["signed_off_at"] is None
     assert "title" in shown["editable_fields"]
     r = client.post(f"/api/findings/{xss.id}/retest")
     assert r.status_code == 400 and "no automated check" in r.json()["detail"]
     row = next(
         f for f in client.get(f"/api/targets/{target.id}/findings").json() if f["id"] == str(xss.id)
     )
-    assert row["source_tool"] == "burp" and row["lead"] is False
+    assert row["source_tool"] == "burp" and row["lead"] is True
 
     # One audit entry, with the counts and the file's hash. Nothing was sent.
     (entry,) = db.scalars(select(AuditLog).where(AuditLog.action == "finding.import")).all()
@@ -230,9 +232,9 @@ def test_a_zap_report_is_imported_as_json_and_as_xml_alike(
     csp = found["Content Security Policy (CSP) Header Not Set"]
     assert (csp.endpoint, csp.param, csp.cwe) == ("/", "zap-10038-1", "CWE-693")
     assert "cdn.example-assets.net" not in csp.evidence
-    # Reported with medium confidence and open, an engine's would be a lead.
-    # An imported one is a person's entry.
-    assert client.get(f"/api/findings/{xss.id}").json()["lead"] is False
+    # Whatever confidence the tool reported, an imported finding is a lead
+    # until a person signs it off.
+    assert client.get(f"/api/findings/{xss.id}").json()["lead"] is True
     kept = client.get(f"/api/findings/{xss.id}/proof").json()["exchanges"]
     assert len(kept) == 1 and kept[0]["note"] == "Kept by ZAP"
     assert SESSION not in json.dumps(kept)
@@ -677,6 +679,15 @@ def test_a_report_says_which_tool_a_finding_came_from(
     _ok(client, target, BURP)
     db.expire_all()
     user = db.scalars(select(User)).first()
+    project = db.get(Project, target.project_id)
+    # As imported, Burp's findings are leads: listed apart, not in the body.
+    data = build_dataset(db, project, "en", user, with_proof=True)
+    assert [f["title"] for f in data["findings"]] == ["Reflected input"]
+    assert len(data["leads"]) == 2
+    # A person signs each off, and it is a finding of the report.
+    for lead in data["leads"]:
+        assert client.post(f"/api/findings/{lead['id']}/sign-off").status_code == 200
+    db.expire_all()
     data = build_dataset(db, db.get(Project, target.project_id), "en", user, with_proof=True)
     by_title = {f["title"]: f for f in data["findings"]}
     assert by_title["Strict transport security not enforced"]["source_tool"] == "burp"
@@ -687,7 +698,7 @@ def test_a_report_says_which_tool_a_finding_came_from(
     page = html_r.render_html(data, "technical", "en")
     assert "Burp Suite · imported" in page
     assert "also reported by Burp Suite" in page
-    # An imported finding is established: in the body, counted, never a lead.
+    # Signed off, an imported finding is in the body and counted.
     assert data["leads"] == [] and len(data["findings"]) == 3
     halaman = html_r.render_html(
         build_dataset(db, db.get(Project, target.project_id), "id", user, with_proof=True),

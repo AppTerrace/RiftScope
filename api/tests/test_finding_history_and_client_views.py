@@ -30,8 +30,10 @@ def test_whoever_reads_a_finding_reads_who_moved_it(
 ) -> None:
     project = make_project(status=ProjectStatus.ACTIVE)
     target = _target(db, project, "portal.example.test")
-    finding = _finding(db, target)
-    other = _finding(db, target, title="Something else")
+    # With something behind it: a finding with nothing on record is not
+    # confirmed (app/signoff.py).
+    finding = _finding(db, target, evidence="Order 8 came back to customer 7's session")
+    other = _finding(db, target, title="Something else", evidence="The header is not sent")
     tester = make_user(Role.TESTER, email="priya@example.test")
     tester.name = "Priya Raman"
     developer = make_user(Role.DEVELOPER, email="tom@example.test")

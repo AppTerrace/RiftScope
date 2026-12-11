@@ -345,7 +345,9 @@ def test_a_lead_removes_a_finding_a_person_wrote_with_a_reason_on_record(
     lead = make_user(Role.LEAD, email="l@example.test")
     login(tester)
     made = _manual(client, target, endpoint="/orders/7", cwe="CWE-639")
-    kept = _manual(client, target, title="Stays")
+    # Written with something behind it, so it is its writer's finding and
+    # not a lead (app/signoff.py).
+    kept = _manual(client, target, title="Stays", evidence="Seen with customer 7's session")
     assert _attach(client, made["id"], "shot.png", _png(), "Order 8").status_code == 201
     url = f"/api/findings/{made['id']}"
 
@@ -819,7 +821,7 @@ def test_a_report_prints_so_many_figures_and_lists_the_rest(
 
     target = make_target(ready=True)
     login(make_user(Role.TESTER))
-    made = _manual(client, target)
+    made = _manual(client, target, evidence="Order 8 came back to customer 7's session")
     monkeypatch.setattr(dataset, "MAX_FIGURES", 2)
     for n in range(3):
         assert _attach(client, made["id"], f"shot-{n}.png", _png(2 + n, 2)).status_code == 201
