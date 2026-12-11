@@ -23,13 +23,13 @@ Phase 1 audit of RiftScope and its Update Server against the standards baseline 
 
 | | met | partial | missing | not applicable | total |
 |---|---|---|---|---|---|
-| All rows | 30 | 123 | 44 | 3 | 200 |
+| All rows | 29 | 124 | 44 | 3 | 200 |
 
 Rows that are partial or missing, by priority:
 
 | Priority | partial | missing | total |
 |---|---|---|---|
-| P0 | 32 | 8 | 40 |
+| P0 | 33 | 8 | 41 |
 | P1 | 80 | 15 | 95 |
 | P2 | 11 | 21 | 32 |
 
@@ -183,7 +183,7 @@ One dataset feeds every format (`api/app/reporting/dataset.py:997`). Standards e
 | D7a | Mapping to PCI DSS v4.0.1 Requirement 11.4 | PCI DSS v4.0.1 Req. 11.4.1 to 11.4.7 | missing | `api/app/compliance.py:147`, `api/app/compliance.py:255` | PCI DSS v4.0.1 is mapped per finding (17 requirement-level controls), but no 11.x requirement is present: the report cannot say which part of 11.4 an engagement serves (methodology, internal/external, retest of corrected findings, segmentation) | M | P1 |
 | D7b | Mapping to ISO/IEC 27001:2022 | ISO/IEC 27001:2022 Annex A | partial | `api/app/compliance.py:148` | 14 Annex A controls mapped by weakness class. Identifiers were checked against reproductions, not the standard's own text (`api/app/compliance.py:25`) | M | P1 |
 | D7c | Mapping to NIST CSF 2.0 | NIST CSF 2.0 | missing | `api/app/compliance.py:147` (framework list) | Not present | M | P1 |
-| D8 | The two claim words the owner's first rule forbids are never written | Owner rule 1 | met, no guard | `api/app/reporting/i18n.py:655`, `api/app/reporting/i18n.py:803` | No claim found in `api/app`, `web/src`, `README.md` or `docs/guide`; the report text says a mapping "is not thereby met". Nothing enforces it: no test or lint, and text a person or a model writes is not checked | S | P0 |
+| D8 | The two claim words the owner's first rule forbids are never written | Owner rule 1 | partial | `api/app/claims.py`, `api/app/reporting/wording.py`, `api/app/reporting/release.py`, `api/tests/test_claim_words.py`, `docs/adr/0004-claim-words.md` | A test now searches every tracked file, every report string and every control title for the two words in English and Bahasa Indonesia, and a report is not released while text a person wrote for it (finding prose, the report's own sections, the cover text) has one; the refusal names the word and the place. Left open: the release check reads the text as it is now, so a draft generated before a rewording still carries the old sentence (closed when the check's result is stored with the report, P0-8); text a model writes is covered only where a person saved it; a third-party engine's own description is not read; the update server has the same words only in quoted licence notices and gets the same test at its first change | S | P0 |
 | D9 | Retest and risk-acceptance states with who and when | PCI DSS v4.0.1 Req. 11.4.4 | partial | `api/app/retests.py:73`, `api/app/routers/findings.py:1309`, `api/tests/test_retests.py:774` | States and permissions exist; an acceptance needs an expiry and an approver. The client's own sign-off is a free-text "on behalf of", not an artefact | S to M | P1 |
 | D10 | Standard names and versions agree across report languages | Owner goal 1 | partial | `api/app/enums.py:305`, `api/app/reporting/compliance_text.py:27` | English and Indonesian. A missing string falls back silently; one framework label differs between the two | S | P2 |
 | F1a | Each standard is versioned data found by a loader | Owner requirement F | partial | `api/app/top10.py:58`, `api/app/compliance.py:255`, `api/tests/test_standards.py:29` | Only the three Top 10 files are loaded, through a fixed file map. PCI, ISO, ASVS, the regulators and WSTG are Python literals. The JSON has a source and a retrieval date but no version or effective-date field. The ASVS 5.0.0 and BSSN files are read only by tests | L | P1 |
@@ -414,3 +414,4 @@ One line per commit of the build phase that changed a row: the date, the roadmap
 | Date | Package | Rows | What changed |
 |---|---|---|---|
 | 11 Dec 2026 | P0-1 | CI-0, B5c | `tools/gate.sh` runs the CI checks without the CI service; the benchmark has a short set for pull requests; a release waits for both. First full gate run recorded in CI-0 |
+| 11 Dec 2026 | P0-2 | D8 | A repository-wide test for the two claim words, and a release check on the text people write for a report (`docs/adr/0004-claim-words.md`) |

@@ -8,6 +8,10 @@ nor downloads it. A released report is what it was when it was generated:
 nothing in it changes at release but which of its two stored renditions is
 handed out.
 
+A report is not released while the text people wrote for it has one of the
+claim words this product does not write (app/claims.py): the person edits the
+text and releases the version generated after that.
+
 A deliverable is one kind of report in one format and language for one set of
 targets. Generating it again makes the next version, which names the one it
 replaces. Only the newest version of a deliverable can be released: an older
@@ -27,6 +31,7 @@ from app import report_identity
 from app.enums import ReportFormat, ReportKind, ReportLang
 from app.models import Report, Target, User
 from app.rbac import Permission, has_permission
+from app.reporting import wording
 from app.scoping import is_restricted
 
 
@@ -132,7 +137,9 @@ def refusal(db: Session, report: Report, actor: User) -> str | None:
             "This installation requires a report to be released by another person "
             "than the one who generated it"
         )
-    return None
+    # What people wrote for it claims nothing an auditor decides
+    # (app/reporting/wording.py). Asked last: it reads the findings.
+    return wording.refusal(db, report)
 
 
 def release(db: Session, report: Report, actor: User) -> None:

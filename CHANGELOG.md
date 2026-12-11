@@ -110,6 +110,16 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **A report is not released while its text draws an auditor's conclusion.**
+  Releasing is refused while the text people wrote for a report (a finding's
+  title, description, impact, remediation, steps or notes; the executive
+  summary, conclusion or limitations; the cover text) has one of the two
+  adjectives this product does not write, in English or Bahasa Indonesia: the
+  one that says a system meets a standard, and the one that says somebody
+  attested to it. The refusal names the word and the place. Reword the text
+  ("falls short of what PCI DSS 8.3.6 asks"), generate the report again and
+  release that version. Evidence quoted from a target, names, and
+  qualifications are not read (`docs/adr/0004-claim-words.md`).
 - **The checks of a change can be run without the CI service.**
   `tools/gate.sh quick` and `tools/gate.sh full` run what
   `.github/workflows/ci.yml` runs, on any machine with PostgreSQL, uv, Node
