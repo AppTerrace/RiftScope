@@ -640,6 +640,11 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/targets/{target_id}/findings/import"),
         # A retest a person did by hand, on record: triage, in every edition.
         ("POST", "/findings/{finding_id}/retests"),
+        # A person's sign-off of a finding, and filing a project's findings
+        # again under the mapping tables of the release in use: how findings
+        # are held to their evidence and to a standard, in every edition.
+        ("POST", "/findings/{finding_id}/sign-off"),
+        ("POST", "/projects/{project_id}/mappings/reissue"),
         # What a person records of their own testing, like a manual finding.
         ("PUT", "/targets/{target_id}/methodology/{item_id}"),
         ("DELETE", "/targets/{target_id}/methodology/{item_id}"),
