@@ -1,6 +1,7 @@
 """Phase 6: reporting API. Generate, list and download reports — every one
 rendered from the same stored findings (single source)."""
 
+import base64
 import re
 import uuid
 from typing import Annotated
@@ -9,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import func, select
 from sqlalchemy.orm import undefer
 
-from app import audit, practice, report_identity
+from app import audit, evidence_integrity, practice, report_identity
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Entitlements, Feature, require_feature
 from app.enums import ReportKind
@@ -248,6 +249,8 @@ def create_report(
         version=version,
         replaces_report_id=previous.id if previous is not None else None,
         draft_data=rendered.draft_body,
+        # What these bytes are, from now on (app/evidence_integrity.py).
+        **evidence_integrity.report_digests(rendered.body, rendered.draft_body),
     )
     db.add(report)
     db.flush()
@@ -267,6 +270,10 @@ def create_report(
             "targets": [t.hostname for t in targets] if targets else "all",
             "version": version,
             "replaces": str(previous.id) if previous is not None else None,
+            # The digests of the file as it will be released and of its
+            # draft rendition: the log holds them beside the row.
+            "sha256": report.sha256,
+            "draft_sha256": report.draft_sha256,
         },
     )
     db.commit()
@@ -366,7 +373,9 @@ def release_report(
     with who and when; an API token cannot. Only the newest version of a
     deliverable can be released, and — where the installation asks for it —
     not by the person who generated it."""
-    report = _get_report(db, actor, report_id)
+    report = _get_report(db, actor, report_id, with_data=True)
+    # What is released is what was generated: a file changed since is not.
+    _held_to_digest(db, actor, request, report, report.data, report.sha256, "release")
     try:
         releases.release(db, report, actor)
     except releases.ReleaseRefused as e:
@@ -385,11 +394,51 @@ def release_report(
             "lang": report.lang.value,
             "version": report.version,
             "generated_by": str(report.generated_by),
+            "sha256": report.sha256,
         },
     )
     db.commit()
     db.refresh(report)
     return _one(db, report, actor)
+
+
+def _held_to_digest(
+    db: DbSession,
+    user: User,
+    request: Request,
+    report: Report,
+    content: bytes,
+    digest: str,
+    doing: str,
+) -> None:
+    """Refuse to release or hand out a report's file that is not the one its
+    digest was taken of, and write that to the audit log. A report from
+    before digests that somehow has none is let through: there is nothing
+    to hold it to."""
+    if evidence_integrity.file_intact(content, digest) is not False:
+        return
+    audit.record(
+        db,
+        actor=user,
+        action="report.changed",
+        entity_type="report",
+        entity_id=report.id,
+        project_id=report.project_id,
+        ip=client_ip(request),
+        details={
+            "version": report.version,
+            "found_at": doing,
+            "sha256_on_record": digest,
+            "sha256_of_stored_file": evidence_integrity.file_digest(content),
+        },
+    )
+    db.commit()
+    raise HTTPException(
+        status.HTTP_409_CONFLICT,
+        "This report's stored file no longer matches the digest taken when it was "
+        "generated: it was changed after it was stored. It is not handed out. "
+        "Generate the report again.",
+    )
 
 
 def _draft_name(filename: str) -> str:
@@ -406,12 +455,13 @@ def download_report(
     out with "Draft" on every page and in its name. Each download is written
     to the audit log: who took which version, and whether it was a draft."""
     report = _get_report(db, user, report_id, with_data=True)
-    content, filename = report.data, report.filename
+    content, filename, digest = report.data, report.filename, report.sha256
     if report.released_at is None:
         marked = db.scalar(select(Report.draft_data).where(Report.id == report.id))
         if marked is not None:
-            content = marked
+            content, digest = marked, report.draft_sha256
         filename = _draft_name(filename)
+    _held_to_digest(db, user, request, report, content, digest, "download")
     audit.record_read(
         db,
         actor=user,
@@ -427,14 +477,17 @@ def download_report(
             "version": report.version,
             "draft": report.released_at is None,
             "filename": filename,
+            # Of the bytes that were handed out.
+            "sha256": digest,
         },
         every=None,
     )
-    return Response(
-        content=content,
-        media_type=report.content_type,
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    headers = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "X-Content-Type-Options": "nosniff",
+    }
+    if digest:
+        # RFC 9530: the digest of the representation, for whoever receives it.
+        encoded = base64.b64encode(bytes.fromhex(digest)).decode("ascii")
+        headers["Repr-Digest"] = f"sha-256=:{encoded}:"
+    return Response(content=content, media_type=report.content_type, headers=headers)

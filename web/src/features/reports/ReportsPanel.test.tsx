@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
+import { TooltipProvider } from "@/components/ui";
 import { toastStore } from "@/lib/toast";
 import type { Report } from "@/lib/types";
 import type { AiProposal } from "@/lib/types_ext";
@@ -52,7 +53,9 @@ function renderPanel(permissions: string[], reports: Report[] = [REPORT]) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthContext value={auth}>
-        <ReportsPanel projectId="p1" />
+        <TooltipProvider>
+          <ReportsPanel projectId="p1" />
+        </TooltipProvider>
       </AuthContext>
     </QueryClientProvider>,
   );
@@ -104,6 +107,23 @@ describe("ReportsPanel", () => {
     renderPanel(["reports:read", "reports:generate"]);
     expect(await screen.findByRole("button", { name: /Generate/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Audit pack" })).not.toBeInTheDocument();
+  });
+
+  it("shows a report's file digest behind a tip, and says of a draft that it is the draft's", async () => {
+    const user = userEvent.setup();
+    renderPanel(["reports:read"], [{ ...REPORT, ...DRAFT, releasable: false, sha256: "ab".repeat(32) }]);
+    const tip = await screen.findByRole("button", { name: `File digest of ${REPORT.filename}` });
+    expect(screen.queryByText("ab".repeat(32))).toBeNull();
+    await user.click(tip);
+    expect(await screen.findByText("ab".repeat(32))).toBeInTheDocument();
+    expect(screen.getByText(/It is of the draft file; the released file has its own\./)).toBeInTheDocument();
+    expect(screen.getByText(/Each download is checked against it\./)).toBeInTheDocument();
+  });
+
+  it("offers no digest tip for a report that has none on record", async () => {
+    renderPanel(["reports:read"], [{ ...REPORT, sha256: "", digest_origin: "" }]);
+    await screen.findByRole("link", { name: /Download riftscope-acme/ });
+    expect(screen.queryByRole("button", { name: /File digest of/ })).toBeNull();
   });
 
   it("lets a read-only role download but not generate", async () => {

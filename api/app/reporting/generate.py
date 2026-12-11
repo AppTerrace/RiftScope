@@ -193,6 +193,13 @@ def generate(
             "version": replaces.version,
             "generated_at": replaces.created_at.isoformat(),
             "released": replaces.released_at is not None,
+            # Of the file that version's reader was handed: the document if
+            # it was released, else its draft rendition.
+            "sha256": (
+                replaces.sha256
+                if replaces.released_at is not None or not replaces.draft_sha256
+                else replaces.draft_sha256
+            ),
         }
         if replaces is not None
         else None

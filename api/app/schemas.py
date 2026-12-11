@@ -2311,6 +2311,12 @@ class ReportOut(BaseModel):
     released_at: datetime | None = None
     released_by_name: str = ""
     releasable: bool = False
+    # SHA-256 of the file a download gets now: the document once released,
+    # the rendition marked "Draft" until then. ``digest_origin``: "capture"
+    # (taken when it was generated) or "migration" (a report older than
+    # digests, hashed at an upgrade). "" where there is none.
+    sha256: str = ""
+    digest_origin: str = ""
 
 
 class SignatoryIO(BaseModel):

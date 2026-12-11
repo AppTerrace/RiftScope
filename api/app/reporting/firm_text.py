@@ -22,6 +22,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "replaces version {n} of {date}",
         "id": "menggantikan versi {n} tertanggal {date}",
     },
+    "version.replaces_digest": {
+        "en": "replaces version {n} of {date} (SHA-256 of that file: {digest})",
+        "id": "menggantikan versi {n} tertanggal {date} (SHA-256 berkas tersebut: {digest})",
+    },
     "draft.mark": {"en": "Draft", "id": "Draf"},
     "draft.header": {
         "en": "Draft — not released",
@@ -401,11 +405,15 @@ def version_line(dataset: dict, lang: str, fmt_date) -> str:
     line = str(version)
     replaced = meta.get("replaces")
     if replaced:
+        # A file cannot print its own digest; it can print that of the
+        # version it replaces, so each issue names exactly what it follows.
+        digest = replaced.get("sha256") or ""
         line += " · " + _t(
             lang,
-            "version.replaces",
+            "version.replaces_digest" if digest else "version.replaces",
             n=replaced.get("version"),
             date=fmt_date(replaced.get("generated_at")),
+            **({"digest": digest} if digest else {}),
         )
     return line
 

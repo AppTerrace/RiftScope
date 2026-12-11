@@ -1,8 +1,8 @@
 # 0011. Stored evidence carries a digest and the time it was sent, and is kept when newer evidence arrives
 
-- Status: accepted (first part of roadmap package P0-6; report digests and signed audit checkpoints follow)
+- Status: accepted (first two parts of roadmap package P0-6; signed audit checkpoints follow)
 - Date: 2026-12-11
-- Matrix rows: A8
+- Matrix rows: A8, D5b
 
 ## Context
 
@@ -34,6 +34,15 @@ The audit found (matrix row A8): the proof of a finding — the request a scan s
 6. Nothing is deleted when newer proof arrives. The earlier rows get `superseded_at`. A finding's proof, its steps, its archive and reports use the current rows; the earlier ones are returned beside them and shown under "Earlier proof".
 7. Rows that existed before this change were hashed by migration 0081 as it found them, and are marked `migration`. A report says so beside such a record.
 
+## Stored reports
+
+8. A stored report carries the SHA-256 of its file, taken when it is generated: of the document as it will be released, and of the draft rendition where there is one (a Word or PDF report has pages marked Draft until release). The row says when the digest was taken; reports stored before this were hashed by migration 0082 and are marked `migration`.
+9. The digests are written to the audit entries of the generation (`report.generate`: both), of the release (`report.release`) and of every download (`report.download`: of the bytes handed out). The audit entry is the copy that does not sit in the row.
+10. A report's file is checked against its digest before it is released and before every download. A file that does not match is not handed out: the request is refused, and the audit log gets `report.changed` with the digest on record and the digest of the file found.
+11. A download carries the digest in the `Repr-Digest` response header (RFC 9530), and the reports list shows it, so whoever receives a file can compare it.
+12. A file cannot contain its own digest. A report prints, in its version line, the digest of the version it replaces; its own is in the row, the audit log, the API and the audit pack's `reports.json`. A first version therefore prints none.
+13. When a draft is released its draft rendition is dropped, as before. The draft's digest stays in the row and in the audit entries, so a copy of the draft someone kept can still be told.
+
 ## What a digest does and does not show
 
 - It covers what is stored. A request and its answer are masked (the scan's own sessions and secrets) and cut to size before they are stored. The digest is of the masked, cut text together with the lengths the full texts had. It is not a digest of the bytes on the wire, which are not kept.
@@ -45,10 +54,14 @@ The audit found (matrix row A8): the proof of a finding — the request a scan s
 
 - The request log (`scan_requests`: every request of a run, without bodies) has no digest per row. It is purged after its retention period, and its rows are not evidence of a finding.
 - The archive download (`proof.har`) does not carry the digests.
+- Nothing is signed yet. A report's digest shows that a file is the stored one; it does not show who vouches for it. The signed manifest of a release belongs to the next part of this package.
+- The audit pack lists, for each report in it, the digest on record and whether the file matches. It still includes the report whether or not it matches, and says which.
 - Retention of superseded proof is not bounded here. Storage grows with each scan that reports a finding again, until the retention rules of roadmap package P0-13 apply.
 
 ## Consequences
 
 - Migration 0081 adds the columns and hashes existing rows. Its downgrade removes the columns and deletes the rows a newer scan superseded, because the earlier schema holds one set of proof for a finding.
 - A report prints, under each request it shows, when it was sent and the digest of the stored record.
+- Migration 0082 adds three columns to `reports` and hashes the stored files in SQL. Its downgrade drops the columns and deletes no row.
+- A download or a release of a report whose stored file was changed now fails with 409 where it used to succeed.
 - A scan's ceiling on stored proof counts new rows as before; superseded rows are not counted against a later scan.

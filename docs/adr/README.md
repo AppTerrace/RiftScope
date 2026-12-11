@@ -19,4 +19,4 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 | [0008](0008-who-receives-traffic.md) | A sign-in host is named in the authorization record, and the installation's own addresses are denied by default | accepted |
 | [0009](0009-engine-hold.md) | Nuclei and ZAP run in a network whose only way out is the scope proxy | accepted |
 | [0010](0010-impact-classes.md) | Every check declares an impact class, and a scan is held to the classes its plan carries | accepted |
-| [0011](0011-evidence-integrity.md) | Stored evidence carries a digest and the time it was sent, and is kept when newer evidence arrives | accepted |
+| [0011](0011-evidence-integrity.md) | Stored evidence and stored reports carry a digest; evidence also the time it was sent, and it is kept when newer evidence arrives | accepted |

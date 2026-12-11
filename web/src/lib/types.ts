@@ -1181,6 +1181,12 @@ export interface Report {
   released_by_name: string;
   /** The reader may release it now. */
   releasable: boolean;
+  /** SHA-256 (hex) of the file a download hands out now: the marked draft
+   *  until release, the released document after. Empty where none is on
+   *  record. `digest_origin` says when it was taken: as the report was
+   *  generated, or at an upgrade, after it was stored. */
+  sha256: string;
+  digest_origin: "" | "capture" | "migration";
 }
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────

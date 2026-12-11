@@ -60,7 +60,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, undefer
 
-from app import audit, compliance, target_identities
+from app import audit, compliance, evidence_integrity, target_identities
 from app.enums import TargetAuthKind
 from app.models import (
     AiProposal,
@@ -627,6 +627,11 @@ def _reports(db: Session, pack: _Pack, project: Project, who: _People) -> dict[s
                 "generated_at": _when(report.created_at),
                 "generated_by": who(report.generated_by),
                 "size": report.size,
+                # The digest taken when the report was generated, and whether
+                # the file in this pack is still that file (null: a report
+                # with no digest on record).
+                "sha256_on_record": report.sha256,
+                "matches_record": evidence_integrity.file_intact(data.data, report.sha256),
             }
         )
     pack.json(

@@ -521,6 +521,9 @@ def report_out(
         released_at=report.released_at,
         released_by_name=_generated_by(report.releaser, viewer),
         releasable=releasable,
+        # Of what a download gets now (app/routers/reports.py).
+        sha256=report.sha256 if released or not report.draft_sha256 else report.draft_sha256,
+        digest_origin=report.digest_origin,
         id=report.id,
         project_id=report.project_id,
         kind=report.kind,

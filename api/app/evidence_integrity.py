@@ -119,3 +119,29 @@ def sealed(row: Mapping[str, Any], finding_id: Any) -> dict[str, Any]:
 def sealed_picture(data: bytes) -> dict[str, str]:
     """The digest columns of a screenshot about to be stored."""
     return {"digest": screenshot_digest(data), "digest_alg": ALG, "digest_origin": AT_CAPTURE}
+
+
+# ── stored reports ───────────────────────────────────────────────────────────
+
+
+def file_digest(data: bytes | None) -> str:
+    """SHA-256 (hex) of a stored file's bytes; "" for none."""
+    return hashlib.sha256(bytes(data)).hexdigest() if data is not None else ""
+
+
+def report_digests(data: bytes, draft: bytes | None) -> dict[str, str]:
+    """The digest columns of a report about to be stored: of the document as
+    it will be released, and of the rendition marked "Draft"."""
+    return {
+        "sha256": file_digest(data),
+        "draft_sha256": file_digest(draft),
+        "digest_origin": AT_CAPTURE,
+    }
+
+
+def file_intact(data: bytes | None, digest: str) -> bool | None:
+    """Whether a stored file is the one its digest was taken of. None: there
+    is no digest to hold it to."""
+    if not digest:
+        return None
+    return bool(file_digest(data) == digest)

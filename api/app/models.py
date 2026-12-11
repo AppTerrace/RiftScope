@@ -1923,6 +1923,16 @@ class Report(TimestampMixin, Base):
     # until the report is released. Empty for a data export, which is never
     # marked, and dropped at release.
     draft_data: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    # SHA-256 of ``data`` (the document as released) and of ``draft_data``
+    # ("" where there is none), taken when the report was generated — or, for
+    # a report older than digests, by the migration ("migration").
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    draft_sha256: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
+    digest_origin: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="", server_default=""
+    )
 
     generator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[generated_by])
     releaser: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[released_by])

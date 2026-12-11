@@ -484,6 +484,17 @@ newest version can be released, and a released report never changes. An
 administrator can require that another person than the one who generated a
 report releases it (Admin → Report identity); that is off unless turned on.
 
+**The file's digest.** Each stored report has the SHA-256 digest of its
+file, taken when it was generated; the ⓘ beside a report's status shows it,
+and a download carries it in the `Repr-Digest` header. `sha256sum` on a
+downloaded file gives the same value; a copy that gives another is not that
+file. A draft and its released document are two files with two digests. The
+stored file is checked against its digest before a release and before every
+download, and one that was changed after it was stored is not handed out:
+generate the report again. A report cannot print its own digest, so a
+version prints the digest of the version it replaces. Reports from before
+digests were kept got theirs at an upgrade, and the tip says so.
+
 **Who accepted a risk.** Reports and letters say a risk was formally
 accepted and name the account that accepted it and its role. They say the
 client accepted only where the acceptance was recorded as made on behalf of a

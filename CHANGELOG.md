@@ -7,6 +7,17 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A digest on every stored report.** A report's file gets a SHA-256
+  digest when it is generated (the released document and, where there is
+  one, the draft rendition). The digest is in the audit entries of the
+  generation, the release and each download, in the reports list behind
+  the ⓘ beside a report's status, in the `Repr-Digest` header of a
+  download, and in the audit pack's `reports.json`. The stored file is
+  checked against it before a release and before every download: a file
+  that was changed after it was stored is refused with 409 and written to
+  the audit log as `report.changed`. A new version prints the digest of the
+  version it replaces. Migration 0082 hashes the reports already stored and
+  marks them as hashed at the upgrade.
 - **Evidence with a digest and a send time, kept across scans.** Each
   request and answer kept as proof of a finding, and each screenshot, is
   stored with a SHA-256 digest; a request also with the time it was sent.
