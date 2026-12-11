@@ -54,7 +54,7 @@ The audit found (matrix row A8): the proof of a finding — the request a scan s
 
 - The request log (`scan_requests`: every request of a run, without bodies) has no digest per row. It is purged after its retention period, and its rows are not evidence of a finding.
 - The archive download (`proof.har`) does not carry the digests.
-- Nothing is signed yet. A report's digest shows that a file is the stored one; it does not show who vouches for it. The signed manifest of a release belongs to the next part of this package.
+- A report's digest shows that a file is the stored one; it does not show who vouches for it. That is the signed manifest of a released report (ADR 0012).
 - The audit pack lists, for each report in it, the digest on record and whether the file matches. It still includes the report whether or not it matches, and says which.
 - Retention of superseded proof is not bounded here. Storage grows with each scan that reports a finding again, until the retention rules of roadmap package P0-13 apply.
 

@@ -20,6 +20,19 @@ export function FileDigest({ report: r }: { report: Report }) {
         {r.status === "draft" ? "It is of the draft file; the released file has its own. " : ""}
         Each download is checked against it. A copy of the file that gives another value is not this file.
       </p>
+      {r.status === "released" && (
+        <p className="mt-2 text-xs text-fg-muted">
+          <a
+            className="font-medium text-fg underline underline-offset-2"
+            href={`/api/reports/${r.id}/manifest`}
+            download={`${r.filename}.manifest.json`}
+          >
+            Signed manifest
+          </a>
+          : this installation's signed statement of which file was released, by whom and when. Hand it over with
+          the report.
+        </p>
+      )}
     </InfoTip>
   );
 }

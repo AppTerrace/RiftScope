@@ -96,6 +96,25 @@ describe("auditSentence", () => {
     ).toBe("tom@example.test was locked out after too many failed sign-ins");
   });
 
+  it("says what holds the records to what they were, in words", () => {
+    const system = { actor_email: "", actor_name: "", entity_type: "audit", project_id: null, target_id: null };
+    expect(
+      sentenceText(auditSentence(entry({ ...system, action: "audit.checkpoint", details: { seq: 4, through_id: 120, chain_ok: true } }))),
+    ).toBe("RiftScope verified the audit log up to entry #120 and signed checkpoint 4");
+    expect(
+      sentenceText(auditSentence(entry({ ...system, action: "audit.checkpoint", details: { seq: 5, through_id: 130, chain_ok: false } }))),
+    ).toBe("RiftScope found the audit log changed, and signed that as checkpoint 5");
+    expect(sentenceText(auditSentence(entry({ action: "report.changed", entity_type: "report", target_id: null })))).toBe(
+      "Maya Okafor was refused a report that is no longer the file that was stored · Q4 External Assessment",
+    );
+    expect(sentenceText(auditSentence(entry({ action: "report.manifest", entity_type: "report", target_id: null })))).toBe(
+      "Maya Okafor took the signed manifest of a released report of Q4 External Assessment",
+    );
+    expect(sentenceText(auditSentence(entry({ action: "evidence.changed", entity_type: "finding" })))).toBe(
+      "Maya Okafor opened proof that was changed after it was stored on Patient portal",
+    );
+  });
+
   it("falls back to the action's own name for what it has no words for", () => {
     const s = auditSentence(entry({ action: "wordlist.bulk_add", entity_type: "wordlist", entity_id: "", details: {} }));
     expect(sentenceText(s)).toBe("Maya Okafor wordlist bulk add");

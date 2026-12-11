@@ -118,6 +118,17 @@ describe("ReportsPanel", () => {
     expect(await screen.findByText("ab".repeat(32))).toBeInTheDocument();
     expect(screen.getByText(/It is of the draft file; the released file has its own\./)).toBeInTheDocument();
     expect(screen.getByText(/Each download is checked against it\./)).toBeInTheDocument();
+    // A draft has no manifest to hand over.
+    expect(screen.queryByRole("link", { name: "Signed manifest" })).toBeNull();
+  });
+
+  it("offers the signed manifest of a released report in the same tip", async () => {
+    const user = userEvent.setup();
+    renderPanel(["reports:read"]);
+    await user.click(await screen.findByRole("button", { name: `File digest of ${REPORT.filename}` }));
+    const link = await screen.findByRole("link", { name: "Signed manifest" });
+    expect(link).toHaveAttribute("href", `/api/reports/${REPORT.id}/manifest`);
+    expect(link).toHaveAttribute("download", `${REPORT.filename}.manifest.json`);
   });
 
   it("offers no digest tip for a report that has none on record", async () => {

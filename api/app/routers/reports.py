@@ -2,6 +2,7 @@
 rendered from the same stored findings (single source)."""
 
 import base64
+import json
 import re
 import uuid
 from typing import Annotated
@@ -16,7 +17,7 @@ from app.entitlements import Entitlements, Feature, require_feature
 from app.enums import ReportKind
 from app.models import Project, Report, Target, User
 from app.rbac import Permission, has_permission
-from app.reporting import audit_pack, freshness
+from app.reporting import audit_pack, freshness, manifest
 from app.reporting import release as releases
 from app.reporting.generate import ReportFormatError, generate
 from app.reporting.pdf import PdfUnavailable
@@ -438,6 +439,65 @@ def _held_to_digest(
         "This report's stored file no longer matches the digest taken when it was "
         "generated: it was changed after it was stored. It is not handed out. "
         "Generate the report again.",
+    )
+
+
+@router.get("/reports/{report_id}/manifest")
+def report_manifest(
+    report_id: uuid.UUID, user: Reader, db: DbSession, request: Request
+) -> Response:
+    """This installation's signed statement about a released report: what it
+    is, the SHA-256 of its file, who generated and released it, and the audit
+    entries that recorded both (app/reporting/manifest.py). With the file and
+    the installation's public key, anyone can check that the file is the one
+    that was released. A draft has none."""
+    report = _get_report(db, user, report_id, with_data=True)
+    try:
+        signed = manifest.build(db, report, report.data)
+    except manifest.NotReleased:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A draft has no manifest: release the report first.",
+        ) from None
+    except manifest.Changed as e:
+        audit.record(
+            db,
+            actor=user,
+            action="report.changed",
+            entity_type="report",
+            entity_id=report.id,
+            project_id=report.project_id,
+            ip=client_ip(request),
+            details={
+                "version": report.version,
+                "found_at": e.found_at,
+                "sha256_on_record": e.on_record,
+                "sha256_found": e.found,
+            },
+        )
+        db.commit()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This report is not what the audit log recorded when it was generated: its "
+            "stored file or its digest was changed since. No manifest is signed for it.",
+        ) from None
+    audit.record_read(
+        db,
+        actor=user,
+        action="report.manifest",
+        entity_type="report",
+        entity_id=report.id,
+        project_id=report.project_id,
+        ip=client_ip(request),
+        details={"version": report.version, "sha256": report.sha256},
+    )
+    return Response(
+        content=json.dumps(signed, indent=2, ensure_ascii=False),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{report.filename}.manifest.json"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

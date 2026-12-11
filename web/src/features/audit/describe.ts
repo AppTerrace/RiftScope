@@ -198,6 +198,20 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return did(`generated ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind} of `, project(e) ?? thing);
     }
 
+    // What holds the records to what they were (docs/adr/0011, 0012).
+    case "audit.checkpoint":
+      return did(
+        d.chain_ok === false
+          ? `found the audit log changed, and signed that as checkpoint ${num(d.seq)}`
+          : `verified the audit log up to entry #${num(d.through_id)} and signed checkpoint ${num(d.seq)}`,
+      );
+    case "report.changed":
+      return did("was refused a report that is no longer the file that was stored", project(e) ? [" · ", project(e)] : []);
+    case "report.manifest":
+      return did("took the signed manifest of a released report", project(e) ? [" of ", project(e)] : []);
+    case "evidence.changed":
+      return did("opened proof that was changed after it was stored", onTarget(e, "on"));
+
     // Targets.
     case "target.create":
       return did("added the target ", thing);

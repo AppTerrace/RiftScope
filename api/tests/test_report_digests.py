@@ -14,7 +14,7 @@ from sqlalchemy import text
 
 from app import evidence_integrity
 from app.enums import Confidence, FindingStatus, ScanEngine, Severity
-from app.models import AuditLog, Finding, Report
+from app.models import AuditLog, Finding, Project, Report
 from app.rbac import Role
 from app.reporting import firm_text
 
@@ -206,6 +206,7 @@ def test_the_audit_pack_says_of_each_report_whether_it_is_the_file_on_record(
     row = db.get(Report, uuid.UUID(made["id"]))
     assert listed()["sha256_on_record"] == row.sha256
     assert listed()["matches_record"] is True
+    assert listed()["released"] is False and listed()["manifest"] == "draft"
     db.execute(
         text("UPDATE reports SET data = data || :more WHERE id = :id"),
         {"more": b" ", "id": made["id"]},
@@ -235,3 +236,116 @@ def test_what_intact_means() -> None:
         "draft_sha256": "",
         "digest_origin": "capture",
     }
+
+
+# ── the signed manifest of a released report ─────────────────────────────────
+
+
+def _guides_check():
+    """The function docs/guide/using.md prints for checking a manifest."""
+    from pathlib import Path
+
+    page = (Path(__file__).parents[2] / "docs" / "guide" / "using.md").read_text()
+    section = page[page.index("**The signed manifest of a released report.**") :]
+    code = section[section.index("```python") + len("```python") : section.index("```\n\nBefore ")]
+    scope: dict = {}
+    exec(code, scope)  # noqa: S102 (the guide's own text)
+    return scope["check"]
+
+
+def test_a_released_report_has_a_signed_manifest_that_the_guides_check_accepts(
+    client, db, scene
+) -> None:
+    from cryptography.exceptions import InvalidSignature
+
+    from app import installation_key
+
+    lead, target = scene
+    made = _gen(client, target.project_id, fmt="docx")
+    draft = client.get(f"/api/reports/{made['id']}/manifest")
+    assert draft.status_code == 409 and "A draft has no manifest" in draft.json()["detail"]
+    assert client.post(f"/api/reports/{made['id']}/release").status_code == 200
+
+    got = client.get(f"/api/reports/{made['id']}/manifest")
+    assert got.status_code == 200, got.text
+    assert got.headers["content-disposition"].endswith('.manifest.json"')
+    manifest = got.json()
+    released_file = client.get(f"/api/reports/{made['id']}/download").content
+    fingerprint = installation_key.fingerprint(installation_key.signer().public_key_pem())
+    assert manifest["key_fingerprint"] == fingerprint
+
+    check = _guides_check()
+    said = check(manifest, released_file, fingerprint)
+    row = db.get(Report, uuid.UUID(made["id"]))
+    db.refresh(row)
+    assert said["report"]["sha256"] == row.sha256 == _sha(released_file)
+    assert said["report"]["version"] == 1 and said["replaces"] is None
+    assert said["report"]["released_by"] == (lead.name or "")
+    assert "@" not in json.dumps(said["report"]), "a manifest carries names, not addresses"
+    generated = _entries(db, "report.generate", made["id"])[0]
+    assert said["audit"]["generated"] == {
+        "id": generated.id,
+        "hash": generated.hash,
+        "recorded_the_digest": True,
+    }
+    assert said["audit"]["released"]["id"] == _entries(db, "report.release", made["id"])[0].id
+    assert _entries(db, "report.manifest", made["id"])
+    # The audit pack hands the manifest over beside the file.
+    with zipfile.ZipFile(
+        io.BytesIO(client.get(f"/api/projects/{target.project_id}/audit-pack.zip").content)
+    ) as archive:
+        (only,) = json.loads(archive.read("06-reports/reports.json"))["newest_of_each_kind"]
+        assert only["released"] is True and only["manifest"].endswith(".manifest.json")
+        packed = json.loads(archive.read("06-reports/" + only["manifest"]))
+        check(packed, archive.read("06-reports/" + only["file"]), fingerprint)
+
+    # Another file, a changed statement, and a key that is not the installation's.
+    with pytest.raises(AssertionError):
+        check(manifest, released_file + b" ", fingerprint)
+    forged = {**manifest, "statement": manifest["statement"].replace(row.sha256, "0" * 64)}
+    with pytest.raises(InvalidSignature):
+        check(forged, released_file, fingerprint)
+    with pytest.raises(AssertionError):
+        check(manifest, released_file, "0" * 64)
+
+
+def test_a_file_and_digest_changed_together_get_no_manifest(client, db, scene) -> None:
+    """The row and the file agree with each other, so a download passes. They
+    do not agree with the audit entry of the generation."""
+    _lead, target = scene
+    made = _gen(client, target.project_id)
+    assert client.post(f"/api/reports/{made['id']}/release").status_code == 200
+    other = b'{"findings": []}'
+    db.execute(
+        text("UPDATE reports SET data = :d, sha256 = :h, size = :n WHERE id = :id"),
+        {"d": other, "h": _sha(other), "n": len(other), "id": made["id"]},
+    )
+    db.commit()
+    assert client.get(f"/api/reports/{made['id']}/download").status_code == 200
+    # The audit pack carries the file and says no manifest was signed for it.
+    with zipfile.ZipFile(
+        io.BytesIO(client.get(f"/api/projects/{target.project_id}/audit-pack.zip").content)
+    ) as archive:
+        (only,) = json.loads(archive.read("06-reports/reports.json"))["newest_of_each_kind"]
+        assert only["manifest"].startswith("not signed: the report is not what the audit log")
+        assert not [n for n in archive.namelist() if n.endswith(".manifest.json")]
+    refused = client.get(f"/api/reports/{made['id']}/manifest")
+    assert refused.status_code == 409, refused.text
+    assert "not what the audit log recorded" in refused.json()["detail"]
+    logged = _entries(db, "report.changed", made["id"])
+    assert logged[-1].details["found_at"] == "manifest: the audit entry of the generation"
+    assert logged[-1].details["sha256_on_record"] == made["sha256"]
+    assert logged[-1].details["sha256_found"] == _sha(other)
+
+
+def test_a_client_viewer_gets_the_manifest_of_a_released_report_only(
+    client, db, make_user, login, scene
+) -> None:
+    _lead, target = scene
+    first = _gen(client, target.project_id)
+    assert client.post(f"/api/reports/{first['id']}/release").status_code == 200
+    second = _gen(client, target.project_id)  # version 2, a draft
+    project = db.get(Project, target.project_id)
+    login(make_user(Role.CLIENT_VIEWER, organization_id=project.organization_id))
+    assert client.get(f"/api/reports/{first['id']}/manifest").status_code == 200
+    assert client.get(f"/api/reports/{second['id']}/manifest").status_code == 404

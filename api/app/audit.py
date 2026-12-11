@@ -106,6 +106,7 @@ READ_ACTIONS = frozenset(
         "findings.export",
         "requests.export",
         "report.download",
+        "report.manifest",
     }
 )
 # The same reader reading the same thing again within this long is not written

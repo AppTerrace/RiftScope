@@ -74,7 +74,7 @@ from app.models import (
     User,
     VerificationAttempt,
 )
-from app.reporting import pdf, tracker
+from app.reporting import manifest, pdf, tracker
 from app.reporting.dataset import build_dataset
 from app.reporting.i18n import t
 
@@ -617,6 +617,15 @@ def _reports(db: Session, pack: _Pack, project: Project, who: _People) -> dict[s
             continue
         name = _safe_name(report.filename, f"{report.kind.value}.{report.format.value}")
         pack.add(f"06-reports/{name}", data.data)
+        # A released report goes with this installation's signed statement
+        # about it (app/reporting/manifest.py); a draft has none.
+        signed = "draft"
+        if report.released_at is not None:
+            try:
+                pack.json(f"06-reports/{name}.manifest.json", manifest.build(db, report, data.data))
+                signed = f"{name}.manifest.json"
+            except manifest.Changed as e:
+                signed = f"not signed: the report is not what the audit log recorded ({e.found_at})"
         listed.append(
             {
                 "file": name,
@@ -632,6 +641,8 @@ def _reports(db: Session, pack: _Pack, project: Project, who: _People) -> dict[s
                 # with no digest on record).
                 "sha256_on_record": report.sha256,
                 "matches_record": evidence_integrity.file_intact(data.data, report.sha256),
+                "released": report.released_at is not None,
+                "manifest": signed,
             }
         )
     pack.json(

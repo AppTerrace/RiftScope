@@ -1,8 +1,8 @@
-# 0012. The audit log is checkpointed with a signature, and the application can have a database role that cannot rewrite it
+# 0012. The audit log is checkpointed with a signature, a released report has a signed manifest, and the application can have a database role that cannot rewrite the log
 
-- Status: accepted (third part of roadmap package P0-6)
+- Status: accepted (third and last part of roadmap package P0-6)
 - Date: 2026-12-11
-- Matrix rows: A7
+- Matrix rows: A7, D5b
 
 ## Context
 
@@ -20,13 +20,25 @@ Nothing verified the chain unless a person pressed the button.
 ### Signed checkpoints
 
 1. A table, `audit_checkpoints` (migration 0083, within the approved M3). A checkpoint is a statement and a signature. The statement says: its number, the time, the id and hash of the newest audit entry, how many entries there were up to it, whether the chain verified and from where it was walked, the first bad entry if it did not, the link to the checkpoint before it, and the fingerprint of the key. It is stored as the exact text that was signed (compact JSON, sorted keys).
-2. The signature is Ed25519. The key's seed is derived from `RS_SECRET_KEY` with HKDF-SHA-256 under a label of its own. The private key exists in memory only; it is not in the database.
+2. The signature is Ed25519, made with the installation's signing key (`app/installation_key.py`). The key's seed is derived from `RS_SECRET_KEY` with HKDF-SHA-256 under a label of its own. The private key exists in memory only; it is not in the database. Every statement signed with it names what it is (`what`), so a manifest cannot be passed off as a checkpoint.
 3. The hourly sweep writes a checkpoint when the log has grown, and at least once in 24 hours when it has not. It walks the whole chain at least once in 24 hours, and otherwise only the entries since the newest checkpoint, after checking that the entry that checkpoint signed still has the signed hash. A chain found broken is signed as found, and is walked whole every time after.
 4. Each checkpoint is also an entry of the audit log (`audit.checkpoint`, with the signature). It is exported and forwarded with the rest, so a copy of the signature leaves the database where the operator forwards the log.
 5. The verify route (`GET /api/audit/verify`) now recomputes the chain and holds every checkpoint against it: the signature, the key, the link to the checkpoint before, and that the log still has, at the entry the checkpoint signed, the hash it signed and as many entries before it. `ok` is both; `chain_ok` is the chain alone.
 6. A checkpoint is accepted only if it was signed with this installation's key, or with a key whose fingerprint the operator listed in `RS_AUDIT_CHECKPOINT_KEYS` (the keys of earlier secrets). A checkpoint validly signed with any other key is reported, not accepted.
 7. The table is append-only by triggers, as the log is.
 8. The system check has a row for the newest checkpoint: none yet, stale, not signed here, or not matching the log. `GET /api/audit/checkpoints` lists them with statement and signature, and `GET /api/audit/checkpoints/key` gives the public key and its fingerprint.
+
+### The signed manifest of a released report
+
+A report's digest (ADR 0011) shows that a file is the stored one, not who vouches for it.
+
+- `GET /api/reports/{id}/manifest` returns a statement signed with the same key: the report's kind, format, language, version and file name, the SHA-256 and size of its file, who generated and who released it and when (names, not addresses: it is handed to the client), the version it replaces with that version's digest, and the ids and hashes of the audit entries of its generation and its release.
+- Before it is signed, the report's row is held against the audit entry of its generation, and the stored file against the row. A file and its digest changed together pass the check at download; they do not pass this one, and the audit log gets `report.changed`.
+- Only a released report has one. It is made when asked for and not stored; asking for it is written to the audit log (`report.manifest`).
+- The audit pack carries the manifest beside each released report, or says why none was signed.
+- `docs/guide/using.md` prints a check that needs the file, the manifest and the installation's key fingerprint, and nothing from the installation. A test runs it as printed.
+
+A manifest says which file was released, by whom and when. It says nothing about whether the report is right. A report generated before digests were recorded has an audit entry without a digest; its manifest says so (`recorded_the_digest: false`).
 
 ### A database role for the application
 
@@ -47,9 +59,9 @@ Nothing verified the chain unless a person pressed the button.
 ## What was not done
 
 - No external timestamp (RFC 3161) and no public transparency log. An air-gapped installation has neither.
-- The digests of stored proof (ADR 0011) are not anchored by a checkpoint. A report's digest is, through the audit entry of its generation, but no route compares the two yet.
+- The digests of stored proof (ADR 0011) are not anchored by a checkpoint: a proof record and its digest changed together are not caught. A report's digest is anchored, through the audit entry of its generation, and the manifest compares the two.
 - The shipped compose files were not changed to use two roles, and the two-role setup was not run with them. It was run against PostgreSQL 16 directly: the tests connect as a role given the application's rights and check what it can and cannot do to the three tables, and that it can read, write and delete an ordinary row. The rest of the application was not exercised as that role.
-- A manifest of a released report signed with this key is the next part of the package.
+- A manifest is not embedded in the report's file, and a PDF is not signed as a PDF (no PAdES signature): the manifest travels beside the file.
 
 ## Consequences
 

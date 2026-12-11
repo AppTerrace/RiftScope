@@ -20,4 +20,4 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 | [0009](0009-engine-hold.md) | Nuclei and ZAP run in a network whose only way out is the scope proxy | accepted |
 | [0010](0010-impact-classes.md) | Every check declares an impact class, and a scan is held to the classes its plan carries | accepted |
 | [0011](0011-evidence-integrity.md) | Stored evidence and stored reports carry a digest; evidence also the time it was sent, and it is kept when newer evidence arrives | accepted |
-| [0012](0012-audit-checkpoints.md) | The audit log is checkpointed with a signature, and the application can have a database role that cannot rewrite it | accepted |
+| [0012](0012-audit-checkpoints.md) | The audit log is checkpointed with a signature, a released report has a signed manifest, and the application can have a database role that cannot rewrite the log | accepted |

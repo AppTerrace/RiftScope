@@ -20,6 +20,16 @@ built before versions were released is in `README.md`, *Build phases*.
   `RS_AUDIT_CHECKPOINT_KEYS`. Write the signing key's fingerprint down
   outside the installation; after a change of `RS_SECRET_KEY`, list the
   earlier fingerprint (docs/guide/install.md; docs/adr/0012-audit-checkpoints.md).
+- **A signed manifest for a released report.** The ⓘ beside a released
+  report's status has *Signed manifest*
+  (`GET /api/reports/{id}/manifest`): this installation's signed statement
+  of which file was released, its SHA-256, who generated and released it
+  and when, and the audit entries that recorded both. With the file, the
+  manifest and the installation's key fingerprint, a recipient can check
+  the file without access to RiftScope (docs/guide/using.md prints the
+  check). Before signing, the report is held against the audit entry of
+  its generation; one that was changed gets no manifest. The audit pack
+  carries the manifest beside each released report.
 - **A database role for the application (optional).** `python -m
   app.dbroles grant <role>` gives a second PostgreSQL role the
   application's rights without the right to change or remove rows of the

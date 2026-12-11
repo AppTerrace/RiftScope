@@ -495,6 +495,37 @@ generate the report again. A report cannot print its own digest, so a
 version prints the digest of the version it replaces. Reports from before
 digests were kept got theirs at an upgrade, and the tip says so.
 
+**The signed manifest of a released report.** The same tip has **Signed
+manifest** for a released report (`GET /api/reports/{id}/manifest`). It is
+this installation's signed statement about that report: its kind, version
+and file name, the SHA-256 of its file, who generated and who released it
+and when, and the audit entries that recorded both. Hand it over with the
+report. Whoever receives the two, and has been told the installation's key
+fingerprint (Admin → Audit, the ⓘ beside the chain's status), can check
+that the file is the one that was released, without access to RiftScope:
+
+```python
+import base64, hashlib, json
+from cryptography.hazmat.primitives import serialization
+
+def check(manifest, file_bytes, fingerprint):  # the manifest, parsed
+    key = serialization.load_pem_public_key(manifest["public_key_pem"].encode())
+    raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    assert hashlib.sha256(raw).hexdigest() == fingerprint  # the installation's key
+    key.verify(base64.b64decode(manifest["signature"]),
+               manifest["statement"].encode())  # raises if it does not hold
+    said = json.loads(manifest["statement"])
+    assert said["what"] == "riftscope.report-release/v1"
+    assert hashlib.sha256(file_bytes).hexdigest() == said["report"]["sha256"]
+    return said
+```
+
+Before a manifest is signed, the report's row is held against the audit
+entry written when it was generated, and its stored file against the row. A
+report that fails either gets no manifest, and the audit log says so. A
+draft has no manifest. A manifest says which file was released and by whom;
+it says nothing about whether the report's content is right.
+
 **Who accepted a risk.** Reports and letters say a risk was formally
 accepted and name the account that accepted it and its role. They say the
 client accepted only where the acceptance was recorded as made on behalf of a

@@ -40,24 +40,20 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit
+from app import audit, installation_key
 from app.config import get_settings
 from app.models import AuditCheckpoint, AuditLog
-from app.offline import signing
 
 log = logging.getLogger("riftscope.audit.checkpoint")
 
-ALG = "ed25519/v1"
+ALG = installation_key.ALG
 ACTION = "audit.checkpoint"
 GENESIS = "genesis"
-# A fixed, non-secret label: the key derived here is for this use only.
-_INFO = b"riftscope.audit-checkpoint.v1"
+# What a statement signed here says it is: the same key signs other things.
+WHAT = "riftscope.audit-checkpoint/v1"
 
 # The sweep asks once an hour (app/sweeps.py). A checkpoint is written when
 # the log has grown, and at least this often when it has not, so that the
@@ -76,25 +72,9 @@ SINCE_LAST = "since_last"
 
 # ── the key ──────────────────────────────────────────────────────────────────
 
-
-def signer() -> signing.LocalSigner:
-    """This installation's checkpoint key: Ed25519, its seed derived from the
-    application secret. It exists in memory only."""
-    secret = get_settings().secret_key.encode("utf-8")
-    seed = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_INFO).derive(secret)
-    return signing.LocalSigner(Ed25519PrivateKey.from_private_bytes(seed))
-
-
-def fingerprint(public_key_pem: bytes | str) -> str:
-    """SHA-256 (hex) of a public key's 32 raw bytes; '' if it is not an
-    Ed25519 public key. This is what an operator writes down elsewhere."""
-    pem = public_key_pem.encode() if isinstance(public_key_pem, str) else public_key_pem
-    try:
-        key = serialization.load_pem_public_key(pem)
-        raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    except (ValueError, TypeError):
-        return ""
-    return hashlib.sha256(raw).hexdigest()
+# The installation's signing key (app/installation_key.py).
+signer = installation_key.signer
+fingerprint = installation_key.fingerprint
 
 
 def trusted_fingerprints() -> set[str]:
@@ -151,13 +131,12 @@ def read(row: AuditCheckpoint) -> dict[str, Any]:
 
 
 def signature_holds(row: AuditCheckpoint) -> bool:
-    """The signature is of the statement, under the key stored beside it.
-    Whether that key is one to trust is :func:`trusted_fingerprints`."""
-    try:
-        signature = base64.b64decode(row.signature, validate=True)
-    except ValueError:
-        return False
-    return signing.verify(row.public_key.encode(), row.statement.encode(), signature)
+    """The signature is of the statement, under the key stored beside it, and
+    the statement is a checkpoint's. Whether that key is one to trust is
+    :func:`trusted_fingerprints`."""
+    return read(row).get("what") == WHAT and installation_key.holds(
+        row.statement, row.signature, row.public_key
+    )
 
 
 # ── writing one ──────────────────────────────────────────────────────────────
@@ -253,6 +232,7 @@ def make(
     public_pem = key.public_key_pem().decode()
     statement = _canonical(
         {
+            "what": WHAT,
             "v": 1,
             "seq": (last.seq + 1) if last is not None else 1,
             "at": now.astimezone(UTC).isoformat(),
