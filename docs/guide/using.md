@@ -79,7 +79,8 @@ part is missing:
 - the Rules of Engagement cover what this target needs (port scans for a
   network range, private addresses for a target at one);
 - the target is in the scope of the project's authorization on record, and
-  not among the hosts it puts out of scope.
+  not among the hosts it puts out of scope;
+- nobody has halted the testing of the project.
 
 ### The authorization on record
 
@@ -166,6 +167,15 @@ checked again at the moment it starts.
 **The kill switch** (on the Scans page) halts all scanning at once. What the
 scans had found is kept. Resuming is for a Lead or an Admin, or whoever
 halted it.
+
+**Halt testing** (on a project's page) stops the testing of that project
+and no other: for the call that comes during an engagement. It asks why.
+The project's running scans end at their next request and keep what they
+found, and no scan of its targets starts, by hand or by schedule, until the
+halt is lifted. The page says who halted it, when and why. Anyone who may
+run a scan can halt; lifting it is for a Lead or an Admin, or whoever halted
+it, signed in (an API token can halt and cannot lift). Scans the halt ended
+are not started again: plan them again if they are still needed.
 
 ### A scan that waits for a code
 
@@ -646,7 +656,7 @@ to see it.
 | A scope the automation cannot leave | Every request of the built-in checks is held to the target's host, ports and resolved address before it is sent; the external engines send through a proxy that applies the same rules; an installation's own deny list stands above every project | `docs/scan-flow.md` section 3 |
 | A person's oversight | A person approves each plan, or once the limits of an engagement; never an API token. A person turns on anything that widens a project's scope | **Approvals**; the audit log |
 | No destructive action without consent | Tests that change the target need two separate authorizations, the project's and the scan's own; a plan says in capitals what it will leave behind | The plan's notes |
-| A way to stop | The kill switch halts all scanning within seconds; Stop ends one scan; a withdrawn authorization ends a running scan | **Scans** |
+| A way to stop | The kill switch halts all scanning within seconds; Halt testing stops one project until a named person lifts it; Stop ends one scan; a withdrawn authorization ends a running scan | **Scans**, a project's page |
 | A model that cannot act alone | A model proposes; where a project allows it, a model may write a request, which the engine holds to its rules, sends and judges. Nothing a model says is a finding, and a model's doubt about a finding asks for a second look and dismisses nothing | *A model that writes requests*, above |
 | Findings that rest on evidence | Code decides what an answer showed; each finding keeps the request and the answer; what the engine was not sure of is listed apart as a lead | A finding's page; `docs/scan-flow.md` sections 12 and 13 |
 | A record that can be audited | An append-only log chained by hashes, with every plan, approval, start, stop and decision; every request a scan sent; every prompt and answer of a model | **Audit**; `GET /api/audit/export` |

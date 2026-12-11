@@ -58,6 +58,7 @@ import type { ComplianceFramework, Project } from "@/lib/types";
 import { useNow } from "@/lib/useNow";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { outsideRecord } from "./authorization";
+import { HaltBanner, HaltButton } from "./ProjectHalt";
 import { EditDetailsDialog } from "./EditDetailsDialog";
 import { ProjectFindingsPanel } from "./ProjectFindingsPanel";
 import { ActivateButton, BeforeFirstScanPanel, ToActivatePanel } from "./ProjectReadiness";
@@ -205,33 +206,36 @@ export function ProjectDetailPage() {
               <Trash2 /> Remove the sample
             </Button>
           )}
-          {!sample && (editable || canDelete) && (
+          {!sample && (editable || canDelete || can("scans:run")) && (
             <div className="flex items-center gap-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="icon" aria-label="More actions">
-                    <MoreHorizontal />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {editable && (
-                    <DropdownMenuItem onSelect={() => setDialog("edit")}>
-                      <SquarePen /> Edit details…
-                    </DropdownMenuItem>
-                  )}
-                  {canClose && (
-                    <DropdownMenuItem onSelect={() => setDialog("close")}>
-                      <Flag /> Close project…
-                    </DropdownMenuItem>
-                  )}
-                  {editable && canDelete && <DropdownMenuSeparator />}
-                  {canDelete && (
-                    <DropdownMenuItem destructive onSelect={() => setDialog("delete")}>
-                      <Trash2 /> Delete project…
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <HaltButton project={e} />
+              {(editable || canDelete) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" aria-label="More actions">
+                      <MoreHorizontal />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {editable && (
+                      <DropdownMenuItem onSelect={() => setDialog("edit")}>
+                        <SquarePen /> Edit details…
+                      </DropdownMenuItem>
+                    )}
+                    {canClose && (
+                      <DropdownMenuItem onSelect={() => setDialog("close")}>
+                        <Flag /> Close project…
+                      </DropdownMenuItem>
+                    )}
+                    {editable && canDelete && <DropdownMenuSeparator />}
+                    {canDelete && (
+                      <DropdownMenuItem destructive onSelect={() => setDialog("delete")}>
+                        <Trash2 /> Delete project…
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               {canManage && e.status === "draft" && <ActivateButton project={e} />}
             </div>
           )}
@@ -272,6 +276,7 @@ export function ProjectDetailPage() {
           {shown.includes("settings") && <TabsTrigger value="settings">Settings</TabsTrigger>}
         </TabsList>
       </div>
+      <HaltBanner project={e} />
 
       {/* Only the open tab is mounted, so only it asks the API for anything more. */}
       <TabsContent value="overview">

@@ -130,6 +130,10 @@ function sentence(e: AuditEntry, ctx: ActivityContext): string | null {
       return project ? `${who} activated ${project}` : null;
     case "project.close":
       return project ? `${who} closed ${project}` : null;
+    case "project.halt":
+      return project ? `${who} halted the testing of ${project}` : null;
+    case "project.resume":
+      return project ? `${who} lifted the halt on ${project}` : null;
     case "project.authorization_amend":
       return project ? `${who} amended the authorization of ${project}` : null;
     case "project.roe_upload":

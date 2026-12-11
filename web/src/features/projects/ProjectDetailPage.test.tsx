@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dayDate, daySpan, dayTime } from "@/lib/format";
 import { toastStore } from "@/lib/toast";
-import type { Authorization, FindingRow, Project, Report, ScanRow } from "@/lib/types";
+import type { Authorization, FindingRow, Me, Project, Report, ScanRow } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 import { entitlements } from "@/test/entitlements";
 import { apiError, renderApp, stubApi } from "@/test/harness";
@@ -1403,5 +1403,115 @@ describe("ProjectDetailPage · the authorization on record", () => {
         },
       ]),
     );
+  });
+});
+
+describe("ProjectDetailPage · halting the testing of this project", () => {
+  const HALTED = {
+    halted_at: "2026-12-11T03:00:00Z",
+    halted_by: "u-tester",
+    halted_by_name: "T. Tester",
+    halt_reason: "The client reports an outage",
+  };
+  const me = (id: string): Me => ({
+    id,
+    email: `${id}@example.test`,
+    name: id,
+    role: "Tester",
+    is_active: true,
+    has_password: true,
+    sso_linked: false,
+    last_login_at: null,
+    created_at: "2026-01-01T00:00:00Z",
+    organization_id: null,
+    organization_name: null,
+    permissions: [],
+  });
+
+  it("asks why, sends the reason, and then says across the page that testing is halted", async () => {
+    const { sent } = serve(project(), {
+      extra: (method, path, body) =>
+        path === "/projects/p1/halt" && method === "POST"
+          ? project({ ...HALTED, halt_reason: (body as { reason: string }).reason })
+          : undefined,
+    });
+    renderPage([...ALL_READ, "scans:run"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Halt testing" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Halt the testing of Q4 Assessment?" }));
+    expect(dialog.getByText("No scan of its targets starts until the halt is lifted.")).toBeInTheDocument();
+    // Not without a reason.
+    expect(dialog.getByRole("button", { name: "Halt testing" })).toBeDisabled();
+    await fill(dialog.getByLabelText("Why"), " The client called ");
+    await userEvent.click(dialog.getByRole("button", { name: "Halt testing" }));
+    await vi.waitFor(() =>
+      expect(sent).toEqual([{ method: "POST", path: "/projects/p1/halt", body: { reason: "The client called" } }]),
+    );
+    // Someone who may only run scans has no empty menu beside the button.
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+  });
+
+  it("is not offered to a reader, on a draft, or while it is already halted", async () => {
+    serve(project());
+    const first = renderPage(ALL_READ);
+    await screen.findByRole("heading", { name: "Q4 Assessment" });
+    expect(screen.queryByRole("button", { name: "Halt testing" })).not.toBeInTheDocument();
+    first.unmount();
+
+    serve(draft());
+    const second = renderPage([...ALL_READ, "scans:run"]);
+    await screen.findByRole("heading", { name: "Q4 Assessment" });
+    expect(screen.queryByRole("button", { name: "Halt testing" })).not.toBeInTheDocument();
+    second.unmount();
+
+    serve(project(HALTED));
+    renderPage([...ALL_READ, "scans:run"]);
+    expect(await screen.findByText("Testing of this project is halted")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Halt testing" })).not.toBeInTheDocument();
+  });
+
+  it("says who halted it and why, to everyone, and offers the lift only to who may lift it", async () => {
+    serve(project(HALTED));
+    const reader = renderPage(ALL_READ);
+    const banner = within(
+      (await screen.findByText("Testing of this project is halted")).closest<HTMLElement>('[role="status"]')!,
+    );
+    expect(banner.getByText(/by T\. Tester/)).toBeInTheDocument();
+    expect(banner.getByText(/“The client reports an outage”/)).toBeInTheDocument();
+    expect(banner.queryByRole("button", { name: "Lift the halt…" })).not.toBeInTheDocument();
+    reader.unmount();
+
+    // Another tester: no.
+    serve(project(HALTED));
+    const other = renderApp(
+      <Routes>
+        <Route path="/projects/:id" element={<ProjectDetailPage />} />
+      </Routes>,
+      { permissions: [...ALL_READ, "scans:run"], url: "/projects/p1", user: me("u-other") },
+    );
+    await screen.findByText("Testing of this project is halted");
+    expect(screen.queryByRole("button", { name: "Lift the halt…" })).not.toBeInTheDocument();
+    other.unmount();
+
+    // The one who halted: yes.
+    serve(project(HALTED));
+    renderApp(
+      <Routes>
+        <Route path="/projects/:id" element={<ProjectDetailPage />} />
+      </Routes>,
+      { permissions: [...ALL_READ, "scans:run"], url: "/projects/p1", user: me("u-tester") },
+    );
+    expect(await screen.findByRole("button", { name: "Lift the halt…" })).toBeInTheDocument();
+  });
+
+  it("lifts the halt after a confirmation that says what stays ended", async () => {
+    const { sent } = serve(project(HALTED), {
+      extra: (method, path) => (path === "/projects/p1/halt" && method === "DELETE" ? project() : undefined),
+    });
+    renderPage([...LEAD, "scans:run", "scans:resume"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Lift the halt…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Lift the halt?" }));
+    expect(dialog.getByText(/Scans the halt ended stay ended/)).toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("button", { name: "Lift the halt" }));
+    await vi.waitFor(() => expect(sent).toEqual([{ method: "DELETE", path: "/projects/p1/halt", body: undefined }]));
   });
 });

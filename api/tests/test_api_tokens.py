@@ -333,6 +333,9 @@ HUMAN_ONLY = {
     # document permits: version 1 at activation, the next by amendment.
     ("POST", "/api/projects/{project_id}/activate"),
     ("POST", "/api/projects/{project_id}/authorization"),
+    # Halting a project's testing narrows, and a token may; lifting the halt
+    # lets traffic flow again.
+    ("DELETE", "/api/projects/{project_id}/halt"),
 }
 
 

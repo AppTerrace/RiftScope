@@ -237,6 +237,13 @@ export interface Project {
   /** The version of its authorization record in force: none on a draft and
    *  on the sample project. */
   authorization?: Authorization | null;
+  /** Set while the project's testing is halted: no scan of its targets
+   *  starts or goes on until the halt is lifted. */
+  halted_at?: string | null;
+  /** Who halted it: the account, and the name as it was then. */
+  halted_by?: string | null;
+  halted_by_name?: string;
+  halt_reason?: string;
 }
 
 export interface Target {

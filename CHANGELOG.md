@@ -140,6 +140,19 @@ built before versions were released is in `README.md`, *Build phases*.
   `PATCH /projects/{id}` gets 409 and must record an amendment first; and
   `PUT /projects/{id}/roe` is refused (409) in favour of the amendment.
   `POST /projects/{id}/activate` now takes an optional JSON body.
+- **Halt the testing of one project.** A project's page has *Halt testing*
+  for anyone who may run a scan: it asks why, ends the project's running
+  scans at their next request (they keep what they found) and lets none of
+  its targets be scanned, by hand or by schedule, until the halt is lifted.
+  Other projects carry on. The page says who halted it, when and why. A Lead
+  or an Admin, or the person who halted, lifts it, signed in; scans the halt
+  ended are planned again. Both steps are in the audit log. For an API
+  client: `POST /api/projects/{id}/halt` with `{"reason": "…"}` (a token may
+  call it) and `DELETE /api/projects/{id}/halt` (a token may not). Clauses:
+  `docs/adr/0006-project-halt.md`.
+
+  **When upgrading** (database migration 0079): four columns are added to
+  `projects`; nothing needs doing.
 - **A report is not released while its text draws an auditor's conclusion.**
   Releasing is refused while the text people wrote for a report (a finding's
   title, description, impact, remediation, steps or notes; the executive

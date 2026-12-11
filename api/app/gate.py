@@ -11,6 +11,8 @@ Any other target is actionable only when ALL hold:
   - the target is 'ready' and ownership is 'verified';
   - its project is 'active' with a signed RoE on file;
   - the current time is inside the project's authorization window;
+  - nobody has halted the project's testing (``POST /projects/{id}/halt``,
+    lifted again by a Lead, an Admin or whoever set it);
   - the RoE, as the project records it, covers what testing this target takes
     at all: port scans for a network range, private addresses for a target at
     one, the cloud metadata address for that address (see ``roe_needs``).
@@ -50,6 +52,13 @@ MOBILE_APP_REASON = (
 NETWORK_RANGE_REASON = (
     "A network range has no application: it is scanned for its hosts and their services only"
 )
+
+
+def halted_reason(project) -> str:
+    """What the gate says while a project's testing is halted."""
+    who = f" by {project.halted_by_name}" if project.halted_by_name else ""
+    why = f": {project.halt_reason}" if project.halt_reason else ""
+    return f"Testing of this project is halted{who}{why}"
 
 
 class TargetNotActionable(Exception):
@@ -157,6 +166,8 @@ def evaluate_target(target: Target, now: datetime | None = None) -> GateDecision
             reasons.append("Before the authorization window opens")
         if now >= eng.window_end:
             reasons.append("After the authorization window has closed")
+        if eng.halted_at is not None:
+            reasons.append(halted_reason(eng))
         reasons.extend(ROE_REASONS[gap] for gap in roe_gaps(target))
         # What the signatory permitted, in writing (app/authorization.py): the
         # project's own fields are held inside it, and so is this target.

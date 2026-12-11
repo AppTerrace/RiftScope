@@ -386,6 +386,19 @@ class ProjectOut(BaseModel):
     # The version of its authorization record in force: none on a draft and
     # on the sample project.
     authorization: AuthorizationOut | None = None
+    # Set while the project's testing is halted: the gate opens for none of
+    # its targets until the halt is lifted.
+    halted_at: datetime | None = None
+    halted_by: uuid.UUID | None = None
+    halted_by_name: str = ""
+    halt_reason: str = ""
+
+
+class ProjectHaltIn(BaseModel):
+    """Why testing of the project stops now: read by everyone who finds its
+    scans stopped, and kept in the audit log."""
+
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class ProjectAiLevelIn(BaseModel):

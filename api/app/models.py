@@ -412,6 +412,15 @@ class Project(TimestampMixin, Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # Testing of this project halted (app/gate.py refuses while it is set):
+    # by whom, when and why. Lifted by clearing it; the audit log keeps both.
+    halted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    halted_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_projects_halted_by_users"), nullable=True
+    )
+    halted_by_name: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    halt_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

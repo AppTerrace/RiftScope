@@ -107,6 +107,10 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         authorization=(
             authorization_out(eng.authorization, in_force=True) if eng.authorization else None
         ),
+        halted_at=eng.halted_at,
+        halted_by=eng.halted_by,
+        halted_by_name=eng.halted_by_name,
+        halt_reason=eng.halt_reason,
     )
 
 

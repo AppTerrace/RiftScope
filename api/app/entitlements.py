@@ -664,6 +664,10 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         # asked of the license where the scan is planned (plan_refusal), and
         # destructive testing keeps its own gated grant.
         ("POST", "/projects/{project_id}/authorization"),
+        # Stopping a project's testing is a safety control, never gated;
+        # lifting the stop starts nothing by itself.
+        ("POST", "/projects/{project_id}/halt"),
+        ("DELETE", "/projects/{project_id}/halt"),
         ("POST", "/projects/{project_id}/close"),
         ("DELETE", "/projects/{project_id}"),
         # The sample project around the install's practice target: every

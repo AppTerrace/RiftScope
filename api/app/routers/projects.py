@@ -53,6 +53,7 @@ from app.schemas import (
     DocumentOut,
     ProjectAiLevelIn,
     ProjectCreateIn,
+    ProjectHaltIn,
     ProjectOut,
     ProjectRowOut,
     ProjectUpdateIn,
@@ -65,6 +66,8 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 Reader = Annotated[User, Depends(require(Permission.PROJECTS_READ))]
 Manager = Annotated[User, Depends(require(Permission.PROJECTS_MANAGE))]
 Deleter = Annotated[User, Depends(require(Permission.PROJECTS_DELETE))]
+# Whoever may run a scan may halt a project's testing.
+Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 
 
 @router.get("", response_model=list[ProjectRowOut])
@@ -580,6 +583,87 @@ async def amend_authorization(
     # What the new version no longer permits stops now.
     dispatch.enforce_gate(db)
     return authorization_out(record, in_force=True)
+
+
+@router.post("/{project_id}/halt", response_model=ProjectOut)
+def halt_project(
+    project_id: uuid.UUID, body: ProjectHaltIn, actor: Runner, db: DbSession, request: Request
+) -> ProjectOut:
+    """Halt the testing of one project, now: the client called, something
+    broke, a scan is doing what nobody meant. The gate refuses every target
+    of the project from this moment, so its running scans end at their next
+    request (keeping what they found), and nothing waiting starts. Other
+    projects carry on; the kill switch is the control that stops everything.
+
+    Anyone who may run a scan may halt, with an API token too: stopping
+    narrows. Scans that ended are not started again when the halt is lifted.
+    """
+    eng = get_project_or_404(db, actor, project_id)
+    if eng.status != ProjectStatus.ACTIVE:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Only an active project is halted: nothing else is tested"
+        )
+    if eng.halted_at is not None:
+        return project_out(eng)
+    eng.halted_at = datetime.now(UTC)
+    eng.halted_by = actor.id
+    eng.halted_by_name = actor.name or actor.email
+    eng.halt_reason = body.reason.strip()
+    audit.record(
+        db,
+        actor=actor,
+        action="project.halt",
+        entity_type="project",
+        entity_id=eng.id,
+        project_id=eng.id,
+        ip=client_ip(request),
+        details={"reason": eng.halt_reason},
+    )
+    db.commit()
+    # The scans this process runs end now; a separate worker's at its next
+    # look at the gate, a few seconds on.
+    dispatch.enforce_gate(db)
+    return project_out(eng)
+
+
+@router.delete("/{project_id}/halt", response_model=ProjectOut, dependencies=[HumanOnly])
+def resume_project(
+    project_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+) -> ProjectOut:
+    """Lift the halt: whoever may resume scanning after the kill switch (a
+    Lead or an Admin), or the person who set it; signed in, not a token. From
+    then on scans of the project can be planned, approved and started again;
+    the ones the halt ended stay ended."""
+    eng = get_project_or_404(db, actor, project_id)
+    if eng.halted_at is None:
+        return project_out(eng)
+    if not has_permission(actor.role, Permission.SCANS_RESUME) and eng.halted_by != actor.id:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Only a Lead, an Admin or the person who halted the project's testing "
+            "can lift the halt",
+        )
+    was = {
+        "halted_by": eng.halted_by_name,
+        "halted_at": eng.halted_at.isoformat(),
+        "reason": eng.halt_reason,
+    }
+    eng.halted_at = None
+    eng.halted_by = None
+    eng.halted_by_name = ""
+    eng.halt_reason = ""
+    audit.record(
+        db,
+        actor=actor,
+        action="project.resume",
+        entity_type="project",
+        entity_id=eng.id,
+        project_id=eng.id,
+        ip=client_ip(request),
+        details=was,
+    )
+    db.commit()
+    return project_out(eng)
 
 
 @router.post(

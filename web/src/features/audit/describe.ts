@@ -175,6 +175,10 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return did("amended the authorization of ", thing, `: version ${num(d.version)} is in force`);
     case "project.close":
       return did("closed ", thing);
+    case "project.halt":
+      return did("halted the testing of ", thing, str(d.reason) ? `: “${str(d.reason)}”` : "");
+    case "project.resume":
+      return did("lifted the halt on the testing of ", thing);
     case "project.delete":
       return did("deleted the project ", str(d.name) || "");
     case "sample.create":
