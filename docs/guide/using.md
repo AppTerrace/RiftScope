@@ -278,7 +278,7 @@ A finding moves through these states:
 | State | Meaning |
 |---|---|
 | Open | Reported, not yet looked at. |
-| Confirmed | A tester agrees it is real. |
+| Confirmed | A tester agrees it is real, and has signed it off. |
 | Assigned / In progress | Someone is fixing it. |
 | Fix claimed | The fixer says it is done. |
 | Retesting | It is being checked again. |
@@ -291,6 +291,33 @@ Each finding keeps the request and the answer that showed it, so that it can
 be shown to the person who has to fix it. A later scan says of each earlier
 finding whether it was **reported again**, is **no longer observed**, or was
 **not checked** this time.
+
+### Signing a finding off
+
+A finding records two things beside its state: **what stands behind it**, and
+**who vouched for it**.
+
+- What stands behind it is *proof on record* (a request and its answer, a
+  screenshot, or a file you attached), *a description* (the engine's note, or
+  the steps you wrote), or *nothing*. What a retest kept is evidence of the
+  retest, not of the finding.
+- **Confirm** is the sign-off: you vouch for the finding with what stands
+  behind it, and your name and the time are recorded. Only a signed-in
+  person can: an API token cannot confirm a finding, and a model cannot. A
+  finding with nothing behind it is not confirmed until you attach a file or
+  write the steps to reproduce it.
+- A finding you write by hand with evidence is signed off by you as you save
+  it. Written with nothing behind it, or through an API token, it is a lead.
+- A finding that was taken further before anybody vouched for it (its risk
+  was accepted, or a scan closed it) is marked **Not signed off**; **More →
+  Sign off** signs it without changing its state.
+- The sign-off stays while the finding is fixed, retested, closed and
+  reopened. It is withdrawn when you move a confirmed finding back to open,
+  and when the finding is marked false positive.
+
+A finding's **Trace** says who signed it off and when. A report prints it for
+each finding, and is not released while a finding in its body has no sign-off
+or nothing behind it (see *Report*).
 
 ### Retesting a fix
 
@@ -409,8 +436,9 @@ log keeps. An engine's finding is not removed: mark it a false positive.
 The answer counts every result of the file:
 
 - **Imported**: a new finding. It says which tool it came from and who
-  imported it, and counts as a tester's own entry: established, not a lead.
-  A person retests it (**Record retest**).
+  imported it. Another tool said it, so it is a **lead**: listed apart from
+  the findings and counted in no report until you confirm it. A person
+  retests it (**Record retest**).
 - **Already known**: the target has a finding at the same address, for the
   same parameter and weakness. Nothing is added; the finding notes that the
   tool reported it too.
@@ -483,6 +511,20 @@ again makes the next **version**, which says what it replaces; only the
 newest version can be released, and a released report never changes. An
 administrator can require that another person than the one who generated a
 report releases it (Admin → Report identity); that is off unless turned on.
+
+**What holds a release back.** A report's body takes findings that a person
+signed off and that have something on record behind them. A draft shows the
+others too, each marked **Not signed off** or **No evidence on record**, and
+its summary says how many there are. Such a draft is not released: Release
+answers with how many findings hold it back and which. Confirm each (or give
+it its evidence, or mark it false positive), generate the report again, and
+release that version. A draft generated before a finding was signed off stays
+as it was generated. Leads do not hold a report back: they are in their own
+section, which says that they are not findings of the report. The ⓘ beside
+a held draft links to **Findings** narrowed to *Holding a report back only*:
+every finding past a lead that nobody signed off or that has nothing on
+record behind it, in any project you can see
+(`/findings?status=unsigned`).
 
 **The file's digest.** Each stored report has the SHA-256 digest of its
 file, taken when it was generated; the ⓘ beside a report's status shows it,
@@ -753,7 +795,7 @@ to see it.
 | No destructive action without consent | Tests that change the target need two separate authorizations, the project's and the scan's own; a plan says in capitals what it will leave behind | The plan's notes |
 | A way to stop | The kill switch halts all scanning within seconds; Halt testing stops one project until a named person lifts it; Stop ends one scan; a withdrawn authorization ends a running scan | **Scans**, a project's page |
 | A model that cannot act alone | A model proposes; where a project allows it, a model may write a request, which the engine holds to its rules, sends and judges. Nothing a model says is a finding, and a model's doubt about a finding asks for a second look and dismisses nothing | *A model that writes requests*, above |
-| Findings that rest on evidence | Code decides what an answer showed; each finding keeps the request and the answer; what the engine was not sure of is listed apart as a lead | A finding's page; `docs/scan-flow.md` sections 12 and 13 |
+| Findings that rest on evidence | Code decides what an answer showed; each finding keeps the request and the answer, and records what stands behind it and who signed it off; what the engine was not sure of, and what another tool or a model said, is listed apart as a lead; a report is not released while a finding in its body has no sign-off or no evidence | A finding's page; `docs/scan-flow.md` sections 12 and 13; `docs/adr/0013-evidence-gate.md` |
 | A record that can be audited | An append-only log chained by hashes and checkpointed with a signature every hour, with every plan, approval, start, stop and decision; every request a scan sent; every prompt and answer of a model | **Audit**; `GET /api/audit/export` |
 | Saying what was not tested | Coverage per check, a ledger per place, the cases left to a person | A scan's **Coverage**; a target's **Coverage** tab |
 

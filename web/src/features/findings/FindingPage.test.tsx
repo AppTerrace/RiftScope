@@ -502,6 +502,37 @@ describe("FindingPage", () => {
     expect(region("Trace").getByText("Recorded by hand")).toBeInTheDocument();
   });
 
+  it("says who signed a finding off, or what holds a report with it back", async () => {
+    serve(
+      finding({
+        status: "confirmed",
+        signed_off_at: "2026-12-10T09:00:00Z",
+        signed_off_by_name: "Priya Raman",
+        signed_off_origin: "person",
+        evidence_state: "recorded",
+        awaiting: "",
+      }),
+    );
+    const first = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Trace").getByText("Signed off by Priya Raman")).toBeInTheDocument();
+    first.unmount();
+    vi.unstubAllGlobals();
+
+    serve(finding({ status: "open", awaiting: "sign_off", evidence_state: "described" }));
+    const second = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Trace").getByText("Not signed off")).toBeInTheDocument();
+    expect(region("Trace").getByText(/not released until a person confirms it/)).toBeInTheDocument();
+    second.unmount();
+    vi.unstubAllGlobals();
+
+    serve(finding({ status: "confirmed", awaiting: "evidence", evidence_state: "none" }));
+    renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Trace").getByText("Nothing on record behind it")).toBeInTheDocument();
+  });
+
   it("shows where the finding is on its path as flat steps, or the state it left the path for", async () => {
     serve(finding());
     const { unmount } = renderPage();

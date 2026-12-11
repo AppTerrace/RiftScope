@@ -83,6 +83,9 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
     a.retestKind === "plan" && a.canRun && !a.pendingPlan && UNRESOLVED_STATUSES.includes(f.status) && step?.kind !== "plan";
   // A retest done by hand can be recorded for any finding, by those who triage.
   const canRecord = a.canTriage && step?.kind !== "record";
+  // Signing off an open finding is confirming it, which the Triage area
+  // offers. Past open, a finding nobody vouched for is signed off here.
+  const canSignOff = a.canTriage && f.awaiting === "sign_off" && f.status !== "open";
   // Its text is changed by those who may write findings. Only a finding a
   // person wrote is removed, and by a Lead or an Admin.
   const canEdit = can("findings:write") && (f.editable_fields ?? []).length > 0;
@@ -144,6 +147,11 @@ export function FindingActionBar({ a }: { a: FindingActions }) {
             <DropdownMenuItem onSelect={() => setMarking(true)}>Apply to matching findings…</DropdownMenuItem>
           )}
           {(others.length > 0 || (a.canTriage && f.status === "false_positive")) && <DropdownMenuSeparator />}
+          {canSignOff && (
+            <DropdownMenuItem disabled={a.signOff.isPending} onSelect={() => a.signOff.mutate()}>
+              Sign off
+            </DropdownMenuItem>
+          )}
           {canRecord && <DropdownMenuItem onSelect={() => setRecording(true)}>Record retest…</DropdownMenuItem>}
           {canEdit && <DropdownMenuItem onSelect={() => setEditing(true)}>Edit…</DropdownMenuItem>}
           <DropdownMenuItem onSelect={() => void ticket()}>Copy as ticket</DropdownMenuItem>

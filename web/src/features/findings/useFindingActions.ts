@@ -187,6 +187,17 @@ export function useFindingActions(f: Finding) {
       failed("Couldn't plan the retest")(e);
     },
   });
+  // A person vouches for it. An open finding is confirmed by the same act
+  // (the Confirm step); this is for one that is past open and that nobody
+  // signed off: its risk was accepted, or a scan closed it, before anyone had.
+  const signOff = useMutation({
+    mutationFn: () => api.post<Finding>(`/findings/${f.id}/sign-off`, {}),
+    onSuccess: () => {
+      done();
+      toast("Signed off", { tone: "success" });
+    },
+    onError: failed("Couldn't sign it off"),
+  });
   const riskAccept = useMutation({
     mutationFn: (v: { until: string; reason: string; on_behalf_of?: string }) =>
       api.post<Finding>(`/findings/${f.id}/risk-accept`, v),
@@ -276,6 +287,7 @@ export function useFindingActions(f: Finding) {
     retest,
     verify,
     riskAccept,
+    signOff,
     rate,
     transition,
     claimNow,

@@ -509,6 +509,10 @@ export type ScanStatus =
 export type ScanIntensity = "passive" | "active" | "thorough" | "safe";
 export type ScanProfile = "quick" | "full" | "focus";
 export type ScanEngine = "baseline" | "nuclei" | "zap" | "apk";
+export type EvidenceState = "recorded" | "described" | "none";
+/** Why a finding holds a report back from release. */
+export type Awaiting = "evidence" | "sign_off" | "";
+
 export type FindingStatus =
   | "open"
   | "confirmed"
@@ -989,6 +993,19 @@ export interface Finding {
   suppressed_by_rule_id?: string | null;
   /** A lead, not yet a finding (see FindingRow.lead). */
   lead?: boolean;
+  /** What stands behind it: a kept request and answer, a screenshot or an
+   *  attached file ("recorded"), text only ("described"), or nothing. */
+  evidence_state?: EvidenceState;
+  /** The person who vouched for it, and when; null until someone has.
+   *  `signed_off_origin` is "migration" for a sign-off read from the audit
+   *  log when sign-offs began to be recorded. */
+  signed_off_at?: string | null;
+  signed_off_by?: string | null;
+  signed_off_by_name?: string;
+  signed_off_origin?: "person" | "migration" | "";
+  /** Why a report with this finding in its body is not released: nothing is
+   *  on record behind it, or nobody signed it off. "" where nothing holds. */
+  awaiting?: Awaiting;
   allowed_transitions: FindingStatus[];
   /** Where it is and which runs report it (GET /findings/{id}). */
   target_label?: string;
@@ -1070,6 +1087,10 @@ export interface FindingRow {
    *  no person has looked at it. Reports list it apart and count it in nothing
    *  until someone confirms it. Absent from a server older than leads. */
   lead?: boolean;
+  /** As on a finding (see Finding.evidence_state, Finding.awaiting). */
+  evidence_state?: EvidenceState;
+  signed_off?: boolean;
+  awaiting?: Awaiting;
   last_seen_at: string;
   target_hostname: string;
   /** Still current as of its target's latest completed scan — or, for a
@@ -1208,6 +1229,11 @@ export interface Report {
    *  generated, or at an upgrade, after it was stored. */
   sha256: string;
   digest_origin: "" | "capture" | "migration";
+  /** What holds a draft back from release, as it was generated: how many
+   *  findings of its body nobody had signed off, and how many had nothing on
+   *  record behind them. `regenerate`: a draft from before that was
+   *  recorded. Null where nothing holds it, and for a released report. */
+  held?: { sign_off: number; evidence: number; regenerate: boolean } | null;
 }
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────

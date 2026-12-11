@@ -202,6 +202,24 @@ describe("the words a reader sees", () => {
     expect(findingMarkers(used, { client: true }).map((m) => m.key)).toEqual(["exploited"]);
   });
 
+  it("marks a finding nobody vouched for, and one with nothing behind it", () => {
+    const row = { lead: false, engine: "zap" as const, latest_run: "reported" as const };
+    // Open: its status already says that nobody has decided.
+    expect(findingMarkers({ ...row, status: "open", awaiting: "sign_off" })).toEqual([]);
+    // Past open without a sign-off: the exception, marked.
+    const accepted = findingMarkers({ ...row, status: "risk_accepted", awaiting: "sign_off" });
+    expect(accepted.map((m) => m.label)).toEqual(["Not signed off"]);
+    expect(accepted[0]!.reason).toMatch(/not released until a person signs it off/);
+    const bare = findingMarkers({ ...row, status: "confirmed", awaiting: "evidence" });
+    expect(bare.map((m) => m.label)).toEqual(["No evidence"]);
+    // The client's side is told neither: a draft is not theirs to see.
+    expect(findingMarkers({ ...row, status: "confirmed", awaiting: "evidence" }, { client: true })).toEqual([]);
+    // A lead that did not come from a scan says so.
+    const imported = findingMarkers({ ...row, lead: true, is_manual: true, status: "open", awaiting: "sign_off" });
+    expect(imported.map((m) => m.key)).toEqual(["lead"]);
+    expect(imported[0]!.reason).toMatch(/did not come from a scan of this product/);
+  });
+
   it("marks a finding a newer CVE feed filed, and never counts it as seen", () => {
     const filed = {
       lead: true,

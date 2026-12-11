@@ -305,7 +305,9 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return did("recorded ", str(d.title) ? `“${str(d.title)}”` : thing, onTarget(e, "on"));
     case "finding.update": {
       const changed = Array.isArray(d.changed) ? (d.changed as string[]) : [];
-      if (d.from !== d.to && d.to) return did("moved ", thing, ` from ${status(d.from)} to ${status(d.to)}`);
+      // Confirming is the person's sign-off; taking it back withdraws it.
+      const signed = d.sign_off === "given" ? " and signed it off" : d.sign_off === "withdrawn" ? ", which withdrew its sign-off" : "";
+      if (d.from !== d.to && d.to) return did("moved ", thing, ` from ${status(d.from)} to ${status(d.to)}${signed}`);
       if (changed.includes("assignee_id")) return did("assigned ", thing);
       if (changed.includes("priority")) return did("changed the priority of ", thing);
       if (changed.includes("fix_note")) return did("wrote the fix note of ", thing);
@@ -316,6 +318,8 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       const priority = PRIORITY[str(d.priority) as Priority]?.label;
       return did("confirmed the rating of ", thing, score, priority ? `, ${priority}` : "");
     }
+    case "finding.sign_off":
+      return did("signed off ", thing, d.from === d.to ? "" : `, which confirmed it`);
     case "finding.risk_accept":
       return did("accepted the risk of ", thing, str(d.reason).trim() ? `: ${quote(str(d.reason).trim())}` : "");
     case "finding.risk_acceptance_expired":

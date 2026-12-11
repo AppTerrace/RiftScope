@@ -70,6 +70,29 @@ describe("auditSentence", () => {
     expect(s.did).toContainEqual({ text: "“SQL injection in parameter ‘q’”", to: "/findings/f1" });
   });
 
+  it("says when a move signed a finding off, or withdrew its sign-off", () => {
+    const moved = (details: Record<string, unknown>) =>
+      sentenceText(
+        auditSentence(entry({ action: "finding.update", entity_type: "finding", entity_id: "f1", entity_name: "SQL injection", details })),
+      );
+    expect(moved({ from: "open", to: "confirmed", changed: ["status"], sign_off: "given" })).toBe(
+      "Maya Okafor moved “SQL injection” from open to confirmed and signed it off",
+    );
+    expect(moved({ from: "confirmed", to: "open", changed: ["status"], sign_off: "withdrawn" })).toBe(
+      "Maya Okafor moved “SQL injection” from confirmed to open, which withdrew its sign-off",
+    );
+    const signed = auditSentence(
+      entry({
+        action: "finding.sign_off",
+        entity_type: "finding",
+        entity_id: "f1",
+        entity_name: "SQL injection",
+        details: { from: "risk_accepted", to: "risk_accepted", evidence_state: "described" },
+      }),
+    );
+    expect(sentenceText(signed)).toBe("Maya Okafor signed off “SQL injection”");
+  });
+
   it("says what the system did by itself, and why a scan was refused", () => {
     expect(
       sentenceText(

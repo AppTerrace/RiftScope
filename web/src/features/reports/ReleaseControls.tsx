@@ -1,5 +1,6 @@
 import { BadgeCheck } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import { Badge, Button, CopyField, Dialog, DialogClose, DialogContent, InfoTip } from "@/components/ui";
 import { dayTime } from "@/lib/format";
@@ -37,6 +38,38 @@ export function FileDigest({ report: r }: { report: Report }) {
   );
 }
 
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Why a draft is not released as it stands: findings of its body that
+ *  nobody signed off, or that have nothing on record behind them. Said in
+ *  two words beside the status; what to do about it is behind the tip. */
+export function HeldBack({ report: r }: { report: Report }) {
+  const held = r.held;
+  if (!held || r.status !== "draft" || r.superseded) return null;
+  const parts = [
+    held.sign_off ? count(held.sign_off, "finding not signed off", "findings not signed off") : "",
+    held.evidence ? count(held.evidence, "finding with no evidence", "findings with no evidence") : "",
+  ].filter(Boolean);
+  const said = held.regenerate ? "Generate again to release" : parts.join(" · ");
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-fg-muted">
+      {said}
+      <InfoTip label={`Why ${r.filename} is not released`} title="Held back from release" align="start">
+        <p className="text-xs text-fg-muted">
+          {held.regenerate
+            ? "This draft was generated before findings were signed off one by one, so it does not say which of its findings a person vouched for. Generate the report again and release that version."
+            : "A report's body takes findings that a person confirmed and that have something on record behind them. This draft marks the others. Confirm each (or give it its evidence, or mark it false positive), generate the report again, and release that version: a draft stays as it was generated."}
+        </p>
+        {!held.regenerate && (
+          <Link to="/findings?status=unsigned" className="mt-2 inline-block text-xs text-fg underline underline-offset-2">
+            Show the findings that hold a report back
+          </Link>
+        )}
+      </InfoTip>
+    </span>
+  );
+}
+
 /** Draft or released, and which version. A draft that a later version
  *  replaced says so: it can no longer be released. */
 export function ReleaseState({ report: r }: { report: Report }) {
@@ -68,6 +101,7 @@ export function ReleaseState({ report: r }: { report: Report }) {
       </Badge>
       {version}
       <FileDigest report={r} />
+      <HeldBack report={r} />
     </span>
   );
 }

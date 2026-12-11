@@ -423,7 +423,41 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
     });
   }
   if (f.lead) {
-    items.push({ key: "lead", tone: "neutral", title: "Not confirmed yet", detail: "The engine was not sure of it" });
+    items.push({
+      key: "lead",
+      tone: "neutral",
+      title: "Not confirmed yet",
+      detail: f.source_tool
+        ? `Imported from ${toolName(f.source_tool)}: a lead until a person signs it off`
+        : f.is_manual
+          ? "Written with nothing on record behind it, or through an API token"
+          : "The engine was not sure of it",
+    });
+  }
+  if (f.signed_off_at) {
+    items.push({
+      key: "signed",
+      tone: "accent",
+      title: f.signed_off_by_name ? `Signed off by ${f.signed_off_by_name}` : "Signed off",
+      detail:
+        dateTime(f.signed_off_at) +
+        (f.signed_off_origin === "migration" ? " · confirmed before sign-offs were recorded; read from the audit log" : ""),
+    });
+  } else if (f.awaiting === "sign_off" && !f.lead) {
+    items.push({
+      key: "signed",
+      tone: "neutral",
+      title: "Not signed off",
+      detail: "A report with it in its body is not released until a person confirms it",
+    });
+  }
+  if (f.awaiting === "evidence") {
+    items.push({
+      key: "evidence",
+      tone: "neutral",
+      title: "Nothing on record behind it",
+      detail: "Attach a file or write the steps to reproduce it: it is not signed off without",
+    });
   }
   if (f.last_seen_by && f.found_by && f.last_seen_by.scan_id !== f.found_by.scan_id) {
     items.push({

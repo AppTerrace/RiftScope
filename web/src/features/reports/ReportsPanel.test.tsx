@@ -340,6 +340,27 @@ describe("ReportsPanel · draft, release and versions", () => {
     );
   });
 
+  it("says what holds a draft back, and offers no Release for it", async () => {
+    serve([
+      { ...REPORT, ...DRAFT, releasable: false, held: { sign_off: 2, evidence: 1, regenerate: false } },
+      { ...REPORT, id: "t1", kind: "technical", ...DRAFT, releasable: false, held: { sign_off: 0, evidence: 0, regenerate: true } },
+    ]);
+    renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "reports:generate", "reports:release"] });
+    const table = within(await screen.findByRole("table", { name: "Latest reports" }));
+    const held = within(table.getByText("Executive summary").closest("tr")!);
+    expect(held.getByText("2 findings not signed off · 1 finding with no evidence")).toBeInTheDocument();
+    const old = within(table.getByText("Technical report").closest("tr")!);
+    expect(old.getByText("Generate again to release")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Release" })).not.toBeInTheDocument();
+    // What to do about it is behind the tip.
+    await userEvent.click(held.getByRole("button", { name: /^Why .* is not released$/ }));
+    expect(await screen.findByText(/Confirm each \(or give it its evidence, or mark it false positive\)/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Show the findings that hold a report back" })).toHaveAttribute(
+      "href",
+      "/findings?status=unsigned",
+    );
+  });
+
   it("does not offer Release for a released report, nor for a draft the reader may not release", async () => {
     serve([REPORT, { ...REPORT, id: "t1", kind: "technical", ...DRAFT, releasable: false, superseded: true }]);
     renderApp(<ReportsPanel projectId="p1" />, { permissions: ["reports:read", "reports:generate"] });
