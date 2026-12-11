@@ -58,11 +58,14 @@ docker compose up --build
 ```
 
 There is one key per purpose: `RS_SECRET_KEY` signs every session and is
-given to the API only, `RS_DATA_KEY` encrypts stored target credentials and
+given to the API only, `RS_DATA_KEY` encrypts stored target credentials,
+evidence (proof, screenshots, attachments, documents, reports) and backups and
 is given to the API and the scanner, and the scanner connects to the database
 with an account of its own (`RS_WORKER_DB_PASSWORD`) that cannot change user
 accounts. The API refuses to start while a key is still the placeholder from
 `.env.example` or equals another key (`docs/guide/install.md`, *Keys*).
+Finding text stays searchable in the database and relies on an encrypted disk
+(`docs/guide/install.md`, *Encryption at rest*).
 `docker compose` does not start without `RS_DB_PASSWORD`: there is no
 built-in database password. An install
 whose database was created before this was required sets the password that

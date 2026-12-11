@@ -135,8 +135,11 @@ did not run.
   deploy/backup.sh /srv/backups
   ```
 
-  A backup is the database and the content volume. The keys (`RS_DATA_KEY`,
-  `RS_SECRET_KEY`) are not in it and are needed to use it.
+  A backup is the database and the content volume, both encrypted under the
+  data key before they are written (`database.dump.enc`,
+  `content.tar.gz.enc`). The keys (`RS_DATA_KEY`, `RS_SECRET_KEY`) are not in
+  it, and without `RS_DATA_KEY` it cannot be opened: keep them with the
+  backups, and not in the same place.
 
 - **Restore** into a running stack with the same `RS_DATA_KEY` and
   `RS_SECRET_KEY`:
@@ -434,6 +437,75 @@ image serves no TLS.
 overlay starts them, on the machine it is run on, and checks each of the
 statements above.
 
+## Encryption at rest
+
+**What the application encrypts.** Evidence, before it is stored: the
+requests and answers that prove a finding (headers and bodies), screenshots,
+files attached to a finding, the rules of engagement and authorization
+letters, stored reports and their drafts, and uploaded specification and
+design documents. Each value is encrypted with AES-256-GCM under a key
+derived from `RS_DATA_KEY` and names that key by its identifier. A dump of
+the database, or a copy of its volume, does not show any of it. The backup
+files are encrypted the same way.
+
+**What it does not, and what you must do about it.** Finding text (titles,
+descriptions, the endpoint and the short evidence line), the address, method
+and status of a proof record, the request log, the audit log, what a model
+was asked and answered, what was read out of a specification or design
+document, and the files of the content volume (uploaded apps, templates,
+bundles) are stored as they are, so that they can be searched and filtered.
+They rely on the disk:
+
+1. Put Docker's volumes (the database's and the content volume) on encrypted
+   storage: LUKS on the host, or the disk encryption of the platform the host
+   runs on.
+2. Say that you did: `RS_STORAGE_ENCRYPTED=true` in `.env`.
+
+RiftScope cannot check this from inside a container. **Admin → System check
+→ Encryption at rest** shows what you stated, as stated, and warns until you
+have. An encrypted disk protects what is on it while the machine is off or
+the disk is somewhere else; whoever can read the running host's `.env` has
+the keys.
+
+**An installation that has evidence from before this.** What is stored from
+now on is encrypted. What was stored before is read as it is, and the system
+check says how many values wait. To encrypt them:
+
+```bash
+deploy/backup.sh /srv/backups
+docker compose exec api python -m app.keys rotate
+```
+
+It goes through a few rows at a time and says how far it is. It can be
+stopped and run again, and it runs while the installation is in use: a value
+is either as it was or encrypted, and both are read. `python -m app.keys
+status` counts what is left. The same command writes evidence again under a
+new data key after `RS_DATA_KEY` was changed (*Keys*, above); evidence under
+a key that is no longer held or listed cannot be read, and the system check
+says so.
+
+**Going back to a version from before this.** That version does not know the
+encrypted form. Before starting it, write the evidence plain again, with
+nothing else running:
+
+```bash
+docker compose stop api worker
+docker compose run --rm api python -m app.keys decrypt-evidence --yes
+```
+
+Then start the earlier version. A backup made by this version's
+`deploy/backup.sh` is restored with this version's `deploy/restore.sh`.
+
+**Backups.** `deploy/backup.sh` pipes the dump and the content archive
+through the API container, which encrypts them; nothing readable is written
+to the backup directory. `MANIFEST` names the data key by its identifier and
+holds checksums of the encrypted files, so a copy can be verified without the
+key. `deploy/restore.sh` checks the checksums and decrypts both files once
+from end to end before it replaces anything: a backup under another key, cut
+short or changed is refused while the stack still holds what it held. Where
+the destination encrypts by itself, `deploy/backup.sh <directory> --plain`
+writes the files as before.
+
 ## If something is wrong
 
 | What you see | Where to look |
@@ -444,6 +516,8 @@ statements above.
 | Someone lost the phone with their codes | They sign in with a recovery code; without one, **Admin → Users** → *Reset second factor*. The last administrator: `docker compose exec api python -m app.second_factor reset <email>`. |
 | Every authenticator app's codes are refused | The data key changed since the factors were set up, and the earlier one is not listed (`RS_DATA_KEY_PREVIOUS`; *Keys*). The system check's *Keys* line says how many stored secrets cannot be read. Recovery codes still work; list the earlier key, or reset the factors. |
 | The scanner does not start after an upgrade | `docker compose logs worker`: it names the setting it lacks (`RS_DATA_KEY`, or `RS_OAST_KEY` where callbacks are on). If it cannot sign in to the database, the API has not made its account yet: `docker compose logs api`, the lines after the migrations. |
+| Proof, a screenshot or a report reads as changed, or as unreadable characters, after the data key was changed | It is encrypted under the earlier key, which is neither `RS_DATA_KEY` nor listed in `RS_DATA_KEY_PREVIOUS`. The system check's *Encryption at rest* line counts such values. List the earlier key and run `python -m app.keys rotate`. |
+| `deploy/restore.sh` says the installation does not hold the data key | The backup was taken under another `RS_DATA_KEY`; `MANIFEST` names it (`data_key=`), and `python -m app.keys status` names the ones this stack holds. Set that key, or list it in `RS_DATA_KEY_PREVIOUS`. Nothing was replaced. |
 | A scan's sign-in fails after `RS_DATA_KEY` was set for the first time | The stored secrets are still under the earlier key, which the scanner no longer holds: `docker compose exec api python -m app.keys rotate`. |
 | SAML sign-in ends at "Single sign-on didn't complete" | `docker compose logs api` names what the answer lacked (*SAML answer refused: …*). RiftScope must be on https. |
 | A deploy stops with "opening seccomp profile failed" | `RS_SECCOMP_PROFILE` names a file that is not there. Point it at `deploy/seccomp-chromium.json`, or set it to `builtin`. |

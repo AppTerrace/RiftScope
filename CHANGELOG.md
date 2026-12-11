@@ -7,6 +7,27 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **Evidence is encrypted before it is stored.** The requests and answers
+  that prove a finding, screenshots, attachments, authorization documents,
+  stored reports and their drafts, and uploaded API descriptions and design
+  documents are encrypted with AES-256-GCM under a key derived from
+  `RS_DATA_KEY`. Each value names the key it is under. A dump of the
+  database or a copy of its files no longer holds them in a readable form.
+  Finding text stays as it was, so that it can be searched: it relies on an
+  encrypted disk, which the install guide now requires
+  (docs/guide/install.md, *Encryption at rest*;
+  docs/adr/0017-encryption-at-rest.md).
+- **Backups are encrypted.** `deploy/backup.sh` writes
+  `database.dump.enc` and `content.tar.gz.enc` under the data key and names
+  the key in `MANIFEST`. `deploy/restore.sh` checks that both files open,
+  while the stack still runs, before it replaces anything.
+- **Admin → System check → Encryption at rest.** How many evidence values
+  are encrypted and under which key, how many still wait, how many are
+  under a key this installation does not hold, and whether you have stated
+  that the disk is encrypted (`RS_STORAGE_ENCRYPTED=true`). That statement
+  is yours: the product cannot check it and says so.
+- **`python -m app.keys decrypt-evidence --yes`** writes all evidence back
+  unencrypted. It is the way back before starting an earlier version.
 - **One key per purpose, with an identifier, and a command to change the
   data key.** `RS_DATA_KEY` encrypts the secrets kept in the database and
   `RS_OAST_KEY` signs callback tokens; `RS_SECRET_KEY` is left with signing
@@ -244,6 +265,23 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **A backup's files have other names and are encrypted.**
+  `database.dump.enc` and `content.tar.gz.enc` replace `database.dump` and
+  `content.tar.gz`; a script of your own that copies them by name needs the
+  new names. A backup can be restored only where its data key is held
+  (`RS_DATA_KEY`, or listed in `RS_DATA_KEY_PREVIOUS`): keep the key apart
+  from the backups, and do not lose it. `deploy/backup.sh --plain` writes
+  the files as before, and an earlier backup still restores.
+  **When upgrading** (no database migration): what is already stored stays
+  readable and unencrypted until you encrypt it. Take a backup, then run
+  `docker compose exec api python -m app.keys rotate`. It can be stopped
+  and run again; the system check counts what is left. Put the database's
+  volume and the content volume on encrypted storage and set
+  `RS_STORAGE_ENCRYPTED=true`; the system check warns until you have.
+  **Going back** to an earlier version: stop the API and the scanner, run
+  `docker compose run --rm api python -m app.keys decrypt-evidence --yes`,
+  then start the earlier images. An earlier version shows encrypted
+  evidence as unreadable characters.
 - **The scanner is no longer given the key that signs sessions, and the
   callback listener is given the callback key only.** Outside development
   the listener does not start with `RS_SECRET_KEY` or `RS_DATA_KEY` in its
