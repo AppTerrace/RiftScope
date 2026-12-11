@@ -1,0 +1,58 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import type { FindingMapping } from "@/lib/types";
+import { howFiled } from "./filed";
+import { FiledUnder } from "./FiledUnder";
+
+const mapping = (over: Partial<FindingMapping>): FindingMapping => ({
+  standard: "owasp_top10",
+  version: "2025",
+  item: "A05:2025",
+  origin: "cwe",
+  basis: "CWE-89",
+  issued_at: "2026-12-11T08:00:00+00:00",
+  ...over,
+});
+
+describe("FiledUnder", () => {
+  it("is absent for a finding with no mapping", () => {
+    const { container } = render(<FiledUnder finding={{ mappings: [], compliance: [] }} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("lists each mapping with its version and where it came from, behind a tip", async () => {
+    const user = userEvent.setup();
+    render(
+      <FiledUnder
+        finding={{
+          mappings: [
+            mapping({}),
+            mapping({ version: "2021", item: "A03:2021", origin: "filed", basis: "" }),
+            mapping({ standard: "pci_dss", version: "4.0.1", item: "6.2.4", origin: "ai_approved", basis: "ai_proposal:p1" }),
+          ],
+          compliance: [
+            { framework: "pci_dss", framework_label: "PCI DSS v4.0.1", framework_short: "PCI DSS", control: "6.2.4", title: "" },
+          ],
+        }}
+      />,
+    );
+    expect(screen.queryByText(/A05:2025/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "How this finding is mapped to standards" }));
+    expect(await screen.findByText(/OWASP Top 10 2025/)).toBeInTheDocument();
+    expect(screen.getByText(/from CWE-89, by the list's own weaknesses/)).toBeInTheDocument();
+    expect(screen.getByText(/as the check filed it/)).toBeInTheDocument();
+    expect(screen.getByText(/PCI DSS 4\.0\.1/)).toBeInTheDocument();
+    expect(screen.getByText(/proposed by a model, approved by a person/)).toBeInTheDocument();
+    expect(screen.getByText(/A mapping stays as it was filed\./)).toBeInTheDocument();
+  });
+
+  it("says of a mapping that is not on record that it was worked out now", () => {
+    expect(howFiled(mapping({ origin: "computed", issued_at: "" }))).toBe(
+      "not on record: worked out now, from this release's tables",
+    );
+    expect(howFiled(mapping({ origin: "continued", basis: "A02:2021" }))).toBe("carried on from A02:2021");
+    expect(howFiled(mapping({ origin: "migration" }))).toBe("worked out at an upgrade, from that release's tables");
+  });
+});

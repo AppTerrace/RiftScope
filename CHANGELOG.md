@@ -7,6 +7,22 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A finding keeps the mappings it was issued under, and a report says
+  which standards and versions it used.** Each mapping of a finding (its
+  category of the OWASP Top 10 of 2021 and of 2025, of the API Security
+  Top 10 of 2023, and each control a person approved) is now a record: the
+  standard, its version, the item, where it came from and when. The ⓘ
+  beside a finding's categories lists them. A technical report ends with
+  *Standards and versions* (PDF and Word, English and Bahasa Indonesia);
+  the same list is stored with every new report (`standards` in the API,
+  the ⓘ beside the report's status), and is in the JSON export, the SARIF
+  exports (`properties.standards` on the run, `properties.mappings` on each
+  result) and the audit pack (`05-findings/standards.json`). Reports
+  generated before this have none. New: `GET
+  /api/projects/{id}/mappings/drift`, `POST
+  /api/projects/{id}/mappings/reissue`, the audit actions
+  `finding.mappings` and `project.mappings_reissue`
+  (docs/adr/0014-traceability.md).
 - **Signed checkpoints of the audit log.** Once an hour, when the log has
   grown (and at least once a day), the chain is verified and where it
   stands is signed with a key that is not in the database. A chain that was
@@ -190,6 +206,18 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **A finding's categories no longer follow an upgrade by themselves.**
+  They were worked out from the mapping tables of the release in use each
+  time a finding was shown, so a changed table refiled old findings
+  without a trace. A finding now keeps what it was filed under. When a
+  release's tables would file some of a project's findings otherwise, the
+  Reports panel says how many and offers **Review** and **File again**
+  (whoever may release reports, signed in; not an API token); each finding
+  that moves gets an audit entry with what it was and what it is. At the
+  upgrade, existing findings are filed under the tables of the release
+  that runs it, marked as derived at the migration (migration `0085`). A
+  finding on a target that is later made an API gets its API-list category
+  at the next **File again**, not by itself.
 - **A report is not released while a finding in its body has no sign-off or
   no evidence.** Each finding now records what stands behind it (proof on
   record, a description, or nothing) and the person who vouched for it.

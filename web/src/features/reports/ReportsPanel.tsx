@@ -33,6 +33,7 @@ import { usePagination } from "@/lib/usePagination";
 import { ExecutiveSummaryProposal } from "./ExecutiveSummaryProposal";
 import { GenerateReportMenu } from "./GenerateReportDialog";
 import { REPORT_LANGS, REPORT_LANGUAGE } from "./language";
+import { MappingDrift } from "./MappingDrift";
 import { useRegenerateReport } from "./regenerate";
 import { reportLabel } from "./release";
 import { ReleaseButton, ReleaseState } from "./ReleaseControls";
@@ -281,6 +282,7 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
           </span>
         }
       />
+      <MappingDrift projectId={projectId} />
       {query.isPending ? (
         <div className="space-y-2 p-3.5">
           {[0, 1, 2].map((i) => (

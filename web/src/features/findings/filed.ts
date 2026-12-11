@@ -1,0 +1,25 @@
+import type { FindingMapping } from "@/lib/types";
+
+/** "from CWE-89, by the list's own weaknesses": how one mapping was arrived at. */
+export function howFiled(m: FindingMapping): string {
+  switch (m.origin) {
+    case "filed":
+      return "as the check filed it";
+    case "cwe":
+      return m.basis ? `from ${m.basis}, by the list's own weaknesses` : "from its weakness";
+    case "continued":
+      return m.basis ? `carried on from ${m.basis}` : "carried on from its 2021 category";
+    case "ours":
+      return `${m.basis ? `from ${m.basis}, ` : ""}RiftScope's reading: the list names no weaknesses`;
+    case "person":
+      return "as a person wrote or approved it";
+    case "ai_approved":
+      return "proposed by a model, approved by a person";
+    case "migration":
+      return "worked out at an upgrade, from that release's tables";
+    case "computed":
+      return "not on record: worked out now, from this release's tables";
+    default:
+      return m.origin;
+  }
+}

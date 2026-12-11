@@ -938,6 +938,9 @@ export interface Finding {
   owasp_2021?: string;
   owasp_2025?: string;
   owasp_api?: string;
+  /** Every mapping it was issued under, with the standard's version and
+   *  where each came from. A list never has it; one finding read alone does. */
+  mappings?: FindingMapping[];
   cwe: string;
   /** CVE ids, ", "-separated ("CVE-2021-41773, CVE-2021-42013"); "" when none. */
   cve: string;
@@ -1189,6 +1192,57 @@ export type ReportKind = "executive" | "technical" | "tracker" | "delta" | "clos
 export type ReportFormat = "pdf" | "docx" | "sarif" | "json" | "csv" | "xlsx" | "jira" | "sysreptor";
 export type ReportLang = "en" | "id";
 
+/** One mapping a finding was issued under: the standard, its version, the
+ *  item, and where it came from. `origin`: `filed` (the check's own
+ *  category), `cwe` (the list's own weaknesses; `basis` names the one),
+ *  `continued` (carried on from the 2021 category in `basis`), `ours` (this
+ *  product's reading of a list that names no weaknesses), `person` (a person
+ *  wrote or approved it), `ai_approved` (a model proposed it, a person
+ *  approved), `migration` (worked out at an upgrade), `computed` (not on
+ *  record: worked out now, from today's tables). */
+export interface FindingMapping {
+  standard: string;
+  version: string;
+  item: string;
+  origin: "filed" | "cwe" | "continued" | "ours" | "person" | "ai_approved" | "migration" | "computed";
+  basis: string;
+  /** ISO time; "" for one that is not on record. */
+  issued_at: string;
+}
+
+/** One standard, in one version, that a stored report used. */
+export interface StandardUsed {
+  standard: string;
+  version: string;
+  title: string;
+  /** Where the list was read, and when. */
+  source?: string;
+  retrieved?: string;
+  /** The vendored file and its SHA-256, for a list this product ships. */
+  file?: string;
+  sha256?: string;
+  /** Findings of the report mapped to it on record, and those worked out
+   *  when the report was generated. */
+  findings?: number;
+  computed?: number;
+  /** The report's Top 10 table counts by this list. */
+  counted_by?: boolean;
+  /** A framework the project is held to. */
+  held_to?: boolean;
+  note?: string;
+  as_of?: string;
+}
+
+/** What today's mapping tables would move in a project, or did. */
+export interface MappingDrift {
+  findings: number;
+  moved: number;
+  /** Findings with no mapping on record that today's tables give one. */
+  never_issued: number;
+  /** The first hundred of `moved`. */
+  moves: { id: string; title: string; before: string[]; after: string[] }[];
+}
+
 export interface Report {
   id: string;
   project_id: string;
@@ -1234,6 +1288,9 @@ export interface Report {
    *  record behind them. `regenerate`: a draft from before that was
    *  recorded. Null where nothing holds it, and for a released report. */
   held?: { sign_off: number; evidence: number; regenerate: boolean } | null;
+  /** Every standard and version it used, as stored when it was generated.
+   *  Null on a report from before that was recorded. */
+  standards?: StandardUsed[] | null;
 }
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────

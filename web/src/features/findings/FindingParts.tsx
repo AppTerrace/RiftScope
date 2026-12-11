@@ -32,6 +32,7 @@ import { scanPath, targetPath } from "@/lib/nav";
 import type { Finding, FindingEpss, Priority, RunRef } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { Cvss4Builder } from "./Cvss4Builder";
+import { FiledUnder } from "./FiledUnder";
 import { epssSummary } from "./epss";
 import { isAutoRetestable, isRequestParam, runLabel, scoreRating, shownParam, sightings } from "./lifecycle";
 import { Cvss31Dialog } from "./PersonPanels";
@@ -114,7 +115,14 @@ export function WhereLine({ finding: f }: { finding: Finding }) {
     parts.push(<span key={id}>{id}</span>);
   }
   const owasp = owaspCategories(f);
-  if (owasp) parts.push(<span key="o">OWASP {owasp}</span>);
+  if (owasp) {
+    parts.push(
+      <span key="o" className="inline-flex items-center gap-1">
+        OWASP {owasp}
+        <FiledUnder finding={f} />
+      </span>,
+    );
+  }
   return (
     <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-sm text-fg-muted">
       {parts.map((p, i) => (

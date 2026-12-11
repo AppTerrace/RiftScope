@@ -93,6 +93,28 @@ describe("auditSentence", () => {
     expect(sentenceText(signed)).toBe("Maya Okafor signed off “SQL injection”");
   });
 
+  it("says what a finding was filed under before and after it was filed again", () => {
+    const filed = (details: Record<string, unknown>) =>
+      sentenceText(
+        auditSentence(entry({ action: "finding.mappings", entity_type: "finding", entity_id: "f1", entity_name: "SQL injection", details })),
+      );
+    const moved = { before: ["owasp_top10 2021 A03:2021", "owasp_top10 2025 A05:2025"], after: ["owasp_top10 2021 A03:2021", "owasp_top10 2025 A04:2025"] };
+    expect(filed({ ...moved, why: "tables" })).toBe(
+      "Maya Okafor filed “SQL injection” again under this release's tables: Top 10 2021 A03:2021, Top 10 2025 A05:2025 → Top 10 2021 A03:2021, Top 10 2025 A04:2025",
+    );
+    expect(filed({ before: [], after: ["owasp_api_top10 2023 API1:2023"], why: "edit" })).toBe(
+      "Maya Okafor filed “SQL injection” again after changing what it is: nothing → API Top 10 2023 API1:2023",
+    );
+    expect(filed({ ...moved, why: "scan", scan_id: "s1" })).toMatch(/^A scan filed “SQL injection” again: Top 10 2021/);
+    expect(
+      sentenceText(
+        auditSentence(
+          entry({ action: "project.mappings_reissue", entity_type: "project", entity_id: "p1", details: { findings: 40, moved: 2, never_issued: 1 } }),
+        ),
+      ),
+    ).toMatch(/again under this release's tables: 2 findings moved, 1 finding filed for the first time$/);
+  });
+
   it("says what the system did by itself, and why a scan was refused", () => {
     expect(
       sentenceText(

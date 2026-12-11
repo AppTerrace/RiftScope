@@ -19,6 +19,11 @@ export interface AuditSentence {
 
 const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 const num = (v: unknown): number => (typeof v === "number" ? v : 0);
+/** "owasp_top10 2025 A05:2025" as a person reads it, each of a list of them. */
+const filedUnder = (v: unknown): string =>
+  (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
+    .map((x) => x.replace(/^owasp_top10 /, "Top 10 ").replace(/^owasp_api_top10 /, "API Top 10 "))
+    .join(", ") || "nothing";
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 /** A note a person typed, cut to a line and quoted. */
 const quote = (s: string, max = 120) => `“${s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s}”`;
@@ -346,6 +351,22 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return { who: "The issue tracker", did: ["claimed a fix for ", ...thing] };
     case "finding.compliance_map":
       return did("mapped ", thing, " to compliance controls");
+    case "finding.mappings": {
+      // Filed again under the lists: by a scan that changed what it is, by a
+      // person who did, or because a person asked for this release's tables.
+      const why = str(d.why);
+      const how = why === "tables" ? " under this release's tables" : why === "edit" ? " after changing what it is" : "";
+      const moved = `: ${filedUnder(d.before)} → ${filedUnder(d.after)}`;
+      if (why === "scan") return { who: "A scan", did: ["filed ", ...thing, " again", moved] };
+      return did("filed ", thing, ` again${how}`, moved);
+    }
+    case "project.mappings_reissue":
+      return did(
+        `filed the findings of `,
+        project(e) ?? thing,
+        ` again under this release's tables: ${plural(num(d.moved), "finding")} moved`,
+        num(d.never_issued) ? `, ${plural(num(d.never_issued), "finding")} filed for the first time` : "",
+      );
     case "suppression_rule.create":
       return did("added the false-positive rule ", str(d.title) ? `“${str(d.title)}”` : "");
     case "suppression_rule.update":

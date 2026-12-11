@@ -34,7 +34,41 @@ export function FileDigest({ report: r }: { report: Report }) {
           the report.
         </p>
       )}
+      <StandardsUsed report={r} />
     </InfoTip>
+  );
+}
+
+/** Every standard the report used, each in its version, with how many of
+ *  the report's findings are mapped to it. Absent on a report from before
+ *  that was recorded. */
+function StandardsUsed({ report: r }: { report: Report }) {
+  const used = r.standards ?? [];
+  if (!used.length) return null;
+  return (
+    <div className="mt-3 border-t border-border pt-2">
+      <p className="text-xs font-medium text-fg">Standards and versions</p>
+      <ul className="mt-1 space-y-0.5 text-xs text-fg-muted">
+        {used.map((s) => (
+          <li key={`${s.standard} ${s.version}`} className="flex justify-between gap-3">
+            <span>
+              {s.title}
+              {s.counted_by && " · its Top 10 table counts by this"}
+            </span>
+            {typeof s.findings === "number" && (
+              <span className="shrink-0 tabular-nums">
+                {s.findings}
+                {s.computed ? ` + ${s.computed} worked out` : ""}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1.5 text-xs text-fg-muted">
+        As stored when this report was generated; the numbers are its findings mapped to each. The report's own
+        file lists where each list was read.
+      </p>
+    </div>
   );
 }
 

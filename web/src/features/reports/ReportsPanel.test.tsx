@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
 import { TooltipProvider } from "@/components/ui";
 import { toastStore } from "@/lib/toast";
-import type { Report } from "@/lib/types";
+import type { MappingDrift, Report } from "@/lib/types";
 import type { AiProposal } from "@/lib/types_ext";
 import { renderApp, stubApi } from "@/test/harness";
 import { DRAFT, RELEASED } from "@/test/reports";
@@ -31,7 +31,9 @@ const REPORT = {
   ...RELEASED,
 } as Report;
 
-function renderPanel(permissions: string[], reports: Report[] = [REPORT]) {
+const NO_DRIFT: MappingDrift = { findings: 3, moved: 0, never_issued: 0, moves: [] };
+
+function renderPanel(permissions: string[], reports: Report[] = [REPORT], drift: MappingDrift = NO_DRIFT) {
   const calls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -39,7 +41,13 @@ function renderPanel(permissions: string[], reports: Report[] = [REPORT]) {
       calls.push(`${init?.method ?? "GET"} ${url}${typeof init?.body === "string" ? ` ${init.body}` : ""}`);
       // What people wrote for the reports and who tested: nothing yet.
       const written = /\/(report-texts|testers)$/.test(url);
-      const body = init?.method === "POST" ? { ...REPORT, id: "new" } : written ? [] : reports;
+      const body = /\/mappings\//.test(url)
+        ? drift
+        : init?.method === "POST"
+          ? { ...REPORT, id: "new" }
+          : written
+            ? []
+            : reports;
       return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
     }),
   );
@@ -129,6 +137,61 @@ describe("ReportsPanel", () => {
     const link = await screen.findByRole("link", { name: "Signed manifest" });
     expect(link).toHaveAttribute("href", `/api/reports/${REPORT.id}/manifest`);
     expect(link).toHaveAttribute("download", `${REPORT.filename}.manifest.json`);
+  });
+
+  it("lists the standards and versions a report used in the same tip", async () => {
+    const user = userEvent.setup();
+    renderPanel(["reports:read"], [
+      {
+        ...REPORT,
+        standards: [
+          { standard: "owasp_top10", version: "2025", title: "OWASP Top 10:2025", findings: 3, computed: 1, counted_by: true },
+          { standard: "pci_dss", version: "4.0.1", title: "PCI DSS v4.0.1", findings: 2, held_to: true },
+          { standard: "owasp_wstg", version: "4.2", title: "OWASP Web Security Testing Guide v4.2" },
+        ],
+      },
+    ]);
+    await user.click(await screen.findByRole("button", { name: `File digest of ${REPORT.filename}` }));
+    expect(await screen.findByText("Standards and versions")).toBeInTheDocument();
+    expect(screen.getByText(/OWASP Top 10:2025 · its Top 10 table counts by this/)).toBeInTheDocument();
+    expect(screen.getByText("3 + 1 worked out")).toBeInTheDocument();
+    expect(screen.getByText("PCI DSS v4.0.1")).toBeInTheDocument();
+  });
+
+  it("says nothing about mappings while this release's tables move none", async () => {
+    renderPanel(["reports:read", "reports:release"]);
+    await screen.findByRole("link", { name: /Download riftscope-acme/ });
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+  });
+
+  it("shows what this release's tables would move, and files the findings again when asked", async () => {
+    const user = userEvent.setup();
+    const calls = renderPanel(["reports:read", "reports:release"], [REPORT], {
+      findings: 12,
+      moved: 1,
+      never_issued: 2,
+      moves: [
+        { id: "f1", title: "SQL injection", before: ["owasp_top10 2025 A05:2025"], after: ["owasp_top10 2025 A04:2025"] },
+      ],
+    });
+    expect(
+      await screen.findByText(/1 finding is filed otherwise by this release's tables · 2 findings have no mapping on record/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review" }));
+    const dialog = await screen.findByRole("dialog", { name: "File the findings again?" });
+    expect(within(dialog).getByText("SQL injection")).toBeInTheDocument();
+    expect(within(dialog).getByText("Top 10 2025 A05:2025 → Top 10 2025 A04:2025")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "File again" }));
+    expect(calls).toContain("POST /api/projects/p1/mappings/reissue");
+  });
+
+  it("lets a role that does not release reports look, and not file again", async () => {
+    const user = userEvent.setup();
+    renderPanel(["reports:read"], [REPORT], { findings: 4, moved: 1, never_issued: 0, moves: [] });
+    await user.click(await screen.findByRole("button", { name: "Review" }));
+    const dialog = await screen.findByRole("dialog", { name: "File the findings again?" });
+    expect(within(dialog).queryByRole("button", { name: "File again" })).toBeNull();
+    expect(within(dialog).getByText(/takes the permission to release reports/)).toBeInTheDocument();
   });
 
   it("offers no digest tip for a report that has none on record", async () => {

@@ -568,6 +568,30 @@ report that fails either gets no manifest, and the audit log says so. A
 draft has no manifest. A manifest says which file was released and by whom;
 it says nothing about whether the report's content is right.
 
+**The standards and versions a report used.** A finding is mapped to the
+OWASP Top 10 of 2021 and of 2025, to the API Security Top 10 of 2023 on a
+target that is an API, and to the controls a person approved for it. Each
+mapping is on record with the standard's version and where it came from; the
+ⓘ beside a finding's categories lists them. A technical report ends with a
+section, **Standards and versions**: every standard it refers to, in the
+version it used, with where each list was read, the SHA-256 of the list as
+shipped, and how many of its findings are mapped to each. The same list is
+stored with the report (the ⓘ beside its status; `standards` in the API),
+and is in the JSON and SARIF exports and in the audit pack. A mapping says
+which item of a standard a finding bears on. It is not a statement that the
+system meets the standard.
+
+A mapping stays as it was filed. An upgrade that ships a changed mapping
+table moves no finding and no report by itself. When the tables of the
+release in use would file some findings of a project otherwise, the Reports
+panel says how many; **Review** lists them with what each is filed under and
+what it would be, and **File again** (for whoever may release reports,
+signed in) files them under the new tables. Each finding that moves gets an
+entry in the audit log with both. Stored reports stay as they are: generate
+a report again to issue it under the new mappings. A finding is also filed
+again when a person changes its weakness or category, or a scan stores it
+with another; the audit log keeps what it was.
+
 **Who accepted a risk.** Reports and letters say a risk was formally
 accepted and name the account that accepted it and its role. They say the
 client accepted only where the acceptance was recorded as made on behalf of a
