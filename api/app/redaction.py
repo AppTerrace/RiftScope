@@ -568,6 +568,23 @@ MODEL_SKIP: frozenset[str] = frozenset({"pan"})
 EVIDENCE_SKIP: frozenset[str] = frozenset({"card_number", "high_entropy"}) | _MODEL_ONLY_PII
 
 
+# The rules that take a run of digits for personal data. A record's id is a
+# UUID, and one in a few hundred has enough digits in a row, hyphens and all,
+# to read as a card number or a telephone number: masked, a model's answer
+# about that record names nothing and is dropped, and stored proof loses the
+# id it was about. So none of these rules masks inside a canonical UUID
+# (8-4-4-4-12 hex, standing by itself). A card number that someone wrote in
+# exactly that shape is then kept; no card is written so.
+_DIGIT_RULES = frozenset({"pan", "card_number", "phone", "national_id", "tax_id"})
+_UUID = re.compile(
+    r"(?<![0-9A-Fa-f-])[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}(?![0-9A-Fa-f-])"
+)
+
+
+def _in_a_uuid(m: re.Match[str], spans: list[tuple[int, int]]) -> bool:
+    return any(start < m.end() and m.start() < end for start, end in spans)
+
+
 _PLACEHOLDER = r"\[REDACTED:[a-z_]{1,40}\]"
 _ONLY_PLACEHOLDER = re.compile(rf"""\\?["']?{_PLACEHOLDER}\\?["']?""")
 _HEADER_ALREADY = re.compile(rf"[A-Za-z0-9-]+:[ \t]*{_PLACEHOLDER}\s*")
@@ -601,14 +618,22 @@ def redact(
         if rule.anchors and not any(a in out for a in rule.anchors):
             continue
 
-        def _counting_repl(m: re.Match[str], _rule: Rule = rule) -> str:
+        ids = (
+            [u.span() for u in _UUID.finditer(out)]
+            if rule.name in _DIGIT_RULES and "-" in out
+            else []
+        )
+
+        def _counting_repl(
+            m: re.Match[str], _rule: Rule = rule, _ids: list[tuple[int, int]] = ids
+        ) -> str:
             # Don't re-redact (and double-count) what an earlier rule masked —
             # which is when the secret part of this match is a placeholder and
             # nothing else. A match that merely contains one is still masked:
             # skipped whole, "Cookie: auth=…; note=[REDACTED:x]" kept its
             # cookie, and a response had only to say "[REDACTED:" to switch a
             # rule off for itself.
-            if _already_masked(m):
+            if _already_masked(m) or (_ids and _in_a_uuid(m, _ids)):
                 return m.group(0)
             new = _rule.repl(m) if callable(_rule.repl) else _rule.repl
             if new != m.group(0):

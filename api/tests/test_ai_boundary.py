@@ -26,6 +26,7 @@ import uuid
 
 import pytest
 
+from app import redaction
 from app.ai import boundary, composer, director, levels, prompts, routing, service
 from app.ai.boundary import NO_PROJECT, Boundary
 from app.ai.providers import Guarded, ModelRefused, guarded, leaves, model_provider
@@ -267,6 +268,43 @@ def test_what_is_no_personal_number_is_left_alone() -> None:
     )
     _ask(Guarded(inner, pii=True), "s", text)
     assert inner.sent[0].user == text
+
+
+# Ids of records, as a prompt names them. Each has digits enough in a row,
+# hyphens and all, for a card number or a telephone number.
+_DIGIT_HEAVY_IDS = [
+    "12345678-1234-1234-abcd-abcdefabcdef",  # 16 digits: a card, by the broad rule
+    "41111111-1111-1111-8111-111111111111",  # all digits
+    "abcdef12-0812-3456-7890-abcdefabcdef",  # 0812-3456-7890: a telephone number
+    "00000000-0000-4000-8000-000000000000",
+]
+
+
+@pytest.mark.parametrize("record_id", _DIGIT_HEAVY_IDS)
+def test_a_record_id_is_not_taken_for_a_card_or_a_telephone_number(record_id: str) -> None:
+    """A masked id is a record the model cannot answer about: one function of
+    a catalog in a few hundred went unreviewed for it, by chance."""
+    inner = Recorder()
+    text = f'- id: {record_id}\n  {{"function_id": "{record_id}"}} at /api/x/{record_id}/y'
+    _ask(Guarded(inner, pii=True), "s", text)
+    assert inner.sent[0].user == text
+    # Stored proof keeps the id too (the card-shaped rule alone would take it).
+    kept = redaction.redact(text, skip=redaction.EVIDENCE_SKIP)
+    assert kept.text == text and kept.hits == {}
+
+
+def test_a_card_or_a_telephone_number_beside_an_id_is_still_masked() -> None:
+    inner = Recorder()
+    record_id = "12345678-1234-1234-abcd-abcdefabcdef"
+    text = f"{record_id} paid with 4111 1111 1111 1111, call 0812-3456-7890; {record_id}"
+    _ask(Guarded(inner, pii=True), "s", text)
+    sent = inner.sent[0].user
+    assert sent.count(record_id) == 2
+    assert "1111 1111" not in sent and "3456-7890;" not in sent
+    # Hex and hyphens around it, and it is not an id standing by itself.
+    longer = f"{record_id}-4111-1111-1111-1111"
+    _ask(Guarded(inner, pii=True), "s", longer)
+    assert "[REDACTED:" in inner.sent[-1].user
 
 
 def test_the_secrets_the_installation_holds_are_masked_in_any_shape() -> None:

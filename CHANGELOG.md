@@ -1417,6 +1417,15 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A record's id is no longer taken for a card or a telephone number.**
+  An id is a UUID, and about one in two thousand has sixteen digits in a
+  row (hyphens included) or the shape of a telephone number. On its way to
+  a model such an id was masked, and the model's answer about that record
+  named nothing and was dropped: in a specification of 95 functions, about
+  one review in twenty left a function pending for it. Stored proof lost
+  the id in the same way. The rules for cards, telephone, identity and tax
+  numbers no longer mask inside a UUID that stands by itself; a number
+  beside one is masked as before.
 - **A retest round's counts agree with its list.** While the engine was
   finishing an item, the round could for an instant show it as fixed in the
   list and as running in the counts above it. The counts are now taken from
