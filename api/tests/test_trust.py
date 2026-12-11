@@ -74,6 +74,126 @@ def test_built_in_keys_cannot_be_added_to_or_replaced(monkeypatch, tmp_path) -> 
         assert [(k.key_id, k.source) for k in keys] == [(vendor.key_id(), trust.BUILT_IN)]
 
 
+def test_a_build_with_the_vendor_key_refuses_a_license_signed_with_any_other(
+    monkeypatch, tmp_path
+) -> None:
+    """What a released image is: the key in it is the only one, whatever the
+    installation is configured with (matrix row E11b)."""
+    from datetime import date
+
+    vendor, operator = signing.LocalSigner.generate(), signing.LocalSigner.generate()
+    (tmp_path / "vendor.pem").write_text(_pem(vendor))
+    monkeypatch.setattr(trust, "BUILT_IN_DIR", str(tmp_path))
+    for configured in (
+        _settings(env="production", vendor_public_key=_pem(operator)),
+        _settings(env="development", vendor_public_key=_pem(operator)),
+        _settings(env="development", trust_dev_vendor_key=True),
+    ):
+        monkeypatch.setattr(trust, "get_settings", lambda s=configured: s)
+        status, by = service.verify_license(_license(vendor), date.today(), None)
+        assert status.state == lic_mod.LicenseState.VALID and by == vendor.key_id()
+        for other in (operator, _dev_signer()):
+            status, by = service.verify_license(_license(other), date.today(), None)
+            assert status.state == lic_mod.LicenseState.INVALID and by == ""
+
+
+# ── What may be released ─────────────────────────────────────────────────────
+
+
+def _tree(tmp_path, **files: str):
+    keys, tools = tmp_path / "vendor-keys", tmp_path / "tools"
+    keys.mkdir()
+    for name, text in files.items():
+        (keys / name.replace("_pem", ".pem")).write_text(text)
+    return str(keys), str(tools)
+
+
+def test_a_release_carries_the_vendor_key_and_no_signing_tools(tmp_path) -> None:
+    vendor = signing.LocalSigner.generate()
+    keys_dir, tools_dir = _tree(tmp_path, vendor_pem=_pem(vendor))
+    problems, keys = trust.release_problems(keys_dir, tools_dir)
+    assert problems == [] and [k.key_id for k in keys] == [vendor.key_id()]
+
+
+def test_a_tree_without_a_key_is_not_released(tmp_path) -> None:
+    keys_dir, tools_dir = _tree(tmp_path)
+    (tmp_path / "vendor-keys" / "README.md").write_text("no key here")
+    problems, keys = trust.release_problems(keys_dir, tools_dir)
+    assert keys == [] and len(problems) == 1 and "no vendor public key" in problems[0]
+    # Nor one whose folder is missing altogether.
+    problems, _ = trust.release_problems(str(tmp_path / "nowhere"), tools_dir)
+    assert "no vendor public key" in problems[0]
+
+
+def test_what_is_not_a_vendor_public_key_stops_a_release(tmp_path) -> None:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
+
+    private = (
+        ed25519.Ed25519PrivateKey.generate()
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )
+    rsa_public = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
+    keys_dir, tools_dir = _tree(
+        tmp_path,
+        a_private_pem=private,
+        b_dev_pem=DEV_VENDOR_PUBLIC_KEY,
+        c_rsa_pem=rsa_public,
+        d_cut_short_pem="-----BEGIN PUBLIC KEY-----\nMCow",
+    )
+    problems, keys = trust.release_problems(keys_dir, tools_dir)
+    assert keys == []
+    said = " | ".join(problems)
+    assert "a_private.pem holds a private key" in said
+    assert "b_dev.pem is the development key" in said
+    assert "c_rsa.pem holds no Ed25519 public key" in said
+    assert "d_cut_short.pem holds no Ed25519 public key" in said
+    assert len(problems) == 4
+
+
+def test_the_signing_tools_stop_a_release(tmp_path) -> None:
+    vendor = signing.LocalSigner.generate()
+    keys_dir, tools_dir = _tree(tmp_path, vendor_pem=_pem(vendor))
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "riftlicense.py").write_text("# signs")
+    problems, keys = trust.release_problems(keys_dir, tools_dir)
+    assert len(problems) == 1 and "signing tools" in problems[0]
+    assert [k.key_id for k in keys] == [vendor.key_id()]
+
+
+def test_the_command_says_yes_or_why_not(monkeypatch, tmp_path, capsys) -> None:
+    vendor = signing.LocalSigner.generate()
+    keys_dir, tools_dir = _tree(tmp_path, vendor_pem=_pem(vendor))
+    monkeypatch.setattr(trust, "BUILT_IN_DIR", keys_dir)
+    monkeypatch.setattr(trust, "SIGNING_TOOLS_DIR", tools_dir)
+    assert trust.main(["release-check"]) == 0
+    assert vendor.key_id() in capsys.readouterr().out
+    (tmp_path / "tools").mkdir()
+    assert trust.main(["release-check"]) == 1
+    assert "signing tools" in capsys.readouterr().err
+    assert trust.main([]) == 2
+
+
+def test_this_source_tree_is_not_a_release() -> None:
+    """The repository holds no vendor key and does hold the tools: a build
+    from it with RS_RELEASE=1 stops. The release job puts the key in and
+    takes the tools out first (.github/workflows/release.yml)."""
+    problems, keys = trust.release_problems()
+    assert keys == []
+    assert any("no vendor public key" in p for p in problems)
+    assert any("signing tools" in p for p in problems)
+
+
 def test_a_license_verifies_against_any_trusted_key(monkeypatch) -> None:
     from datetime import date
 

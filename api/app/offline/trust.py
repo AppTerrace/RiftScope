@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from dataclasses import dataclass
 
 from cryptography.hazmat.primitives import serialization
@@ -132,3 +133,84 @@ def ordered(keys: list[TrustedKey], hint: str | None) -> list[TrustedKey]:
 
 def dev_key_trusted(settings: Settings | None = None) -> bool:
     return any(k.source == DEVELOPMENT for k in trusted(settings))
+
+
+# ── A release ────────────────────────────────────────────────────────────────
+
+# The command-line tools that sign licenses and bundles (api/tools). They are
+# the vendor's; an image that is released does not carry them.
+SIGNING_TOOLS_DIR = os.path.normpath(os.path.join(BUILT_IN_DIR, "..", "tools"))
+
+
+def release_problems(
+    keys_dir: str | None = None, tools_dir: str | None = None
+) -> tuple[list[str], list[TrustedKey]]:
+    """Why this tree must not be built into a released image, and the keys
+    such an image would trust. No problems: it may be.
+
+    A released image is closed (see the top of this module): it carries the
+    vendor's public key, so no configuration can point it at another, and it
+    leaves out the tools that sign. Checked when the image is built with
+    ``RS_RELEASE=1`` (deploy/Dockerfile.api), so that a release without its
+    trust anchor is a build that fails and not an image that runs as
+    Community, or under whatever key its operator sets."""
+    keys_dir = keys_dir or BUILT_IN_DIR
+    tools_dir = tools_dir or SIGNING_TOOLS_DIR
+    problems: list[str] = []
+    try:
+        names = sorted(n for n in os.listdir(keys_dir) if n.endswith(".pem"))
+    except OSError:
+        names = []
+    keys: list[TrustedKey] = []
+    if not names:
+        problems.append(
+            f"no vendor public key: put the vendor's Ed25519 public key in {keys_dir} "
+            "as a .pem file before building a release"
+        )
+    if len(names) > MAX_KEYS:
+        problems.append(f"{len(names)} key files; at most {MAX_KEYS} are read")
+    for name in names[:MAX_KEYS]:
+        try:
+            with open(os.path.join(keys_dir, name), encoding="ascii") as fh:
+                text = fh.read(64 * 1024)
+        except (OSError, UnicodeDecodeError):
+            problems.append(f"{name} cannot be read as text")
+            continue
+        if "PRIVATE KEY" in text:
+            problems.append(f"{name} holds a private key: only public keys belong in an image")
+            continue
+        found = _keys(text, BUILT_IN)
+        if not found:
+            problems.append(f"{name} holds no Ed25519 public key")
+        if any(k.pem == _DEV.pem for k in found):
+            problems.append(
+                f"{name} is the development key, whose private half is in the repository"
+            )
+        keys.extend(k for k in found if k.pem != _DEV.pem and all(k.pem != o.pem for o in keys))
+    if os.path.exists(tools_dir):
+        problems.append(
+            f"the signing tools are in the tree ({tools_dir}): remove them from the build "
+            "context of a release"
+        )
+    return problems, keys
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m app.offline.trust release-check``: 0 and the ids of the
+    keys a release of this tree would trust, or 1 and why it must not be
+    released."""
+    args = sys.argv[1:] if argv is None else argv
+    if args != ["release-check"]:
+        print("usage: python -m app.offline.trust release-check", file=sys.stderr)
+        return 2
+    problems, keys = release_problems()
+    if problems:
+        for line in problems:
+            print(f"release check: {line}", file=sys.stderr)
+        return 1
+    print("release check: this build trusts " + ", ".join(k.key_id for k in keys))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
