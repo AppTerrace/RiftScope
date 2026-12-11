@@ -16,7 +16,16 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import String, and_, case, cast, func, not_, or_, select
 from sqlalchemy.orm import undefer
 
-from app import audit, entitlements, evidence_integrity, finding_text, notify, sarif, triage
+from app import (
+    audit,
+    entitlements,
+    evidence_integrity,
+    finding_text,
+    notify,
+    sarif,
+    signoff,
+    triage,
+)
 from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require, require_any
@@ -298,8 +307,19 @@ def _is_lead():
     """``triage.is_lead`` as a condition of a query."""
     return and_(
         Finding.status == FindingStatus.OPEN,
-        Finding.confidence != Confidence.HIGH,
-        Finding.is_manual.is_(False),
+        Finding.signed_off_at.is_(None),
+        or_(Finding.is_manual.is_(True), Finding.confidence != Confidence.HIGH),
+    )
+
+
+def _holds_a_report():
+    """``signoff.holding`` of a finding of a report's body, as a condition of
+    a query: established, not called false, and without a sign-off or with
+    nothing on record behind it."""
+    return and_(
+        not_(_is_lead()),
+        Finding.status != FindingStatus.FALSE_POSITIVE,
+        or_(Finding.signed_off_at.is_(None), Finding.evidence_state == signoff.NONE),
     )
 
 
@@ -312,10 +332,12 @@ def _queue(
     q: str,
     lead: bool | None = None,
     rule: uuid.UUID | None = None,
+    awaiting: bool | None = None,
 ):
     """The findings ``user`` can see that pass the filters, joined to their
     target. ``lead``: only the leads, or only what is established. ``rule``:
-    only those a false-positive rule holds."""
+    only those a false-positive rule holds. ``awaiting``: only those that
+    hold a report back from release (app/signoff.py), or only the others."""
     from app.models import Project
 
     eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
@@ -333,6 +355,8 @@ def _queue(
         stmt = stmt.where(_is_lead() if lead else not_(_is_lead()))
     if rule is not None:
         stmt = stmt.where(Finding.suppressed_by_rule_id == rule)
+    if awaiting is not None:
+        stmt = stmt.where(_holds_a_report() if awaiting else not_(_holds_a_report()))
     if q.strip():
         pattern = _like(q.strip())
         stmt = stmt.where(
@@ -400,6 +424,7 @@ def list_all_findings(
     offset: PageOffset = 0,
     view: FindingView | None = None,
     rule: uuid.UUID | None = None,
+    awaiting: bool | None = None,
 ) -> list[FindingRowOut]:
     """Findings across the projects the user can see — the triage queue.
 
@@ -407,9 +432,12 @@ def list_all_findings(
     leads (true) or what is established (false); ``q`` searches the title, CWE,
     CVE, endpoint, parameter, OWASP category and target host. ``view`` keeps one
     saved view of the queue (FindingView); ``rule`` the findings one
-    false-positive rule holds."""
+    false-positive rule holds; ``awaiting`` those that hold a report back from
+    release: nobody signed them off, or nothing is on record behind them."""
     stmt = _in_view(
-        _queue(user, severity, status_filter, priority, unresolved, q, lead, rule), view, user
+        _queue(user, severity, status_filter, priority, unresolved, q, lead, rule, awaiting),
+        view,
+        user,
     )
     if view == "not_retested":
         kept = _not_retested(db, list(db.scalars(stmt.order_by(*_order(sort, direction)))))
@@ -433,12 +461,15 @@ def summarize_findings(
     q: Annotated[str, Query(max_length=200)] = "",
     view: FindingView | None = None,
     rule: uuid.UUID | None = None,
+    awaiting: bool | None = None,
 ) -> FindingSummaryOut:
     """How many findings pass the same filters as the list, by severity and by
     status: the numbers a page shows without loading the findings themselves.
     ``leads`` is how many of them are leads."""
     matching = _in_view(
-        _queue(user, severity, status_filter, priority, unresolved, q, lead, rule), view, user
+        _queue(user, severity, status_filter, priority, unresolved, q, lead, rule, awaiting),
+        view,
+        user,
     ).order_by(None)
     if view == "not_retested":
         kept = _not_retested(db, list(db.scalars(matching)))
@@ -451,7 +482,7 @@ def summarize_findings(
             total=len(kept),
             by_severity=by_sev,
             by_status=by_state,
-            leads=sum(1 for f in kept if triage.is_lead(f.status, f.confidence, f.is_manual)),
+            leads=sum(1 for f in kept if triage.lead(f)),
         )
     leads = db.scalar(select(func.count()).select_from(matching.where(_is_lead()).subquery()))
     counts = matching.with_only_columns(Finding.severity, Finding.status, func.count()).group_by(
@@ -1043,6 +1074,18 @@ def create_manual_finding(
     )
     db.add(finding)
     db.flush()
+    # A person who writes a finding down with something behind it vouches for
+    # it. With nothing behind it, or written through an API token, it is a
+    # lead until a person signs it off (app/signoff.py).
+    signed = False
+    if signoff.by_person(request):
+        try:
+            signoff.sign(db, finding, actor)
+            signed = True
+        except signoff.Refused:
+            pass
+    else:
+        signoff.refresh(db, [finding])
     audit.record(
         db,
         actor=actor,
@@ -1052,7 +1095,60 @@ def create_manual_finding(
         project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
-        details={"title": body.title, "severity": body.severity.value},
+        details={
+            "title": body.title,
+            "severity": body.severity.value,
+            "signed_off": signed,
+            "evidence_state": finding.evidence_state,
+        },
+    )
+    db.commit()
+    return finding_out(finding)
+
+
+def _sign_off(db: DbSession, finding: Finding, actor: User, request: Request, doing: str) -> str:
+    """Sign ``finding`` off as ``actor``, or say why not. Returns ``"given"``."""
+    if not signoff.by_person(request):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"{doing} needs a signed-in person: an API token cannot sign a finding off",
+        )
+    try:
+        signoff.sign(db, finding, actor)
+    except signoff.Refused as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, e.message) from e
+    return "given"
+
+
+@router.post("/findings/{finding_id}/sign-off", response_model=FindingOut)
+def sign_off_finding(
+    finding_id: uuid.UUID, actor: Triager, db: DbSession, request: Request
+) -> FindingOut:
+    """A person vouches for a finding, with what stands behind it. An open
+    finding is confirmed by it; any other keeps its status (one whose risk was
+    accepted or that a scan closed before anybody had signed it off)."""
+    finding = _get_finding(db, actor, finding_id, to_change=True)
+    if signoff.is_signed(finding):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This finding is already signed off")
+    before = finding.status
+    _sign_off(db, finding, actor, request, "Signing a finding off")
+    if finding.status == FindingStatus.OPEN:
+        finding.status = FindingStatus.CONFIRMED
+    finding.triaged_by = actor.id
+    audit.record(
+        db,
+        actor=actor,
+        action="finding.sign_off",
+        entity_type="finding",
+        entity_id=finding.id,
+        project_id=finding.project_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details={
+            "from": before.value,
+            "to": finding.status.value,
+            "evidence_state": finding.evidence_state,
+        },
     )
     db.commit()
     return finding_out(finding)
@@ -1084,6 +1180,7 @@ def update_finding(
         finding.fix_note = fields["fix_note"]
 
     new_status = fields.get("status")
+    sign_off = ""
     if new_status is not None and new_status != finding.status:
         if new_status == FindingStatus.RISK_ACCEPTED:
             raise HTTPException(
@@ -1103,6 +1200,15 @@ def update_finding(
         if finding.status == FindingStatus.RISK_ACCEPTED:
             finding.risk_accepted_until = None
             finding.risk_accepted_by = None
+        if new_status == FindingStatus.CONFIRMED and not signoff.is_signed(finding):
+            # Confirming is a person vouching for the finding, with what
+            # stands behind it (app/signoff.py).
+            sign_off = _sign_off(db, finding, actor, request, "Confirming a finding")
+        elif (
+            finding.status == FindingStatus.CONFIRMED and new_status == FindingStatus.OPEN
+        ) or new_status == FindingStatus.FALSE_POSITIVE:
+            # The confirmation is taken back, or the finding is called false.
+            sign_off = "withdrawn" if signoff.withdraw(finding) else ""
         finding.status = new_status
 
     finding.triaged_by = actor.id
@@ -1111,6 +1217,9 @@ def update_finding(
         "to": finding.status.value,
         "changed": sorted(fields),
     }
+    if sign_off:
+        details["sign_off"] = sign_off
+        details["evidence_state"] = finding.evidence_state
     if "assignee_id" in fields:
         # Who it was given to, so its history can name them.
         details["assignee_id"] = str(finding.assignee_id) if finding.assignee_id else None

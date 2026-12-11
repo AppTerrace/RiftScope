@@ -3566,7 +3566,10 @@ def check_client_scripts(
                     "present, not that it is reachable — a human must confirm."
                 ),
                 severity=top.severity,
-                confidence=Confidence.HIGH if "banner" in lib.source else Confidence.MEDIUM,
+                # A version read from a file is a match against a list of
+                # CVEs, whichever way it was read: a lead until a person
+                # signs it off (app/triage.py).
+                confidence=Confidence.MEDIUM,
                 cwe="CWE-1395",
                 owasp_category="A06:2021",
                 cvss_vector=top.cvss,

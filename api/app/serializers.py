@@ -257,7 +257,7 @@ def finding_out(finding, viewer=None):
     """``viewer`` is who the finding is shown to. A client viewer gets the
     assignee's name only (the staff roster is withheld from them, see
     ``GET /assignees``); leave it out for a caller already known to be staff."""
-    from app import triage
+    from app import signoff, triage
     from app.enums import FindingStatus
     from app.schemas import AssigneeOut, FindingOut, FindingTraceOut
     from app.scoping import is_restricted
@@ -274,9 +274,19 @@ def finding_out(finding, viewer=None):
     out.allowed_transitions = sorted(
         triage.ALLOWED_TRANSITIONS.get(finding.status, set()), key=lambda s: order[s]
     )
-    out.lead = triage.is_lead(finding.status, finding.confidence, finding.is_manual)
+    out.lead = triage.lead(finding)
+    out.awaiting = signoff.holding(
+        finding.status, finding.signed_off_at is not None, finding.evidence_state
+    )
     # Both editions of the Top 10, and the API list where the target is an API.
     session = object_session(finding)
+    if viewer is not None and is_restricted(viewer):
+        # As for the assignee: the client's side is told that it was signed
+        # off and when, not by which of the firm's people.
+        out.signed_off_by = None
+    elif session is not None and finding.signed_off_by is not None:
+        signer = session.get(User, finding.signed_off_by)
+        out.signed_off_by_name = (signer.name or signer.email) if signer is not None else ""
     target = session.get(Target, finding.target_id) if session is not None else None
     filed = top10.shown(
         finding.cwe,
@@ -430,7 +440,7 @@ def finding_row_out(
     found_by=None,
     last_seen_by=None,
 ):
-    from app import triage
+    from app import signoff, triage
     from app.schemas import FindingRowOut
 
     return FindingRowOut(
@@ -455,7 +465,12 @@ def finding_row_out(
         engine=finding.engine,
         status=finding.status,
         is_manual=finding.is_manual,
-        lead=triage.is_lead(finding.status, finding.confidence, finding.is_manual),
+        lead=triage.lead(finding),
+        evidence_state=finding.evidence_state,
+        signed_off=finding.signed_off_at is not None,
+        awaiting=signoff.holding(
+            finding.status, finding.signed_off_at is not None, finding.evidence_state
+        ),
         last_seen_at=finding.last_seen_at,
         target_hostname=hostname,
         in_latest_scan=latest_run != LatestRun.NO_LONGER_OBSERVED,
@@ -502,14 +517,27 @@ def report_out(
     ``separate_releaser``: the installation asks that another person than the
     one who generated a report releases it."""
     from app.rbac import Permission, has_permission
-    from app.schemas import ReportOut
+    from app.reporting import delta
+    from app.schemas import ReportHeldOut, ReportOut
 
     gen = report.generator
     released = report.released_at is not None
+    # What held it back when it was generated: findings of its body nobody
+    # had signed off, or with nothing behind them (app/reporting/release.py).
+    held = None
+    if not released and not superseded:
+        gate = delta.gate_of(report.snapshot)
+        if gate is None:
+            held = ReportHeldOut(regenerate=True)
+        elif gate.get("sign_off") or gate.get("evidence"):
+            held = ReportHeldOut(
+                sign_off=int(gate.get("sign_off") or 0), evidence=int(gate.get("evidence") or 0)
+            )
     releasable = bool(
         viewer is not None
         and not released
         and not superseded
+        and held is None
         and has_permission(viewer.role, Permission.REPORTS_RELEASE)
         and not (separate_releaser and report.generated_by == viewer.id)
     )
@@ -524,6 +552,7 @@ def report_out(
         # Of what a download gets now (app/routers/reports.py).
         sha256=report.sha256 if released or not report.draft_sha256 else report.draft_sha256,
         digest_origin=report.digest_origin,
+        held=held,
         id=report.id,
         project_id=report.project_id,
         kind=report.kind,

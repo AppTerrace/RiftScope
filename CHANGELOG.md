@@ -190,6 +190,34 @@ built before versions were released is in `README.md`, *Build phases*.
   the screen. A triage note is kept until its decision is saved.
 
 ### Changed
+- **A report is not released while a finding in its body has no sign-off or
+  no evidence.** Each finding now records what stands behind it (proof on
+  record, a description, or nothing) and the person who vouched for it.
+  **Confirm** is that sign-off. A draft marks the findings that have none
+  and Release refuses it, naming them; confirm each, generate the report
+  again and release that version. Drafts generated before this version are
+  generated again before release. A finding's Trace and every report say
+  who signed it off (docs/guide/using.md, *Signing a finding off*;
+  docs/adr/0013-evidence-gate.md).
+- **Confirming a finding needs a signed-in person.** `PATCH
+  /api/findings/{id}` with `status: confirmed` answers 403 to an API token,
+  and 409 for a finding with nothing on record behind it. New:
+  `POST /api/findings/{id}/sign-off`, for a finding past open that nobody
+  vouched for.
+- **An imported finding is a lead until a person confirms it**, and so is a
+  finding written by hand with no evidence or through an API token. Leads
+  are listed apart and counted in no report. After the upgrade, imported
+  findings that are still open leave report bodies until confirmed.
+- **A finding from a model's code review is never filed as "high"
+  confidence**, so each is a lead for a person to confirm or dismiss. A
+  JavaScript library's CVE match is filed at "medium" however its version
+  was read.
+- **A fix note a model wrote always says so**, in the note itself, with who
+  approved it and when; guidance promoted from a model's proposal to the
+  resolution library says so at the head of its summary.
+- Migration 0084 adds four columns to findings. It reads the sign-off of a
+  finding confirmed before the upgrade from the audit log; reports print
+  that such a sign-off was read from the log.
 - **A project's authorization is on record, in versions.** Activating a
   project records version 1 of its authorization: who signed the Rules of
   Engagement, the window, the targets in scope, what the document permits,

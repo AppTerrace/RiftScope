@@ -387,6 +387,26 @@ _STRINGS: dict[str, dict[str, str]] = {
         "temuan laporan ini.",
     },
     "tag.unconfirmed": {"en": "Unconfirmed", "id": "Belum dikonfirmasi"},
+    # Evidence and sign-off of a finding (app/signoff.py).
+    "tag.awaiting.sign_off": {"en": "Not signed off", "id": "Belum disahkan"},
+    "tag.awaiting.evidence": {"en": "No evidence on record", "id": "Tanpa bukti tercatat"},
+    "fld.signed_off": {"en": "Signed off", "id": "Disahkan"},
+    "fld.evidence_state": {"en": "Evidence", "id": "Bukti"},
+    "evidence.recorded": {"en": "Proof on record", "id": "Bukti tersimpan"},
+    "evidence.described": {"en": "Described in text", "id": "Diuraikan dalam teks"},
+    "evidence.none": {"en": "None on record", "id": "Tidak ada yang tercatat"},
+    "signed.none": {"en": "Not signed off", "id": "Belum disahkan"},
+    "signed.migration": {
+        "en": " (confirmed before sign-offs were recorded; read from the audit log)",
+        "id": " (dikonfirmasi sebelum pengesahan dicatat; dibaca dari log audit)",
+    },
+    "exec.held": {
+        "en": "{n} finding(s) in this draft were not signed off by a person, or have no "
+        "evidence on record. Each is marked. The report is not released while one remains.",
+        "id": "{n} temuan dalam draf ini belum disahkan oleh seseorang, atau tidak memiliki "
+        "bukti tercatat. Masing-masing diberi tanda. Laporan tidak dirilis selama masih ada "
+        "yang demikian.",
+    },
     "sec.attack_paths": {"en": "Attack paths", "id": "Jalur serangan"},
     "paths.text": {
         "en": "Each of these findings was reached from what an earlier test of the same scan had "
@@ -1306,6 +1326,32 @@ def epss_text(f: dict, lang: str, fmt_date) -> str:
     if epss.get("stale") and epss.get("age_days") is not None:
         text += t(lang, "epss.age", n=epss["age_days"])
     return lead + (t(lang, "epss.of", cve=epss.get("cve", "")) if several else "") + text
+
+
+def signed_off_text(f: dict, lang: str, fmt_date) -> str:
+    """Who vouched for a finding and when, as a report says it."""
+    if not f.get("signed_off_at"):
+        return t(lang, "signed.none")
+    when = fmt_date(f["signed_off_at"])
+    said = f"{f['signed_off_by']}, {when}" if f.get("signed_off_by") else when
+    return said + (t(lang, "signed.migration") if f.get("signed_off_origin") == "migration" else "")
+
+
+def evidence_state_text(f: dict, lang: str) -> str:
+    """What stands behind a finding, as a report says it."""
+    state = f.get("evidence_state") or "none"
+    return t(lang, f"evidence.{state if state in ('recorded', 'described') else 'none'}")
+
+
+def held_tag(f: dict, lang: str) -> str:
+    """The mark of a finding that holds its report back from release, or
+    ``""``."""
+    why = f.get("awaiting") or ""
+    return t(lang, f"tag.awaiting.{why}") if why in ("sign_off", "evidence") else ""
+
+
+def held_count(stats: dict) -> int:
+    return int(stats.get("awaiting_sign_off") or 0) + int(stats.get("no_evidence") or 0)
 
 
 def method_text(dataset: dict, lang: str) -> str:

@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from fastapi import status as http
 from sqlalchemy import func, select
 
-from app import attachments, audit, cvss31, finding_text, triage
+from app import attachments, audit, cvss31, finding_text, signoff, triage
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import content_disposition
 from app.enums import Severity
@@ -145,6 +145,8 @@ def edit_finding_text(
             setattr(finding, name, value)
     if not after:
         return finding_out(finding)
+    # Its evidence text or its steps may be what stands behind it.
+    signoff.refresh(db, [finding])
     audit.record(
         db,
         actor=actor,
@@ -333,7 +335,7 @@ async def add_attachment(
     row = await attachments.read(file, caption, actor)
     row.finding_id = finding.id
     db.add(row)
-    db.flush()
+    signoff.refresh(db, [finding])
     audit.record(
         db,
         actor=actor,
@@ -423,5 +425,6 @@ def remove_attachment(
         },
     )
     db.delete(row)
+    signoff.refresh(db, [finding])
     db.commit()
     return Response(status_code=http.HTTP_204_NO_CONTENT)

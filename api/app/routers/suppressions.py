@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
-from app import audit, suppressions, triage
+from app import audit, signoff, suppressions, triage
 from app.deps import DbSession, client_ip, require
 from app.enums import FindingStatus
 from app.models import Finding, Project, SuppressionRule, Target, User
@@ -193,6 +193,7 @@ def mark_false_positive_and_remember(
             finding.risk_accepted_until = None
             finding.risk_accepted_by = None
         finding.status = FindingStatus.FALSE_POSITIVE
+        signoff.withdraw(finding)
     finding.triage_note = body.reason
     finding.triaged_by = actor.id
     # Written by create_rule, after it has locked the findings the rule marks:

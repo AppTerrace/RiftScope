@@ -35,9 +35,13 @@ from app.reporting.i18n import (
     closure_summary,
     confirmed_count,
     epss_text,
+    evidence_state_text,
+    held_count,
+    held_tag,
     method_text,
     round_line,
     sev_label,
+    signed_off_text,
     status_label,
     t,
 )
@@ -466,6 +470,8 @@ def _narrative(dataset: dict, lang: str) -> list[str]:
         parts.append(t(lang, "exec.leads", n=s["leads"]))
         if s.get("leads_high"):
             parts.append(t(lang, "exec.leads_high", n=s["leads_high"]))
+    if held_count(s):
+        parts.append(t(lang, "exec.held", n=held_count(s)))
     return parts
 
 
@@ -1564,6 +1570,10 @@ def _finding_detail(f: dict, lang: str) -> str:
         (t(lang, "fld.engine"), _found_by(f, lang), False),
         (t(lang, "fld.assignee"), f["assignee"] or "—", False),
     ]
+    if "evidence_state" in f and not f.get("unconfirmed"):
+        # What stands behind it and who vouched for it (app/signoff.py).
+        facts.append((t(lang, "fld.evidence_state"), evidence_state_text(f, lang), False))
+        facts.append((t(lang, "fld.signed_off"), signed_off_text(f, lang, _fmt_dt), False))
     if f["cve"]:
         facts.insert(4, ("CVE", f["cve"], True))
         if "epss" in f:
@@ -1607,6 +1617,14 @@ def _finding_detail(f: dict, lang: str) -> str:
         f'<span class="st dk"><i style="background:{theme.STATUS_COLOR["open"]}"></i>'
         f"{_e(t(lang, 'tag.unconfirmed'))}</span>"
         if f.get("unconfirmed")
+        else ""
+    )
+    # A finding nobody signed off, or with nothing behind it, says so beside
+    # its status: it is what holds the report back from release.
+    held = (
+        f'<span class="st dk"><i style="background:{theme.STATUS_COLOR["open"]}"></i>'
+        f"{_e(held_tag(f, lang))}</span>"
+        if held_tag(f, lang)
         else ""
     )
 
@@ -1678,7 +1696,7 @@ def _finding_detail(f: dict, lang: str) -> str:
     return f"""<article class="tic">
   <header class="tic-h" style="border-left-color:{SEV_COLOR[sev]}">
     <div class="tic-hl">
-      <div class="tic-tags"><span class="tic-ref">{_e(f["ref"])}</span>{_chip(lang, sev)}{_prio(f["priority"])}{due}{unconfirmed or _status_tag(lang, f["status"], "dk")}</div>
+      <div class="tic-tags"><span class="tic-ref">{_e(f["ref"])}</span>{_chip(lang, sev)}{_prio(f["priority"])}{due}{unconfirmed or _status_tag(lang, f["status"], "dk")}{held}</div>
       <h3>{_e(f["title"])}</h3>
       {vector}{confirmed}
     </div>

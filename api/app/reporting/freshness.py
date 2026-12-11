@@ -6,7 +6,9 @@ while the findings a report of the same scope would list now are the same
 ones, in the same state. A newer scan that changes nothing leaves it up to
 date; a new finding, one no longer observed, or a triage decision does not.
 A lead (app/triage.py) is in neither: a new one leaves a report up to date,
-and confirming one does not.
+and confirming one does not. A finding signed off since, or one that lost what
+stood behind it, does not either: the report marks it otherwise
+(app/signoff.py).
 """
 
 from __future__ import annotations
@@ -16,14 +18,15 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import triage
+from app import signoff, triage
 from app.apk.scope import ApkScope
 from app.enums import ScanEngine
 from app.findings_scope import in_latest_scan, latest_scans
 from app.models import Finding, Report
+from app.reporting.delta import GATE
 
-# finding id -> (target id, status, severity, priority)
-Current = dict[str, tuple[str, str, str, str | None]]
+# finding id -> (target id, status, severity, priority, why it holds a report back)
+Current = dict[str, tuple[str, str, str, str | None, str]]
 
 
 def current_findings(db: Session, project_id: uuid.UUID) -> Current:
@@ -38,20 +41,29 @@ def current_findings(db: Session, project_id: uuid.UUID) -> Current:
             f.status.value,
             f.severity.value,
             f.priority.value if f.priority else None,
+            signoff.holding(f.status, f.signed_off_at is not None, f.evidence_state),
         )
         for f in findings
         # A lead is in no report's body, so it is in no report's snapshot.
-        if not triage.is_lead(f.status, f.confidence, f.is_manual)
-        and (in_latest_scan(f, latest, apk) or not triage.is_active(f.status))
+        if not triage.lead(f) and (in_latest_scan(f, latest, apk) or not triage.is_active(f.status))
     }
 
 
 def up_to_date(report: Report, current: Current) -> bool:
     scope = {str(t.get("id")) for t in report.scope_targets or []}
-    now = {fid: state[1:] for fid, state in current.items() if not scope or state[0] in scope}
+    listed = {
+        fid: entry
+        for fid, entry in (report.snapshot or {}).items()
+        if isinstance(entry, dict) and fid != GATE
+    }
+    now = {fid: state[1:4] for fid, state in current.items() if not scope or state[0] in scope}
     then = {
         fid: (entry.get("status"), entry.get("severity"), entry.get("priority"))
-        for fid, entry in (report.snapshot or {}).items()
-        if isinstance(entry, dict)
+        for fid, entry in listed.items()
     }
-    return now == then
+    if now != then:
+        return False
+    # A report generated before sign-offs were recorded says nothing of them.
+    return all(
+        entry["awaiting"] == current[fid][4] for fid, entry in listed.items() if "awaiting" in entry
+    )

@@ -42,9 +42,18 @@ LABELLED_GROUPS = (
 )
 
 
+# The one key of a snapshot that is not a finding's id: what held the report
+# back from release when it was generated (app/reporting/release.py).
+GATE = "_gate"
+# How many references of each kind a snapshot keeps; the counts are whole.
+_GATE_REFS = 50
+
+
 def build_snapshot(dataset: dict) -> dict:
-    """The state we store on a report so a later delta can diff against it."""
-    return {
+    """The state we store on a report so a later delta can diff against it,
+    and what a release is decided on: which findings of its body nobody had
+    signed off, or had nothing behind them, when it was generated."""
+    snapshot: dict = {
         f["id"]: {
             "status": f["status"],
             "severity": f["severity"],
@@ -52,9 +61,30 @@ def build_snapshot(dataset: dict) -> dict:
             "title": f["title"],
             # Lets a later delta for some of the targets pick out their part.
             "target_id": f.get("target_id"),
+            "awaiting": f.get("awaiting", ""),
         }
         for f in dataset["findings"]
     }
+    body = [*dataset["findings"], *dataset.get("not_observed", [])]
+    held: dict[str, list[str]] = {"sign_off": [], "evidence": []}
+    for f in body:
+        if f.get("awaiting") in held:
+            held[f["awaiting"]].append(str(f.get("ref") or f["id"]))
+    snapshot[GATE] = {
+        "v": 1,
+        "sign_off": len(held["sign_off"]),
+        "evidence": len(held["evidence"]),
+        "sign_off_refs": held["sign_off"][:_GATE_REFS],
+        "evidence_refs": held["evidence"][:_GATE_REFS],
+    }
+    return snapshot
+
+
+def gate_of(snapshot: dict | None) -> dict | None:
+    """What held a report back when it was generated, from its snapshot;
+    ``None`` for a report generated before that was recorded."""
+    gate = (snapshot or {}).get(GATE)
+    return gate if isinstance(gate, dict) and gate.get("v") == 1 else None
 
 
 def restrict_snapshot(snapshot: dict, target_ids: set[str], target_of: dict[str, str]) -> dict:
@@ -65,6 +95,8 @@ def restrict_snapshot(snapshot: dict, target_ids: set[str], target_of: dict[str,
     record) says where a finding belongs."""
     kept = {}
     for fid, entry in snapshot.items():
+        if fid == GATE:
+            continue
         tid = entry.get("target_id") if isinstance(entry, dict) else None
         if (tid or target_of.get(fid)) in target_ids:
             kept[fid] = entry

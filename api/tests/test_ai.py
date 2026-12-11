@@ -302,7 +302,10 @@ def test_remediation_approve_sets_the_fix_note_only(client, make_user, login, ma
     assert a.status_code == 200 and a.json()["apply_ref"] == f"finding:{finding.id}"
 
     assert library() == before
-    assert db.get(Finding, finding.id).fix_note == p["proposed"]["permanent_fix"]
+    # The words are a model's, and the note says so wherever it is shown.
+    label, _, note = db.get(Finding, finding.id).fix_note.partition("\n")
+    assert label.startswith("[AI-proposed remediation, approved by ") and label.endswith("]")
+    assert note == p["proposed"]["permanent_fix"]
 
 
 # ── API: reporter (advisory) ────────────────────────────────────────────────────

@@ -353,9 +353,7 @@ def _finding_facts(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID):
     finding = db.get(Finding, subject_id)
     if finding is None:
         return None
-    return levels.FindingFacts(
-        finding.severity, triage.is_lead(finding.status, finding.confidence, finding.is_manual)
-    )
+    return levels.FindingFacts(finding.severity, triage.lead(finding))
 
 
 def model_answers(

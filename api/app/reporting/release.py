@@ -8,6 +8,11 @@ nor downloads it. A released report is what it was when it was generated:
 nothing in it changes at release but which of its two stored renditions is
 handed out.
 
+A report is not released while a finding in its body has no sign-off of a
+person, or nothing on record behind it (app/signoff.py): the draft shows such
+findings, marked, and the version generated after they are signed off is the
+one to release.
+
 A report is not released while the text people wrote for it has one of the
 claim words this product does not write (app/claims.py): the person edits the
 text and releases the version generated after that.
@@ -31,7 +36,7 @@ from app import report_identity
 from app.enums import ReportFormat, ReportKind, ReportLang
 from app.models import Report, Target, User
 from app.rbac import Permission, has_permission
-from app.reporting import wording
+from app.reporting import delta, wording
 from app.scoping import is_restricted
 
 
@@ -137,9 +142,57 @@ def refusal(db: Session, report: Report, actor: User) -> str | None:
             "This installation requires a report to be released by another person "
             "than the one who generated it"
         )
+    held = _held(report)
+    if held:
+        return held
     # What people wrote for it claims nothing an auditor decides
     # (app/reporting/wording.py). Asked last: it reads the findings.
     return wording.refusal(db, report)
+
+
+def _some(refs: list, count: int) -> str:
+    shown = ", ".join(str(r) for r in refs[:5])
+    more = count - min(count, 5)
+    return f"{shown} and {more} more" if more > 0 and shown else shown
+
+
+def _held(report: Report) -> str | None:
+    """Why ``report`` is held back by the findings of its body, or ``None``.
+
+    A report's body takes a finding that a person signed off and that has
+    something on record behind it (app/signoff.py). A draft shows the others,
+    marked as what they are; a document with such a mark in it is not what a
+    client is handed. What decides is the report as it was generated — it
+    does not change at release — so signing the findings off afterwards calls
+    for the next version."""
+    gate = delta.gate_of(report.snapshot)
+    if gate is None:
+        return (
+            "This report was generated before findings were signed off one by one, so "
+            "it does not say which of its findings a person vouched for. Generate it "
+            "again and release that version."
+        )
+    unsigned, bare = int(gate.get("sign_off") or 0), int(gate.get("evidence") or 0)
+    if not unsigned and not bare:
+        return None
+    parts = []
+    if unsigned:
+        refs = _some(gate.get("sign_off_refs") or [], unsigned)
+        parts.append(
+            f"{unsigned} finding{'s' if unsigned != 1 else ''} in its body "
+            f"{'were' if unsigned != 1 else 'was'} not signed off by a person ({refs})"
+        )
+    if bare:
+        refs = _some(gate.get("evidence_refs") or [], bare)
+        parts.append(
+            f"{bare} {'have' if bare != 1 else 'has'} nothing on record behind "
+            f"{'them' if bare != 1 else 'it'} ({refs})"
+        )
+    return (
+        f"This report is not released yet: {' and '.join(parts)}. Sign each off, give it "
+        "its evidence or mark it false positive, then generate the report again and "
+        "release that version."
+    )
 
 
 def release(db: Session, report: Report, actor: User) -> None:

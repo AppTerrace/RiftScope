@@ -28,7 +28,7 @@ from fastapi import status as http
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import and_, or_, select
 
-from app import audit, evidence_integrity, finding_text, imports, triage, uploads
+from app import audit, evidence_integrity, finding_text, imports, signoff, triage, uploads
 from app.deps import DbSession, client_ip, require
 from app.enums import FindingStatus, ScanEngine
 from app.imports.common import Item, host_of
@@ -109,8 +109,9 @@ def _new_finding(target: Target, item: Item, endpoint: str, tool: str, actor: Us
         reference_links=[storable(r) for r in item.references][:10],
         engine=ScanEngine.BASELINE,
         status=FindingStatus.OPEN,
-        # A person's entry: established, not a lead, and nothing the engine
-        # has a check to retest.
+        # Not the engine's: nothing it has a check to retest. Another tool
+        # said it, so it is a lead until a person signs it off
+        # (app/triage.py, app/signoff.py).
         is_manual=True,
         test_class="",
         cvss4_vector=proposed,
@@ -233,6 +234,7 @@ def _import(
         db.add(finding)
         db.flush()
         _keep_exchanges(db, finding, item, tool)
+        signoff.refresh(db, [finding])
         out.imported += 1
         example(out.imported_examples, item, finding_id=finding.id)
 

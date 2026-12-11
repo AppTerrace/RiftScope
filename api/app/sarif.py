@@ -171,7 +171,7 @@ def build(
             worst = max(float(rule["properties"]["security-severity"]), _score(f))
             rule["properties"]["security-severity"] = f"{worst:.1f}"
         target = targets.get(f.target_id)
-        lead = triage.is_lead(f.status, f.confidence, f.is_manual)
+        lead = triage.lead(f)
         result: dict[str, Any] = {
             "ruleId": rid,
             **({"kind": "review", "level": "none"} if lead else {"level": _LEVEL[f.severity]}),
@@ -195,6 +195,11 @@ def build(
                 "severity": f.severity.value,
                 "confidence": f.confidence.value,
                 "lead": lead,
+                # What stands behind it and whether a person vouched for it
+                # (app/signoff.py).
+                "evidenceState": f.evidence_state,
+                "signedOff": f.signed_off_at is not None,
+                "signedOffAt": f.signed_off_at.isoformat() if f.signed_off_at else "",
                 "status": f.status.value,
                 "cwe": f.cwe,
                 "cve": f.cve or "",

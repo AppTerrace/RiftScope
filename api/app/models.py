@@ -1117,6 +1117,19 @@ class Finding(TimestampMixin, Base):
     # Which check produced this finding — retest re-runs only this one.
     test_class: Mapped[str] = mapped_column(String(50), nullable=False, default="")
     is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # What stands behind it, and the person who vouched for it (app/signoff.py,
+    # ADR 0013). ``evidence_state``: "recorded" (a kept request and answer, a
+    # screenshot, or a file a person attached), "described" (text only) or
+    # "none". ``signed_off_origin``: "person" for a sign-off given in the
+    # product, "migration" for one read from the audit log by migration 0084.
+    evidence_state: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="none", server_default="none"
+    )
+    signed_off_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    signed_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    signed_off_origin: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="", server_default=""
+    )
     last_retest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retest_reproduced: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # What the last retest saw, where it keeps that: for a Nuclei finding the

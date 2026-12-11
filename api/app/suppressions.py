@@ -38,7 +38,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, func, literal, or_, select
 from sqlalchemy.orm import Session
 
-from app import audit
+from app import audit, signoff
 from app.enums import FindingStatus, Severity
 from app.models import Finding, Project, Scan, SuppressionRule, User
 
@@ -158,6 +158,8 @@ def _mark(
     if finding.id is None:  # a finding the runner has constructed but not flushed
         finding.id = uuid.uuid4()
     finding.status = FindingStatus.FALSE_POSITIVE
+    # Called false: nobody vouches for it any more (app/signoff.py).
+    signoff.withdraw(finding)
     finding.suppressed_by_rule_id = rule.id
     finding.triage_note = note_for(rule)
     # The rule judged it; nobody did by hand (which is what releases it again

@@ -1027,7 +1027,9 @@ def test_promotion_to_the_library_is_explicit_audited_and_admin_only(
     # Approving writes the finding only: the shared entry is untouched.
     assert client.post(f"/api/ai/proposals/{p['id']}/approve").status_code == 200
     assert _guide(db, existing_cwe).permanent_fix == "Rebuild the widget with the safe API."
-    assert db.get(Finding, finding.id).fix_note == "Model-written permanent fix."
+    label, _, note = db.get(Finding, finding.id).fix_note.partition("\n")
+    assert label.startswith("[AI-proposed remediation, approved by ") and label.endswith("]")
+    assert note == "Model-written permanent fix."
 
     # A Lead can approve proposals but does not manage the shared library.
     assert client.post(promote, json={"replace": True}).status_code == 403
@@ -1044,6 +1046,8 @@ def test_promotion_to_the_library_is_explicit_audited_and_admin_only(
     assert r.json()["apply_ref"] == f"finding:{finding.id}; resolution:{existing_cwe}/generic"
     guide = _guide(db, existing_cwe)
     assert guide.title == "House guidance for widget flaws"  # the entry, updated in place
+    # Read by every project from here on, and it says a model wrote it.
+    assert guide.summary.startswith(f"[AI-proposed guidance, promoted by {admin.name} on ")
     assert (guide.permanent_fix, guide.code_example) == (
         "Model-written permanent fix.",
         "widget.fixed()",

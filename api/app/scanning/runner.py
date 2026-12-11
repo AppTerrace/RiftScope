@@ -49,7 +49,7 @@ from urllib.parse import parse_qsl, quote, urlsplit
 from sqlalchemy import ColumnElement, and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import audit, evidence_integrity, suppressions, target_identities, triage
+from app import audit, evidence_integrity, signoff, suppressions, target_identities, triage
 from app import flows as target_flows
 from app.ai import composer as ai_composer
 from app.ai import director as ai_director
@@ -4670,6 +4670,11 @@ def upsert_findings(
                 db.flush()
                 if n.proof or n.screenshot:
                     proof_room = _keep_proof(db, finding, n, scan_id, proof_room)
+                # What stands behind it (app/signoff.py). Proof an earlier run
+                # kept is still there: only a finding with none stored is read
+                # by its text.
+                if finding.evidence_state != signoff.RECORDED:
+                    finding.evidence_state = signoff.from_text(finding)
         except Exception as e:
             if report is None:
                 raise
@@ -4794,6 +4799,7 @@ def _keep_proof(
             )
             for row in rows
         )
+        finding.evidence_state = signoff.RECORDED
     if n.screenshot is not None:
         data, content_type = n.screenshot
         if (
@@ -4820,6 +4826,7 @@ def _keep_proof(
                     **evidence_integrity.sealed_picture(data),
                 )
             )
+            finding.evidence_state = signoff.RECORDED
     db.flush()
     return room
 

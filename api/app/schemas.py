@@ -1662,6 +1662,17 @@ class FindingOut(BaseModel):
     suppressed_by_rule_id: _uuid.UUID | None = None
     # A lead, not yet a finding (app/triage.py, is_lead).
     lead: bool = False
+    # What stands behind it ("recorded", "described" or "none") and the person
+    # who vouched for it (app/signoff.py). ``signed_off_origin``: "person", or
+    # "migration" for a sign-off read from the audit log when sign-offs began
+    # to be recorded. ``awaiting``: why a report with this finding in its body
+    # is not released — "evidence", "sign_off" or "".
+    evidence_state: str = "none"
+    signed_off_at: datetime | None = None
+    signed_off_by: _uuid.UUID | None = None
+    signed_off_by_name: str = ""
+    signed_off_origin: str = ""
+    awaiting: str = ""
     allowed_transitions: list[FindingStatus] = Field(default_factory=list)
     # Where it is and which runs report it (GET /findings/{id} fills these).
     target_label: str = ""
@@ -1829,6 +1840,10 @@ class FindingRowOut(BaseModel):
     # sure, and not yet looked at by a person. Reports list it apart from the
     # findings and count it in nothing until it is confirmed.
     lead: bool = False
+    # As on a finding (app/signoff.py).
+    evidence_state: str = "none"
+    signed_off: bool = False
+    awaiting: str = ""
     last_seen_at: datetime
     target_hostname: str
     # Still current as of its target's latest completed scan (or, for an app,
@@ -2323,6 +2338,12 @@ class ReportTargetOut(BaseModel):
     hostname: str
 
 
+class ReportHeldOut(BaseModel):
+    sign_off: int = 0
+    evidence: int = 0
+    regenerate: bool = False
+
+
 class ReportOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -2364,6 +2385,12 @@ class ReportOut(BaseModel):
     # digests, hashed at an upgrade). "" where there is none.
     sha256: str = ""
     digest_origin: str = ""
+    # What holds a draft back from release, as it was generated
+    # (app/reporting/release.py): how many findings of its body nobody had
+    # signed off, and how many had nothing on record behind them;
+    # ``regenerate`` for a draft generated before that was recorded. Null
+    # where nothing holds it, and for a released report.
+    held: ReportHeldOut | None = None
 
 
 class SignatoryIO(BaseModel):

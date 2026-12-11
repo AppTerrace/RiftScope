@@ -541,9 +541,32 @@ def _coverage_and_findings(
                 "feed_matched_at",
                 "created_at",
                 "compliance",
+                # What stands behind it and who vouched for it
+                # (app/signoff.py); ``awaiting`` says what holds a report
+                # with it back from release, if anything.
+                "evidence_state",
+                "signed_off_by",
+                "signed_off_at",
+                "signed_off_origin",
+                "awaiting",
             )
         }
-        index.append({k: kept[k] for k in ("ref", "id", "title", "severity", "status")})
+        index.append(
+            {
+                k: kept[k]
+                for k in (
+                    "ref",
+                    "id",
+                    "title",
+                    "severity",
+                    "status",
+                    "evidence_state",
+                    "signed_off_by",
+                    "signed_off_at",
+                    "awaiting",
+                )
+            }  # fmt: skip
+        )
         pack.json(
             f"05-findings/{ref}.json",
             {

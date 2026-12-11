@@ -158,6 +158,11 @@ def sarif_bytes(dataset: dict) -> bytes:
                     "cwe": f["cwe"],
                     "cve": _cves(f),
                     "severity_confirmed": f["severity_confirmed"],
+                    # What stands behind it and whether a person vouched for
+                    # it (app/signoff.py).
+                    "evidence_state": f.get("evidence_state", ""),
+                    "signed_off": bool(f.get("signed_off_at")),
+                    "signed_off_at": f.get("signed_off_at") or "",
                     "compliance": [
                         {"framework": c["framework_label"], "control": c["control"]}
                         for c in f.get("compliance", [])

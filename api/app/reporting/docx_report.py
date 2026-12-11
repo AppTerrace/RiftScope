@@ -43,9 +43,13 @@ from app.reporting.i18n import (
     closure_summary,
     confirmed_count,
     epss_text,
+    evidence_state_text,
+    held_count,
+    held_tag,
     method_text,
     round_line,
     sev_label,
+    signed_off_text,
     status_label,
     t,
 )
@@ -1219,6 +1223,10 @@ def _ticket_facts(ctx: _Ctx, f: dict) -> None:
         facts.append(("CVE", f["cve"], True))
     if f.get("assignee"):
         facts.append((t(lang, "fld.assignee"), f["assignee"], False))
+    if "evidence_state" in f and not f.get("unconfirmed"):
+        # What stands behind it and who vouched for it (app/signoff.py).
+        facts.append((t(lang, "fld.evidence_state"), evidence_state_text(f, lang), False))
+        facts.append((t(lang, "fld.signed_off"), signed_off_text(f, lang, _fmt_dt), False))
     wide: list[tuple[str, str, bool]] = []
     if f["cve"] and "epss" in f:
         # A sentence, not a word: a row of its own.
@@ -1407,10 +1415,10 @@ def _finding_block(ctx: _Ctx, f: dict) -> None:
     _ticket_head(ctx, f)
     _ticket_facts(ctx, f)
 
-    if f.get("unconfirmed"):
+    if f.get("unconfirmed") or held_tag(f, lang):
         _run(
             _body(doc, after=2, left=_PAD),
-            t(lang, "tag.unconfirmed").upper(),
+            (t(lang, "tag.unconfirmed") if f.get("unconfirmed") else held_tag(f, lang)).upper(),
             size=7,
             bold=True,
             colour=MUTED,
@@ -1870,6 +1878,8 @@ def render_docx(
             if stats.get("leads_high"):
                 said += " " + t(lang, "exec.leads_high", n=stats["leads_high"])
             _body(doc, said, after=10)
+        if held_count(stats):
+            _body(doc, t(lang, "exec.held", n=held_count(stats)), after=10)
         _kpi_tiles(ctx, dataset)
         _charts(ctx, dataset)
         top = [f for f in dataset["findings"] if f["priority"] in ("p1", "p2")][:10]

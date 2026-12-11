@@ -59,6 +59,19 @@ _NUMBERED = re.compile(r"^\s*(\d+): (.*)$", re.MULTILINE)
 _ROW = re.compile(r"^\s*(\d+): ?(.*)$")
 
 
+def _filed_confidence(said: object) -> Confidence:
+    """The confidence a finding from a review is filed with: the model's own,
+    and never "high". A model reading code is not an engine that saw the
+    thing happen, and approving a review approves filing what it says, not
+    each of up to sixty findings: every one is a lead, for a person to sign
+    off or dismiss one by one (app/triage.py, app/signoff.py)."""
+    try:
+        confidence = Confidence(str(said or Confidence.MEDIUM.value))
+    except ValueError:
+        confidence = Confidence.MEDIUM
+    return Confidence.MEDIUM if confidence == Confidence.HIGH else confidence
+
+
 class CodeFinding(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     severity: Severity
@@ -774,7 +787,7 @@ class ApkReviewAgent(Agent):
                         f"{actor.name or actor.email}."
                     ).strip(),
                     severity=Severity(f["severity"]),
-                    confidence=Confidence(f.get("confidence") or Confidence.MEDIUM.value),
+                    confidence=_filed_confidence(f.get("confidence")),
                     cwe=f.get("cwe") or "CWE-0",
                     owasp_category="",
                     cvss_vector="",

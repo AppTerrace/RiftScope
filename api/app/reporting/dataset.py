@@ -23,6 +23,7 @@ from app import (
     methodology,
     pentests,
     report_identity,
+    signoff,
     top10,
     triage,
 )
@@ -1061,10 +1062,19 @@ def build_dataset(
     stack_by_id = {t.id: t.tech_stack for t in targets}
     url_by_id = {t.id: t.base_url for t in targets}
 
+    # What stands behind each finding, read again from what is stored: a
+    # report never rests on a state that went stale (app/signoff.py).
+    signoff.refresh_project(db, project.id)
     stmt = select(Finding).where(Finding.project_id == project.id)
     if wanted is not None:
         stmt = stmt.where(Finding.target_id.in_([t.id for t in targets]))
     findings = db.scalars(stmt).all()
+    signer_ids = {f.signed_off_by for f in findings if f.signed_off_by is not None}
+    signers = (
+        {u.id: u.name or u.email for u in db.scalars(select(User).where(User.id.in_(signer_ids)))}
+        if signer_ids
+        else {}
+    )
     idx = _resolution_index(db, {f.cwe for f in findings if f.cwe})
     latest = latest_scans(db, {t.id for t in targets})
     apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
@@ -1077,9 +1087,10 @@ def build_dataset(
     exploitation = cve_feed.exploitation(db)
     for f in findings:
         observed = in_latest_scan(f, latest, apk)
-        lead = triage.is_lead(f.status, f.confidence, f.is_manual)
+        lead = triage.lead(f)
         if lead and not observed:
             continue
+        signed = f.signed_off_at is not None
         d = _finding_dict(
             f,
             host_by_id.get(f.target_id, ""),
@@ -1092,6 +1103,14 @@ def build_dataset(
         # Its category of each edition of the Top 10, and of the API list on
         # a target that is an API (app/top10.py).
         d["owasp"] = top10.shown(f.cwe, f.owasp_category, api=api_by_id.get(f.target_id, False))
+        # What stands behind it, who vouched for it, and — for a finding of
+        # the body — why the report is held back from release, if it is
+        # (app/signoff.py, app/reporting/release.py).
+        d["evidence_state"] = f.evidence_state
+        d["signed_off_at"] = f.signed_off_at.isoformat() if f.signed_off_at else None
+        d["signed_off_by"] = signers.get(f.signed_off_by, "") if f.signed_off_by else ""
+        d["signed_off_origin"] = f.signed_off_origin if signed else ""
+        d["awaiting"] = "" if lead else signoff.holding(f.status, signed, f.evidence_state)
         if lead:
             leads.append(d)
         elif observed or not triage.is_active(f.status):
@@ -1147,6 +1166,10 @@ def build_dataset(
     stats["not_observed"] = len(not_observed)
     stats["leads"] = len(leads)
     stats["leads_high"] = len(unconfirmed)
+    # The findings of the body that hold the report back from release.
+    held = [d for d in current + not_observed if d["awaiting"]]
+    stats["awaiting_sign_off"] = sum(1 for d in held if d["awaiting"] == signoff.NO_SIGN_OFF)
+    stats["no_evidence"] = sum(1 for d in held if d["awaiting"] == signoff.NO_EVIDENCE)
 
     data: dict = {
         "meta": {
