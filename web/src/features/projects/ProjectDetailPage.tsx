@@ -57,6 +57,7 @@ import { toast } from "@/lib/toast";
 import type { ComplianceFramework, Project } from "@/lib/types";
 import { useNow } from "@/lib/useNow";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
+import { RestrictedBadge } from "./RestrictedBadge";
 import { outsideRecord } from "./authorization";
 import { HaltBanner, HaltButton } from "./ProjectHalt";
 import { EditDetailsDialog } from "./EditDetailsDialog";
@@ -189,6 +190,7 @@ export function ProjectDetailPage() {
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h1 className="text-xl font-semibold tracking-[-0.015em] text-fg">{e.name}</h1>
               {sample && <SampleBadge />}
+              {e.restricted && <RestrictedBadge />}
               <StatusDot tone={st.tone} label={st.label} pulse={e.status === "active" && e.window_open} />
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">

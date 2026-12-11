@@ -189,6 +189,22 @@ export interface Authorization {
   created_at: string;
 }
 
+/** Someone who is, or could be, a member of a restricted project. */
+export interface ProjectPerson {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+}
+
+/** GET/PUT /projects/:id/access. */
+export interface ProjectAccess {
+  restricted: boolean;
+  members: ProjectPerson[];
+  /** Every account that could be named, members included. */
+  candidates: ProjectPerson[];
+}
+
 export interface Project {
   id: string;
   organization_id: string;
@@ -207,6 +223,8 @@ export interface Project {
   /** The sample project: around the install's practice target, with no RoE,
    *  no client and no report. It cannot be edited, only removed. */
   is_sample?: boolean;
+  /** Only its named members and administrators can open it. */
+  restricted?: boolean;
   roe_document: DocumentMeta | null;
   roe_signed_by: string;
   roe_signed_on: string | null;

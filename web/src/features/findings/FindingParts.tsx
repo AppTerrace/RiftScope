@@ -528,7 +528,7 @@ export function TracePanel({ finding: f }: { finding: Finding }) {
 /** Who fixes it, how urgent it is, and what was done to fix it. */
 export function WhoPanel({ a }: { a: FindingActions }) {
   const f = a.finding;
-  const people = useAssignees(a.canTriage);
+  const people = useAssignees(a.canTriage, f.project_id);
   const list = people.data ?? [];
   // Whoever has it stays a choice, even when no longer in the list.
   const options = f.assignee && !list.some((u) => u.id === f.assignee?.id) ? [f.assignee, ...list] : list;

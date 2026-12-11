@@ -174,7 +174,7 @@ function serve(initial: Finding, files: FindingAttachment[] = [], refuse: Record
     if (path.startsWith("/findings/f1/remediation")) return ADVICE;
     if (path === "/findings/f1/issue") return { tracker: null, link: null };
     if (path === "/findings/f1/history") return [];
-    if (path === "/assignees") return [];
+    if (path.startsWith("/assignees")) return [];
     if (path === "/targets/t1") return { id: "t1", auth_kind: "none" };
     return undefined;
   });

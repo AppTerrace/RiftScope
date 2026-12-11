@@ -29,6 +29,7 @@ import type { AiLevel, AiStatus } from "@/lib/types_ext";
 import { permits, techniqueOf, type Technique } from "./authorization";
 import { AmendProvider, useAmend } from "./amend";
 import { AmendDialog, AuthorizationPanel } from "./AuthorizationPanel";
+import { ProjectAccessPanel } from "./ProjectAccessPanel";
 import { invalidateProject } from "./queries";
 import { inWords, NETWORK_GRANT, NETWORK_GRANTS, roeMissingWords, roeParts, type NetworkGrant } from "./readiness";
 import { RoeForm } from "./RoeForm";
@@ -88,6 +89,7 @@ export function ProjectSettingsTab({
           <EvidencePanel project={e} />
         </div>
         <div className="space-y-5">
+          <ProjectAccessPanel project={e} />
           <CompliancePanel project={e} />
           <AiLevelPanel project={e} />
           <TrackerPanel projectId={e.id} />
@@ -128,6 +130,9 @@ function SettingsSummary({ project: e }: { project: Project }) {
     <Panel aria-label="Settings">
       <PanelHeader title="Settings" actions={<Badge tone="outline">Read only</Badge>} />
       <dl className="divide-y divide-border text-sm">
+        <SummaryRow label="Who can open it">
+          {e.restricted ? "Its members and administrators" : "Everyone on the team who can see this client"}
+        </SummaryRow>
         {!(e.status !== "draft" && e.authorization) && (
         <SummaryRow label="Rules of Engagement">
           {e.roe_document ? (

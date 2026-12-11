@@ -97,11 +97,12 @@ export function useClientView(): boolean {
 }
 
 /** The people a finding can be assigned to. Only someone who can triage is
- *  given the list (the API refuses others). */
-export function useAssignees(enabled: boolean) {
+ *  given the list (the API refuses others). With a project: those who can
+ *  open it, which is whom the API lets a finding of it be given to. */
+export function useAssignees(enabled: boolean, projectId?: string) {
   return useQuery({
-    queryKey: ["assignees"],
-    queryFn: () => api.get<Assignee[]>("/assignees"),
+    queryKey: ["assignees", projectId ?? null],
+    queryFn: () => api.get<Assignee[]>(projectId ? `/assignees?project_id=${projectId}` : "/assignees"),
     enabled,
     staleTime: 60_000,
   });

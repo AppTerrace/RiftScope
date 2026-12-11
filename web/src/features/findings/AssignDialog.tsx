@@ -32,7 +32,7 @@ export function AssignDialog({
   onDone?: () => void;
 }) {
   const f = a.finding;
-  const people = useAssignees(true);
+  const people = useAssignees(true, f.project_id);
   const [who, setWho] = useState(f.assignee?.id ?? "");
   const chosen = people.data?.find((u) => u.id === who) ?? (f.assignee?.id === who ? f.assignee : null);
   const confirmFirst = f.status === "open";
