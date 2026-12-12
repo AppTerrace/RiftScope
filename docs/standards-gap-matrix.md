@@ -23,14 +23,14 @@ Phase 1 audit of RiftScope and its Update Server against the standards baseline 
 
 | | met | partial | missing | not applicable | total |
 |---|---|---|---|---|---|
-| All rows | 51 | 115 | 31 | 3 | 200 |
+| All rows | 53 | 114 | 30 | 3 | 200 |
 
 Rows that are partial or missing, by priority:
 
 | Priority | partial | missing | total |
 |---|---|---|---|
 | P0 | 26 | 0 | 26 |
-| P1 | 78 | 10 | 88 |
+| P1 | 77 | 9 | 86 |
 | P2 | 11 | 21 | 32 |
 
 ### What an assessor would raise first
@@ -487,3 +487,6 @@ One line per commit of the build phase that changed a row: the date, the roadmap
 | 2026-12-12 | P1-5 (1 of n) | B5a | The benchmark computes recall (over the weaknesses in reach of a scan, and over every known weakness) and precision (over all findings, over the established ones, and per engine) and prints each with what it was divided by. The baseline file holds floors per target, and a run under one fails. The stored baseline run was scored again; nothing was run against a target. |
 | 2026-12-12 | CI-0 | CI-0 | The whole gate on `8df629a` passed, every step (6,132 API tests passed, 1 skipped). It covers the three P1-4 commits before it. |
 | 2026-12-12 | P1-5 (2 of n) | B5a, B5b | crAPI and OWASP Benchmark are benchmark targets with pinned images and answer keys; a key may be a table of test cases scored per category. crAPI was run once in the lab without an API description (0 of 12 weaknesses in reach found, 25 findings judged by hand) and is now given the description its project publishes. That run showed a scan giving up its session over refusals that were a request's own; the engine was corrected for every target and the change is listed in `tools/benchmark/tuning.yaml`. No measured OWASP Benchmark run yet. |
+| 2026-12-12 | P1-11 (1 of 3) | PO.3, PO.5, PW.7, RV.1 | Every workflow's token is read-only and only the release job writes; actions are named by commit; a static check of the workflows and of suppressed injection rules runs in the gate after the secret scan; a daily audit workflow runs the dependency audit and the image scan. All four rows stay partial: nothing has run on GitHub (CI-0). |
+| 2026-12-12 | P1-11 (2 of 3) | E8, E10, PS.2, PS.3 | A release carries four CycloneDX 1.7 files held to the standard's schema, and one set signed with the vendor's key that names each image by its pushed digest; the set is attached to the tag as a GitHub release and travels beside the image file (ADR 0023). The two lists from lock files were produced and validated; the image lists and the release job were not run (no Docker, CI-0). All four rows stay partial. |
+| 2026-12-12 | P1-11 (3 of 3) | PO.1, PO.2, PO.3, PO.4, PO.5, PW.1, PW.2, PW.4, PW.5, PW.6, PW.7, PW.8, PW.9, RV.1, RV.2, RV.3 | Security requirements for development, a threat model, a review register, a root-cause template, CODEOWNERS and a fuller SECURITY.md are written, each held to the repository by tests; fields only the owner can supply are marked and listed. PO.1 and PW.6 partial → met; PO.2 missing → partial; the rest stay partial. |
