@@ -612,7 +612,7 @@ function Exchange({ proposal: p }: { proposal: NamedProposal }) {
   const [open, setOpen] = useState(false);
   const q = useQuery({
     queryKey: ["ai-exchange", p.id],
-    queryFn: () => api<AiExchange>(`/ai/proposals/${p.id}/exchange`),
+    queryFn: () => api.get<AiExchange>(`/ai/proposals/${p.id}/exchange`),
     enabled: open,
     staleTime: Infinity,
   });
