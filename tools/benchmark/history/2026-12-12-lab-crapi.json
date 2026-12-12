@@ -1,0 +1,530 @@
+{
+ "design": false,
+ "engines": [
+  "RiftScope's own checks",
+  "ZAP",
+  "Nuclei"
+ ],
+ "model_requests": false,
+ "model_tokens": {},
+ "not_run": [],
+ "targets": [
+  {
+   "findings": [
+    {
+     "confidence": "high",
+     "cwe": "CWE-347",
+     "endpoint": "/community/api/v2/community/posts/recent",
+     "engine": "baseline",
+     "param": "Authorization",
+     "severity": "critical",
+     "test_class": "api_access_control",
+     "title": "API accepts a session token that declares itself unsigned"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-306",
+     "endpoint": "/workshop/api/shop/orders/{order_id}",
+     "engine": "baseline",
+     "param": "",
+     "severity": "high",
+     "test_class": "api_access_control",
+     "title": "API function answers without authentication"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-306",
+     "endpoint": "/workshop/api/shop/return_qr_code",
+     "engine": "baseline",
+     "param": "",
+     "severity": "high",
+     "test_class": "api_access_control",
+     "title": "API function answers without authentication"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-347",
+     "endpoint": "/community/api/v2/community/posts/recent",
+     "engine": "baseline",
+     "param": "jku",
+     "severity": "high",
+     "test_class": "api_access_control",
+     "title": "API fetches a token's signing keys from an address the token names"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-552",
+     "endpoint": "/.env",
+     "engine": "nuclei",
+     "param": "codeigniter-env",
+     "severity": "high",
+     "test_class": "nuclei",
+     "title": "Codeigniter - .env File Discovery"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-538",
+     "endpoint": "/.env",
+     "engine": "baseline",
+     "param": "",
+     "severity": "high",
+     "test_class": "sensitive_files",
+     "title": "Sensitive file exposed: /.env"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-552",
+     "endpoint": "/.env",
+     "engine": "nuclei",
+     "param": "generic-env",
+     "severity": "high",
+     "test_class": "nuclei",
+     "title": "Generic Env File Disclosure"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-522",
+     "endpoint": "/.env",
+     "engine": "nuclei",
+     "param": "laravel-env",
+     "severity": "high",
+     "test_class": "nuclei",
+     "title": "Laravel - Sensitive Information Disclosure"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-319",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "scheme",
+     "severity": "medium",
+     "test_class": "transport_security",
+     "title": "Site served over cleartext HTTP"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-307",
+     "endpoint": "/identity/api/auth/login",
+     "engine": "baseline",
+     "param": "username",
+     "severity": "medium",
+     "test_class": "brute_force",
+     "title": "Login does not limit repeated failed attempts"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-204",
+     "endpoint": "/identity/api/auth/login",
+     "engine": "baseline",
+     "param": "email",
+     "severity": "medium",
+     "test_class": "brute_force",
+     "title": "Sign-in tells an existing user name from one that does not exist"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-307",
+     "endpoint": "/identity/api/auth/login",
+     "engine": "baseline",
+     "param": "email",
+     "severity": "medium",
+     "test_class": "brute_force",
+     "title": "Sign-in does not limit wrong passwords for one account"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "server",
+     "severity": "medium",
+     "test_class": "banner_disclosure",
+     "title": "Version disclosure in server header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "content-security-policy",
+     "severity": "medium",
+     "test_class": "security_headers",
+     "title": "Missing security header: content-security-policy"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-215",
+     "endpoint": "/.env",
+     "engine": "zap",
+     "param": "zap-40034-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": ".env Information Leak"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10038-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Content Security Policy (CSP) Header Not Set"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10020-1",
+     "severity": "medium",
+     "test_class": "zap",
+     "title": "Missing Anti-clickjacking Header"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-200",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "referrer-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: referrer-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-resource-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-resource-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/workshop/api/mechanic/",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-540",
+     "endpoint": "/static/js/main.*.js.map",
+     "engine": "baseline",
+     "param": "source-map",
+     "severity": "low",
+     "test_class": "client_scripts",
+     "title": "Source map exposed: /static/js/main.*.js.map"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-942",
+     "endpoint": "/identity/api/v2/user/dashboard",
+     "engine": "baseline",
+     "param": "access-control-allow-origin",
+     "severity": "low",
+     "test_class": "cors_misconfig",
+     "title": "Permissive CORS policy (Access-Control-Allow-Origin: *)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-922",
+     "endpoint": "/login",
+     "engine": "baseline",
+     "param": "token-storage",
+     "severity": "low",
+     "test_class": "session_management",
+     "title": "Session token is kept in the browser's storage"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-613",
+     "endpoint": "/login",
+     "engine": "baseline",
+     "param": "token-lifetime",
+     "severity": "low",
+     "test_class": "session_management",
+     "title": "Session token is valid for a long time"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-frame-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Page is drawn inside a frame of another site (seen in the scan's browser)"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "x-content-type-options",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: x-content-type-options"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "permissions-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: permissions-policy"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-1021",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cross-origin-opener-policy",
+     "severity": "low",
+     "test_class": "security_headers",
+     "title": "Missing security header: cross-origin-opener-policy"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-613",
+     "endpoint": "/identity/api/auth/login",
+     "engine": "baseline",
+     "param": "token-lifetime",
+     "severity": "low",
+     "test_class": "session_management",
+     "title": "Session token is valid for a long time"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-550",
+     "endpoint": "/workshop/api/shop/orders",
+     "engine": "zap",
+     "param": "zap-90022",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Application Error Disclosure"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-497",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10036-2",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "Server Leaks Version Information via \"Server\" HTTP Response Header Field"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "zap",
+     "param": "zap-10021",
+     "severity": "low",
+     "test_class": "zap",
+     "title": "X-Content-Type-Options Header Missing"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-525",
+     "endpoint": "/",
+     "engine": "baseline",
+     "param": "cache-control",
+     "severity": "low",
+     "test_class": "page_content",
+     "title": "Authenticated page served without Cache-Control: no-store"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-0",
+     "endpoint": "/robots.txt",
+     "engine": "nuclei",
+     "param": "robots-txt-endpoint",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "robots.txt endpoint prober"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-0",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "openresty-detect",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "OpenResty detection"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "http-missing-security-headers:referrer-policy",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "HTTP Missing Security Headers"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "http-missing-security-headers:cross-origin-opener-policy",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "HTTP Missing Security Headers"
+    },
+    {
+     "confidence": "high",
+     "cwe": "CWE-0",
+     "endpoint": "/.well-known/security.txt",
+     "engine": "baseline",
+     "param": "security.txt",
+     "severity": "info",
+     "test_class": "well_known_files",
+     "title": "No security.txt published"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-613",
+     "endpoint": "/identity/api/v2/user/dashboard",
+     "engine": "baseline",
+     "param": "concurrent-sessions",
+     "severity": "info",
+     "test_class": "session_management",
+     "title": "Earlier session stays signed in after another sign-in, and no page says so"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-650",
+     "endpoint": "/identity/api/v2/user/videos/convert_video",
+     "engine": "baseline",
+     "param": "Allow",
+     "severity": "info",
+     "test_class": "http_methods",
+     "title": "State-changing HTTP methods advertised: DELETE, PUT"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-0",
+     "endpoint": "/robots.txt",
+     "engine": "nuclei",
+     "param": "robots-txt",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "robots.txt file"
+    },
+    {
+     "confidence": "low",
+     "cwe": "CWE-650",
+     "endpoint": "/workshop/api/shop/orders",
+     "engine": "baseline",
+     "param": "Allow",
+     "severity": "info",
+     "test_class": "http_methods",
+     "title": "State-changing HTTP methods advertised: PUT"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "http-missing-security-headers:strict-transport-security",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "HTTP Missing Security Headers"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "http-missing-security-headers:content-security-policy",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "HTTP Missing Security Headers"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "http-missing-security-headers:permissions-policy",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "HTTP Missing Security Headers"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "http-missing-security-headers:x-frame-options",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "HTTP Missing Security Headers"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "http-missing-security-headers:x-content-type-options",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "HTTP Missing Security Headers"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "http-missing-security-headers:cross-origin-embedder-policy",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "HTTP Missing Security Headers"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "http-missing-security-headers:cross-origin-resource-policy",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "HTTP Missing Security Headers"
+    },
+    {
+     "confidence": "medium",
+     "cwe": "CWE-693",
+     "endpoint": "/",
+     "engine": "nuclei",
+     "param": "http-missing-security-headers:x-permitted-cross-domain-policies",
+     "severity": "info",
+     "test_class": "nuclei",
+     "title": "HTTP Missing Security Headers"
+    }
+   ],
+   "image": "crapi/crapi-web@sha256:b27d246c646bd33898e7d1d2095b6e7576c0993a7b81a73aa7386929493d7151",
+   "name": "crapi",
+   "rounds": [
+    "1 (Reconnaissance: completed, 187 requests)",
+    "2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, File upload, API access control, API input validation, Nuclei templates, ZAP active scan: completed, 2799 requests)",
+    "3 (Nuclei templates, ZAP passive scan: completed, 12 requests)"
+   ],
+   "title": "OWASP crAPI",
+   "truth": "crapi",
+   "twin": false,
+   "version": "at commit ca26aab, with the session correction of tuning.yaml (2026-12-12) applied; that correction is in commit 8e5af19, made after the lab server was started"
+  }
+ ],
+ "version": "at commit ca26aab, with the session correction of tuning.yaml (2026-12-12) applied; that correction is in commit 8e5af19, made after the lab server was started",
+ "when": "2026-12-12"
+}

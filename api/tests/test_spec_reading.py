@@ -768,3 +768,27 @@ def test_a_recording_s_paths_are_stored_relative_to_the_target_s_base_url() -> N
     under = read("s.har", "", data, "api.example.test", where=Where("api.example.test", "/shop"))
     assert {f.path for f in under.functions} == {"/api/items/{id}", "/status"}
     assert "1 recorded function(s) are not under" in under.warnings[0]
+
+
+def test_a_function_whose_security_is_optional_is_one_anybody_may_call() -> None:
+    """OpenAPI 3.0.3, Operation Object: "To make security optional, an empty
+    security requirement ({}) can be included in the array." crAPI's
+    description gives its QR code such a list, and the function was read as
+    one for signed-in users: answered without a token, it was reported."""
+    doc = {
+        "openapi": "3.0.3",
+        "info": {"title": "t", "version": "1"},
+        "security": [{"bearerAuth": []}],
+        "components": {"securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"}}},
+        "paths": {
+            "/qr": {"get": {"security": [{}]}},
+            "/either": {"get": {"security": [{}, {"bearerAuth": []}]}},
+            "/mine": {"get": {}},
+            "/open": {"get": {"security": []}},
+        },
+    }
+    fns = _fns(read("api.json", "", json.dumps(doc).encode()))
+    assert fns[("GET", "/qr")].role_required == "public"
+    assert fns[("GET", "/either")].role_required == "public"
+    assert fns[("GET", "/mine")].role_required == "authenticated"
+    assert fns[("GET", "/open")].role_required == "public"

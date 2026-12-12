@@ -1787,6 +1787,13 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+- **A function whose API description makes credentials optional is read
+  as one anybody may call.** An OpenAPI operation with `security: [{}]`
+  (OpenAPI 3.0.3: "To make security optional, an empty security requirement
+  ({}) can be included in the array") was catalogued as a function for
+  signed-in users, and a scan then reported it for answering without a
+  session. Seen in the benchmark run of OWASP crAPI with its own
+  description; recorded in `tools/benchmark/tuning.yaml`.
 - **A scan no longer gives up its session over a refusal that was the
   request's own.** A scan with the destructive authorization sends requests
   with a body. Where the target answered one as to someone logged out — a

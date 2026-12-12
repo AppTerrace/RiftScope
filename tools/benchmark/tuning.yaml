@@ -414,3 +414,17 @@
     fitted to crAPI: no test was changed to find more there. A session that
     is really dropped fails the check and is signed in to again as before
     (api/tests/test_review_net.py).
+- when: 2026-12-12
+  what: >-
+    The run of OWASP crAPI with its API description reported its QR code
+    (GET /workshop/api/shop/return_qr_code) as a function for signed-in users
+    that answers without a session, high. crAPI's description gives that
+    function `security: [{}]`, and OpenAPI 3.0.3 says of the list: "To make
+    security optional, an empty security requirement ({}) can be included in
+    the array." The reader of descriptions took any list that is not empty
+    for "signed-in users". A list that holds an empty requirement is now
+    read as a function anybody may call. A correction to how every OpenAPI
+    description is read, and it removes a false report: it finds nothing
+    more on crAPI, whose result stays 2 of 12 in reach
+    (api/tests/test_spec_reading.py). The run on record was made before the
+    correction and still shows the report, judged false in adjudicated.yaml.
