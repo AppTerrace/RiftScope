@@ -983,12 +983,12 @@ def build_plan(
     selected = [c for c in selected if c not in below_floor]
     # A Focus scan stays on the functions a person approved. The checks that
     # ask addresses of their own choosing — fixed paths under the origin, the
-    # usual places of an API description — are not part of it unless they
-    # were asked for by name, or the plan was told not to stay (``focus_only``).
+    # usual places of an API description — are not part of it, asked for by
+    # name or not: the scan's client refuses a request to any other path
+    # (transport.ScopedHttpClient.only_paths), so such a check could only be
+    # refused. A plan told not to stay (``focus_only`` off) runs them.
     stays = bool(focus_only and profiles.get(profile).functions_only and scoped_endpoints)
-    off_scope = (
-        [c for c in selected if c in FOCUS_LEAVES_OUT] if stays and only_checks is None else []
-    )
+    off_scope = [c for c in selected if c in FOCUS_LEAVES_OUT] if stays else []
     selected = [c for c in selected if c not in off_scope]
     # Out of band needs somewhere for the target to call. Without it the
     # check is not part of the plan — said below when it was asked for by name.
@@ -1008,6 +1008,15 @@ def build_plan(
     run_nuclei = use_nuclei and nuclei_available
     # ZAP likewise: only when asked for and installed.
     run_zap = use_zap and zap_available
+    # Neither runs in a Focus scan that stays on its functions. An engine
+    # asks addresses of its own choosing (a template's paths, a spider's
+    # links), and over TLS the scope proxy sees the host it connects to and
+    # not the path it asks: it could not be held to the functions.
+    engines_left_out = [
+        name for name, runs in (("Nuclei", run_nuclei), ("ZAP", run_zap)) if runs and stays
+    ]
+    if stays:
+        run_nuclei = run_zap = False
     # ZAP attacks only in a scan that may send what an attack sends: both
     # keys. Asked for without them, ZAP reads passively — the caller has
     # refused the request before it got here; this is the second lock.
@@ -1114,7 +1123,8 @@ def build_plan(
         # Each further account signs in once before the checks.
         est += sum(login_requests(a) for a in further)
     if TestClass.ACCESS_MATRIX in checks:
-        est += access_matrix.request_bound(1 + len(further), crawl_pages)
+        # (It follows no links in a Focus scan that stays on its functions.)
+        est += access_matrix.request_bound(1 + len(further), 0 if stays else crawl_pages)
         # …and the objects under the approved functions, asked for the same way.
         est += api_objects.request_bound(1 + len(further), functions)
         # …and read once each for what they show beside what their writes offer.
@@ -1199,11 +1209,18 @@ def build_plan(
             "Focus: only the approved functions are asked — each once first, to see that it "
             "is there — and the sign-in. The base address, its forms and links, and guessed "
             "sign-in pages are not."
+            + " A request to any other path is refused by the scan's own client."
+            + (
+                " The account check asks the functions' objects and follows no links."
+                if TestClass.ACCESS_MATRIX in checks
+                else ""
+            )
             + (
                 " Not run, since they ask addresses of their own choosing: "
-                + ", ".join(c.value.replace("_", " ") for c in off_scope)
-                + "."
-                if off_scope
+                + ", ".join([c.value.replace("_", " ") for c in off_scope] + engines_left_out)
+                + '. A Focus scan started with "stay on the functions" switched off '
+                "runs them."
+                if off_scope or engines_left_out
                 else ""
             )
         )

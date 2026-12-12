@@ -40,7 +40,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -1531,6 +1531,26 @@ SILENT_STAGES_END_THE_RUN = 3
 _NOT_IN_A_PATH = re.compile(r"[\x00-\x20\x7f\x85\u2028\u2029]")
 
 
+def focus_paths(plan: Mapping[str, Any], sessions: Iterable[Any] = ()) -> tuple[str, ...]:
+    """The paths a scan's client is held to: those of the approved functions
+    of a Focus scan that stays on them (``focus_only`` in its plan), as their
+    specification writes them. Empty for every other scan.
+
+    With them, the signed-in page each of the run's accounts is checked by
+    (``sessions``: their ``logged_in_url``, where it is on the target): a
+    person named it in the target's sign-in settings, and the checks of a
+    session read it to tell whether the session still stands."""
+    scoped = plan.get("scoped_endpoints") or []
+    if not plan.get("focus_only") or not scoped:
+        return ()
+    paths = [str(ep.get("path") or "") if isinstance(ep, dict) else str(ep) for ep in scoped]
+    for session in sessions:
+        checked = getattr(getattr(session, "spec", None), "logged_in_url", "") or ""
+        if checked:
+            paths.append(urlsplit(checked).path or "/")
+    return tuple(dict.fromkeys(p for p in paths if p.startswith("/")))
+
+
 def engine_urls(base_url: str, scoped: list, excluded_paths: tuple[str, ...] = ()) -> list[str]:
     """The addresses of a scan's scoped endpoints, for an external engine. A
     path with a placeholder (``/users/{id}``) is taken up to it: an engine
@@ -1856,7 +1876,13 @@ def _run_scan(
         input_tests=dict(scan.plan.get("input_tests") or {}),
         # How far the site is crawled as each account by the checks that ask
         # as one: the plan's own crawl caps.
-        account_pages=int(scan.plan.get("crawl_max_pages", scan_settings.DEFAULTS.crawl_max_pages)),
+        # (A Focus scan that stays on its functions follows no links: the
+        # account check asks the functions' objects and crawls nothing.)
+        account_pages=(
+            0
+            if focus_paths(scan.plan)
+            else int(scan.plan.get("crawl_max_pages", scan_settings.DEFAULTS.crawl_max_pages))
+        ),
         account_depth=int(scan.plan.get("crawl_max_depth", scan_settings.DEFAULTS.crawl_max_depth)),
     )
     nuclei_templates_dir: str | None = None
@@ -1938,6 +1964,11 @@ def _run_scan(
         # One connection carries the run's requests one after another, rather
         # than each opening (and, over HTTPS, negotiating) its own.
         keep_connections=True,
+        # A Focus scan that stays on its functions is held to their paths by
+        # the client too, whatever a check asks for.
+        only_paths=focus_paths(
+            scan.plan, [s for s in (auth_session, *(their for *_, their in further)) if s]
+        ),
         **tsettings.client_options(),
     )
     cleanup.callback(client.close)

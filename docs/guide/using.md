@@ -143,6 +143,19 @@ is not the target's, a description cut at 1,000 functions) — approve the
 functions a scan may ask. gRPC methods and the fields of a GraphQL schema are
 listed as *Not sent*: the engine does not test them as functions.
 
+A Focus scan stays on those functions. The checks that choose their own
+addresses (fixed paths under the origin, the usual places of an API
+description) are left out of its plan even when named, Nuclei and ZAP do not
+run in it, the account check follows no links, and the scan's own client
+refuses a request to any other path and logs the refusal. The exceptions are
+a sign-in's requests, the signed-in page named in the target's sign-in
+settings, and the one request that asks whether a target that went silent
+answers again. What fills a `{placeholder}` of a function's path is that
+function's input: an attack class in the plan may put its payload there. The plan says what
+was left out. Starting the scan with *stay on the functions* switched off
+(`focus_only: false`) lifts all of this, and the plan then says nothing of
+staying.
+
 A crawl reads up to a number of pages and links deep that Scan configuration
 sets for each intensity (Thorough reads the most). In an Active or Thorough
 scan it also fills in a search or a filter sent by GET once and reads what

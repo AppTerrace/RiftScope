@@ -1363,6 +1363,47 @@ def path_is_excluded(url: str, prefixes: tuple[str, ...]) -> str | None:
     return None
 
 
+OUTSIDE_FUNCTIONS = "Focus scan: the address is not one of the functions this scan was approved for"
+
+
+@functools.cache
+def _function_pattern(template: str) -> re.Pattern[str]:
+    """One approved function's path as a pattern: a ``{placeholder}`` stands
+    for one segment that is not empty; everything else is as written. A
+    trailing slash makes no difference."""
+    parts = []
+    for segment in template.strip().split("?", 1)[0].strip("/").split("/"):
+        if "{" in segment or "}" in segment:
+            # A placeholder with text around it (``{id}.json``) still fills
+            # one segment and no more.
+            literal = re.split(r"\{[^{}/]*\}", segment)
+            parts.append("[^/]+".join(re.escape(piece) for piece in literal))
+        else:
+            parts.append(re.escape(segment))
+    return re.compile("/" + "/".join(parts) + "/?", re.IGNORECASE)
+
+
+def path_outside_functions(url: str, templates: tuple[str, ...]) -> bool:
+    """Whether ``url``'s path is none of the approved functions' paths
+    (``templates``, as a specification writes them). The path has to be one
+    of them as written **and** with what is literally in it resolved (``.``
+    and ``..`` segments, repeated slashes, ``;parameters``, a backslash): an
+    address that leaves a function that way is outside.
+
+    What fills a ``{placeholder}`` is the function's own input, whatever it
+    holds — an attack class the plan lists puts its payload there, an
+    encoded slash or encoded dots included — as long as it is one segment
+    of the address as written. The paths a person excluded are held
+    separately and more strictly, percent-decoded (:func:`path_is_excluded`).
+    With no templates nothing is outside."""
+    if not templates:
+        return False
+    raw = urlsplit(url).path or "/"
+    forms = {raw, _path_as_served(raw)}
+    patterns = [_function_pattern(t) for t in templates]
+    return not all(any(p.fullmatch(form) for p in patterns) for form in forms)
+
+
 def _merge_headers(*layers: dict[str, str] | None) -> dict[str, str]:
     """Combine header sets; a later layer wins, whatever the name's letter case
     (``x-api-key`` and ``X-API-Key`` are one header on the wire)."""
@@ -1427,6 +1468,7 @@ class ScopedHttpClient:
         user_agent: str = DEFAULT_USER_AGENT,
         max_requests: int = 0,
         excluded_paths: tuple[str, ...] = (),
+        only_paths: tuple[str, ...] = (),
         extra_headers: dict[str, str] | None = None,
         verify_tls: bool = True,
         tls_sender: TlsSender | None = None,
@@ -1473,6 +1515,13 @@ class ScopedHttpClient:
         # sent on every request (a probe's own headers, then the credentials,
         # win), and whether its certificate is verified.
         self.excluded_paths = tuple(excluded_paths)
+        # A Focus scan that stays on its functions: the paths of the functions
+        # a person approved, as their specification writes them. A request of
+        # the scan's own to any other path is refused here, whatever asked
+        # for it. Signing the scan's accounts in and out is not held to them:
+        # a sign-in page is not a function, and a scan signs in or does not
+        # run. Empty: every path in scope may be asked.
+        self.only_paths = tuple(only_paths)
         self.extra_headers = dict(extra_headers or {})
         self.verify_tls = verify_tls
         # Whether a request may go through an outbound proxy the environment
@@ -2675,6 +2724,17 @@ class ScopedHttpClient:
             raise EgressDenied(
                 url, [f"target scan settings: paths under {excluded} are excluded from scans"]
             )
+        if (
+            self.only_paths
+            and ctx is None
+            and self._impact_now != Impact.SIGNS_IN
+            # The one GET by which a run tells whether a target that stopped
+            # answering answers again (``answering``) asks the base address.
+            and not self._probing
+            and path_outside_functions(url, self.only_paths)
+        ):
+            self._record(RequestRecord(logged_url, method, False, None, [OUTSIDE_FUNCTIONS]))
+            raise EgressDenied(url, [OUTSIDE_FUNCTIONS])
         if self.sender is None and not self.allow_env_proxy and _outbound_proxy_applies(url):
             # (With a stand-in sender nothing is dialled, and no proxy is in
             # anybody's way.) The address below would be vetted, and the proxy

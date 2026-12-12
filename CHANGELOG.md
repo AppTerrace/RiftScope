@@ -627,6 +627,25 @@ built before versions were released is in `README.md`, *Build phases*.
   against are written in `docs/security/`.
 
 ### Changed
+- **A Focus scan is held to its functions where its requests leave.** The
+  plan of a Focus scan already left out the checks that choose their own
+  addresses. Three things could still take one off its approved functions:
+  such a check named in the request ran from the base address, Nuclei and
+  ZAP ran over addresses of their own choosing, and nothing but the plan
+  stood between a check and any other path. Now the scan's own client
+  refuses, and logs, a request to a path that is not one of the functions
+  (as written, and with literal `..`, repeated slashes and `;parameters`
+  resolved: `/api/users/../admin` is not `/api/users/{id}`; what fills a
+  `{placeholder}` is the function's own input, payloads included). A
+  sign-in's requests, the signed-in page the target's sign-in settings
+  name, and the one request that asks whether a silent target answers again
+  are the exceptions. The account check no longer follows links from the
+  base address in a Focus scan: it asks the functions' objects only. The named
+  checks and both engines are left out of the plan, which says so. This
+  changes what a Focus scan with Nuclei or ZAP ticked does: they no longer
+  run in it. Over TLS the engines' proxy sees the host an engine connects
+  to and not the path it asks, so they could not be held to the functions.
+  A scan started with `focus_only: false` is as it was.
 - **A Quick scan keeps findings by their CVSS base score.** Quick used to
   keep what a check labelled High or Critical. It now keeps a finding
   whose CVSS base score is 7.0 or more, the score from which CVSS rates a

@@ -177,6 +177,9 @@ def _shown(
 ) -> dict[str, _Seen]:
     """The pages ``account`` is served when it follows the site's own links
     from the base address: by path, each with its answer."""
+    if max_pages <= 0:
+        # No crawl was asked for (a Focus scan that stays on its functions).
+        return {}
     answers: dict[str, ScopedResponse] = {}
 
     def fetch(url: str) -> ScopedResponse | None:
