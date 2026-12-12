@@ -21,16 +21,38 @@ yet looked at by a person) is a result of kind ``review`` — in the standard's
 words one that "requires review by a human user to decide if it represents a
 problem" — and its level is ``none``, as the standard asks of every kind but
 ``fail``. A job that fails a build on ``error`` does not fail on a lead.
+
+Standards. Every list a result is filed under is a *taxonomy* of the run
+(``run.taxonomies``, SARIF 2.1.0 section 3.14.8: "an array of zero or more
+unique toolComponent objects each of which represents a standard taxonomy"):
+the CWE list, each edition of an OWASP list, ATT&CK, a framework whose
+control a person approved — each with the version the mapping was issued
+under and, for a file this release carries, the file and its digest. Only the
+taxa the run uses are listed (``isComprehensive`` is false). A rule says
+which taxa its results fall into (``relationships``, 3.49.15): its weakness
+as ``superset`` — every result of a rule has the rule's weakness, which is
+part of the rule's identifier — and every other as ``relevant``, since two
+findings of one rule can be filed differently. A result names the taxa it
+falls into itself (``taxa``, 3.27.8), except its weakness: "thisObject.taxa
+does not need to contain elements which correspond to superset or equals
+relationships; rather, the result SHALL implicitly be taken to fall into all
+the taxa described by those relationships". A reference names its taxonomy by
+name, index and GUID, as the standard's own example does (3.19.26). The
+mappings in each result's property bag stay: they carry what a taxon cannot,
+where a mapping came from and when it was issued.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+import uuid
 from collections.abc import Iterable
 from typing import Any
 
-from app import mappings, triage
+from app import cwe as cwe_list
+from app import mappings, top10, triage
+from app import standards_registry as registry
 from app.enums import FindingStatus, Severity, TargetType
 from app.models import Finding, FindingMapping, Target
 
@@ -88,6 +110,115 @@ def rule_id(cwe: str, title: str) -> str:
     return f"{cwe}/{slug}" if cwe and cwe != "CWE-0" else f"riftscope-{slug}"
 
 
+_NOT_IN_THE_LIST = (cwe_list.NONE, cwe_list.MALFORMED, cwe_list.UNKNOWN)
+_PUBLISHER = {cwe_list.CWE: "MITRE", "mitre_attack": "MITRE"}
+SUPERSET, RELEVANT = "superset", "relevant"
+
+
+def _guid(standard: str, version: str) -> str:
+    """One identifier per standard and version, the same in every export."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:standard:{standard}:{version}"))
+
+
+class Taxonomies:
+    """The standards the results of one run are filed under, as the run's
+    taxonomies: built as results are added, so that it holds the taxa that
+    are used and no other."""
+
+    def __init__(self) -> None:
+        self._components: dict[tuple[str, str], dict[str, Any]] = {}
+        self._taxa: dict[tuple[str, str, str], int] = {}
+
+    def _component(self, standard: str, version: str) -> tuple[int, dict[str, Any]]:
+        key = (standard, version)
+        if key not in self._components:
+            read = registry.find(standard, version)
+            made: dict[str, Any] = {"name": read.title if read else standard}
+            if version:
+                made["version"] = version
+            made["guid"] = _guid(standard, version)
+            publisher = _PUBLISHER.get(standard) or (
+                "OWASP" if standard.startswith("owasp_") else ""
+            )
+            if publisher:
+                made["organization"] = publisher
+            if read is not None and read.published_at.startswith("https://"):
+                made["informationUri"] = read.published_at
+            made["isComprehensive"] = False
+            made["taxa"] = []
+            made["properties"] = {"standard": standard}
+            if read is not None:
+                # The file of this release the taxa were read from.
+                made["properties"].update(
+                    file=read.file, sha256=read.sha256, retrieved=read.retrieved
+                )
+            self._components[key] = made
+        return list(self._components).index(key), self._components[key]
+
+    def reference(
+        self, standard: str, version: str, item: str, said: str = "", help_uri: str = ""
+    ) -> dict[str, Any]:
+        """A reference to one taxon, which is added to its taxonomy the first
+        time it is asked for. ``said``: its name, where there is one."""
+        at, component = self._component(standard, version)
+        key = (standard, version, item)
+        if key not in self._taxa:
+            taxon: dict[str, Any] = {"id": item}
+            if said:
+                taxon["shortDescription"] = {"text": said}
+            if help_uri:
+                taxon["helpUri"] = help_uri
+            self._taxa[key] = len(component["taxa"])
+            component["taxa"].append(taxon)
+        return {
+            "id": item,
+            "index": self._taxa[key],
+            "toolComponent": {"name": component["name"], "index": at, "guid": component["guid"]},
+        }
+
+    def classify(
+        self,
+        rule: dict[str, Any],
+        result: dict[str, Any],
+        cwe: str,
+        mapped: Iterable[dict[str, Any]],
+    ) -> None:
+        """Say of ``result`` and its ``rule`` which taxa they fall into: the
+        weakness (``cwe``, where the installed list holds it) and every
+        mapping of the finding (``mapped``, as ``mappings.listed`` gives
+        them)."""
+        related: list[dict[str, Any]] = rule.setdefault("relationships", [])
+
+        def relate(target: dict[str, Any], kind: str) -> None:
+            if not any(r["target"] == target for r in related):
+                related.append({"target": target, "kinds": [kind]})
+
+        number = cwe_list.number(cwe)
+        if number is not None and cwe_list.state(cwe) not in _NOT_IN_THE_LIST:
+            weakness = self.reference(
+                cwe_list.CWE,
+                cwe_list.version(),
+                f"CWE-{number}",
+                cwe_list.name(cwe),
+                f"https://cwe.mitre.org/data/definitions/{number}.html",
+            )
+            relate(weakness, SUPERSET)
+        taxa: list[dict[str, Any]] = []
+        for m in mapped:
+            said = str(m.get("title") or "") or top10.name(str(m["item"]))
+            target = self.reference(str(m["standard"]), str(m["version"]), str(m["item"]), said)
+            relate(target, RELEVANT)
+            if target not in taxa:
+                taxa.append(target)
+        if taxa:
+            result["taxa"] = taxa
+        if not related:
+            del rule["relationships"]
+
+    def components(self) -> list[dict[str, Any]]:
+        return list(self._components.values())
+
+
 def document(
     rules: list[dict[str, Any]],
     results: list[dict[str, Any]],
@@ -96,22 +227,28 @@ def document(
     information_uri: str = "",
     automation_id: str = "",
     properties: dict[str, Any] | None = None,
+    taxonomies: Taxonomies | None = None,
 ) -> dict[str, Any]:
     """The SARIF document around ``rules`` and ``results``. ``properties``:
-    the run's own property bag (a report's standards manifest)."""
-    run: dict[str, Any] = {
-        "tool": {
-            "driver": {
-                "name": "RiftScope",
-                "informationUri": information_uri or "https://riftscope.invalid/",
-                **({"version": version} if version else {}),
-                "rules": rules,
-            }
-        },
+    the run's own property bag (a report's standards manifest).
+    ``taxonomies``: the standards the results were classified by."""
+    driver: dict[str, Any] = {
+        "name": "RiftScope",
+        "informationUri": information_uri or "https://riftscope.invalid/",
+        **({"version": version} if version else {}),
+        "rules": rules,
     }
+    run: dict[str, Any] = {"tool": {"driver": driver}}
     if automation_id:
         run["automationDetails"] = {"id": automation_id}
     run["results"] = results
+    components = taxonomies.components() if taxonomies is not None else []
+    if components:
+        driver["supportedTaxonomies"] = [
+            {"name": component["name"], "index": at, "guid": component["guid"]}
+            for at, component in enumerate(components)
+        ]
+        run["taxonomies"] = components
     if properties:
         run["properties"] = properties
     return {"$schema": SCHEMA, "version": VERSION, "runs": [run]}
@@ -152,6 +289,7 @@ def build(
     floor = _ORDER.index(min_severity)
     rules: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
+    taxonomies = Taxonomies()
     kept = sorted(
         (f for f in findings if _ORDER.index(f.severity) >= floor),
         key=lambda f: (-_ORDER.index(f.severity), f.endpoint, f.title, str(f.id)),
@@ -235,5 +373,12 @@ def build(
                     "justification": _SUPPRESSED.get(f.status, f.status.value.replace("_", " ")),
                 }
             ]
+        taxonomies.classify(rule, result, f.cwe, result["properties"]["mappings"])
         results.append(result)
-    return document(list(rules.values()), results, version=version, information_uri=public_url)
+    return document(
+        list(rules.values()),
+        results,
+        version=version,
+        information_uri=public_url,
+        taxonomies=taxonomies,
+    )

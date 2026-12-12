@@ -75,6 +75,9 @@ def sarif_bytes(dataset: dict) -> bytes:
     the standard asks of every kind but ``fail``."""
     rules: dict[str, dict] = {}
     results: list[dict] = []
+    # The standards the results are filed under, as the run's taxonomies
+    # (app/sarif.py says which clause asks for what).
+    taxonomies = sarif.Taxonomies()
 
     leads = dataset.get("leads") or []
     for n, f in enumerate([*dataset["findings"], *leads]):
@@ -119,62 +122,62 @@ def sarif_bytes(dataset: dict) -> bytes:
             rules[rid] = rule
 
         endpoint = f["endpoint"] or "/"
-        results.append(
-            {
-                "ruleId": rid,
-                **(
-                    {"kind": "review", "level": "none"}
-                    if lead
-                    else {"level": _SARIF_LEVEL.get(f["severity"], "warning")}
-                ),
-                "message": {"text": f["description"] or f["title"]},
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": {
-                                "uri": endpoint,
-                                "uriBaseId": "TARGET",
-                                "description": {"text": f["target_hostname"]},
-                            }
-                        },
-                        "logicalLocations": [{"name": f["target_hostname"], "kind": "resource"}],
-                    }
+        result = {
+            "ruleId": rid,
+            **(
+                {"kind": "review", "level": "none"}
+                if lead
+                else {"level": _SARIF_LEVEL.get(f["severity"], "warning")}
+            ),
+            "message": {"text": f["description"] or f["title"]},
+            "locations": [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {
+                            "uri": endpoint,
+                            "uriBaseId": "TARGET",
+                            "description": {"text": f["target_hostname"]},
+                        }
+                    },
+                    "logicalLocations": [{"name": f["target_hostname"], "kind": "resource"}],
+                }
+            ],
+            # The finding's own fingerprint, under the key the findings'
+            # SARIF export uses: a reader can match the two, and a
+            # dashboard can tell a finding it has seen from a new one.
+            **(
+                {"partialFingerprints": {sarif.FINGERPRINT_KEY: f["fingerprint"]}}
+                if f.get("fingerprint")
+                else {}
+            ),
+            "properties": {
+                "id": f.get("id", ""),
+                "severity": f["severity"],
+                "security-severity": f"{score:.1f}",
+                "cvss4_score": f["cvss4_score"],
+                "cvss4_vector": f["cvss4_vector"],
+                "priority": f["priority"],
+                "status": f["status"],
+                "confidence": f["confidence"],
+                "cwe": f["cwe"],
+                "cve": _cves(f),
+                "severity_confirmed": f["severity_confirmed"],
+                # What stands behind it and whether a person vouched for
+                # it (app/signoff.py).
+                "evidence_state": f.get("evidence_state", ""),
+                "signed_off": bool(f.get("signed_off_at")),
+                "signed_off_at": f.get("signed_off_at") or "",
+                # Every mapping it was issued under, with the standard's
+                # version and where each came from (app/mappings.py).
+                "mappings": f.get("mappings", []),
+                "compliance": [
+                    {"framework": c["framework_label"], "control": c["control"]}
+                    for c in f.get("compliance", [])
                 ],
-                # The finding's own fingerprint, under the key the findings'
-                # SARIF export uses: a reader can match the two, and a
-                # dashboard can tell a finding it has seen from a new one.
-                **(
-                    {"partialFingerprints": {sarif.FINGERPRINT_KEY: f["fingerprint"]}}
-                    if f.get("fingerprint")
-                    else {}
-                ),
-                "properties": {
-                    "id": f.get("id", ""),
-                    "severity": f["severity"],
-                    "security-severity": f"{score:.1f}",
-                    "cvss4_score": f["cvss4_score"],
-                    "cvss4_vector": f["cvss4_vector"],
-                    "priority": f["priority"],
-                    "status": f["status"],
-                    "confidence": f["confidence"],
-                    "cwe": f["cwe"],
-                    "cve": _cves(f),
-                    "severity_confirmed": f["severity_confirmed"],
-                    # What stands behind it and whether a person vouched for
-                    # it (app/signoff.py).
-                    "evidence_state": f.get("evidence_state", ""),
-                    "signed_off": bool(f.get("signed_off_at")),
-                    "signed_off_at": f.get("signed_off_at") or "",
-                    # Every mapping it was issued under, with the standard's
-                    # version and where each came from (app/mappings.py).
-                    "mappings": f.get("mappings", []),
-                    "compliance": [
-                        {"framework": c["framework_label"], "control": c["control"]}
-                        for c in f.get("compliance", [])
-                    ],
-                },
-            }
-        )
+            },
+        }
+        taxonomies.classify(rules[rid], result, f["cwe"], f.get("mappings", []))
+        results.append(result)
 
     doc = sarif.document(
         list(rules.values()),
@@ -184,5 +187,6 @@ def sarif_bytes(dataset: dict) -> bytes:
         automation_id=dataset["project"]["name"],
         # Every standard and version the report used (app/mappings.py).
         properties={"standards": dataset.get("standards", [])},
+        taxonomies=taxonomies,
     )
     return json.dumps(doc, indent=2, ensure_ascii=False).encode("utf-8")

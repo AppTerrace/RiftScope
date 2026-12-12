@@ -7,6 +7,16 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A SARIF file says which standards its results are filed under.** Both
+  SARIF files (a target's or scan's findings, and a report's) now list the
+  CWE list, each edition of an OWASP list, ATT&CK and any framework with
+  an approved control as taxonomies of the run, each with its version, and
+  every result points at the entries it falls under. Before, a weakness
+  was a tag and a Top 10 category was only in RiftScope's own properties.
+  A tool that reads SARIF taxonomies can now group and filter by them.
+  Nothing was removed from the files. Both are now checked against
+  OASIS's schema for SARIF 2.1.0 in the tests
+  (`docs/adr/0022-report-exports.md`).
 - **A finding of prompt injection is filed under LLM01:2026.** The OWASP
   Top 10 for LLM Applications 2026, the OWASP Top 10 for Agentic
   Applications 2026 and the tests of the OWASP AI Testing Guide v1.0 are
