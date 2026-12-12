@@ -22,6 +22,19 @@ built before versions were released is in `README.md`, *Build phases*.
   before. The digest a new report prints for each list changes, because
   each list file gained the three lines that name it
   (`docs/adr/0021-standards-registry.md`).
+- **A project can be held to the NIST Cybersecurity Framework 2.0.** The
+  product carries the CSF Core as NIST states it (NIST CSWP 29, 26 February
+  2024) and places each class of weakness under the Subcategory a finding
+  of that class bears on: thirteen Subcategories in all, for instance
+  PR.PS-06 for a flaw in how the software was written, PR.AA-03 for
+  authentication, PR.DS-02 for data in transit, and ID.RA-01 for any
+  vulnerability no class names. NIST publishes no such table: the placing
+  is RiftScope's, with the reason beside a class where the Core's own words
+  do not settle it. Choose it in the project's frameworks; nothing of it is
+  proposed otherwise. A finding bears on an outcome and does not show that
+  an organization achieves it. The Bahasa Indonesia text of the
+  Subcategories is RiftScope's translation, not NIST's
+  (`docs/adr/0021-standards-registry.md`, part 5).
 - **Findings are mapped to MITRE ATT&CK techniques.** The product carries
   ATT&CK Enterprise v20.1 (tactics and techniques by identifier and name)
   and a table of its own from each class of weakness to the techniques an

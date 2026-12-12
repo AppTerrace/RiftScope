@@ -133,6 +133,7 @@ PCI, ISO, ASVS, MASVS = "pci_dss", "iso_27001", "owasp_asvs", "owasp_masvs"
 ASVS5 = "owasp_asvs_5"
 OJK, BI, PDP = "ojk_bank", "bi_payment", "uu_pdp"
 BSSN = "bssn_spbe"
+CSF = "nist_csf"
 
 # The file of weakness classes: ours (app/standards/riftscope_weakness_classes.json).
 CLASSES = "riftscope_weakness_classes"

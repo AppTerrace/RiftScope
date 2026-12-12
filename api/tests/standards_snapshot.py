@@ -55,8 +55,7 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(said.encode()).hexdigest()[:16]
 
 
-def _proposed(cwe: str, stored: str = "") -> dict[str, Any]:
-    every = tuple(compliance.FRAMEWORKS)
+def _proposed(every: tuple[str, ...], cwe: str, stored: str = "") -> dict[str, Any]:
     return {
         "web": list(compliance.suggest(cwe, stored, frameworks=every)),
         "mobile": list(compliance.suggest(cwe, stored, mobile=True, frameworks=every)),
@@ -65,9 +64,12 @@ def _proposed(cwe: str, stored: str = "") -> dict[str, Any]:
     }
 
 
-def build() -> dict[str, Any]:
+def build(frameworks: tuple[str, ...] | None = None) -> dict[str, Any]:
+    """With ``frameworks``, what the tables answer for those alone (in the
+    catalogue's order): a framework added since is left out, so that the
+    document says whether adding it moved anything for the others."""
     weaknesses = _weaknesses()
-    every = tuple(compliance.FRAMEWORKS)
+    every = tuple(key for key in compliance.FRAMEWORKS if frameworks is None or key in frameworks)
     codes = [
         code
         for which in (top10.Y2021, top10.Y2025, top10.API_2023)
@@ -95,12 +97,15 @@ def build() -> dict[str, Any]:
                     "testing": list(fw.testing),
                 }
                 for key, fw in compliance.FRAMEWORKS.items()
+                if key in every
             },
             "defaults": [
                 list(compliance.DEFAULT_FRAMEWORKS),
                 list(compliance.NEW_PROJECT_FRAMEWORKS),
             ],
-            "catalogue": {key: dict(controls) for key, controls in compliance.CONTROLS.items()},
+            "catalogue": {
+                key: dict(controls) for key, controls in compliance.CONTROLS.items() if key in every
+            },
             "max": compliance.MAX_CONTROLS,
             "in_bahasa": {
                 key: {
@@ -108,9 +113,10 @@ def build() -> dict[str, Any]:
                     "titles": {c: compliance_text.title(key, c, "id") for c in controls},
                 }
                 for key, controls in compliance.CONTROLS.items()
+                if key in every
             },
-            "by_choice": sorted(list(pair) for pair in compliance.BY_CHOICE),
-            "web_only": sorted(compliance.WEB_ONLY),
+            "by_choice": sorted(list(pair) for pair in compliance.BY_CHOICE if pair[0] in every),
+            "web_only": sorted(key for key in compliance.WEB_ONLY if key in every),
             "by_weakness": {},
             "by_category": {},
             "catalog_text": {
@@ -132,12 +138,12 @@ def build() -> dict[str, Any]:
     controls["in_full"] = {}
     for n in weaknesses:
         cwe = f"CWE-{n}"
-        proposed = _proposed(cwe)
+        proposed = _proposed(every, cwe)
         controls["by_weakness"][cwe] = {k: _digest(v) for k, v in proposed.items()}
         if cwe in in_full:
             controls["in_full"][cwe] = proposed["web"]
     for stored in _STORED:
-        proposed = _proposed("", stored)
+        proposed = _proposed(every, "", stored)
         controls["by_category"][stored] = {k: _digest(v) for k, v in proposed.items()}
-    controls["in_full"]["A03:2021"] = _proposed("", "A03:2021")["web"]
+    controls["in_full"]["A03:2021"] = _proposed(every, "", "A03:2021")["web"]
     return out

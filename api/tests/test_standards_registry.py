@@ -44,8 +44,13 @@ def _differences(was: object, now: object, at: str = "") -> list[str]:
 
 
 def test_the_tables_answer_as_they_did_before_they_were_data() -> None:
+    """For the frameworks the catalogue held then. One added since (NIST
+    CSF 2.0, with version 2 of the weakness classes) is left out of the
+    comparison, which therefore also says that adding it moved nothing."""
     was = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
-    now = json.loads(json.dumps(standards_snapshot.build(), ensure_ascii=False))
+    then = tuple(was["controls"]["frameworks"])
+    assert set(compliance.all_frameworks()) - set(then) == {compliance.CSF}
+    now = json.loads(json.dumps(standards_snapshot.build(then), ensure_ascii=False))
     assert _differences(was, now)[:20] == []
 
 
@@ -362,7 +367,7 @@ def test_a_framework_added_as_a_file_can_be_chosen_and_mapped_to(
         assert entry["file"] == "made_up_rules_1.0.json" and len(entry["sha256"]) == 64
         # And the file of classes that proposes controls is named beside it.
         classes = by[(compliance.CLASSES, registry.versions(compliance.CLASSES)[-1])]
-        assert classes["file"] == "app/standards/riftscope_weakness_classes.json"
+        assert classes["file"] == "app/standards/riftscope_weakness_classes_2.json"
     assert list(compliance.all_frameworks()) == before
     # Taken away again: the mapping stays on record and is shown by its
     # identifier alone; it is no longer a control the catalogue holds.
@@ -387,8 +392,11 @@ def test_a_newer_version_of_a_framework_moves_nothing_until_the_classes_are_writ
         assert compliance.all_frameworks()["pci_dss"].version == "4.0.1"
         assert compliance.suggest("CWE-89", "") == proposed
         # The classes written for it: a file, with a version of its own.
-        classes = json.loads(registry.get(compliance.CLASSES, "1").path.read_text(encoding="utf-8"))
-        classes["version"] = "2"
+        newest = registry.versions(compliance.CLASSES)[-1]
+        classes = json.loads(
+            registry.get(compliance.CLASSES, newest).path.read_text(encoding="utf-8")
+        )
+        classes["version"] = "99"
         classes["written_for"]["pci_dss"] = "9.9"
         for entry in classes["classes"]:
             if "pci_dss" in entry["controls"]:
@@ -398,7 +406,7 @@ def test_a_newer_version_of_a_framework_moves_nothing_until_the_classes_are_writ
         ]
         second = tmp_path / "more"
         second.mkdir()
-        (second / "classes_2.json").write_text(json.dumps(classes), encoding="utf-8")
+        (second / "classes_99.json").write_text(json.dumps(classes), encoding="utf-8")
         with registry.also_read(second):
             assert compliance.all_frameworks()["pci_dss"].version == "9.9"
             assert compliance.all_frameworks()["pci_dss"].label.startswith("PCI DSS v9.9")
