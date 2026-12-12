@@ -8,6 +8,23 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ### Added
 
+- **Web and API coverage.** New checks find a script that posts a web
+  message to any origin, or listens for messages without checking the sender
+  (WSTG-CLNT-11); a cleartext WebSocket address on an HTTPS page, and a
+  WebSocket handshake accepted from another site's origin (WSTG-CLNT-10;
+  nothing is ever sent over a socket); older versions of an API that still
+  answer, and an older version that answers without the sign-in the current
+  one requires (API9:2023); a registration that accepts a seven-character
+  password (WSTG-ATHN-07), which needs the destructive authorization and a
+  scan scoped to a registration function, which may now create up to four
+  accounts; and a signed-in page served for a malformed session (empty, made
+  up or 8,192 characters long) where no session is refused (OWASP Top
+  10:2025 A10, CWE-636; read-only, part of session handling). Flow findings
+  now show API6:2023 on an API, and the older-version finding shows
+  API9:2023. The coverage matrix now says why each case left to a person is
+  one, and that REST rate limits, payload sizes and which fields an API may
+  show are a person's to test. The user-name policy case (WSTG-IDNT-05) now
+  reads the sign-in's enumeration tests.
 - **Cryptographic inventory (NIST IR 8547).** The technical report has a new
   appendix that lists, per target, the public-key algorithms the scans and
   app analyses saw, and what NIST IR 8547 says of each: quantum-vulnerable
