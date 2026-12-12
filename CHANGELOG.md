@@ -8,6 +8,30 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ### Added
 
+- **Network testing goes deeper.** A port scan now checks 103 common TCP
+  ports (was 69). A service that accepts a connection but says nothing gets a
+  short greeting (an HTTP request line, a Redis PING, a PostgreSQL TLS
+  question and the like, at most three a port) and is named by its answer; a
+  finding says whether a service was named by its own words, by its answer or
+  only by its port number. Nine UDP services (DNS, RPC portmapper, NTP,
+  NetBIOS name service, SNMP, IPMI, SSDP, mDNS, memcached) get one standard
+  query each, and those that answer are listed. Host discovery of a network
+  range also sends one UDP query (DNS, NTP, SNMP) and, where the scanner's
+  host permits it, an ICMP echo; where it does not, the run's limits say so.
+  ARP is not used. A service that answers without asking for a login (Redis,
+  memcached, ZooKeeper, MQTT and the like) is reported. With both keys of the
+  destructive authorization, a scan also tries a short fixed list of
+  well-known default credentials at FTP, Telnet, Redis and PostgreSQL, and two
+  SNMP community strings: at most three sign-ins a service, two wrong
+  passwords an account, six services a host and 64 a run, stopping at the
+  first accepted sign-in or any sign of a lockout. The plan says this before
+  it is approved, every attempt is in the request log, and a finding names
+  the account but never the password. A network range can be asked for this
+  through the API; the scan form does not offer it. The report's method
+  statement now says, in English and Indonesian, that exploiting a network
+  service beyond that proof and cracking passwords offline are not carried
+  out and are for a person to test. Nuclei's network templates stay off,
+  because the scope proxy carries only HTTP.
 - **AI applications can be tested as such.** A target can now be declared
   an AI application in its scan settings (a switch on the settings panel, or
   the API; the change is on the audit log). In a scan that holds both keys of
