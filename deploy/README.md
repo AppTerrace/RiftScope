@@ -122,6 +122,24 @@ proves nothing. The script prints the key's identifier; compare it with the
 one the vendor publishes. It needs `sha256sum` and OpenSSL 3, and sends
 nothing anywhere.
 
+A released version also comes with a second, smaller directory: what the
+release is made of. It holds `RELEASE` (the version, the commit, and each
+image by the digest the registry holds it under), four CycloneDX 1.7 files
+(the API's and the web app's packages, and what each image holds),
+`SHA256SUMS` and `SHA256SUMS.sig`, signed with the same key. It is attached
+to the version's tag on GitHub, and a release job keeps it beside the image
+file. Check it the same way, on any machine:
+
+```bash
+deploy/verify-release.sh riftscope-1.2.3-release vendor-release-public.pem
+```
+
+It ends 0 and prints `Verified:` only when the signature is that key's and
+every file in the directory is one the signed list names, unchanged. Then it
+prints each image as `name@sha256:…`. On a host that pulls from the
+registry, pull by that digest: the registry cannot answer a digest with
+anything else, which a pull by version alone does not give you.
+
 ---
 
 ## 3. Configure secrets
