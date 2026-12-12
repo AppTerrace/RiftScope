@@ -21,7 +21,7 @@ row, and nothing is backfilled: what was not recorded then cannot be said
 now. The downgrade drops the columns, and with them the texts.
 
 Revision ID: 0091
-Revises: 0089
+Revises: 0090
 Create Date: 2026-12-12 09:30:00.000000
 """
 
@@ -33,7 +33,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0091"
-down_revision: str | None = "0089"
+down_revision: str | None = "0090"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

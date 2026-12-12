@@ -23,14 +23,14 @@ Phase 1 audit of RiftScope and its Update Server against the standards baseline 
 
 | | met | partial | missing | not applicable | total |
 |---|---|---|---|---|---|
-| All rows | 54 | 114 | 29 | 3 | 200 |
+| All rows | 55 | 113 | 29 | 3 | 200 |
 
 Rows that are partial or missing, by priority:
 
 | Priority | partial | missing | total |
 |---|---|---|---|
 | P0 | 26 | 0 | 26 |
-| P1 | 77 | 8 | 85 |
+| P1 | 76 | 8 | 84 |
 | P2 | 11 | 21 | 32 |
 
 ### What an assessor would raise first
@@ -505,3 +505,4 @@ One line per commit of the build phase that changed a row: the date, the roadmap
 | 2026-12-12 | P1-3 (3 of 5) | SC2, SC3, SC4 | The API's finding and the finding page show what the finding keeps: EPSS "as of" its day with the model version, the day CISA added the CVE with the catalogue version, and the engine's score named by the CVSS version of its vector. The look-up of the feed in use stays only as a value named "now", given where it differs from what is kept. All three rows stay partial: reports and exports follow. |
 | 2026-12-12 | P1-3 (4 of 5) | SC2, SC3, SC4, D4b, D6b | The PDF and Word reports print the EPSS score a finding keeps, "as of" its day with the model version, and the feed's value of the day only as "now" where it differs; a finding on CISA's catalogue says the catalogue version and the day its CVE was added; the rating beside the 4.0 one is named by the CVSS version stored with its vector, with the vector. The JSON export carries the same in a new minor version, 1.2 (`cvss3_version`, `known_exploited_added_on`, `known_exploited_catalog_version`, `known_exploited_catalog_date`; `epss.model_version`, `epss.now`; `as_of` on an entry of `standards`), beside 1.0 and 1.1, which are unchanged. The report's manifest names EPSS by model version and counts 2.0 ratings. SC2, SC3, SC4 and D4b stay partial (SARIF and the tracker follow); D6b stays met. |
 | 2026-12-12 | P1-3 (5 of 5) | SC2, SC3, SC4, D4a, D4b | Both SARIF files carry, in each result's property bag, the CVSS version of the rating beside the 4.0 one, the known-exploited mark with the day CISA added the CVE and the catalogue read, and the EPSS score the finding keeps with its day and model version. The tracker export (CSV, XLSX) gains four columns after the ones it had: the CVSS 4.0 vector, and the other rating's version, score and vector. `docs/adr/0022-report-exports.md` part 6 says what was decided. D4a is met: every export a finding goes out in carries the vector. The other four stay partial for what each still lists. Not done in P1-3: a CVSS 4.0 vector declared per check instead of translated (it needs the check registry, P1-1). |
+| 2026-12-12 | P1-3, P1-9 (integration) | none | Migration 0091 (AI call records) now follows 0090 (scoring); the summary table is recounted after D4a moved to met. |
