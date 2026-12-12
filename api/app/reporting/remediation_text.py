@@ -216,6 +216,120 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "Only the storage addresses still in use are named.",
         "id": "Hanya alamat penyimpanan yang masih dipakai yang disebut.",
     },
+    # ── Web messaging and WebSockets ─────────────────────────────────────────
+    "mit.postmessage.title": {
+        "en": "Name the receiving origin in postMessage",
+        "id": "Sebutkan origin penerima pada postMessage",
+    },
+    "mit.postmessage.short": {
+        "en": 'Replace the "*" with the origin of the window the message is meant for. '
+        "Until that is done, put nothing in such a message that another site may not read.",
+        "id": 'Ganti "*" dengan origin jendela yang dituju pesan itu. Sebelum itu selesai, '
+        "jangan memuat apa pun yang tidak boleh dibaca situs lain dalam pesan semacam itu.",
+    },
+    "mit.postmessage.permanent": {
+        "en": "Give every postMessage call the exact origin of its receiver (scheme, host "
+        "and port), taken from configuration and not from the message or the page's "
+        "address. Where the receiver's origin cannot be known, do not send tokens, session "
+        "data or personal data by web message.",
+        "id": "Beri setiap pemanggilan postMessage origin penerimanya secara persis (skema, "
+        "host, dan port), diambil dari konfigurasi dan bukan dari pesan atau alamat halaman. "
+        "Bila origin penerima tidak dapat diketahui, jangan mengirim token, data sesi, atau "
+        "data pribadi lewat pesan web.",
+    },
+    "mit.postmessage.action": {
+        "en": "Give each postMessage call the exact origin of its receiver.",
+        "id": "Beri setiap pemanggilan postMessage origin penerimanya secara persis.",
+    },
+    "mit.postmessage.expect": {
+        "en": 'No call passes "*" as the target origin.',
+        "id": 'Tidak ada pemanggilan yang memberikan "*" sebagai origin tujuan.',
+    },
+    "mit.msglistener.title": {
+        "en": "Compare the sender's origin in the message listener",
+        "id": "Bandingkan origin pengirim pada listener pesan",
+    },
+    "mit.msglistener.short": {
+        "en": "At the top of the handler, return unless event.origin is exactly one of the "
+        "origins you expect. Compare the whole string, not a part of it.",
+        "id": "Di awal handler, hentikan bila event.origin tidak persis sama dengan salah "
+        "satu origin yang Anda harapkan. Bandingkan seluruh teksnya, bukan sebagian.",
+    },
+    "mit.msglistener.permanent": {
+        "en": "Keep the trusted origins in one list and compare event.origin to it with "
+        "===. Treat the message's data as input from outside: check its shape, and never "
+        "hand it to innerHTML, document.write, eval or a navigation.",
+        "id": "Simpan origin yang dipercaya dalam satu daftar dan bandingkan event.origin "
+        "dengannya memakai ===. Perlakukan data pesan sebagai masukan dari luar: periksa "
+        "bentuknya, dan jangan pernah menyerahkannya ke innerHTML, document.write, eval, "
+        "atau navigasi.",
+    },
+    "mit.msglistener.action": {
+        "en": "Compare event.origin to a whole trusted origin before the handler reads the "
+        "message.",
+        "id": "Bandingkan event.origin dengan origin tepercaya secara utuh sebelum handler "
+        "membaca pesan.",
+    },
+    "mit.msglistener.expect": {
+        "en": "Each message handler compares event.origin to a whole origin before it reads "
+        "the data.",
+        "id": "Setiap handler pesan membandingkan event.origin dengan origin yang utuh "
+        "sebelum membaca datanya.",
+    },
+    "mit.wscleartext.title": {
+        "en": "Open the socket over TLS (wss://)",
+        "id": "Buka soket melalui TLS (wss://)",
+    },
+    "mit.wscleartext.short": {
+        "en": "Change the address in the script to wss://. A browser refuses a ws:// socket "
+        "from an HTTPS page, so the feature is likely broken for visitors as it stands.",
+        "id": "Ubah alamat pada skrip menjadi wss://. Peramban menolak soket ws:// dari "
+        "halaman HTTPS, sehingga fitur ini kemungkinan tidak berjalan bagi pengunjung.",
+    },
+    "mit.wscleartext.permanent": {
+        "en": "Serve the socket over TLS only and close the cleartext port. Build the "
+        "address from the page's own scheme and host instead of writing it out, so a page "
+        "served over HTTPS can only ask for wss://.",
+        "id": "Layani soket hanya melalui TLS dan tutup port tanpa enkripsi. Susun alamat "
+        "dari skema dan host halaman itu sendiri alih-alih menuliskannya, sehingga halaman "
+        "HTTPS hanya dapat meminta wss://.",
+    },
+    "mit.wscleartext.action": {
+        "en": "Change the WebSocket address to wss:// and serve the socket over TLS only.",
+        "id": "Ubah alamat WebSocket menjadi wss:// dan layani soket hanya melalui TLS.",
+    },
+    "mit.wscleartext.expect": {
+        "en": "No ws:// address is named.",
+        "id": "Tidak ada alamat ws:// yang disebut.",
+    },
+    "mit.wsorigin.title": {
+        "en": "Check the Origin header at the WebSocket handshake",
+        "id": "Periksa header Origin pada handshake WebSocket",
+    },
+    "mit.wsorigin.short": {
+        "en": "Refuse the handshake with 403 when its Origin header is not one of the "
+        "site's own origins.",
+        "id": "Tolak handshake dengan 403 bila header Origin-nya bukan salah satu origin "
+        "milik situs.",
+    },
+    "mit.wsorigin.permanent": {
+        "en": "Compare Origin to a list of the site's own origins when the connection is "
+        "upgraded, in the server or the proxy in front of it. Do not let a cookie alone "
+        "sign a socket in: ask for a token the page sends itself, one for each connection, "
+        "and check it before any message is acted on.",
+        "id": "Bandingkan Origin dengan daftar origin milik situs saat koneksi ditingkatkan, "
+        "di server atau proxy di depannya. Jangan biarkan cookie saja yang membuat soket "
+        "masuk: minta token yang dikirim halaman itu sendiri, satu untuk tiap koneksi, dan "
+        "periksa sebelum pesan apa pun dijalankan.",
+    },
+    "mit.wsorigin.action": {
+        "en": "Refuse WebSocket handshakes whose Origin is not the site's own.",
+        "id": "Tolak handshake WebSocket yang Origin-nya bukan milik situs.",
+    },
+    "mit.wsorigin.expect": {
+        "en": "Any status but 101: the handshake from another origin is refused.",
+        "id": "Status apa pun selain 101: handshake dari origin lain ditolak.",
+    },
     # ── Names that lead nowhere ──────────────────────────────────────────────
     "mit.dangling.title": {
         "en": "Find out what {host} points at, and remove the record or the reference",

@@ -369,6 +369,10 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     host += graphql_check.request_bound(len(checks.GRAPHQL_PATHS))
     # a description of the API longer than a page is asked for once more
     host += 1
+    # and the handshakes of the WebSocket addresses the site's scripts name
+    from app.scanning import websockets
+
+    host += websockets.REQUEST_BOUND
     # and the places beyond the query that the reflection check and the
     # injection probes also ask about: a bounded number a run, which grows
     # with the addresses the run visits (scanning/place_probes.py)

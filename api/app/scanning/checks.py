@@ -41,6 +41,8 @@ from app.scanning import (
     session_checks,
     ssh_algorithms,
     storage_names,
+    web_messaging,
+    websockets,
 )
 from app.scanning import products as products_mod
 from app.scanning.actions import action_word, sends_a_message
@@ -3245,7 +3247,11 @@ def check_api_exposure(
             f"body starts: {body[:160]!r}",
             check="api_exposure.graphql_introspection",
         )
-        return  # one endpoint answering is the finding; the rest need not be asked
+        break  # one endpoint answering is the finding; the rest need not be asked
+
+    # The WebSocket endpoints the run's pages and scripts name: whether each
+    # checks the origin of a handshake (scanning/websockets.py).
+    yield from websockets.check_origin(client, base_url, ctx)
 
 
 # ── Client scripts: outdated libraries, credentials, source maps ─────────────
@@ -3427,6 +3433,24 @@ def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptF
     return facts
 
 
+def _messaging_and_sockets(
+    page_url: str, endpoint: str, body: str, scripts: list[tuple[str, str, str]], ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """What a page's inline scripts (``body``) and the target's own script
+    files it loads (``scripts``: where a finding of the file is filed, the
+    file as served, its text) say of web messaging, and the cleartext
+    WebSocket addresses they name."""
+    yield from web_messaging.check(endpoint, body, scripts, ctx)
+    sockets = [
+        n
+        for inline in web_messaging.inline_scripts(body)
+        for n in websockets.named(inline, page_url, endpoint)
+    ]
+    for where, _served, text in scripts:
+        sockets += websockets.named(text, page_url, where)
+    yield from websockets.cleartext(page_url, sockets, ctx)
+
+
 def _vulnerabilities(lib: jslibs.Library, feed: CveFeed | None) -> list[CveHit]:
     """Known CVEs of one library version: the built-in list, then the imported
     feed (a CVE both name is reported once), worst first."""
@@ -3528,8 +3552,14 @@ def check_client_scripts(
         # Only a file that is there: the name of one that is gone says nothing
         # (and a retest of its finding must be able to come back clean).
         named = jslibs.from_url(base_url, ctx.products.libraries)
-        if read_script(base_url) is True and named is not None:
+        was_read = read_script(base_url) is True
+        if was_read and named is not None:
             libraries.setdefault((named.name, _stable_path(endpoint)), (named, endpoint))
+        if was_read and (held := ctx.scripts.get(base_url)) is not None:
+            # A finding of the script's own text is retested by reading it.
+            yield from _messaging_and_sockets(
+                base_url, endpoint, "", [(_stable_path(endpoint), endpoint, held.text or "")], ctx
+            )
     else:
         # The page a visitor gets: a base URL that redirects to /login on
         # this site is read through its login page.
@@ -3585,6 +3615,16 @@ def check_client_scripts(
                 ctx.once.add(f"storage-read:{address}")
                 read_here.append((urlsplit(address).path or "/", script.text or ""))
         yield from storage_names.check(client, landing.url, endpoint, body, doc, read_here, ctx)
+        # What the page's scripts say of web messaging and of WebSockets
+        # (scanning/web_messaging.py, websockets.py): read from the same
+        # text, nothing sent. A file is filed under its name without the
+        # build's hash, and read through once a run.
+        own_scripts = [
+            (_stable_path(urlsplit(a).path or "/"), urlsplit(a).path or "/", held.text or "")
+            for a in visited
+            if (held := ctx.scripts.get(a)) is not None
+        ]
+        yield from _messaging_and_sockets(landing.url, endpoint, body, own_scripts, ctx)
 
     def known_vulnerable(
         found: dict[tuple[str, str], tuple[jslibs.Library, str]], read_from: str = ""

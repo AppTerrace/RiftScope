@@ -143,7 +143,10 @@ DECLARED: dict[str, Declared] = {
     ),
     TestClass.HTTP_METHODS: Declared(_R, sends="one OPTIONS request"),
     TestClass.API_EXPOSURE: Declared(
-        _P, sends="the usual addresses of API documentation and a GraphQL schema"
+        _P,
+        sends="the usual addresses of API documentation and a GraphQL schema; the opening "
+        "handshake of the WebSocket addresses the target's scripts name, with another "
+        "site's origin",
     ),
     TestClass.HOST_HEADER: Declared(_P, sends="one GET with forwarded-host headers"),
     TestClass.INJECTION_PROBES: Declared(

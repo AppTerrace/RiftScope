@@ -1701,6 +1701,114 @@ def _storage(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+_MESSAGING_PAGE = f"{_WSTG}/11-Client-side_Testing/11-Testing_Web_Messaging"
+_WEBSOCKETS_PAGE = f"{_WSTG}/11-Client-side_Testing/10-Testing_WebSockets"
+
+
+def _post_message(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "postmessage",
+        lang,
+        code=(
+            '// The receiver\'s origin, from configuration: never "*"\n'
+            'const PARTNER = "https://pay.example.com";\n'
+            "frame.contentWindow.postMessage(message, PARTNER);",
+            "javascript",
+        ),
+        references=[
+            _MESSAGING_PAGE,
+            "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage",
+            "https://cwe.mitre.org/data/definitions/201.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -n 'postMessage('",
+                t(lang, "mit.postmessage.expect"),
+            )
+        ],
+    )
+
+
+def _message_listener(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "msglistener",
+        lang,
+        code=(
+            'const TRUSTED = new Set(["https://pay.example.com"]);\n'
+            'window.addEventListener("message", (event) => {\n'
+            "  if (!TRUSTED.has(event.origin)) return;  // the whole origin, not a part\n"
+            "  handle(event.data);\n"
+            "});",
+            "javascript",
+        ),
+        references=[
+            _MESSAGING_PAGE,
+            "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage",
+            "https://cwe.mitre.org/data/definitions/940.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -n -A6 'message'",
+                t(lang, "mit.msglistener.expect"),
+            )
+        ],
+    )
+
+
+def _websocket_cleartext(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "wscleartext",
+        lang,
+        code=(
+            "// The page's own scheme decides: https gives wss\n"
+            'const scheme = location.protocol === "https:" ? "wss:" : "ws:";\n'
+            "const socket = new WebSocket(`${scheme}//${location.host}/live`);",
+            "javascript",
+        ),
+        references=[_WEBSOCKETS_PAGE, "https://cwe.mitre.org/data/definitions/319.html"],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -n 'ws://'",
+                t(lang, "mit.wscleartext.expect"),
+            )
+        ],
+    )
+
+
+def _websocket_origin(f: dict, lang: str, stack: str) -> dict:
+    handshake = (
+        "curl -s -o /dev/null -w '%{http_code}\\n' --http1.1 --max-time 5 "
+        "-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' "
+        "-H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "
+        f"-H 'Origin: https://attacker.example' {shlex.quote(_page(f))}"
+    )
+    return _advice(
+        "wsorigin",
+        lang,
+        code=(
+            "# nginx, in front of the socket: only the site's own pages may open it\n"
+            "map $http_origin $socket_origin_ok {\n"
+            "    default                     0;\n"
+            '    "https://shop.example.com"  1;\n'
+            "}\n"
+            "location /live {\n"
+            "    if ($socket_origin_ok = 0) { return 403; }\n"
+            "    proxy_pass http://app;\n"
+            "    proxy_http_version 1.1;\n"
+            "    proxy_set_header Upgrade $http_upgrade;\n"
+            '    proxy_set_header Connection "upgrade";\n'
+            "}",
+            "nginx",
+        ),
+        references=[
+            _WEBSOCKETS_PAGE,
+            "https://www.rfc-editor.org/rfc/rfc6455#section-10.2",
+            "https://cwe.mitre.org/data/definitions/1385.html",
+        ],
+        verify=[_step(handshake, t(lang, "mit.wsorigin.expect"))],
+    )
+
+
 def _dangling(f: dict, lang: str, stack: str) -> dict:
     host = f.get("param") or "the name"
     return _advice(
@@ -1809,6 +1917,13 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     (re.compile(r"^AI feature at .+ repeats what reads as its own instruct", re.I), _ai_context),
     (re.compile(r"^AI feature at .+ sets no limit on the length", re.I), _ai_volume),
     (re.compile(r"^AI feature at .+ writes the model's answer into its page", re.I), _ai_markup),
+    (re.compile(r"^Web message is posted to any origin", re.I), _post_message),
+    (
+        re.compile(r"^Web message listener (does not check|checks) the sender's", re.I),
+        _message_listener,
+    ),
+    (re.compile(r"^Script names a cleartext WebSocket address", re.I), _websocket_cleartext),
+    (re.compile(r"^WebSocket handshake is taken from any origin", re.I), _websocket_origin),
     (re.compile(r"^AI feature at .+ follows (instructions hidden|an instruction)", re.I), _prompt),
     (re.compile(r"^Upload takes files with a script's name; where they went", re.I), _upload_kept),
     (re.compile(r"^Version disclosure in ", re.I), _banner),

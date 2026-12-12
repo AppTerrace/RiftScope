@@ -350,6 +350,49 @@ spec:
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/10-Test_for_Subdomain_Takeover
         - https://cwe.mitre.org/data/definitions/610.html
+    - id: client_scripts.message_posted_to_any_origin
+      version: 1
+      test_class: client_scripts
+      title: A script posts a web message to any origin ("*")
+      cwe: [CWE-201]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N"
+      wstg: [WSTG-CLNT-11]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/11-Testing_Web_Messaging
+        - https://cwe.mitre.org/data/definitions/201.html
+      note: >-
+        Read from the script's text, never run. The second vector is for a
+        message whose text names a credential.
+    - id: client_scripts.message_origin_not_checked
+      version: 1
+      test_class: client_scripts
+      title: A web message listener does not check the sender's origin, or checks a part of it
+      cwe: [CWE-940]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+      wstg: [WSTG-CLNT-11]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/11-Testing_Web_Messaging
+        - https://cwe.mitre.org/data/definitions/940.html
+      note: >-
+        Read from the script's text, never run: a listener on the window
+        whose handler reads the message and is defined where the listener
+        is. The second vector is for a handler that writes the message into
+        the page or runs it.
+    - id: client_scripts.websocket_cleartext_address
+      version: 1
+      test_class: client_scripts
+      title: A script of an HTTPS page names a cleartext WebSocket address (ws://)
+      cwe: [CWE-319]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-CLNT-10]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/10-Testing_WebSockets
+        - https://cwe.mitre.org/data/definitions/319.html
+      note: Read from the script's text. No socket is opened to the address.
     # ── Active: requests made to provoke, that read ───────────────────────
     - id: verbose_errors.internals_exposed
       version: 1
@@ -490,6 +533,23 @@ spec:
       wstg: [WSTG-APIT-01]
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+    - id: api_exposure.websocket_origin_not_checked
+      version: 1
+      test_class: api_exposure
+      title: A WebSocket handshake is taken from any origin
+      cwe: [CWE-1385]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N"
+      wstg: [WSTG-CLNT-10]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/10-Testing_WebSockets
+        - https://cwe.mitre.org/data/definitions/1385.html
+      note: >-
+        The opening handshake only (a GET that asks for the upgrade), to the
+        addresses the target's own scripts name on the host under test, at
+        most three. No frame is sent. The second vector is for a socket that
+        needs the session where the session rides a cookie.
     - id: host_header.forwarded_host_trusted
       version: 1
       test_class: host_header

@@ -62,6 +62,7 @@ from app.scanning import (
     signin_flow,
     storage_names,
     target_settings,
+    websockets,
     write_tactics,
     xss_confirm,
     zap,
@@ -411,6 +412,7 @@ def estimate_requests(
         # each documentation path, one catch-all probe, each GraphQL endpoint,
         # and a description longer than a page once more, to its end
         host += len(wordlists.api_docs) + 1 + len(GRAPHQL_PATHS) + 1
+        host += websockets.REQUEST_BOUND  # handshakes of the sockets the scripts name
     if TestClass.DIRECTORY_LISTING in present:
         # Its own list, robots.txt, and the folders that file keeps robots out of.
         host += len(wordlists.dirs) + 1 + MAX_ROBOTS_DIRS

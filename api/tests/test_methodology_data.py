@@ -78,7 +78,15 @@ def test_version_one_makes_the_cases_the_code_held() -> None:
 
 
 def test_what_is_installed_is_what_is_read() -> None:
-    assert m.crosswalk().key == (m.SOURCES, "1")
+    assert m.crosswalk().key == (m.SOURCES, "2")
+    # Version 2 is a whole table: version 1 with the cases that the web and
+    # API coverage work changed, and every other as version 1 has it.
+    first, second = _table()["cases"], m.crosswalk().document["cases"]
+    assert list(second) == list(first)
+    changed = {case for case in first if first[case] != second[case]}
+    assert {"WSTG-CLNT-10", "WSTG-CLNT-11"} <= changed and len(changed) < 30
+    built = {item.id: item for item in m._build(registry.get(m.SOURCES, "1"))[0]}
+    assert all(item == built[item.id] for item in m.catalog() if item.id not in changed)
     assert m.catalog() == m._build(m.crosswalk())[0]
     assert m.by_id()["WSTG-INPV-05"].area == "INPV"
     assert m.frameworks() == {
@@ -136,28 +144,33 @@ def test_the_table_says_something_of_every_case_and_only_of_cases() -> None:
     )
 
 
+# A made-up next version of the table, and the file a test writes it to.
+NEXT = "3"
+NEXT_FILE = f"riftscope_test_sources_{NEXT}.json"
+
+
 def _change(case: str, **source: Any) -> dict[str, Any]:
-    """Version 2 of the table: version 1 with one source of one case set."""
+    """A next version of the table: version 1 with one source of one case set."""
     table = _table()
-    table["version"] = "2"
+    table["version"] = NEXT
     table["cases"][case] = {"sources": [{"kind": "check", "depth": "partly", **source}]}
     return table
 
 
 def _without(case: str) -> dict[str, Any]:
     table = _table()
-    table["version"] = "2"
+    table["version"] = NEXT
     del table["cases"][case]
     return table
 
 
 def _with(**fields: Any) -> dict[str, Any]:
-    return {**_table(), "version": "2", **fields}
+    return {**_table(), "version": NEXT, **fields}
 
 
 def _with_case(case: str, entry: Any) -> dict[str, Any]:
     table = _table()
-    table["version"] = "2"
+    table["version"] = NEXT
     table["cases"][case] = entry
     return table
 
@@ -190,18 +203,18 @@ def _refusals() -> list[tuple[dict[str, Any], str]]:
             "'llm' is not a list whose cases are kept",
         ),
         (_with(based_on="7"), "based on version 7, which cannot be read"),
-        (_with(based_on="2"), "based on version 2, which cannot be read"),
+        (_with(based_on=NEXT), f"based on version {NEXT}, which cannot be read"),
     ]
 
 
 @pytest.mark.parametrize(("table", "says"), _refusals(), ids=[says for _t, says in _refusals()])
 def test_a_table_that_cannot_be_right_is_refused(tmp_path, table, says) -> None:
-    _write(tmp_path, "riftscope_test_sources_2.json", table)
+    _write(tmp_path, NEXT_FILE, table)
     with registry.also_read(tmp_path), pytest.raises(m.CatalogError) as refused:
         m.catalog()
     assert says in str(refused.value)
     # …and names the file, so whoever wrote it knows where to look.
-    assert "riftscope_test_sources_2.json" in str(refused.value)
+    assert NEXT_FILE in str(refused.value)
     # Once the file is gone, what shipped is read again.
     assert len(m.catalog()) == 107
 
@@ -227,13 +240,13 @@ def test_a_newer_edition_of_the_guide_is_a_file_and_a_table(tmp_path) -> None:
         assert len(m.catalog()) == 107
         assert m.frameworks()[m.WSTG].endswith("v4.2")
     table = _table()
-    table.update(version="2", written_for={"owasp_wstg": "5.0", "owasp_api_top10": "2023"})
+    table.update(version=NEXT, written_for={"owasp_wstg": "5.0", "owasp_api_top10": "2023"})
     table["cases"] = {
         "WSTG-INFO-01": {},
         "WSTG-INFO-77": {"sources": [{"kind": "crawl", "key": "crawl", "depth": "partly"}]},
         **{case: entry for case, entry in table["cases"].items() if case.startswith("API")},
     }
-    _write(tmp_path, "riftscope_test_sources_2.json", table)
+    _write(tmp_path, NEXT_FILE, table)
     with registry.also_read(tmp_path):
         assert [i.id for i in m.catalog() if i.framework == m.WSTG] == [
             "WSTG-INFO-01",
@@ -243,18 +256,18 @@ def test_a_newer_edition_of_the_guide_is_a_file_and_a_table(tmp_path) -> None:
         assert len(m.catalog()) == 12
         assert m.frameworks()[m.WSTG] == "OWASP Web Security Testing Guide v5.0 (made up)"
         named = {(e["standard"], e["version"]): e for e in m.manifest_entries({m.WSTG})}
-        assert set(named) == {("owasp_wstg", "5.0"), (m.SOURCES, "2")}
+        assert set(named) == {("owasp_wstg", "5.0"), (m.SOURCES, NEXT)}
         assert named[("owasp_wstg", "5.0")]["file"] == "owasp_wstg_5.0.json"
     assert len(m.catalog()) == 107 and "WSTG-INFO-77" not in m.by_id()
 
 
 def test_a_table_based_on_another_holds_only_what_it_changes(tmp_path) -> None:
     table = _table()
-    table.update(version="2", based_on="1")
+    table.update(version=NEXT, based_on="2")
     table["cases"] = {
         "WSTG-INFO-01": {"sources": [{"kind": "crawl", "key": "crawl", "depth": "partly"}]}
     }
-    _write(tmp_path, "riftscope_test_sources_2.json", table)
+    _write(tmp_path, NEXT_FILE, table)
     before = m.catalog()
     with registry.also_read(tmp_path):
         after = m.catalog()
@@ -262,7 +275,7 @@ def test_a_table_based_on_another_holds_only_what_it_changes(tmp_path) -> None:
         assert after[0].sources == (m.Source(m.CRAWL, "crawl", m.PARTLY),)
         assert after[1:] == before[1:]
         ours = m.manifest_entries({m.WSTG})[-1]
-        assert (ours["version"], ours["based_on"]) == ("2", "1")
+        assert (ours["version"], ours["based_on"]) == (NEXT, "2")
 
 
 def test_a_reports_list_of_standards_names_the_guide_and_the_table() -> None:
@@ -271,7 +284,7 @@ def test_a_reports_list_of_standards_names_the_guide_and_the_table() -> None:
     assert set(named) == {"owasp_wstg", m.SOURCES}
     for standard, file in (
         ("owasp_wstg", "app/standards/owasp_wstg_4.2.json"),
-        (m.SOURCES, "app/standards/riftscope_test_sources.json"),
+        (m.SOURCES, "app/standards/riftscope_test_sources_2.json"),
     ):
         read = registry.get(standard, named[standard]["version"])
         assert named[standard]["file"] == file

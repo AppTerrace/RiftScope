@@ -46,6 +46,8 @@ V42_PAGES = {
     "/10-Business_Logic_Testing/02-Test_Ability_to_Forge_Requests",
     "/10-Business_Logic_Testing/05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits",
     "/10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows",
+    "/11-Client-side_Testing/10-Testing_WebSockets",
+    "/11-Client-side_Testing/11-Testing_Web_Messaging",
 }
 # A case the guide gained after v4.2: it has no page of that version (the
 # v4.2 address answered 404 on the same day), so it is linked where it
