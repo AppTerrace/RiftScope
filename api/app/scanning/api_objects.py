@@ -478,6 +478,7 @@ def _served(
             cwe="CWE-306",
             cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
             **common,
+            check="access_matrix.object_without_session",
         )
     if viewer.rank < owner.rank:
         return RawFinding(
@@ -492,6 +493,7 @@ def _served(
             cwe="CWE-862",
             cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
             **common,
+            check="access_matrix.object_of_higher_account",
         )
     return RawFinding(
         title="Object of one account is served to another by the API",
@@ -505,6 +507,7 @@ def _served(
         cwe="CWE-639",
         cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
         **common,
+        check="access_matrix.object_of_another_account",
     )
 
 

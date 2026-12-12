@@ -316,6 +316,7 @@ def _open_pages(pages: list[tuple[Account, _Seen, ScopedResponse]]) -> RawFindin
             + "\n".join(f"GET {address}" for address in listed[:MAX_LISTED])
             + (f"\n… and {more} more" if more > 0 else "")
         ),
+        check="access_matrix.linked_pages_without_session",
     )
 
 
@@ -363,6 +364,7 @@ def _finding(
             endpoint=path,
             param="",
             evidence=evidence,
+            check="access_matrix.page_without_session",
         )
     if viewer.rank < owner.rank:
         return RawFinding(
@@ -384,6 +386,7 @@ def _finding(
             endpoint=path,
             param="",
             evidence=evidence,
+            check="access_matrix.page_of_higher_account",
         )
     return RawFinding(
         title="Page of one account is served to another",
@@ -404,6 +407,7 @@ def _finding(
         endpoint=path,
         param="",
         evidence=evidence,
+        check="access_matrix.page_of_another_account",
     )
 
 
@@ -444,6 +448,7 @@ def _guarded_by_method(
             f"GET {path} as '{viewer.label}' -> HTTP {refused.status}\n"
             f"HEAD {path} as '{viewer.label}' -> HTTP {head.status}"
         ),
+        check="access_matrix.guarded_by_method",
     )
     finding.proof = exchanges.proof(
         head, f"asked by HEAD as '{viewer.label}'"

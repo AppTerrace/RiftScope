@@ -211,6 +211,7 @@ def _permission(
             test_class=TestClass.ACCESS_MATRIX.value,
             proof=exchanges.proof(got, f"asked as '{asker.label}'")
             + exchanges.compared(mine, f"the same function as '{allowed.label}', who may"),
+            check="access_matrix.design_rule_broken",
         )
         return BROKEN, f"served to '{asker.label}'", finding
     if not asked:
@@ -268,6 +269,7 @@ def _only_for_a_role_not_here(
             ),
             test_class=TestClass.ACCESS_MATRIX.value,
             proof=exchanges.proof(got, f"asked as '{asker.label}'"),
+            check="access_matrix.design_rule_broken",
         )
         return BROKEN, f"served to '{asker.label}'", finding
     if not asked:

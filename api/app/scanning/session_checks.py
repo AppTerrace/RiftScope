@@ -412,6 +412,7 @@ def _kept_in_storage(account: Account, where: str) -> RawFinding | None:
         evidence=(
             f"After '{account.label}' signed in in the scan's browser, a token was in {names}."
         ),
+        check="session_management.token_in_browser_storage",
     )
 
 
@@ -448,6 +449,7 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
                 endpoint=where,
                 param="token",
                 evidence=shown,
+                check="session_management.token_not_signed",
             )
             continue
         secret = signed_with(value, algorithm)
@@ -470,6 +472,7 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
                 endpoint=where,
                 param="token",
                 evidence=shown + f"\nsignature matches HMAC with {named}",
+                check="session_management.token_well_known_secret",
             )
         lifetime = _lifetime(claims)
         if lifetime is not None and lifetime > LONG_LIVED_SECONDS:
@@ -493,6 +496,7 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
                 endpoint=where,
                 param="token-lifetime",
                 evidence=shown + f"\nexp - iat = {int(lifetime)} seconds",
+                check="session_management.token_long_lived",
             )
         if "exp" not in claims:
             yield RawFinding(
@@ -511,6 +515,7 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
                 endpoint=where,
                 param="token-expiry",
                 evidence=shown,
+                check="session_management.token_without_expiry",
             )
 
 
@@ -559,6 +564,7 @@ def _default_sign_in(account: Account, where: str) -> RawFinding | None:
             "owner's. Make the application refuse the default at first sign-in, and passwords "
             "that are the user name or on a list of common ones."
         ),
+        check="session_management.default_password",
     )
 
 
@@ -599,6 +605,7 @@ def _not_renewed(account: Account, fresh: AuthSession, where: str) -> RawFinding
                 "was accepted rests on its answer alone"
             )
         ),
+        check="session_management.not_renewed_at_sign_in",
     )
 
 
@@ -647,6 +654,7 @@ def _after_logout(
             f"({', '.join(carried)}) -> HTTP {again.status}, the signed-in page"
             + (" (its marker text is there)" if fresh.spec.logged_in_contains else "")
         ),
+        check="session_management.accepted_after_logout",
     )
 
 
@@ -696,6 +704,7 @@ def _before_the_code(
             f"GET {_path(spec.logged_in_url)} -> HTTP {resp.status}, the signed-in page"
             + (" (its marker text is there)" if spec.logged_in_contains else "")
         ),
+        check="session_management.served_before_one_time_code",
     )
 
 

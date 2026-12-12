@@ -921,6 +921,358 @@ spec:
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
         - https://cwe.mitre.org/data/definitions/1395.html
+    # ── Session and access: asked as the scan's accounts ──────────────────
+    - id: access_matrix.page_without_session
+      version: 1
+      test_class: access_matrix
+      title: A page behind the login is served without a session
+      cwe: [CWE-306]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"
+      wstg: [WSTG-ATHN-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema
+        - https://cwe.mitre.org/data/definitions/306.html
+    - id: access_matrix.linked_pages_without_session
+      version: 1
+      test_class: access_matrix
+      title: Pages linked only after signing in are served without a session
+      cwe: [CWE-306]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ATHN-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema
+        - https://cwe.mitre.org/data/definitions/306.html
+    - id: access_matrix.page_of_higher_account
+      version: 1
+      test_class: access_matrix
+      title: A page of a higher account is served to a lower one
+      cwe: [CWE-862]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N"
+      wstg: [WSTG-ATHZ-02, WSTG-ATHZ-03, WSTG-IDNT-01, WSTG-CONF-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation
+        - https://cwe.mitre.org/data/definitions/862.html
+    - id: access_matrix.page_of_another_account
+      version: 1
+      test_class: access_matrix
+      title: A page of one account is served to another
+      cwe: [CWE-639]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N"
+      wstg: [WSTG-ATHZ-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References
+        - https://cwe.mitre.org/data/definitions/639.html
+    - id: access_matrix.guarded_by_method
+      version: 1
+      test_class: access_matrix
+      title: A page is refused for GET and served for HEAD
+      cwe: [CWE-650]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-INPV-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/03-Testing_for_HTTP_Verb_Tampering
+        - https://cwe.mitre.org/data/definitions/650.html
+    - id: access_matrix.cache_deception_served
+      version: 1
+      test_class: access_matrix
+      title: A page of an account is served to a visitor under a name a cache keeps
+      cwe: [CWE-524]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-ATHN-06]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/06-Testing_for_Browser_Cache_Weaknesses
+        - https://cwe.mitre.org/data/definitions/524.html
+    - id: access_matrix.cache_deception_allowed
+      version: 1
+      test_class: access_matrix
+      title: A page of an account is served under a name a cache keeps, with headers that allow keeping it
+      cwe: [CWE-524]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ATHN-06]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/06-Testing_for_Browser_Cache_Weaknesses
+        - https://cwe.mitre.org/data/definitions/524.html
+    - id: access_matrix.object_without_session
+      version: 1
+      test_class: access_matrix
+      title: An object of an account is served by the API without a session
+      cwe: [CWE-306]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-ATHN-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema
+        - https://cwe.mitre.org/data/definitions/306.html
+    - id: access_matrix.object_of_higher_account
+      version: 1
+      test_class: access_matrix
+      title: An object of a higher account is served to a lower one by the API
+      cwe: [CWE-862]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-ATHZ-02, WSTG-ATHZ-03, WSTG-IDNT-01, WSTG-CONF-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation
+        - https://cwe.mitre.org/data/definitions/862.html
+    - id: access_matrix.object_of_another_account
+      version: 1
+      test_class: access_matrix
+      title: An object of one account is served to another by the API
+      cwe: [CWE-639]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-ATHZ-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References
+        - https://cwe.mitre.org/data/definitions/639.html
+    - id: access_matrix.design_rule_broken
+      version: 1
+      test_class: access_matrix
+      title: A function the design document keeps for one role is served to another
+      cwe: [CWE-306, CWE-285]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+      wstg: [WSTG-ATHZ-02, WSTG-IDNT-01, WSTG-ATHN-04]
+      note: Asked by GET from an approved rule of the target's design document (app/scanning/design_checks.py); filed under the access matrix, which runs it.
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/01-Test_Role_Definitions
+        - https://cwe.mitre.org/data/definitions/306.html
+    - id: session_management.default_password
+      version: 1
+      test_class: session_management
+      title: An account signs in with a default password
+      cwe: [CWE-1392]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-ATHN-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/02-Testing_for_Default_Credentials
+        - https://cwe.mitre.org/data/definitions/1392.html
+    - id: session_management.not_renewed_at_sign_in
+      version: 1
+      test_class: session_management
+      title: The session is not renewed at sign-in
+      cwe: [CWE-384]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:L/A:N"]
+      wstg: [WSTG-SESS-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/03-Testing_for_Session_Fixation
+        - https://cwe.mitre.org/data/definitions/384.html
+    - id: session_management.accepted_after_logout
+      version: 1
+      test_class: session_management
+      title: A session is still accepted after logout
+      cwe: [CWE-613]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"]
+      wstg: [WSTG-SESS-06]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/06-Testing_for_Logout_Functionality
+        - https://cwe.mitre.org/data/definitions/613.html
+    - id: session_management.served_before_one_time_code
+      version: 1
+      test_class: session_management
+      title: Signed-in pages are served before the one-time code is given
+      cwe: [CWE-304]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-ATHN-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema
+        - https://cwe.mitre.org/data/definitions/304.html
+    - id: session_management.no_idle_timeout
+      version: 1
+      test_class: session_management
+      title: A session is still signed in after a stated time without a request
+      cwe: [CWE-613]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-SESS-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/07-Testing_Session_Timeout
+        - https://cwe.mitre.org/data/definitions/613.html
+    - id: session_management.concurrent_sessions
+      version: 1
+      test_class: session_management
+      title: An earlier session stays signed in after another sign-in, and no page says so
+      cwe: [CWE-613]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:N"]
+      wstg: [WSTG-SESS-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://cwe.mitre.org/data/definitions/613.html
+    - id: session_management.token_not_signed
+      version: 1
+      test_class: session_management
+      title: The session token is not signed
+      cwe: [CWE-347]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-SESS-01, WSTG-CRYP-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/04-Testing_for_Weak_Encryption
+        - https://www.rfc-editor.org/rfc/rfc8725
+    - id: session_management.token_well_known_secret
+      version: 1
+      test_class: session_management
+      title: The session token is signed with a well-known secret
+      cwe: [CWE-321]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-SESS-01, WSTG-CRYP-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/09-Testing_for_Weak_Cryptography/04-Testing_for_Weak_Encryption
+        - https://www.rfc-editor.org/rfc/rfc8725
+    - id: session_management.token_long_lived
+      version: 1
+      test_class: session_management
+      title: The session token is valid for a long time
+      cwe: [CWE-613]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-SESS-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/07-Testing_Session_Timeout
+        - https://cwe.mitre.org/data/definitions/613.html
+    - id: session_management.token_without_expiry
+      version: 1
+      test_class: session_management
+      title: The session token carries no expiry
+      cwe: [CWE-613]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-SESS-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/07-Testing_Session_Timeout
+        - https://cwe.mitre.org/data/definitions/613.html
+    - id: session_management.token_in_browser_storage
+      version: 1
+      test_class: session_management
+      title: The session token is kept in the browser's storage
+      cwe: [CWE-922]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-CLNT-12]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/12-Testing_Browser_Storage
+        - https://cwe.mitre.org/data/definitions/922.html
+    - id: session_management.identifier_counts
+      version: 1
+      test_class: session_management
+      title: Session identifiers count upwards from one sign-in to the next
+      cwe: [CWE-330]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-SESS-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://cwe.mitre.org/data/definitions/330.html
+    - id: session_management.identifier_nearly_same
+      version: 1
+      test_class: session_management
+      title: Session identifiers differ in only a few characters between sign-ins
+      cwe: [CWE-330]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-SESS-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://cwe.mitre.org/data/definitions/330.html
+    - id: session_management.identifier_names_account
+      version: 1
+      test_class: session_management
+      title: The session identifier holds the account's name
+      cwe: [CWE-330]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-SESS-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://cwe.mitre.org/data/definitions/330.html
+    - id: session_management.identifier_holds_time
+      version: 1
+      test_class: session_management
+      title: The session identifier holds the time it was made
+      cwe: [CWE-330]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-SESS-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://cwe.mitre.org/data/definitions/330.html
+    - id: session_management.remember_me_holds_password
+      version: 1
+      test_class: session_management
+      title: The remember-me cookie holds the account's password
+      cwe: [CWE-539]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-ATHN-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/05-Testing_for_Vulnerable_Remember_Password
+        - https://cwe.mitre.org/data/definitions/539.html
+    - id: session_management.remember_me_holds_user_name
+      version: 1
+      test_class: session_management
+      title: The remember-me cookie holds the account's name in a readable form
+      cwe: [CWE-539]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ATHN-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/05-Testing_for_Vulnerable_Remember_Password
+        - https://cwe.mitre.org/data/definitions/539.html
+    - id: session_management.remember_me_missing_flag
+      version: 1
+      test_class: session_management
+      title: The remember-me cookie is set without a flag the session cookie has
+      cwe: [CWE-1004, CWE-614]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ATHN-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/05-Testing_for_Vulnerable_Remember_Password
+        - https://cwe.mitre.org/data/definitions/1004.html
+    - id: session_management.sso_no_state_or_challenge
+      version: 1
+      test_class: session_management
+      title: The sign-in's authorization request carries neither state nor a code challenge
+      cwe: [CWE-352]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N"]
+      wstg: [WSTG-SESS-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/05-Testing_for_Cross_Site_Request_Forgery
+        - https://www.rfc-editor.org/rfc/rfc6749
+        - https://cwe.mitre.org/data/definitions/352.html
+    - id: session_management.sso_implicit_flow
+      version: 1
+      test_class: session_management
+      title: "The sign-in uses the implicit flow: the access token comes back in the address"
+      cwe: [CWE-522]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"]
+      references:
+        - https://www.rfc-editor.org/rfc/rfc6749
+        - https://cwe.mitre.org/data/definitions/522.html
+    - id: session_management.sso_code_without_pkce
+      version: 1
+      test_class: session_management
+      title: The sign-in redeems its code in the browser without a code challenge (PKCE)
+      cwe: [CWE-294]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:N/A:N"]
+      references:
+        - https://www.rfc-editor.org/rfc/rfc7636
+        - https://cwe.mitre.org/data/definitions/294.html
+    - id: session_management.sso_redirect_to_other_site
+      version: 1
+      test_class: session_management
+      title: The authorization endpoint redirects to an address that is not the client's
+      cwe: [CWE-601]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N"]
+      references:
+        - https://www.rfc-editor.org/rfc/rfc6749
+        - https://cwe.mitre.org/data/definitions/601.html
+    - id: session_management.sso_redirect_to_other_path
+      version: 1
+      test_class: session_management
+      title: The authorization endpoint redirects to a path beside the client's own
+      cwe: [CWE-601]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:N/A:N"]
+      references:
+        - https://www.rfc-editor.org/rfc/rfc6749
+        - https://cwe.mitre.org/data/definitions/601.html
     # ── Destructive classes: only with both keys of the destructive authorization ──
     - id: file_upload_abuse.xml_external_entity
       version: 1

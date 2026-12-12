@@ -150,6 +150,7 @@ def concurrent(
             "another session, another device or a last sign-in"
         ),
         proof=exchanges.proof(before, "the first session, after the second sign-in"),
+        check="session_management.concurrent_sessions",
     )
 
 
@@ -279,6 +280,7 @@ def ask_idle(
         ),
         test_class=TestClass.SESSION_MANAGEMENT.value,
         proof=exchanges.proof(resp, f"the session, {waited} minutes after its last request"),
+        check="session_management.no_idle_timeout",
     )
 
 
@@ -516,6 +518,7 @@ def identifiers(
                         f"the highest {span} above the lowest"
                     ),
                     **common,
+                    check="session_management.identifier_counts",
                 )
             elif alike is not None:
                 yield RawFinding(
@@ -539,6 +542,7 @@ def identifiers(
                         "at most"
                     ),
                     **common,
+                    check="session_management.identifier_nearly_same",
                 )
         named_by = timed_by = ""
         for sample in samples:
@@ -569,6 +573,7 @@ def identifiers(
                 param=f"{param} (names the account)",
                 evidence=f"{named_by}, holds the account's user name. Its value is not shown",
                 **common,
+                check="session_management.identifier_names_account",
             )
         if timed_by:
             yield RawFinding(
@@ -585,6 +590,7 @@ def identifiers(
                 param=f"{param} (holds a time)",
                 evidence=f"{timed_by}, holds the time of about now. Its value is not shown",
                 **common,
+                check="session_management.identifier_holds_time",
             )
 
 
@@ -728,6 +734,7 @@ def remember_me(
                     f"this way; {holds_password}, it holds the account's password. Neither "
                     "is shown"
                 ),
+                check="session_management.remember_me_holds_password",
             )
         elif holds_name:
             yield RawFinding(
@@ -753,6 +760,7 @@ def remember_me(
                     f"'{cookie.name}'; {holds_name}, it holds the account's user name. Its "
                     "value is not shown"
                 ),
+                check="session_management.remember_me_holds_user_name",
             )
         missing = [
             flag
@@ -785,4 +793,5 @@ def remember_me(
                     f"{', '.join(sorted(s.name for s in session_cookies))} of the same login "
                     "carry it"
                 ),
+                check="session_management.remember_me_missing_flag",
             )

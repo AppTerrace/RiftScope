@@ -200,6 +200,7 @@ def _served(
         ),
         proof=exchanges.proof(nobody, "the same address, asked with no session")
         + exchanges.compared(got, f"asked as '{label}', whose page it is"),
+        check="access_matrix.cache_deception_served",
     )
 
 
@@ -231,4 +232,5 @@ def _kept(label: str, url: str, named: str, how: str, got: ScopedResponse) -> Ra
             f"GET {asked} with no session -> not the page"
         ),
         proof=exchanges.proof(got, f"asked as '{label}', under a name a cache keeps"),
+        check="access_matrix.cache_deception_allowed",
     )
