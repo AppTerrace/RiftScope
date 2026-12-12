@@ -1672,7 +1672,7 @@ def build_plan(
     if port_scan:
         notes.append(
             f"Network services: TCP connections to {netscan.describe_ports(port_list)} of "
-            f"{target.hostname}, beyond the application's port. {_TCP_NOTE} "
+            f"{target.hostname}, beyond the application's port. {_tcp_note()} "
             f"About {format_duration(_sweep_seconds(len(port_list), rate))} at this plan's "
             "rate; in the estimate, not counted against the request budget"
         )
@@ -2280,6 +2280,19 @@ def netscan_attempts(port_list: tuple[int, ...], *, hosts: int, logins: bool) ->
     return hosts * per_host + (netcreds.attempts_bound(hosts) if logins else 0)
 
 
+def _tcp_note() -> str:
+    """``_TCP_NOTE``, and what an installation that sends the scanner's SSH
+    identification line sends (app/scanning/ssh_algorithms.py)."""
+    from app.config import get_settings
+
+    if not get_settings().scan_ssh_identification:
+        return _TCP_NOTE
+    return (
+        f"{_TCP_NOTE} A service that announces itself as SSH and waits is sent the "
+        "scanner's identification line (RS_SCAN_SSH_IDENTIFICATION)."
+    )
+
+
 def _sweep_seconds(attempts: int, rate: float) -> int:
     """About how long a sweep of ``attempts`` connection attempts takes: they
     are started one after another at the plan's rate and wait together."""
@@ -2319,7 +2332,7 @@ def _range_plan(
         f"{profile.value.title()} profile — " + _keeps_note(profile),
         f"Network range {network} — {addresses} address(es), at {rate:g} connection "
         "attempt(s)/second for the whole range",
-        f"Network scan. {_TCP_NOTE} No web check, crawl, web login or external engine "
+        f"Network scan. {_tcp_note()} No web check, crawl, web login or external engine "
         "runs against a range",
         "Host discovery: each address is asked for a TCP connection on ports "
         + ", ".join(map(str, netscan.DISCOVERY_PORTS))

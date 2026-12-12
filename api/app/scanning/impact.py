@@ -196,9 +196,12 @@ DECLARED: dict[str, Declared] = {
         _P,
         _D,
         "a connection attempt to each listed TCP port of a host; where the plan says so, a "
-        "greeting to each port that accepts and one query to each listed UDP port; with "
-        "both keys, in a plan that says so, a short fixed list of default credentials at "
-        "the services found",
+        "greeting to each port that accepts and one query to each listed UDP port; to a "
+        "service that announces itself as SSH one more connection, on which the algorithm "
+        "lists it sends unasked are read (the scanner's SSH identification line is sent on "
+        "it only where the installation is set to: RS_SCAN_SSH_IDENTIFICATION); with both "
+        "keys, in a plan that says so, a short fixed list of default credentials at the "
+        "services found",
     ),
     # ── the external engines ─────────────────────────────────────────────────
     TestClass.NUCLEI: Declared(

@@ -578,9 +578,10 @@ def test_a_scan_lists_the_services_of_the_targets_host(
     entry = scan["engines"]["network_services"]
     # Three connection attempts, two greetings to the port that said nothing
     # (a plain request, then a PostgreSQL start-up when that got no answer),
-    # and one query to each UDP port.
+    # one query to each UDP port, and one more connection to the service that
+    # said it is SSH, to read the algorithm lists it sends unasked.
     assert entry["complete"] is True
-    assert entry["requests"] == 3 + 2 + len(netprobe.UDP_PORTS)
+    assert entry["requests"] == 3 + 2 + len(netprobe.UDP_PORTS) + 1
     findings = client.get(f"/api/targets/{target.id}/findings").json()
     inventory = _full(client, next(f for f in findings if f["param"] == "tcp/open-ports"))
     assert inventory["title"] == "2 open TCP port(s) on localhost"
@@ -743,12 +744,15 @@ def test_a_range_scan_finds_the_hosts_and_lists_their_services(
     time.sleep(0.2)
     assert ssh.received == b""
     # Nothing outside the range was asked, and nothing was sent but connection
-    # attempts, greetings, UDP queries and — where this process may send one —
-    # an ICMP echo.
+    # attempts, greetings, UDP queries, one more connection to the service
+    # that said it is SSH (on which its algorithm lists were waited for, and
+    # nothing was sent: see ``received`` above) and — where this process may
+    # send one — an ICMP echo.
     log = client.get(f"/api/scans/{scan['id']}/requests?limit=500").json()
     rows = log["items"] if isinstance(log, dict) else log
-    assert rows and {"TCP", "TCP-PROBE", "UDP"} <= {row["method"] for row in rows}
-    assert {row["method"] for row in rows} <= {"TCP", "TCP-PROBE", "UDP", "ICMP"}
+    assert rows and {"TCP", "TCP-PROBE", "UDP", "SSH"} <= {row["method"] for row in rows}
+    assert {row["method"] for row in rows} <= {"TCP", "TCP-PROBE", "UDP", "ICMP", "SSH"}
+    assert [row["url"] for row in rows if row["method"] == "SSH"] == [f"tcp://127.0.0.1:{ssh.port}"]
     assert {row["url"].split("//")[1].rsplit(":", 1)[0] for row in rows} == {
         "127.0.0.1",
         "127.0.0.2",

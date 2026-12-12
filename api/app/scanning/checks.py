@@ -39,6 +39,7 @@ from app.scanning import (
     reflection,
     serialized,
     session_checks,
+    ssh_algorithms,
     storage_names,
 )
 from app.scanning import products as products_mod
@@ -4010,7 +4011,12 @@ def check_network_services(
     port, opened, listened to and closed; then, as far as the plan says, a
     greeting to each open port that did not name itself, one query to each
     listed UDP port, and — in a scan that holds both keys of the destructive
-    authorization — the built-in default credentials at the services found."""
+    authorization — the built-in default credentials at the services found.
+    A service that announces itself as SSH gets one more connection, on
+    which the algorithm lists it sends unasked are read
+    (app/scanning/ssh_algorithms.py); the scanner's SSH identification line
+    is sent on it only where the installation is set to
+    (``RS_SCAN_SSH_IDENTIFICATION``)."""
     if not ctx.ports:
         ctx.gaps.append("the plan lists no ports to ask")
         return
@@ -4032,6 +4038,9 @@ def check_network_services(
         netscan.sweep(client, hosts, ctx.ports, rate_key=rate_key, into=seen)
         if ctx.service_probes:
             ctx.limits.extend(netscan.ask(client, seen, ctx.ports, rate_key))
+        # Not a finding: the algorithm lists of each SSH service found, for
+        # the report's cryptographic inventory.
+        ssh_algorithms.list_offers(client, seen.open, ctx.ports, rate_key, ctx.crypto)
         if ctx.udp_ports:
             netprobe.udp_sweep(client, hosts, ctx.udp_ports, rate_key, into=by_udp)
         if ctx.network_logins:

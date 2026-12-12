@@ -70,6 +70,7 @@ from app.enums import TargetAuthKind
 from app.logquiet import quiet_http_libraries
 from app.scanning import exchanges, tls_groups
 from app.scanning import signing as request_signing
+from app.scanning import ssh_algorithms as ssh_read
 from app.scanning.actions import action_word
 from app.scanning.auth import (
     MIN_CAPTURED_SECRET_LENGTH,
@@ -623,6 +624,14 @@ TlsGroupSender = Callable[
 ]
 # The request log's name for a ClientHello that asks which group a server picks.
 TLS_GROUPS = "TLS-GROUPS"
+# (vetted address, port, connect timeout, wait, whether the scanner's
+# identification line may be sent) -> Offer. Production uses
+# :func:`app.scanning.ssh_algorithms.ask`; tests inject a fake.
+SshSender = Callable[[str, int, float, float, bool], ssh_read.Offer]
+# The request log's name for the read of an SSH server's algorithm lists, and
+# how long a server has to send them.
+SSH_READ = "SSH"
+SSH_WAIT = 5.0
 
 
 def _is_ip_literal(host: str) -> bool:
@@ -1608,6 +1617,7 @@ class ScopedHttpClient:
         keep_connections: bool = False,
         tcp_sender: TcpSender | None = None,
         tls_group_sender: TlsGroupSender | None = None,
+        ssh_sender: SshSender | None = None,
         max_seconds: float = 0,
         unanswered_in_a_row: int = UNANSWERED_IN_A_ROW,
         clock: Callable[[], float] = time.monotonic,
@@ -1693,6 +1703,8 @@ class ScopedHttpClient:
         self.tcp_sender = tcp_sender
         # None = the built-in ClientHello, to the vetted address.
         self.tls_group_sender = tls_group_sender
+        # None = the built-in read of an SSH opening, at the vetted address.
+        self.ssh_sender = ssh_sender
         # TCP connection attempts made by sweeps. They have a bound of their
         # own (hosts times ports, in the plan) and are not counted against
         # ``max_requests``, which is about requests.
@@ -3587,6 +3599,56 @@ class ScopedHttpClient:
                 with contextlib.suppress(OSError):
                     sock.close()
             selector.close()
+
+    def ssh_algorithms(
+        self,
+        host: str,
+        port: int,
+        *,
+        ports: frozenset[int],
+        rate_key: str | None = None,
+        wait: float = SSH_WAIT,
+    ) -> ssh_read.Offer:
+        """Read which key-exchange methods and host-key algorithms the SSH
+        server at ``host:port`` offers (app/scanning/ssh_algorithms.py): its
+        identification string and its KEXINIT are read, and the connection is
+        closed. Nothing is sent, so a server that waits for the client's
+        identification line is not read — unless the installation has decided
+        that the scanner's own line is sent to such a server
+        (``RS_SCAN_SSH_IDENTIFICATION``): one line, and nothing after it. No
+        key exchange is begun and no login is tried.
+
+        One more connection to a port a sweep found open, and guarded as the
+        sweep's own attempts are (:meth:`_vet_tcp`): kill switch / stop, the
+        egress policy with the plan's ``ports``, the impact classes the plan
+        carries, the rate limiter; only the vetted address is dialled; and it
+        is written to the request log (method ``SSH``). Never raises for what
+        the policy or the server does: an offer that was not read says why."""
+        if self.ssh_sender is None and (self.sender is not None or self.tcp_sender is not None):
+            # A client given a stand-in sender (a test double) must not reach
+            # the real network through the side door.
+            return ssh_read.Offer(detail="no SSH sender is configured for this client")
+        address, logged, why = self._vet_tcp(host, port, ports, rate_key)
+        if not address:
+            return ssh_read.Offer(detail="; ".join(why)[:200])
+        t0 = time.monotonic()
+        offer = (self.ssh_sender or ssh_read.ask)(
+            address, port, TCP_CONNECT_TIMEOUT, wait, bool(get_settings().scan_ssh_identification)
+        )
+        offer.address = offer.address or address
+        self._record(
+            RequestRecord(
+                logged,
+                SSH_READ,
+                True,
+                0 if offer.read else None,
+                [] if offer.read else [(offer.detail or "not read")[:200]],
+                int((time.monotonic() - t0) * 1000),
+                # A server that said who it is has answered, whatever came after.
+                answered=offer.read or bool(offer.software),
+            )
+        )
+        return offer
 
     def _tcp_poll(
         self,

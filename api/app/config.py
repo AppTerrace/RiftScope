@@ -257,6 +257,14 @@ class Settings(BaseSettings):
     # NO_PROXY), the scan's requests are refused, and say so. True lets a scan
     # go through that proxy knowingly, as it silently did before.
     scan_allow_env_proxy: bool = False
+    # A port scan sends nothing: it opens a connection, listens and closes.
+    # An SSH server that lists its algorithms only after the client's
+    # identification line (OpenSSH does) is therefore not read for the
+    # report's cryptographic inventory. True sends that one line
+    # ("SSH-2.0-RiftScope…") to a service that announced itself as SSH and
+    # did not list them unasked; nothing follows it
+    # (app/scanning/ssh_algorithms.py).
+    scan_ssh_identification: bool = False
     # How long the request log of a finished scan is kept, in days (0 keeps
     # it for good). Every request a scan sends is a row; a year of scans is
     # tens of millions. What a finding keeps as its proof is not part of the
