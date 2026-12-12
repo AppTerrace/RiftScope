@@ -21,6 +21,7 @@ from app import (
     audit,
     entitlements,
     evidence_integrity,
+    exploitation,
     finding_text,
     mappings,
     notify,
@@ -1098,6 +1099,10 @@ def create_manual_finding(
         tester_references=[r.model_dump() for r in body.tester_references],
         test_case_id=case,
     )
+    # What the feed in use says of its CVEs, as a scan's finding keeps it:
+    # the known-exploited flag (and the priority a band higher), the day
+    # added, the catalogue, and EPSS (app/exploitation.py).
+    exploitation.feed(db).keep(finding)
     db.add(finding)
     db.flush()
     # A person who writes a finding down with something behind it vouches for

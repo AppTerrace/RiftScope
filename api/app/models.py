@@ -25,8 +25,9 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
+from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship, validates
 
+from app import cvss_version
 from app.ai.types import AgentKind, ProposalStatus
 from app.atrest import EncryptedBytes, EncryptedJSON, EncryptedText
 from app.db import Base, TimestampMixin
@@ -1080,6 +1081,13 @@ class Finding(TimestampMixin, Base):
     )
     cvss_vector: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     cvss_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    # The CVSS version ``cvss_vector`` is written in, as the vector declares
+    # it: "3.1", "3.0", and "2.0" or "4.0" where a source gave such a vector;
+    # "" with no vector. Written with the vector, never apart from it
+    # (``_version_of_vector`` below, app/cvss_version.py).
+    cvss_version: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="", server_default=""
+    )
     owasp_category: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     cwe: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     # CVE ids ("CVE-2021-41773, …") from Nuclei templates or version-banner matches.
@@ -1153,6 +1161,26 @@ class Finding(TimestampMixin, Base):
     known_exploited: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # Beside the flag, where the feed carries CISA's catalogue itself: the day
+    # CISA added the CVE (the earliest, of several), and the version and
+    # release day of the catalogue that was read (app/exploitation.py). Empty
+    # where the finding is not flagged, and where the mark came from a feed
+    # without the catalogue.
+    kev_added_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    kev_catalog_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
+    kev_catalog_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # EPSS as it stood when the finding was last stored with its CVEs: the
+    # score and percentile (0 to 1; the highest score, of several CVEs), the
+    # model version that made them ("v2026.06.15") and the day of the scores.
+    # Null where no feed scored its CVEs: "not known", never zero.
+    epss_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    epss_percentile: Mapped[float | None] = mapped_column(Float, nullable=True)
+    epss_model_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
+    epss_scored_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     # Set when no run saw this finding: a newer CVE feed was held against a
     # version RiftScope already had on record (a library of an app's newest
     # build, a banner the newest scan noted), with no request to the target
@@ -1274,10 +1302,28 @@ class Finding(TimestampMixin, Base):
 
     assignee: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[assignee_id])
 
+    @validates("cvss_vector")
+    def _version_of_vector(self, _key: str, vector: str) -> str:
+        """Whoever writes the vector, its version is written with it."""
+        self.cvss_version = cvss_version.declared(vector)[: cvss_version.MAX]
+        return vector
+
     @property
     def shown_title(self) -> str:
         """The title a reader is shown: a person's, where they gave one."""
         return self.title_override or self.title
+
+    @property
+    def cvss3_shown_vector(self) -> str:
+        """The vector beside ``cvss3_shown_score``."""
+        return self.person_cvss3_vector or self.cvss_vector
+
+    @property
+    def cvss3_shown_version(self) -> str:
+        """The CVSS version of that rating: 3.1 for a person's (the only one a
+        person can give, app/cvss31.py), else what the engine's vector
+        declares."""
+        return "3.1" if self.person_cvss3_vector else self.cvss_version
 
     @property
     def cvss3_shown_score(self) -> float:

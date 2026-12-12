@@ -36,6 +36,32 @@ built before versions were released is in `README.md`, *Build phases*.
   a self-hosted model at an address of their own
   (`RS_AI_PLANNING_BASE_URL`, `RS_AI_RUN_BASE_URL`, each with its
   `…_API_KEY`), whatever answers the other seats.
+- **A finding keeps the EPSS score and the catalogue entry it was rated
+  with.** EPSS used to be looked up each time a finding was shown, so
+  nothing recorded which score, of which model, stood behind a decision,
+  and only a scan's finding was held against CISA's catalogue of known
+  exploited vulnerabilities. A finding that names a CVE now stores the
+  EPSS score, its percentile, the model version and the day of the
+  scores, and, where the catalogue lists the CVE, the day CISA added it
+  and the version and release day of the catalogue that was read. They
+  are written when a scan stores a finding or sees it again, when a
+  person writes one or changes its CVEs, and when one is imported; so a
+  finding written by hand or imported is flagged "known exploited" too,
+  and its proposed priority is the band higher that the flag stands for.
+  Nothing is fetched: the data is the installed vulnerability feed's. A
+  feed that carries CISA's newer entry fields (`forensicTriage`) or EPSS
+  scores of model version 5 is read as before; a finding keeps nothing of
+  the new fields. The finding also stores which CVSS version its engine's
+  vector is written in (3.1, 3.0, or 2.0 or 4.0 where a source gave such
+  a vector). **On upgrade** (migration 0090, eight columns on
+  `findings`): findings that name a CVE are filled from the feed
+  installed at that moment, and left empty where it says nothing or none
+  is installed. A finding a person wrote or imported that names a listed
+  CVE is flagged then, and its priority goes one band up where it is
+  still the one RiftScope proposed; a priority a person chose stays, and
+  a scan's finding keeps its flag as its last scan left it. The pages,
+  reports and exports that show these values follow in this release
+  (`api/app/exploitation.py`).
 - **A finding says which check filed it, and in which version.** Every
   check of the scan engine is being entered in a registry that ships with
   the release (`api/app/scanning/check_registry.yaml`), each with an id, a

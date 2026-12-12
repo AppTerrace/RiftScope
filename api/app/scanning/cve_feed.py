@@ -658,6 +658,12 @@ def exploited(db) -> frozenset[str]:
     return known | table.listed() if table is not None else known
 
 
+def cve_ids(cve_field: str) -> list[str]:
+    """The CVE ids a finding's CVE field names (ids, however joined), upper
+    case, in the order they stand."""
+    return [c.upper() for c in _CVE_ID.findall(cve_field or "")]
+
+
 def names_exploited(cve_field: str, known: frozenset[str]) -> bool:
     """Whether a finding's CVE field (ids, however joined) names one of them."""
     if not known or not cve_field:
@@ -673,6 +679,35 @@ def names_exploited(cve_field: str, known: frozenset[str]) -> bool:
 # package; a v1 bundle has neither. Nothing here reaches the network: the data
 # comes with the package, on the package's schedule. Where it does not come at
 # all, what a finding says of EPSS is "not known" — never a score of zero.
+#
+# What the two publishers say of their own data (read 12 December 2026), and
+# what of it reaches this reader:
+#
+# - EPSS, https://www.first.org/epss/data: the daily file holds "three fields
+#   for every scored vulnerability: cve — the CVE identifier; epss — the EPSS
+#   score, a probability between 0 and 1; percentile — the proportion of all
+#   scored vulnerabilities with the same score or lower". "Files from this
+#   date forward [EPSS v2, 2022-02-04] include a header comment line (prefixed
+#   with #) stating the model version and publish date", and the versions so
+#   far are "EPSS v3 (v2023.03.01)", "EPSS v4 (v2025.03.14)" and "EPSS v5
+#   (v2026.06.15): started publishing 2026-06-15". The page does not spell the
+#   header line out; the Update Server's packer reads it
+#   (``#model_version:v2026.06.15,score_date:2026-11-27T12:00:25Z``) and hands
+#   both on in ``sources.json``: ``version`` is the model version, ``date``
+#   the day of the scores. A version 5 file has the same three fields, so a
+#   line here is read the same way whatever model made it, and the model
+#   version is kept as text, not compared with a list of known ones.
+# - CISA's catalogue,
+#   https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities_schema.json:
+#   ``catalogVersion`` ("Version of the known exploited vulnerabilities
+#   catalog"), ``dateReleased`` and, for each entry, ``dateAdded`` ("The date
+#   the vulnerability was added to the catalog in the format YYYY-MM-DD").
+#   The schema also has an entry field ``forensicTriage`` — "'Yes' if this
+#   vulnerability requires forensic triage per BOD 26-04; 'No' if forensic
+#   triage is not required per BOD 26-04" — which is not among the required
+#   ones. A finding keeps nothing of it, and a line that carries it, or any
+#   other key this reader does not know, is read as if it did not: the keys
+#   below are looked up by name and every other one is passed over.
 
 EXPLOITATION_FILE = "exploitation.jsonl"
 SOURCES_FILE = "sources.json"
@@ -721,8 +756,13 @@ class FeedSource:
     url: str = ""
 
 
+# The keys of a line that are read. A line may carry others (see above).
+LINE_KEYS = frozenset({"cve", "epss", "percentile", "kev", "kev_added"})
+
+
 def _line(rec: object) -> tuple[int, int] | None:
-    """(key, packed) of one exploitation line; None when it is not one."""
+    """(key, packed) of one exploitation line; None when it is not one. Only
+    ``LINE_KEYS`` are looked at."""
     if not isinstance(rec, dict) or not isinstance(rec.get("cve"), str):
         return None
     key = _cve_key(rec["cve"])
@@ -779,6 +819,13 @@ class Exploitation:
         """The day EPSS made the scores the feed carries."""
         src = self.source(EPSS_SOURCE)
         return src.on if src is not None else None
+
+    @property
+    def epss_model(self) -> str:
+        """The version of the EPSS model that made them ("v2026.06.15"), as
+        the feed names it; "" where it does not."""
+        src = self.source(EPSS_SOURCE)
+        return src.version if src is not None else ""
 
     def _packed_of(self, cve_id: str) -> int | None:
         key = _cve_key(cve_id)
@@ -842,6 +889,12 @@ def _sources_in(directory: str) -> tuple[FeedSource, ...]:
             doc = json.loads(fh.read(1024 * 1024))
     except (OSError, ValueError, RecursionError):
         return ()
+    return _sources_of(doc)
+
+
+def _sources_of(doc: object) -> tuple[FeedSource, ...]:
+    """The sources a parsed ``sources.json`` names. Keys this reader does not
+    know are passed over, on the file and on each source."""
     listed = doc.get("sources") if isinstance(doc, dict) else None
     out: list[FeedSource] = []
     for src in listed if isinstance(listed, list) else []:

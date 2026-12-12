@@ -1,0 +1,27 @@
+{
+  "format": "riftscope-vulnerability-feed/1",
+  "built_at": "2026-12-11T02:00:00+00:00",
+  "sources": [
+    {
+      "id": "cisa-kev",
+      "name": "Known Exploited Vulnerabilities Catalog",
+      "licence": "CC0-1.0",
+      "url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+      "date": "2026-12-10",
+      "version": "2026.12.10",
+      "released": "2026-12-10T15:01:22.000Z",
+      "entry_fields": ["forensicTriage", "knownRansomwareCampaignUse"],
+      "entries": 4
+    },
+    {
+      "id": "first-epss",
+      "name": "Exploit Prediction Scoring System (EPSS)",
+      "licence": "Free to use; attribution requested",
+      "url": "https://epss.empiricalsecurity.com/epss_scores-2026-12-10.csv.gz",
+      "date": "2026-12-10",
+      "version": "v2026.06.15",
+      "model": "EPSS v5",
+      "entries": 4
+    }
+  ]
+}

@@ -52,6 +52,7 @@ from sqlalchemy.orm import Session
 from app import (
     audit,
     evidence_integrity,
+    exploitation,
     mappings,
     signoff,
     suppressions,
@@ -4644,8 +4645,9 @@ def upsert_findings(
     hit: list[Finding] = []
     events: list[dict] = []
     now = datetime.now(UTC)
-    # The CVEs known to be exploited, by the feed in use (read once a store).
-    known_exploited = cve_feed.exploited(db)
+    # What the feed in use says of exploitation: the CVEs known to be
+    # exploited, and EPSS (read once a store; app/exploitation.py).
+    feed = exploitation.feed(db)
     # What this store may still keep of requests and answers, in all.
     proof_room = exchanges.MAX_PER_SCAN
 
@@ -4674,7 +4676,9 @@ def upsert_findings(
         owed: list[dict] = []
         suppressed = suggested = was_reopened = False
         filed_as = (existing.cwe, existing.owasp_category) if existing is not None else None
-        exploited = cve_feed.names_exploited(n.cve, known_exploited)
+        # The CVEs it will name once stored: this run's, else the ones on file.
+        named = existing.cve if existing is not None else None
+        exploited = feed.of(n.cve or named or "").exploited
         try:
             with db.begin_nested():
                 if existing is None:
@@ -4741,6 +4745,8 @@ def upsert_findings(
                         events=owed,
                         exploited=exploited,
                     )
+                # The day added, the catalogue and EPSS, beside the flag.
+                feed.keep(finding, was=named)
                 db.flush()
                 if n.proof or n.screenshot:
                     proof_room = _keep_proof(db, finding, n, scan_id, proof_room)

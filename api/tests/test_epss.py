@@ -14,6 +14,7 @@ import io
 import json
 import uuid
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -170,6 +171,123 @@ def test_data_older_than_the_stated_age_says_how_old_it_is(tmp_path) -> None:
     assert not cve_feed.epss_view(table, "CVE-2021-44228", edge).stale
     old = cve_feed.epss_view(table, "CVE-2021-44228", edge + timedelta(days=15))
     assert old.stale and old.age_days == cve_feed.EPSS_STALE_DAYS + 15
+
+
+# ── Kept on the finding, as it stood when the finding was stored ─────────────
+
+NEWER = Path(__file__).parent / "fixtures" / "vuln_feed"
+
+
+def test_scores_of_model_version_5_are_read_with_their_model_and_day() -> None:
+    """FIRST: "EPSS v5 (v2026.06.15): started publishing 2026-06-15"; its file
+    has the three fields every version's has (https://www.first.org/epss/data).
+    The feed names the model in ``sources.json``, and a score is kept with
+    it."""
+    table = cve_feed.exploitation_in(str(NEWER / cve_feed.EXPLOITATION_FILE))
+    assert table is not None and table.skipped == 0
+    assert (table.epss_model, table.epss_date) == ("v2026.06.15", date(2026, 12, 10))
+    scored = table.epss("CVE-2021-44228")
+    assert (scored.score, scored.percentile) == (0.94358, 0.99955)
+    # A model this reader has never heard of is kept as the feed names it.
+    later = json.loads((NEWER / cve_feed.SOURCES_FILE).read_text())
+    later["sources"][1]["version"] = "v2028.01.01"
+    assert cve_feed.Exploitation([], cve_feed._sources_of(later)).epss_model == "v2028.01.01"
+    # No sources file: scores, with no model and no day claimed.
+    assert cve_feed.Exploitation([], ()).epss_model == ""
+
+
+def _kept(f: Finding) -> tuple:
+    return (f.epss_score, f.epss_percentile, f.epss_model_version, f.epss_scored_on)
+
+
+def _use(monkeypatch, table) -> None:
+    monkeypatch.setattr(cve_feed, "exploitation", lambda db: table)
+    monkeypatch.setattr(
+        cve_feed, "exploited", lambda db: table.listed() if table is not None else frozenset()
+    )
+
+
+def _scan_stores(db, target, cve: str) -> Finding:
+    from app.scanning.normalize import RawFinding, normalize
+    from app.scanning.runner import upsert_findings
+
+    raw = RawFinding(
+        title="Known-vulnerable JavaScript library: jQuery 3.4.1",
+        description="d",
+        severity=Severity.MEDIUM,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-1395",
+        owasp_category="A06:2021",
+        cvss_vector="",
+        endpoint="/",
+        cve=cve,
+    )
+    upsert_findings(
+        db,
+        project_id=target.project_id,
+        target_id=target.id,
+        findings=[normalize(raw, str(target.id))],
+    )
+    db.commit()
+    return db.query(Finding).filter(Finding.target_id == target.id).one()
+
+
+def test_a_scan_keeps_the_score_with_its_model_and_day(db, make_target, monkeypatch) -> None:
+    newer = cve_feed.exploitation_in(str(NEWER / cve_feed.EXPLOITATION_FILE))
+    _use(monkeypatch, newer)
+    target = make_target(ready=True)
+    stored = _scan_stores(db, target, "CVE-2020-11022")
+    as_stored = (0.31007, 0.96512, "v2026.06.15", date(2026, 12, 10))
+    assert _kept(stored) == as_stored
+    # EPSS changes neither the rating nor the priority.
+    assert (stored.severity, stored.known_exploited) == (Severity.MEDIUM, False)
+
+    # The next run finds a feed that scores nothing: what was kept for these
+    # CVEs stays, and says its own day.
+    _use(monkeypatch, None)
+    assert _kept(_scan_stores(db, target, "CVE-2020-11022")) == as_stored
+
+    # A later feed scores it again: the newer score, model and day are kept.
+    later = cve_feed.Exploitation(
+        [cve_feed._line({"cve": "CVE-2020-11022", "epss": 0.4, "percentile": 0.97})],
+        (cve_feed.FeedSource("first-epss", "EPSS", "", date(2027, 1, 5), "v2027.01.01"),),
+    )
+    _use(monkeypatch, later)
+    assert _kept(_scan_stores(db, target, "CVE-2020-11022")) == (
+        0.4,
+        0.97,
+        "v2027.01.01",
+        date(2027, 1, 5),
+    )
+
+
+def test_a_score_kept_for_other_cves_is_not_left_on_the_finding(
+    client, db, make_user, login, make_target, monkeypatch
+) -> None:
+    _use(monkeypatch, cve_feed.exploitation_in(str(NEWER / cve_feed.EXPLOITATION_FILE)))
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER))
+    made = client.post(
+        f"/api/targets/{target.id}/findings",
+        json={"title": "jQuery 3.4.1", "severity": "medium", "cve": "CVE-2020-11022"},
+    )
+    assert made.status_code == 201, made.text
+    written = db.get(Finding, made.json()["id"])
+    assert _kept(written) == (0.31007, 0.96512, "v2026.06.15", date(2026, 12, 10))
+    # The person names a CVE the feed does not score: the other CVE's score
+    # is not this one's.
+    edit = f"/api/findings/{written.id}/text"
+    assert client.patch(edit, json={"cve": "CVE-2023-0001"}).status_code == 200
+    db.refresh(written)
+    assert _kept(written) == (None, None, "", None)
+    # And one it scores.
+    assert client.patch(edit, json={"cve": "CVE-2021-44228"}).status_code == 200
+    db.refresh(written)
+    assert _kept(written) == (0.94358, 0.99955, "v2026.06.15", date(2026, 12, 10))
+    # No CVE at all: nothing is kept.
+    assert client.patch(edit, json={"cve": ""}).status_code == 200
+    db.refresh(written)
+    assert _kept(written) == (None, None, "", None)
 
 
 # ── Installed with the cve-db package, shown on the finding ──────────────────

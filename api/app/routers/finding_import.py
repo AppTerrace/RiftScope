@@ -31,6 +31,7 @@ from sqlalchemy import and_, or_, select
 from app import (
     audit,
     evidence_integrity,
+    exploitation,
     finding_text,
     imports,
     mappings,
@@ -210,6 +211,8 @@ def _import(
         ],
     )
     other_hosts: Counter[str] = Counter()
+    # What the feed in use says of exploitation, read once for the file.
+    feed = exploitation.feed(db)
 
     def example(kept: list[ImportExampleOut], item: Item, **more: object) -> None:
         if len(kept) < MAX_EXAMPLES:
@@ -240,6 +243,9 @@ def _import(
             example(out.already_known_examples, item, finding_id=known.id)
             continue
         finding = _new_finding(target, item, endpoint, tool, actor)
+        # As a scan's finding: flagged where the feed in use lists one of its
+        # CVEs, with the day added, the catalogue and EPSS.
+        feed.keep(finding)
         db.add(finding)
         db.flush()
         _keep_exchanges(db, finding, item, tool)

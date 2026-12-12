@@ -20,7 +20,16 @@ from fastapi import status as http
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 
-from app import attachments, audit, cvss31, finding_text, mappings, signoff, triage
+from app import (
+    attachments,
+    audit,
+    cvss31,
+    exploitation,
+    finding_text,
+    mappings,
+    signoff,
+    triage,
+)
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import content_disposition
 from app.enums import Severity
@@ -137,6 +146,7 @@ def edit_finding_text(
 
     before: dict[str, Any] = {}
     after: dict[str, Any] = {}
+    named = finding.cve
     for name, value in values.items():
         old = getattr(finding, name)
         if old == value:
@@ -149,6 +159,10 @@ def edit_finding_text(
             setattr(finding, name, value)
     if not after:
         return finding_out(finding)
+    if "cve" in after:
+        # Other CVEs: what the feed in use says of them is kept with them
+        # (app/exploitation.py).
+        exploitation.feed(db).keep(finding, was=named)
     # Its evidence text or its steps may be what stands behind it.
     signoff.refresh(db, [finding])
     audit.record(
