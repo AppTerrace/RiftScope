@@ -447,7 +447,7 @@ def _round_designer(case: Case) -> AgentInput:
         "destructive_authorized": situation.destructive,
         "families": [
             {
-                "key": f.key,
+                "family": f.key,
                 "title": f.title,
                 "does": f.does,
                 "both_keys": f.both_keys,
@@ -458,7 +458,7 @@ def _round_designer(case: Case) -> AgentInput:
             }
             for f in candidates.values()
         ],
-        "not_available": [{"key": key, "why": why} for key, why in not_available.items()],
+        "not_available": [{"family": key, "why": why} for key, why in not_available.items()],
         "pages_found": int(b.get("pages_total") or len(known_pages)),
         "pages_shown": len(pages),
         "forms_found": int(b.get("forms_total") or len(found_forms)),

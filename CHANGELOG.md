@@ -1999,6 +1999,19 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ### Fixed
 
+- **The round designer could not propose most of the families of tests that
+  change state.** The facts a model is sent named each family under a field
+  the masking of secrets reads as a key, so the longer names (SQL injection,
+  command injection, file upload, API access control, network services and
+  two more) reached the model masked, and a model cannot propose what it was
+  never shown. The built-in form was not affected. The field has another
+  name now and a test holds every family's name to reaching a model as it
+  is. Found by the new AI evaluation suite.
+- **The one-time mark around untrusted text in a prompt was now and then
+  masked as a telephone number** on its way to a model (about one prompt in
+  ten thousand). The marks still matched each other and nothing was seen to
+  break; the mark is now drawn from letters, which nothing masks.
+
 - **A report in Indonesian named Bank Indonesia's payment rules without one
   of them.** The framework's Indonesian name left out PADG 32/2025, which
   its English name and its catalogue cite, so the two languages of the

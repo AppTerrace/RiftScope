@@ -321,7 +321,8 @@ def test_the_baseline_command_writes_the_run_the_gate_is_held_against(capsys, tm
     assert [(r["id"], r["passed"]) for r in made["cases"]] == [
         (r["id"], r["passed"]) for r in stored["cases"]
     ]
-    assert made["label"] == stored["label"] and made["prompt_versions"] == {}
+    assert made["label"] == stored["label"]
+    assert made["prompt_versions"] == stored["prompt_versions"] != {}
 
 
 def _closed_port() -> int:

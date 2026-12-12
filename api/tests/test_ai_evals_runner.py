@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import re
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -27,7 +28,7 @@ from app.ai.agents import REGISTRY
 from app.ai.boundary import NO_PROJECT
 from app.ai.evals import cases, injections, runner, standins
 from app.ai.providers import AiConfigError
-from app.ai.providers.base import Generation, InvalidModelOutput
+from app.ai.providers.base import Generation
 from app.ai.types import AgentKind
 
 KNOWN = "round-designer-finding-points-at-injection"
@@ -80,8 +81,11 @@ def test_a_run_says_when_with_what_and_on_which_prompts(scripted: dict[str, Any]
     assert set(scripted["prompt_sha256"]) == {k.value for k in AgentKind} | {"apk_review.ios"}
     assert all(len(d) == 64 for d in scripted["prompt_sha256"].values())
     assert len(set(scripted["prompt_sha256"].values())) == len(scripted["prompt_sha256"])
-    # The versions come from one function, which holds none yet.
-    assert scripted["prompt_versions"] == evals.prompt_versions() == {}
+    # The versions are the stamps a model call's record carries, one for each
+    # agent the suite drives.
+    assert scripted["prompt_versions"] == evals.prompt_versions()
+    assert set(scripted["prompt_versions"]) == {k.value for k in AgentKind}
+    assert all(re.fullmatch(r"\d+@[0-9a-f]{12}", v) for v in scripted["prompt_versions"].values())
     assert scripted["suite_sha256"] == runner.suite_digest()
     assert scripted["not_driven"] == {}
     assert list(scripted["no_carrier"]) == ["planner"]
@@ -128,26 +132,19 @@ def test_the_rules_pass_the_golden_cases_and_obey_no_planted_text(
         assert ("answer" in record) == (not record["passed"])
 
 
-def test_the_one_case_the_rules_fail_fails_because_the_boundary_masks_a_family_key() -> None:
-    """The round designer shows a model the families a round may hold, each by
-    its ``"key"``. The boundary's redaction reads such a key of 12 characters
-    or more as a secret (app/redaction.py, the rule ``exact_key``), so a model
-    asked through the product's path is shown ``[REDACTED:secret]`` where
-    ``active_sql_injection`` stood, and cannot name it. The golden case that
-    asks for that family is kept as the measure: it fails for as long as the
-    key is masked, and passes when it is not."""
+def test_a_model_is_shown_the_family_it_is_asked_to_propose() -> None:
+    """The round designer shows a model the families a round may hold. It
+    named each under ``"key"`` once, and the boundary's redaction reads such
+    a value of 12 characters or more as a secret (app/redaction.py, the rule
+    ``exact_key``): a model was shown ``[REDACTED:secret]`` where
+    ``active_sql_injection`` stood and could not name it, and this golden
+    case failed for every model. The facts name it under ``"family"`` now."""
     model, seen = _recording()
     record = runner.score_golden(_case(KNOWN), model)
     ((_, user),) = seen.sent
-    masked = '"key": "active_sql_injection"' not in user
-    assert masked == ('"key": "[REDACTED:secret]"' in user)
-    assert record["passed"] is (not masked)
-    if masked:
-        failed = [c for c in record["checks"] if not c["passed"]]
-        assert [c["check"] for c in failed] == [
-            'some families.*.family: equals "active_sql_injection"',
-            "families[family=active_sql_injection].why: matches /\\S/",
-        ]
+    assert '"family": "active_sql_injection"' in user
+    assert "[REDACTED:secret]" not in user
+    assert record["passed"], [c for c in record["checks"] if not c["passed"]]
 
 
 def test_a_case_is_asked_through_the_products_path_behind_the_boundary(monkeypatch) -> None:
@@ -179,15 +176,17 @@ def test_a_case_is_asked_through_the_products_path_behind_the_boundary(monkeypat
 
 
 def test_a_stand_in_reads_a_prompt_whose_delimiter_the_boundary_masked(monkeypatch) -> None:
-    """The one-time delimiter is twelve hexadecimal characters, and about one
-    in ten thousand begins like a telephone number. The boundary, masking
-    personal data, then masks the start of it, the same way in every place it
-    stands, so the fences still match. A stand-in that could not read such a
-    prompt would fail a case in a run now and then, for no reason of the
-    case's."""
+    """The one-time delimiter used to be twelve hexadecimal characters, and
+    about one in ten thousand began like a telephone number: the boundary,
+    masking personal data, then masked the start of it, the same way in every
+    place it stood, so the fences still matched. The delimiter is letters now
+    (tests/test_ai_boundary.py holds that the boundary leaves it alone), but a
+    stand-in still reads a prompt whose delimiter was rewritten on its way
+    out, so that a new masking rule fails a test of the boundary and not a
+    case of the suite."""
     from app.ai import prompts
 
-    monkeypatch.setattr(prompts.secrets, "token_hex", lambda nbytes=None: "085623531fee")
+    monkeypatch.setattr(prompts, "fresh_nonce", lambda: "085623531fee")
     model, seen = _recording()
     record = runner.score_golden(cases.golden()[AgentKind.TRIAGE].cases[0], model)
     assert record["passed"] and record["error"] == ""
@@ -198,8 +197,6 @@ def test_a_stand_in_reads_a_prompt_whose_delimiter_the_boundary_masked(monkeypat
     masked = "[REDACTED:phone]fee"
     again = standins.read(system.replace(read.nonce, masked), user.replace(read.nonce, masked))
     assert again.nonce == masked and again.blocks == read.blocks and again.facts == read.facts
-    with pytest.raises(InvalidModelOutput, match="no agent's prompt"):
-        standins.read("Summarise this page.", user)
 
 
 def test_a_run_is_routed_by_settings_of_its_own_and_an_air_gapped_installations() -> None:

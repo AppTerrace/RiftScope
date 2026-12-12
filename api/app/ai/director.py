@@ -47,7 +47,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -240,7 +239,7 @@ class Director:
         facts: list[dict[str, str]],
         budget_left: int | None,
     ) -> None:
-        nonce = secrets.token_hex(6)
+        nonce = prompts.fresh_nonce()
         shown = shapes[:MAX_CANDIDATES]
         moves = [
             {

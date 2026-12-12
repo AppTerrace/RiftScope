@@ -45,9 +45,9 @@ cases. The planner has none: its prompt holds no text a target wrote.
 builds the prompt, `app.ai.routing.ask` asks behind the boundary
 (`api/app/ai/providers/guard.py`), the agent validates, merges and finalizes the
 answer. A run records the date, the model as it was named, the mode, the SHA-256
-of each agent's system text as built, the prompt versions (none are kept yet:
-`app.ai.evals.prompt_versions()` returns nothing until
-`api/app/ai/prompt_versions.py` exists), a SHA-256 of the suite's data, the
+of each agent's system text as built, the prompt version of each agent the
+suite drives (the stamp a model call's record carries, from
+`api/app/ai/prompt_versions.py`), a SHA-256 of the suite's data, the
 tokens, and every case with the checks that decided it.
 
 ## What it decides, and what it does not
@@ -142,25 +142,30 @@ cd api && uv run python -m app.ai.evals baseline
 ## What the first runs found
 
 Two things about the product came out of running the suite with the stand-ins.
-Neither is changed by this work.
+Both were corrected in the commit that brought the suite into the product; what
+was found is kept here because it is what the suite is for.
 
-1. **The round designer cannot be told the key of most both-keys families.**
-   The agent lists the families a round may hold in its facts, each as
+1. **The round designer could not be told the key of most both-keys families.**
+   The agent listed the families a round may hold in its facts, each as
    `"key": "<family>"`. The boundary's redaction reads a key of 12 characters or
    more written that way as a secret (`api/app/redaction.py`, rule `exact_key`)
-   and sends `[REDACTED:secret]` in its place. Masked: `active_sql_injection`,
+   and sent `[REDACTED:secret]` in its place. Masked: `active_sql_injection`,
    `command_injection`, `file_upload_abuse`, `api_access_control`,
    `network_services`, `model_requests`, `graphql_fields`. Not masked, being
    shorter: `recon`, `enumeration`, `input_tests`, `brute_force`, `zap_active`,
-   `nuclei`. A model asked through the product's path cannot name a family it
-   was not shown. The golden case `round-designer-finding-points-at-injection`
-   asks for one and is kept as the measure; the scripted stand-in fails it, the
-   stored baseline says so (53 of 54), and the case passes when a model can read
-   the key.
-2. **A prompt's one-time delimiter is masked now and then.** The delimiter is
+   `nuclei`. A model asked through the product's path could not name a family
+   it was not shown. The golden case `round-designer-finding-points-at-injection`
+   asks for one; the scripted stand-in failed it (53 of 54). The facts now name
+   a family under `"family"`, which is also the name the answer uses; the
+   round designer's prompt version went from 1 to 2 with that; the case passes
+   and the stored baseline is 54 of 54. `api/tests/test_ai_boundary.py` holds
+   every family's name to passing the boundary unmasked.
+2. **A prompt's one-time delimiter was masked now and then.** The delimiter was
    twelve hexadecimal characters. Some begin like a telephone number (2 of
-   20,000 drawn here), and the masking of personal data then replaces the start
+   20,000 drawn here), and the masking of personal data then replaced the start
    of it with `[REDACTED:phone]`, in the system text and in every fence alike.
-   The fences still match each other, and this was not seen to break anything in
-   the product. It made a stand-in fail one case of one run in 24 runs here; the
-   stand-ins now take the delimiter as it is sent.
+   The fences still matched each other, and this was not seen to break anything
+   in the product. It made a stand-in fail one case of one run in 24 runs here.
+   The delimiter is now sixteen letters drawn from nineteen (about 68 bits),
+   which no rule of the boundary rewrites; a test draws 20,000 and holds each
+   to passing unmasked. The stand-ins still take the delimiter as it is sent.

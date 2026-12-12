@@ -45,7 +45,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -292,7 +291,7 @@ class Composer:
         self, session: composed.Session, case: composed.Case, taken: list[composed.Step]
     ) -> tuple[str, str]:
         """(system, user) for the next step of ``case``."""
-        nonce = secrets.token_hex(6)
+        nonce = prompts.fresh_nonce()
         mask = self._masked
         listed = [
             {

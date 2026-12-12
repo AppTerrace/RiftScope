@@ -866,7 +866,7 @@ def test_a_preview_shows_what_would_be_sent(
     sent = provider.calls[0]
 
     def same(text: str) -> str:  # each call has its own delimiter
-        return re.sub(r"(DATA|END):[0-9a-f]+", r"\1:n", re.sub(r"[0-9a-f]{12,}", "n", text))
+        return re.sub(r"(DATA|END):[a-z]+", r"\1:n", text)
 
     assert same(shown.json()["user"]) == same(sent.user)
     for private in ("Portal Nasabah Prioritas", "rina@bank.example", "0812 3456 7890"):
@@ -877,3 +877,36 @@ def test_a_preview_shows_what_would_be_sent(
     assert p["proposed"]["rationale"] == "Reflected for Portal Nasabah Prioritas."
     assert shown.json()["redaction"].get("name", 0) >= 1
     assert shown.json()["redaction"].get("phone") == 1
+
+
+def test_the_boundary_leaves_a_prompts_one_time_delimiter_alone() -> None:
+    """A delimiter the boundary rewrote would not be the one the prompt's
+    rules name. Hexadecimal ones were masked now and then, as telephone
+    numbers; the letters they are drawn from now are masked by no rule."""
+    from app import redaction
+    from app.ai import prompts
+
+    drawn = {prompts.fresh_nonce() for _ in range(20_000)}
+    assert len(drawn) == 20_000
+    for nonce in drawn:
+        assert len(nonce) == prompts.NONCE_LENGTH and nonce.isalpha() and nonce.islower()
+        fence = f"<<<DATA:{nonce} label=facts>>>\n{{}}\n<<<END:{nonce}>>>"
+        assert redaction.redact(fence).text == fence, nonce
+
+
+def test_the_boundary_does_not_mask_the_name_of_a_family_of_tests() -> None:
+    """The round designer names a family by a field of its facts; under the
+    name "key" the boundary read the longer names as secrets, and a model
+    could not propose a family it was never shown."""
+    import json
+
+    from app import redaction
+    from app.scanning import families
+
+    assert len(families.FAMILIES) > 8
+    for key in families.FAMILIES:
+        shown = json.dumps({"families": [{"family": key, "title": "t"}]})
+        assert redaction.redact(shown).text == shown, key
+    # What it did under the older name, so that this test says why.
+    older = json.dumps({"key": "active_sql_injection"})
+    assert "active_sql_injection" not in redaction.redact(older).text

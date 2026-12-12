@@ -102,11 +102,26 @@ class Prompt:
     fixed: int = 0
 
 
+# Letters only, and none that reads as a word: a delimiter of hexadecimal
+# digits is now and then all digits, which the boundary reads as a telephone
+# number and masks in what a model is sent (2 of 20,000 draws, measured). The
+# fences still matched then, since every one was masked alike, but a mark that
+# is rewritten on its way out is not the mark the prompt's rules name.
+_NONCE_LETTERS = "bcdfghjkmnpqrstvwxz"
+NONCE_LENGTH = 16
+
+
+def fresh_nonce() -> str:
+    """A one-time mark for a prompt's fences: unguessable (about 68 bits) and
+    of a shape no redaction rule rewrites."""
+    return "".join(secrets.choice(_NONCE_LETTERS) for _ in range(NONCE_LENGTH))
+
+
 class PromptBuilder:
     """Accumulates a human-authored task plus fenced untrusted-data blocks."""
 
     def __init__(self, task_instructions: str) -> None:
-        self._nonce = secrets.token_hex(6)
+        self._nonce = fresh_nonce()
         self._task = task_instructions
         self._blocks: list[str] = []
 

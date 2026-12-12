@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import logging
 import re
-import secrets
 import threading
 import uuid
 from collections.abc import Callable
@@ -209,7 +208,7 @@ def prompt_for(filename: str, title: str, page: int, text: str) -> tuple[str, st
     """(system, user, how much of the system text never changes) for one
     section. The section — the document's name and the section's title with
     it, which the customer wrote too — is fenced as data."""
-    nonce = secrets.token_hex(6)
+    nonce = prompts.fresh_nonce()
     system, fixed = prompts.split_system(RULES, nonce)
     where = f"{title}" + (f" (page {page})" if page else "")
     user = "\n\n".join(

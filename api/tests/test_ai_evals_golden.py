@@ -121,8 +121,8 @@ def test_what_the_product_computes_is_computed_and_not_copied() -> None:
         frameworks=compliance.chosen(one.context["frameworks"]),
     )
     first_round = cases.gathered(sets[AgentKind.ROUND_DESIGNER].case("round-designer-first-round"))
-    offered = {f["key"] for f in first_round.context["families"]}
-    refused = {f["key"] for f in first_round.context["not_available"]}
+    offered = {f["family"] for f in first_round.context["families"]}
+    refused = {f["family"] for f in first_round.context["not_available"]}
     assert offered | refused == set(families.FAMILIES) and not offered & refused
     assert families.RECON in offered
 

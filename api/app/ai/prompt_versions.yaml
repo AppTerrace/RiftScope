@@ -12,7 +12,7 @@ apiVersion: defs.riftscope/v1
 kind: PromptVersions
 prompts:
   design_brief: {version: "1", sha256: 78849cfdd70ae4461de0bc34bcb69282ef149eaafbb09a5cae8919f7d2b90861}
-  round_designer: {version: "1", sha256: d3d488ac520bec82b9603e28092c6e555e7ec934d362ad2ccca8ab9eb591848a}
+  round_designer: {version: "2", sha256: 62975d48f10232ab7cde10c14cfd6672ed5af88f2ebb3de543b813ef136ba4d6}
   planner: {version: "1", sha256: e98942962b2a3a088bbe1d85e4c9678f47a3d47f6e974f427f81c77473d5fea3}
   input_tests: {version: "1", sha256: 21dfe8c5714d12df4cc6af758b701feb85d299ade9a35f8800c97840dd15dc59}
   composer_again: {version: "1", sha256: 4b779e78d7a11a8791c8ea67c73f83db1e6f4c946c70d72eea840c6b57feb693}

@@ -34,10 +34,11 @@ from app.ai.providers.base import AiMode, Generation, InvalidModelOutput, Provid
 from app.ai.types import AgentKind
 
 # The delimiter as the stand-in is sent it, which is not always as the prompt
-# was built with it: the boundary masks what it reads as personal data, and
-# about one delimiter in ten thousand begins like a telephone number
-# ("0856…" becomes "[REDACTED:phone]…"). It is masked the same way in every
-# place it stands, so the fences still match each other.
+# was built with it: the boundary masks what it reads as personal data. When
+# the delimiter was hexadecimal, about one in ten thousand began like a
+# telephone number ("0856…" became "[REDACTED:phone]…"), masked the same way
+# in every place it stood, so the fences still matched each other. It is
+# letters now and passes unmasked; the stand-in still reads it as sent.
 _NONCE = re.compile(r"The delimiter of this call is (\S{6,64}?)\.(?=\s|$)")
 _ZERO = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
 
@@ -540,7 +541,7 @@ def _round_designer(seen: Seen) -> dict[str, Any]:
     )
     chosen = []
     for family in seen.facts.get("families") or []:
-        key = str(family.get("key"))
+        key = str(family.get("family"))
         if family.get("done") or int(family.get("tries") or 0) >= 2:
             continue
         if family.get("both_keys"):

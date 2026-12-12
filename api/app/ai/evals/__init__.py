@@ -31,15 +31,16 @@ from __future__ import annotations
 
 
 def prompt_versions() -> dict[str, str]:
-    """The version of each agent's prompt, by agent kind, as a run records it.
+    """The version of each agent's prompt, by agent kind, as a run records it:
+    the stamp a model call's record carries (``<version>@<start of the
+    instructions' SHA-256>``, app/ai/prompt_versions.py), for the agents the
+    suite drives. A run also keeps the SHA-256 of each agent's built system
+    text (:func:`app.ai.evals.runner.prompt_digests`)."""
+    from app.ai import prompt_versions as versions
+    from app.ai.types import AgentKind
 
-    Empty for now: the versions are kept by app/ai/prompt_versions.py, which is
-    being written beside this package. A run tells two prompts apart all the
-    same, by the SHA-256 of each agent's built system text
-    (:func:`app.ai.evals.runner.prompt_digests`).
-    """
-    # wired to app/ai/prompt_versions.py on integration
-    return {}
+    agents = {kind.value for kind in AgentKind}
+    return {role: stamp for role, stamp in versions.stamps().items() if role in agents}
 
 
 __all__ = ["prompt_versions"]

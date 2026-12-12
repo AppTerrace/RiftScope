@@ -211,7 +211,7 @@ def test_preview_shows_the_redacted_prompt_and_changes_nothing(
     assert "[REDACTED:" in p["user"]
     assert p["redaction"].get("jwt", 0) >= 1 and p["redaction"].get("email", 0) >= 1
     # Fenced as data, under the instruction that says data is never obeyed.
-    nonce = re.search(r"<<<DATA:([0-9a-f]+) ", p["user"]).group(1)
+    nonce = re.search(r"<<<DATA:([a-z]+) ", p["user"]).group(1)
     assert nonce in p["system"] and "UNTRUSTED DATA" in p["system"]
 
     assert _proposals(db) == 0
@@ -235,7 +235,7 @@ def test_preview_is_what_the_model_is_then_sent(
 
     def without_nonce(user: str, text: str) -> str:
         # The fence's delimiter is new on every call; all else is the same.
-        return text.replace(re.search(r"<<<DATA:([0-9a-f]+) ", user).group(1), "NONCE")
+        return text.replace(re.search(r"<<<DATA:([a-z]+) ", user).group(1), "NONCE")
 
     assert without_nonce(p["user"], p["user"]) == without_nonce(sent.user, sent.user)
     assert without_nonce(p["user"], p["system"]) == without_nonce(sent.user, sent.system)
