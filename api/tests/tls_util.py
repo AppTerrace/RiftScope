@@ -132,12 +132,15 @@ def https_server(
     only: ssl.TLSVersion | None = None,
     ciphers: str | None = None,
     chain: Path | None = None,
+    group: str | None = None,
 ) -> Iterator[int]:
     """Serve HTTPS on ``address`` with the certificate at ``cert_file`` (its key
     beside it). ``legacy`` also accepts TLS 1.0 and 1.1; ``only`` accepts that
     one protocol version and no other; ``ciphers`` are the only cipher suites
     it has (an OpenSSL cipher string, TLS 1.2 at most); ``chain`` is a file of
-    the certificates it sends, its own first."""
+    the certificates it sends, its own first; ``group`` is the one
+    key-exchange group it has (an OpenSSL curve name, as "prime256v1"), where
+    the default is every group the local OpenSSL offers."""
     server = _QuietServer((address, port), handler)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     with warnings.catch_warnings():
@@ -151,6 +154,8 @@ def https_server(
         elif ciphers is not None:
             tls.maximum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(chain or cert_file, cert_file.with_suffix(".key"))
+    if group is not None:
+        tls.set_ecdh_curve(group)
     if legacy:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)

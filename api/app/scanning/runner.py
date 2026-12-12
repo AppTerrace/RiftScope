@@ -51,6 +51,7 @@ from sqlalchemy.orm import Session
 
 from app import (
     audit,
+    crypto_inventory,
     evidence_integrity,
     exploitation,
     mappings,
@@ -4016,6 +4017,10 @@ def _run_scan(
             # The hosts discovery found: the ones whose services were asked,
             # which is what "no longer observed" may be said about.
             coverage[tc.value]["hosts"] = list(check_ctx.discovered.get("live", []))
+        if (algorithms := check_ctx.crypto.of(tc.value)) is not None:
+            # The public-key algorithms the check saw, for the report's
+            # cryptographic inventory (app/crypto_inventory.py). Not findings.
+            coverage[tc.value][crypto_inventory.KEPT_UNDER] = algorithms
         if not_there and tc not in checks.HOST_LEVEL_CHECKS:
             coverage[tc.value]["functions_not_there"] = sorted(not_there)
         if templated and tc not in checks.HOST_LEVEL_CHECKS:

@@ -59,7 +59,7 @@ import urllib.request
 import warnings
 import zlib
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
@@ -68,7 +68,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 from app.config import get_settings
 from app.enums import TargetAuthKind
 from app.logquiet import quiet_http_libraries
-from app.scanning import exchanges
+from app.scanning import exchanges, tls_groups
 from app.scanning import signing as request_signing
 from app.scanning.actions import action_word
 from app.scanning.auth import (
@@ -616,6 +616,13 @@ Sender = Callable[
 # (host, port, vetted ips, timeout, verify, version) -> TlsHandshake. Production
 # uses :func:`pinned_tls_handshake`; tests inject a fake.
 TlsSender = Callable[[str, int, list[str], float, bool, str | None], TlsHandshake]
+# (host, port, vetted ips, timeout, groups, server name) -> GroupAnswer.
+# Production uses :func:`app.scanning.tls_groups.ask`; tests inject a fake.
+TlsGroupSender = Callable[
+    [str, int, Sequence[str], float, Sequence[int], str | None], tls_groups.GroupAnswer
+]
+# The request log's name for a ClientHello that asks which group a server picks.
+TLS_GROUPS = "TLS-GROUPS"
 
 
 def _is_ip_literal(host: str) -> bool:
@@ -1600,6 +1607,7 @@ class ScopedHttpClient:
         tls_sender: TlsSender | None = None,
         keep_connections: bool = False,
         tcp_sender: TcpSender | None = None,
+        tls_group_sender: TlsGroupSender | None = None,
         max_seconds: float = 0,
         unanswered_in_a_row: int = UNANSWERED_IN_A_ROW,
         clock: Callable[[], float] = time.monotonic,
@@ -1683,6 +1691,8 @@ class ScopedHttpClient:
         self.tls_sender = tls_sender
         # None = the built-in connection attempt, to the vetted address.
         self.tcp_sender = tcp_sender
+        # None = the built-in ClientHello, to the vetted address.
+        self.tls_group_sender = tls_group_sender
         # TCP connection attempts made by sweeps. They have a bound of their
         # own (hosts times ports, in the plan) and are not counted against
         # ``max_requests``, which is about requests.
@@ -3374,6 +3384,77 @@ class ScopedHttpClient:
                 )
             )
         return result
+
+    def tls_group_probe(
+        self, url: str, groups: Sequence[int], *, address: str | None = None
+    ) -> tls_groups.GroupAnswer:
+        """Ask the host and port of ``url`` which of ``groups`` (TLS
+        key-exchange groups, by code point) it picks: one TLS 1.3 ClientHello
+        that names them and offers a key share for none, to which a server
+        answers with the group it wants or with a refusal
+        (app/scanning/tls_groups.py). The connection is closed on the answer:
+        no handshake is completed and nothing else is sent.
+
+        Guarded exactly like :meth:`tls_probe`: kill switch / stop, excluded
+        paths, egress policy, request budget and rate limit come first; the
+        message goes only to an address vetted for this very probe
+        (``address`` asks for one of them in particular); it is refused behind
+        an outbound proxy, which would look the name up for itself; and it is
+        written to the request log (method ``TLS-GROUPS``)."""
+        if self.tls_group_sender is None and (
+            self.sender is not None or self.tls_sender is not None
+        ):
+            # A client given a stand-in sender (a test double) must not reach
+            # the real network through the side door. Nothing is sent, so
+            # nothing is vetted or logged either.
+            raise TlsProbeUnsupported("no TLS group sender is configured for this client")
+        host = urlsplit(url).hostname or ""
+        port = url_port(url)
+        netloc = (f"[{host}]" if ":" in host else host) + f":{port}"
+        probe_url = urlunsplit(("https", netloc, "/", "", ""))
+        self._carried(TLS_GROUPS, probe_url)
+        ips, logged_url = self._vet(probe_url, TLS_GROUPS)
+        t0 = time.monotonic()
+        try:
+            if self.tls_group_sender is None and _outbound_proxy_applies(probe_url):
+                raise TlsProbeUnsupported(
+                    "a direct TLS exchange is not possible behind an outbound proxy"
+                )
+            if address is not None and address not in ips:
+                # Only an address vetted for this very probe is dialled.
+                raise RuntimeError(f"{address} is not one of the host's vetted addresses")
+            name = host.rstrip(".")
+            answer = (self.tls_group_sender or tls_groups.ask)(
+                host,
+                port,
+                ips if address is None else [address],
+                self.timeout,
+                tuple(groups),
+                None if _is_ip_literal(name) else name,
+            )
+        except Exception as e:  # no TCP connection, timeout, or no direct route
+            self._forget_addresses(probe_url)
+            elapsed = int((time.monotonic() - t0) * 1000)
+            why = self._scrub(str(e))
+            self._record(RequestRecord(logged_url, TLS_GROUPS, True, None, [why[:200]], elapsed))
+            if isinstance(e, TlsProbeUnsupported):
+                raise
+            raise RequestFailed(probe_url, why, shown=logged_url) from e
+        elapsed = int((time.monotonic() - t0) * 1000)
+        named = answer.group is not None
+        self._record(
+            RequestRecord(
+                logged_url,
+                TLS_GROUPS,
+                True,
+                0 if named else None,
+                [] if named else [(answer.detail or answer.how)[:200]],
+                elapsed,
+                # A refusal is an answer; bytes that are not TLS are not.
+                answered=answer.answered,
+            )
+        )
+        return answer
 
     def _vet_tcp(
         self, host: str, port: int, ports: frozenset[int], rate_key: str | None

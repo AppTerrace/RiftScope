@@ -27,7 +27,7 @@ The name is the one the request log and the scan's timeline file its requests un
 | `insecure_cookies` | `reads` | – | the pages already read |
 | `cors_misconfig` | `probes` | – | a page asked with an Origin header of another site, and of sites named like it |
 | `transport_security` | `reads` | – | the base address over the other scheme |
-| `tls_certificate` | `reads` | – | TLS handshakes, one for each protocol version |
+| `tls_certificate` | `reads` | – | TLS handshakes, one for each protocol version; and to a server that speaks TLS 1.3 two ClientHellos that name key-exchange groups and offer a key share for none, to read which group it picks: no handshake is completed |
 | `well_known_files` | `reads` | – | security.txt, robots.txt and the cross-domain policy files |
 | `page_content` | `reads` | – | the pages already read |
 | `client_scripts` | `reads` | – | the script files the pages load, and the source maps those name |

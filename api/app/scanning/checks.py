@@ -21,7 +21,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
-from app import secret_patterns
+from app import crypto_inventory, secret_patterns
 from app.enums import Confidence, Severity, TestClass
 from app.scanning import (
     access_matrix,
@@ -251,6 +251,12 @@ class CheckContext:
     # (app/scanning/storage_names.py): by address, the service and where it
     # was named. Kept as facts of the run.
     storage: dict = dc_field(default_factory=dict, compare=False)
+    # The public-key algorithms the checks of this run saw the target use,
+    # by the check that saw them (app/crypto_inventory.py): kept with the
+    # scan for the report's cryptographic inventory. Never a finding.
+    crypto: crypto_inventory.Notebook = dc_field(
+        default_factory=crypto_inventory.Notebook, compare=False
+    )
 
 
 # How often a page that does not answer is asked for in one run (the planner's

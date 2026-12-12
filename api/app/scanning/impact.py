@@ -113,7 +113,12 @@ DECLARED: dict[str, Declared] = {
         _P, sends="a page asked with an Origin header of another site, and of sites named like it"
     ),
     TestClass.TRANSPORT_SECURITY: Declared(_R, sends="the base address over the other scheme"),
-    TestClass.TLS_CERTIFICATE: Declared(_R, sends="TLS handshakes, one for each protocol version"),
+    TestClass.TLS_CERTIFICATE: Declared(
+        _R,
+        sends="TLS handshakes, one for each protocol version; and to a server that speaks "
+        "TLS 1.3 two ClientHellos that name key-exchange groups and offer a key share for "
+        "none, to read which group it picks: no handshake is completed",
+    ),
     TestClass.WELL_KNOWN_FILES: Declared(
         _R, sends="security.txt, robots.txt and the cross-domain policy files"
     ),

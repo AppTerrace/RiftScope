@@ -34,6 +34,16 @@ requests through; the problem is still reported here.
 What the check could not look at is said (``ctx.gaps``), so that it does not
 read as clean: a part of a certificate that cannot be read, an address that
 does not answer, a protocol version this host's TLS library cannot offer.
+
+Beside its findings the check writes down, for the report's cryptographic
+inventory (app/crypto_inventory.py), which public-key algorithms it saw: the
+key and the signature algorithm of each certificate the server sent, and its
+key exchange. For a TLS 1.3 server that is the group it picks, asked with
+two ClientHellos that complete no handshake
+(:meth:`ScopedHttpClient.tls_group_probe`): one naming only groups that hold
+ML-KEM, one naming only classical ones. For a server that speaks TLS 1.2 at
+most it is the kind its cipher suite names, and the group is said not to
+have been read. None of this is a finding, and none of it changes one.
 """
 
 from __future__ import annotations
@@ -50,7 +60,9 @@ from urllib.parse import urlsplit
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, rsa
 
-from app.enums import Confidence, Severity
+from app import crypto_inventory as inventory
+from app.enums import Confidence, Severity, TestClass
+from app.scanning import tls_groups
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
     TLS_LEGACY_VERSIONS,
@@ -59,6 +71,7 @@ from app.scanning.transport import (
     RequestFailed,
     ScopedHttpClient,
     TlsHandshake,
+    TlsProbeUnsupported,
     modern_cipher_suites,
 )
 
@@ -72,8 +85,12 @@ MAX_ADDRESSES = 4
 # more, offering everything, for a server that refuses that one; one to read a
 # certificate that did not verify; one per legacy version; and for each
 # further address one to read its certificate and, when it is a different
-# one, one to verify it.
-MAX_PROBES = 3 + len(TLS_LEGACY_VERSIONS) + 2 * (MAX_ADDRESSES - 1)
+# one, one to verify it; and the ClientHellos that ask a TLS 1.3 server which
+# key-exchange group it picks.
+GROUP_PROBES = 2
+MAX_PROBES = 3 + len(TLS_LEGACY_VERSIONS) + 2 * (MAX_ADDRESSES - 1) + GROUP_PROBES
+# The name the run keeps this check's part of the inventory under.
+_STAGE = TestClass.TLS_CERTIFICATE.value
 
 _WEAK_HASHES = frozenset({"md2", "md4", "md5", "sha1"})
 # The shortest keys clients still accept, and the lengths below which a key
@@ -600,6 +617,156 @@ def _judge(
         yield _key_finding(*weak_key, f"The certificate {host} presents", summary)
 
 
+# ── the cryptographic inventory ──────────────────────────────────────────────
+
+
+def _identifier(cert: _Certificate, get: Callable[[x509.Certificate], Any]) -> tuple[str, str]:
+    """(dotted identifier, the name the parser has for it or "") of one of a
+    certificate's algorithm identifiers; ("", "") where it cannot be read."""
+    try:
+        oid = get(cert.cert)
+        name = str(getattr(oid, "_name", "") or "")
+        return str(oid.dotted_string), "" if name == "Unknown OID" else name
+    except Exception:  # noqa: BLE001 — whatever the parser makes of hostile bytes
+        return "", ""
+
+
+def _certificate_inventory(
+    book: inventory.Notebook, cert: _Certificate, at: str, seen: str
+) -> None:
+    """The key and the signature algorithm of one certificate. A key of a
+    kind this module has no length for is listed by its identifier all the
+    same: what the tables say of it is the inventory's to tell."""
+    subject = cert.subject
+    whose = "" if subject is _UNREAD else str(subject)
+    oid, named = _identifier(cert, lambda c: c.public_key_algorithm_oid)
+    key = cert.key
+    kind, bits = ("", 0) if key is _UNREAD else key
+    if oid or kind:
+        book.add(
+            _STAGE,
+            inventory.CERTIFICATE_KEY,
+            kind or named or oid,
+            at=at,
+            seen=seen,
+            detail=whose,
+            bits=bits or None,
+            oid=oid,
+        )
+    else:
+        book.note(
+            _STAGE,
+            inventory.CERTIFICATE_PART_NOT_READ,
+            at=at,
+            detail=f"the public key of {whose or 'a certificate'}",
+        )
+    oid, named = _identifier(cert, lambda c: c.signature_algorithm_oid)
+    if oid:
+        book.add(
+            _STAGE,
+            inventory.CERTIFICATE_SIGNATURE,
+            named or oid,
+            at=at,
+            seen=seen,
+            detail=whose,
+            oid=oid,
+        )
+    else:
+        book.note(
+            _STAGE,
+            inventory.CERTIFICATE_PART_NOT_READ,
+            at=at,
+            detail=f"the signature algorithm of {whose or 'a certificate'}",
+        )
+
+
+def _group_inventory(
+    client: ScopedHttpClient, base_url: str, book: inventory.Notebook, at: str, address: str
+) -> None:
+    """Ask a TLS 1.3 server which group it picks, twice: among the groups
+    that hold ML-KEM, and among the classical ones. Which groups those are is
+    the inventory's table. A refusal of every group offered is written down
+    as that; an exchange that could not be made, as not asked."""
+    for offer, groups in inventory.tls_offers().items():
+        post_quantum = offer == "post_quantum"
+        if not groups:
+            continue
+        try:
+            answer = client.tls_group_probe(base_url, groups, address=address or None)
+        except (RequestFailed, EgressDenied, TlsProbeUnsupported) as e:
+            book.note(_STAGE, inventory.GROUP_NOT_ASKED, at=at, detail=str(e))
+            continue
+        offered = ", ".join(inventory.tls_group_name(code) for code in groups)
+        if answer.group is not None:
+            book.add(
+                _STAGE,
+                inventory.TLS_KEY_EXCHANGE,
+                inventory.tls_group_name(answer.group),
+                at=at,
+                seen=inventory.OFFERED_POST_QUANTUM
+                if post_quantum
+                else inventory.OFFERED_CLASSICAL,
+                code=answer.group,
+                detail="TLS 1.3",
+            )
+        elif answer.how == tls_groups.NO_GROUP:
+            book.note(
+                _STAGE,
+                inventory.NO_POST_QUANTUM_GROUP if post_quantum else inventory.NO_CLASSICAL_GROUP,
+                at=at,
+                detail=offered,
+            )
+        else:
+            book.note(
+                _STAGE,
+                inventory.GROUP_NOT_ASKED,
+                at=at,
+                detail=answer.detail or f"the server answered with alert {answer.alert}",
+            )
+
+
+def _inventory(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext, at: str, shake: TlsHandshake
+) -> None:
+    """Write down the public-key algorithms a completed handshake showed.
+    One address of the host is asked: the one the handshake was made with."""
+    book = ctx.crypto
+    # The certificates, as sent: the server's own, then those above it.
+    leaf = _load(shake.cert_der) if shake.cert_der else None
+    if leaf is not None:
+        _certificate_inventory(book, leaf, at, inventory.SERVER_CERTIFICATE)
+        for above in _above(shake):
+            _certificate_inventory(book, above, at, inventory.CHAIN_CERTIFICATE)
+        if len(shake.chain_der) < 2 and not leaf.self_signed:
+            book.note(_STAGE, inventory.CHAIN_NOT_SENT, at=at)
+    elif shake.cert_der:
+        book.note(
+            _STAGE,
+            inventory.CERTIFICATE_PART_NOT_READ,
+            at=at,
+            detail="the certificate could not be parsed",
+        )
+    # The key exchange.
+    if shake.protocol == "TLSv1.3":
+        _group_inventory(client, base_url, book, at, shake.address)
+        return
+    shown = inventory.cipher_suite_key_exchange(shake.cipher)
+    spoken = ", ".join(p for p in (shake.protocol.replace("TLSv", "TLS "), shake.cipher) if p)
+    if shown:
+        book.add(
+            _STAGE,
+            inventory.TLS_KEY_EXCHANGE,
+            shown,
+            at=at,
+            seen=inventory.OF_CIPHER_SUITE,
+            cipher=shake.cipher,
+            detail=spoken,
+        )
+        book.note(_STAGE, inventory.GROUP_NOT_READ_TLS12, at=at, detail=spoken)
+    else:
+        book.note(_STAGE, inventory.KEY_EXCHANGE_NOT_READ, at=at, detail=spoken)
+
+
 def _only_first(findings: Iterable[RawFinding], reported: set[str]) -> Iterator[RawFinding]:
     """Each kind of finding once: the same problem on a second address is the
     same finding (its identity is the target and the ``param``)."""
@@ -761,6 +928,10 @@ def check_tls_certificate(
                     f"part of the certificate {at} presents could not be read "
                     f"({', '.join(cert.unread)}) and was not judged"
                 )
+
+    if shake is not None:
+        # Not a finding: what the report's cryptographic inventory lists.
+        _inventory(client, base_url, ctx, f"{host}:{port}", shake)
 
     # Whatever became of the certificate, the legacy versions are still asked:
     # the server that refused the first handshake is the one that may speak
