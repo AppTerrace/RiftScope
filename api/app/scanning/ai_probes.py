@@ -109,9 +109,13 @@ FAMILY = TestClass.INJECTION_PROBES
 # for each of the two probes that store one.
 MAX_FEATURES = 2
 MAX_STORES = 2
+# The longest text a probe stores: a field that takes less is not stored
+# through.
+LONGEST = max(len(ai_values.STORED_DOCUMENT), len(ai_values.PLANTED_DOCUMENT)) + 40
 
-# The parts of the check, as a run's coverage names them
-# (app/methodology.py, ``SUBTESTS``): which of the probes sent what it asks.
+# The parts of the check, as a run's coverage names them (the entry's
+# ``subtests``, in the form app/methodology.py reads a class's parts; no case
+# of its catalogue names these yet): which of the probes sent what it asks.
 CONTEXT_PART = "ai_hidden_context"
 TOOL_PART = "ai_tool_call"
 MARKUP_PART = "ai_output_rendering"
@@ -1100,8 +1104,7 @@ def run(
                 kind.part, "no function of the scan is marked as taking a prompt and could be asked"
             )
         return
-    longest = max(len(ai_values.STORED_DOCUMENT), len(ai_values.PLANTED_DOCUMENT)) + 40
-    found = stores(functions, longest)
+    found = stores(functions, LONGEST)
     others = [
         account
         for account in getattr(of_run.ctx, "accounts", [])

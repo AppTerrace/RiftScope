@@ -44,6 +44,20 @@ an internal CA.
                                   it has done everything else — if that many
                                   minutes have passed by then. A run never
                                   waits for it.
+  ``ai_application``              a person's word that this target is an
+                                  application built on a language model (a
+                                  chat, an assistant, an agent). Unset, a
+                                  function marked as taking a prompt is asked
+                                  the prompt canary and no more. Set, a scan
+                                  that holds both keys also asks such a
+                                  function the probes for an AI application
+                                  (scanning/ai_probes.py): two of them store a
+                                  text through an approved function of the
+                                  target, and each request is a call of the
+                                  feature. A plan says what it will send, or
+                                  why it sends none. Nothing is guessed from
+                                  the target: an application is an AI
+                                  application because a person said so.
 
 Stored on ``Target.scan_settings`` as JSON holding only the values that differ
 from the defaults. The rate cap is applied when a scan is planned (and shown to
@@ -110,6 +124,10 @@ class TargetScanSettings(BaseModel):
     # The idle-session test: minutes after which a session nobody uses should
     # have ended (0 = the test is off).
     idle_session_minutes: int = Field(default=0, ge=0, le=MAX_IDLE_MINUTES)
+    # A person's word that the target is an AI application: what turns on the
+    # probes for one (scanning/ai_probes.py) at its functions marked as taking
+    # a prompt, in a scan that holds both keys.
+    ai_application: bool = False
 
     @field_validator("reset_url", "reset_field", "reset_account", mode="before")
     @classmethod

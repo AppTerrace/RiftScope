@@ -146,7 +146,10 @@ DECLARED: dict[str, Declared] = {
         _D,
         "template arithmetic, a line break and a file path in each parameter; with both "
         "keys the same in the bodies of functions that write, and in the parameters of a "
-        "page named for an action",
+        "page named for an action; and, where the target's settings declare it an AI "
+        "application, the probes for one at a function marked as taking a prompt, two of "
+        "which store a text through an approved function and remove it again where an "
+        "approved DELETE takes it",
     ),
     TestClass.OUT_OF_BAND: Declared(
         _P,

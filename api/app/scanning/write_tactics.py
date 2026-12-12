@@ -526,9 +526,12 @@ def said(client: ScopedHttpClient) -> str:
 # What a finding of these tactics is filed under: a field of a body, a body
 # as a whole, the field a prompt goes in. A later scan asked about such a
 # finding again only if it wrote to the same place (app/findings_scope.py):
-# the read-only probes of the same check never do.
+# the read-only probes of the same check never do. A probe for an AI
+# application names itself after the field ("message (prompt: tool call)",
+# app/scanning/ai_probes.py).
 WRITTEN_PARAM = re.compile(
-    r" \((?:form field|JSON field|multipart field|prompt)\)$|^(?:XML body|JSON body)$"
+    r" \((?:form field|JSON field|multipart field|prompt(?:: [a-z' ]+)?)\)$"
+    r"|^(?:XML body|JSON body)$"
 )
 # How many places one run's coverage names.
 MAX_WRITTEN = 100

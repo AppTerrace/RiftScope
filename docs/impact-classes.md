@@ -37,7 +37,7 @@ The name is the one the request log and the scan's timeline file its requests un
 | `http_methods` | `reads` | – | one OPTIONS request |
 | `api_exposure` | `probes` | – | the usual addresses of API documentation and a GraphQL schema |
 | `host_header` | `probes` | – | one GET with forwarded-host headers |
-| `injection_probes` | `probes` | `destructive` | template arithmetic, a line break and a file path in each parameter; with both keys the same in the bodies of functions that write, and in the parameters of a page named for an action |
+| `injection_probes` | `probes` | `destructive` | template arithmetic, a line break and a file path in each parameter; with both keys the same in the bodies of functions that write, and in the parameters of a page named for an action; and, where the target's settings declare it an AI application, the probes for one at a function marked as taking a prompt, two of which store a text through an approved function and remove it again where an approved DELETE takes it |
 | `out_of_band` | `probes` | `changes_state` | the callback listener's address in parameters that take an address; with both keys also of a page named for an action |
 | `graphql` | `probes` | `destructive` | queries by GET with a quote in an argument; with both keys queries by POST and, of the mutations the plan lists, those that make something: sent with marked markup, the callback listener's address or an echo command |
 | `access_matrix` | `probes` | `changes_state` | each page asked as each test account and as nobody, by GET and HEAD; with both keys also the links named for an action |

@@ -33,6 +33,7 @@ from app.models import Target
 from app.scanning import (
     access_matrix,
     active_probes,
+    ai_probes,
     api_attacks,
     api_objects,
     api_properties,
@@ -575,6 +576,11 @@ class ScanPlan:
     # the destructive authorization, and whether its target has a login.
     destructive: bool = False
     signs_in: bool = False
+    # The target's settings declare it an AI application, and this plan sends
+    # the probes for one (scanning/ai_probes.py): it holds both keys with an
+    # attack class and a function marked as taking a prompt. A run asks them
+    # only where its approved plan says so.
+    ai_application: bool = False
 
     @property
     def impact(self) -> list[str]:
@@ -650,6 +656,7 @@ class ScanPlan:
             **({"account_functions": self.account_functions} if self.account_functions else {}),
             **({"graphql_mutations": self.graphql_mutations} if self.graphql_mutations else {}),
             **({"retest_of": self.retest_of} if self.retest_of else {}),
+            **({"ai_application": True} if self.ai_application else {}),
             # Only where it is so: a plan without it reads as it always has.
             **(
                 {
@@ -1490,6 +1497,28 @@ def build_plan(
                 bound=write_bound,
             )
         )
+    # A target a person declared an AI application (its scan settings): the
+    # probes for one (scanning/ai_probes.py) ride with the tactics above, at
+    # the functions marked as taking a prompt. Declared, and none is sent —
+    # no such function, or no keys — the plan says that too.
+    ai_application = False
+    if TestClass.INJECTION_PROBES in checks and target_settings.load(target).ai_application:
+        ai_functions = api_attacks.functions_of(scoped) if scoped else []
+        ai_prompts = [f"{f.method} {f.path}" for f in ai_functions if f.takes_prompt]
+        ai_keys = write_tactics.planned(checks, destructive_classes) and not flow_plan
+        ai_application = ai_keys and bool(ai_prompts)
+        if ai_application:
+            est += ai_probes.request_bound(features=len(ai_prompts))
+        notes.extend(
+            ai_probes.plan_notes(
+                prompts=ai_prompts,
+                stores_text=[
+                    store.where for store in ai_probes.stores(ai_functions, ai_probes.LONGEST)
+                ],
+                accounts=(1 + len(further)) if signs_in else 0,
+                keys=ai_keys,
+            )
+        )
     if run_inputs:
         posted = sum(1 for f in input_plan.get("forms") or [] if input_tests.is_post(f))
         own_values = sum(
@@ -2111,6 +2140,7 @@ def build_plan(
         retest_of=dict(retest_of) if retest_of else {},
         destructive=destructive,
         signs_in=login > 0 or bool(listed),
+        ai_application=ai_application,
     )
 
 

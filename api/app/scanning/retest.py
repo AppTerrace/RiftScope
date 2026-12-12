@@ -845,7 +845,7 @@ _BODY_PARAM = re.compile(r" \((?:JSON field|form field|multipart field)\)$")
 # …at a body as a whole or at the field a prompt goes in, which were found
 # by a request that changes something (app/scanning/write_tactics.py): a
 # retest sends none.
-_WRITTEN_PARAM = re.compile(r"^(?:XML body|JSON body)$| \(prompt\)$")
+_WRITTEN_PARAM = re.compile(r"^(?:XML body|JSON body)$| \(prompt(?:: [a-z' ]+)?\)$")
 # …and what the scan's browser was a witness of, which a retest has none to
 # ask (app/scanning/prototype_pollution.py).
 _BROWSER_PARAM = re.compile(r"^__proto__ \(address\)$")

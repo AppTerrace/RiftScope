@@ -97,6 +97,7 @@ from app.models import (
 from app.oast import session as oob_session
 from app.scanning import (
     active_probes,
+    ai_probes,
     api_attacks,
     api_object_validation,
     api_objects,
@@ -1819,6 +1820,12 @@ def _run_scan(
             and not retest_of
             and any(destructive.uses_the_sign_in(d) for d in _destructive_classes(scan))
         )
+        or (
+            # …or the probes for an AI application, one of which asks the
+            # feature as a second account for what the scan's own stored
+            # (scanning/ai_probes.py).
+            allow_destructive and bool(scan.plan.get("ai_application"))
+        )
     )
     if auth_session is not None and asks_as_accounts:
         held, unusable_accounts = target_identities.sessions(db, target)
@@ -2396,6 +2403,9 @@ def _run_scan(
     # in this run (scanning/write_tactics.py): [path, what a finding there is
     # filed under], for the check's coverage.
     written_at: list[list[str]] = []
+    # What the probes for an AI application did, where the target is declared
+    # one and the plan sends them (scanning/ai_probes.py).
+    ai_asked = ai_probes.Asked()
 
     def prototype_of(page_url: str) -> None:
         """Where the crawl rendered pages, its browser loads a page with a
@@ -2582,6 +2592,19 @@ def _run_scan(
                         # coverage takes for "asked about again".
                         written_at.append([place.path, write_tactics.param_of(place)])
                     sent_before = client.request_count
+                if scan.plan.get("ai_application") and tsettings.ai_application:
+                    # A target a person declared an AI application, in a
+                    # plan that says so: its functions marked as taking a
+                    # prompt are asked the probes for one beside the canary
+                    # (scanning/ai_probes.py).
+                    for place, found_there in ai_probes.run(
+                        tactic_run, written.places, api_functions, target.base_url, ai_asked
+                    ):
+                        for rf in found_there:
+                            keep(rf, uuid.UUID(place.function_id) if place.function_id else None)
+                        if found_there:
+                            covered.say(tc.value, place, ledger.FINDING)
+                    written_at.extend(ai_asked.written)
                 for rf in write_tactics.finish(tactic_run, written):
                     keep(rf)
             finally:
@@ -3873,6 +3896,17 @@ def _run_scan(
             # finding of theirs was asked about again only by a run that
             # wrote to the same place (app/findings_scope.py).
             coverage[tc.value]["written"] = written_at[: write_tactics.MAX_WRITTEN]
+        if tc == write_tactics.FAMILY and tsettings.ai_application:
+            # A target declared an AI application: which of the probes for
+            # one sent what it asks, and of each that did not, why
+            # (scanning/ai_probes.py).
+            coverage[tc.value]["subtests"] = ai_probes.subtests(
+                ai_asked,
+                ""
+                if scan.plan.get("ai_application")
+                else "this scan's plan sends none of the probes for an AI application: it "
+                "holds no keys with an attack class, or no function marked as taking a prompt",
+            )
         if tc == TestClass.INPUT_VALIDATION:
             # Each test and how the server answered it, for the scan's view;
             # and, per field ("path name"), the tests that were sent and
