@@ -5,7 +5,7 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 - Copy `0000-template.md` to the next number and a short name.
 - A record is not edited after it is accepted, except to mark it superseded and name the record that replaces it.
 - Where a standard's wording drove the decision, quote the clause and name its source.
-- The plan documents under `docs/plan-*.md` hold the decisions taken before these records began; they are written up here as the code they describe is next changed.
+- The plan documents under `docs/plan-*.md` hold the decisions taken before these records began. Those that still shape the code are now written up as records 0031 onward. Each says what it was written up from and when the decision itself was taken; where no document gives a reason it says so, and where the code has left a plan it names the record that replaced that part.
 
 | No. | Decision | Status |
 |---|---|---|
@@ -34,3 +34,31 @@ One file per decision that shapes how RiftScope is built: what was decided, why,
 | [0023](0023-release-description.md) | A release says what it is made of in CycloneDX 1.7, names its images by digest in one signed set, and is archived with its tag; the workflows are held to four rules by a check in the gate | accepted |
 | [0024](0024-update-and-license-trust.md) | A vendor key endorses role keys for licenses, bundles, packages, the catalog and releases; a list a root signs revokes keys and withdraws licenses, travels in bundles and is kept in the offline data directory; a bundle has a last day of import; the vendor's tools sign through a program that holds the key | accepted |
 | [0025](0025-ai-layer-interface-and-records.md) | The hosted AI mode names no provider and its backend, models, presets and prices are a data file; every seat can have an address of its own; every role's prompt has a version held against the code; a proposal keeps what the model was sent and answered, read by an administrator with an audit entry; a project has a month's cap of its own | accepted |
+| [0031](0031-one-database.md) | What RiftScope records is in one PostgreSQL database, the files it is handed included; definitions and uploads in waiting are on one volume | accepted |
+| [0032](0032-one-gate.md) | One gate decides whether a target may be acted on, and it is asked at plan, at approval, at start and while a scan runs | accepted |
+| [0033](0033-ownership-proof.md) | A target is ready only once its ownership is proved: by a DNS record, by a file on the site, or by a signed letter a second person approves | accepted |
+| [0034](0034-one-client-one-policy.md) | Every request to a target passes one client and one policy, and the engines that are not ours go through a proxy that asks the same policy | accepted |
+| [0035](0035-two-keys.md) | Nothing that changes a target is sent unless two keys are held: the project's destructive authorization and the scan's own opt-in | accepted |
+| [0036](0036-a-plan-a-person-approves.md) | A scan is a plan first; a signed-in person approves it, and an API token never approves or grants anything | accepted |
+| [0037](0037-queue-in-the-database.md) | Approved scans wait in a queue kept in the database; whichever process executes them shares nothing with the API but the database | accepted |
+| [0038](0038-kill-switch.md) | One kill switch halts all scanning: a row in the database every executor reads, and an event checked before every request | accepted |
+| [0039](0039-checks-by-test-class.md) | What a scan can run is a fixed list of test classes, each registered with one function; a plan names classes and nothing else | accepted |
+| [0040](0040-external-engines.md) | Nuclei and ZAP run as separate programs behind one adapter interface, started once per scan, with all their traffic through the scope proxy | accepted |
+| [0041](0041-findings-normalized-and-fingerprinted.md) | Every finding passes one normalizing step before it is stored, and a target holds one row per fingerprint | accepted |
+| [0042](0042-request-log-and-proof.md) | A scan keeps one line for every request; a whole request and its answer are kept only as proof of a finding, masked and cut to size | accepted |
+| [0043](0043-audit-log-hash-chain.md) | The audit log is one table that can only be added to, each entry carrying the hash of the one before | accepted |
+| [0044](0044-sessions-and-api-tokens.md) | A person's session is a signed cookie tied to a version kept on the account; a program signs in with an API token that is stored only as a hash | accepted |
+| [0045](0045-roles-and-organization-scoping.md) | Five roles and one permission table; which projects a person sees is decided in one module that every read goes through | accepted |
+| [0046](0046-one-report-dataset.md) | Every report, in every format and both languages, is rendered from one dataset built from the stored findings | accepted |
+| [0047](0047-license-checked-offline.md) | A license is a signed file checked without a network; without a valid one the installation runs as Community, and safety and signing in are never gated | accepted |
+| [0048](0048-signed-bundles-and-the-air-gapped-build.md) | RiftScope needs no outbound connection for its own operation: content arrives as signed bundles, and one setting marks an installation as air-gapped | accepted |
+| [0049](0049-ai-proposes-a-person-approves.md) | The AI layer proposes and a person approves; a model sends nothing, and every agent has a built-in form that calls no model | accepted |
+| [0050](0050-ai-level.md) | How much of the AI layer's work a model does is one setting with four levels: No AI, Less, Half, Full | accepted |
+| [0051](0051-three-seats-and-a-role-table.md) | Which model answers a role is said by a table: three seats (planning, run, reading), each role with a default seat, and spending counted in money | accepted |
+| [0052](0052-places-tactics-facts-follow-ups.md) | The engine is built in layers that need no model: places, tactics, facts and follow-up rules, with attack values as data held to a lint | accepted |
+| [0053](0053-an-engagement-approved-once.md) | A person may approve the limits of a pentest once; inside them the system starts each round through the same approvals a click calls | accepted |
+| [0054](0054-director-composer-oracles.md) | Inside a run a model may put the allowed moves in an order, and, where a project and a person allow it, write a request; the engine sends it and code decides what the answer showed | accepted |
+| [0055](0055-design-documents.md) | A design document is untrusted data: it is read into items that must quote the document, a person approves them, and only approved rules reach a scan | accepted |
+| [0056](0056-agent-access.md) | An outside agent reaches RiftScope through one layer of tools that read or propose, as the person whose token it carries; no tool approves anything | accepted |
+| [0057](0057-mobile-apps-from-the-file.md) | A mobile app is analysed from its file and never run; as a target it is not an address, and the gate never opens for it | accepted |
+| [0058](0058-benchmark-as-a-customer.md) | What the engine finds is measured by driving the product over its own API as a customer would, against answer keys, with every unknown finding judged by a person | accepted |
