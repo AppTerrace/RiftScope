@@ -39,9 +39,9 @@ from tests.test_reports import _gen
 
 
 def test_the_catalog_is_the_guide_and_the_api_top_ten() -> None:
-    ids = [i.id for i in m.CATALOG]
+    ids = [i.id for i in m.catalog()]
     assert len(ids) == len(set(ids))
-    wstg = [i for i in m.CATALOG if i.framework == m.WSTG]
+    wstg = [i for i in m.catalog() if i.framework == m.WSTG]
     # The guide's twelve categories and how many test cases each has (v4.2).
     per_area: dict[str, int] = {}
     for item in wstg:
@@ -65,7 +65,7 @@ def test_the_catalog_is_the_guide_and_the_api_top_ten() -> None:
         assert [i.id for i in wstg if i.area == area] == [
             f"WSTG-{area}-{n:02d}" for n in range(1, count + 1)
         ]
-    assert [i.id for i in m.CATALOG if i.framework == m.API_TOP10] == [
+    assert [i.id for i in m.catalog() if i.framework == m.API_TOP10] == [
         f"API{n}:2023" for n in range(1, 11)
     ]
 
@@ -73,7 +73,7 @@ def test_the_catalog_is_the_guide_and_the_api_top_ten() -> None:
 def test_every_source_is_something_a_scan_does() -> None:
     checks = {t.value for t in TestClass}
     attacks = {d.value for d in DestructiveClass}
-    for item in m.CATALOG:
+    for item in m.catalog():
         for s in item.sources:
             if s.kind == m.CHECK:
                 assert s.key in checks, (item.id, s.key)
@@ -108,7 +108,7 @@ def test_every_source_is_something_a_scan_does() -> None:
 def test_everything_a_scan_does_is_named_by_a_case() -> None:
     """A check nobody listed tests nothing a report could say: a new check,
     class or input test has to be given its place here."""
-    named = {(s.kind, s.key) for item in m.CATALOG for s in item.sources}
+    named = {(s.kind, s.key) for item in m.catalog() for s in item.sources}
     for tc in TestClass:
         if tc == TestClass.INPUT_VALIDATION:
             continue  # named test by test, below
@@ -123,7 +123,7 @@ def test_everything_a_scan_does_is_named_by_a_case() -> None:
         for claim in oracle.claims:
             assert (m.MODEL, claim.key) in named, claim.key
     # Every part the table names is some case's, and says what it asks.
-    parts = {(s.key, s.subtest) for item in m.CATALOG for s in item.sources if s.subtest}
+    parts = {(s.key, s.subtest) for item in m.catalog() for s in item.sources if s.subtest}
     for key, row in m.SUBTESTS.items():
         for name, part in row.items():
             assert (key, name) in parts, (key, name)
@@ -131,7 +131,7 @@ def test_everything_a_scan_does_is_named_by_a_case() -> None:
 
 
 def test_every_case_is_titled_in_both_languages_and_says_what_is_left() -> None:
-    for item in m.CATALOG:
+    for item in m.catalog():
         title = words.TITLES[item.id]
         assert title["en"].strip() and title["id"].strip(), item.id
         covered_in_full = any(s.depth == m.FULL for s in item.sources)
@@ -142,13 +142,13 @@ def test_every_case_is_titled_in_both_languages_and_says_what_is_left() -> None:
         if left:
             assert left["en"].strip() and left["id"].strip(), item.id
         assert item.area in words.AREAS
-    assert set(words.TITLES) == set(m.BY_ID)
-    assert set(words.LEFT) <= set(m.BY_ID)
+    assert set(words.TITLES) == set(m.by_id())
+    assert set(words.LEFT) <= set(m.by_id())
     assert set(words.STATUS) == set(m.STATUSES)
 
 
 def test_no_case_claims_a_weakness_half_the_catalog_could() -> None:
-    for item in m.CATALOG:
+    for item in m.catalog():
         assert not {"CWE-20", "CWE-200", "CWE-0"} & set(item.cwes), item.id
 
 
@@ -165,7 +165,7 @@ def test_which_cases_a_target_is_held_to(make_target, db) -> None:
 
 def test_what_it_takes_to_run_a_source_follows_the_planner() -> None:
     def of(case: str) -> list[str]:
-        return [m.needs(s) for s in m.BY_ID[case].sources]
+        return [m.needs(s) for s in m.by_id()[case].sources]
 
     assert of("WSTG-INFO-02") == ["a scan at Passive intensity or above"]
     assert of("WSTG-INPV-17") == ["a scan at Active intensity or above"]

@@ -3,15 +3,18 @@ scans have run, what they found, and what is left for a person.
 
 A report of findings says what was wrong. It does not say what was looked at
 and found sound, nor what nobody looked at — and an assessment is judged by
-all three. This module holds the test cases as data and reads a target's
-state against them:
+all three. This module reads the test cases from data and a target's state
+against them:
 
-- ``CATALOG``: the cases of the OWASP Web Security Testing Guide v4.2
+- :func:`catalog`: the cases of the OWASP Web Security Testing Guide
   (``WSTG-INPV-05``) and, for a target that is an API, of the OWASP API
-  Security Top 10 2023 (``API1:2023``). Each names its *sources* — the
-  built-in checks, destructive classes, input tests and engines that test it,
-  each in full or partly — and the weaknesses (CWEs) a finding of which is
-  this case's. A case with no source is a person's to test.
+  Security Top 10 (``API1:2023``), each in the edition installed
+  (app/standards/owasp_wstg_4.2.json, owasp_api_top10_2023.json). Each names
+  its *sources* — the built-in checks, destructive classes, input tests and
+  engines that test it, each in full or partly — and the weaknesses (CWEs) a
+  finding of which is this case's; those are ours, and are read from
+  app/standards/riftscope_test_sources.json. A case with no source is a
+  person's to test.
 - :func:`status_for`: per case, where a target stands. It is derived every
   time it is asked, from the coverage each scan recorded of itself
   (``Scan.engines``) and from the target's findings; nothing of it is stored.
@@ -36,11 +39,12 @@ scan's severity floor. One that only ran cut short makes the case
     not_applicable  a person recorded that it does not apply to this target
 
 Identifiers are OWASP's; the words beside them are ours
-(app/reporting/methodology_text.py). How far the catalog was checked
-(November 2026): the 97 cases of WSTG v4.2, their order and their subjects
-against the guide's own table of contents (wstg.owasp.org/v4.2), and the
-identifier scheme — category code and position — against the pages of six of
-them; the ten entries of the API Security Top 10 against the 2023 edition.
+(app/reporting/methodology_text.py). How far the catalog was checked: the 97
+cases of WSTG v4.2 and their order are the guide's own checklist, held against
+its table of contents case by case (12 December 2026; the file says what it
+was read from); their subjects were held against that table of contents in
+November 2026; the ten entries of the API Security Top 10 against the 2023
+edition.
 What each source covers is our own reading of our own checks: "in full" means
 the check asks what the case asks, of the places a scan reaches — not that a
 person could find nothing more.
@@ -72,6 +76,7 @@ already holds at a place, and what it finds is filed by that class.
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -80,6 +85,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
+from app import standards_registry as registry
 from app import top10, triage
 from app.apk.scope import ApkScope
 from app.enums import DestructiveClass, ScanEngine, ScanIntensity, TargetType, TestClass
@@ -112,10 +118,6 @@ ZAP_ATTACK = families.ZAP_ACTIVE
 PERMISSION, OWNERSHIP = "permission", "ownership"
 
 WSTG, API_TOP10 = "wstg", "api_top10"
-FRAMEWORKS: dict[str, str] = {
-    WSTG: "OWASP Web Security Testing Guide v4.2",
-    API_TOP10: "OWASP API Security Top 10 2023",
-}
 
 # Statuses, in the order a reader should worry about them.
 FINDING, INCOMPLETE, NOT_TESTED, PERSON = "finding", "incomplete", "not_tested", "person"
@@ -189,53 +191,8 @@ class Item:
     needs_session: bool = False
 
 
-def _c(key: TestClass, depth: str = FULL, *cwes: str, sub: str = "", marks: str = "") -> Source:
-    return Source(CHECK, key.value, depth, tuple(cwes), sub, _marks(marks))
-
-
-def _a(
-    key: DestructiveClass, depth: str = FULL, *cwes: str, sub: str = "", marks: str = ""
-) -> Source:
-    return Source(ATTACK, key.value, depth, tuple(cwes), sub, _marks(marks))
-
-
-def _marks(written: str) -> tuple[str, ...]:
-    """Alternatives are written with a bar between them."""
-    return tuple(part.strip() for part in written.split("|") if part.strip())
-
-
-def _i(kind: str, depth: str = PARTLY) -> Source:
-    return Source(INPUT, kind, depth)
-
-
-def _e(key: TestClass, depth: str = PARTLY) -> Source:
-    return Source(ENGINE, key.value, depth)
-
-
 _ZAP_RULES = {str(rule.id): rule for rule in zap_rules.VETTED}
-
-
-def _za(rule: int, *cwes: str) -> Source:
-    """One rule of ZAP's attack, with the weakness ZAP files its alerts
-    under (https://www.zaproxy.org/docs/alerts/, read on 28 November 2026)."""
-    return Source(ENGINE, ZAP_ATTACK, PARTLY, tuple(cwes), str(rule))
-
-
 _CLAIMS = {claim.key: claim for oracle in oracles.ORACLES for claim in oracle.claims}
-
-
-def _m(claim: str) -> Source:
-    """A claim a model's request can make and an oracle judges
-    (app/scanning/oracles.py): its findings are filed under its weakness."""
-    return Source(MODEL, claim, PARTLY, (_CLAIMS[claim].cwe,))
-
-
-def _d(kind: str, *cwes: str) -> Source:
-    """The rules of one kind that a design document states, asked exactly."""
-    return Source(DESIGN, kind, PARTLY, tuple(cwes))
-
-
-_CRAWL = Source(CRAWL, "crawl", PARTLY)
 T, D = TestClass, DestructiveClass
 
 
@@ -405,572 +362,238 @@ def subtest_ran(source: Source, entry: dict) -> tuple[bool, str]:
     return (spec is None or not spec.strict), "the run does not say that it ran"
 
 
-def _w(
-    code: str, *sources: Source, cwes: tuple[str, ...] = (), needs_session: bool = False
-) -> Item:
-    return Item(f"WSTG-{code}", WSTG, code.split("-")[0], tuple(sources), cwes, needs_session)
+# ── The cases, read from data ────────────────────────────────────────────────
+#
+# Which cases there are is the publishers' (app/standards/owasp_wstg_*.json,
+# owasp_api_top10_*.json). Which of our checks test which of them is ours:
+# app/standards/riftscope_test_sources*.json, the newest version read. A new
+# edition of a list, or a check placed differently, is a new file there and
+# no change here (docs/adr/0021-standards-registry.md, part 11).
+
+SOURCES = "riftscope_test_sources"
+_KINDS = (CHECK, ATTACK, INPUT, ENGINE, CRAWL, MODEL, DESIGN)
+_ENGINES = (TestClass.NUCLEI, TestClass.ZAP)
+_CWE = re.compile(r"^CWE-[1-9]\d*$")
+_CASE_FIELDS = frozenset({"sources", "cwes", "needs_session", "note"})
+_SOURCE_FIELDS = frozenset({"kind", "key", "group", "depth", "cwes", "subtest", "marks", "note"})
 
 
-def _api(n: int, *sources: Source, cwes: tuple[str, ...] = ()) -> Item:
-    return Item(f"API{n}:2023", API_TOP10, "API", tuple(sources), cwes)
+class CatalogError(ValueError):
+    """The data the cases are read from cannot be read as a catalog."""
 
 
-# The rules a page states for a field, which the input tests ask the server
-# to keep (app/scanning/input_tests.py) — and what a field should not hold
-# though its page states no rule against it.
-_STATED_RULES = (
-    "required_empty",
-    "too_long",
-    "too_short",
-    "pattern_mismatch",
-    "wrong_type",
-    "below_min",
-    "above_max",
-    "negative_number",
-    "not_an_option",
-)
-_BY_PURPOSE = (
-    "zero_amount",
-    "huge_number",
-    "decimal_places",
-    "exponent_number",
-    "impossible_date",
-)
+def _input_groups() -> dict[str, tuple[str, ...]]:
+    """The input tests the engine keeps as a group
+    (app/scanning/input_tests.py): a source that names a group stands for
+    every test in it, as the engine has them today."""
+    return {
+        "form": tuple(input_tests.FORM_TESTS),
+        "kept": tuple(input_tests.KEPT_TESTS),
+        "asked": tuple(input_tests.ASKED_TESTS),
+    }
 
-CATALOG: tuple[Item, ...] = (
-    # ── Information gathering ────────────────────────────────────────────────
-    _w("INFO-01"),
-    # Four headers of one page: a server that names itself nowhere reads clean.
-    _w("INFO-02", _c(T.BANNER_DISCLOSURE, PARTLY)),
-    _w("INFO-03", _c(T.WELL_KNOWN_FILES)),
-    _w("INFO-04", _c(T.NETWORK_SERVICES, PARTLY), _c(T.HOST_DISCOVERY, PARTLY)),
-    _w(
-        "INFO-05",
-        _c(T.CLIENT_SCRIPTS, PARTLY, "CWE-798", "CWE-540"),
-        _e(T.ZAP),
-        cwes=("CWE-540", "CWE-615"),
-    ),
-    _w("INFO-06", _CRAWL),
-    _w("INFO-07", _CRAWL),
-    _w("INFO-08", _c(T.BANNER_DISCLOSURE, PARTLY), _c(T.CLIENT_SCRIPTS, PARTLY, "CWE-1395")),
-    _w("INFO-09", _e(T.NUCLEI)),
-    _w("INFO-10"),
-    # ── Configuration and deployment ─────────────────────────────────────────
-    _w("CONF-01", _c(T.NETWORK_SERVICES, PARTLY), cwes=("CWE-668",)),
-    _w(
-        "CONF-02",
-        _c(T.SECURITY_HEADERS, PARTLY),
-        _c(T.VERBOSE_ERRORS, PARTLY),
-        _e(T.NUCLEI),
-        _e(T.ZAP),
-        cwes=("CWE-16", "CWE-1395"),
-    ),
-    _w("CONF-03", _c(T.SENSITIVE_FILES, PARTLY)),
-    _w(
-        "CONF-04",
-        _c(T.SENSITIVE_FILES, PARTLY),
-        _c(T.DIRECTORY_LISTING, PARTLY),
-        cwes=("CWE-538", "CWE-548", "CWE-530"),
-    ),
-    # The paths a page's scripts name (the crawl reads them, an administration
-    # first), and the pages of a higher account asked for as a lower one.
-    _w("CONF-05", _e(T.NUCLEI), _CRAWL, _c(T.ACCESS_MATRIX, PARTLY, "CWE-862")),
-    # One OPTIONS request and the Allow header: no other method is sent.
-    _w("CONF-06", _c(T.HTTP_METHODS, PARTLY), cwes=("CWE-650",)),
-    # The header is read by the header check; the transport check asks only
-    # whether the site answers in cleartext.
-    _w(
-        "CONF-07",
-        _c(T.TRANSPORT_SECURITY, PARTLY),
-        _c(T.SECURITY_HEADERS, FULL, sub="hsts", marks="strict-transport-security"),
-    ),
-    # Both policy files read, and one that lets any domain read reported; ZAP's
-    # attack asks for them as well.
-    _w(
-        "CONF-08",
-        _c(T.WELL_KNOWN_FILES, PARTLY, "CWE-942"),
-        _za(20016, "CWE-264"),
-        cwes=("CWE-942",),
-    ),
-    _w("CONF-09"),
-    # Names under the target's own domain that the pages and scripts lead to,
-    # looked up (scanning/storage_names.py).
-    _w("CONF-10", _c(T.CLIENT_SCRIPTS, PARTLY, "CWE-610"), cwes=("CWE-610",)),
-    # The cloud storage addresses they name: listed, nothing asked of them.
-    _w("CONF-11", _c(T.CLIENT_SCRIPTS, PARTLY, "CWE-200", marks="cloud storage")),
-    # ── Identity management ──────────────────────────────────────────────────
-    # What a design document says each role may reach, asked as each account
-    # (scanning/design_checks.py), and what a higher account is shown, asked
-    # for as a lower one.
-    _w(
-        "IDNT-01",
-        _d(PERMISSION, "CWE-285", "CWE-306"),
-        _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
-    ),
-    _w("IDNT-02"),
-    # Who may make an account: a function that makes accounts, sent as a
-    # lower account asking for a higher role (scanning/function_writes.py).
-    _w("IDNT-03", _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-269", sub="function_writes")),
-    # The target's own sign-in, sent wrong passwords for a name that exists
-    # and one that does not, and the reset form its settings name
-    # (scanning/signin_tests.py).
-    _w(
-        "IDNT-04",
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-204", "CWE-208", sub="wrong_passwords"),
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-204", sub="reset_form"),
-        cwes=("CWE-203", "CWE-204", "CWE-208"),
-    ),
-    _w("IDNT-05"),
-    # ── Authentication ───────────────────────────────────────────────────────
-    _w(
-        "ATHN-01",
-        _c(T.TRANSPORT_SECURITY, PARTLY),
-        _c(T.PAGE_CONTENT, PARTLY, "CWE-319"),
-        cwes=("CWE-523",),
-    ),
-    _w(
-        "ATHN-02",
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-1392", sub="default_passwords"),
-        # …and the login the scan itself was given, read offline.
-        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-1392"),
-        cwes=("CWE-1392", "CWE-798"),
-    ),
-    _w(
-        "ATHN-03",
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-307", sub="lockout"),
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-307", sub="code_step"),
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-307", sub="default_passwords"),
-        cwes=("CWE-307",),
-    ),
-    _w(
-        "ATHN-04",
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306", sub="unauthenticated"),
-        # Pages behind the login asked for with no session, and the
-        # signed-in page asked for before the one-time code.
-        _c(T.ACCESS_MATRIX, PARTLY, "CWE-306"),
-        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-304"),
-        # …and a one-time code that was made up, sent to the code step.
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-304", sub="code_step"),
-        cwes=("CWE-287", "CWE-304", "CWE-306"),
-    ),
-    # What a remember-me cookie holds, and the flags it lacks beside the
-    # session cookie's (scanning/session_lifetime.py), where the login offers one.
-    _w(
-        "ATHN-05",
-        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-539", sub="remember_me"),
-        _c(
-            T.SESSION_MANAGEMENT,
-            PARTLY,
-            "CWE-1004",
-            "CWE-614",
-            sub="remember_me",
-            marks="remember-me",
-        ),
-        cwes=("CWE-539",),
-    ),
-    _w(
-        "ATHN-06",
-        _c(T.PAGE_CONTENT, FULL, "CWE-525"),
-        # Cache deception, at the end of the access matrix.
-        _c(T.ACCESS_MATRIX, PARTLY, "CWE-524"),
-        cwes=("CWE-525", "CWE-524"),
-        needs_session=True,
-    ),
-    _w("ATHN-07", cwes=("CWE-521",)),
-    _w("ATHN-08"),
-    # A function that sets a password, sent for one account by another
-    # (scanning/api_objects.py). Of the class's findings only that one is
-    # this case's.
-    _w(
-        "ATHN-09",
-        _a(
-            D.API_ACCESS_CONTROL,
-            PARTLY,
-            "CWE-639",
-            sub="object_writes",
-            marks="another account's password",
-        ),
-        _a(
-            D.API_ACCESS_CONTROL,
-            PARTLY,
-            "CWE-613",
-            sub="object_writes",
-            marks="password is changed",
-        ),
-        cwes=("CWE-640", "CWE-620"),
-    ),
-    _w("ATHN-10"),
-    # ── Authorization ────────────────────────────────────────────────────────
-    _w(
-        "ATHZ-01",
-        _c(T.INJECTION_PROBES, PARTLY, "CWE-22"),
-        _m("traversal"),
-        cwes=("CWE-22",),
-    ),
-    _w(
-        "ATHZ-02",
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306", sub="unauthenticated"),
-        # A function that writes to a higher account's object, sent as a lower one.
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-862", sub="object_writes"),
-        # A higher account's function that makes or removes one, sent as a lower one.
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-862", "CWE-306", sub="function_writes"),
-        # What a higher account is shown, asked for as a lower one.
-        _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
-        _d(PERMISSION, "CWE-285", "CWE-306"),
-        cwes=("CWE-285", "CWE-862", "CWE-863"),
-    ),
-    # A property an account should not set: at registration, and one an
-    # object shows and its write does not offer.
-    _w(
-        "ATHZ-03",
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="registration"),
-        # A lower account that makes an account with a higher role.
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-269", sub="function_writes"),
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="properties"),
-        _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
-        _m("property_not_offered"),
-        cwes=("CWE-269", "CWE-915"),
-    ),
-    _w(
-        "ATHZ-04",
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639", sub="object_numbers"),
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639", sub="object_writes"),
-        # What one account is shown, asked for as another of the same rank.
-        _c(T.ACCESS_MATRIX, PARTLY, "CWE-639"),
-        _d(OWNERSHIP, "CWE-639", "CWE-862"),
-        _m("object_of_another"),
-        _m("write_of_another"),
-        cwes=("CWE-639",),
-    ),
-    # ── Session management ───────────────────────────────────────────────────
-    _w(
-        "SESS-01",
-        _c(T.INSECURE_COOKIES, PARTLY),
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-347", sub="forged_token"),
-        # A token read offline: no signature, or a well-known secret.
-        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-347", "CWE-321"),
-        # How the identifiers of two sign-ins are made, and a session that an
-        # account's later sign-in leaves standing (scanning/session_lifetime.py).
-        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-330"),
-        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-613", marks="after another sign-in"),
-        cwes=("CWE-321", "CWE-347", "CWE-330"),
-    ),
-    # Four attributes, of the cookies the first pages and the sign-in set.
-    _w("SESS-02", _c(T.INSECURE_COOKIES, PARTLY), cwes=("CWE-614", "CWE-1004", "CWE-1275")),
-    # Whether signing in issues anything new: no identifier is planted.
-    _w("SESS-03", _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-384"), cwes=("CWE-384",)),
-    _w("SESS-04", _c(T.PAGE_CONTENT, PARTLY, "CWE-525"), needs_session=True),
-    _w(
-        "SESS-05",
-        _c(T.PAGE_CONTENT, PARTLY, "CWE-352"),
-        *(_i(kind) for kind in input_tests.FORM_TESTS),
-        # An authorization request of the sign-in with neither state nor a code
-        # challenge, where the scan's browser traced the sign-in.
-        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-352", sub="sign_in_flow"),
-        cwes=("CWE-352",),
-    ),
-    _w(
-        "SESS-06",
-        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-613", marks="after logout"),
-        cwes=("CWE-613",),
-    ),
-    # A token that carries no expiry, or one good for longer than a day, read
-    # offline: no session is left idle.
-    _w(
-        "SESS-07",
-        _c(
-            T.SESSION_MANAGEMENT,
-            PARTLY,
-            "CWE-613",
-            marks="no expiry|valid for a long time|without a request",
-        ),
-        # A token whose expiry is past, taken (scanning/token_attacks.py).
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-613", sub="forged_token", marks="has expired"),
-    ),
-    _w("SESS-08"),
-    _w("SESS-09", _c(T.INSECURE_COOKIES, PARTLY), _c(T.TRANSPORT_SECURITY, PARTLY)),
-    # ── Input validation ─────────────────────────────────────────────────────
-    _w(
-        "INPV-01",
-        _c(T.INPUT_REFLECTION, PARTLY, "CWE-79"),
-        _i("special_characters"),
-        _m("script"),
-        _m("reflection"),
-        cwes=("CWE-79",),
-    ),
-    _w(
-        "INPV-02",
-        _i("special_characters"),
-        # Markup written through a mutation and read back where it is shown.
-        _c(T.GRAPHQL, PARTLY, "CWE-79", sub="mutations"),
-    ),
-    # A page refused to one account asked again by HEAD (the access matrix,
-    # with two accounts), and ZAP's attack.
-    _w(
-        "INPV-03",
-        _c(T.ACCESS_MATRIX, PARTLY, "CWE-650"),
-        _za(10058, "CWE-16"),
-        _za(40038, "CWE-348"),
-    ),
-    _w("INPV-04", _i("duplicate_parameter"), cwes=("CWE-235",)),
-    _w(
-        "INPV-05",
-        _a(D.ACTIVE_SQL_INJECTION, PARTLY),
-        _c(T.INPUT_REFLECTION, PARTLY, "CWE-89"),
-        _c(T.GRAPHQL, PARTLY, "CWE-89", sub="endpoint"),
-        # An operator of a document database, sent in a query parameter.
-        _c(T.INJECTION_PROBES, PARTLY, "CWE-943"),
-        _i("special_characters"),
-        _m("sql"),
-        _m("query_operator"),
-        cwes=("CWE-89", "CWE-943"),
-    ),
-    _w("INPV-06", _za(40015, "CWE-90"), cwes=("CWE-90",)),
-    _w("INPV-07", _za(90023, "CWE-611"), _za(90017, "CWE-91"), cwes=("CWE-611", "CWE-91")),
-    _w("INPV-08", _za(40009, "CWE-97"), cwes=("CWE-97",)),
-    _w("INPV-09", _za(90021, "CWE-643"), cwes=("CWE-643",)),
-    _w("INPV-10"),
-    _w(
-        "INPV-11",
-        _c(T.INJECTION_PROBES, PARTLY, "CWE-22"),
-        _m("traversal"),
-        cwes=("CWE-94", "CWE-98"),
-    ),
-    _w(
-        "INPV-12",
-        _a(D.COMMAND_INJECTION, PARTLY),
-        _c(T.GRAPHQL, PARTLY, "CWE-78", sub="mutations"),
-        _m("command"),
-        cwes=("CWE-78",),
-    ),
-    _w("INPV-13", cwes=("CWE-134",)),
-    _w("INPV-14", _a(D.FILE_UPLOAD_ABUSE, PARTLY)),
-    # CWE-444 (smuggling) is here for a finding a person or an engine files:
-    # no check of ours files it.
-    _w("INPV-15", _c(T.INJECTION_PROBES, PARTLY, "CWE-113"), cwes=("CWE-113", "CWE-444")),
-    _w("INPV-16"),
-    # Forwarding headers on one GET: the Host header itself is never changed.
-    _w("INPV-17", _c(T.HOST_HEADER, PARTLY), cwes=("CWE-644",)),
-    # By GET: query parameters, the path, a few headers, cookies. A body's
-    # fields only for a function a person marked as one that reads.
-    _w(
-        "INPV-18",
-        _c(T.INJECTION_PROBES, PARTLY, "CWE-1336"),
-        _m("template"),
-        cwes=("CWE-1336",),
-    ),
-    _w(
-        "INPV-19",
-        _c(T.OUT_OF_BAND, PARTLY),
-        # An address handed to a mutation, and fetched.
-        _c(T.GRAPHQL, PARTLY, "CWE-918", sub="mutations"),
-        _m("fetch"),
-        cwes=("CWE-918",),
-    ),
-    # ── Error handling ───────────────────────────────────────────────────────
-    # One request for a path that is not there, and what other tests provoke.
-    _w(
-        "ERRH-01",
-        _c(T.VERBOSE_ERRORS, PARTLY),
-        _c(T.INPUT_REFLECTION, PARTLY, "CWE-209", "CWE-20"),
-        _i("oversized"),
-        _i("unicode_text"),
-        _i("nul_byte"),
-        _i("array_parameter"),
-        cwes=("CWE-209",),
-    ),
-    _w(
-        "ERRH-02",
-        _c(T.VERBOSE_ERRORS, PARTLY),
-        _c(T.GRAPHQL, PARTLY, "CWE-209", sub="endpoint"),
-        cwes=("CWE-209",),
-    ),
-    # ── Cryptography ─────────────────────────────────────────────────────────
-    _w(
-        "CRYP-01",
-        _c(T.TLS_CERTIFICATE, PARTLY),
-        cwes=("CWE-295", "CWE-297", "CWE-324", "CWE-326", "CWE-327", "CWE-328"),
-    ),
-    # ZAP files its padding-oracle alert as an error message that says too much.
-    _w("CRYP-02", _za(90024, "CWE-209")),
-    _w(
-        "CRYP-03",
-        _c(T.TRANSPORT_SECURITY, PARTLY),
-        _c(T.PAGE_CONTENT, PARTLY, "CWE-319"),
-        cwes=("CWE-319",),
-    ),
-    # A token with no signature, or signed with a secret from a public list.
-    _w("CRYP-04", _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-347", "CWE-321")),
-    # ── Business logic ───────────────────────────────────────────────────────
-    _w(
-        "BUSL-01",
-        # …with the rules only a page's script knows, where a scan could ask.
-        *(_i(kind) for kind in (*_STATED_RULES, *_BY_PURPOSE, *input_tests.ASKED_TESTS)),
-        # …and what an API's specification states of a body, asked of the function.
-        _a(D.API_INPUT_VALIDATION, PARTLY, "CWE-1284", "CWE-1287"),
-        _m("value_out_of_range"),
-        cwes=("CWE-602", "CWE-1284", "CWE-1287"),
-    ),
-    # A recorded flow, run again with one thing wrong each time
-    # (app/scanning/flows.py): a settled value changed, a step sent twice —
-    # one after the other and at the same instant — and a step left out.
-    _w(
-        "BUSL-02",
-        *(_i(kind) for kind in input_tests.KEPT_TESTS),
-        _a(D.BUSINESS_FLOW, PARTLY, "CWE-472"),
-        cwes=("CWE-472",),
-    ),
-    # What the application relies on and a visitor is not meant to change: a
-    # hidden, read-only or disabled field, a value an earlier step settled,
-    # a property a write does not offer.
-    _w(
-        "BUSL-03",
-        *(_i(kind) for kind in input_tests.KEPT_TESTS),
-        _a(D.BUSINESS_FLOW, PARTLY, "CWE-472"),
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="properties"),
-    ),
-    # A sign-in that answers later for a name that exists, and a step sent
-    # twice at the same instant.
-    _w(
-        "BUSL-04",
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-208", sub="wrong_passwords"),
-        _a(D.BUSINESS_FLOW, PARTLY, "CWE-362"),
-    ),
-    _w("BUSL-05", _a(D.BUSINESS_FLOW, PARTLY, "CWE-837", "CWE-362"), cwes=("CWE-837",)),
-    _w("BUSL-06", _a(D.BUSINESS_FLOW, PARTLY, "CWE-841"), cwes=("CWE-841",)),
-    _w(
-        "BUSL-07",
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-307", sub="lockout"),
-        _a(D.BRUTE_FORCE, PARTLY, "CWE-307", sub="default_passwords"),
-    ),
-    # Two upload forms, five files, and a finding only for a file served again.
-    _w("BUSL-08", _a(D.FILE_UPLOAD_ABUSE, PARTLY), cwes=("CWE-434",)),
-    _w("BUSL-09", _a(D.FILE_UPLOAD_ABUSE, PARTLY)),
-    # ── Client side ──────────────────────────────────────────────────────────
-    # The scan's browser, asked whether a page's own script writes a
-    # parameter into the page (scanning/dom_xss.py): only where one ran.
-    _w(
-        "CLNT-01",
-        _c(T.INPUT_REFLECTION, PARTLY, "CWE-79", sub="browser", marks="own script writes"),
-    ),
-    # …and whether a script placed in a reflecting parameter runs there. A
-    # reflection no browser confirmed is the reflection case's, not this one's.
-    _w(
-        "CLNT-02",
-        _c(
-            T.INPUT_REFLECTION,
-            PARTLY,
-            "CWE-79",
-            sub="browser",
-            marks="(confirmed in a browser)|own script writes",
-        ),
-    ),
-    _w("CLNT-03", _c(T.INPUT_REFLECTION, PARTLY, "CWE-79")),
-    # What the server writes: a page's script that reads the address and
-    # navigates is not loaded.
-    _w("CLNT-04", _c(T.OPEN_REDIRECT, PARTLY), _m("redirect"), cwes=("CWE-601",)),
-    _w("CLNT-05"),
-    # A value at the start of the address a script, a frame or a link loads.
-    _w(
-        "CLNT-06",
-        _c(T.INPUT_REFLECTION, PARTLY, "CWE-79", marks="follows as an address"),
-    ),
-    _w("CLNT-07", _c(T.CORS_MISCONFIG), cwes=("CWE-942", "CWE-346")),
-    _w("CLNT-08"),
-    # Of the headers filed under CWE-1021, the one that says who may frame
-    # the page: a missing content policy or opener policy is another case's.
-    _w(
-        "CLNT-09",
-        _c(
-            T.SECURITY_HEADERS,
-            PARTLY,
-            "CWE-1021",
-            sub="frame_options",
-            marks="x-frame-options",
-        ),
-        cwes=("CWE-1021",),
-    ),
-    _w("CLNT-10"),
-    _w("CLNT-11"),
-    # Whether the session's token is kept in the page's storage, read where
-    # the scan's browser signed in.
-    _w(
-        "CLNT-12",
-        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-922", sub="storage"),
-        cwes=("CWE-922",),
-    ),
-    _w("CLNT-13"),
-    # ── API testing ──────────────────────────────────────────────────────────
-    _w("APIT-01", _c(T.GRAPHQL, PARTLY), _c(T.API_EXPOSURE, PARTLY)),
-    # ── OWASP API Security Top 10 (2023) ─────────────────────────────────────
-    _api(
-        1,
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639", sub="object_numbers"),
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639", "CWE-862", "CWE-306", sub="object_writes"),
-        # An object of one account under an approved function, asked for as
-        # another account and as nobody (scanning/api_objects.py).
-        _c(T.ACCESS_MATRIX, PARTLY, "CWE-639"),
-        _d(OWNERSHIP, "CWE-639", "CWE-862"),
-        _m("object_of_another"),
-        _m("write_of_another"),
-        cwes=("CWE-639",),
-    ),
-    _api(
-        2,
-        _a(D.BRUTE_FORCE, PARTLY),
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-347", sub="forged_token"),
-        # The token the scan holds, read offline: its signature, its secret,
-        # its expiry.
-        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-347", "CWE-321", "CWE-613"),
-        cwes=("CWE-287", "CWE-347", "CWE-1392", "CWE-307", "CWE-321", "CWE-613"),
-    ),
-    # A property an object shows and its write does not offer, noted by one
-    # run and sent back changed by a later one (scanning/api_properties.py).
-    _api(
-        3,
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="properties"),
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915", sub="registration"),
-        _m("property_not_offered"),
-        cwes=("CWE-915",),
-    ),
-    # Batched queries at a GraphQL endpoint: an API that has none is not asked.
-    _api(
-        4,
-        _c(T.GRAPHQL, PARTLY, "CWE-799", "CWE-770", sub="endpoint"),
-        # A list's page-size parameter asked for far more (scanning/resource_limits.py).
-        _c(T.INJECTION_PROBES, PARTLY, "CWE-770"),
-        cwes=("CWE-770", "CWE-799"),
-    ),
-    _api(
-        5,
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306", sub="unauthenticated"),
-        # A higher account's function that makes or removes accounts, sent as
-        # a lower account (scanning/function_writes.py).
-        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-269", "CWE-862", "CWE-306", sub="function_writes"),
-        _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
-        _d(PERMISSION, "CWE-285", "CWE-306"),
-        cwes=("CWE-285", "CWE-306", "CWE-862", "CWE-269"),
-    ),
-    _api(6, _a(D.BUSINESS_FLOW, PARTLY, "CWE-841", "CWE-837", "CWE-362")),
-    _api(
-        7,
-        _c(T.OUT_OF_BAND, PARTLY),
-        _c(T.GRAPHQL, PARTLY, "CWE-918", sub="mutations"),
-        _m("fetch"),
-        cwes=("CWE-918",),
-    ),
-    _api(
-        8,
-        _c(T.SECURITY_HEADERS, PARTLY),
-        _c(T.CORS_MISCONFIG, PARTLY),
-        _c(T.VERBOSE_ERRORS, PARTLY),
-        _c(T.TLS_CERTIFICATE, PARTLY),
-    ),
-    _api(9, _c(T.API_EXPOSURE, PARTLY)),
-    _api(10),
-)
 
-BY_ID: dict[str, Item] = {item.id: item for item in CATALOG}
+def _keys() -> dict[str, frozenset[str]]:
+    """What a source of each kind may name: what the engine has."""
+    return {
+        CHECK: frozenset(tc.value for tc in TestClass if tc not in _ENGINES),
+        ATTACK: frozenset(dc.value for dc in DestructiveClass),
+        INPUT: frozenset({*input_tests.TESTS, *input_tests.FORM_TESTS}),
+        ENGINE: frozenset({*(tc.value for tc in _ENGINES), ZAP_ATTACK}),
+        CRAWL: frozenset({"crawl"}),
+        MODEL: frozenset(_CLAIMS),
+        DESIGN: frozenset({PERMISSION, OWNERSHIP}),
+    }
+
+
+def crosswalk() -> registry.Standard:
+    """The table of ours that says which sources test which case: its newest
+    version."""
+    versions = registry.versions(SOURCES)
+    if not versions:
+        raise CatalogError("no table of test sources is installed")
+    return registry.get(SOURCES, versions[-1])
+
+
+def _cases_of(table: registry.Standard, seen: tuple[str, ...] = ()) -> dict[str, Any]:
+    """What a table says of each case. One that is ``based_on`` an earlier
+    version holds only the cases it says something new of (``null`` for one
+    it no longer holds); the rest are the earlier version's."""
+    cases = table.document.get("cases")
+    if not isinstance(cases, dict):
+        raise CatalogError(f"{table.file}: has no cases")
+    base = table.document.get("based_on")
+    if base is None:
+        return dict(cases)
+    below = registry.find(SOURCES, str(base))
+    if below is None or str(base) == table.version or str(base) in seen:
+        raise CatalogError(f"{table.file}: based on version {base}, which cannot be read")
+    return {**_cases_of(below, (*seen, table.version)), **cases}
+
+
+def _listed(table: registry.Standard, framework: dict[str, Any]) -> tuple[registry.Standard, list]:
+    """The list one framework of the table is written for, and its cases in
+    the list's own order, each with its area."""
+    written_for = table.document.get("written_for")
+    name = str(framework.get("standard") or "")
+    version = written_for.get(name) if isinstance(written_for, dict) else None
+    standard = registry.find(name, str(version)) if version else None
+    if standard is None:
+        raise CatalogError(
+            f"{table.file}: written for {name or 'a list it does not name'} "
+            f"{version or ''}, which is not installed"
+        )
+    document = standard.document
+    cases: list[tuple[str, str]] = []
+    try:
+        if standard.kind == registry.TESTING_GUIDE:
+            for area in document["areas"]:
+                cases += [(str(case["id"]), str(area["code"])) for case in area["cases"]]
+        elif standard.kind == registry.WEAKNESS_LIST:
+            area = str(framework["area"])
+            cases = [(str(code), area) for code in document["categories"]]
+        else:
+            raise CatalogError(f"{table.file}: {standard.file} is not a list of cases")
+    except (KeyError, TypeError) as exc:
+        raise CatalogError(f"{standard.file}: its cases cannot be read ({exc!r})") from exc
+    return standard, cases
+
+
+def _cwes(where: str, value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(c, str) and _CWE.match(c) for c in value):
+        raise CatalogError(f"{where}: its weaknesses are not a list of CWE identifiers")
+    return tuple(value)
+
+
+def _sources(where: str, row: Any) -> list[Source]:
+    """The sources one row of a case stands for."""
+    if not isinstance(row, dict) or set(row) - _SOURCE_FIELDS:
+        raise CatalogError(f"{where}: a source holds something that is not read")
+    kind, depth = row.get("kind"), row.get("depth")
+    if kind not in _KINDS:
+        raise CatalogError(f"{where}: {kind!r} is not a kind of source")
+    if depth not in (FULL, PARTLY):
+        raise CatalogError(f"{where}: a source covers a case {FULL} or {PARTLY}, not {depth!r}")
+    cwes = _cwes(where, row.get("cwes"))
+    subtest, marks = row.get("subtest", ""), row.get("marks", [])
+    if not isinstance(subtest, str) or not isinstance(marks, list):
+        raise CatalogError(f"{where}: a part or the marks of a source cannot be read")
+    if not all(isinstance(mark, str) and mark.strip() for mark in marks):
+        raise CatalogError(f"{where}: a mark of a source is empty")
+    if "group" in row:
+        group = _input_groups().get(str(row["group"])) if kind == INPUT else None
+        if group is None or "key" in row or cwes or subtest or marks:
+            raise CatalogError(f"{where}: {row['group']!r} is not a group of input tests")
+        return [Source(INPUT, test, depth) for test in group]
+    key = row.get("key")
+    if not isinstance(key, str) or key not in _keys()[kind]:
+        raise CatalogError(f"{where}: the engine has no {kind} called {key!r}")
+    if kind == MODEL:
+        if cwes:
+            raise CatalogError(f"{where}: the weakness of the claim {key!r} is the claim's own")
+        # Its findings are filed under the claim's weakness (scanning/oracles.py).
+        cwes = (_CLAIMS[key].cwe,)
+    if key == ZAP_ATTACK:
+        # One rule of ZAP's attack, with the weakness ZAP files its alerts under.
+        if subtest not in _ZAP_RULES:
+            raise CatalogError(f"{where}: {subtest!r} is not a rule of ZAP's attack that is run")
+    elif subtest and subtest not in SUBTESTS.get(key, {}):
+        raise CatalogError(f"{where}: {key} has no part called {subtest!r}")
+    return [Source(kind, key, depth, cwes, subtest, tuple(marks))]
+
+
+def _item(where: str, case: str, framework: str, area: str, entry: Any) -> Item:
+    if not isinstance(entry, dict) or set(entry) - _CASE_FIELDS:
+        raise CatalogError(f"{where}: holds something that is not read")
+    rows = entry.get("sources", [])
+    needs_session = entry.get("needs_session", False)
+    if not isinstance(rows, list) or not isinstance(needs_session, bool):
+        raise CatalogError(f"{where}: its sources or its need of a session cannot be read")
+    sources = tuple(source for row in rows for source in _sources(where, row))
+    return Item(case, framework, area, sources, _cwes(where, entry.get("cwes")), needs_session)
+
+
+def _build(table: registry.Standard) -> tuple[tuple[Item, ...], dict[str, registry.Standard]]:
+    """The cases one version of the table makes, and the list each of its
+    frameworks is written for."""
+    frameworks = table.document.get("frameworks")
+    if not isinstance(frameworks, list) or not frameworks:
+        raise CatalogError(f"{table.file}: names no list of cases")
+    cases = _cases_of(table)
+    items: dict[str, Item] = {}
+    lists: dict[str, registry.Standard] = {}
+    for framework in frameworks:
+        key = str(framework.get("key") or "") if isinstance(framework, dict) else ""
+        if key not in (WSTG, API_TOP10) or key in lists:
+            # When a list's cases are a target's (items_for) is the engine's
+            # to know: a new edition of a list is data, a new kind is not.
+            raise CatalogError(f"{table.file}: {key!r} is not a list whose cases are kept")
+        lists[key], listed = _listed(table, framework)
+        for case, area in listed:
+            if cases.get(case) is None:
+                raise CatalogError(
+                    f"{table.file}: says nothing of {case}, a case of {lists[key].title}"
+                )
+            if case in items:
+                raise CatalogError(f"{table.file}: {case} is a case of two lists")
+            items[case] = _item(f"{table.file}: {case}", case, key, area, cases[case])
+    for case, entry in cases.items():
+        if entry is not None and case not in items:
+            raise CatalogError(f"{table.file}: {case} is no case of a list it is written for")
+    return tuple(items.values()), lists
+
+
+@registry.cached
+def _read() -> tuple[tuple[Item, ...], dict[str, registry.Standard]]:
+    return _build(crosswalk())
+
+
+def catalog() -> tuple[Item, ...]:
+    """Every case, in its list's own order: the testing guide's, then the
+    API list's."""
+    return _read()[0]
+
+
+@registry.cached
+def by_id() -> dict[str, Item]:
+    return {item.id: item for item in catalog()}
+
+
+def frameworks() -> dict[str, str]:
+    """The lists the cases are of, each as its publisher titles it."""
+    return {key: standard.title for key, standard in _read()[1].items()}
+
+
+def manifest_entries(used: set[str]) -> list[dict[str, Any]]:
+    """The lists a report's coverage section holds cases of (``used``: their
+    keys) and the table, as the report's list of standards names them."""
+    table = crosswalk()
+    out: list[dict[str, Any]] = [
+        {
+            "standard": read.id,
+            "version": read.version,
+            "title": read.title,
+            "source": read.published_at,
+            "retrieved": read.retrieved,
+            "file": read.file,
+            "sha256": read.sha256,
+        }
+        for key, read in _read()[1].items()
+        if key in used
+    ]
+    ours: dict[str, Any] = {
+        "standard": table.id,
+        "version": table.version,
+        "title": table.title,
+        "source": table.source,
+        "file": table.file,
+        "sha256": table.sha256,
+    }
+    if table.document.get("based_on") is not None:
+        ours["based_on"] = str(table.document["based_on"])
+    return [*out, ours]
 
 
 def weaknesses(item: Item) -> tuple[str, ...]:
@@ -987,7 +610,7 @@ def cases_of_top10(edition: str) -> dict[str, tuple[str, ...]]:
     table of ours: the case names its weaknesses, the list names its own.
     A case that names no weakness (reconnaissance, mostly) is of none."""
     out: dict[str, list[str]] = {code: [] for code in top10.categories(edition)}
-    for item in CATALOG:
+    for item in catalog():
         for code in dict.fromkeys(top10.from_cwe(cwe, edition) for cwe in weaknesses(item)):
             if code in out:
                 out[code].append(item.id)
@@ -1011,7 +634,7 @@ def items_for(target: Target, has_functions: bool = False) -> list[Item]:
     if not applies(target):
         return []
     with_api = target.type == TargetType.API or has_functions
-    return [i for i in CATALOG if i.framework == WSTG or with_api]
+    return [i for i in catalog() if i.framework == WSTG or with_api]
 
 
 # ── What it takes to run a source ────────────────────────────────────────────
@@ -1302,7 +925,7 @@ def _claimed_elsewhere(f: Finding, item: Item) -> bool:
     expired token taken is the timeout case's, not the logout case's, though
     both are CWE-613)."""
     held = "\n".join((f.title or "", f.param or "", f.evidence or "")).lower()
-    for other in CATALOG:
+    for other in catalog():
         if other.id == item.id:
             continue
         for s in other.sources:

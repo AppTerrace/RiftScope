@@ -313,6 +313,14 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Kasus pada bagian cakupan pengujian. Kasus yang terkait dengan sebuah temuan "
         "ditentukan saat laporan dibuat, tidak disimpan.",
     },
+    "std.note.riftscope_test_sources": {
+        "en": "Not a standard's table: this product's own reading of which of its checks "
+        "test which case, and how far. In the coverage section, tested means by those "
+        "checks, of the places a scan reached.",
+        "id": "Bukan tabel suatu standar: pembacaan produk ini sendiri tentang pemeriksaan "
+        "mana yang menguji kasus mana, dan sejauh apa. Pada bagian cakupan, teruji berarti "
+        "oleh pemeriksaan tersebut, pada tempat yang dijangkau pemindaian.",
+    },
     "std.note.iso_27001": {
         "en": "Annex A of the 2022 edition. Amendment 1:2024 to the standard was not read "
         "for this list: whether it bears on Annex A is for a holder of the standard to check.",

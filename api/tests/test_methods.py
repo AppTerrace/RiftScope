@@ -310,7 +310,7 @@ def test_both_formats_state_the_methods_and_their_versions(
     assert html_r._e(t(lang, "sec.methods")) in page
     assert html_r._e(t(lang, "methods.text"))[:60] in page
     # The coverage section names the guide and the list by version.
-    assert methodology.FRAMEWORKS[methodology.WSTG].endswith("v4.2")
+    assert methodology.frameworks()[methodology.WSTG].endswith("v4.2")
     assert "Web Security Testing Guide v4.2" in coverage_text(lang)
     assert "API Security Top 10 2023" in coverage_text(lang)
     assert html_r._e(coverage_text(lang)) in page

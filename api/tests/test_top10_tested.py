@@ -54,10 +54,10 @@ def test_a_case_is_of_the_category_the_list_puts_its_weakness_in(edition: str) -
     for code, cases in of.items():
         assert len(set(cases)) == len(cases), code
         for case in cases:
-            item = m.BY_ID[case]
+            item = m.by_id()[case]
             assert code in {top10.from_cwe(cwe, edition) for cwe in m.weaknesses(item)}, case
     # And the other way: no case with a weakness of the category is left out.
-    for item in m.CATALOG:
+    for item in m.catalog():
         for cwe in m.weaknesses(item):
             code = top10.from_cwe(cwe, edition)
             if code:
@@ -65,13 +65,13 @@ def test_a_case_is_of_the_category_the_list_puts_its_weakness_in(edition: str) -
     injection = "A03:2021" if edition == "2021" else "A05:2025"
     assert "WSTG-INPV-05" in of[injection]
     # A case that names no weakness is of no category.
-    assert m.weaknesses(m.BY_ID["WSTG-INFO-01"]) == ()
+    assert m.weaknesses(m.by_id()["WSTG-INFO-01"]) == ()
     assert all("WSTG-INFO-01" not in cases for cases in of.values())
 
 
 def test_the_weaknesses_of_a_case_are_its_own_and_those_of_its_sources() -> None:
-    assert m.weaknesses(m.BY_ID["WSTG-INPV-05"])[0] == "CWE-89"
-    for item in m.CATALOG:
+    assert m.weaknesses(m.by_id()["WSTG-INPV-05"])[0] == "CWE-89"
+    for item in m.catalog():
         named = m.weaknesses(item)
         assert len(set(named)) == len(named), item.id
         assert set(item.cwes) <= set(named), item.id

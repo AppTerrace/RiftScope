@@ -44,7 +44,7 @@ def _matrix(db: DbSession, target: Target) -> dict:
         "applies": methodology.applies(target),
         "frameworks": {
             key: label
-            for key, label in methodology.FRAMEWORKS.items()
+            for key, label in methodology.frameworks().items()
             if any(r["framework"] == key for r in rows)
         },
         "summary": methodology.summary(rows),
@@ -60,7 +60,7 @@ def get_methodology(target_id: uuid.UUID, user: Reader, db: DbSession) -> dict:
 
 
 def _item_or_404(target: Target, item_id: str) -> methodology.Item:
-    item = methodology.BY_ID.get(item_id)
+    item = methodology.by_id().get(item_id)
     if item is None or not methodology.applies(target):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such test case for this target")
     return item

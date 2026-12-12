@@ -1493,8 +1493,8 @@ def coverage_text(lang: str) -> str:
     return t(
         lang,
         "mth.text",
-        wstg=methodology.FRAMEWORKS[methodology.WSTG],
-        api=methodology.FRAMEWORKS[methodology.API_TOP10],
+        wstg=methodology.frameworks()[methodology.WSTG],
+        api=methodology.frameworks()[methodology.API_TOP10],
     )
 
 

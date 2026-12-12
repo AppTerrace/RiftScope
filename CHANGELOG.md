@@ -7,6 +7,19 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **The test cases of the coverage section are data.** The 97 cases of
+  the OWASP Web Security Testing Guide v4.2 are now read from a file
+  written from the guide's own checklist and table of contents, and which
+  of RiftScope's checks test which case, and how far, from a table of
+  RiftScope's own. Both were code before. Nothing a report says changes:
+  the same 107 cases, in the same order, with the same checks behind each
+  (a test holds the new files to the old code, item for item). What is
+  new: a report's list of standards names the guide and the table with
+  their files and digests; the About page lists both; and a later edition
+  of the guide is adopted by adding its file and a table written for it.
+  A table that names a case the guide does not hold, leaves one out, or
+  names a check RiftScope does not have is refused at load
+  (`docs/adr/0021-standards-registry.md`, part 11).
 - **A report says what the engagement's records show of PCI DSS
   requirement 11.4 and NIST CSF ID.IM-02.** These provisions are about the
   test itself, not about a weakness, so no finding is mapped to them. For

@@ -58,7 +58,7 @@ def _source() -> str:
 
 
 def test_the_guide_is_linked_at_the_version_the_methodology_cites() -> None:
-    assert methodology.FRAMEWORKS[methodology.WSTG].endswith("Testing Guide v4.2")
+    assert methodology.frameworks()[methodology.WSTG].endswith("Testing Guide v4.2")
     assert mitigation._WSTG.removeprefix(GUIDE) == "/v42/4-Web_Application_Security_Testing"
     in_development = mitigation._WSTG_IN_DEVELOPMENT
     assert in_development.removeprefix(GUIDE) == "/latest/4-Web_Application_Security_Testing"

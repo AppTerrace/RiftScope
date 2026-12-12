@@ -235,7 +235,7 @@ def test_what_a_person_adds_is_checked(client, make_user, login, make_target) ->
     assert r.status_code == 422 and "not a case of the testing-guide catalog" in r.json()["detail"]
     # Every case the catalog holds is accepted, an API one too.
     for case in ("WSTG-INPV-05", "API1:2023"):
-        assert case in methodology.BY_ID
+        assert case in methodology.by_id()
         assert client.patch(url, json={"test_case_id": case}).json()["test_case_id"] == case
     assert client.patch(url, json={"test_case_id": ""}).json()["test_case_id"] == ""
     # A reference is an address a browser may be sent to.
@@ -849,7 +849,7 @@ def test_a_finding_counts_for_the_case_a_person_says_it_belongs_to(
     target = make_target(ready=True)
     login(make_user(Role.TESTER))
     made = _manual(client, target, cwe="CWE-837")
-    item = methodology.BY_ID["WSTG-BUSL-01"]
+    item = methodology.by_id()["WSTG-BUSL-01"]
     finding = db.get(Finding, made["id"])
     # Nothing ties it to the case until a person says so.
     assert methodology._finding_is_of(finding, item) is False
@@ -858,7 +858,7 @@ def test_a_finding_counts_for_the_case_a_person_says_it_belongs_to(
     db.expire_all()
     finding = db.get(Finding, made["id"])
     assert methodology._finding_is_of(finding, item) is True
-    assert methodology._finding_is_of(finding, methodology.BY_ID["WSTG-BUSL-02"]) is False
+    assert methodology._finding_is_of(finding, methodology.by_id()["WSTG-BUSL-02"]) is False
 
 
 # ── Masking a file at upload (roadmap P0-13) ─────────────────────────────────

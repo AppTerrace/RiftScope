@@ -89,7 +89,7 @@ def test_every_category_the_module_cites_is_on_a_fetched_list() -> None:
     assert set(top10._NAMES_ID) == set(old) | set(new) | set(api)
     # The cases of the coverage catalog are the API list's entries, and what
     # the catalog files under an entry is that entry's here too.
-    for item in m.CATALOG:
+    for item in m.catalog():
         if item.framework != m.API_TOP10:
             continue
         assert item.id in api

@@ -50,7 +50,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
-from app import attack, compliance, methods, provisions, top10
+from app import attack, compliance, methodology, methods, provisions, top10
 from app import cwe as cwe_list
 from app import standards_registry as registry
 from app.enums import TargetType
@@ -58,7 +58,7 @@ from app.models import Finding, FindingMapping, Target
 
 TOP10, API_TOP10 = top10.TOP10, top10.API_TOP10
 ATTACK = attack.ATTACK
-CWE, CVSS, EPSS, WSTG = "cwe", "cvss", "epss", "owasp_wstg"
+CWE, CVSS, EPSS = "cwe", "cvss", "epss"
 # Held by the list, and not for classifying a vulnerability by its own word.
 _LISTED_BUT_NOT_ALLOWED = cwe_list.NOT_FOR_CLASSIFYING - {cwe_list.UNKNOWN}
 
@@ -599,16 +599,19 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
         out += methods.manifest_entries()
     if dataset.get("engagement_provisions"):
         out += [made for made in [provisions.manifest_entry()] if made]
-    if dataset.get("methodology"):
-        out.append(
-            {
-                "standard": WSTG,
-                "version": "4.2",
-                "title": "OWASP Web Security Testing Guide v4.2",
-                # Where app/methodology.py read the guide's cases.
-                "source": "https://wstg.owasp.org/v4.2",
-                "note": "The cases of the coverage section. Which case a finding belongs "
-                "to is worked out when the report is generated, not stored.",
-            }
-        )
+    covered = {
+        str(item.get("framework"))
+        for target in dataset.get("methodology") or []
+        for item in target.get("items") or []
+    }
+    if covered:
+        # The lists the coverage section's cases are of, and the table of
+        # ours that says which checks test which case (app/methodology.py).
+        # A list the findings are mapped to as well is named once, above.
+        named = {(made["standard"], made["version"]) for made in out}
+        out += [
+            made
+            for made in methodology.manifest_entries(covered)
+            if (made["standard"], made["version"]) not in named
+        ]
     return out

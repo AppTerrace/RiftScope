@@ -74,7 +74,7 @@ def test_case(value: str) -> str:
     value = value.strip()
     if not value:
         return ""
-    by_upper = {item_id.upper(): item_id for item_id in methodology.BY_ID}
+    by_upper = {item_id.upper(): item_id for item_id in methodology.by_id()}
     found = by_upper.get(value.upper())
     if found is None:
         raise ValueError(f"{value} is not a case of the testing-guide catalog (WSTG-INPV-05)")
