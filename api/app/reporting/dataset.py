@@ -457,11 +457,66 @@ def _owasp_label(row: dict, lang: str, edition: str) -> str:
     return " · ".join(said) or row["owasp_category"]
 
 
-def _top10(findings: list[dict], lang: str, edition: str) -> dict:
+# How far a category was tested, as a row of the table says it.
+T10_FINDINGS, T10_TESTED, T10_PARTLY = "findings", "tested", "partly"
+T10_NOT_TESTED, T10_PERSON, T10_NO_CASE = "not_tested", "person", "no_case"
+_T10_RAN = (methodology.TESTED, methodology.BY_HAND)
+_T10_SOME = (methodology.PARTLY_TESTED, methodology.INCOMPLETE, methodology.FINDING)
+
+
+def _top10_testing(code_cases: tuple[str, ...], coverage: list[dict]) -> dict:
+    """Where the test cases that bear on one category stand, over the
+    targets of the report the method applies to: one count per case and
+    target. A case a person recorded as not applicable to a target is left
+    out for that target."""
+    counts = {"tested": 0, "partly": 0, "not_tested": 0, "person": 0, "total": 0}
+    wanted = set(code_cases)
+    for target in coverage:
+        for item in target["items"]:
+            if item["id"] not in wanted or item["status"] == methodology.NOT_APPLICABLE:
+                continue
+            counts["total"] += 1
+            if item["status"] in _T10_RAN:
+                counts["tested"] += 1
+            elif item["status"] in _T10_SOME:
+                counts["partly"] += 1
+            elif item["status"] == methodology.NOT_TESTED:
+                counts["not_tested"] += 1
+            else:
+                counts["person"] += 1
+    return counts
+
+
+def _top10_state(total: int, cases: dict) -> str:
+    """A category with nothing filed under it was tested, tested in part,
+    not tested, or is a person's to test: the table says which, so that an
+    empty row is not read as a sound one."""
+    if total:
+        return T10_FINDINGS
+    if not cases["total"]:
+        return T10_NO_CASE
+    if cases["tested"] == cases["total"]:
+        return T10_TESTED
+    if cases["tested"] or cases["partly"]:
+        return T10_PARTLY
+    if cases["not_tested"]:
+        return T10_NOT_TESTED
+    return T10_PERSON
+
+
+def _top10(
+    findings: list[dict], lang: str, edition: str, coverage: list[dict] | None = None
+) -> dict:
     """The findings by category of one edition of the Top 10: every category
     of the list, in its order, with the findings filed under it. A false
     positive is in no row; a finding whose weakness is in no category of the
-    edition is counted beside the table, not left out in silence."""
+    edition is counted beside the table, not left out in silence.
+
+    ``coverage``: the report's coverage matrix (:func:`_methodology`). With
+    it each row also says how far the category was tested: by the cases of
+    the method that bear on it (``methodology.cases_of_top10``) and where
+    each stands on each target. Without one — no target of the report is of
+    a kind the method applies to — the rows say nothing of testing."""
     rows: dict[str, dict] = {
         code: {
             "code": code,
@@ -488,12 +543,19 @@ def _top10(findings: list[dict], lang: str, edition: str) -> dict:
         worst = row["worst"]
         if worst is None or _SEV_RANK[Severity(f["severity"])] < _SEV_RANK[Severity(worst)]:
             row["worst"] = f["severity"]
+    if coverage:
+        of = methodology.cases_of_top10(edition)
+        for code, row in rows.items():
+            row["cases"] = _top10_testing(of.get(code, ()), coverage)
+            row["testing"] = _top10_state(row["total"], row["cases"])
     return {
         "edition": edition,
         "label": f"OWASP Top 10:{edition}",
         "rows": list(rows.values()),
         "filed": sum(row["total"] for row in rows.values()),
         "unfiled": unfiled,
+        # Whether the rows say how far each category was tested.
+        "tested": bool(coverage),
     }
 
 
@@ -1067,6 +1129,10 @@ def build_dataset(
         d["mappings"] = mappings.listed(issued[f.id], f, api=on_api)
         # The ATT&CK techniques among them, named (app/attack.py).
         d["attack"] = mappings.techniques(d["mappings"])
+        # Where the two editions of the Top 10 do not say the same of it, why.
+        d["owasp_note"] = " ".join(
+            mappings.top10_notes(d["mappings"], f.cwe, lang, stored=f.owasp_category).values()
+        )
         # What stands behind it, who vouched for it, and — for a finding of
         # the body — why the report is held back from release, if it is
         # (app/signoff.py, app/reporting/release.py).
@@ -1147,6 +1213,15 @@ def build_dataset(
     stats["awaiting_sign_off"] = sum(1 for d in held if d["awaiting"] == signoff.NO_SIGN_OFF)
     stats["no_evidence"] = sum(1 for d in held if d["awaiting"] == signoff.NO_EVIDENCE)
 
+    # Which test cases of the method were run, found something, or are left
+    # for a person — per target. Read before the Top 10 table, whose rows
+    # say how far each category was tested.
+    coverage_matrix = _methodology(
+        db,
+        targets,
+        lang,
+        {row["id"]: row["ref"] for row in current + not_observed + leads},
+    )
     data: dict = {
         "meta": {
             "tool": "RiftScope",
@@ -1219,7 +1294,7 @@ def build_dataset(
         "categories": _categories(current),
         # The findings by category of the Top 10, in the edition the project
         # counts by.
-        "owasp_top10": _top10(current, lang, edition),
+        "owasp_top10": _top10(current, lang, edition, coverage_matrix),
         "compliance_summary": _compliance_summary(current),
         "matrix": _matrix(current),
         "coverage": {
@@ -1228,14 +1303,7 @@ def build_dataset(
             **_ahead_of_time(db, targets),
             **_how_it_was_done(db, targets, current),
         },
-        # Which test cases of the method were run, found something, or are
-        # left for a person — per target.
-        "methodology": _methodology(
-            db,
-            targets,
-            lang,
-            {row["id"]: row["ref"] for row in current + not_observed + leads},
-        ),
+        "methodology": coverage_matrix,
     }
     # Whose report it is, what a person wrote for it, who tested, what
     # happened when, what was covered against the scope and who accepted

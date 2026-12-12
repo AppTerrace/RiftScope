@@ -48,6 +48,26 @@ describe("FiledUnder", () => {
     expect(screen.getByText(/A mapping stays as it was filed\./)).toBeInTheDocument();
   });
 
+  it("says why two editions of the Top 10 differ, where the server says they do", async () => {
+    const user = userEvent.setup();
+    const note = "A01:2021 is carried on as A01:2025 in the 2025 list, but that list puts CWE-269 in A06:2025: the weakness decides.";
+    render(
+      <FiledUnder
+        finding={{
+          mappings: [
+            mapping({ version: "2021", item: "A01:2021", origin: "filed", basis: "" }),
+            mapping({ item: "A06:2025", basis: "CWE-269", note }),
+          ],
+          compliance: [],
+        }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "How this finding is mapped to standards" }));
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    // One that agrees carries no such line.
+    expect(screen.getAllByText(/the weakness decides/)).toHaveLength(1);
+  });
+
   it("names an ATT&CK technique and says what such a mapping means", async () => {
     const user = userEvent.setup();
     render(

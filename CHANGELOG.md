@@ -7,6 +7,22 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **The OWASP Top 10 table in a report says how far each category was
+  tested.** A row with no finding used to look the same whether the
+  category was tested and found sound or never looked at. Each row now
+  says which: findings filed; tested, nothing found; tested in part; not
+  tested; for a person to test; or that no test case of the method looks
+  for it. Under it are the counts of test cases it rests on. Which test
+  cases bear on a category is read from the weaknesses each case names and
+  the weaknesses the Top 10 list puts in the category. The table is now
+  printed in a report with no findings as well.
+- **A finding says why its two Top 10 editions differ.** Where a finding
+  stands under one category in the 2021 list and under a category that
+  does not continue it in 2025 (a lower account creating an administrator:
+  A01:2021 and A06:2025), the reason is given behind the ⓘ beside its
+  categories and in the technical report: either the category that was
+  filed is not where OWASP's own list puts the weakness, or OWASP moved
+  the weakness between editions.
 - **A standard is a data file the application finds, not a name in the
   code.** Every file under `app/standards` now says which standard and
   version it is, and a loader reads the directory

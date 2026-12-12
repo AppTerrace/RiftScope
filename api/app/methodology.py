@@ -80,7 +80,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
-from app import triage
+from app import top10, triage
 from app.apk.scope import ApkScope
 from app.enums import DestructiveClass, ScanEngine, ScanIntensity, TargetType, TestClass
 from app.findings_scope import in_latest_scan, latest_scans, ran_class
@@ -971,6 +971,28 @@ CATALOG: tuple[Item, ...] = (
 )
 
 BY_ID: dict[str, Item] = {item.id: item for item in CATALOG}
+
+
+def weaknesses(item: Item) -> tuple[str, ...]:
+    """The weaknesses a finding of which is this case's: its own, and those
+    a source of it is narrowed to."""
+    named = [*item.cwes, *(cwe for source in item.sources for cwe in source.cwes)]
+    return tuple(dict.fromkeys(named))
+
+
+def cases_of_top10(edition: str) -> dict[str, tuple[str, ...]]:
+    """Which cases of the catalog bear on which category of one edition of
+    the OWASP Top 10: a case is of each category the list itself puts one of
+    the case's weaknesses in (app/top10.py, ``from_cwe``). Nothing here is a
+    table of ours: the case names its weaknesses, the list names its own.
+    A case that names no weakness (reconnaissance, mostly) is of none."""
+    out: dict[str, list[str]] = {code: [] for code in top10.categories(edition)}
+    for item in CATALOG:
+        for code in dict.fromkeys(top10.from_cwe(cwe, edition) for cwe in weaknesses(item)):
+            if code in out:
+                out[code].append(item.id)
+    return {code: tuple(ids) for code, ids in out.items()}
+
 
 # The kinds of target the matrix is kept for: something a scan asks over
 # HTTP. A mobile app is read from its file and a network range has no

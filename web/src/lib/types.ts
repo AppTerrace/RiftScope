@@ -1247,6 +1247,9 @@ export interface FindingMapping {
   issued_at: string;
   /** An ATT&CK technique's name; absent or "" for every other mapping. */
   title?: string;
+  /** For a Top 10 category that is not what the other edition would lead a
+   *  reader to expect: why. Absent or "" otherwise. */
+  note?: string;
 }
 
 /** One standard, in one version, that a stored report used. */

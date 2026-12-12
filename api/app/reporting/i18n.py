@@ -130,6 +130,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "fld.cwe": {"en": "CWE", "id": "CWE"},
     "fld.owasp": {"en": "OWASP", "id": "OWASP"},
+    "fld.owasp_note": {
+        "en": "Why the editions differ",
+        "id": "Mengapa kedua edisi berbeda",
+    },
     "fld.attack": {
         "en": "ATT&CK technique an adversary could use",
         "id": "Teknik ATT&CK yang dapat dipakai penyerang",
@@ -1068,6 +1072,38 @@ _STRINGS: dict[str, dict[str, str]] = {
             "kategorinya pada kedua edisi daftar."
         ),
     },
+    "top10.tested_text": {
+        "en": (
+            "A category with no finding is not thereby sound. The last column says how far "
+            "it was tested: by the test cases of the method that look for a weakness the "
+            "list puts in the category, counted once per target, and where each stands. "
+            "A category no test case looks for says so."
+        ),
+        "id": (
+            "Kategori tanpa temuan belum tentu aman. Kolom terakhir menyatakan sejauh mana "
+            "kategori itu diuji: menurut kasus uji metode yang mencari kelemahan yang "
+            "ditempatkan daftar pada kategori tersebut, dihitung sekali per target, beserta "
+            "status masing-masing. Kategori yang tidak dicari oleh kasus uji mana pun "
+            "dinyatakan demikian."
+        ),
+    },
+    "top10.tested": {"en": "Tested", "id": "Diuji"},
+    "top10.testing.findings": {"en": "Findings filed", "id": "Ada temuan"},
+    "top10.testing.tested": {"en": "Tested, nothing found", "id": "Diuji, tanpa temuan"},
+    "top10.testing.partly": {
+        "en": "Tested in part, nothing found",
+        "id": "Diuji sebagian, tanpa temuan",
+    },
+    "top10.testing.not_tested": {"en": "Not tested", "id": "Belum diuji"},
+    "top10.testing.person": {"en": "For a person to test", "id": "Untuk diuji oleh orang"},
+    "top10.testing.no_case": {
+        "en": "No test case: for a person to assess",
+        "id": "Tidak ada kasus uji: untuk dinilai oleh orang",
+    },
+    "top10.cases": {
+        "en": "Test cases: {tested} tested, {partly} in part, {untested} not tested",
+        "id": "Kasus uji: {tested} diuji, {partly} sebagian, {untested} belum diuji",
+    },
     "top10.category": {"en": "Category", "id": "Kategori"},
     "top10.findings": {"en": "Findings", "id": "Temuan"},
     "top10.open": {"en": "Open", "id": "Terbuka"},
@@ -1516,3 +1552,23 @@ def closure_summary(
         parts.append(t(lang, "closure.leads", n=stats["leads"]))
     parts.append(t(lang, "closure.no_more"))
     return " ".join(parts)
+
+
+def top10_tested(row: dict, lang: str) -> tuple[str, str]:
+    """How far a category of the Top 10 was tested, as a row of the report's
+    table says it: the state in words, and where the cases that bear on it
+    stand ("" where no case does). A case left for a person counts as not
+    tested until a person records testing it."""
+    cases = row.get("cases") or {}
+    state = t(lang, f"top10.testing.{row.get('testing') or 'no_case'}")
+    if not cases.get("total"):
+        return state, ""
+    untested = cases["total"] - cases["tested"] - cases["partly"]
+    counted = t(
+        lang,
+        "top10.cases",
+        tested=cases["tested"],
+        partly=cases["partly"],
+        untested=untested,
+    )
+    return state, counted

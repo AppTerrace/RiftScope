@@ -45,6 +45,7 @@ from app.reporting.i18n import (
     signed_off_text,
     status_label,
     t,
+    top10_tested,
 )
 from app.reporting.proof import (
     PRINTED_ANSWER_LINES,
@@ -912,17 +913,25 @@ def _definitions(lang: str, num: str) -> str:
     )
 
 
+def _top10_tested(row: dict, lang: str) -> str:
+    state, counted = top10_tested(row, lang)
+    small = f'<br><span class="small">{_e(counted)}</span>' if counted else ""
+    return f"<td>{_e(state)}{small}</td>"
+
+
 def _top10(dataset: dict, lang: str) -> str:
     """The findings by category of the OWASP Top 10, in the edition the
-    project counts by: every category, also one with nothing under it.
-    Absent from a report that has no finding to count."""
+    project counts by: every category, also one with nothing under it, and
+    for each how far it was tested. Absent from a report that has no finding
+    to count and no target the method applies to."""
     table = dataset.get("owasp_top10") or {}
-    if not table.get("filed") and not table.get("unfiled"):
+    tested = bool(table.get("tested"))
+    if not table.get("filed") and not table.get("unfiled") and not tested:
         return ""
-    head = "".join(
-        f"<th>{_e(t(lang, key))}</th>"
-        for key in ("top10.category", "top10.findings", "top10.open", "top10.worst", "top10.refs")
-    )
+    keys = ["top10.category", "top10.findings", "top10.open", "top10.worst", "top10.refs"]
+    if tested:
+        keys.append("top10.tested")
+    head = "".join(f"<th>{_e(t(lang, key))}</th>" for key in keys)
     body = ""
     for row in table["rows"]:
         edge = SEV_COLOR[row["worst"]] if row["worst"] else "transparent"
@@ -931,7 +940,8 @@ def _top10(dataset: dict, lang: str) -> str:
             f'<span class="ref">{_e(row["code"])}</span> {_e(row["name"])}</td>'
             f"<td>{row['total']}</td><td>{row['open']}</td>"
             f"<td>{_chip(lang, row['worst']) if row['worst'] else '—'}</td>"
-            f'<td class="loc">{_e(", ".join(row["refs"]) or "—")}</td></tr>'
+            f'<td class="loc">{_e(", ".join(row["refs"]) or "—")}</td>'
+            f"{_top10_tested(row, lang) if tested else ''}</tr>"
         )
     unfiled = (
         f'<p class="small">{_e(_plural(lang, table["unfiled"], "top10.unfiled"))}</p>'
@@ -942,7 +952,8 @@ def _top10(dataset: dict, lang: str) -> str:
         f'<div class="card cmp"><div class="card-h">'
         f"<h3>{_e(t(lang, 'top10.title', list=table['label']))}</h3></div>"
         f'<p class="note">{_e(t(lang, "top10.text"))}</p>'
-        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        + (f'<p class="note">{_e(t(lang, "top10.tested_text"))}</p>' if tested else "")
+        + f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
         f"<tbody>{body}</tbody></table></div>{unfiled}</div>"
     )
 
@@ -1586,6 +1597,7 @@ def _finding_detail(f: dict, lang: str) -> str:
         (t(lang, "fld.location"), location, True),
         ("CWE", cwe or "—", False),
         ("OWASP", f["owasp_label"] or "—", False),
+        *([(t(lang, "fld.owasp_note"), f["owasp_note"], False)] if f.get("owasp_note") else []),
         (t(lang, "fld.confidence"), t(lang, f"conf.{f['confidence']}"), False),
         (
             t(lang, "fld.seen"),

@@ -1665,6 +1665,9 @@ class FindingMappingOut(BaseModel):
     issued_at: str = ""
     # An ATT&CK technique's name; "" for every other mapping.
     title: str = ""
+    # For a Top 10 category that is not what the other edition would lead a
+    # reader to expect: why (app/top10.py, ``explain``). "" otherwise.
+    note: str = ""
 
 
 class MappingMoveOut(BaseModel):

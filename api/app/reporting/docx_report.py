@@ -53,6 +53,7 @@ from app.reporting.i18n import (
     signed_off_text,
     status_label,
     t,
+    top10_tested,
 )
 from app.reporting.proof import (
     PRINTED_ANSWER_LINES,
@@ -979,24 +980,31 @@ def _priority_badge(cell: _Cell, priority: str | None, *, keep: bool = False) ->
 def _top10_table(ctx: _Ctx, dataset: dict) -> None:
     """The findings by category of the OWASP Top 10, in the edition the
     project counts by: every category of the list, also one with nothing
-    under it. Absent from a report with no finding to count."""
+    under it, and for each how far it was tested. Absent from a report with
+    no finding to count and no target the method applies to."""
     doc, lang = ctx.doc, ctx.lang
     listed = dataset.get("owasp_top10") or {}
-    if not listed.get("filed") and not listed.get("unfiled"):
+    tested = bool(listed.get("tested"))
+    if not listed.get("filed") and not listed.get("unfiled") and not tested:
         return
     _gap(doc, 12)
     _run(_body(doc, after=2), t(lang, "top10.title", list=listed["label"]), size=10, bold=True)
     _body(doc, t(lang, "top10.text"), after=6)
-    table = _table(doc, [4300, 1000, 1000, 1300, 2300])
+    keys = ["top10.category", "top10.findings", "top10.open", "top10.worst", "top10.refs"]
+    if tested:
+        _body(doc, t(lang, "top10.tested_text"), after=6)
+        keys.append("top10.tested")
+    widths = [3300, 800, 800, 1100, 1800, 2100] if tested else [4300, 1000, 1000, 1300, 2300]
+    table = _table(doc, widths)
     head = _row(table, header=True, height=20)
-    keys = ("top10.category", "top10.findings", "top10.open", "top10.worst", "top10.refs")
     for cell, key in zip(head, keys, strict=True):
         _shade(cell, INK)
         _label(_cp(cell, pad=90), t(lang, key), colour=CARD)
     _middle(*head)
     rule: Edge = (0.5, LINE)
     for row in listed["rows"]:
-        category, total, still_open, worst, refs = cells = _row(table, height=22)
+        cells = _row(table, height=22)
+        category, total, still_open, worst, refs = cells[:5]
         _middle(*cells)
         for cell in cells:
             _edges(cell, bottom=rule)
@@ -1007,6 +1015,12 @@ def _top10_table(ctx: _Ctx, dataset: dict) -> None:
         rated = t(lang, f"sev.{row['worst']}") if row["worst"] else "—"
         _run(_cp(worst, pad=90), rated, size=8.5)
         _run(_cp(refs, pad=90), ", ".join(row["refs"]) or "—", size=7, mono=True, colour=MUTED)
+        if tested:
+            state, counted = top10_tested(row, lang)
+            how_far = _cp(cells[5], pad=90)
+            _run(how_far, state, size=8)
+            if counted:
+                _run(how_far, f" ({counted})", size=7, colour=MUTED)
     if listed["unfiled"]:
         n = listed["unfiled"]
         said = t(lang, "top10.unfiled.one" if n == 1 else "top10.unfiled.many", n=n)
@@ -1216,6 +1230,7 @@ def _ticket_facts(ctx: _Ctx, f: dict) -> None:
         (t(lang, "fld.location"), location, True),
         (t(lang, "fld.cwe"), weakness, False),
         (t(lang, "fld.owasp"), f.get("owasp_label") or f["owasp_category"] or "—", False),
+        *([(t(lang, "fld.owasp_note"), f["owasp_note"], False)] if f.get("owasp_note") else []),
         (t(lang, "fld.confidence"), confidence, False),
     ]
     if f["priority"]:

@@ -31,6 +31,7 @@ export function FiledUnder({ finding: f }: { finding: Pick<Finding, "mappings" |
               {howFiled(m)}
               {m.issued_at && ` · ${dayDate(m.issued_at)}`}
             </span>
+            {m.note && <span className="block text-fg-muted">{m.note}</span>}
           </li>
         ))}
       </ul>

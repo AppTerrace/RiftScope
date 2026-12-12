@@ -359,7 +359,33 @@ def listed(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> li
         if m["standard"] == ATTACK:
             # A technique is an identifier few read: its name goes with it.
             m["title"] = _technique(m["version"], m["item"])["name"]
+    # Where the editions of the Top 10 do not say the same, why.
+    notes = top10_notes(out, finding.cwe, stored=finding.owasp_category)
+    for m in out:
+        if m["standard"] == TOP10 and m["version"] in notes:
+            m["note"] = notes[m["version"]]
     return sorted(out, key=lambda m: (m["standard"], m["version"], m["item"]))
+
+
+def top10_notes(
+    listed_rows: Iterable[dict[str, str]], cwe: str, lang: str = "en", *, stored: str = ""
+) -> dict[str, str]:
+    """Per edition of the Top 10, why a finding's category of it is not the
+    one the other edition would lead a reader to expect (app/top10.py,
+    ``explain``); nothing for an edition that agrees. From the finding's
+    mappings as :func:`listed` gives them. Rows that are not on record say
+    only that they were worked out, so for those the tables are asked how:
+    ``stored`` is the category the finding stores."""
+    rows = [m for m in listed_rows if m["standard"] == TOP10]
+    if any(m["origin"] == COMPUTED for m in rows):
+        filed = {
+            key: value
+            for key, value in top10.derived(cwe, stored).items()
+            if key in top10.editions()
+        }
+    else:
+        filed = {m["version"]: (m["item"], m["origin"], m["basis"]) for m in rows}
+    return top10.explain(filed, cwe, lang)
 
 
 def _technique(version: str, item: str) -> dict[str, Any]:

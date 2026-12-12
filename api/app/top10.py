@@ -220,6 +220,82 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+# Why two editions do not say the same of one finding, as a reader is told.
+_DIFFERS = {
+    "filed": {
+        "en": (
+            "Filed under {filed}, by the check or by a person. OWASP's {edition} list itself "
+            "puts {cwe} in {listed}, and a later edition follows the weakness, not this category."
+        ),
+        "id": (
+            "Dicatat pada {filed}, oleh pemeriksaan atau oleh orang. Daftar OWASP {edition} "
+            "sendiri menempatkan {cwe} pada {listed}, dan edisi berikutnya mengikuti "
+            "kelemahannya, bukan kategori ini."
+        ),
+    },
+    "moved": {
+        "en": (
+            "{before} is carried on as {expected} in the {edition} list, but that list puts "
+            "{cwe} in {category}: the weakness decides."
+        ),
+        "id": (
+            "{before} dilanjutkan sebagai {expected} pada daftar {edition}, tetapi daftar itu "
+            "menempatkan {cwe} pada {category}: kelemahannya yang menentukan."
+        ),
+    },
+}
+
+
+def explain(filed: dict[str, tuple[str, str, str]], cwe: str, lang: str = "en") -> dict[str, str]:
+    """Where the editions do not say the same of one finding, why: a sentence
+    per edition that differs, nothing for one that agrees.
+
+    ``filed``: the finding's category per edition, each with how it was
+    arrived at and from what — as :func:`derived` gives it, or as its
+    mapping rows hold it. Two things can make editions differ, and each is
+    said where it applies:
+
+    - the category a check or a person filed is not the one the list of the
+      same edition puts the finding's weakness in (a lower account creating
+      an administrator is filed as broken access control, A01:2021, while
+      the 2021 list has CWE-269 under insecure design);
+    - a later list puts the weakness somewhere else than in the category
+      that carries the earlier one on (:func:`continues`).
+    """
+    number = _number(cwe)
+    weakness = f"CWE-{number}" if number is not None else ""
+    said = _DIFFERS
+    out: dict[str, str] = {}
+    for edition in editions():
+        if edition not in filed:
+            continue
+        category, how, _basis = filed[edition]
+        by_list = from_cwe(cwe, edition)
+        if how in (FILED, WRITTEN) and weakness and by_list and by_list != category:
+            out[edition] = (
+                said["filed"]
+                .get(lang, said["filed"]["en"])
+                .format(filed=category, edition=edition, cwe=weakness, listed=by_list)
+            )
+            continue
+        earlier, carried = continues(edition)
+        before = filed.get(earlier, ("", "", ""))[0]
+        expected = carried.get(before, "")
+        if how == BY_CWE and weakness and expected and expected != category:
+            out[edition] = (
+                said["moved"]
+                .get(lang, said["moved"]["en"])
+                .format(
+                    before=before,
+                    expected=expected,
+                    edition=edition,
+                    cwe=weakness,
+                    category=category,
+                )
+            )
+    return out
+
+
 def _number(cwe: str) -> int | None:
     m = _CWE.search(cwe or "")
     return int(m.group(1)) if m else None

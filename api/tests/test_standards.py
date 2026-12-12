@@ -471,13 +471,19 @@ def test_the_technical_report_has_the_table_in_both_languages(held, db, lang, ed
     assert html_r.t(lang, "top10.text")[:40] not in html_r.render_html(data, "executive", lang)
 
 
-def test_a_report_with_nothing_to_count_has_no_table(db, make_user, make_target) -> None:
+def test_a_report_with_nothing_filed_still_says_what_was_not_tested(
+    db, make_user, make_target
+) -> None:
+    """The table used to be left out of a report with no finding to count.
+    It is printed now, because an absent table read as ten sound categories:
+    each row says how far it was tested (tests/test_top10_tested.py)."""
     make_user(Role.LEAD)
     target = make_target(ready=True)
     db.expire_all()
     data = build_dataset(db, db.get(Project, target.project_id), "en", db.query(User).first())
-    assert data["owasp_top10"]["filed"] == 0
-    assert "Findings by OWASP Top 10" not in html_r.render_html(data, "technical", "en")
+    assert data["owasp_top10"]["filed"] == 0 and data["owasp_top10"]["tested"] is True
+    page = html_r.render_html(data, "technical", "en")
+    assert "Findings by OWASP Top 10" in page and "Not tested" in page
 
 
 def test_the_word_report_has_the_table(held, client, db) -> None:

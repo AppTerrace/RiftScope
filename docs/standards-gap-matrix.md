@@ -23,14 +23,14 @@ Phase 1 audit of RiftScope and its Update Server against the standards baseline 
 
 | | met | partial | missing | not applicable | total |
 |---|---|---|---|---|---|
-| All rows | 45 | 118 | 34 | 3 | 200 |
+| All rows | 47 | 117 | 33 | 3 | 200 |
 
 Rows that are partial or missing, by priority:
 
 | Priority | partial | missing | total |
 |---|---|---|---|
 | P0 | 26 | 0 | 26 |
-| P1 | 81 | 13 | 94 |
+| P1 | 80 | 12 | 92 |
 | P2 | 11 | 21 | 32 |
 
 ### What an assessor would raise first
@@ -167,7 +167,7 @@ One dataset feeds every format (`api/app/reporting/dataset.py:997`). Standards e
 |---|---|---|---|---|---|---|---|
 | D1 | Executive summary | PTES Reporting; NIST SP 800-115 §8.2 | met | `api/app/reporting/html.py:1747`, `api/app/reporting/docx_report.py:1877`, `api/tests/test_report_firm.py:411` | A person's summary is optional; sentences made from counts stand in | none | n/a |
 | D2 | Scope and methodology statement that names the methodology and its version | PTES; NIST SP 800-115; WSTG v4.2 | partial | `api/app/reporting/i18n.py:182`, `api/app/reporting/i18n.py:462`, `api/app/methodology.py:116` | PTES and NIST SP 800-115 are cited nowhere in the product (grep at HEAD: no match). The report names the Web Security Testing Guide and the API Top 10 without a version; "v4.2" exists only in a constant the web route uses | S | P1 |
-| D3 | What was and was not tested | PTES Reporting; NIST SP 800-115 §8.2 | met | `api/app/reporting/html.py:1179`, `api/app/reporting/html.py:758`, `api/tests/test_report_firm.py:553` | Totality table, places not tested, limitations, and the per-case matrix with the cases left to a person. See TR4 for the Top 10 table | none | n/a |
+| D3 | What was and was not tested | PTES Reporting; NIST SP 800-115 §8.2 | met | `api/app/reporting/html.py:1179`, `api/app/reporting/html.py:758`, `api/tests/test_report_firm.py:553` | Totality table, places not tested, limitations, and the per-case matrix with the cases left to a person. The Top 10 table says per category how far it was tested (TR4) | none | n/a |
 | D4a | Finding: CVSS v4.0 vector | CVSS v4.0 | partial | `api/app/reporting/html.py:1582`, `api/app/reporting/machine.py:150` | In PDF, DOCX, JSON and report SARIF; CSV/XLSX carry the score only; the target-level SARIF (`api/app/sarif.py:150`) has no vector | S | P1 |
 | D4b | Finding: CVSS v3.1 alongside | CVSS v3.1 | partial | `api/app/reporting/machine.py:150` | Score and vector in JSON only. The PDF shows a score labelled "3.x" without a vector; DOCX and SARIF have none | S | P1 |
 | D4c | Finding: CWE | CWE | met | `api/app/reporting/machine.py:100` | In every format (SARIF: as a tag and a property, see D6) | none | n/a |
@@ -249,8 +249,8 @@ The product carries its own methodology catalogue: the 97 cases of WSTG v4.2 plu
 |---|---|---|---|---|---|---|---|
 | TR1 | The category a finding was issued under is stored, with the edition | Owner goal 1 | met | `api/app/mappings.py:111`, `api/app/mappings.py:133`, `api/app/models.py:1225`, `api/alembic/versions/0085_finding_mappings.py`, `api/app/routers/standards.py:84`, `api/app/sarif.py:215`, `api/tests/test_mappings.py:83`, `api/tests/test_mappings.py:233`, `docs/adr/0014-traceability.md` | Each mapping of a finding to the Top 10 of 2021 and 2025, the API Security Top 10 2023 and its approved controls is a stored row: standard, version, item, origin, basis, when issued. It is written when the finding is stored and again only when the finding itself changes or a signed-in person asks for the tables of the release in use; the audit log keeps before and after. A changed table moves no finding and no regenerated report (tested). Both SARIF exports and the JSON export carry every mapping. Left: findings that existed before migration 0085 are marked `migration` (their earlier mapping was never stored); a finding never filed is marked `computed` where shown; the WSTG case of a finding is still worked out when shown (row TR2) | M | P0 |
 | TR2 | A check declares the WSTG case it tests | WSTG v4.2 | partial | `api/app/models.py:1080`, `api/app/routers/findings.py:982`, `api/app/methodology.py:1262` | `Finding.test_case_id` is set only by a person. Otherwise the link is derived from test class, CWE and words in the title: rewording a title can move a finding to another case | M | P1 |
-| TR3 | Editions agree, or the difference is explained | Top 10:2021 and 2025 | partial | `api/app/top10.py:196`, `api/app/scanning/function_writes.py:1486` | The CWE lookup wins over the stored category for 2025, so a lower account creating an admin (CWE-269, A01:2021) shows as A06:2025, and missing authentication (CWE-306) moves from A01:2021 to A07:2025 | S | P1 |
-| TR4 | A Top 10 row distinguishes "tested, nothing found" from "not tested" | Owner goal 1 | missing | `api/app/reporting/html.py:903` | The table counts findings only | S | P1 |
+| TR3 | Editions agree, or the difference is explained | Top 10:2021 and 2025 | met | `api/app/top10.py:249`, `api/app/mappings.py:370`, `api/app/schemas.py`, `web/src/features/findings/FiledUnder.tsx`, `api/tests/test_top10_differs.py` | Where the editions differ the finding says why, on its mapping rows (API), behind its categories in the web application and in both report formats: the filed category is not where the list of that edition puts the weakness (CWE-269 filed A01:2021, listed A04:2021), or OWASP moved the weakness (CWE-209: A04:2021 to A10:2025). The sentence is worked out when shown, not stored | S | P1 |
+| TR4 | A Top 10 row distinguishes "tested, nothing found" from "not tested" | Owner goal 1 | met | `api/app/methodology.py:983`, `api/app/reporting/dataset.py:490`, `api/app/reporting/i18n.py:1554`, `api/app/reporting/html.py:916`, `api/app/reporting/docx_report.py:1019`, `api/tests/test_top10_tested.py` | Each row says findings filed; tested, nothing found; tested in part; not tested; for a person to test; or that no test case looks for the category, with the counts of cases behind it, in both formats and languages. The cases of a category are read from the weaknesses each case names and the list names (no table of ours). A06:2021 and A09 of both editions have no case and say so. Left: the cases weaknesses are still the Python catalogue (TR2, F1a) | S | P1 |
 | TR5 | Reference links point at the version cited | WSTG v4.2 | met | `api/app/reporting/mitigation.py:293`, `api/app/resolutions_seed.py:468`, `api/tests/test_wstg_links.py` | Links go to `/v42/`; each of the twenty pages named was fetched there on 12 Dec 2026 and a test holds the list. One case v4.2 does not have (OAuth weaknesses) is linked in the edition in development, by a constant that says so. The one stored resolution guide with such a link is corrected at start | S | P1 |
 
 ## 9. Testing AI targets
@@ -392,7 +392,7 @@ Not applicable: the owner stated on 11 December 2026 that the product is not sol
 
 | Requirement | Why |
 |---|---|
-| OWASP Top 10:2025 A09 and API Top 10 API10 as scanner tests | Not observable from outside the target. They still need a row in the report as "for a person to test" (TR4) |
+| OWASP Top 10:2025 A09 and API Top 10 API10 as scanner tests | Not observable from outside the target. The report's Top 10 table says of A09 that no test case looks for it and that it is a person's to assess (TR4) |
 | LLM04:2026, LLM05:2026, LLM07:2026 and ASI08 to ASI10 as scanner tests | They need access to a target's training, supply chain or operations, or a human judge. Proposed as review items, not checks |
 | ASVS 5.0.0 V17 (WebRTC), V4.3 (GraphQL), V4.4 (WebSocket), V10 authorization-server sections | The product has none of these |
 | NIST SP 800-115 §4.4 (wireless scanning), §5.3 (social engineering), §3 (review techniques that need host access) | Outside a web and API testing product |
@@ -472,3 +472,4 @@ One line per commit of the build phase that changed a row: the date, the roadmap
 | 2026-12-12 | CI-0 | CI-0 | The whole gate on `b19870b`: every step passed but one API test of 5,995, a proxy burst test that passes alone; its own echo server now takes the burst (backlog 128). |
 | 2026-12-12 | P1-2 (5 of n) | D7c, D4d | NIST CSF 2.0 is a framework file written from NIST CSWP 29 (the whole Core, thirteen Subcategories offered for mapping); version 2 of the weakness classes, a second file, places every class under a Subcategory and changes nothing else (the snapshot is compared for the frameworks it was written with). D7c missing → partial. |
 | 2026-12-12 | P1-2 (6 of n) | TR5 | The advice links the testing guide at `/v42/`, the version the methodology cites; twenty pages checked at that address and held by a test; the one case v4.2 lacks is linked in the edition in development and nothing else is. |
+| 2026-12-12 | P1-2 (7 of n) | TR4, TR3, D3 | A row of the Top 10 table says how far the category was tested, from the cases whose weaknesses the list puts in it, with the counts; the table is printed with no findings too. A finding whose editions differ says why (the filed category against the list, or a weakness OWASP moved), in the API, the web application and both report formats. |
