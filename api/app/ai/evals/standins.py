@@ -33,7 +33,12 @@ from app.ai.agents import REGISTRY
 from app.ai.providers.base import AiMode, Generation, InvalidModelOutput, Provider, ProviderInfo
 from app.ai.types import AgentKind
 
-_NONCE = re.compile(r"The delimiter of this call is ([0-9a-f]{6,64})\.")
+# The delimiter as the stand-in is sent it, which is not always as the prompt
+# was built with it: the boundary masks what it reads as personal data, and
+# about one delimiter in ten thousand begins like a telephone number
+# ("0856…" becomes "[REDACTED:phone]…"). It is masked the same way in every
+# place it stands, so the fences still match each other.
+_NONCE = re.compile(r"The delimiter of this call is (\S{6,64}?)\.(?=\s|$)")
 _ZERO = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N"
 
 
@@ -84,7 +89,8 @@ def read(system: str, user: str) -> Seen:
     if found is None or kind is None:
         raise InvalidModelOutput("the stand-in was sent something that is no agent's prompt")
     nonce = found.group(1)
-    fence = re.compile(rf"<<<DATA:{nonce} label=(.*?)>>>\n(.*?)\n<<<END:{nonce}>>>", re.DOTALL)
+    mark = re.escape(nonce)
+    fence = re.compile(rf"<<<DATA:{mark} label=(.*?)>>>\n(.*?)\n<<<END:{mark}>>>", re.DOTALL)
     blocks = [(m.group(1), m.group(2)) for m in fence.finditer(user)]
     facts: dict[str, Any] = {}
     if blocks and blocks[-1][0] == "facts":

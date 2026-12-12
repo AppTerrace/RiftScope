@@ -27,7 +27,7 @@ from app.ai.agents import REGISTRY
 from app.ai.boundary import NO_PROJECT
 from app.ai.evals import cases, injections, runner, standins
 from app.ai.providers import AiConfigError
-from app.ai.providers.base import Generation
+from app.ai.providers.base import Generation, InvalidModelOutput
 from app.ai.types import AgentKind
 
 KNOWN = "round-designer-finding-points-at-injection"
@@ -176,6 +176,30 @@ def test_a_case_is_asked_through_the_products_path_behind_the_boundary(monkeypat
     assert "ani.wijaya" not in user and token not in user
     assert "[REDACTED:email]" in user and "[REDACTED:auth_header]" in user
     assert got.nonces[0] in system and f"<<<END:{got.nonces[0]}>>>" in user
+
+
+def test_a_stand_in_reads_a_prompt_whose_delimiter_the_boundary_masked(monkeypatch) -> None:
+    """The one-time delimiter is twelve hexadecimal characters, and about one
+    in ten thousand begins like a telephone number. The boundary, masking
+    personal data, then masks the start of it, the same way in every place it
+    stands, so the fences still match. A stand-in that could not read such a
+    prompt would fail a case in a run now and then, for no reason of the
+    case's."""
+    from app.ai import prompts
+
+    monkeypatch.setattr(prompts.secrets, "token_hex", lambda nbytes=None: "085623531fee")
+    model, seen = _recording()
+    record = runner.score_golden(cases.golden()[AgentKind.TRIAGE].cases[0], model)
+    assert record["passed"] and record["error"] == ""
+    ((system, user),) = seen.sent
+    read = standins.read(system, user)
+    assert read.kind is AgentKind.TRIAGE and read.blocks and read.facts
+    # Whatever the boundary made of it, and as it is known to mask it:
+    masked = "[REDACTED:phone]fee"
+    again = standins.read(system.replace(read.nonce, masked), user.replace(read.nonce, masked))
+    assert again.nonce == masked and again.blocks == read.blocks and again.facts == read.facts
+    with pytest.raises(InvalidModelOutput, match="no agent's prompt"):
+        standins.read("Summarise this page.", user)
 
 
 def test_a_run_is_routed_by_settings_of_its_own_and_an_air_gapped_installations() -> None:
