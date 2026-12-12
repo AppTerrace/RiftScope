@@ -54,6 +54,10 @@ def json_bytes(dataset: dict) -> bytes:
     (app/reporting/schemas/report-export-<version>.schema.json), and ``meta``
     says which version it follows."""
     lean = dict(dataset)
+    # The cryptographic inventory (app/crypto_inventory.py) is in the PDF and
+    # Word reports and not here: a key added to the document is a new minor
+    # version of its schema, which has not been written.
+    lean.pop("crypto_inventory", None)
     for key in ("findings", "not_observed", "leads"):
         if isinstance(lean.get(key), list):
             lean[key] = _without_pictures(lean[key])

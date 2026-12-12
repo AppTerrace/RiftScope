@@ -21,6 +21,7 @@ from app import (
     APP_VERSION,
     attachments,
     compliance,
+    crypto_inventory,
     evidence_integrity,
     exploitation,
     mappings,
@@ -1477,6 +1478,11 @@ def build_dataset(
     # report does not say of such a project that it is held to PCI DSS.
     asked = frameworks if project.compliance_frameworks else ()
     data["engagement_provisions"] = provisions.statement(asked, on_record, lang)
+    # The public-key algorithms the scans and app analyses saw the targets
+    # use, and what NIST IR 8547 says of each (app/crypto_inventory.py):
+    # information for migration planning, counted in no figure above. None
+    # where nothing was read; the report then has no such section.
+    data["crypto_inventory"] = crypto_inventory.for_report(db, targets)
     # Every standard and version this report used (app/mappings.py); stored
     # on the report when it is generated.
     data["standards"] = mappings.manifest(data)

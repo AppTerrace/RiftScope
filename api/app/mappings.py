@@ -51,7 +51,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
-from app import attack, compliance, cvss_version, methodology, methods, provisions, top10
+from app import (
+    attack,
+    compliance,
+    crypto_inventory,
+    cvss_version,
+    methodology,
+    methods,
+    provisions,
+    top10,
+)
 from app import cwe as cwe_list
 from app import standards_registry as registry
 from app.enums import TargetType
@@ -653,6 +662,11 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
         out += methods.manifest_entries()
     if dataset.get("engagement_provisions"):
         out += [made for made in [provisions.manifest_entry()] if made]
+    if dataset.get("crypto_inventory"):
+        # The publication the cryptographic inventory is read against, and
+        # the table of ours that says which name falls under which of its
+        # rows (app/crypto_inventory.py).
+        out += crypto_inventory.manifest_entries()
     covered = {
         str(item.get("framework"))
         for target in dataset.get("methodology") or []

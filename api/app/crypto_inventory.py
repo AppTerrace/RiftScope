@@ -107,6 +107,9 @@ KEY_EXCHANGE_NOT_READ = "key_exchange_not_read"  # a cipher suite the table has 
 CERTIFICATE_PART_NOT_READ = "certificate_part_not_read"
 CHAIN_NOT_SENT = "chain_not_sent"  # only the server's own certificate could be read
 SSH_NOT_READ = "ssh_not_read"  # an SSH service did not send its algorithm lists
+# …because it sends them only after the client's identification line, which
+# the scan did not send (app/scanning/ssh_algorithms.py).
+SSH_WAITS = "ssh_waits"
 NOT_READ = (
     NO_POST_QUANTUM_GROUP,
     NO_CLASSICAL_GROUP,
@@ -116,6 +119,7 @@ NOT_READ = (
     CERTIFICATE_PART_NOT_READ,
     CHAIN_NOT_SENT,
     SSH_NOT_READ,
+    SSH_WAITS,
 )
 
 # What the tables say of an algorithm.
@@ -603,6 +607,7 @@ def _judged(entry: dict[str, Any]) -> dict[str, Any]:
                 "table": part.row.table if part.row else "",
                 "row": part.row.family if part.row else "",
                 "parameters": part.row.parameters if part.row else "",
+                "minimum": part.row.minimum if part.row else None,
                 "strength": part.strength,
                 "parameter_set": part.parameter_set,
                 "deprecated_after": part.row.deprecated_after if part.row else None,
@@ -708,6 +713,7 @@ def for_report(db: Any, targets: Sequence[Any]) -> dict[str, Any] | None:
             counts[entry["status"]] += 1
     said = (read.document.get("said") or {}) if read else {}
     terms = (read.document.get("terms") or {}) if read else {}
+    earlier = said.get("earlier_for_key_establishment") or {}
     return {
         "standard": (
             {
@@ -733,6 +739,10 @@ def for_report(db: Any, targets: Sequence[Any]) -> dict[str, Any] | None:
             "all_quantum_vulnerable_section": str(
                 (said.get("all_quantum_vulnerable") or {}).get("section") or ""
             ),
+            # Why a key exchange may be moved before the dates: "harvest now,
+            # decrypt later".
+            "earlier_for_key_establishment": str(earlier.get("says") or ""),
+            "earlier_for_key_establishment_section": str(earlier.get("section") or ""),
         },
         "targets": per_target,
         "counts": counts,

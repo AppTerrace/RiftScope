@@ -571,18 +571,26 @@ def test_an_ssh_service_is_listed_with_every_method_and_host_key_it_offers(lab) 
 
 
 def test_a_server_that_waits_is_listed_as_not_read_with_the_reason(lab) -> None:
+    """A server that waits for the client's line has a reason of its own (a
+    report says it in a sentence); any other failure is SSH_NOT_READ."""
     waits = lab(speaks_first=False)
-    found, kept, _client_ = _services((waits.port,))
-    assert kept == {
-        "entries": [],
-        "not_read": [
-            {
-                "what": ci.SSH_NOT_READ,
-                "at": f"127.0.0.1:{waits.port}",
-                "detail": ssh_algorithms.WAITS,
-            }
-        ],
-    }
+    mute = lab(b"", then=b"", speaks_first=False)  # never says it is SSH: not asked
+    broken = lab(then=b"\x00\x00\x00\x0c\x04\x15" + b"\x00" * 10)  # not a KEXINIT
+    found, kept, _client_ = _services((waits.port, mute.port, broken.port))
+    assert kept["entries"] == []
+    # In the order the sweep heard the ports answer, which is not fixed.
+    assert sorted(kept["not_read"], key=lambda n: n["what"]) == [
+        {
+            "what": ci.SSH_NOT_READ,
+            "at": f"127.0.0.1:{broken.port}",
+            "detail": "not an SSH_MSG_KEXINIT",
+        },
+        {
+            "what": ci.SSH_WAITS,
+            "at": f"127.0.0.1:{waits.port}",
+            "detail": ssh_algorithms.WAITS,
+        },
+    ]
     assert [f.param for f in found] == ["tcp/open-ports"]
     assert _settled(waits, 2) == [b"", b""]
 

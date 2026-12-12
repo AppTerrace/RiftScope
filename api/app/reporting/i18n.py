@@ -1380,6 +1380,11 @@ from app.reporting.firm_text import STRINGS as _FIRM_STRINGS  # noqa: E402
 
 _STRINGS.update(_FIRM_STRINGS)
 
+# And the cryptographic inventory's section (app/crypto_inventory.py).
+from app.reporting.crypto_text import STRINGS as _CRYPTO_STRINGS  # noqa: E402
+
+_STRINGS.update(_CRYPTO_STRINGS)
+
 
 # What a report asked for and the tables did not hold: (key, lang). A report
 # is still written, with the English text or the key in the gap, because a

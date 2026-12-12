@@ -36,7 +36,7 @@ from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 
 from app import report_identity
-from app.reporting import firm_text
+from app.reporting import crypto_text, firm_text
 from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN, left_the_body
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.i18n import (
@@ -67,6 +67,7 @@ from app.reporting.proof import (
 from app.reporting.textsafe import scrub
 from app.reporting.theme import (
     CARD,
+    CRYPTO_STATUS,
     DARK_MUTED,
     DARK_TEXT,
     INK,
@@ -2115,6 +2116,77 @@ def _standards(ctx: _Ctx, dataset: dict) -> None:
     )
 
 
+def _crypto_inventory(ctx: _Ctx, dataset: dict) -> None:
+    """The public-key algorithms the scans and app analyses saw, per target,
+    with what NIST IR 8547 says of each (app/crypto_inventory.py). For
+    migration planning: not a rating. Absent where nothing was read."""
+    doc, lang = ctx.doc, ctx.lang
+    said = crypto_text.section(dataset, lang)
+    if said is None:
+        return
+    _heading(ctx, t(lang, "sec.crypto"))
+    for line in said["intro"]:
+        _run(_body(doc, after=6), line, size=8.5, colour=TEXT_2)
+    rule: Edge = (0.5, LINE)
+    for target in said["targets"]:
+        n = len(target["rows"])
+        _run(_body(doc, before=8, after=2, keep=True), target["hostname"], size=10, bold=True)
+        _run(
+            _body(doc, after=6, keep=True),
+            t(lang, "n.crypto_entry.one" if n == 1 else "n.crypto_entry.many", n=n),
+            size=7.5,
+            mono=True,
+            colour=MUTED,
+        )
+        if target["rows"]:
+            table = _table(doc, [1700, 2300, 2400, W - 6400])
+            head = _row(table, header=True, height=20)
+            for cell, text in zip(head, said["head"], strict=True):
+                _shade(cell, INK)
+                _label(_cp(cell, pad=90), text, colour=CARD)
+            _middle(*head)
+            for row in target["rows"]:
+                use, algorithm, where, says = _row(table, split=True, height=22)
+                colour = CRYPTO_STATUS.get(row["status"], MUTED)
+                _edges(use, left=(3, colour), bottom=rule)
+                _run(_cp(use, before=4, pad=90), row["use"], size=8.5, bold=True)
+                _edges(algorithm, bottom=rule)
+                _run(
+                    _cp(algorithm, before=4, pad=90),
+                    row["algorithm"],
+                    size=7.5,
+                    bold=True,
+                    mono=True,
+                )
+                if row["size"]:
+                    _run(_cp(algorithm, before=1, pad=90), row["size"], size=7.5, colour=MUTED)
+                _edges(where, bottom=rule)
+                _run(_cp(where, before=4, pad=90), row["where"], size=7.5, mono=True)
+                for line in (row["seen"], row["detail"]):
+                    if line:
+                        _run(_cp(where, before=1, pad=90), line, size=7.5, colour=MUTED)
+                _edges(says, bottom=rule)
+                p = _cp(says, before=4, pad=90)
+                _swatch(p, colour, size=7)
+                _run(p, row["status_text"], size=8, bold=True)
+                _run(_cp(says, before=1, pad=90), row["says"], size=7.5, colour=TEXT_2)
+                for cell in (use, algorithm, where, says):
+                    cell.paragraphs[-1].paragraph_format.space_after = Pt(4)
+            _gap(doc, 8)
+        if target["not_read"]:
+            _run(_body(doc, after=4, keep=True), t(lang, "crypto.not_read"), size=8.5, bold=True)
+            _plain_table(
+                ctx,
+                [2600, W - 2600],
+                [t(lang, "crypto.not_read.col.where"), t(lang, "crypto.not_read.col.what")],
+                [[note["where"], note["what"]] for note in target["not_read"]],
+                mono_first=True,
+            )
+        if target["read_by"]:
+            _run(_body(doc, after=8), target["read_by"], size=8, colour=MUTED)
+    _run(_body(doc, before=4, after=6), said["not_looked_at"], size=8.5, colour=TEXT_2)
+
+
 def _timeline(ctx: _Ctx, dataset: dict) -> None:
     """What was done and when, from the audit log, one line an event."""
     doc, lang = ctx.doc, ctx.lang
@@ -2290,6 +2362,7 @@ def render_docx(
         _ojk_annex(ctx, dataset)
         _timeline(ctx, dataset)
         _standards(ctx, dataset)
+        _crypto_inventory(ctx, dataset)
     elif kind == "delta":
         d = delta or {}
         net = d.get("net_change", 0)

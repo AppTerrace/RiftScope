@@ -93,6 +93,20 @@ METHOD_STATUS: dict[str, str] = {
     "not_applicable": LINE,
 }
 
+# The cryptographic inventory (app/crypto_inventory.py): what NIST IR 8547
+# says of an algorithm, always printed with its words. Not a severity: no
+# ember, no red. What the tables give dates for is amber, what lies below
+# their rows a darker amber, the post-quantum the accent; the rest are greys.
+CRYPTO_STATUS: dict[str, str] = {
+    "quantum_vulnerable": "#b98900",
+    "below_table": "#7a5c00",
+    "post_quantum": OLIVE,
+    "hybrid": "#5a9a00",
+    "combined_unlisted": MUTED,
+    "not_listed": MUTED,
+    "not_recognised": LINE,
+}
+
 DELTA_ADDED = "#ff7a45"
 DELTA_REMOVED = LIME
 DELTA_TOTAL = "#ededea"

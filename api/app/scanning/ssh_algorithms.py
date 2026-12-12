@@ -270,7 +270,15 @@ def list_offers(
                 host, int(found.port), ports=frozenset(ports), rate_key=rate_key
             )
             if not offer.read:
-                book.note(STAGE, inventory.SSH_NOT_READ, at=at, detail=offer.detail)
+                # A server that waits for the client's line has a sentence of
+                # its own in a report; any other reason is the run's own.
+                waits = offer.detail == WAITS
+                book.note(
+                    STAGE,
+                    inventory.SSH_WAITS if waits else inventory.SSH_NOT_READ,
+                    at=at,
+                    detail=offer.detail,
+                )
                 continue
             for usage, names in (
                 (inventory.SSH_KEY_EXCHANGE, offer.key_exchange),

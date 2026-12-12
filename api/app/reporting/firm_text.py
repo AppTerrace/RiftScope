@@ -412,6 +412,22 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Bukan tabel penerbit: pembacaan produk ini sendiri tentang catatan penugasan "
         "mana yang berkaitan dengan ketentuan tentang pengujian itu sendiri.",
     },
+    # The cryptographic inventory (app/crypto_inventory.py).
+    "std.note.nist_ir_8547": {
+        "en": "What the cryptographic inventory says of each algorithm it lists: its "
+        "Tables 2 to 5, row for row. An inventory for migration planning, not a rating.",
+        "id": "Apa yang dinyatakan inventaris kriptografi tentang setiap algoritma yang "
+        "dicantumkannya: Tabel 2 sampai 5, baris demi baris. Inventaris untuk perencanaan "
+        "migrasi, bukan penilaian.",
+    },
+    "std.note.riftscope_crypto_names": {
+        "en": "Not a publisher's table: this product's own reading of which name a protocol "
+        "uses (a TLS group, a certificate's algorithm, a token's alg, an SSH method) falls "
+        "under which row of NIST IR 8547, with the registries it was read from.",
+        "id": "Bukan tabel penerbit: pembacaan produk ini sendiri tentang nama yang dipakai "
+        "suatu protokol (grup TLS, algoritma sertifikat, alg token, metode SSH) yang termasuk "
+        "dalam baris NIST IR 8547 tertentu, beserta registri tempat nama itu dibaca.",
+    },
     # Provisions about the test itself (app/provisions.py).
     "sec.provisions": {
         "en": "Provisions about the test itself",

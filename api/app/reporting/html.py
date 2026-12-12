@@ -27,7 +27,7 @@ import re
 from datetime import date, datetime
 from html import escape as _e
 
-from app.reporting import firm_text, theme
+from app.reporting import crypto_text, firm_text, theme
 from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN, left_the_body
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.html_css import stylesheet
@@ -1499,6 +1499,68 @@ def _standards(dataset: dict, lang: str, num: str) -> str:
     )
 
 
+def _crypto_inventory(dataset: dict, lang: str, num: str) -> str:
+    """The public-key algorithms the scans and app analyses saw, per target,
+    with what NIST IR 8547 says of each (app/crypto_inventory.py). For
+    migration planning: not a rating. Absent where nothing was read."""
+    said = crypto_text.section(dataset, lang)
+    if said is None:
+        return ""
+    head = "".join(f"<th>{_e(text)}</th>" for text in said["head"])
+    cards = ""
+    for target in said["targets"]:
+        body = ""
+        for row in target["rows"]:
+            colour = theme.CRYPTO_STATUS.get(row["status"], theme.MUTED)
+            size = f'<div class="loc">{_e(row["size"])}</div>' if row["size"] else ""
+            seen = "".join(
+                f'<div class="loc">{_e(line)}</div>'
+                for line in (row["seen"], row["detail"])
+                if line
+            )
+            body += (
+                f'<tr><td class="edge t" style="border-left-color:{colour}">{_e(row["use"])}</td>'
+                f'<td class="t mono" style="font-size:9.6px">{_e(row["algorithm"])}{size}</td>'
+                f'<td class="loc">{_e(row["where"])}{seen}</td>'
+                f'<td><span class="st"><i style="background:{colour}"></i>'
+                f'{_e(row["status_text"])}</span><div class="loc">{_e(row["says"])}</div></td></tr>'
+            )
+        missed = ""
+        if target["not_read"]:
+            lines = "".join(
+                f'<tr><td class="loc">{_e(note["where"])}</td><td>{_e(note["what"])}</td></tr>'
+                for note in target["not_read"]
+            )
+            missed = (
+                f'<p class="note" style="margin-top:10px">{_e(t(lang, "crypto.not_read"))}</p>'
+                f'<div class="tw"><table class="tbl"><thead><tr>'
+                f"<th>{_e(t(lang, 'crypto.not_read.col.where'))}</th>"
+                f"<th>{_e(t(lang, 'crypto.not_read.col.what'))}</th></tr></thead>"
+                f"<tbody>{lines}</tbody></table></div>"
+            )
+        table = (
+            f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+            f"<tbody>{body}</tbody></table></div>"
+            if body
+            else ""
+        )
+        cards += (
+            f'<div class="card cmp"><div class="card-h"><h3>{_e(target["hostname"])}</h3>'
+            f'<span class="small">{_e(_plural(lang, len(target["rows"]), "n.crypto_entry"))}'
+            f"</span></div>{table}{missed}"
+            + (f'<p class="small">{_e(target["read_by"])}</p>' if target["read_by"] else "")
+            + "</div>"
+        )
+    intro = "".join(f'<p class="note">{_e(line)}</p>' for line in said["intro"])
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.crypto"), _plural(lang, said["total"], "n.crypto_entry"))
+        + intro
+        + cards
+        + f'<p class="note">{_e(said["not_looked_at"])}</p>'
+    )
+
+
 # ── finding detail (technical): the "ticket" ─────────────────────────────────
 
 _METHOD_LINE = re.compile(r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) ")
@@ -2063,6 +2125,9 @@ def _technical(dataset: dict, lang: str) -> str:
         toc.append(
             ("G", t(lang, "sec.standards"), _plural(lang, len(dataset["standards"]), "n.standard"))
         )
+    held = dataset.get("crypto_inventory")
+    if isinstance(held, dict) and held.get("targets"):
+        toc.append(("H", t(lang, "sec.crypto"), _plural(lang, held["total"], "n.crypto_entry")))
     details = "".join(_finding_detail(f, lang) for f in dataset["findings"]) or (
         f'<p class="muted">{_e(t(lang, "exec.clean"))}</p>'
     )
@@ -2099,6 +2164,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + _ojk_annex(dataset, lang, "E")
         + _timeline(dataset, lang, "F")
         + _standards(dataset, lang, "G")
+        + _crypto_inventory(dataset, lang, "H")
         + "</section></main>"
     )
 
