@@ -22,7 +22,9 @@
  ],
  "note": "Neither list says which check of a tool tests which of its cases, so this table is this product's reading and no publisher's. Per case: the sources that test it (a built-in check, a destructive class, an input test, an engine, the crawl, a claim an oracle judges for a model, a kind of design rule), each in full or partly; the weaknesses (CWE) a finding of which is the case's whoever filed it; and whether only a scan that carried a session tested it. A case with no source is a person's to test. 'full' means the check asks what the case asks, of the places a scan reaches, not that a person could find nothing more. A source of kind 'input' with a group stands for every input test the engine keeps in that group. The weakness of a 'model' source is its claim's own and is not repeated here. A note is the reason a source was placed as it is. Version 2 is version 1 with the cases the web and API coverage work changed (docs/standards-roadmap.md, P1-6); where it leaves a case with no source on purpose, the case's note says why no check was written for it.",
  "cases": {
-  "WSTG-INFO-01": {},
+  "WSTG-INFO-01": {
+   "note": "Not a scan's: what search engines, code hosts and archives hold about the site is asked of them, not of the target, and a scan sends requests only to the target it was given."
+  },
   "WSTG-INFO-02": {
    "sources": [
     {"kind": "check", "key": "banner_disclosure", "depth": "partly"}
@@ -68,7 +70,9 @@
     {"kind": "engine", "key": "nuclei", "depth": "partly"}
    ]
   },
-  "WSTG-INFO-10": {},
+  "WSTG-INFO-10": {
+   "note": "Not a scan's: a map of the application's parts (proxies, firewalls, load balancers, where data is kept) is drawn from what the owner says and what every other test shows, not from a request of its own."
+  },
   "WSTG-CONF-01": {
    "sources": [
     {"kind": "check", "key": "network_services", "depth": "partly"}
@@ -167,7 +171,14 @@
    "cwes": ["CWE-203", "CWE-204", "CWE-208"],
    "note": "The target's own sign-in, sent wrong passwords for a name that exists and one that does not, and the reset form its settings name (scanning/signin_tests.py)."
   },
-  "WSTG-IDNT-05": {},
+  "WSTG-IDNT-05": {
+   "sources": [
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-204"], "subtest": "wrong_passwords", "note": "The guide's \"Evaluate the application's response to valid and invalid account names\": the target's own sign-in sent a wrong password for a name that exists and for one that does not, and the answers compared (scanning/signin_tests.py)."},
+    {"kind": "attack", "key": "brute_force", "depth": "partly", "cwes": ["CWE-204"], "subtest": "reset_form", "note": "…and the reset form the target's settings name, sent the two names."}
+   ],
+   "cwes": ["CWE-204"],
+   "note": "How the target's account names are formed (\"Determine the structure of account names\") and a list of names tried at the sign-in (\"Use account name dictionaries to enumerate valid account names\") are a person's: the first is read from the names the target uses, and the second sends a wrong sign-in for each name, and a name that exists is someone's account, which wrong sign-ins can lock."
+  },
   "WSTG-ATHN-01": {
    "sources": [
     {"kind": "check", "key": "transport_security", "depth": "partly"},
@@ -223,7 +234,9 @@
    "cwes": ["CWE-521"],
    "note": "The rest of the guide's questions are a person's: a common or breached password (\"Is it possible set common passwords such as Password1 or 123456?\"), the account's own name in its password, reuse and history, ageing, and the longest password taken. A registration with a password anyone can guess would leave an account anyone could take until a person removed it, and reuse and ageing need an account's own password changed."
   },
-  "WSTG-ATHN-08": {},
+  "WSTG-ATHN-08": {
+   "note": "Not tested: the guide's \"Determine the complexity and how straight-forward the questions are\" turns on the people who answer them, and \"Assess possible user answers and brute force capabilities\" means trying answers for an account: guessing at a person's secret, which can also lock the account."
+  },
   "WSTG-ATHN-09": {
    "sources": [
     {"kind": "attack", "key": "api_access_control", "depth": "partly", "cwes": ["CWE-639"], "subtest": "object_writes", "marks": ["another account's password"]},
@@ -232,7 +245,9 @@
    "cwes": ["CWE-640", "CWE-620"],
    "note": "A function that sets a password, sent for one account by another (scanning/api_objects.py). Of the class's findings only that one is this case's."
   },
-  "WSTG-ATHN-10": {},
+  "WSTG-ATHN-10": {
+   "note": "Not tested: the guide's alternative channels (a site for mobile devices, parallel and staging sites, a mobile app, a call centre) are other hosts, other applications or no application at all, and a scan asks the one target it was given; \"Even if the scope of the test does not allow the alternative channels to be tested, their existence should be documented.\" An older version of an API on the target itself is asked about under API9:2023 (scanning/api_versions.py)."
+  },
   "WSTG-ATHZ-01": {
    "sources": [
     {"kind": "check", "key": "injection_probes", "depth": "partly", "cwes": ["CWE-22"]},
@@ -595,7 +610,9 @@
    "cwes": ["CWE-601"],
    "note": "What the server writes: a page's script that reads the address and navigates is not loaded."
   },
-  "WSTG-CLNT-05": {},
+  "WSTG-CLNT-05": {
+   "note": "Not tested: the reflection check (scanning/reflection.py) judges a value that comes back in a style element or a style attribute by whether it can leave it (a raw < and >, or the attribute's quote), not by the style rules it could add where it stays, such as a selector that reads a value of the page one character at a time. What such rules do is seen in a browser."
+  },
   "WSTG-CLNT-06": {
    "sources": [
     {"kind": "check", "key": "input_reflection", "depth": "partly", "cwes": ["CWE-79"], "marks": ["follows as an address"]}
@@ -608,7 +625,9 @@
    ],
    "cwes": ["CWE-942", "CWE-346"]
   },
-  "WSTG-CLNT-08": {},
+  "WSTG-CLNT-08": {
+   "note": "Applies only to a site that still serves Flash files, which current browsers no longer run; the guide's test decompiles them (\"Decompile and analyze the application's code\"), which a scan does not do."
+  },
   "WSTG-CLNT-09": {
    "sources": [
     {"kind": "check", "key": "security_headers", "depth": "partly", "cwes": ["CWE-1021"], "subtest": "frame_options", "marks": ["x-frame-options"]}
@@ -638,7 +657,9 @@
    "cwes": ["CWE-922"],
    "note": "Whether the session's token is kept in the page's storage, read where the scan's browser signed in."
   },
-  "WSTG-CLNT-13": {},
+  "WSTG-CLNT-13": {
+   "note": "Not tested: the guide's \"Locate sensitive data across the system\" means finding the scripts whose text changes with the signed-in user, by asking each with a session and without one, and whether another site can then load one with a visitor's session turns on the session cookie's SameSite setting and the browser."
+  },
   "WSTG-APIT-01": {
    "sources": [
     {"kind": "check", "key": "graphql", "depth": "partly"},
@@ -672,7 +693,7 @@
     {"kind": "model", "key": "property_not_offered", "depth": "partly"}
    ],
    "cwes": ["CWE-915"],
-   "note": "A property an object shows and its write does not offer, noted by one run and sent back changed by a later one (scanning/api_properties.py)."
+   "note": "A property an object shows and its write does not offer, noted by one run and sent back changed by a later one (scanning/api_properties.py). The read side, an answer that shows a property its caller should not see, is a person's: which properties a caller may see is the owner's rule, and a field an answer carries that the page does not show is not by itself one the caller may not see. Deciding it from a field's name would be a guess."
   },
   "API4:2023": {
    "sources": [
@@ -680,7 +701,7 @@
     {"kind": "check", "key": "injection_probes", "depth": "partly", "cwes": ["CWE-770"], "note": "A list's page-size parameter asked for far more (scanning/resource_limits.py)."}
    ],
    "cwes": ["CWE-770", "CWE-799"],
-   "note": "Batched queries at a GraphQL endpoint: an API that has none is not asked."
+   "note": "Batched queries at a GraphQL endpoint: an API that has none is not asked. How many calls a caller may make in a given time and how large a body or an upload is taken are a person's: both are found only by sending them (many calls in a row, or a body far larger than any the API documents), which is load on the target, and scanning/resource_limits.py repeats nothing to look for a rate limit. An upload that is taken also stays at the target."
   },
   "API5:2023": {
    "sources": [

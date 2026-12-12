@@ -138,6 +138,12 @@ EXPECTED: dict[str, tuple[str, ...]] = {
         "attack:brute_force/wrong_passwords:partly:204,208",
         "attack:brute_force/reset_form:partly:204",
     ),
+    # The guide's "Determine whether the application's error messages permit
+    # account enumeration": the same two tests, for what their answers show.
+    "WSTG-IDNT-05": (
+        "attack:brute_force/wrong_passwords:partly:204",
+        "attack:brute_force/reset_form:partly:204",
+    ),
     "WSTG-ATHN-03": (
         "attack:brute_force/lockout:partly:307",
         "attack:brute_force/code_step:partly:307",
@@ -243,7 +249,6 @@ def test_the_cases_nothing_tests_are_a_persons() -> None:
             "INFO-01",
             "INFO-10",
             "CONF-09",
-            "IDNT-05",
             "ATHN-08",
             "ATHN-10",
             "SESS-08",
@@ -255,6 +260,29 @@ def test_the_cases_nothing_tests_are_a_persons() -> None:
             "CLNT-13",
         ]
     } | {"API10:2023"}
+
+
+def test_the_cases_the_web_and_api_work_leaves_to_a_person_say_why() -> None:
+    """Version 2 of the table writes down why no check was written for the
+    cases the web and API work (P1-6) leaves to a person, and the person's
+    text says it to the reader."""
+    cases = m.crosswalk().document["cases"]
+    for case in (
+        "WSTG-INFO-01",
+        "WSTG-INFO-10",
+        "WSTG-ATHN-08",
+        "WSTG-ATHN-10",
+        "WSTG-CLNT-05",
+        "WSTG-CLNT-08",
+        "WSTG-CLNT-13",
+    ):
+        assert not m.by_id()[case].sources and cases[case]["note"].strip(), case
+        # …and the reader is told what a scan does or does not do there.
+        assert "scan" in words.LEFT[case]["en"].lower(), case
+        assert "pemindaian" in words.LEFT[case]["id"].lower(), case
+    # The parts of a case a check does not reach say so where the case is tested in part.
+    assert "is a person's" in cases["API3:2023"]["note"]
+    assert "load on the target" in cases["API4:2023"]["note"]
 
 
 # ── Fault 1: a class that ran while the part that asks the case did not ──────
@@ -304,6 +332,9 @@ def test_a_class_does_not_stand_for_a_part_of_it_that_never_ran(db, make_target)
         "brute_force (reset_form)": m.NOT_RUN,
     }
     assert rows["WSTG-IDNT-04"]["status"] == m.PARTLY_TESTED
+    # The same two tests stand for what the user-name policy's error messages show.
+    assert states("WSTG-IDNT-05") == states("WSTG-IDNT-04")
+    assert rows["WSTG-IDNT-05"]["status"] == m.PARTLY_TESTED
     # No code step: nothing of this run asked whether a code can be skipped.
     assert rows["WSTG-ATHN-04"]["status"] == m.PARTLY_TESTED  # the function without a session
     assert states("WSTG-ATHN-04")["brute_force (code_step)"] == m.NOT_RUN

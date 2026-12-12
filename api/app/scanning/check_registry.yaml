@@ -1551,9 +1551,10 @@ spec:
       title: The sign-in tells an existing user name from one that does not exist
       cwe: [CWE-204]
       cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
-      wstg: [WSTG-IDNT-04]
+      wstg: [WSTG-IDNT-04, WSTG-IDNT-05]
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/05-Testing_for_Weak_or_Unenforced_Username_Policy
         - https://cwe.mitre.org/data/definitions/204.html
     - id: brute_force.user_enumeration_by_timing
       version: 1
@@ -1572,9 +1573,10 @@ spec:
       title: The password reset tells an existing account from one that does not exist
       cwe: [CWE-204]
       cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
-      wstg: [WSTG-IDNT-04]
+      wstg: [WSTG-IDNT-04, WSTG-IDNT-05]
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/05-Testing_for_Weak_or_Unenforced_Username_Policy
         - https://cwe.mitre.org/data/definitions/204.html
     - id: brute_force.one_time_code_not_checked
       version: 1
