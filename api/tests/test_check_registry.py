@@ -175,6 +175,75 @@ def test_a_checks_weaknesses_and_test_cases_are_ones_the_standards_hold() -> Non
             assert impact.of(check.test_class) is not None, check.id
 
 
+def _names_the_stage(source: methodology.Source, stage: str) -> bool:
+    """Whether a source of the table of test sources is this stage: a check,
+    a destructive class or an engine by its name, and each test of the input
+    catalog, which the input-validation class runs."""
+    if source.kind in (methodology.CHECK, methodology.ATTACK, methodology.ENGINE):
+        return source.key == stage
+    return source.kind == methodology.INPUT and stage == "input_validation"
+
+
+def test_a_test_case_a_check_names_is_one_the_table_gives_its_stage() -> None:
+    """A check does not claim a case by itself: the table of test sources
+    (app/standards/riftscope_test_sources.json) is what says which stage
+    tests which case, and a check names only cases that name its stage."""
+    cases = methodology.by_id()
+    wrong = [
+        f"{check.id}: {case} does not name {check.test_class} as a source"
+        for check in reg.everything()
+        for case in check.wstg
+        if not any(_names_the_stage(source, check.test_class) for source in cases[case].sources)
+    ]
+    assert not wrong, "\n".join(wrong)
+
+
+def _check(check_id: str) -> reg.Check:
+    check = reg.get(check_id)
+    assert check is not None, check_id
+    return check
+
+
+def test_the_other_lists_follow_from_a_checks_weakness() -> None:
+    """standards_of reads the tables a finding is filed with; nothing of
+    them is written in the registry."""
+    sql = reg.standards_of(_check("active_sql_injection.in_parameter"))
+    assert sql["owasp_top10_2025"] == ("A05:2025",)
+    assert sql["mitre_attack"] == ("T1190",)
+    assert sql["wstg"] == _check("active_sql_injection.in_parameter").wstg
+    # CWE-89 is in no category of the API list, and the 2021 category is the
+    # finding's own to store.
+    assert "owasp_api_top10_2023" not in sql
+    assert "owasp_top10_2021" not in sql
+
+    other = reg.standards_of(_check("api_access_control.objects_by_number"))
+    assert other["owasp_top10_2025"] == ("A01:2025",)
+    assert other["owasp_api_top10_2023"] == ("API1:2023",)
+    assert other["mitre_attack"] == ("T1190",)
+    assert other["wstg"] == ("WSTG-ATHZ-04",)
+
+    prompt = reg.standards_of(_check("injection_probes.prompt_injection"))
+    assert prompt == {"owasp_llm_top10_2026": ("LLM01:2026",)}
+
+    # A check whose weakness is a rule's has its test cases and no more, and
+    # one that names neither has nothing.
+    headers = _check("security_headers.missing")
+    assert reg.standards_of(headers) == {"wstg": headers.wstg}
+    assert reg.standards_of(_check("apk.rule")) == {}
+
+
+def test_the_written_out_registry_is_the_one_the_file_makes() -> None:
+    """docs/checks.md is generated: `python -m app.scanning.check_registry`
+    in api/ writes it. Changing the registry without it fails here."""
+    written = Path(__file__).resolve().parents[2] / "docs" / "checks.md"
+    text = reg.written_out()
+    assert written.read_text(encoding="utf-8") == text
+    # Every check has its row, under its stage.
+    for check in reg.everything():
+        assert f"| `{check.id}` | {check.version} |" in text, check.id
+        assert f"## `{check.test_class}`" in text, check.id
+
+
 def test_a_finding_carries_its_check_its_version_and_the_definitions_version() -> None:
     check = reg.everything()[0]
     raw = RawFinding(
