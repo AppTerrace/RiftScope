@@ -362,6 +362,12 @@ def build(
                 # observed by a scan or a build ("" for a finding that was).
                 "feedMatchedAt": f.feed_matched_at.isoformat() if f.feed_matched_at else "",
                 "security-severity": f"{_score(f):.1f}",
+                # Both ratings on record: 4.0, and 3.x beside it (a
+                # person's, where one was given).
+                "cvss4Score": f.cvss4_score,
+                "cvss4Vector": f.cvss4_vector or "",
+                "cvss3Score": f.cvss3_shown_score,
+                "cvss3Vector": f.person_cvss3_vector or f.cvss_vector or "",
             },
         }
         if public_url:

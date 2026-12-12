@@ -156,6 +156,10 @@ def sarif_bytes(dataset: dict) -> bytes:
                 "security-severity": f"{score:.1f}",
                 "cvss4_score": f["cvss4_score"],
                 "cvss4_vector": f["cvss4_vector"],
+                # The 3.x rating beside it (a person's, where one was
+                # given), for a reader who still counts in 3.1.
+                "cvss3_score": f.get("cvss3_score"),
+                "cvss3_vector": f.get("cvss3_vector") or "",
                 "priority": f["priority"],
                 "status": f["status"],
                 "confidence": f["confidence"],

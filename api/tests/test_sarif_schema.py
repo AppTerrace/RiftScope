@@ -403,6 +403,40 @@ def test_a_report_s_file_is_valid_and_names_its_standards(db, make_target, valid
     assert run["properties"]["standards"] == dataset["standards"]
 
 
+def test_both_files_carry_the_cvss_4_rating_and_the_3_x_rating_beside_it(
+    db, make_target, validator
+) -> None:
+    """D4b: a reader who still counts in 3.1 finds that rating too, and a
+    person's rating is the one given where there is one."""
+    target = make_target(ready=True)
+    v4 = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+    v3 = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+    theirs = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+    f = _finding(db, target, cvss4_score=9.3, cvss4_vector=v4, cvss_score=9.1, cvss_vector=v3)
+    doc = sarif.build([f], {target.id: target})
+    assert _problems(validator, doc) == []
+    bag = doc["runs"][0]["results"][0]["properties"]
+    assert (bag["cvss4Score"], bag["cvss4Vector"]) == (9.3, v4)
+    assert (bag["cvss3Score"], bag["cvss3Vector"]) == (9.1, v3)
+    f.person_cvss3_score, f.person_cvss3_vector = 7.4, theirs
+    bag = sarif.build([f], {target.id: target})["runs"][0]["results"][0]["properties"]
+    assert (bag["cvss3Score"], bag["cvss3Vector"]) == (7.4, theirs)
+
+    row = _dataset_finding(f, [], cvss4_vector=v4, cvss3_score=7.4, cvss3_vector=theirs)
+    dataset = {
+        "meta": {"version": "1.2.3"},
+        "project": {"name": "A project"},
+        "findings": [row],
+        "leads": [],
+        "standards": [],
+    }
+    doc = json.loads(machine.sarif_bytes(dataset))
+    assert _problems(validator, doc) == []
+    bag = doc["runs"][0]["results"][0]["properties"]
+    assert (bag["cvss4_score"], bag["cvss4_vector"]) == (8.7, v4)
+    assert (bag["cvss3_score"], bag["cvss3_vector"]) == (7.4, theirs)
+
+
 def test_the_exports_a_person_downloads_are_valid(
     client, db, make_target, make_user, login, validator
 ) -> None:

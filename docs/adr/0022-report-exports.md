@@ -58,3 +58,18 @@ An acceptance was a status with an end date, the accepting account and a free-te
 
 - **It is not the client's signature.** The statement says what an account of the installation recorded. A client's own signed acceptance cannot be put on file yet: a file attached to a finding counts as evidence of the finding (`signoff.STATE_SQL`), and telling an acceptance document from evidence needs a column or a table that does not exist. That is a schema migration, which the owner approves first. Until then the guide tells the firm to have the client sign and keep that document with the statement. Row D9 stays partial for this reason.
 - An acceptance made before acceptances were logged has a statement without an audit entry (`audit.accepted` is null), and nothing to be held against.
+
+## Part 4. The Word report has what the PDF has, and both give the CVSS 3 rating with its vector (D5a, D4b)
+
+The Word report was written after the PDF and had fallen behind it. A reader who asked for Word got no table of controls, no definitions of the ratings and no CVSS 3 rating.
+
+1. **The technical Word report gains the sections the PDF already had**, in the PDF's order and from the same data and the same strings: the findings not observed again, the definitions of severity, priority and status, the table of controls for each framework the project reports against with the provisions on the engagement after it, the duties to test, the annex a bank's supervisor asks for (where the project has one), and the CVSS 3 rating in each finding's facts. Nothing is computed twice: both documents read `build_dataset`.
+2. **Both documents print the CVSS 3 vector beside the score.** A rating a person gave is labelled 3.1, because that is the version the product asks a person to rate in. An engine's rating is labelled 3.x and its vector says which version it is: two of the scanner sources still give 3.0 (`app/scanning/normalize.py`), and the product does not restate one as the other.
+3. **Both SARIF files carry both ratings** in each result's property bag (`cvss4Score`, `cvss4Vector`, `cvss3Score`, `cvss3Vector` in the findings' file; the same in snake case in the report's file).
+
+### What part 4 does not do
+
+- **HTML is still not a format a person can export.** The HTML is made on the way to the PDF. Storing it as an export of its own needs a new value in the database's list of report formats, which is a schema migration the owner approves first. Row D5a stays partial for this.
+- A finding that has no 3.x rating gets none: a 4.0 vector cannot be turned into a 3.1 one. Whether a rating is 3.0 or 3.1 is read from its vector, not stored; that field comes with the scoring work (roadmap P1-3, also a migration). Row D4b stays partial for this.
+- The tracker export (CSV, XLSX) carries the CVSS 4.0 score and no vector.
+- The Word report was checked by its text in tests. Nobody looked at it in Word.

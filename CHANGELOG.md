@@ -7,6 +7,15 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **The Word report has the sections the PDF has.** The technical report
+  in Word now also carries the findings not observed again, the
+  definitions of severity, priority and status, the table of controls
+  for each framework the project reports against, the duties to test,
+  and a bank's annex where the project has one. Both documents print the
+  CVSS 3 rating with its vector under a finding ("CVSS 3.1" for a
+  tester's own rating, "CVSS 3.x" for an engine's), and both SARIF files
+  carry the 4.0 and the 3.x rating of each result
+  (`docs/adr/0022-report-exports.md`, part 4).
 - **A report prints who retested a finding, when and with what result.**
   Under each finding that was retested, the technical report (PDF and
   Word) now has a retest record: when, how (the check run again, a scan

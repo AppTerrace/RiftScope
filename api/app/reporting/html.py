@@ -1764,6 +1764,9 @@ def _finding_detail(f: dict, lang: str) -> str:
         else ""
     )
     vector = f'<div class="tic-vec">{_e(f["cvss4_vector"])}</div>' if f["cvss4_vector"] else ""
+    if f.get("cvss3_score") and f.get("cvss3_vector"):
+        # The 3.x vector beside the 4.0 one, for a reader who still counts in it.
+        vector += f'<div class="tic-vec">{_e(f["cvss3_vector"])}</div>'
     confirmed = (
         f'<div class="tic-conf">{_CHECK}{_e(t(lang, "tk.confirmed"))}</div>'
         if f["severity_confirmed"]

@@ -1256,6 +1256,14 @@ def _ticket_facts(ctx: _Ctx, f: dict) -> None:
         wide.append((t(lang, "fld.attack"), attack_text(f["attack"]), False))
     if f.get("cvss4_vector"):
         wide.append((t(lang, "fld.cvss"), f["cvss4_vector"], True))
+    if f.get("cvss3_score"):
+        # Beside the 4.0 rating, for a reader whose process still counts in
+        # 3.1: a person's rating is 3.1, an engine's is whatever 3.x it gave.
+        label = "CVSS 3.1" if f.get("cvss3_by_person") else "CVSS 3.x"
+        value = f"{f['cvss3_score']:.1f}"
+        if f.get("cvss3_vector"):
+            value += f" · {f['cvss3_vector']}"
+        wide.append((label, value, True))
     if f["trace"]:
         tr = f["trace"]
         wide.append(
@@ -1802,6 +1810,163 @@ def _engagement_provisions(ctx: _Ctx, dataset: dict) -> None:
         )
 
 
+def _not_observed(ctx: _Ctx, dataset: dict) -> None:
+    """Findings still open that the latest scan did not report again, as the
+    PDF's appendix lists them."""
+    items = dataset.get("not_observed") or []
+    if not items:
+        return
+    _heading(ctx, f"{t(ctx.lang, 'sec.not_observed')} ({len(items)})")
+    _body(ctx.doc, t(ctx.lang, "not_observed.text"), after=8)
+    _findings_table(ctx, items)
+
+
+_PRIORITIES = ("p1", "p2", "p3", "p4")
+
+
+def _definitions(ctx: _Ctx) -> None:
+    """What the ratings mean: each severity in a sentence, and the fix
+    window of each priority."""
+    doc, lang = ctx.doc, ctx.lang
+    _heading(ctx, t(lang, "sec.definitions"))
+    _chart_head(doc, t(lang, "def.sev_title"))
+    _plain_table(
+        ctx,
+        [1500, W - 1500],
+        [t(lang, "col.severity"), t(lang, "sec.definitions")],
+        [[sev_label(lang, sev), t(lang, f"def.{sev}")] for sev in SEV_ORDER],
+        colours=[_sev(sev)[0] for sev in SEV_ORDER],
+    )
+    _chart_head(doc, t(lang, "def.prio_title"))
+    _plain_table(
+        ctx,
+        [1500, 2400, W - 3900],
+        [t(lang, "col.priority"), t(lang, "fld.due"), t(lang, "col.status")],
+        [[p.upper(), t(lang, f"due.{p}"), t(lang, f"urgency.{p}")] for p in _PRIORITIES],
+        mono_first=True,
+    )
+    _run(_body(doc, after=6), t(lang, "def.cvss"), size=8, colour=TEXT_2)
+
+
+def _testing_duties(ctx: _Ctx, dataset: dict) -> None:
+    """Under which provisions of the frameworks the project is held to a
+    periodic test is due, and where those rules were read."""
+    doc, lang = ctx.doc, ctx.lang
+    duties = dataset.get("testing_duties") or []
+    if not duties:
+        return
+    _chart_head(doc, t(lang, "compliance.duty"))
+    _run(_body(doc, after=6), t(lang, "compliance.duty_text"), size=8.5, colour=TEXT_2)
+    _plain_table(
+        ctx,
+        [2600, W - 2600],
+        [t(lang, "compliance.control"), t(lang, "compliance.requirement")],
+        [[f"{d['framework_short']} {d['control']}", d["title"]] for d in duties],
+        mono_first=True,
+    )
+    read = [i for r in dataset.get("regulations") or [] for i in r["instruments"]]
+    if read:
+        _run(_body(doc, after=2), t(lang, "compliance.read_in"), size=8, colour=TEXT_2)
+        for i in read:
+            line = _body(doc, after=1, left=_PAD)
+            _run(line, f"{i['title']} — ", size=8)
+            _run(line, i["url"], size=7.5, mono=True, colour=MUTED)
+        _gap(doc, 6)
+
+
+def _compliance(ctx: _Ctx, dataset: dict) -> None:
+    """The controls the report's findings were mapped to, one table a
+    framework, with the duties and the provisions about the test itself
+    before them: the PDF's compliance appendix."""
+    doc, lang = ctx.doc, ctx.lang
+    rows = dataset.get("compliance_summary") or []
+    has_provisions = bool(firm_text.provisions_tables(dataset, lang))
+    if not rows and not dataset.get("testing_duties") and not has_provisions:
+        return
+    if rows or dataset.get("testing_duties"):
+        _heading(ctx, f"{t(lang, 'sec.compliance')} ({len(rows)})")
+    _testing_duties(ctx, dataset)
+    if rows:
+        _body(doc, t(lang, "compliance.text"), after=8)
+    by_framework: dict[str, list[dict]] = {}
+    for row in rows:
+        by_framework.setdefault(row["framework_label"], []).append(row)
+    for framework, controls in by_framework.items():
+        _run(_body(doc, before=6, after=4), framework, size=9, bold=True)
+        _plain_table(
+            ctx,
+            [1700, 4300, 1300, W - 7300],
+            [
+                t(lang, "compliance.control"),
+                t(lang, "compliance.requirement"),
+                t(lang, "compliance.worst"),
+                t(lang, "compliance.findings"),
+            ],
+            [
+                [
+                    row["control"],
+                    row["title"] or "—",
+                    sev_label(lang, row["worst"]),
+                    ", ".join(row["refs"]),
+                ]
+                for row in controls
+            ],
+            colours=[_sev(row["worst"])[0] for row in controls],
+            mono_first=True,
+        )
+    # A section of its own in this document, after the controls.
+    _engagement_provisions(ctx, dataset)
+
+
+def _ojk_annex(ctx: _Ctx, dataset: dict) -> None:
+    """The result of the test in the order a bank reports one to OJK (PADK
+    OJK 1/2026, Format 3.2.14). Only for a project held to OJK's rules."""
+    doc, lang = ctx.doc, ctx.lang
+    annex = dataset.get("ojk_annex")
+    if not annex:
+        return
+    _heading(ctx, t(lang, "sec.ojk_annex"))
+    _run(_body(doc, after=2), "PADK OJK 1/2026 · Format 3.2.14", size=7.5, mono=True, colour=MUTED)
+    _body(doc, t(lang, "ojk.text"), after=8)
+    _chart_head(doc, f"A. {t(lang, 'ojk.scope')}")
+    _plain_table(
+        ctx,
+        [3000, 4200, W - 7200],
+        [t(lang, "ojk.asset"), t(lang, "ojk.address"), t(lang, "ojk.environment")],
+        [[a["name"], a["address"], t(lang, "ojk.environment_unknown")] for a in annex["assets"]],
+    )
+    _run(_body(doc, after=6), t(lang, "ojk.method_" + annex["method"]), size=8, colour=TEXT_2)
+    _chart_head(doc, f"B–C. {t(lang, 'ojk.findings')}")
+    found = annex["findings"]
+    if found:
+        body = []
+        for f in found:
+            follow_up = status_label(lang, f["status"])
+            if f["assignee"]:
+                follow_up += f" — {f['assignee']}"
+            if f["fix_note"]:
+                follow_up += f"\n{f['fix_note']}"
+            body.append([f["ref"], f["title"], sev_label(lang, f["severity"]), follow_up])
+        _plain_table(
+            ctx,
+            [1000, 4100, 1500, W - 6600],
+            [
+                t(lang, "col.id"),
+                t(lang, "ojk.finding"),
+                t(lang, "ojk.criticality"),
+                t(lang, "ojk.follow_up"),
+            ],
+            body,
+            colours=[_sev(f["severity"])[0] for f in found],
+            mono_first=True,
+        )
+    else:
+        _body(doc, t(lang, "exec.clean"), after=6)
+    _run(_body(doc, after=6), t(lang, "ojk.impact"), size=8, colour=TEXT_2)
+    _chart_head(doc, f"D. {t(lang, 'ojk.support')}")
+    _run(_body(doc, after=6), t(lang, "ojk.support_text"), size=8, colour=TEXT_2)
+
+
 def _untested(ctx: _Ctx, dataset: dict) -> None:
     """The places no test got through at, which the method counts: how many
     by reason, then the places themselves and how many more there are.
@@ -2095,8 +2260,12 @@ def render_docx(
         _limitations(ctx, dataset)
         _testers(ctx, dataset)
         _written_section(ctx, dataset, "conclusion")
-        _engagement_provisions(ctx, dataset)
+        # The appendices, in the PDF's order.
+        _not_observed(ctx, dataset)
+        _definitions(ctx)
+        _compliance(ctx, dataset)
         _methodology_tables(ctx, dataset)
+        _ojk_annex(ctx, dataset)
         _timeline(ctx, dataset)
         _standards(ctx, dataset)
     elif kind == "delta":
