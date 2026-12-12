@@ -22,10 +22,11 @@ The address and the browser are personal data of the account's holder: the
 rows go with the account (ON DELETE CASCADE), are removed when the account
 is erased, and a row is removed 30 days after its session ended (app/sessions.py).
 
-The downgrade drops the table. The application of the version before reads
-a token without a record again, so sessions issued since stay valid until
-they expire, and those that were ended one by one are valid again until
-then: sign everyone out after a downgrade by changing ``RS_SECRET_KEY``.
+The downgrade drops the table. The application of the version before takes
+no session issued since, ended or not: every token of this version names an
+audience (app/keys.py, ``read_note``), which that version's reader asked for
+none of and so refuses (tests/test_token_kinds.py). Everyone signs in again
+after a downgrade as well; there is nothing to do for it.
 
 Revision ID: 0095
 Revises: 0094

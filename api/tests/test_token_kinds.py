@@ -88,6 +88,20 @@ def test_a_session_token_names_its_kind_twice_its_key_and_its_times(session) -> 
     assert claims["exp"] - claims["iat"] == lifetime
 
 
+def test_the_version_before_takes_no_note_of_this_one(session) -> None:
+    """The version before this one read a session token with no audience
+    asked for (``jwt.decode`` with the key and HS256, nothing else), and
+    such a reader refuses a token that names one. Every note of this version
+    names its audience, so after a downgrade of migration 0095 no session
+    issued since is taken there, ended or not: everyone signs in again, as
+    the migration says."""
+    _user, token, _claims = session
+    material, _key_id = _key()
+    for note in (token, *(keys.sign_note(kind, {"sub": "x", **_times()}) for kind in KINDS)):
+        with pytest.raises(jwt.InvalidAudienceError):
+            jwt.decode(note, material, algorithms=["HS256"])
+
+
 def test_each_kind_has_a_type_and_an_audience_of_its_own() -> None:
     assert KINDS == ["saml-request", "second-step", "session"]
     assert len({keys.note_type(k) for k in KINDS}) == len(KINDS)
