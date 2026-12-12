@@ -62,6 +62,16 @@ built before versions were released is in `README.md`, *Build phases*.
   a scan's finding keeps its flag as its last scan left it. The pages,
   reports and exports that show these values follow in this release
   (`api/app/exploitation.py`).
+- **CVSS scores are held to FIRST's published examples.** The three
+  places that put a CVSS number on a finding (the 4.0 rating, a tester's
+  3.1 rating, and an engine's or an imported vector) are now tested
+  against every example FIRST publishes: the 65 vector and score pairs of
+  its CVSS v4.0 example document (version 1.9) and the 3.1 examples of
+  both documents, as read on 12 December 2026. Nothing you see changes:
+  all are reproduced but one, where FIRST's document prints a "v4.0 Base"
+  score of 8.2 over a vector that omits the Exploit Maturity metric the
+  number needs; RiftScope scores that vector 9.2, as the specification's
+  rule for an omitted metric says (`api/tests/test_cvss_first_examples.py`).
 - **A finding says which check filed it, and in which version.** Every
   check of the scan engine is being entered in a registry that ships with
   the release (`api/app/scanning/check_registry.yaml`), each with an id, a
