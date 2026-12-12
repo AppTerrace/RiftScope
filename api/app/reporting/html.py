@@ -36,6 +36,7 @@ from app.reporting.i18n import (
     closure_summary,
     confirmed_count,
     coverage_text,
+    cvss3_label,
     epss_text,
     evidence_state_text,
     held_count,
@@ -1765,7 +1766,8 @@ def _finding_detail(f: dict, lang: str) -> str:
     )
     vector = f'<div class="tic-vec">{_e(f["cvss4_vector"])}</div>' if f["cvss4_vector"] else ""
     if f.get("cvss3_score") and f.get("cvss3_vector"):
-        # The 3.x vector beside the 4.0 one, for a reader who still counts in it.
+        # The other rating's vector beside the 4.0 one, for a reader who still
+        # counts in it: the score below is never printed without it.
         vector += f'<div class="tic-vec">{_e(f["cvss3_vector"])}</div>'
     confirmed = (
         f'<div class="tic-conf">{_CHECK}{_e(t(lang, "tk.confirmed"))}</div>'
@@ -1778,7 +1780,8 @@ def _finding_detail(f: dict, lang: str) -> str:
         for i in range(10)
     )
     cvss3 = (
-        f'<div class="tic-s2"><span>CVSS {"3.1" if f.get("cvss3_by_person") else "3.x"}</span>'
+        # Named by the version its vector declares (i18n.cvss3_label).
+        f'<div class="tic-s2"><span>{_e(cvss3_label(f, lang))}</span>'
         f"<b>{f['cvss3_score']:.1f}</b></div>"
         if f["cvss3_score"]
         else ""

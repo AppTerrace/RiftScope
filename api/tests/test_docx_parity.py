@@ -138,10 +138,22 @@ def test_both_documents_give_the_cvss_3_rating_with_its_vector(mapped) -> None: 
     page, word = _both(data)
     assert vector.lower() in page and "cvss 3.1" in page and "9.1" in page
     assert f"9.1 · {vector}".lower() in word and "cvss 3.1" in word
-    # An engine's rating is not said to be 3.1.
-    data["findings"][0]["cvss3_by_person"] = False
+    # An engine's rating is named by the version its vector declares, in a
+    # dataset that says it and in one from before it did.
+    v30 = "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+    data["findings"][0].update(cvss3_by_person=False, cvss3_vector=v30, cvss3_version="3.0")
     page, word = _both(data)
-    assert "cvss 3.x" in page and "cvss 3.x" in word
+    assert "cvss 3.0" in page and "cvss 3.0" in word and "cvss 3.x" not in page + word
+    del data["findings"][0]["cvss3_version"]
+    page, word = _both(data)
+    assert "cvss 3.0" in page and "cvss 3.0" in word
+    # A version 2 vector an import gave is not printed as a 3.x rating: it is
+    # named 2.0 and the source's, with its vector beside the score.
+    v2 = "AV:N/AC:L/Au:N/C:P/I:P/A:P"
+    data["findings"][0].update(cvss3_score=7.5, cvss3_vector=v2, cvss3_version="2.0")
+    page, word = _both(data)
+    assert "cvss 2.0 · source" in page and "cvss 2.0 · source" in word
+    assert f"cvss 2.0 · source 7.5 · {v2}".lower() in word and v2.lower() in page
     # A finding with no such rating says nothing of one.
     for f in data["findings"]:
         f.update(cvss3_score=0.0, cvss3_vector="")

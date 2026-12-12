@@ -953,7 +953,8 @@ export interface FindingEpssNow {
  *  (no feed scored its CVEs then): "not known", never zero. */
 export interface FindingEpss {
   known: boolean;
-  /** The CVE scored, where the finding names one; "" where it names several
+  /** The CVE scored: the one the finding names or, of several, the one the
+   *  feed in use still gives that score to; "" where it has moved on since
    *  (the score is the highest of theirs). */
   cve: string;
   /** Probability of exploitation activity in the next 30 days, 0 to 1. */

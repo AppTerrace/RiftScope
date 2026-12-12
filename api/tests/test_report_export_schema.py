@@ -42,6 +42,14 @@ PUBLISHED = {
         "report-delta-export",
         "1.1",
     ): "c779701c1ca80700f593ff59c756a5d5f167c2076eaf863658ab3453f9dbceee",
+    # 1.2: a finding says which CVSS version its other rating is in, and when
+    # CISA listed its CVE, from which catalogue (migration 0090); the EPSS
+    # entry of standards may say the day its scores are as of.
+    ("report-export", "1.2"): "c702d455b1e4a125a10e3c159ef200a9afe5406816923ead59c989c167a58b5b",
+    (
+        "report-delta-export",
+        "1.2",
+    ): "b1c57885b6a069096d14d5318960e57ab98dab3d42ea6ad703db68fe4b07fb53",
 }
 
 

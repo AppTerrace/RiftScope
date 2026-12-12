@@ -71,10 +71,33 @@ built before versions were released is in `README.md`, *Build phases*.
   version was read. The engine's score is named by the CVSS version of
   its vector ("Engine score (CVSS 3.0)"), no longer "3.1" whatever it
   was. **If you read findings through the API**: `epss` now holds the
-  kept values and gained `model_version` and `now`; `epss.cve` is empty
-  for a finding that names several CVEs (the score is the highest of
-  theirs); a finding gained `kev_added_on`, `kev_catalog_version`,
-  `kev_catalog_date` and `cvss_version`.
+  kept values and gained `model_version` and `now`; for a finding that
+  names several CVEs the score is the highest of theirs, and `epss.cve`
+  names which only while the feed in use still gives it that score
+  (empty otherwise); a finding gained `kev_added_on`,
+  `kev_catalog_version`, `kev_catalog_date` and `cvss_version`.
+- **Reports print the EPSS score a finding was rated with, when CISA
+  listed its CVE, and which CVSS version its other rating is in.** In
+  the PDF and Word reports the EPSS fact of a finding now reads "as of"
+  the day of the score the finding keeps, with the EPSS model version;
+  what the feed in use says on the day of the report follows as "now",
+  only where it differs. A finding on CISA's catalogue says the
+  catalogue version and the day the CVE was added. The rating printed
+  beside the CVSS 4.0 one is named by the version its vector declares
+  ("CVSS 3.0", where it used to read "CVSS 3.x"), always with its
+  vector; a 2.0 or 4.0 vector that an imported file gave is named so and
+  marked "source", not printed as a 3.x rating. The table of standards
+  names EPSS with the model version and counts 2.0 ratings. **If you
+  read the JSON export with a program**: it is now written in schema
+  version 1.2 (`report-export-1.2.schema.json`; 1.0 and 1.1 still ship,
+  unchanged). A finding gained `cvss3_version`,
+  `known_exploited_added_on`, `known_exploited_catalog_version` and
+  `known_exploited_catalog_date`; its `epss` holds the kept values and
+  gained `model_version` and `now`; an entry of `standards` may carry
+  `as_of`. That last key is not new in the data: the EPSS entry carried
+  it before, where neither 1.0 nor 1.1 listed it, so an export with a
+  scored finding did not pass its own schema; 1.2 lists it
+  (`docs/report-export.md`).
 - **CVSS scores are held to FIRST's published examples.** The three
   places that put a CVSS number on a finding (the 4.0 rating, a tester's
   3.1 rating, and an engine's or an imported vector) are now tested

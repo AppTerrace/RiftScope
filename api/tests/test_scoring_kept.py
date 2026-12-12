@@ -92,7 +92,7 @@ def _finding(db, target, **kw) -> Finding:
         cwe="CWE-1395",
         endpoint="/",
         evidence="e",
-        status=FindingStatus.OPEN,
+        status=kw.pop("status", FindingStatus.OPEN),
         **kw,
     )
     db.add(f)
@@ -146,6 +146,93 @@ def test_a_scan_stores_the_version_and_follows_the_engine(db, make_target) -> No
 
     assert (store(V30).cvss_version, store(V31).cvss_version) == ("3.0", "3.1")
     assert store(V2).cvss_version == "2.0"
+
+
+def test_a_report_names_a_rating_by_its_version_and_prints_its_vector(db, make_target) -> None:
+    """A 2.0 vector an import gave is not printed as "CVSS 3.x": the technical
+    report, the Word report and the JSON export say 2.0, with the vector."""
+    import io
+    import json
+
+    from docx import Document
+
+    from app.models import Project, User
+    from app.reporting import docx_report, machine
+    from app.reporting import html as html_r
+    from app.reporting.dataset import build_dataset
+    from tests import export_check
+
+    target = make_target(ready=True)
+    # Confirmed: a finding of the report's body, not a lead.
+    kept = {"status": FindingStatus.CONFIRMED}
+    _finding(db, target, title="From an old advisory", cvss_vector=V2, cvss_score=7.5, **kept)
+    _finding(db, target, title="From an engine", cvss_vector=V30, cvss_score=6.1, **kept)
+    _finding(
+        db,
+        target,
+        title="Rated by a tester",
+        cvss_vector=V30,
+        cvss_score=6.1,
+        person_cvss3_vector=V31,
+        person_cvss3_score=9.8,
+        **kept,
+    )
+    _finding(db, target, title="No rating beside", **kept)
+    db.expire_all()  # read back as stored (the fixture leaves plain strings in place)
+    project = db.get(Project, target.project_id)
+    data = build_dataset(db, project, "en", db.query(User).first())
+    rows = {f["title"]: f for f in data["findings"]}
+    assert {title: f["cvss3_version"] for title, f in rows.items()} == {
+        "From an old advisory": "2.0",
+        "From an engine": "3.0",
+        "Rated by a tester": "3.1",
+        "No rating beside": "",
+    }
+    page = html_r.render_html(data, "technical", "en")
+    doc = Document(io.BytesIO(docx_report.render_docx(data, "technical", "en")))
+    word = "\n".join(c.text for t in doc.tables for row in t.rows for c in row.cells)
+    for text_ in (page, word):
+        assert "CVSS 2.0 · source" in text_ and "CVSS 3.0" in text_ and "CVSS 3.1" in text_
+        assert "CVSS 3.x" not in text_
+        assert V2 in text_ and V30 in text_ and V31 in text_
+    assert f"7.5 · {V2}" in word and f"9.8 · {V31}" in word
+    # The manifest counts each rating under the version it is in.
+    ratings = {e["version"]: e["findings"] for e in data["standards"] if e["standard"] == "cvss"}
+    assert (ratings["2.0"], ratings["3.0"], ratings["3.1"]) == (1, 1, 1)
+    exported = json.loads(machine.json_bytes(export_check.whole(data)))
+    assert {f["title"]: f["cvss3_version"] for f in exported["findings"]} == {
+        title: f["cvss3_version"] for title, f in rows.items()
+    }
+
+
+def test_the_manifest_names_epss_by_the_model_its_scores_are_of() -> None:
+    from app import mappings
+    from app.reporting import firm_text
+
+    def row(epss: dict | None) -> dict:
+        return {"cvss3_vector": "", "cvss4_vector": "", "mappings": [], "cwe": "", "epss": epss}
+
+    kept = {"known": True, "scored_on": "2026-11-27", "model_version": "v2026.06.15"}
+    data = {
+        "findings": [
+            row(kept),
+            row({**kept, "scored_on": "2026-12-06"}),
+            # Scored by a feed that did not say which model.
+            row({"known": True, "scored_on": "2026-10-01", "model_version": ""}),
+            row({"known": False, "model_version": ""}),
+            row(None),
+        ]
+    }
+    data["standards"] = mappings.manifest(data)
+    epss = [e for e in data["standards"] if e["standard"] == "epss"]
+    assert [(e["version"], e["findings"], e["as_of"]) for e in epss] == [
+        ("", 1, "2026-10-01"),
+        ("v2026.06.15", 2, "2026-12-06"),
+    ]
+    printed = [r for r in firm_text.standards_rows(data, "en") if r["title"] == "EPSS"]
+    assert printed[0]["version"] == "—" and "did not say" in printed[0]["about"]
+    assert printed[1]["version"] == "v2026.06.15" and "model version shown" in printed[1]["about"]
+    assert "scores as of 2026-12-06" in printed[1]["source"]
 
 
 def test_findings_that_exist_are_told_the_version_of_their_vector(db, make_target) -> None:

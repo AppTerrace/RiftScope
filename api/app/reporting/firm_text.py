@@ -274,10 +274,16 @@ STRINGS: dict[str, dict[str, str]] = {
         "tidak dipakai atau dilarang).",
     },
     "std.note.epss": {
-        "en": "Scores as the feed gave them; the feed does not say which version of the "
-        "model scored them.",
-        "id": "Skor sebagaimana diberikan umpan data; umpan tidak menyebutkan versi model "
-        "yang menghitungnya.",
+        "en": "Scores as the findings keep them; the feed that gave them did not say "
+        "which version of the model scored them.",
+        "id": "Skor sebagaimana disimpan pada temuan; umpan data yang memberikannya tidak "
+        "menyebutkan versi model yang menghitungnya.",
+    },
+    "std.note.epss.versioned": {
+        "en": "Scores as the findings keep them, made by the model version shown. Each "
+        "finding says the day its score is as of.",
+        "id": "Skor sebagaimana disimpan pada temuan, dihitung oleh versi model yang "
+        "ditunjukkan. Tiap temuan menyebutkan tanggal skornya.",
     },
     "std.note.mitre_attack": {
         "en": "What an adversary could do with the weakness that was found, by the "
@@ -796,6 +802,8 @@ def standards_rows(dataset: dict, lang: str) -> list[dict[str, str]]:
         if entry.get("held_to"):
             about.append(t(lang, "std.held_to"))
         note = f"std.note.{entry.get('standard')}"
+        if entry.get("standard") == "epss" and entry.get("version"):
+            note += ".versioned"
         if note in STRINGS:
             about.append(t(lang, note))
         for counted in ("not_in_list", "not_for_classifying"):

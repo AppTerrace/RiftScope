@@ -14,7 +14,7 @@ The document is made from the same data as the PDF and the Word report generated
 Each document names its schema and the version it follows:
 
 ```json
-"meta": { "schema": "report-export", "schema_version": "1.1", "…": "…" }
+"meta": { "schema": "report-export", "schema_version": "1.2", "…": "…" }
 ```
 
 The schemas are JSON Schema documents (draft 2020-12) and are part of the release, in `api/app/reporting/schemas/`. An installation serves the ones it carries to anyone who may read reports:
@@ -45,6 +45,8 @@ The tables at the end of this page describe the version an export is written in 
 | `report-delta-export` | 1.0 | The first version. |
 | `report-export` | 1.1 | A finding gained three keys: `check_id` (the registered check that filed it, see `docs/checks.md`), `check_version` (that check's version when it filed it) and `definitions_version` (the version of the check registry it was filed under). |
 | `report-delta-export` | 1.1 | Its findings follow `report-export` 1.1. Nothing else changed. |
+| `report-export` | 1.2 | A finding gained four keys: `cvss3_version` (the CVSS version `cvss3_score` and `cvss3_vector` are in, as the vector declares it) and `known_exploited_added_on`, `known_exploited_catalog_version`, `known_exploited_catalog_date` (when CISA added its CVE to the catalogue, and which catalogue was read). Its `epss`, an open object, is now the score the finding keeps, as of the day in `scored_on`, and gained `model_version` and `now` (what the feed in use said when the report was made, where that differs). An entry of `standards` gained `as_of`: the EPSS entry carried it in earlier versions too, where no schema listed it, so an export of 1.0 or 1.1 with a scored finding did not pass its own schema. |
+| `report-delta-export` | 1.2 | Its findings follow `report-export` 1.2. Nothing else changed. |
 
 ## Checking a document
 
@@ -55,7 +57,7 @@ import json
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
-files = ["report-export-1.1.schema.json", "report-delta-export-1.1.schema.json"]
+files = ["report-export-1.2.schema.json", "report-delta-export-1.2.schema.json"]
 schemas = {name: json.load(open(name)) for name in files}
 registry = Registry().with_resources((n, Resource.from_contents(s)) for n, s in schemas.items())
 
@@ -73,9 +75,9 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 - `meta.tool` names the product, also in a report that is delivered under a firm's own name.
 - A schema describes shape, not truth. That a report is the one that was released is shown by its signed manifest (`docs/guide/using.md`, *The manifest of a released report*).
 
-## The report: `report-export` 1.1
+## The report: `report-export` 1.2
 
-<!-- report-export 1.1: written by `python -m app.reporting.export_schema report-export 1.1`; a test holds it to the schema -->
+<!-- report-export 1.2: written by `python -m app.reporting.export_schema report-export 1.2`; a test holds it to the schema -->
 #### Keys of the document
 
 | Key | Holds | Meaning |
@@ -160,6 +162,7 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 
 | Key | Holds | Meaning |
 |---|---|---|
+| `as_of` | string | On the EPSS entry: the latest day among the scores the findings keep. May be absent. |
 | `computed` | integer | How many of those mappings were worked out now and are not on record. May be absent. |
 | `counted_by` | boolean | True on the edition of the Top 10 the report's table counts by. May be absent. |
 | `file` | string | The file of this release that carries it. May be absent. |
@@ -204,9 +207,10 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 | `confidence` | string | How sure the engine was. |
 | `created_at` | string or null | When it was first filed. |
 | `cve` | string | The CVE identifiers it names, separated by a comma and a space. Empty where none. |
-| `cvss3_by_person` | boolean | Whether the CVSS v3.1 rating is a person's. |
-| `cvss3_score` | number or null | The CVSS v3.1 score: a person's where they gave one, else the engine's. |
-| `cvss3_vector` | string | The CVSS v3.1 vector. |
+| `cvss3_by_person` | boolean | Whether that rating is a person's (always CVSS v3.1). |
+| `cvss3_score` | number or null | The score of the rating it carries beside the CVSS v4.0 one: a person's CVSS v3.1 rating where they gave one, else the rating its source gave, in the version cvss3_version says. |
+| `cvss3_vector` | string | That rating's vector. Empty where there is none. |
+| `cvss3_version` | string | The CVSS version cvss3_score and cvss3_vector are in, as the vector declares it: 3.1 for a person's rating; 3.1 or 3.0 from an engine; 2.0 or 4.0 where an imported file or an old advisory gave that. Empty where there is no vector. |
 | `cvss4_score` | number or null | The CVSS v4.0 base score. |
 | `cvss4_vector` | string | The CVSS v4.0 vector. |
 | `cwe` | string | The weakness, as CWE-<number>. Empty where none is named. |
@@ -217,7 +221,7 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 | `endpoint` | string | Where it is: a path, an address or a place inside an application. |
 | `engine` | string | The engine that reported it. |
 | `engine_title` | string | The engine's own title, where a person gave the finding another. Empty otherwise. |
-| `epss` | object or null | EPSS for its CVE: the score, the percentile, the day it was scored and whether that is stale. Null where it names no CVE. |
+| `epss` | object or null | EPSS as the finding keeps it, from when it was last stored: the score, the percentile, the day of the scores it came from (scored_on), the version of the model that made it (model_version) and whether that day is long ago (stale). cve is the CVE scored; empty where the finding names several and which one scored highest is not on record. now is what the feed in use said when the report was made, where that is something else, and null otherwise. known is false where the finding keeps no score. Null where it names no CVE. |
 | `evidence` | string | What the check saw, with secrets and personal data masked. |
 | `evidence_state` | one of "recorded", "described", "none" | What stands behind it: recorded (a kept request, a screenshot or an attached file), described (words only) or none. |
 | `feed_matched_at` | null | Set where it was filed from a newer CVE feed held against a version on record, and not observed by a scan since. |
@@ -226,7 +230,10 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 | `id` | string | The finding's identifier in the installation (UUID). |
 | `impact` | string | A person's account of its impact. |
 | `is_manual` | boolean | Whether a person wrote it. |
-| `known_exploited` | boolean | Whether one of its CVEs is in CISA's Known Exploited Vulnerabilities catalogue. |
+| `known_exploited` | boolean | Whether one of its CVEs is in CISA's Known Exploited Vulnerabilities catalogue, as the feed in use said when the finding was last stored. |
+| `known_exploited_added_on` | string or null | The day CISA added its CVE to the catalogue (the earliest, of several), as the feed in use said when the finding was last stored. Null where it is not on the catalogue or the feed gave no day. |
+| `known_exploited_catalog_date` | string or null | The day the catalogue that was read was released. Null where not known. |
+| `known_exploited_catalog_version` | string | The version of the catalogue that was read. Empty where not known. |
 | `last_seen_at` | string or null | When it was last reported. |
 | `led_by` | string | What led a follow-up to it. Empty where nothing did. |
 | `mappings` | array of object | Every mapping it was issued under: the standard, its version, the item, where the mapping came from (origin, basis) and when it was issued. An empty issued_at marks one worked out now and not on record. |
@@ -282,11 +289,11 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 | `status_before` | string | The finding's status before the retest. |
 | `status_after` | string | The finding's status after it. Empty while not known. |
 | `note` | string | By hand: what was done, in the retester's words. Otherwise why there was no verdict, where there was none. |
-<!-- end report-export 1.1 -->
+<!-- end report-export 1.2 -->
 
-## The comparison: `report-delta-export` 1.1
+## The comparison: `report-delta-export` 1.2
 
-<!-- report-delta-export 1.1: written by `python -m app.reporting.export_schema report-delta-export 1.1`; a test holds it to the schema -->
+<!-- report-delta-export 1.2: written by `python -m app.reporting.export_schema report-delta-export 1.2`; a test holds it to the schema -->
 #### Keys of the document
 
 | Key | Holds | Meaning |
@@ -353,4 +360,4 @@ The product's own tests do this to every JSON export they write (`api/tests/expo
 | `severity` | string or null | Its severity then. |
 | `priority` | string or null | Its priority then. |
 | `status` | string or null | Its status then. |
-<!-- end report-delta-export 1.1 -->
+<!-- end report-delta-export 1.2 -->

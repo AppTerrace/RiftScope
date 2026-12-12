@@ -44,6 +44,7 @@ from app.reporting.i18n import (
     closure_summary,
     confirmed_count,
     coverage_text,
+    cvss3_label,
     epss_text,
     evidence_state_text,
     held_count,
@@ -1258,8 +1259,9 @@ def _ticket_facts(ctx: _Ctx, f: dict) -> None:
         wide.append((t(lang, "fld.cvss"), f["cvss4_vector"], True))
     if f.get("cvss3_score"):
         # Beside the 4.0 rating, for a reader whose process still counts in
-        # 3.1: a person's rating is 3.1, an engine's is whatever 3.x it gave.
-        label = "CVSS 3.1" if f.get("cvss3_by_person") else "CVSS 3.x"
+        # 3.1: named by the version its vector declares (i18n.cvss3_label),
+        # the score with its vector.
+        label = cvss3_label(f, lang)
         value = f"{f['cvss3_score']:.1f}"
         if f.get("cvss3_vector"):
             value += f" · {f['cvss3_vector']}"

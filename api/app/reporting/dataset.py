@@ -21,6 +21,7 @@ from app import (
     APP_VERSION,
     compliance,
     evidence_integrity,
+    exploitation,
     mappings,
     methodology,
     methods,
@@ -143,9 +144,13 @@ def _finding_dict(
         "description": f.description,
         "severity": f.severity.value,
         "confidence": f.confidence.value,
-        # A person's CVSS 3.1 rating where they gave one, else the engine's.
+        # A person's CVSS 3.1 rating where they gave one, else the rating the
+        # finding's source gave, with the CVSS version its vector declares
+        # (app/cvss_version.py): 3.1 or 3.0 from an engine, sometimes 2.0 or
+        # 4.0 from an imported file. The keys are named for the common case.
         "cvss3_score": f.person_cvss3_score if f.person_cvss3_vector else f.cvss_score,
         "cvss3_vector": f.person_cvss3_vector or f.cvss_vector,
+        "cvss3_version": f.cvss3_shown_version,
         "cvss3_by_person": bool(f.person_cvss3_vector),
         # What a person added (app/routers/finding_work.py).
         "steps_to_reproduce": f.steps_to_reproduce,
@@ -221,20 +226,34 @@ def _finding_dict(
     }
 
 
-def _epss(table: cve_feed.Exploitation | None, cve: str) -> dict | None:
-    """EPSS for a finding's CVE field, as a report carries it: None when the
-    finding names no CVE, ``known`` False when the feed scores none of them."""
-    view = cve_feed.epss_view(table, cve)
+def _epss(f: Finding, table: cve_feed.Exploitation | None) -> dict | None:
+    """EPSS for a finding, as a report carries it: None when the finding names
+    no CVE, ``known`` False when it keeps no score. The values are the ones
+    the finding keeps (app/exploitation.py), so a report says which score, of
+    which day and model, the finding was rated with; what the feed in use says
+    at the time of the report is ``now``, and only where it differs."""
+    view = exploitation.epss_shown(f, table)
     if view is None:
         return None
+    now = view.now
     return {
         "known": view.known,
         "cve": view.cve,
         "score": view.score,
         "percentile": view.percentile,
         "scored_on": view.scored_on.isoformat() if view.scored_on else None,
+        "model_version": view.model_version,
         "age_days": view.age_days,
         "stale": view.stale,
+        "now": {
+            "cve": now.cve,
+            "score": now.score,
+            "percentile": now.percentile,
+            "scored_on": now.scored_on.isoformat() if now.scored_on else None,
+            "model_version": now.model_version,
+        }
+        if now is not None
+        else None,
     }
 
 
@@ -1218,7 +1237,7 @@ def build_dataset(
     leads: list[dict] = []
     # What the CVE feed in use says of exploitation (app/scanning/cve_feed.py),
     # read once for the report.
-    exploitation = cve_feed.exploitation(db)
+    exploitation_table = cve_feed.exploitation(db)
     for f in findings:
         observed = in_latest_scan(f, latest, apk)
         lead = triage.lead(f)
@@ -1232,8 +1251,15 @@ def build_dataset(
             idx,
             url_by_id.get(f.target_id, ""),
         )
+        # On CISA's catalogue, with the day it was added and the catalogue
+        # that said so, as the finding keeps them.
         d["known_exploited"] = f.known_exploited
-        d["epss"] = _epss(exploitation, f.cve)
+        d["known_exploited_added_on"] = f.kev_added_on.isoformat() if f.kev_added_on else None
+        d["known_exploited_catalog_version"] = f.kev_catalog_version
+        d["known_exploited_catalog_date"] = (
+            f.kev_catalog_date.isoformat() if f.kev_catalog_date else None
+        )
+        d["epss"] = _epss(f, exploitation_table)
         # Its category of each edition of the Top 10, and of the API list on
         # a target that is an API: what it was issued under, not what today's
         # tables would make of it (app/mappings.py). With every mapping it

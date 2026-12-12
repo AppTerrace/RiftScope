@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "report-delta-export-1.2.schema.json",
+  "title": "Report comparison export, version 1.2",
+  "description": "A comparison of a report with an earlier one as one JSON document: which findings are new, reopened, resolved, accepted or otherwise changed since. A finding is described by the schema of the report's own export (report-export-1.2.schema.json), which this schema refers to. The key sets of the document, of meta and of delta are closed, under the rule that schema states.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "meta",
+    "project",
+    "base",
+    "delta"
+  ],
+  "properties": {
+    "meta": {
+      "description": "What this document is: the schema it follows, the tool, the language, when and by whom it was generated, which version of its deliverable it is and which it replaces.",
+      "type": "object",
+      "properties": {
+        "generated_at": {
+          "description": "When the report was generated (ISO 8601, UTC).",
+          "type": "string"
+        },
+        "generated_by": {
+          "description": "The name of the account that generated it.",
+          "type": "string"
+        },
+        "lang": {
+          "description": "The language of the report's text: en or id.",
+          "type": "string",
+          "enum": [
+            "en",
+            "id"
+          ]
+        },
+        "replaces": {
+          "description": "The version before this one: its number, when it was generated, whether it was released, and the SHA-256 of the file its reader was handed. Null for a first version.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "generated_at": {
+              "type": "string",
+              "description": "When it was generated (ISO 8601, UTC)."
+            },
+            "released": {
+              "type": "boolean",
+              "description": "Whether it was released to its reader."
+            },
+            "sha256": {
+              "type": "string",
+              "description": "The SHA-256 of the file its reader was handed."
+            },
+            "version": {
+              "type": "integer",
+              "description": "Its number."
+            }
+          },
+          "required": [
+            "generated_at",
+            "released",
+            "sha256",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        "report_version": {
+          "description": "Which issue of its deliverable this report is, from 1.",
+          "type": "integer"
+        },
+        "schema": {
+          "description": "The name of this schema.",
+          "const": "report-delta-export"
+        },
+        "schema_version": {
+          "description": "The version of this schema the document follows, as MAJOR.MINOR.",
+          "type": "string",
+          "pattern": "^1\\.[0-9]+$"
+        },
+        "tool": {
+          "description": "The product that wrote the document.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The product's version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "generated_at",
+        "generated_by",
+        "lang",
+        "replaces",
+        "report_version",
+        "schema",
+        "schema_version",
+        "tool",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "project": {
+      "$ref": "report-export-1.2.schema.json#/properties/project",
+      "description": "The project the report is of, as the report's own export describes it."
+    },
+    "base": {
+      "description": "The earlier report: when it was generated. Null where there is none.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "generated_at"
+      ],
+      "properties": {
+        "generated_at": {
+          "type": "string",
+          "description": "When the earlier report was generated (ISO 8601, UTC)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "delta": {
+      "description": "What changed since the earlier report. Each group is a list of findings as the report's own export describes them. Null where the report was generated with no earlier report to compare with.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "new",
+        "reopened",
+        "newly_resolved",
+        "newly_accepted",
+        "closed_other",
+        "no_longer_observed",
+        "other_changes",
+        "still_open",
+        "removed",
+        "now_leads",
+        "counts",
+        "open_base",
+        "open_now",
+        "net_change"
+      ],
+      "properties": {
+        "new": {
+          "description": "First reported since the earlier report, and open.",
+          "type": "array",
+          "items": {
+            "$ref": "report-export-1.2.schema.json#/$defs/finding"
+          }
+        },
+        "reopened": {
+          "description": "Closed in the earlier report, open again.",
+          "type": "array",
+          "items": {
+            "$ref": "report-export-1.2.schema.json#/$defs/finding"
+          }
+        },
+        "newly_resolved": {
+          "description": "Open in the earlier report, fixed now.",
+          "type": "array",
+          "items": {
+            "$ref": "report-export-1.2.schema.json#/$defs/finding"
+          }
+        },
+        "newly_accepted": {
+          "description": "Open in the earlier report, its risk accepted now.",
+          "type": "array",
+          "items": {
+            "$ref": "report-export-1.2.schema.json#/$defs/finding"
+          }
+        },
+        "closed_other": {
+          "description": "Open in the earlier report, closed another way now (a false positive, for one).",
+          "type": "array",
+          "items": {
+            "$ref": "report-export-1.2.schema.json#/$defs/finding"
+          }
+        },
+        "no_longer_observed": {
+          "description": "Open in the earlier report and still open by status, but the latest scan did not report it again.",
+          "type": "array",
+          "items": {
+            "$ref": "report-export-1.2.schema.json#/$defs/finding"
+          }
+        },
+        "other_changes": {
+          "description": "Never counted as open on either side, and its status differs.",
+          "type": "array",
+          "items": {
+            "$ref": "report-export-1.2.schema.json#/$defs/finding"
+          }
+        },
+        "still_open": {
+          "description": "Open in both.",
+          "type": "array",
+          "items": {
+            "$ref": "report-export-1.2.schema.json#/$defs/finding"
+          }
+        },
+        "removed": {
+          "description": "Open in the earlier report and no longer on record at all, each as that report's snapshot kept it.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "severity",
+              "priority",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The finding's identifier in the installation."
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Its title then."
+              },
+              "severity": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Its severity then."
+              },
+              "priority": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Its priority then."
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Its status then."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "now_leads": {
+          "description": "Open in the earlier report and listed as a lead now.",
+          "type": "array",
+          "items": {
+            "$ref": "report-export-1.2.schema.json#/$defs/finding"
+          }
+        },
+        "counts": {
+          "description": "How many findings each group holds, by group name, with removed and now_leads.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "open_base": {
+          "description": "How many findings were open in the earlier report.",
+          "type": "integer"
+        },
+        "open_now": {
+          "description": "How many are open now.",
+          "type": "integer"
+        },
+        "net_change": {
+          "description": "open_now less open_base.",
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

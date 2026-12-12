@@ -34,7 +34,14 @@ REPORT, DELTA = "report-export", "report-delta-export"
 # 1.1 added three keys to a finding: the check that filed it, that check's
 # version and the definitions version (check_id, check_version,
 # definitions_version).
-CURRENT = {REPORT: "1.1", DELTA: "1.1"}
+# 1.2 added four keys to a finding: the CVSS version of the rating it carries
+# beside the 4.0 one (cvss3_version), and the day CISA added its CVE to the
+# catalogue with the catalogue that was read (known_exploited_added_on,
+# known_exploited_catalog_version, known_exploited_catalog_date). Its epss,
+# an open object, is now what the finding keeps, with model_version and now.
+# An entry of standards gained as_of, which the EPSS entry carried before any
+# schema listed it.
+CURRENT = {REPORT: "1.2", DELTA: "1.2"}
 
 _DIR = Path(__file__).parent / "schemas"
 _FILE = re.compile(r"^([a-z-]+)-(\d+\.\d+)\.schema\.json$")

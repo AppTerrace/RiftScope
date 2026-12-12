@@ -28,9 +28,10 @@ report's manifest counts such findings.
 
 A stored report carries a manifest (:func:`manifest`): every standard and
 version it used, where each list was read and when, and the digest of the
-vendored file, the CWE list among them (app/cwe.py). What is not versioned
-here is said there, not guessed: the feed does not say which EPSS model
-scored a CVE.
+vendored file, the CWE list among them (app/cwe.py). EPSS is named with the
+version of the model that made the scores the findings keep
+(app/exploitation.py); where a finding keeps a score without one (the feed
+that scored it did not say), the manifest says that and guesses nothing.
 
 The ATT&CK techniques a finding is mapped to (app/attack.py) are rows of the
 same kind: worked out from the finding's weakness by a crosswalk of ours,
@@ -50,7 +51,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
-from app import attack, compliance, methodology, methods, provisions, top10
+from app import attack, compliance, cvss_version, methodology, methods, provisions, top10
 from app import cwe as cwe_list
 from app import standards_registry as registry
 from app.enums import TargetType
@@ -521,15 +522,19 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
         fw = compliance.FRAMEWORKS.get(str(key))
         if fw is not None:
             entry(fw.key, fw.version)["held_to"] = True
-    ratings = {"3.0": 0, "3.1": 0, "4.0": 0}
-    with_cwe = not_in_list = not_for_classifying = scored = 0
-    scored_on: list[str] = []
+    ratings = {"2.0": 0, "3.0": 0, "3.1": 0, "4.0": 0}
+    with_cwe = not_in_list = not_for_classifying = 0
+    # The EPSS scores the findings keep, by the model version that made them:
+    # how many findings, and the days of the scores.
+    scored: dict[str, list[str]] = {}
     for row in rows:
         for m in row.get("mappings") or []:
             made = entry(m["standard"], m["version"])
             made["computed" if m["origin"] == COMPUTED else "findings"] += 1
+        # Each rating by the version its vector declares (app/cvss_version.py):
+        # a 2.0 vector, which carries no label, is counted as 2.0.
         for vector in (row.get("cvss3_vector"), row.get("cvss4_vector")):
-            version = str(vector or "")[5:8] if str(vector or "").startswith("CVSS:") else ""
+            version = cvss_version.declared(vector)
             if version in ratings:
                 ratings[version] += 1
         listed = cwe_list.state(row.get("cwe"))
@@ -538,9 +543,8 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
         not_for_classifying += listed in _LISTED_BUT_NOT_ALLOWED
         epss = row.get("epss")
         if isinstance(epss, dict) and epss.get("known"):
-            scored += 1
-            if epss.get("scored_on"):
-                scored_on.append(str(epss["scored_on"]))
+            days = scored.setdefault(str(epss.get("model_version") or ""), [])
+            days.append(str(epss.get("scored_on") or ""))
     out = sorted(entries.values(), key=lambda e: (e["standard"], e["version"]))
     # What is ours and no publisher's: the choices the lists leave open, and
     # the classes that lead from a weakness to a framework's controls.
@@ -585,16 +589,20 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
                 "this version of the list.",
             }
         )
-    if scored:
+    for model, days in sorted(scored.items()):
         out.append(
             {
                 "standard": EPSS,
-                "version": "",
+                "version": model,
                 "title": "EPSS",
                 "source": "https://www.first.org/epss/",
-                "findings": scored,
-                "as_of": max(scored_on) if scored_on else "",
-                "note": "Scores as the feed gave them on the date shown; the feed does "
+                "findings": len(days),
+                # The latest day among the scores these findings keep.
+                "as_of": max(days),
+                "note": "Scores as the findings keep them, made by the model version "
+                "shown; each finding says the day its score is as of."
+                if model
+                else "Scores as the findings keep them; the feed that gave them did "
                 "not say which model version scored them.",
             }
         )

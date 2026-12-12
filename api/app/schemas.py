@@ -1659,8 +1659,9 @@ class FindingEpssOut(BaseModel):
     "not known", not zero."""
 
     known: bool
-    # The CVE scored, where the finding names one. "" where it names several:
-    # the score is the highest of theirs.
+    # The CVE scored: the one the finding names, or, of several, the one the
+    # feed in use gives that same score to. "" where the feed has moved on
+    # since: the score is the highest of theirs, and which is not on record.
     cve: str = ""
     # The probability of exploitation activity in the next 30 days, 0 to 1.
     score: float | None = None

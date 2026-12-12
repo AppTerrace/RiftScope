@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import math
 
+from app import cvss_version
+
 _STRINGS: dict[str, dict[str, str]] = {
     # Report titles
     "title.executive": {"en": "Executive Summary", "id": "Ringkasan Eksekutif"},
@@ -116,18 +118,32 @@ _STRINGS: dict[str, dict[str, str]] = {
     # EPSS beside the CVE: the chance it is exploited in the next 30 days, as
     # the CVE feed in use carries it. It changes neither severity nor priority.
     "fld.epss": {"en": "EPSS", "id": "EPSS"},
+    # The score a finding keeps, "as of" the day of the scores it came from.
     "epss.value": {
-        "en": "{score} chance of exploitation in 30 days · percentile {percentile} · scored {date}",
-        "id": "peluang dieksploitasi {score} dalam 30 hari · persentil {percentile} · "
-        "dinilai {date}",
+        "en": "{score} chance of exploitation in 30 days · percentile {percentile} · as of {date}",
+        "id": "peluang dieksploitasi {score} dalam 30 hari · persentil {percentile} · per {date}",
     },
     "epss.of": {"en": "{cve}: ", "id": "{cve}: "},
+    # Several CVEs, and the feed has moved on: which one scored it is not kept.
+    "epss.highest": {"en": "highest of its CVEs: ", "id": "tertinggi di antara CVE-nya: "},
+    "epss.model": {"en": " · EPSS model {version}", "id": " · model EPSS {version}"},
     "epss.age": {"en": " ({n} days old)", "id": " ({n} hari yang lalu)"},
     "epss.unknown": {"en": "Not known", "id": "Tidak diketahui"},
-    "epss.exploited": {
-        "en": "Known exploited (CISA catalogue) · ",
-        "id": "Diketahui dieksploitasi (katalog CISA) · ",
+    # What the feed in use says when the report is made, where that is not
+    # what the finding keeps.
+    "epss.now": {
+        "en": " · now {score}, percentile {percentile}",
+        "id": " · kini {score}, persentil {percentile}",
     },
+    "epss.now_on": {"en": " (scores of {date})", "id": " (skor per {date})"},
+    "epss.exploited": {
+        "en": "Known exploited (CISA catalogue{version}{added}) · ",
+        "id": "Diketahui dieksploitasi (katalog CISA{version}{added}) · ",
+    },
+    "epss.exploited_added": {"en": ", added {date}", "id": ", ditambahkan {date}"},
+    # A rating the finding's source gave in a version other than 3.x, beside
+    # the product's own 4.0 rating.
+    "fld.cvss_as_given": {"en": "{label} · source", "id": "{label} · sumber"},
     "fld.cwe": {"en": "CWE", "id": "CWE"},
     "fld.owasp": {"en": "OWASP", "id": "OWASP"},
     "fld.owasp_note": {
@@ -1380,26 +1396,80 @@ def attack_text(techniques: list[dict]) -> str:
     )
 
 
+def _percentile(value: float | None) -> str:
+    """A share of 0 to 1 as a percentile with one decimal, never rounded up."""
+    return f"{math.floor(float(value or 0.0) * 1000 + 1e-9) / 10:.1f}"
+
+
+def exploited_text(f: dict, lang: str, fmt_date) -> str:
+    """How a report leads a finding on CISA's catalogue: with the catalogue's
+    version and the day its CVE was added, where the finding keeps them."""
+    if not f.get("known_exploited"):
+        return ""
+    version = str(f.get("known_exploited_catalog_version") or "")
+    added = f.get("known_exploited_added_on")
+    return t(
+        lang,
+        "epss.exploited",
+        version=f" {version}" if version else "",
+        added=t(lang, "epss.exploited_added", date=fmt_date(added)) if added else "",
+    )
+
+
 def epss_text(f: dict, lang: str, fmt_date) -> str:
-    """What a report says of EPSS for a finding that names a CVE: the score,
-    its percentile and the day it was made (with its age when the feed in use
-    is old), or "not known" where the feed scores none of its CVEs. A finding
-    on CISA's catalogue says so first. ``fmt_date`` formats an ISO date."""
+    """What a report says of EPSS for a finding that names a CVE: the score
+    the finding keeps, its percentile, the day it is "as of" (with its age
+    when that is long ago) and the model that made it; or "not known" where it
+    keeps none. Then, named as today's, what the feed in use says now, where
+    that is something else. A finding on CISA's catalogue says so first.
+    ``fmt_date`` formats an ISO date."""
     epss = f.get("epss") or {}
-    lead = t(lang, "epss.exploited") if f.get("known_exploited") else ""
-    if not epss.get("known"):
-        return lead + t(lang, "epss.unknown")
+    lead = exploited_text(f, lang, fmt_date)
     several = len([c for c in str(f.get("cve") or "").split(",") if c.strip()]) > 1
+    now = epss.get("now") if isinstance(epss.get("now"), dict) else None
+    said = ""
+    if now and now.get("score") is not None:
+        said = t(
+            lang,
+            "epss.now",
+            score=epss_percent(float(now["score"])),
+            percentile=_percentile(now.get("percentile")),
+        )
+        if now.get("scored_on"):
+            said += t(lang, "epss.now_on", date=fmt_date(now["scored_on"]))
+    if not epss.get("known"):
+        return lead + t(lang, "epss.unknown") + said
     text = t(
         lang,
         "epss.value",
         score=epss_percent(float(epss["score"])),
-        percentile=f"{math.floor(float(epss['percentile']) * 1000 + 1e-9) / 10:.1f}",
+        percentile=_percentile(epss["percentile"]),
         date=fmt_date(epss.get("scored_on")),
     )
     if epss.get("stale") and epss.get("age_days") is not None:
         text += t(lang, "epss.age", n=epss["age_days"])
-    return lead + (t(lang, "epss.of", cve=epss.get("cve", "")) if several else "") + text
+    if epss.get("model_version"):
+        text += t(lang, "epss.model", version=epss["model_version"])
+    of = ""
+    if several:
+        of = t(lang, "epss.of", cve=epss["cve"]) if epss.get("cve") else t(lang, "epss.highest")
+    return lead + of + text + said
+
+
+def cvss3_label(f: dict, lang: str) -> str:
+    """How a report names the rating a finding carries beside its 4.0 one: by
+    the CVSS version the rating is in ("CVSS 3.1", "CVSS 3.0"), never "3.x"
+    for a vector of another version. One a source gave in 2.0 or 4.0 is said
+    to be the source's, so it is not read as the product's own 4.0 rating."""
+    version = f.get("cvss3_version")
+    if version is None:
+        # A dataset from before the version was carried.
+        by_person = f.get("cvss3_by_person")
+        version = "3.1" if by_person else cvss_version.declared(f.get("cvss3_vector"))
+    name = cvss_version.label(str(version))
+    if version and not str(version).startswith("3."):
+        return t(lang, "fld.cvss_as_given", label=name)
+    return name
 
 
 def signed_off_text(f: dict, lang: str, fmt_date) -> str:

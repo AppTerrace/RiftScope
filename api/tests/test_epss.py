@@ -372,8 +372,9 @@ def test_the_finding_page_shows_the_score_the_finding_keeps_with_its_day_and_mod
     scored = _finding(db, target, "CVE-2019-11358, CVE-2020-11022")
     body = client.get(f"/api/findings/{scored.id}").json()
     epss = body["epss"]
-    # Several CVEs: the highest score of theirs, and no one CVE is named.
-    assert epss["known"] is True and epss["cve"] == ""
+    # Several CVEs: the highest score of theirs. The feed in use still gives
+    # that score to one of them, so it is named.
+    assert epss["known"] is True and epss["cve"] == "CVE-2020-11022"
     assert (epss["score"], epss["percentile"], epss["scored_on"], epss["model_version"]) == (
         0.99215,
         0.99963,
@@ -486,11 +487,11 @@ def test_the_reports_words_for_epss_in_both_languages() -> None:
     en = epss_text(_row(), "en", _fmt_dt)
     assert en == (
         "Known exploited (CISA catalogue) · 99.9% chance of exploitation in 30 days · "
-        "percentile 100.0 · scored 27 Nov 2026"
+        "percentile 100.0 · as of 27 Nov 2026"
     )
     idn = epss_text(_row(), "id", _fmt_dt)
     assert idn.startswith("Diketahui dieksploitasi (katalog CISA) · peluang dieksploitasi 99.9%")
-    assert "persentil 100.0" in idn and "dinilai 27 Nov 2026" in idn
+    assert "persentil 100.0" in idn and "per 27 Nov 2026" in idn
     old = _row(known_exploited=False, epss={**_row()["epss"], "age_days": 45, "stale": True})
     assert epss_text(old, "en", _fmt_dt).endswith("(45 days old)")
     assert epss_text(old, "id", _fmt_dt).endswith("(45 hari yang lalu)")
@@ -499,15 +500,58 @@ def test_the_reports_words_for_epss_in_both_languages() -> None:
     assert epss_text(unknown, "id", _fmt_dt) == "Tidak diketahui"
     several = _row(cve="CVE-2019-11358, CVE-2021-44228")
     assert "CVE-2021-44228: 99.9%" in epss_text(several, "en", _fmt_dt)
+    # Several CVEs and a feed that has moved on: which one scored it is not kept.
+    unnamed = _row(cve="CVE-2019-11358, CVE-2021-44228", epss={**_row()["epss"], "cve": ""})
+    assert "highest of its CVEs: 99.9%" in epss_text(unnamed, "en", _fmt_dt)
+    assert "tertinggi di antara CVE-nya: " in epss_text(unnamed, "id", _fmt_dt)
+
+
+def test_the_report_says_the_model_the_catalogue_entry_and_what_the_feed_says_now() -> None:
+    from app.reporting.html import _fmt_dt
+    from app.reporting.i18n import epss_text
+
+    now = {
+        "cve": "CVE-2021-44228",
+        "score": 0.5,
+        "percentile": 0.97,
+        "scored_on": "2026-12-06",
+        "model_version": "v2026.06.15",
+    }
+    kept = _row(
+        known_exploited_added_on="2021-12-10",
+        known_exploited_catalog_version="2026.11.27",
+        known_exploited_catalog_date="2026-11-27",
+        epss={**_row()["epss"], "model_version": "v2025.03.14", "now": now},
+    )
+    assert epss_text(kept, "en", _fmt_dt) == (
+        "Known exploited (CISA catalogue 2026.11.27, added 10 Dec 2021) · "
+        "99.9% chance of exploitation in 30 days · percentile 100.0 · as of 27 Nov 2026"
+        " · EPSS model v2025.03.14 · now 50.0%, percentile 97.0 (scores of 06 Dec 2026)"
+    )
+    assert epss_text(kept, "id", _fmt_dt) == (
+        "Diketahui dieksploitasi (katalog CISA 2026.11.27, ditambahkan 10 Dec 2021) · "
+        "peluang dieksploitasi 99.9% dalam 30 hari · persentil 100.0 · per 27 Nov 2026"
+        " · model EPSS v2025.03.14 · kini 50.0%, persentil 97.0 (skor per 06 Dec 2026)"
+    )
+    # The feed says the same as the finding keeps: nothing is said twice.
+    same = _row(epss={**_row()["epss"], "model_version": "v2026.06.15", "now": None})
+    assert " now " not in epss_text(same, "en", _fmt_dt)
+    # Kept nothing, and the feed in use scores it today: that is today's value.
+    late = _row(known_exploited=False, epss={"known": False, "now": {**now, "scored_on": None}})
+    assert epss_text(late, "en", _fmt_dt) == "Not known · now 50.0%, percentile 97.0"
+    # A mark from a feed that carries no catalogue: the flag alone.
+    bare = _row(known_exploited_added_on=None, known_exploited_catalog_version="")
+    assert epss_text(bare, "en", _fmt_dt).startswith("Known exploited (CISA catalogue) · ")
 
 
 def test_the_technical_report_prints_it_with_the_finding_facts(installed, db, make_target) -> None:
     from docx import Document
 
     from app.models import Project, User
-    from app.reporting import docx_report
+    from app.reporting import docx_report, firm_text, machine
     from app.reporting import html as html_r
     from app.reporting.dataset import build_dataset
+    from tests import export_check
 
     installed({cve_feed.EXPLOITATION_FILE: EXPLOITATION, cve_feed.SOURCES_FILE: _sources()})
     target = make_target(ready=True)
@@ -516,8 +560,8 @@ def test_the_technical_report_prints_it_with_the_finding_facts(installed, db, ma
     db.expire_all()  # read back as stored (the fixture leaves plain strings in place)
     project = db.get(Project, target.project_id)
     for lang, words, day in (
-        ("en", "chance of exploitation in 30 days", "scored 27 Nov 2026"),
-        ("id", "peluang dieksploitasi", "dinilai 27 Nov 2026"),
+        ("en", "chance of exploitation in 30 days", "as of 27 Nov 2026 · EPSS model v2026.06.15"),
+        ("id", "peluang dieksploitasi", "per 27 Nov 2026 · model EPSS v2026.06.15"),
     ):
         data = build_dataset(db, project, lang, db.query(User).first())
         rows = {f["title"]: f for f in data["findings"]}
@@ -529,3 +573,31 @@ def test_the_technical_report_prints_it_with_the_finding_facts(installed, db, ma
         doc = Document(io.BytesIO(docx_report.render_docx(data, "technical", lang)))
         text = "\n".join(c.text for t in doc.tables for row in t.rows for c in row.cells)
         assert "EPSS" in text and words in text and day in text
+        # On CISA's catalogue: the day it was added and the catalogue read.
+        listed = rows["Log4Shell in the search service"]
+        assert listed["known_exploited"] is True
+        assert (
+            listed["known_exploited_added_on"],
+            listed["known_exploited_catalog_version"],
+            listed["known_exploited_catalog_date"],
+        ) == ("2021-12-10", "2026.11.27", "2026-11-27")
+        entry = (
+            "CISA catalogue 2026.11.27, added 10 Dec 2021"
+            if lang == "en"
+            else "katalog CISA 2026.11.27, ditambahkan 10 Dec 2021"
+        )
+        assert entry in page and entry in text
+        # The manifest names EPSS with the model version the scores are of.
+        (epss,) = [e for e in data["standards"] if e["standard"] == "epss"]
+        assert (epss["version"], epss["findings"]) == ("v2026.06.15", 1)
+        assert epss["as_of"] == "2026-11-27"
+        (row,) = [r for r in firm_text.standards_rows(data, "en") if r["title"] == "EPSS"]
+        assert row["version"] == "v2026.06.15" and "model version shown" in row["about"]
+        # The JSON export carries the same, and passes its schema (the suite
+        # holds every export it writes to the schema it names).
+        exported = json.loads(machine.json_bytes(export_check.whole(data)))
+        assert exported["meta"]["schema_version"] == "1.2"
+        out = {f["title"]: f for f in exported["findings"]}["Log4Shell in the search service"]
+        assert out["epss"]["model_version"] == "v2026.06.15" and out["epss"]["now"] is None
+        assert out["known_exploited_added_on"] == "2021-12-10"
+        assert out["known_exploited_catalog_version"] == "2026.11.27"
