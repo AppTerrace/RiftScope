@@ -309,6 +309,9 @@ NOT_WALKED = {
     # person, for an administrator only, and an administrator opens every
     # project (tests/test_privacy.py holds what the file says to whom).
     "/users/{user_id}/personal-data",
+    # The same: where an account is signed in, for an administrator only
+    # (tests/test_sessions.py holds who may read it).
+    "/users/{user_id}/sessions",
     # Not a record of any project: a schema file of the release, the same for
     # every reader (tests/test_report_export_schema.py holds who may read it).
     "/report-schemas/{name}/{version}",

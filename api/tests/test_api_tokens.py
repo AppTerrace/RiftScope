@@ -308,6 +308,14 @@ HUMAN_ONLY = {
     ("POST", "/api/auth/second-factor/recovery-codes"),
     ("POST", "/api/auth/second-factor/disable"),
     ("POST", "/api/tokens"),
+    # Sessions are a person's: where they are signed in, and ending them. A
+    # token is not a session and neither lists nor ends one.
+    ("GET", "/api/auth/sessions"),
+    ("POST", "/api/auth/sessions/end-others"),
+    ("POST", "/api/auth/sessions/{session_id}/end"),
+    ("GET", "/api/users/{user_id}/sessions"),
+    ("POST", "/api/users/{user_id}/sessions/end"),
+    ("POST", "/api/users/sessions/end-all"),
     # Which model answers, where it is, and how much of the work it does:
     # where a project's data may go is a signed-in person's decision.
     ("PUT", "/api/ai/settings"),

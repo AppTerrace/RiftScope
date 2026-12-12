@@ -1,4 +1,5 @@
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
@@ -9,13 +10,22 @@ from app import (
     federation,
     password_policy,
     second_factor,
+    sessions,
     sign_in_throttle,
     temporary_passwords,
     totp,
 )
 from app.config import get_settings
-from app.deps import CurrentUser, DbSession, EnrolledUser, HumanOnly, SignedInUser, client_ip
-from app.models import User
+from app.deps import (
+    CurrentUser,
+    DbSession,
+    EnrolledUser,
+    HumanOnly,
+    SignedInUser,
+    StepUp,
+    client_ip,
+)
+from app.models import User, UserSession
 from app.schemas import (
     AuthConfigOut,
     CodeIn,
@@ -27,6 +37,8 @@ from app.schemas import (
     SecondFactorStartIn,
     SecondFactorStartOut,
     SecondStepOut,
+    SessionOut,
+    SessionsEndedOut,
     StepUpIn,
 )
 from app.security import decode_session_token, hash_password, verify_password
@@ -248,7 +260,7 @@ def login(
         db.rollback()
         raise invalid
     db.refresh(user)
-    issue_session(response, user)
+    issue_session(response, user, db, request, method="password")
     audit.record(
         db,
         actor=user,
@@ -330,7 +342,7 @@ def login_second_factor(body: CodeIn, request: Request, response: Response, db: 
     db.refresh(user)
     if pending.link is not None:
         user = _link_after_code(db, user, pending.link, ip)
-    issue_session(response, user)
+    issue_session(response, user, db, request, method=pending.method)
     second_factor.clear_pending(response)
     details: dict[str, object] = {
         "method": pending.method,
@@ -354,39 +366,116 @@ def login_second_factor(body: CodeIn, request: Request, response: Response, db: 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(request: Request, response: Response, db: DbSession) -> None:
-    """Sign out, and end the session on the server as well.
-
-    The session is a signed cookie with no per-session record, so dropping the
-    cookie alone leaves a copied token valid until it expires. Bumping the
-    user's session version revokes it; that signs the user out on their other
-    devices too, which is the safe reading of "sign out".
-    """
+    """Sign out: end this session on the server as well, so that a copy of
+    its token is worth nothing. The account's other sessions stay; they are
+    ended from the list of sessions (``/auth/sessions``)."""
     token = session_token(request)
-    decoded = decode_session_token(token) if token else None
-    if decoded is not None:
-        user_id, version = decoded
-        # Only a token that is still current may revoke; a stale or forged one
-        # cannot be used to sign somebody out.
-        ended = db.execute(
-            update(User)
-            .where(User.id == user_id, User.session_version == version)
-            .values(session_version=User.session_version + 1)
-            .returning(User.id)
-            .execution_options(synchronize_session=False)
-        ).first()
-        if ended is not None:
-            user = db.get(User, user_id)
+    claims = decode_session_token(token) if token else None
+    if claims is not None:
+        user = db.get(User, claims.user_id)
+        # Only a token that is still current ends anything; a stale or forged
+        # one cannot be used to sign somebody out.
+        record = (
+            sessions.find(db, user, claims.session_id)
+            if user is not None and user.session_version == claims.version
+            else None
+        )
+        if user is not None and record is not None:
+            sessions.end(db, record, sessions.SIGNED_OUT)
             audit.record(
                 db,
                 actor=user,
                 action="auth.logout",
                 entity_type="user",
-                entity_id=user_id,
+                entity_id=user.id,
                 ip=client_ip(request),
             )
-        db.commit()
+            db.commit()
     clear_session(response)
     second_factor.clear_pending(response)
+
+
+def _this_session(request: Request) -> uuid.UUID | None:
+    """The record of the session this request is signed in with (set by
+    app/deps.py when it checked it)."""
+    found = getattr(request.state, "session_id", None)
+    return found if isinstance(found, uuid.UUID) else None
+
+
+def _session_out(record: UserSession, current: uuid.UUID | None) -> SessionOut:
+    return SessionOut(
+        id=record.id,
+        method=record.method,
+        ip=record.ip,
+        user_agent=record.user_agent,
+        created_at=record.created_at,
+        last_seen_at=record.last_seen_at,
+        expires_at=record.expires_at,
+        current=record.id == current,
+    )
+
+
+@router.get("/sessions", response_model=list[SessionOut], dependencies=[HumanOnly])
+def my_sessions(request: Request, user: CurrentUser, db: DbSession) -> list[SessionOut]:
+    """The sessions of the person asking that are open: where each began,
+    from which address and browser, and when it was last used."""
+    current = _this_session(request)
+    return [_session_out(record, current) for record in sessions.active(db, user)]
+
+
+@router.post(
+    "/sessions/end-others",
+    response_model=SessionsEndedOut,
+    dependencies=[HumanOnly, StepUp],
+)
+def end_my_other_sessions(request: Request, user: CurrentUser, db: DbSession) -> SessionsEndedOut:
+    """End every session of the person asking but this one. Asked for with a
+    recent sign-in (a confirmation, where it is older)."""
+    ended = sessions.end_all(db, sessions.ENDED_BY_OWNER, user=user, keep=_this_session(request))
+    if ended:
+        audit.record(
+            db,
+            actor=user,
+            action="auth.sessions_end",
+            entity_type="user",
+            entity_id=user.id,
+            ip=client_ip(request),
+            details={"ended": ended, "which": "others"},
+        )
+    db.commit()
+    return SessionsEndedOut(ended=ended)
+
+
+@router.post(
+    "/sessions/{session_id}/end",
+    response_model=SessionsEndedOut,
+    dependencies=[HumanOnly, StepUp],
+)
+def end_my_session(
+    session_id: uuid.UUID, request: Request, user: CurrentUser, db: DbSession
+) -> SessionsEndedOut:
+    """End one other session of the person asking. (This one ends by signing
+    out.) Asked for with a recent sign-in."""
+    if session_id == _this_session(request):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This is the session you are in: sign out to end it"
+        )
+    record = sessions.find(db, user, session_id)
+    if record is None:
+        # Not there, another account's or ended already: all the same answer.
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+    sessions.end(db, record, sessions.ENDED_BY_OWNER)
+    audit.record(
+        db,
+        actor=user,
+        action="auth.sessions_end",
+        entity_type="user",
+        entity_id=user.id,
+        ip=client_ip(request),
+        details={"ended": 1, "which": "one"},
+    )
+    db.commit()
+    return SessionsEndedOut(ended=1)
 
 
 @router.get("/me", response_model=MeOut)
@@ -432,7 +521,7 @@ def change_password(
     user.locked_until = None
     # Revoke every other session, then re-issue this one.
     user.session_version += 1
-    issue_session(response, user)
+    issue_session(response, user, db, request, method="confirmed")
     # The fact of the change only: neither password is ever written to the log.
     audit.record(
         db,
@@ -481,7 +570,7 @@ def step_up(
         )
     # A confirmation is not a sign-in: when the person last signed in stays.
     signed_in_at = user.last_login_at
-    issue_session(response, user)
+    issue_session(response, user, db, request, method="confirmed")
     user.last_login_at = signed_in_at
     audit.record(
         db,
@@ -587,7 +676,7 @@ def confirm_enrolment(
     user.totp_last_step = step
     codes = second_factor.replace_recovery_codes(db, user)
     user.session_version += 1
-    issue_session(response, user)
+    issue_session(response, user, db, request, method="confirmed")
     audit.record(
         db,
         actor=user,
@@ -616,6 +705,8 @@ def renew_recovery_codes(
     _check_password(db, user, body.password, request, during="recovery_codes")
     kind = _check_code(db, user, body.code, request, during="recovery_codes")
     codes = second_factor.replace_recovery_codes(db, user)
+    # Whoever else holds a session of this account loses it with the codes.
+    sessions.end_all(db, sessions.FACTOR_CHANGED, user=user, keep=_this_session(request))
     audit.record(
         db,
         actor=user,
@@ -644,6 +735,7 @@ def disable_second_factor(
     _check_password(db, user, body.password, request, during="second_factor_disable")
     kind = _check_code(db, user, body.code, request, during="second_factor_disable")
     second_factor.turn_off(db, user)
+    sessions.end_all(db, sessions.FACTOR_CHANGED, user=user, keep=_this_session(request))
     audit.record(
         db,
         actor=user,

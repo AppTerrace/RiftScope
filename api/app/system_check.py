@@ -1021,7 +1021,7 @@ def _scanner_role(found: dict[str, Any], where: str, key: str) -> Check:
     role = str(found.get("role") or "its account")
     held = [str(x) for x in found.get("accounts") or []]
     if held:
-        shown = ", ".join(held[:4]) + (f" and {len(held) - 4} more" if len(held) > 4 else "")
+        shown = ", ".join(held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
         return Check(
             key,
             label,

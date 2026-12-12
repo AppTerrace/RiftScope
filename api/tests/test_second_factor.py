@@ -156,7 +156,7 @@ def test_an_account_without_a_password_has_no_factor_of_ours(db, client, clock) 
     db.add(user)
     db.commit()
     response = Response()
-    issue_session(response, user)
+    issue_session(response, user, db, method="sso")
     db.commit()
     cookie = response.headers["set-cookie"].split("rs_session=", 1)[1].split(";", 1)[0]
     client.cookies.set("rs_session", cookie)
@@ -546,7 +546,7 @@ def test_the_rule_leaves_tokens_and_identity_provider_accounts_alone(
     db.add(sso)
     db.commit()
     response = Response()
-    issue_session(response, sso)
+    issue_session(response, sso, db, method="sso")
     db.commit()
     cookie = response.headers["set-cookie"].split("rs_session=", 1)[1].split(";", 1)[0]
     browser = _client()

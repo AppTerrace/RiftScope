@@ -85,7 +85,7 @@ async def saml_acs(request: Request) -> RedirectResponse:
                 response = _failed()
                 saml.clear_state(response)
                 return response
-            response = finish_federated_sign_in(db, identity, ip)
+            response = finish_federated_sign_in(db, identity, ip, request)
         saml.clear_state(response)
         return response
 

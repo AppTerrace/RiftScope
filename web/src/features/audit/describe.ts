@@ -152,6 +152,11 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
     }
     case "auth.logout":
       return did("signed out");
+    case "auth.sessions_end":
+      return did(
+        d.which === "others" ? "ended their other sessions" : "ended one of their other sessions",
+        typeof d.ended === "number" && d.ended > 1 ? ` (${d.ended})` : "",
+      );
     case "auth.login_failed":
       if (d.reason === "temporary_password_expired")
         return { who: e.entity_name || who, did: ["could not sign in: the temporary password had expired"] };
@@ -230,6 +235,10 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       if (d.via === "command_line")
         return { who: "Someone at the server's shell", did: ["made a new temporary password for ", ...thing] };
       return did("reset the password of ", thing, d.unlocked ? " and lifted its lock" : "");
+    case "user.sessions_end":
+      return did("ended the sessions of ", thing, ": they sign in again");
+    case "user.sessions_end_all":
+      return did("ended everyone's sessions: every account but theirs signs in again");
     case "api_token.create":
       return did("created an API token");
     case "api_token.revoke":

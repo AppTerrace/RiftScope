@@ -273,12 +273,14 @@ def test_an_erased_account_leaves_no_address_outside_the_kept_audit_entries(db, 
     assert said["removed"] == {
         "api_tokens": 1,
         "recovery_codes": said["removed"]["recovery_codes"],
+        "sessions": said["removed"]["sessions"],
         "ai_conversations": 1,
         "unconfirmed_drafts": 0,
         "project_memberships": 1,
         "tester_entries": 1,
     }
     assert said["removed"]["recovery_codes"] >= 8
+    assert said["removed"]["sessions"] >= 1
     assert said["rewritten"] == {
         "halted_by_name": 1,
         "scan_config_versions": 1,

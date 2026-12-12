@@ -141,6 +141,24 @@ describe("auditSentence", () => {
     ).toBe("tom@example.test was locked out after too many failed sign-ins");
   });
 
+  it("says whose sessions were ended, and by whom", () => {
+    const mine = { entity_type: "user", entity_id: "u1", entity_name: "Maya Okafor" };
+    expect(sentenceText(auditSentence(entry({ ...mine, action: "auth.sessions_end", details: { ended: 1, which: "one" } })))).toBe(
+      "Maya Okafor ended one of their other sessions",
+    );
+    expect(sentenceText(auditSentence(entry({ ...mine, action: "auth.sessions_end", details: { ended: 3, which: "others" } })))).toBe(
+      "Maya Okafor ended their other sessions (3)",
+    );
+    expect(
+      sentenceText(
+        auditSentence(entry({ action: "user.sessions_end", entity_type: "user", entity_id: "u2", entity_name: "Tom Reyes", details: { ended: 2 } })),
+      ),
+    ).toBe("Maya Okafor ended the sessions of Tom Reyes: they sign in again");
+    expect(sentenceText(auditSentence(entry({ action: "user.sessions_end_all", entity_type: "user", entity_id: undefined, details: { ended: 14 } })))).toBe(
+      "Maya Okafor ended everyone's sessions: every account but theirs signs in again",
+    );
+  });
+
   it("says a client that was held after too many failed sign-ins", () => {
     const nobody = { actor_email: "", actor_name: "", entity_type: "user" };
     expect(

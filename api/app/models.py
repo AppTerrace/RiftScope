@@ -2923,6 +2923,38 @@ class ApiToken(Base):
     user: Mapped[User] = relationship(lazy="joined")
 
 
+class UserSession(Base):
+    """One session of an account: a row for each one that is issued, named by
+    the ``sid`` claim of its token (app/sessions.py; migration 0095). A token
+    whose row is gone, ended or unused for too long is refused, so a session
+    can be listed, ended by itself, and ends for want of use."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The account's session version when this began: raising the account's
+    # ends every session at once, as before.
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    # How its holder proved who they are: password, sso, saml, then
+    # "confirmed" for one issued by a confirmation or a change of password
+    # or second factor.
+    method: Mapped[str] = mapped_column(String(20), nullable=False)
+    ip: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    user_agent: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
 class ScanConfigVersion(Base):
     """The whole scan configuration as it stood after one change — exactly the
     export document — with who changed it, when and how. See

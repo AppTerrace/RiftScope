@@ -5,6 +5,7 @@ import base64
 import os
 import subprocess
 import sys
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -297,7 +298,7 @@ def test_a_session_names_its_key_and_outlives_a_change_of_key(
     setting(secret_key=SESSION_B, secret_key_previous=SESSION_A)
     assert signed_in.get("/api/auth/me").status_code == 200
     # New sessions are signed with the new key.
-    again = security.create_session_token(person.id, person.session_version)
+    again = security.create_session_token(person.id, person.session_version, uuid.uuid4())
     assert jwt.get_unverified_header(again)["kid"] == keys.session_keys()[0].id
     assert keys.session_keys()[0].id != jwt.get_unverified_header(cookie)["kid"]
 
@@ -312,6 +313,7 @@ def test_only_a_held_key_signs_a_session(make_user, setting) -> None:
     claims = {
         "sub": str(person.id),
         "ver": person.session_version,
+        "sid": str(uuid.uuid4()),
         "exp": datetime.now(UTC) + timedelta(minutes=5),
     }
     # Signed before keys had identifiers, with the key in use: honoured.

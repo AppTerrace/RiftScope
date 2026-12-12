@@ -58,7 +58,7 @@ APPEND_ONLY = ("audit_log", "audit_checkpoints", "authorizations")
 WITHHELD = ("UPDATE", "DELETE", "TRUNCATE", "TRIGGER", "REFERENCES")
 
 # The scanner's role: nothing at all on these…
-SCANNER_NOTHING = ("user_recovery_codes", "api_tokens", "saml_replay")
+SCANNER_NOTHING = ("user_recovery_codes", "api_tokens", "saml_replay", "user_sessions")
 # …and read only on these. (The audit log it reads and appends to, as the
 # application does: it writes what a scan did.)
 SCANNER_READ_ONLY = (

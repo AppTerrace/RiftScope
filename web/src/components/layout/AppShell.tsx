@@ -1,5 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ChevronDown, ChevronRight, Download, Info, KeyRound, Keyboard, LockKeyhole, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, ShieldCheck, Sun, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Info, KeyRound, Keyboard, LockKeyhole, LogOut, Menu, Monitor, MonitorSmartphone, Moon, PanelLeftClose, PanelLeftOpen, Search, ShieldCheck, Sun, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
@@ -137,6 +137,7 @@ function useBreadcrumbs(pathname: string): Crumb[] {
   // Account pages are reached from the account menu, not the sidebar.
   if (pathname === "/account/tokens") return [{ label: "Account" }, { label: "API tokens" }];
   if (pathname === "/account/second-factor") return [{ label: "Account" }, { label: "Second factor" }];
+  if (pathname === "/account/sessions") return [{ label: "Account" }, { label: "Sessions" }];
   if (pathname === "/gallery") return [{ label: "About RiftScope", to: "/about" }, { label: "Design system" }];
   if (pathname === "/about") return [{ label: "About RiftScope" }];
   const current = navFor(pathname);
@@ -511,6 +512,9 @@ export function AppShell() {
                     <ShieldCheck /> Second factor
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem onSelect={() => navigate("/account/sessions")}>
+                  <MonitorSmartphone /> Sessions
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => downloadFrom("/api/auth/personal-data")}>
                   <Download /> What is held about me
                 </DropdownMenuItem>

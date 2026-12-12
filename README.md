@@ -172,9 +172,12 @@ The `/gallery` page renders every token and component.
   cannot (the route answers with a session), and wrong guesses of the current
   password count towards the same lock as wrong sign-ins. Sign-ins, sign-outs
   and lockouts are in the audit log.
-- Sessions are signed, HTTP-only cookies with a per-user version so password
-  changes, role or organization changes, deactivation and signing out revoke
-  outstanding sessions (signing out ends the user's sessions on every device).
+- Sessions are signed, HTTP-only cookies, each with a record on the server
+  (`user_sessions`) and a per-user version: password changes, role or
+  organization changes and deactivation end all of an account's sessions;
+  signing out ends that browser's. A session ends after an hour without use
+  and eight hours at most, and is listed and ended under **Account menu →
+  Sessions** (`docs/guide/install.md`, *Sessions*).
   They are marked `Secure` when `RS_PUBLIC_URL` is https (`RS_COOKIE_SECURE`
   overrules that either way). A custom header guards against CSRF. Failed logins are counted atomically,
   and a locked account answers exactly like a wrong password.

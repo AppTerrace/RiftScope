@@ -10,6 +10,7 @@ transactions or operations".
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -17,8 +18,9 @@ from sqlalchemy import select
 
 from app import keys, totp
 from app.config import get_settings
+from app.db import get_sessionmaker
 from app.deps import STEP_UP_REQUIRED
-from app.models import ApiToken, AuditLog, Project, User
+from app.models import ApiToken, AuditLog, Project, User, UserSession
 from app.rbac import Role
 from tests.conftest import PASSWORD
 from tests.test_second_factor import _enrol, _wrong, clock  # noqa: F401  (a fixture)
@@ -29,6 +31,29 @@ def _aged(client, user: User, minutes: float) -> None:
     ``minutes`` ago: the same note, issued then."""
     settings = get_settings()
     then = datetime.now(UTC) - timedelta(minutes=minutes)
+    # The record of the session they hold (their latest), or one begun for
+    # an account that did not sign in here: only the time the note says it
+    # was issued differs.
+    with get_sessionmaker()() as own:
+        record = own.scalars(
+            select(UserSession)
+            .where(UserSession.user_id == user.id, UserSession.ended_at.is_(None))
+            .order_by(UserSession.created_at.desc())
+        ).first()
+        if record is None:
+            now = datetime.now(UTC)
+            record = UserSession(
+                id=uuid.uuid4(),
+                user_id=user.id,
+                session_version=user.session_version,
+                method="sso",
+                created_at=now,
+                last_seen_at=now,
+                expires_at=now + timedelta(minutes=settings.session_ttl_minutes),
+            )
+            own.add(record)
+            own.commit()
+        session_id = str(record.id)
     # In place of the sign-in's cookie, not beside it.
     client.cookies.clear()
     client.cookies.set(
@@ -37,6 +62,7 @@ def _aged(client, user: User, minutes: float) -> None:
             {
                 "sub": str(user.id),
                 "ver": user.session_version,
+                "sid": session_id,
                 "iat": then,
                 "exp": then + timedelta(minutes=settings.session_ttl_minutes),
             }

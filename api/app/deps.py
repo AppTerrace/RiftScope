@@ -39,10 +39,18 @@ def get_signed_in_user(request: Request, db: DbSession) -> User:
     decoded = decode_session_token(token) if token else None
     if decoded is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
-    user_id, version = decoded
-    user = db.get(User, user_id)
-    if user is None or not user.is_active or user.session_version != version:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session is no longer valid")
+    ended = HTTPException(status.HTTP_401_UNAUTHORIZED, "Session is no longer valid")
+    user = db.get(User, decoded.user_id)
+    if user is None or not user.is_active or user.session_version != decoded.version:
+        raise ended
+    # The token is good while its record is: open, this account's, not past
+    # its end, and used within the inactivity limit (app/sessions.py).
+    record = sessions.find(db, user, decoded.session_id)
+    if record is None:
+        sessions.lapse(decoded.session_id)
+        raise ended
+    sessions.seen(record, request)
+    request.state.session_id = record.id
     return user
 
 

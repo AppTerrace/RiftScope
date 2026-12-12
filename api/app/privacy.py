@@ -70,6 +70,7 @@ from app.models import (
     RecoveryCode,
     ScanConfigVersion,
     User,
+    UserSession,
 )
 from app.rbac import Role
 
@@ -240,6 +241,22 @@ def personal_data(db: Session, user: User, *, own: bool) -> dict[str, Any]:
             }
             for t in tokens
         ],
+        "sessions": [
+            {
+                "began_at": _when(s.created_at),
+                "method": s.method,
+                "address": s.ip,
+                "browser": s.user_agent,
+                "last_used_at": _when(s.last_seen_at),
+                "ended_at": _when(s.ended_at),
+                "ended_because": s.ended_reason,
+            }
+            for s in db.scalars(
+                select(UserSession)
+                .where(UserSession.user_id == user.id)
+                .order_by(UserSession.created_at)
+            )
+        ],
         "member_of_restricted_projects": [
             {"project_id": str(p), "project": names.get(p, "")} for p in member_of
         ],
@@ -329,6 +346,8 @@ def erase_account(db: Session, user: User, actor: User, ip: str = "") -> dict[st
     removed = {
         "api_tokens": gone(delete(ApiToken).where(ApiToken.user_id == user.id)),
         "recovery_codes": gone(delete(RecoveryCode).where(RecoveryCode.user_id == user.id)),
+        # Each holds an address and a browser.
+        "sessions": gone(delete(UserSession).where(UserSession.user_id == user.id)),
         "ai_conversations": gone(delete(AiConversation).where(AiConversation.user_id == user.id)),
         "unconfirmed_drafts": gone(
             delete(FindingDraft).where(

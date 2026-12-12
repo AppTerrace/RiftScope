@@ -227,7 +227,8 @@ def test_logout_revokes_the_session_on_the_server(client: TestClient, make_user,
     replay = TestClient(create_app())
     replay.cookies.set("rs_session", stolen)
     assert replay.get("/api/auth/me").status_code == 401
-    assert other.get("/api/auth/me").status_code == 401  # signed out everywhere
+    # The other device has its own session, and signing out here leaves it be.
+    assert other.get("/api/auth/me").status_code == 200
     # Signing in again works as normal.
     assert (
         other.post("/api/auth/login", json={"email": user.email, "password": PASSWORD}).status_code

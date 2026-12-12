@@ -4,6 +4,8 @@ them only from a secure page, for this host alone and with ``Path=/``."""
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -64,12 +66,28 @@ def test_over_plain_http_the_name_stays_bare(client: TestClient, make_user) -> N
     assert sessions.cookie_names() == ("rs_session",)
 
 
-def test_a_session_from_before_the_prefix_is_still_read_and_then_replaced(
-    https: TestClient, make_user, db
+def _a_session_token(user) -> str:
+    """The token of a session ``user`` holds, begun in another browser."""
+    c = TestClient(create_app(), base_url="https://testserver")
+    c.headers["X-RiftScope-CSRF"] = "1"
+    _sign_in(c, user)
+    return str(c.cookies.get("__Host-rs_session"))
+
+
+def test_a_cookie_under_the_bare_name_is_not_a_session_over_https_and_is_taken_away(
+    https: TestClient, make_user
 ) -> None:
+    """Another host of the domain, or a page that is not secure, can plant a
+    cookie under the bare name. Over https it signs nobody in, though the
+    token in it is good."""
     user = make_user()
-    https.cookies.set("rs_session", create_session_token(user.id, user.session_version))
+    token = _a_session_token(user)
+    https.cookies.set("rs_session", token)
+    assert https.get("/api/auth/me").status_code == 401
+    https.cookies.set("__Host-rs_session", token)  # good, under the name that is read
     assert https.get("/api/auth/me").status_code == 200
+    https.cookies.clear()
+    https.cookies.set("rs_session", token)
 
     # The next sign-in sets the prefixed cookie and takes the bare one away.
     r = https.post("/api/auth/login", json={"email": user.email, "password": PASSWORD})
@@ -80,8 +98,8 @@ def test_a_session_from_before_the_prefix_is_still_read_and_then_replaced(
 
 def test_the_prefixed_cookie_is_the_one_read_when_both_come(https: TestClient, make_user) -> None:
     mine, other = make_user(email="mine@example.test"), make_user(email="other@example.test")
-    https.cookies.set("__Host-rs_session", create_session_token(mine.id, mine.session_version))
-    https.cookies.set("rs_session", create_session_token(other.id, other.session_version))
+    _sign_in(https, mine)
+    https.cookies.set("rs_session", _a_session_token(other))
     assert https.get("/api/auth/me").json()["email"] == "mine@example.test"
 
 
@@ -136,7 +154,7 @@ def test_a_cross_site_post_is_still_held_to_the_header_under_either_name(
     user = make_user()
     for name in ("__Host-rs_session", "rs_session"):
         c = TestClient(create_app(), base_url="https://testserver")
-        c.cookies.set(name, create_session_token(user.id, user.session_version))
+        c.cookies.set(name, create_session_token(user.id, user.session_version, uuid.uuid4()))
         r = c.post("/api/auth/logout", headers={"Authorization": "Bearer rs_not-a-token"})
         assert r.status_code == 403, name
 

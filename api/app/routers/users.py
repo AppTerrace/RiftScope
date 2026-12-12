@@ -8,11 +8,26 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, entitlements, password_policy, second_factor, temporary_passwords
-from app.deps import DbSession, HumanOnly, client_ip, require
-from app.models import Organization, User
+from app import (
+    audit,
+    entitlements,
+    password_policy,
+    second_factor,
+    sessions,
+    temporary_passwords,
+)
+from app.deps import DbSession, HumanOnly, StepUp, client_ip, require
+from app.models import Organization, User, UserSession
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
-from app.schemas import PasswordResetOut, RoleOut, UserCreateIn, UserRowOut, UserUpdateIn
+from app.schemas import (
+    PasswordResetOut,
+    RoleOut,
+    SessionOut,
+    SessionsEndedOut,
+    UserCreateIn,
+    UserRowOut,
+    UserUpdateIn,
+)
 from app.security import hash_password
 from app.serializers import user_row_out
 
@@ -268,6 +283,84 @@ def reset_password(
     )
     db.commit()
     return PasswordResetOut(password=password, valid_hours=temporary_passwords.valid_hours())
+
+
+def _session_out(record: UserSession) -> SessionOut:
+    return SessionOut(
+        id=record.id,
+        method=record.method,
+        ip=record.ip,
+        user_agent=record.user_agent,
+        created_at=record.created_at,
+        last_seen_at=record.last_seen_at,
+        expires_at=record.expires_at,
+    )
+
+
+@router.post(
+    "/users/sessions/end-all",
+    response_model=SessionsEndedOut,
+    dependencies=[HumanOnly, StepUp],
+)
+def end_everyones_sessions(actor: UserManager, db: DbSession, request: Request) -> SessionsEndedOut:
+    """End every open session of every account but the one asking: for when
+    a session, a browser or the network may be in the wrong hands and there
+    is no time to find out whose. Everyone signs in again."""
+    current = getattr(request.state, "session_id", None)
+    ended = sessions.end_all(db, sessions.ENDED_BY_ADMIN, keep=current)
+    audit.record(
+        db,
+        actor=actor,
+        action="user.sessions_end_all",
+        entity_type="user",
+        ip=client_ip(request),
+        details={"ended": ended},
+    )
+    db.commit()
+    return SessionsEndedOut(ended=ended)
+
+
+@router.get("/users/{user_id}/sessions", response_model=list[SessionOut], dependencies=[HumanOnly])
+def user_sessions(user_id: uuid.UUID, _: UserManager, db: DbSession) -> list[SessionOut]:
+    """The open sessions of an account, for an administrator."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return [_session_out(record) for record in sessions.active(db, user)]
+
+
+@router.post(
+    "/users/{user_id}/sessions/end",
+    response_model=SessionsEndedOut,
+    dependencies=[HumanOnly],
+)
+def end_user_sessions(
+    user_id: uuid.UUID, actor: UserManager, db: DbSession, request: Request
+) -> SessionsEndedOut:
+    """End every open session of an account: the person signs in again. An
+    administrator's own are ended from their own list of sessions, which
+    keeps the one they are in."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if user.id == actor.id:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "End your own sessions from your account menu"
+        )
+    ended = sessions.end_all(db, sessions.ENDED_BY_ADMIN, user=user)
+    # A sign-in that is between its two steps ends with them.
+    user.session_version += 1
+    audit.record(
+        db,
+        actor=actor,
+        action="user.sessions_end",
+        entity_type="user",
+        entity_id=user.id,
+        ip=client_ip(request),
+        details={"ended": ended},
+    )
+    db.commit()
+    return SessionsEndedOut(ended=ended)
 
 
 @router.post(

@@ -1,5 +1,7 @@
 /* Thin fetch wrapper. Sends the CSRF header on every mutating request and
    surfaces API error messages as thrown ApiError instances. */
+import { unattended } from "./presence";
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -132,6 +134,8 @@ async function sendBody<T>(
 ): Promise<{ data: T; headers: Headers }> {
   const headers: Record<string, string> = {};
   if (!SAFE.has(method)) headers["X-RiftScope-CSRF"] = "1";
+  // A read made with nobody at the page does not keep the session in use.
+  else if (unattended()) headers["X-RiftScope-Background"] = "1";
   if (contentType) headers["Content-Type"] = contentType;
 
   let res: Response;

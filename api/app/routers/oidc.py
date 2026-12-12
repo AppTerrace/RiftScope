@@ -60,7 +60,9 @@ def resolve_sso_user(db: Session, issuer: str, claims: dict[str, Any], ip: str =
     return federation.resolve(db, identity_from_claims(issuer, claims), ip)
 
 
-def finish_federated_sign_in(db: Session, identity: FederatedIdentity, ip: str) -> RedirectResponse:
+def finish_federated_sign_in(
+    db: Session, identity: FederatedIdentity, ip: str, request: Request | None = None
+) -> RedirectResponse:
     """The end of a sign-in through a provider: the account, then a session —
     or, for an account with a second factor, a note for the second step and
     the sign-in page that asks for the code. The caller holds ``db``."""
@@ -91,7 +93,7 @@ def finish_federated_sign_in(db: Session, identity: FederatedIdentity, ip: str) 
         db.commit()
         return ask_for_code
     response = RedirectResponse(f"{s.public_url}/", status_code=status.HTTP_303_SEE_OTHER)
-    issue_session(response, user)
+    issue_session(response, user, db, request, method=method)
     audit.record(
         db,
         actor=user,
@@ -130,6 +132,6 @@ async def oidc_callback(request: Request) -> RedirectResponse:
 
     def finish() -> RedirectResponse:
         with get_sessionmaker()() as db:
-            return finish_federated_sign_in(db, identity, ip)
+            return finish_federated_sign_in(db, identity, ip, request)
 
     return await run_in_threadpool(finish)

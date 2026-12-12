@@ -2263,6 +2263,36 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **Sessions have records: everyone signs in again once, a session ends
+  when it goes unused, and it can be seen and ended.** Until now a session
+  was a signed cookie and nothing else, so one session could not be ended
+  without ending all of an account's, and nothing ended a session that
+  was left open. Each session now has a record on the server (migration
+  `0095`, a new table `user_sessions`). **On upgrade everyone is signed
+  out once**, at the first start of this version: a cookie from before
+  names no record. What changes for people:
+  - A session ends when its holder has done nothing for 60 minutes
+    (`RS_SESSION_IDLE_MINUTES`). A page left open refreshes itself, and
+    that no longer keeps it signed in: someone who watches a scan for an
+    hour without touching the page is asked to sign in again. The eight
+    hours a session lasts at most are unchanged (`RS_SESSION_TTL_MINUTES`,
+    which the compose files now hand to the API; they did not before).
+  - **Sign out** ends the session in that browser only. It used to end
+    every session of the account. To end the others: **Account menu →
+    Sessions**, which lists where the account is signed in and ends one
+    session or all the others.
+  - Confirming who you are (before deleting a project, making a token)
+    ends the session that browser had, at once; it used to stay valid
+    until it expired.
+  - Turning the second factor off, or making new recovery codes, ends the
+    account's other sessions.
+  - An administrator sees and ends an account's sessions under **Admin →
+    Users** → **Sessions**, and can end everyone's but their own.
+  - Over https a cookie under the bare name `rs_session` is no longer read
+    as a session.
+  API tokens are not sessions and are untouched. A script that holds a
+  session cookie keeps its session in use with every request
+  (`docs/guide/install.md`, *Sessions*).
 - **A password someone else made for an account expires.** The first
   administrator's password, one an administrator typed for a new account
   and one from *Reset password* already had to be changed at the first
@@ -2299,11 +2329,11 @@ built before versions were released is in `README.md`, *Build phases*.
   OpenID Connect request, the SAML request) are named the same way. A
   browser keeps such a cookie only when an https page set it, for this host
   name alone and with `Path=/`, so another host of the same domain, or a
-  plain-http page, cannot plant or overwrite one. Nobody is signed out: a
-  session from before the upgrade is still read under the old name
-  (`rs_session`) until it ends, and the next sign-in replaces it. A sign-in
-  that was half-way through its second step or at the identity provider
-  during the upgrade starts again. On plain http nothing changes. A script
+  plain-http page, cannot plant or overwrite one. A cookie under the old
+  name (`rs_session`) is not read there and is removed at the next sign-in
+  (everyone signs in again once with this version: the entry on sessions,
+  above). A sign-in that was half-way through its second step or at the
+  identity provider during the upgrade starts again. On plain http nothing changes. A script
   that sent the cookie by name to an https installation must send the new
   name, or better, an API token.
 - **Failed sign-ins are limited for each client, not only for each
@@ -2342,6 +2372,12 @@ built before versions were released is in `README.md`, *Build phases*.
 - CI asks the advisory databases about the locked dependencies on every push.
 
 ### Upgrading
+- Migration `0095` (a table, `user_sessions`); the api applies it when it
+  starts. Everyone signs in again once. The scanner's database account is
+  to hold nothing on the new table: the shipped stack sees to it at each
+  start; where that account was made by hand, run `python -m app.dbroles
+  grant-scanner <role>` again (`docs/guide/install.md`, *Database accounts
+  for the scanner and the listener*). The system check warns until then.
 - Migration `0075j` (columns on `users`; tables `user_recovery_codes`,
   `sign_in_settings` and `saml_replay`); the api applies it when it starts.
   The API now depends on `signxml` (and names `lxml`, which it already

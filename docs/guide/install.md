@@ -450,6 +450,60 @@ Passwords that are already set are not looked at again: the check is made
 when a password is next chosen. Signing in compares a password exactly as it
 was typed, capitals and spaces included.
 
+## Sessions
+
+Signing in begins a session: a cookie in that browser, and a record on the
+server that the cookie names. The cookie alone is worth nothing; the session
+lasts while its record does.
+
+- **It ends eight hours after it began**, used or not
+  (**`RS_SESSION_TTL_MINUTES`**, default `480`). Nothing renews it: the
+  person signs in again.
+- **It ends when it has not been used for an hour**
+  (**`RS_SESSION_IDLE_MINUTES`**, default `60`, from 1 to 10080). Use is a
+  request the person caused. A page left open keeps refreshing its lists;
+  the web application marks those requests (it sends
+  `X-RiftScope-Background: 1` when nobody has clicked, typed or scrolled for
+  a minute, or the tab is not the one in view) and they do not count. A
+  script that holds a session cookie and does not send the header is using
+  the session with every request; give a script an API token instead, which
+  has its own expiry and is not a session.
+- **It ends when the person signs out**, in that browser only.
+- **A new one begins, and the earlier one ends,** whenever the person proves
+  again who they are in that browser: a sign-in, a confirmation before an
+  action that asks for one, a change of their password or second factor.
+- **All of an account's sessions end** when its password is changed or
+  reset, its second factor is set up or reset, its role or organization
+  changes, or it is turned off. When the person turns their second factor
+  off or makes new recovery codes, every session but the one they did it
+  from ends.
+
+A person may be signed in from several browsers at once; there is no limit
+on the number. **Account menu → Sessions** lists them (browser, address,
+when it began, when it was last used, when it ends), ends one, or ends all
+but the one in use. Ending asks for a recent sign-in, like the other
+actions that do (`RS_STEP_UP_MINUTES`).
+
+An administrator sees and ends the sessions of an account under **Admin →
+Users** → **Sessions**, and ends everyone's but their own from **Account
+menu → Sessions** → **End everyone's sessions**: for when a session may be
+in the wrong hands and there is no time to find out whose. Each is written
+to the audit log (`auth.sessions_end`, `user.sessions_end`,
+`user.sessions_end_all`). API tokens are not sessions and are not ended by
+any of this; they are revoked under **API tokens**.
+
+**Single sign-on.** A session begun through an identity provider (OpenID
+Connect or SAML) is a session of RiftScope's and follows the rules above.
+It does not follow the provider's: signing out at the provider, or the
+provider's session ending, does not end it, and signing out here does not
+sign anyone out at the provider (there is no single logout). Disabling a
+person at the provider stops their next sign-in; to end what they have open
+now, end their sessions here or turn the account off.
+
+Records of sessions are kept for 30 days after the session ended, then
+removed at the account's next sign-in. They are part of what **What is
+held about me** shows, and go when an account's personal data is erased.
+
 ## Keys
 
 One key per purpose, each a long random value of its own:
@@ -492,8 +546,8 @@ says how many. When `status` shows nothing under an earlier key, empty
 
 **Changing the session key.** Put the new value in `RS_SECRET_KEY` and the
 value it had in `RS_SECRET_KEY_PREVIOUS`, and restart. People stay signed
-in; their sessions end when they expire (eight hours, unless
-`RS_SESSION_TTL_MINUTES` says otherwise), after which
+in; their sessions end as they would have (*Sessions*, above: eight hours
+at most, unless `RS_SESSION_TTL_MINUTES` says otherwise), after which
 `RS_SECRET_KEY_PREVIOUS` can be emptied. Leaving it empty from the start
 signs everyone out at once, which is what you want if the key may be known
 to someone else. The installation's signing key changes with
@@ -535,8 +589,8 @@ docker compose -f compose.yaml -f deploy/docker-compose.tls.yml up -d
 - Set `RS_PUBLIC_URL` to the `https://` address: session cookies are then
   marked Secure and named with the `__Host-` prefix (`__Host-rs_session`),
   which a browser keeps only from an https page and for this host name
-  alone. A session that was open before the upgrade is still read under its
-  old name until it ends.
+  alone. A cookie under the bare name (`rs_session`) is not read as a
+  session there, and is removed at the next sign-in or sign-out.
 - Certificates from `make-certs.sh` last 397 days. Run it again to renew
   (the authority is kept, for ten years) and restart `db` and `web`.
 

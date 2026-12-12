@@ -612,6 +612,12 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/auth/second-factor/disable"),
         # Account recovery by an admin, as a new password is.
         ("POST", "/users/{user_id}/second-factor/reset"),
+        # Ending sessions, one's own or (an administrator) another account's:
+        # signing out, never gated.
+        ("POST", "/auth/sessions/end-others"),
+        ("POST", "/auth/sessions/{session_id}/end"),
+        ("POST", "/users/{user_id}/sessions/end"),
+        ("POST", "/users/sessions/end-all"),
         # Configuration: which groups give which role. Creating an account at
         # a first sign-in stays gated where it happens (app/federation.py).
         ("PUT", "/sign-in/group-mapping"),

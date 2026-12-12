@@ -66,10 +66,11 @@ def test_auto_provisioned_user_can_be_given_a_session_at_once(db: Session, monke
     assert user.id is not None and user.session_version == 0
 
     response = Response()
-    issue_session(response, user)
+    issue_session(response, user, db, method="sso")
     db.commit()
     cookie = response.headers["set-cookie"].split("rs_session=", 1)[1].split(";", 1)[0]
-    assert decode_session_token(cookie) == (user.id, 0)
+    claims = decode_session_token(cookie)
+    assert claims is not None and (claims.user_id, claims.version) == (user.id, 0)
 
 
 def test_first_sso_login_is_signed_in(db: Session, monkeypatch, client) -> None:
@@ -83,7 +84,7 @@ def test_first_sso_login_is_signed_in(db: Session, monkeypatch, client) -> None:
         db, ISS, {"sub": "y", "email": "m@example.test", "email_verified": True}
     )
     response = Response()
-    issue_session(response, user)
+    issue_session(response, user, db, method="sso")
     db.commit()
     cookie = response.headers["set-cookie"].split("rs_session=", 1)[1].split(";", 1)[0]
     client.cookies.set("rs_session", cookie)

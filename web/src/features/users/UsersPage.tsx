@@ -8,6 +8,7 @@ import {
   EyeOff,
   KeyRound,
   LockKeyhole,
+  MonitorSmartphone,
   MoreHorizontal,
   Plus,
   Power,
@@ -434,6 +435,11 @@ export function UsersPage() {
                                 onSelect={() => navigate(isSelf ? "/account/tokens" : `/account/tokens?user=${u.id}`)}
                               >
                                 <KeyRound /> API tokens
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={() => navigate(isSelf ? "/account/sessions" : `/account/sessions?user=${u.id}`)}
+                              >
+                                <MonitorSmartphone /> Sessions
                               </DropdownMenuItem>
                               <DropdownMenuItem onSelect={() => downloadFrom(`/api/users/${u.id}/personal-data`)}>
                                 <Download /> What is held about them

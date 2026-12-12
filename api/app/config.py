@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     oast_key: str = ""
     session_cookie: str = "rs_session"
     session_ttl_minutes: int = 60 * 8
+    # A session that no request of its holder's has used for this long ends
+    # (app/sessions.py). A page refreshing itself does not count as use.
+    session_idle_minutes: int = Field(default=60, ge=1, le=7 * 24 * 60)
     # Whether the session cookies carry ``Secure``. Left unset, it follows the
     # public URL: on behind https, off for a plain-http lab or local run.
     cookie_secure: bool | None = None

@@ -167,6 +167,24 @@ class SecondFactorChangeIn(BaseModel):
     code: str = Field(min_length=1, max_length=64)
 
 
+class SessionOut(BaseModel):
+    """One open session of an account: how and where it began, when it was
+    last used, when it ends at the latest, and whether it is the one asking."""
+
+    id: uuid.UUID
+    method: str
+    ip: str
+    user_agent: str
+    created_at: datetime
+    last_seen_at: datetime
+    expires_at: datetime
+    current: bool = False
+
+
+class SessionsEndedOut(BaseModel):
+    ended: int
+
+
 class PasswordChangeIn(BaseModel):
     current_password: str = Field(min_length=1, max_length=1024)
     new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=1024)

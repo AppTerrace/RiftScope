@@ -808,11 +808,17 @@ first sign-in, and it is refused when it was not used within
   API token ask the person to confirm who they are when their sign-in is
   older than this: a code from the app or a recovery code; the password
   where the account has no factor; signing in again where the account has
-  no password here. The confirmation gives that browser a new session; the
-  earlier one stays valid until it expires, and the account's other
-  sessions are untouched. It is a check that the person at the keyboard is
-  the account's holder, and for an account without a factor it is the
-  password again, not a second factor.
+  no password here. The confirmation gives that browser a new session and
+  ends the one it had; the account's other sessions are untouched. It is a
+  check that the person at the keyboard is the account's holder, and for an
+  account without a factor it is the password again, not a second factor.
+- **`RS_SESSION_TTL_MINUTES`** (default `480`) and
+  **`RS_SESSION_IDLE_MINUTES`** (default `60`, from 1 to 10080) — a session
+  ends eight hours after it began, and sooner when its holder has done
+  nothing for an hour; a page that refreshes itself does not count as use.
+  *Account menu → Sessions* lists a person's sessions and ends them; an
+  administrator ends another account's under *Admin → Users* → *Sessions*
+  (`docs/guide/install.md`, *Sessions*).
 - **A lost phone and lost recovery codes**: *Admin → Users* → *Reset second
   factor*. A new password does not take the factor away. For the last
   administrator, whom nobody else can reset, from the server's shell:
