@@ -230,6 +230,10 @@ def test_the_gate_the_document_describes_is_the_gate_that_runs() -> None:
         assert command in section, f"section 5 does not name: {command}"
         assert in_gate in gate, f"tools/gate.sh does not run: {in_gate}"
         assert in_gate in ci, f"ci.yml does not run: {in_gate}"
+    # One check is a step of the gate script alone: in CI the suite runs the
+    # same command's function (tests/test_ai_evals_gate.py).
+    assert "python -m app.ai.evals gate" in section
+    assert "python -m app.ai.evals gate" in gate
     # Every step of the gate is a check the document names.
     known = (
         "ruff",
@@ -241,6 +245,7 @@ def test_the_gate_the_document_describes_is_the_gate_that_runs() -> None:
         "web",
         "audit",
         "image",
+        "AI evaluation",
     )
     steps = re.findall(r'^\s*step "([^"]+)"', gate, re.M)
     assert len(steps) >= 10
