@@ -20,6 +20,27 @@ carries what is established; a lead waits for a person. Both are scored, and
 the two numbers that speak of a report made with no person in between —
 weaknesses found by an established finding, false reports among the
 established — are kept beside the totals.
+
+Two rates are worked out from those counts (``Score.rates``):
+
+- **recall**: of the known weaknesses, the share a finding showed. It is
+  given twice, because the two say different things: over the weaknesses an
+  automated scan can be expected to reach, and over every weakness the
+  application is known to have, those left to a person included. The first
+  measures the scanner against what a scanner can do; the second says how
+  much of the application a scan alone accounts for.
+- **precision**: of the findings somebody could judge, the share that are
+  true. True is a finding that shows a known weakness, or one a person
+  checked and found true; false is one a person judged false or, on a
+  hardened twin, a report of a weakness the twin does not have. A finding
+  nobody has judged is in neither number, and a run with one does not pass.
+  It is given over all findings and over the established ones, which are
+  what a report carries.
+
+A rate with nothing to divide by is ``None``, not 0 and not 1: an application
+with no known weakness has no recall. ``baseline.json`` may hold a floor for
+each rate of a target (``floors``); a run below one is worse, whatever the
+baseline's own counts were.
 """
 
 from __future__ import annotations
@@ -131,6 +152,60 @@ class Score:
     def false_established(self) -> list[tuple[dict[str, Any], str]]:
         """The false reports a report would carry as findings."""
         return [(f, why) for f, why in self.false if not is_lead(f)]
+
+    def true_reports(self) -> list[dict[str, Any]]:
+        """The findings that are true: each one that shows a known weakness,
+        once, and each a person checked and found true."""
+        seen: dict[int, dict[str, Any]] = {}
+        for hits in self.found.values():
+            for f in hits:
+                seen[id(f)] = f
+        for f, _judged in self.unlisted:
+            seen[id(f)] = f
+        return list(seen.values())
+
+    def known(self, weaknesses: list[Weakness], left: int = 0) -> int:
+        """Every weakness this application is known to have: in reach of a
+        scan or not, with the ``left`` challenges its answer key leaves to a
+        person without matching them (a twin has none of those)."""
+        return sum(1 for w in weaknesses if w.in_twin or not self.twin) + (0 if self.twin else left)
+
+    def rates(self, weaknesses: list[Weakness], left: int = 0) -> dict[str, float | None]:
+        """Recall and precision, as the module's docstring defines them."""
+        found, of = self.rate(weaknesses)
+        shown = sum(1 for w in weaknesses if w.id in self.found and (w.in_twin or not self.twin))
+        true, false = self.true_reports(), [f for f, _why in self.false]
+        sure_true = sum(1 for f in true if not is_lead(f))
+        sure_false = sum(1 for f in false if not is_lead(f))
+        return {
+            "recall_in_reach": ratio(found, of),
+            "recall_all": ratio(shown, self.known(weaknesses, left)),
+            "precision": ratio(len(true), len(true) + len(false)),
+            "precision_established": ratio(sure_true, sure_true + sure_false),
+        }
+
+
+# The rates a score has, in the order they are shown, each with its name in
+# a sentence.
+RATES = {
+    "recall_in_reach": "recall over the weaknesses in reach of a scan",
+    "recall_all": "recall over every known weakness",
+    "precision": "precision over all findings",
+    "precision_established": "precision over the established findings",
+}
+
+
+def ratio(n: int, of: int) -> float | None:
+    """``n`` of ``of`` as a rate to four places; ``None`` where there is
+    nothing to divide by."""
+    return round(n / of, 4) if of else None
+
+
+def left_to_a_person(doc: Any) -> int:
+    """How many challenges an answer key leaves to a person without matching
+    them against findings (``left_to_a_person``)."""
+    groups = doc.get("left_to_a_person") if isinstance(doc, dict) else None
+    return sum(len(g.get("challenges") or ()) for g in groups or ())
 
 
 def is_lead(finding: dict[str, Any]) -> bool:
@@ -263,20 +338,43 @@ def score(
     return out
 
 
-def summary(s: Score, weaknesses: list[Weakness]) -> dict[str, Any]:
-    """A score as it is kept from one run to the next."""
+def summary(s: Score, weaknesses: list[Weakness], left: int = 0) -> dict[str, Any]:
+    """A score as it is kept from one run to the next. ``left``: how many
+    challenges the answer key leaves to a person unmatched
+    (:func:`left_to_a_person`)."""
     found, of = s.rate(weaknesses)
     return {
         "found": sorted(s.found),
         "missed": sorted(s.missed),
         "in_reach_found": found,
         "in_reach": of,
+        "known": s.known(weaknesses, left),
         "established": s.established(weaknesses),
         "unlisted": len(s.unlisted),
+        "true_reports": len(s.true_reports()),
         "false": len(s.false),
         "false_established": len(s.false_established()),
         "unjudged": len(s.unjudged),
+        "rates": s.rates(weaknesses, left),
     }
+
+
+def below_floors(target: str, rates: dict[str, Any], floors: dict[str, Any]) -> list[str]:
+    """Where a target's rates are under the floors set for it, in words."""
+    out: list[str] = []
+    for name, floor in sorted(floors.items()):
+        if name not in RATES:
+            raise BadKey(f"{target}: no rate is called {name!r}")
+        if not isinstance(floor, (int, float)) or isinstance(floor, bool) or not 0 <= floor <= 1:
+            raise BadKey(f"{target}: the floor of {name} is a number from 0 to 1")
+        rate = rates.get(name)
+        if rate is None:
+            out.append(
+                f"{target}: {RATES[name]} has a floor of {floor:.2f} and cannot be worked out"
+            )
+        elif rate < floor:
+            out.append(f"{target}: {RATES[name]} is {rate:.2f}, under its floor of {floor:.2f}")
+    return out
 
 
 def regressions(now: dict[str, dict[str, Any]], baseline: dict[str, dict[str, Any]]) -> list[str]:
@@ -300,6 +398,9 @@ def regressions(now: dict[str, dict[str, Any]], baseline: dict[str, dict[str, An
                 f"{target}: {sure} more false report(s) among the established findings — "
                 "what a report carries with no person in between"
             )
+    for target, was in sorted(baseline.items()):
+        if target in now and was.get("floors"):
+            out += below_floors(target, now[target].get("rates") or {}, was["floors"])
     for target, is_ in sorted(now.items()):
         if is_.get("unjudged"):
             out.append(

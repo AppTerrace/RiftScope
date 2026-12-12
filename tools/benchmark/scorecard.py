@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from score import PERSON, SCAN, Score, Weakness, differences, is_lead
+from score import (
+    PERSON,
+    SCAN,
+    Score,
+    Weakness,
+    differences,
+    is_lead,
+    left_to_a_person,
+)
 
 ENGINES = {
     "builtin": "RiftScope",
@@ -33,6 +41,75 @@ def _line(finding: dict[str, Any]) -> str:
         f"({finding.get('cwe') or 'no class'}, {finding.get('severity')}, "
         f"{ENGINES.get(str(finding.get('engine')), finding.get('engine'))})"
     )
+
+
+def _rate(value: float | None) -> str:
+    return "n/a" if value is None else f"{value * 100:.1f}%"
+
+
+def rates(
+    runs: list[dict[str, Any]],
+    keys: dict[str, tuple[dict[str, Any], list[Weakness]]],
+    scores: dict[str, Score],
+) -> list[str]:
+    """Recall and precision per application, with what each was divided by,
+    and precision per engine over the whole run."""
+    out = [
+        "## Recall and precision",
+        "",
+        "| Application | Recall, in reach of a scan | Recall, every known weakness | "
+        "Precision, all findings | Precision, established findings | Not judged |",
+        "|---|---|---|---|---|---|",
+    ]
+    by_engine: dict[str, list[int]] = {}
+    for run in runs:
+        s = scores[run["name"]]
+        doc, weaknesses = keys[run["truth"]]
+        left = left_to_a_person(doc)
+        r = s.rates(weaknesses, left)
+        found, of = s.rate(weaknesses)
+        shown = sum(1 for w in weaknesses if w.id in s.found and (w.in_twin or not s.twin))
+        true = s.true_reports()
+        false = [f for f, _why in s.false]
+        sure_t = sum(1 for f in true if not is_lead(f))
+        sure_f = sum(1 for f in false if not is_lead(f))
+        out.append(
+            f"| {run['title']} | {_rate(r['recall_in_reach'])} ({found} of {of}) | "
+            f"{_rate(r['recall_all'])} ({shown} of {s.known(weaknesses, left)}) | "
+            f"{_rate(r['precision'])} ({len(true)} of {len(true) + len(false)}) | "
+            f"{_rate(r['precision_established'])} ({sure_t} of {sure_t + sure_f}) | "
+            f"{len(s.unjudged)} |"
+        )
+        for verdict, findings in ((0, true), (1, false), (2, s.unjudged)):
+            for f in findings:
+                name = ENGINES.get(str(f.get("engine")), str(f.get("engine")))
+                by_engine.setdefault(name, [0, 0, 0])[verdict] += 1
+    out += [
+        "",
+        "*Recall*: of the known weaknesses, the share a finding showed. The first column",
+        "divides by the weaknesses an automated scan can be expected to reach; the second",
+        "by every weakness the application is known to have, those left to a person",
+        "included, so it says how much of the application a scan alone accounts for.",
+        "*Precision*: of the findings somebody could judge, the share that are true: a",
+        "finding that shows a known weakness, or one a person checked and found true,",
+        "against one a person judged false or, on a hardened twin, a report of a weakness",
+        "the twin does not have. A finding nobody has judged is in neither number.",
+        "A rate with nothing to divide by is given as n/a. The floors a run is held to are",
+        "in `tools/benchmark/baseline.json` (`floors`).",
+        "",
+        "| Engine | Findings judged | True | False | Precision | Not judged |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name, (true_n, false_n, open_n) in sorted(by_engine.items()):
+        share = _rate(true_n / (true_n + false_n) if true_n + false_n else None)
+        out.append(f"| {name} | {true_n + false_n} | {true_n} | {false_n} | {share} | {open_n} |")
+    out += [
+        "",
+        "A finding is counted under the engine that reported it. An engine that is not in",
+        "this table reported nothing in this run.",
+        "",
+    ]
+    return out
 
 
 def render(
@@ -98,6 +175,7 @@ def render(
         "it would wrongly show. The other findings and false reports are leads.",
         "",
     ]
+    out += rates(runs, keys, scores)
     if repeats:
         out += ["## The same run, repeated", "", *repeats, ""]
     for run in runs:

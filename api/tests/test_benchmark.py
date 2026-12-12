@@ -185,12 +185,129 @@ def test_a_summary_is_what_is_kept_of_a_score() -> None:
         "missed": ["debug", "idor"],
         "in_reach_found": 1,
         "in_reach": 3,
+        "known": 4,
         "established": ["sqli"],
         "unlisted": 0,
+        "true_reports": 1,
         "false": 0,
         "false_established": 0,
         "unjudged": 0,
+        "rates": {
+            "recall_in_reach": 0.3333,
+            "recall_all": 0.25,
+            "precision": 1.0,
+            "precision_established": 1.0,
+        },
     }
+
+
+def test_recall_and_precision_are_rates_with_what_they_were_divided_by() -> None:
+    """B5a. Recall is given over what a scan can reach and over everything
+    known; precision over the findings somebody could judge."""
+    weaknesses = scoring.weaknesses_of(KEY)
+    judgements = _judged(
+        {"title": "Guess*", "verdict": "false", "note": "nothing is there"},
+        {"title": "Banner*", "verdict": "true", "note": "it is served, and the list leaves it out"},
+    )
+    findings = [
+        _finding("CWE-89", "/search", "q"),  # shows sqli
+        _finding("CWE-89", "/search", "q", title="the same, by another check"),
+        _finding("CWE-639", "/orders/7", confidence="medium"),  # shows idor, as a lead
+        _finding("CWE-16", "/", title="Banner served"),  # true, beside the list
+        _finding("CWE-22", "/x", title="Guess one", confidence="low"),  # false, a lead
+        _finding("CWE-22", "/y", title="Guess two"),  # false, established
+        _finding("CWE-22", "/z", title="Nobody looked"),  # not judged
+    ]
+    s = scoring.score("app", findings, weaknesses, judgements)
+    # Two findings of one weakness are two true reports and one weakness found.
+    assert len(s.true_reports()) == 4 and len(s.false) == 2 and len(s.unjudged) == 1
+    assert s.known(weaknesses) == 4 and s.known(weaknesses, left=6) == 10
+    assert s.rates(weaknesses, left=6) == {
+        "recall_in_reach": 0.6667,  # 2 of the 3 a scan can reach
+        "recall_all": 0.2,  # 2 of the 10 known, 7 of them left to a person
+        "precision": 0.6667,  # 4 true of the 6 judged; the unjudged is in neither
+        "precision_established": 0.75,  # 3 true of the 4 a report would carry
+    }
+    # A finding that shows two weaknesses is one true report.
+    both = _finding("CWE-639", "/orders/7")
+    key = {
+        "weaknesses": [
+            {"id": "a", "cwe": ["CWE-639"], "endpoint": "^/orders/", "source": "its own list"},
+            {"id": "b", "cwe": ["CWE-639"], "endpoint": "^/orders/", "source": "its own list"},
+        ]
+    }
+    twice = scoring.score("app", [both], scoring.weaknesses_of(key), [])
+    assert sorted(twice.found) == ["a", "b"] and len(twice.true_reports()) == 1
+
+
+def test_a_rate_with_nothing_to_divide_by_is_not_a_number() -> None:
+    """An application with no known weakness has no recall, and a run with no
+    judged finding no precision: neither is 0 and neither is 1."""
+    s = scoring.score("sound", [], [], [])
+    assert s.rates([]) == dict.fromkeys(scoring.RATES)
+    assert scoring.ratio(0, 0) is None and scoring.ratio(0, 3) == 0.0
+    # On a twin, only what the twin still has is known, and the challenges
+    # left to a person are the application's, not the twin's.
+    weaknesses = scoring.weaknesses_of(KEY)
+    twin = scoring.score("app-hardened", [_finding("CWE-200", "/debug")], weaknesses, [], twin=True)
+    assert twin.known(weaknesses, left=6) == 1
+    assert twin.rates(weaknesses, left=6)["recall_all"] == 1.0
+    assert scoring.left_to_a_person({"left_to_a_person": [{"challenges": ["a", "b"]}, {}]}) == 2
+    assert scoring.left_to_a_person({}) == 0
+
+
+def test_a_run_under_a_floor_is_worse_whatever_the_baseline_counted() -> None:
+    """B5a. A floor is an absolute: a baseline that was accepted lower does
+    not move it."""
+    rates = {
+        "recall_in_reach": 0.6,
+        "recall_all": 0.2,
+        "precision": 0.9,
+        "precision_established": 1.0,
+    }
+    now = {"app": {"found": ["sqli"], "false": 1, "unjudged": 0, "rates": rates}}
+    was = {"app": {"found": ["sqli"], "false": 1, "unjudged": 0}}
+    assert scoring.regressions(now, was) == []
+    was["app"]["floors"] = {"recall_in_reach": 0.6, "precision": 0.9, "precision_established": 1.0}
+    assert scoring.regressions(now, was) == []  # at the floor is not under it
+    was["app"]["floors"] = {"recall_in_reach": 0.7, "precision": 0.95}
+    said = scoring.regressions(now, was)
+    assert said == [
+        "app: precision over all findings is 0.90, under its floor of 0.95",
+        "app: recall over the weaknesses in reach of a scan is 0.60, under its floor of 0.70",
+    ]
+    # A rate that cannot be worked out does not pass a floor by being absent.
+    none = {"app": {"found": ["sqli"], "false": 1, "unjudged": 0, "rates": {"precision": None}}}
+    was["app"]["floors"] = {"precision": 0.5}
+    assert "cannot be worked out" in scoring.regressions(none, was)[0]
+    assert "cannot be worked out" in scoring.regressions({"app": {"found": ["sqli"]}}, was)[0]
+    # A floor is a number from 0 to 1 on a rate that exists.
+    for bad in ({"precison": 0.5}, {"precision": 95}, {"precision": "0.9"}, {"precision": True}):
+        with pytest.raises(scoring.BadKey):
+            scoring.below_floors("app", rates, bad)
+
+
+def test_the_committed_baseline_has_its_rates_and_holds_its_own_floors() -> None:
+    """The baseline is what a run is held to: its rates follow from its
+    counts, and it is not itself under a floor it sets."""
+    import json
+
+    with open(os.path.join(BENCHMARK, "baseline.json"), encoding="utf-8") as fh:
+        baseline = json.load(fh)
+    assert baseline
+    floored = 0
+    for target, kept in baseline.items():
+        rates = kept["rates"]
+        assert set(rates) == set(scoring.RATES), target
+        assert rates["recall_in_reach"] == scoring.ratio(kept["in_reach_found"], kept["in_reach"])
+        judged = kept["true_reports"] + kept["false"]
+        assert rates["precision"] == scoring.ratio(kept["true_reports"], judged), target
+        assert kept["known"] >= kept["in_reach"] >= kept["in_reach_found"], target
+        floors = kept.get("floors") or {}
+        floored += bool(floors)
+        assert scoring.below_floors(target, rates, floors) == [], target
+    assert floored, "no target of the baseline has a floor"
+    assert scoring.regressions(baseline, baseline) == []
 
 
 def test_what_a_report_would_carry_is_scored_beside_the_totals() -> None:
@@ -518,3 +635,68 @@ def test_the_defaults_table_says_what_each_way_of_starting_a_scan_found() -> Non
     )
     assert "| Quick, nothing else chosen | — | — | — | — | — | not planned | — | — |" in said
     assert "No scan here carried the destructive authorization" in said
+
+
+def _run_py(*args: str) -> tuple[int, str]:
+    import subprocess
+
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, os.path.join(BENCHMARK, "run.py"), "--no-scorecard", *args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    return done.returncode, done.stdout + done.stderr
+
+
+def test_a_seeded_regression_fails_the_run(tmp_path) -> None:
+    """B5a's proof. The stored run the baseline was made from passes; the
+    same run with what showed one weakness taken out, or with false reports
+    put in, does not, and says which rate fell under which floor."""
+    import json
+
+    stored = os.path.join(BENCHMARK, "history", "2026-11-27-attacker.json")
+    code, said = _run_py("--score-only", stored)
+    assert code == 0, said
+    assert "WORSE" not in said
+
+    with open(stored, encoding="utf-8") as fh:
+        run = json.load(fh)
+    vampi = next(t for t in run["targets"] if t["name"] == "vampi")
+
+    # 1. A check stops finding SQL injection.
+    lost = json.loads(json.dumps(run))
+    for t in lost["targets"]:
+        if t["name"] == "vampi":
+            t["findings"] = [f for f in t["findings"] if f.get("cwe") != "CWE-89"]
+            assert len(t["findings"]) < len(vampi["findings"])
+    path = tmp_path / "lost.json"
+    path.write_text(json.dumps(lost), encoding="utf-8")
+    code, said = _run_py("--score-only", str(path))
+    assert code == 1, said
+    assert "vampi: found before and missed now: vampi-sql-injection" in said
+    assert "vampi: recall over the weaknesses in reach of a scan is 0.88, under its floor" in said
+
+    # 2. A check starts reporting on the hardened twin what the twin does not
+    #    have: precision falls under its floor.
+    noisy = json.loads(json.dumps(run))
+    sqli = next(f for f in vampi["findings"] if f.get("cwe") == "CWE-89")
+    for t in noisy["targets"]:
+        if t["name"] == "vampi-hardened":
+            t["findings"] += [dict(sqli) for _ in range(3)]
+    path = tmp_path / "noisy.json"
+    path.write_text(json.dumps(noisy), encoding="utf-8")
+    code, said = _run_py("--score-only", str(path))
+    assert code == 1, said
+    assert "vampi-hardened: 3 more false report(s) than before" in said
+    assert "vampi-hardened: precision over all findings is 0.88, under its floor of 1.00" in said
+
+    # 3. A run under a floor is not made the baseline, and the baseline file
+    #    is left as it was.
+    with open(os.path.join(BENCHMARK, "baseline.json"), "rb") as fh:
+        before = fh.read()
+    code, said = _run_py("--score-only", str(path), "--accept")
+    assert code == 1 and "not made the baseline" in said, said
+    with open(os.path.join(BENCHMARK, "baseline.json"), "rb") as fh:
+        assert fh.read() == before

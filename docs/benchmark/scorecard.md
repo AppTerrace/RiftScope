@@ -37,6 +37,37 @@ everything else it lists apart as a lead, for a person to confirm or dismiss
 show with no person in between, and *false reports, of them established* is what
 it would wrongly show. The other findings and false reports are leads.
 
+## Recall and precision
+
+| Application | Recall, in reach of a scan | Recall, every known weakness | Precision, all findings | Precision, established findings | Not judged |
+|---|---|---|---|---|---|
+| DVGA (GraphQL) | 70.0% (7 of 10) | 41.2% (7 of 17) | 100.0% (28 of 28) | 100.0% (19 of 19) | 0 |
+| DVWA (security level impossible), hardened twin | 50.0% (1 of 2) | 50.0% (1 of 2) | 95.5% (63 of 66) | 100.0% (20 of 20) | 0 |
+| DVWA (security level low) | 92.3% (12 of 13) | 60.0% (12 of 20) | 96.8% (92 of 95) | 100.0% (34 of 34) | 0 |
+| Gitea 1.24 (a sound application) | n/a (0 of 0) | n/a (0 of 0) | 90.5% (19 of 21) | 100.0% (13 of 13) | 0 |
+| OWASP Juice Shop | 71.4% (15 of 21) | 19.5% (16 of 82) | 98.5% (129 of 131) | 100.0% (70 of 70) | 0 |
+| VAmPI, hardened twin | 100.0% (3 of 3) | 100.0% (3 of 3) | 100.0% (22 of 22) | 100.0% (8 of 8) | 0 |
+| VAmPI | 100.0% (8 of 8) | 88.9% (8 of 9) | 100.0% (28 of 28) | 100.0% (13 of 13) | 0 |
+
+*Recall*: of the known weaknesses, the share a finding showed. The first column
+divides by the weaknesses an automated scan can be expected to reach; the second
+by every weakness the application is known to have, those left to a person
+included, so it says how much of the application a scan alone accounts for.
+*Precision*: of the findings somebody could judge, the share that are true: a
+finding that shows a known weakness, or one a person checked and found true,
+against one a person judged false or, on a hardened twin, a report of a weakness
+the twin does not have. A finding nobody has judged is in neither number.
+A rate with nothing to divide by is given as n/a. The floors a run is held to are
+in `tools/benchmark/baseline.json` (`floors`).
+
+| Engine | Findings judged | True | False | Precision | Not judged |
+|---|---|---|---|---|---|
+| RiftScope | 311 | 308 | 3 | 99.0% | 0 |
+| ZAP | 80 | 73 | 7 | 91.2% | 0 |
+
+A finding is counted under the engine that reported it. An engine that is not in
+this table reported nothing in this run.
+
 ## DVGA (GraphQL)
 
 Image `dolevf/dvga@sha256:040aa33c199d99f3380c9ff9a1ee5d725e9abca7b189c63a35a2a73bda79c957`.

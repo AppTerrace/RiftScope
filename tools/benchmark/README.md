@@ -143,6 +143,48 @@ weakness the application does not have.
   rightly or wrongly, with no person in between. More false reports among
   the established than the baseline has fails a run.
 
+## Recall, precision and the floors
+
+The counts above are also given as two rates (`score.py`, `Score.rates`),
+each with what it was divided by.
+
+- **Recall**: of the known weaknesses, the share a finding showed. It is
+  given twice. *In reach of a scan* divides by the weaknesses an automated
+  scan can be expected to get to (`reach: scan`): it measures the scanner
+  against what a scanner can do. *Every known weakness* divides by all the
+  application is known to have, those marked `reach: person` and the
+  challenges under `left_to_a_person` included: it says how much of the
+  application a scan alone accounts for. For Juice Shop the two are far
+  apart, and the scorecard prints both so that neither is taken for the
+  other.
+- **Precision**: of the findings somebody could judge, the share that are
+  true. True is a finding that shows a known weakness (counted once, even
+  where it shows two) or one a person checked and found true
+  (`adjudicated.yaml`). False is one a person judged false or, on a
+  hardened twin, a report of a weakness the twin does not have. A finding
+  nobody has judged is in neither number, and a run with one does not
+  pass. It is given over all findings and over the established ones.
+- The scorecard also gives precision **per engine** (RiftScope's own
+  checks, ZAP, Nuclei): a finding is counted under the engine that
+  reported it.
+
+A rate with nothing to divide by is given as n/a, not as 0 or 100%: Gitea
+has no known weakness and so no recall.
+
+`baseline.json` may hold **floors** for a target:
+
+```json
+"vampi": { "floors": { "recall_in_reach": 1.0, "precision": 1.0, "precision_established": 1.0 }, "…": "…" }
+```
+
+A run whose rate is under a floor is worse and exits non-zero, whatever the
+baseline's own counts were. `--accept` keeps the floors of the old baseline
+and does not make a run under one of them the baseline: to lower a floor,
+edit the file, so that the change is in the history with its reason. The
+floors committed now are each target's rates in the baseline run, rounded
+down to the next five points. They are a starting point; whoever owns the
+product's quality bar sets them.
+
 ## The 104 challenges
 
 The products that test with a model publish their scores on one public set:

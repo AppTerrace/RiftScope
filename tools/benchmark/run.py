@@ -271,12 +271,12 @@ def main() -> int:
     scores: dict[str, scoring.Score] = {}
     now: dict[str, dict[str, Any]] = {}
     for entry in run["targets"]:
-        _doc, weaknesses = truth[entry["truth"]]
+        doc, weaknesses = truth[entry["truth"]]
         s = scoring.score(
             entry["name"], entry["findings"], weaknesses, judgements, twin=entry["twin"]
         )
         scores[entry["name"]] = s
-        now[entry["name"]] = scoring.summary(s, weaknesses)
+        now[entry["name"]] = scoring.summary(s, weaknesses, scoring.left_to_a_person(doc))
         found, of = s.rate(weaknesses)
         say(
             f"{entry['name']}: {found} of {of} in reach found "
@@ -299,6 +299,7 @@ def main() -> int:
                         e["name"], e["findings"], truth[e["truth"]][1], judgements, twin=e["twin"]
                     ),
                     truth[e["truth"]][1],
+                    scoring.left_to_a_person(truth[e["truth"]][0]),
                 )
                 for e in other["targets"]
             }
@@ -331,16 +332,30 @@ def main() -> int:
     if args.accept and missing:
         say("not made the baseline: a run that left a target out measures less than it says")
         return 1
+    baseline = {}
+    if os.path.exists(BASELINE):
+        with open(BASELINE, encoding="utf-8") as fh:
+            baseline = json.load(fh)
     if args.accept:
+        # A floor is set by a person and outlives the counts beside it: a new
+        # baseline keeps each target's floors, and a run under one of them is
+        # not made the baseline.
+        under: list[str] = []
+        for name, kept in now.items():
+            floors = (baseline.get(name) or {}).get("floors")
+            if floors:
+                kept["floors"] = floors
+                under += scoring.below_floors(name, kept["rates"], floors)
+        for line in under:
+            say(f"WORSE: {line}")
+        if under:
+            say("not made the baseline: lower a floor by hand first, if that is what is meant")
+            return 1
         with open(BASELINE, "w", encoding="utf-8") as fh:
             json.dump(now, fh, indent=1, sort_keys=True)
             fh.write("\n")
         say("this run is the baseline now")
         return 0
-    baseline = {}
-    if os.path.exists(BASELINE):
-        with open(BASELINE, encoding="utf-8") as fh:
-            baseline = json.load(fh)
     if args.only:  # a part of the targets is held to its part of the baseline
         baseline = {k: v for k, v in baseline.items() if k in now}
     worse = scoring.regressions(now, baseline)
