@@ -703,8 +703,11 @@
   },
   "API9:2023": {
    "sources": [
-    {"kind": "check", "key": "api_exposure", "depth": "partly", "cwes": ["CWE-200"], "note": "Documentation and a GraphQL schema served to anyone."}
-   ]
+    {"kind": "check", "key": "api_exposure", "depth": "partly", "cwes": ["CWE-200"], "note": "Documentation and a GraphQL schema served to anyone."},
+    {"kind": "check", "key": "api_exposure", "depth": "partly", "cwes": ["CWE-288"], "note": "The versioned addresses the run knows, asked one version down and at version 1: an older version that answers without the sign-in the current one asks for (scanning/api_versions.py)."},
+    {"kind": "check", "key": "api_exposure", "depth": "partly", "marks": ["older-version"], "note": "…and an older version that answers on the current one's terms, reported as a fact for the inventory."}
+   ],
+   "note": "Other hosts of the same API (a beta or a staging name), a version chosen by a header or a parameter, whether an older version runs unpatched code, and what data flows to third parties are a person's: a scan asks the host it was given, and an inventory is the owner's to keep."
   },
   "API10:2023": {}
  }

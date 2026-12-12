@@ -35,7 +35,7 @@ The name is the one the request log and the scan's timeline file its requests un
 | `input_reflection` | `probes` | `changes_state` | a marker in each parameter of a page; with both keys also of a page named for an action |
 | `open_redirect` | `probes` | `changes_state` | another site's address in redirect parameters; with both keys also of a page named for an action |
 | `http_methods` | `reads` | – | one OPTIONS request |
-| `api_exposure` | `probes` | – | the usual addresses of API documentation and a GraphQL schema; the opening handshake of the WebSocket addresses the target's scripts name, with another site's origin |
+| `api_exposure` | `probes` | – | the usual addresses of API documentation and a GraphQL schema; the opening handshake of the WebSocket addresses the target's scripts name, with another site's origin; the versioned API addresses the run knows, at older versions |
 | `host_header` | `probes` | – | one GET with forwarded-host headers |
 | `injection_probes` | `probes` | `destructive` | template arithmetic, a line break and a file path in each parameter; with both keys the same in the bodies of functions that write, and in the parameters of a page named for an action; and, where the target's settings declare it an AI application, the probes for one at a function marked as taking a prompt, two of which store a text through an approved function and remove it again where an approved DELETE takes it |
 | `out_of_band` | `probes` | `changes_state` | the callback listener's address in parameters that take an address; with both keys also of a page named for an action |

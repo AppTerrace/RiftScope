@@ -12,6 +12,7 @@ What is held here:
 
 from __future__ import annotations
 
+import copy
 import json
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -53,6 +54,28 @@ CORRECTED_SINCE = {
     "PBI 23/6/PBI/2021, PBI 23/7/PBI/2021, SNAP v1.0.2)": (
         "PBI 23/6/PBI/2021, PBI 23/7/PBI/2021, PADG 32/2025, SNAP v1.0.2)"
     ),
+    # Version 2 of the Top 10 choices (riftscope_top10_choices_2.json): four
+    # weaknesses no entry of the API list cites are read as entries of it,
+    # where the coverage catalogue files the checks that file them. A flow
+    # that completes with a step left out (841), a once-only step taken twice
+    # (837) or twice at once (362) is API6, which cites no weakness at all;
+    # an older version of an API that answers without the current version's
+    # sign-in (288) is API9, whose only weakness (1059) CWE 5.0 prohibits.
+    '      "CWE-288"\n     ]\n    },\n    "web": {': (
+        '      "CWE-288"\n     ],\n     "api_2023": ["API9:2023", "ours", "CWE-288"]\n'
+        '    },\n    "web": {'
+    ),
+    '      "CWE-841"\n     ]\n    },\n    "web": {': (
+        '      "CWE-841"\n     ],\n     "api_2023": ["API6:2023", "ours", "CWE-841"]\n'
+        '    },\n    "web": {'
+    ),
+    '      "CWE-362"\n     ]\n    },\n    "web": {': (
+        '      "CWE-362"\n     ],\n     "api_2023": ["API6:2023", "ours", "CWE-362"]\n'
+        '    },\n    "web": {'
+    ),
+    '"CWE-837": {\n    "api": {},': (
+        '"CWE-837": {\n    "api": {"api_2023": ["API6:2023", "ours", "CWE-837"]},'
+    ),
 }
 
 
@@ -69,6 +92,31 @@ def test_the_tables_answer_as_they_did_before_they_were_data() -> None:
     assert set(compliance.all_frameworks()) - set(then) == {compliance.CSF}
     now = json.loads(json.dumps(standards_snapshot.build(then), ensure_ascii=False))
     assert _differences(was, now)[:20] == []
+
+
+def test_version_two_of_the_choices_adds_four_api_weaknesses_and_changes_nothing_else() -> None:
+    """What riftscope_top10_choices_2.json says of itself. Version 1 stays
+    installed as the file that shipped; the newest is the one read."""
+    first = registry.get(top10.CHOICES, "1").document
+    second = copy.deepcopy(registry.get(top10.CHOICES, "2").document)
+    assert registry.versions(top10.CHOICES)[-1] == "2"
+    added = second["api"]["owasp_api_top10/2023"]["ours"]
+    assert all(added[cwe]["why"].strip() for cwe in ("841", "837", "362", "288"))
+    for cwe in ("841", "837", "362", "288"):
+        del added[cwe]
+    for field in ("version", "retrieved", "note"):
+        second[field] = first[field]
+    assert second == first
+    # No entry of the API list cites any of the four: each is a choice of
+    # ours and overrides no answer of the standard's.
+    cited = {
+        int(cwe)
+        for entry in top10.document(top10.API_2023)["categories"].values()
+        for cwe in entry["cwes"]
+    }
+    assert not cited & {841, 837, 362, 288}
+    assert top10.api_ours()[288] == "API9:2023"
+    assert {top10.api_ours()[cwe] for cwe in (841, 837, 362)} == {"API6:2023"}
 
 
 # ── what a file has to say ───────────────────────────────────────────────────

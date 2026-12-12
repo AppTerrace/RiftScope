@@ -550,6 +550,31 @@ spec:
         addresses the target's own scripts name on the host under test, at
         most three. No frame is sent. The second vector is for a socket that
         needs the session where the session rides a cookie.
+    - id: api_exposure.old_version_served
+      version: 1
+      test_class: api_exposure
+      title: An older version of the API still answers
+      cwe_from: "none: a version that is still served is a fact for the inventory, no weakness (filed as CWE-0)"
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"]
+      references:
+        - https://owasp.org/API-Security/editions/2023/en/0xa9-improper-inventory-management/
+      note: >-
+        Asked of the versioned addresses the run already knows (pages it
+        read, functions of the target's description), one version down and
+        at version 1, by GET, at most four addresses. A made-up version is
+        asked first: where that is served too, nothing is reported.
+    - id: api_exposure.old_version_skips_sign_in
+      version: 1
+      test_class: api_exposure
+      title: An older version of the API answers without the sign-in the current one asks for
+      cwe: [CWE-288]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      references:
+        - https://owasp.org/API-Security/editions/2023/en/0xa9-improper-inventory-management/
+        - https://cwe.mitre.org/data/definitions/288.html
+      note: >-
+        The current version refuses a request with no session (401 or 403)
+        and the same address at an older version answers it with content.
     - id: host_header.forwarded_host_trusted
       version: 1
       test_class: host_header

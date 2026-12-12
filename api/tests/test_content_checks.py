@@ -553,11 +553,17 @@ def test_estimate_covers_the_new_checks() -> None:
     assert estimate_requests([TestClass.WELL_KNOWN_FILES], wl, urls=4) == WELL_KNOWN_REQUESTS
     # The documents, the page a document may name, the GraphQL addresses, and
     # a description found once read again whole (its functions are places);
-    # then the handshakes of the WebSocket addresses the scripts name.
-    from app.scanning import websockets
+    # then the handshakes of the WebSocket addresses the scripts name, and
+    # the versioned addresses the run knows, asked at older versions.
+    from app.scanning import api_versions, websockets
 
     assert estimate_requests([TestClass.API_EXPOSURE], wl, urls=4) == (
-        len(wl.api_docs) + 1 + len(GRAPHQL_PATHS) + 1 + websockets.REQUEST_BOUND
+        len(wl.api_docs)
+        + 1
+        + len(GRAPHQL_PATHS)
+        + 1
+        + websockets.REQUEST_BOUND
+        + api_versions.REQUEST_BOUND
     )
     # Page content reads the shared fetch: one GET per page (two at most, when
     # the first goes unanswered) and the page's own redirects, which it follows

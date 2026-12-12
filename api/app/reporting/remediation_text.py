@@ -330,6 +330,46 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "Any status but 101: the handshake from another origin is refused.",
         "id": "Status apa pun selain 101: handshake dari origin lain ditolak.",
     },
+    # ── Older versions of an API ─────────────────────────────────────────────
+    "mit.oldversion.title": {
+        "en": "Decide whether the older API version stays, then retire or protect it",
+        "id": "Putuskan apakah versi API lama dipertahankan, lalu hentikan atau lindungi",
+    },
+    "mit.oldversion.short.served": {
+        "en": "Say whether this version is still supported. If it is not, answer it with "
+        "410 Gone at the proxy until its routes are removed.",
+        "id": "Nyatakan apakah versi ini masih didukung. Jika tidak, jawab dengan 410 Gone "
+        "di proxy sampai rutenya dihapus.",
+    },
+    "mit.oldversion.short.bypass": {
+        "en": "Put the older version behind the same sign-in as the current one today, or "
+        "answer it with 410 Gone at the proxy.",
+        "id": "Tempatkan versi lama di belakang proses masuk yang sama dengan versi saat ini "
+        "hari ini juga, atau jawab dengan 410 Gone di proxy.",
+    },
+    "mit.oldversion.permanent": {
+        "en": "Keep an inventory of every API version that is deployed: who may reach it "
+        "and when it is retired. Apply each security change to every version that still "
+        "answers, and test them all. Remove a version's routes when its retirement date "
+        "passes.",
+        "id": "Simpan inventaris setiap versi API yang terpasang: siapa yang boleh "
+        "menjangkaunya dan kapan dihentikan. Terapkan setiap perubahan keamanan pada semua "
+        "versi yang masih menjawab, dan uji semuanya. Hapus rute suatu versi ketika tanggal "
+        "penghentiannya lewat.",
+    },
+    "mit.oldversion.action": {
+        "en": "Retire the older API version, or give it the current version's protections.",
+        "id": "Hentikan versi API lama, atau beri perlindungan yang sama dengan versi saat ini.",
+    },
+    "mit.oldversion.expect.served": {
+        "en": "A retired version answers 404 or 410; a supported one is in the inventory.",
+        "id": "Versi yang dihentikan menjawab 404 atau 410; versi yang didukung tercatat "
+        "dalam inventaris.",
+    },
+    "mit.oldversion.expect.bypass": {
+        "en": "401 or 403, as the current version answers, or 404 or 410 once it is retired.",
+        "id": "401 atau 403, seperti jawaban versi saat ini, atau 404 atau 410 setelah dihentikan.",
+    },
     # ── Names that lead nowhere ──────────────────────────────────────────────
     "mit.dangling.title": {
         "en": "Find out what {host} points at, and remove the record or the reference",

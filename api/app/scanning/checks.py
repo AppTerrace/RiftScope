@@ -26,6 +26,7 @@ from app.enums import Confidence, Severity, TestClass
 from app.scanning import (
     access_matrix,
     active_probes,
+    api_versions,
     content_discovery,
     exchanges,
     graphql_check,
@@ -3252,6 +3253,9 @@ def check_api_exposure(
     # The WebSocket endpoints the run's pages and scripts name: whether each
     # checks the origin of a handshake (scanning/websockets.py).
     yield from websockets.check_origin(client, base_url, ctx)
+    # The versioned addresses the run knows, asked one version down
+    # (scanning/api_versions.py).
+    yield from api_versions.check(client, base_url, ctx)
 
 
 # ── Client scripts: outdated libraries, credentials, source maps ─────────────

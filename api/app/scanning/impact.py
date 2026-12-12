@@ -146,7 +146,7 @@ DECLARED: dict[str, Declared] = {
         _P,
         sends="the usual addresses of API documentation and a GraphQL schema; the opening "
         "handshake of the WebSocket addresses the target's scripts name, with another "
-        "site's origin",
+        "site's origin; the versioned API addresses the run knows, at older versions",
     ),
     TestClass.HOST_HEADER: Declared(_P, sends="one GET with forwarded-host headers"),
     TestClass.INJECTION_PROBES: Declared(

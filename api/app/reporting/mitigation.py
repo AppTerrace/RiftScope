@@ -1809,6 +1809,33 @@ def _websocket_origin(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _old_version(f: dict, lang: str, stack: str) -> dict:
+    variant = "bypass" if "without the sign-in" in f["title"] else "served"
+    path = f.get("endpoint") or "/"
+    return _advice(
+        "oldversion",
+        lang,
+        short_key=f"mit.oldversion.short.{variant}",
+        code=(
+            "# nginx: a version that is retired says so\n"
+            f"location ^~ {path} {{\n"
+            "    return 410;\n"
+            "}",
+            "nginx",
+        ),
+        references=[
+            "https://owasp.org/API-Security/editions/2023/en/0xa9-improper-inventory-management/",
+            "https://cwe.mitre.org/data/definitions/288.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' {shlex.quote(_page(f))}",
+                t(lang, f"mit.oldversion.expect.{variant}"),
+            )
+        ],
+    )
+
+
 def _dangling(f: dict, lang: str, stack: str) -> dict:
     host = f.get("param") or "the name"
     return _advice(
@@ -1924,6 +1951,10 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     ),
     (re.compile(r"^Script names a cleartext WebSocket address", re.I), _websocket_cleartext),
     (re.compile(r"^WebSocket handshake is taken from any origin", re.I), _websocket_origin),
+    (
+        re.compile(r"^(An older version of the API still answers|Older API version answers)", re.I),
+        _old_version,
+    ),
     (re.compile(r"^AI feature at .+ follows (instructions hidden|an instruction)", re.I), _prompt),
     (re.compile(r"^Upload takes files with a script's name; where they went", re.I), _upload_kept),
     (re.compile(r"^Version disclosure in ", re.I), _banner),

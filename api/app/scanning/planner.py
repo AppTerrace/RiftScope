@@ -38,6 +38,7 @@ from app.scanning import (
     api_objects,
     api_properties,
     api_registration,
+    api_versions,
     attacks,
     cache_deception,
     content_discovery,
@@ -413,6 +414,7 @@ def estimate_requests(
         # and a description longer than a page once more, to its end
         host += len(wordlists.api_docs) + 1 + len(GRAPHQL_PATHS) + 1
         host += websockets.REQUEST_BOUND  # handshakes of the sockets the scripts name
+        host += api_versions.REQUEST_BOUND  # the versioned addresses, at older versions
     if TestClass.DIRECTORY_LISTING in present:
         # Its own list, robots.txt, and the folders that file keeps robots out of.
         host += len(wordlists.dirs) + 1 + MAX_ROBOTS_DIRS
