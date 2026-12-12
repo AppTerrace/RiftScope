@@ -23,6 +23,7 @@ interface FormState {
   resetAccount: string;
   resetJson: boolean;
   idleMinutes: string; // "" = the idle-session test is off
+  aiApplication: boolean;
 }
 
 function toForm(s: TargetScanSettings | undefined): FormState {
@@ -39,6 +40,7 @@ function toForm(s: TargetScanSettings | undefined): FormState {
     resetAccount: s?.reset_account ?? "",
     resetJson: s?.reset_json ?? false,
     idleMinutes: s?.idle_session_minutes ? String(s.idle_session_minutes) : "",
+    aiApplication: s?.ai_application ?? false,
   };
 }
 
@@ -123,6 +125,7 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
     reset_account: reset[2],
     reset_json: resetGiven === 3 && form.resetJson,
     idle_session_minutes: idleError ? 0 : idle,
+    ai_application: form.aiApplication,
   });
   const dirty = JSON.stringify(toForm(saved)) !== JSON.stringify(form);
   const customised = Object.keys(saved ?? {}).length > 0;
@@ -376,6 +379,31 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
             />
           </div>
         </Field>
+
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-sm text-fg">
+            <Switch
+              checked={form.aiApplication}
+              disabled={!canManage}
+              onCheckedChange={(v) => set("aiApplication", v)}
+              aria-label="This target is an AI application"
+            />
+            <span>This target is an AI application</span>
+            <InfoTip label="What declaring an AI application does" align="start">
+              A chat, an assistant or an agent built on a language model. Nothing is guessed from the target: it is
+              one because you say so here, and the function that hands its text to a model is marked as taking a
+              prompt in the Function Catalog. A scan that holds both keys then asks those functions six further
+              things beside the prompt canary, each with a fixed text and judged by a rule in code: an instruction
+              in a stored document, another account&apos;s planted data, a tool call asked for by a document, the
+              feature&apos;s hidden instructions, limits on length, and its answer written into the page. Each
+              request is a call of the feature. The plan says what will be sent, or why nothing is.
+            </InfoTip>
+          </div>
+          <p className="text-xs text-fg-muted">
+            Declared, a scan with both keys <strong>stores test notes in the target</strong> and removes them only
+            where the target offers a way.
+          </p>
+        </div>
         </>
         )}
 

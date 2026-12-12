@@ -322,6 +322,9 @@ export interface TargetScanSettings {
   /** The idle-session test: minutes after which a session nobody uses should
    *  have ended (0 or absent: not tested; 60 at most). */
   idle_session_minutes?: number;
+  /** A person's word that the target is an AI application: a scan with both
+   *  keys asks its functions marked as taking a prompt the probes for one. */
+  ai_application?: boolean;
 }
 
 /** A compliance framework a project can be held to. */
