@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, entitlements, second_factor
+from app import audit, entitlements, password_policy, second_factor
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.models import Organization, User
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
@@ -72,6 +72,10 @@ def create_user(
     body: UserCreateIn, actor: UserManager, db: DbSession, request: Request
 ) -> UserRowOut:
     entitlements.assert_user_change(db, role=body.role, active=True)
+    if body.password and (
+        weak := password_policy.problem(body.password, email=body.email, name=body.name)
+    ):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, weak)
     user = User(
         email=body.email,
         name=body.name,

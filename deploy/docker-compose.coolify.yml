@@ -146,6 +146,10 @@ services:
       # out. Limit by client at the proxy (deploy/README.md, Sign-in).
       RS_SIGN_IN_CLIENT_FAILURES: "${RS_SIGN_IN_CLIENT_FAILURES:-0}"
       RS_SIGN_IN_CLIENT_WINDOW_MINUTES: "${RS_SIGN_IN_CLIENT_WINDOW_MINUTES:-15}"
+      # What a chosen password is checked against beside the shipped list
+      # (docs/guide/install.md, Passwords). Nothing is fetched.
+      RS_PASSWORD_CONTEXT_WORDS: "${RS_PASSWORD_CONTEXT_WORDS:-}"
+      RS_PASSWORD_LIST_DIR: "${RS_PASSWORD_LIST_DIR:-/data/offline/password-lists}"
       RS_PASSWORD_LOGIN_ENABLED: "${RS_PASSWORD_LOGIN_ENABLED:-true}"
       # Email for notifications.
       RS_SMTP_HOST: "${RS_SMTP_HOST:-}"

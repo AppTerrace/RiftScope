@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import case, func, or_, select, update
 
-from app import audit, federation, second_factor, sign_in_throttle, totp
+from app import audit, federation, password_policy, second_factor, sign_in_throttle, totp
 from app.config import get_settings
 from app.deps import CurrentUser, DbSession, EnrolledUser, HumanOnly, SignedInUser, client_ip
 from app.models import User
@@ -402,6 +402,8 @@ def change_password(
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "The new password must differ from the current one"
         )
+    if weak := password_policy.problem(body.new_password, email=user.email, name=user.name):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, weak)
     user.password_hash = hash_password(body.new_password)
     user.must_change_password = False
     user.failed_logins = 0

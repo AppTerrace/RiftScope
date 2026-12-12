@@ -2263,6 +2263,23 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **Some passwords are now refused when they are chosen.** Until now a
+  password was checked for length only (12 characters). Changing a
+  password, typing one for a new account, and `RS_ADMIN_PASSWORD` at the
+  first start now also refuse a password that is on the short list of
+  common passwords RiftScope ships (or built from that list's words with
+  digits and punctuation: `Password2026!!`), a simple pattern
+  (`qwertyuiopasdfghjkl`), or built from words that are easy to guess
+  here: the product's name, the installation's host name, the account's
+  own address and name, and the words in `RS_PASSWORD_CONTEXT_WORDS`. The
+  answer says which. Passwords that are already set keep working and are
+  not looked at again. There is still no rule about digits, capitals or
+  signs. The shipped list is short, of our own writing, and is not a list
+  of breached passwords: an operator installs fuller lists as files in
+  `RS_PASSWORD_LIST_DIR` (text, or SHA-1 hashes in order), and nothing is
+  fetched from the network, so an installation without one checks the
+  same. **Admin → System check → Password lists** warns while no list is
+  installed (`docs/guide/install.md`, *Passwords*).
 - **Cookies are named with the `__Host-` prefix where the installation is
   on https.** The session cookie is `__Host-rs_session`, and the three
   short-lived cookies of a sign-in (the note between the two steps, the

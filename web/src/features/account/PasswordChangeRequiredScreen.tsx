@@ -77,7 +77,7 @@ export function PasswordChangeRequiredScreen() {
             <Field
               id="pwr-new"
               label="New password"
-              hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
+              hint={`At least ${MIN_PASSWORD_LENGTH} characters, and not a common password.`}
               error={nextError}
             >
               <Input

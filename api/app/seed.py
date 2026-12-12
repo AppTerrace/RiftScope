@@ -21,6 +21,7 @@ import sys
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import password_policy
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.models import User
@@ -67,6 +68,16 @@ def given_password() -> str | None:
         log.warning(
             "RS_ADMIN_PASSWORD is a placeholder or shorter than %d characters; it was not used",
             MIN_PASSWORD_LENGTH,
+        )
+        return None
+    if password is not None and password_policy.problem(
+        password, email=get_settings().admin_email, name=get_settings().admin_name
+    ):
+        # Long enough and still one an attacker tries early: on the list of
+        # common passwords, a pattern, or built from the account's own name.
+        log.warning(
+            "RS_ADMIN_PASSWORD is a common password, a pattern, or built from the "
+            "administrator's own address; it was not used"
         )
         return None
     return password

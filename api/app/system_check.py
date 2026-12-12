@@ -910,6 +910,41 @@ def _retention(db: Session) -> Check:
     )
 
 
+def _password_lists() -> Check:
+    """What a chosen password is checked against (app/password_policy.py):
+    the list that ships and the pattern checks always, and whatever lists
+    the operator installed. Whether one of them is a list of breached
+    passwords is what an assessor asks."""
+    from app import password_policy
+
+    label = "Password lists"
+    installed = password_policy.installed_lists()
+    directory = get_settings().password_list_dir.strip()
+    always = (
+        "A chosen password is refused when it is on the short list that ships with "
+        "RiftScope, a simple pattern, or built from the product's, the account's or the "
+        "firm's name."
+    )
+    if not installed:
+        return Check(
+            "password_lists",
+            label,
+            WARNING,
+            f"{always} No list of common or breached passwords is installed beside it.",
+            "Put a list in the directory RS_PASSWORD_LIST_DIR names"
+            + (f" ({directory})" if directory else "")
+            + ": text, one password a line, or SHA-1 hashes in order. Nothing is fetched "
+            "from the network (docs/guide/install.md, Passwords).",
+        )
+    described = ", ".join(
+        f"{one['file']} ({one['entries']} passwords)"
+        if one["kind"] == "passwords"
+        else f"{one['file']} (hashes)"
+        for one in installed
+    )
+    return Check("password_lists", label, OK, f"{always} Installed lists: {described}.")
+
+
 def one_firm(db: Session) -> Check:
     """The deployment rule that one installation serves one testing firm
     (docs/adr/0018-access-control.md), with what the installation itself
@@ -1249,6 +1284,7 @@ def run(db: Session) -> dict[str, Any]:
         _database_role(db),
         _second_factor(db),
         one_firm(db),
+        _password_lists(),
         _retention(db),
         _address(),
         _disk(),

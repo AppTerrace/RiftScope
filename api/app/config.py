@@ -83,6 +83,15 @@ class Settings(BaseSettings):
 
     # Email/password fallback can be disabled once SSO is live.
     password_login_enabled: bool = True
+    # Passwords someone chooses (app/password_policy.py). Words that are easy
+    # to guess here, beside the product's name, the host name and the
+    # account's own address and name: the firm's name, its city, a team's
+    # name. Comma-separated.
+    password_context_words: str = ""
+    # A directory of lists of common or breached passwords the operator
+    # installed; every file in it is used. Empty or absent: the shipped list
+    # and the pattern checks alone. Nothing is fetched.
+    password_list_dir: str = ""
     max_failed_logins: int = 10
     lockout_minutes: int = 15
     # Failed sign-ins from one client address (whatever accounts they named,

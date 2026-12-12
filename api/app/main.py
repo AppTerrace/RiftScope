@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import APP_VERSION, deprecations, keys, sessions
+from app import APP_VERSION, deprecations, keys, password_policy, sessions
 from app import api_tokens as token_auth
 from app.admission import AdmissionMiddleware
 from app.body_limit import BodyLimitMiddleware
@@ -96,6 +96,8 @@ def create_app() -> FastAPI:
     if problem := settings.capacity_problem:
         raise RuntimeError(problem)
     if problem := settings.second_factor_roles_problem:
+        raise RuntimeError(problem)
+    if problem := password_policy.lists_problem():
         raise RuntimeError(problem)
     if warning := settings.database_password_warning:
         log.warning("%s", warning)

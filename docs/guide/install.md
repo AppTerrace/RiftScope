@@ -140,7 +140,8 @@ did not run.
   `RS_SECOND_FACTOR_ROLES` names the roles whose accounts set up a code from
   an authenticator app before anything else (a new `.env` names Admin, Lead
   and Tester); `RS_REQUIRE_SECOND_FACTOR=true` asks it of every account that
-  has a password (`deploy/README.md`, *Sign-in*).
+  has a password (`deploy/README.md`, *Sign-in*). What a password may be,
+  and the lists it is checked against, are under [Passwords](#passwords).
 - **Restricted projects.** A project is open to all Admins, Leads and
   Testers, and to the client's own people, until someone who manages
   projects restricts it under **Project → Settings → Who can open it** and
@@ -371,6 +372,63 @@ What this does not do: the scanner can still read the accounts table (it
 needs who requested a scan), which holds the password hashes (Argon2) and
 the encrypted second-factor seeds, and it holds the data key those seeds are
 encrypted under.
+
+## Passwords
+
+A password is at least 12 characters and at most 1024. Any character may be
+in it, spaces and other scripts too, and nothing asks for a digit, a capital
+or a sign. Nobody is made to change a password because time has passed; a
+password that someone else chose for an account (an administrator's, the
+first administrator's) is changed at the first sign-in.
+
+When a password is chosen (someone changes their own, an administrator types
+one for a new account, `RS_ADMIN_PASSWORD` at the first start) it is refused
+if it is long enough and still one an attacker tries early:
+
+- **A common password.** RiftScope ships a short list
+  (`api/app/common_passwords.txt`, about 200 entries). It was written for
+  RiftScope by its authors, not copied from a published list or from a
+  breach. A password built from nothing but that list's words, digits and
+  punctuation is refused too (`Password2026!!`, `p4ssw0rd!!!!!`,
+  `Welcome-Welcome-1`).
+- **A pattern.** One character or a short block repeated, or a run along
+  the alphabet, the digits or the keyboard (`qwertyuiopasdfghjkl`,
+  `1qaz2wsx3edc`).
+- **Words that are easy to guess here.** The list is: `riftscope`,
+  `appterrace`, the parts of the host name in `RS_PUBLIC_URL`, the
+  account's own address and name, and the words you add in
+  **`RS_PASSWORD_CONTEXT_WORDS`** (comma-separated: the firm's name, its
+  city, a team's name). A password that is built from these, or that has
+  fewer than six letters beside one of them, is refused.
+- **A password on a list you installed.** The shipped list is short and is
+  not a list of breached passwords. Put fuller lists in the directory
+  **`RS_PASSWORD_LIST_DIR`** names (the compose files set
+  `/data/offline/password-lists`, on the volume the API already has); every
+  file in it is used, from the next password that is chosen, without a
+  restart. A file is one of two kinds:
+  - text, one password a line, UTF-8 (a list of the most common
+    passwords); it is looked up without regard to case;
+  - SHA-1 hashes in order, one a line, 40 hexadecimal digits and optionally
+    `:count` after them (the form collections of breached passwords are
+    published in, "ordered by hash"). Such a file can be tens of gigabytes;
+    it is searched where it lies and never loaded.
+
+  ```bash
+  docker compose exec api mkdir -p /data/offline/password-lists
+  docker compose cp top-passwords.txt api:/data/offline/password-lists/
+  ```
+
+  RiftScope fetches no list and asks no service about a password: an
+  installation with no network checks the same as any other. Which list to
+  install, and under what terms its publisher lets you use it, is yours to
+  decide. A file in that directory that cannot be read stops the API at its
+  next start and says which, so that a list is not left out silently.
+  **Admin → System check → Password lists** says what is installed, and
+  warns while nothing is.
+
+Passwords that are already set are not looked at again: the check is made
+when a password is next chosen. Signing in compares a password exactly as it
+was typed, capitals and spaces included.
 
 ## Keys
 
