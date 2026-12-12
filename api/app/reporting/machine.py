@@ -10,6 +10,7 @@ import json
 
 from app import sarif
 from app.reporting import export_schema
+from app.reporting.i18n import cvss3_version
 
 # SARIF result level by qualitative severity.
 _SARIF_LEVEL = sarif.LEVELS
@@ -87,6 +88,21 @@ def _rule_id(f: dict) -> str:
 
 def _cves(f: dict) -> list[str]:
     return [c for c in f.get("cve", "").split(", ") if c]
+
+
+def _epss(f: dict) -> dict | None:
+    """The EPSS score a finding keeps, for a result's property bag: the
+    score, its percentile, the day it is as of and the model that made it.
+    None where it keeps none."""
+    epss = f.get("epss")
+    if not isinstance(epss, dict) or not epss.get("known"):
+        return None
+    return {
+        "score": epss.get("score"),
+        "percentile": epss.get("percentile"),
+        "scored_on": epss.get("scored_on") or "",
+        "model_version": epss.get("model_version") or "",
+    }
 
 
 def sarif_bytes(dataset: dict) -> bytes:
@@ -177,10 +193,20 @@ def sarif_bytes(dataset: dict) -> bytes:
                 "security-severity": f"{score:.1f}",
                 "cvss4_score": f["cvss4_score"],
                 "cvss4_vector": f["cvss4_vector"],
-                # The 3.x rating beside it (a person's, where one was
-                # given), for a reader who still counts in 3.1.
+                # The rating beside it (a person's 3.1, where one was given,
+                # else what the finding's source gave), for a reader who
+                # still counts in 3.1, with the CVSS version it is in.
                 "cvss3_score": f.get("cvss3_score"),
                 "cvss3_vector": f.get("cvss3_vector") or "",
+                "cvss3_version": cvss3_version(f),
+                # What the finding keeps of exploitation
+                # (app/exploitation.py): CISA's catalogue, and EPSS as of
+                # the day its score is of.
+                "known_exploited": bool(f.get("known_exploited")),
+                "known_exploited_added_on": f.get("known_exploited_added_on") or "",
+                "known_exploited_catalog_version": f.get("known_exploited_catalog_version") or "",
+                "known_exploited_catalog_date": f.get("known_exploited_catalog_date") or "",
+                "epss": _epss(f),
                 "priority": f["priority"],
                 "status": f["status"],
                 "confidence": f["confidence"],

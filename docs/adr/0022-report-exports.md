@@ -92,3 +92,19 @@ A program that read a report's JSON export had nothing to go by but a docstring,
 - `meta.tool` names the product, also in a report delivered under a firm's own name (as the SARIF driver does, part 1).
 - The tracker's CSV and XLSX, and the issue-tracker exports, have no schema.
 - The schema's `$id` is its file name, not an address on the internet: there is no public place it is published at.
+
+## Part 6. A rating is named by the version stored with its vector, and the exports say what a finding keeps of exploitation (D4a, D4b, SC2 to SC4)
+
+Part 4 labelled an engine's rating "3.x" and read 3.0 or 3.1 from the vector each time. Since migration 0090 the version is stored beside the vector (`app/cvss_version.py`), and a finding keeps its EPSS score and its entry of CISA's catalogue as they stood when it was last stored (`app/exploitation.py`).
+
+1. **The reports name the rating by its version.** "CVSS 3.0" or "CVSS 3.1", never "3.x". A vector of another version that a source gave (2.0 from an old advisory, 4.0 from a newer one) is named by that version and marked as the source's, so it is read neither as a 3.x rating nor as the product's own 4.0 rating. The vector stands wherever the score does: the CVSS v2 guide, section 1.3, says "the vector should always be displayed with the vulnerability score", and the later specifications' vector strings carry their version for the same reason. This replaces point 2 of part 4.
+2. **Both SARIF files say the version and the kept exploitation data** in each result's property bag: `cvss3Version`, `knownExploited`, `knownExploitedAddedOn`, `knownExploitedCatalogVersion`, `knownExploitedCatalogDate` and `epss` (`score`, `percentile`, `scoredOn`, `modelVersion`; null where the finding keeps no score) in the findings' file, the same in snake case in the report's file. What the feed in use says on the day of the export is not a property of the finding and is left out of SARIF; the JSON export gives it as `epss.now`.
+3. **The JSON export says the same in schema version 1.2** (part 5's rule: new keys on a finding are a new minor version, in new files).
+4. **The tracker export (CSV, XLSX) gains four columns, after the ones it had:** the CVSS 4.0 vector, and the other rating's version, score and vector. They are added at the end because a spreadsheet import may take columns by position.
+
+### What part 6 does not do
+
+- The tracker's columns for the other rating are headed "Other CVSS", not "CVSS 3.1": one column holds ratings of several versions, and the version is in the cell beside it.
+- A finding that names several CVEs keeps the highest EPSS score and not which CVE it is of. The reports and exports name the CVE only while the feed in use still gives it that score.
+- The Jira file, the SysReptor file and what is sent to an issue tracker are unchanged. SysReptor is still handed the other rating's vector where it starts with `CVSS:`, whatever 3.x version that is.
+- Nobody looked at the PDF, the Word report or the workbook by eye for this part; they were checked by their text and cells in tests.

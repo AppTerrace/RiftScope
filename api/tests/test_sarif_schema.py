@@ -418,11 +418,26 @@ def test_both_files_carry_the_cvss_4_rating_and_the_3_x_rating_beside_it(
     bag = doc["runs"][0]["results"][0]["properties"]
     assert (bag["cvss4Score"], bag["cvss4Vector"]) == (9.3, v4)
     assert (bag["cvss3Score"], bag["cvss3Vector"]) == (9.1, v3)
+    # With the CVSS version that rating is in, as stored with the vector: a
+    # 3.0 vector is not called 3.1, and a 2.0 one an import gave says 2.0.
+    assert bag["cvss3Version"] == "3.1"
+    for vector, version in (
+        ("CVSS:3.0/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", "3.0"),
+        ("AV:N/AC:L/Au:N/C:P/I:P/A:P", "2.0"),
+        ("", ""),
+    ):
+        f.cvss_vector = vector
+        bag = sarif.build([f], {target.id: target})["runs"][0]["results"][0]["properties"]
+        assert (bag["cvss3Vector"], bag["cvss3Version"]) == (vector, version)
+    f.cvss_vector = v3
     f.person_cvss3_score, f.person_cvss3_vector = 7.4, theirs
     bag = sarif.build([f], {target.id: target})["runs"][0]["results"][0]["properties"]
     assert (bag["cvss3Score"], bag["cvss3Vector"]) == (7.4, theirs)
+    assert bag["cvss3Version"] == "3.1"
 
-    row = _dataset_finding(f, [], cvss4_vector=v4, cvss3_score=7.4, cvss3_vector=theirs)
+    row = _dataset_finding(
+        f, [], cvss4_vector=v4, cvss3_score=7.4, cvss3_vector=theirs, cvss3_version="3.1"
+    )
     dataset = {
         "meta": {"version": "1.2.3"},
         "project": {"name": "A project"},
@@ -435,6 +450,96 @@ def test_both_files_carry_the_cvss_4_rating_and_the_3_x_rating_beside_it(
     bag = doc["runs"][0]["results"][0]["properties"]
     assert (bag["cvss4_score"], bag["cvss4_vector"]) == (8.7, v4)
     assert (bag["cvss3_score"], bag["cvss3_vector"]) == (7.4, theirs)
+    assert bag["cvss3_version"] == "3.1"
+
+
+def test_both_files_carry_what_a_finding_keeps_of_exploitation(db, make_target, validator) -> None:
+    """SC3, SC4: the EPSS score as of its day with the model that made it,
+    and the day CISA added the CVE with the catalogue that was read. A
+    finding that keeps none says so with an empty value, never a zero."""
+    from datetime import date
+
+    target = make_target(ready=True)
+    f = _finding(db, target, cve="CVE-2021-44228")
+    plain = sarif.build([f], {target.id: target})
+    assert _problems(validator, plain) == []
+    bag = plain["runs"][0]["results"][0]["properties"]
+    assert bag["epss"] is None and bag["knownExploited"] is False
+    assert (
+        bag["knownExploitedAddedOn"],
+        bag["knownExploitedCatalogVersion"],
+        bag["knownExploitedCatalogDate"],
+    ) == ("", "", "")
+
+    f.known_exploited = True
+    f.kev_added_on, f.kev_catalog_version = date(2021, 12, 10), "2026.11.27"
+    f.kev_catalog_date = date(2026, 11, 27)
+    f.epss_score, f.epss_percentile = 0.99999, 1.0
+    f.epss_scored_on, f.epss_model_version = date(2026, 11, 27), "v2026.06.15"
+    doc = sarif.build([f], {target.id: target})
+    assert _problems(validator, doc) == []
+    bag = doc["runs"][0]["results"][0]["properties"]
+    assert bag["epss"] == {
+        "score": 0.99999,
+        "percentile": 1.0,
+        "scoredOn": "2026-11-27",
+        "modelVersion": "v2026.06.15",
+    }
+    assert (
+        bag["knownExploited"],
+        bag["knownExploitedAddedOn"],
+        bag["knownExploitedCatalogVersion"],
+        bag["knownExploitedCatalogDate"],
+    ) == (True, "2021-12-10", "2026.11.27", "2026-11-27")
+
+    kept = {
+        "known": True,
+        "cve": "CVE-2021-44228",
+        "score": 0.99999,
+        "percentile": 1.0,
+        "scored_on": "2026-11-27",
+        "model_version": "v2026.06.15",
+        "age_days": 15,
+        "stale": False,
+        # What the feed says on the day of the report is not the finding's
+        # own: the property bag carries the kept score only.
+        "now": {"cve": "CVE-2021-44228", "score": 0.5, "percentile": 0.9},
+    }
+    row = _dataset_finding(
+        f,
+        [],
+        cve="CVE-2021-44228",
+        known_exploited=True,
+        known_exploited_added_on="2021-12-10",
+        known_exploited_catalog_version="2026.11.27",
+        known_exploited_catalog_date="2026-11-27",
+        epss=kept,
+    )
+    bare = _dataset_finding(f, [], cve="CVE-2099-0001", epss={"known": False, "now": None})
+    dataset = {
+        "meta": {"version": "1.2.3"},
+        "project": {"name": "A project"},
+        "findings": [row, bare],
+        "leads": [],
+        "standards": [],
+    }
+    doc = json.loads(machine.sarif_bytes(dataset))
+    assert _problems(validator, doc) == []
+    bag, none = (r["properties"] for r in doc["runs"][0]["results"])
+    assert bag["epss"] == {
+        "score": 0.99999,
+        "percentile": 1.0,
+        "scored_on": "2026-11-27",
+        "model_version": "v2026.06.15",
+    }
+    assert (
+        bag["known_exploited"],
+        bag["known_exploited_added_on"],
+        bag["known_exploited_catalog_version"],
+        bag["known_exploited_catalog_date"],
+    ) == (True, "2021-12-10", "2026.11.27", "2026-11-27")
+    assert none["epss"] is None and none["known_exploited"] is False
+    assert none["known_exploited_added_on"] == ""
 
 
 def test_the_exports_a_person_downloads_are_valid(

@@ -17,7 +17,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
-from app.reporting.i18n import sev_label, status_label, t
+from app.reporting.i18n import cvss3_version, sev_label, status_label, t
 from app.reporting.textsafe import clean, defuse_formula
 from app.reporting.theme import (
     DARK_LINE,
@@ -52,6 +52,12 @@ _COLS = [
     ("col.assignee", "assignee"),
     ("col.confidence", "confidence"),
     ("col.compliance", "compliance_text"),
+    # Added after the columns a reader may already take by position: the 4.0
+    # vector behind the score, and the other rating with its version.
+    ("col.cvss4_vector", "cvss4_vector"),
+    ("col.cvss3_version", "cvss3_version"),
+    ("col.cvss3_score", "cvss3_score"),
+    ("col.cvss3_vector", "cvss3_vector"),
 ]
 
 # RiftScope priority -> Jira priority name.
@@ -67,6 +73,11 @@ def _cell(f: dict, key: str, lang: str) -> str:
         return (f["priority"] or "").upper()
     if key == "cvss4_score":
         return f"{f['cvss4_score']:.1f}" if f["cvss4_score"] else ""
+    if key == "cvss3_score":
+        return f"{f['cvss3_score']:.1f}" if f.get("cvss3_score") else ""
+    if key == "cvss3_version":
+        # Said only where there is such a rating.
+        return cvss3_version(f) if f.get("cvss3_score") or f.get("cvss3_vector") else ""
     val = f.get(key)
     return "" if val is None else clean(str(val))
 
@@ -93,10 +104,11 @@ def csv_bytes(dataset: dict, lang: str) -> bytes:
 
 _SANS = "Calibri"  # a workbook cannot embed the brand typeface
 _MONO = "Consolas"
-_MONO_KEYS = {"id", "cwe", "cve", "target_hostname", "endpoint"}
+_MONO_KEYS = {"id", "cwe", "cve", "target_hostname", "endpoint", "cvss4_vector", "cvss3_vector"}
+_RIGHT_KEYS = {"cvss4_score", "cvss3_score"}
 _WRAP_KEYS = {"title", "owasp_category", "compliance_text"}
 _BADGE_KEYS = {"severity", "priority"}
-_WIDTHS = [14, 46, 14, 11, 18, 11, 11, 16, 24, 24, 28, 18, 12, 36]
+_WIDTHS = [14, 46, 14, 11, 18, 11, 11, 16, 24, 24, 28, 18, 12, 36, 62, 11, 11, 46]
 _LINE_PT = 13.0  # one line of Calibri 10
 _TEXT_FORMAT = "@"
 # Old Excel shows a Text-format cell longer than this as "####".
@@ -217,7 +229,7 @@ def _style_finding_cell(c: Any, key: str, f: dict) -> None:
             fill = STATUS[group][2]  # the light tint; the text stays dark
     if key in _BADGE_KEYS:
         bold, horizontal = True, "center"
-    elif key == "cvss4_score":
+    elif key in _RIGHT_KEYS:
         horizontal = "right"
     if fill:
         c.fill = _fill(fill)
@@ -230,7 +242,8 @@ def _findings_sheet(ws: Any, findings: list[dict], lang: str) -> None:
     ws.title = "Findings"
     ws.sheet_properties.tabColor = hex_argb(LIME)
 
-    _header_row(ws, 1, 1, _header_cols(lang), right={5})
+    right = {i for i, (_, key) in enumerate(_COLS) if key in _RIGHT_KEYS}
+    _header_row(ws, 1, 1, _header_cols(lang), right=right)
     ws.row_dimensions[1].height = 26
 
     keys = [key for _, key in _COLS]

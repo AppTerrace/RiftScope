@@ -524,9 +524,13 @@ def test_a_report_without_mappings_has_no_compliance_section(db, make_user, make
 
 def test_the_tracker_has_a_compliance_column(mapped) -> None:
     lines = tracker.csv_bytes(mapped, "en").decode("utf-8-sig").splitlines()
-    assert lines[0].split(",")[-1] == "Compliance"
-    assert any(line.endswith("PCI DSS 6.2.4 · ISO 27001 A.8.28 · ASVS V5.3") for line in lines[1:])
-    assert tracker.csv_bytes(mapped, "id").decode("utf-8-sig").splitlines()[0].endswith("Kepatuhan")
+    # (The vectors' columns stand after it: tests/test_tracker_workbook.py.)
+    at = lines[0].split(",").index("Compliance")
+    assert at == 13
+    assert any("PCI DSS 6.2.4 · ISO 27001 A.8.28 · ASVS V5.3" in line for line in lines[1:])
+    assert tracker.csv_bytes(mapped, "id").decode("utf-8-sig").splitlines()[0].split(",")[at] == (
+        "Kepatuhan"
+    )
     assert tracker.xlsx_bytes(mapped, "en")[:2] == b"PK"
 
 

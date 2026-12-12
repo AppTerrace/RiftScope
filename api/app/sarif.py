@@ -362,12 +362,31 @@ def build(
                 # observed by a scan or a build ("" for a finding that was).
                 "feedMatchedAt": f.feed_matched_at.isoformat() if f.feed_matched_at else "",
                 "security-severity": f"{_score(f):.1f}",
-                # Both ratings on record: 4.0, and 3.x beside it (a
-                # person's, where one was given).
+                # Both ratings on record: 4.0, and beside it a person's 3.1
+                # where one was given, else what the finding's source gave,
+                # with the CVSS version that rating is in.
                 "cvss4Score": f.cvss4_score,
                 "cvss4Vector": f.cvss4_vector or "",
                 "cvss3Score": f.cvss3_shown_score,
-                "cvss3Vector": f.person_cvss3_vector or f.cvss_vector or "",
+                "cvss3Vector": f.cvss3_shown_vector or "",
+                "cvss3Version": f.cvss3_shown_version or "",
+                # What the finding keeps of exploitation
+                # (app/exploitation.py): CISA's catalogue, and EPSS as of
+                # the day its score is of.
+                "knownExploited": bool(f.known_exploited),
+                "knownExploitedAddedOn": f.kev_added_on.isoformat() if f.kev_added_on else "",
+                "knownExploitedCatalogVersion": f.kev_catalog_version or "",
+                "knownExploitedCatalogDate": (
+                    f.kev_catalog_date.isoformat() if f.kev_catalog_date else ""
+                ),
+                "epss": {
+                    "score": f.epss_score,
+                    "percentile": f.epss_percentile,
+                    "scoredOn": f.epss_scored_on.isoformat() if f.epss_scored_on else "",
+                    "modelVersion": f.epss_model_version or "",
+                }
+                if f.epss_score is not None and f.epss_percentile is not None
+                else None,
             },
         }
         if public_url:

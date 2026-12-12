@@ -98,6 +98,21 @@ built before versions were released is in `README.md`, *Build phases*.
   it before, where neither 1.0 nor 1.1 listed it, so an export with a
   scored finding did not pass its own schema; 1.2 lists it
   (`docs/report-export.md`).
+- **The tracker export carries the CVSS vectors, and SARIF says what a
+  finding keeps of EPSS and CISA's catalogue.** The tracker's CSV and
+  XLSX gain four columns after the ones they had (so a sheet that reads
+  columns by position still finds them): "CVSS 4.0 vector", and "Other
+  CVSS: version", "Other CVSS: score" and "Other CVSS: vector" for the
+  rating a finding carries beside its 4.0 one (a tester's 3.1, or what
+  its engine or an imported file gave, in the version that vector is
+  written in). Both SARIF files gain, in each result's property bag,
+  that rating's CVSS version, the known-exploited mark with the day CISA
+  added the CVE and the catalogue version and release day, and the EPSS
+  score the finding keeps with its percentile, its day and the model
+  version (`cvss3Version`, `knownExploited…`, `epss` in the findings'
+  file; the same in snake case in a report's file). A finding that keeps
+  no score has `epss` null, never a zero
+  (`docs/adr/0022-report-exports.md`, part 6).
 - **CVSS scores are held to FIRST's published examples.** The three
   places that put a CVSS number on a finding (the 4.0 rating, a tester's
   3.1 rating, and an engine's or an imported vector) are now tested

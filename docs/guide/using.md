@@ -452,8 +452,8 @@ and by an import. So the score shown is the one the finding was rated with,
 with its day and the version of the EPSS model, and the mark carries the day
 CISA added the CVE and the catalogue version that was read. Where the feed
 in use says something else today, that value stands beside it as "now". The
-technical report prints the same beside the CVE, and the JSON export
-carries it.
+technical report prints the same beside the CVE, and the JSON and SARIF
+exports carry it.
 
 **More → Remove** takes a finding a person wrote out of the lists and the
 reports. A Lead or an Admin does it, signed in, with a reason that the audit

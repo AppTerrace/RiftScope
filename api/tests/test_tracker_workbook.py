@@ -5,6 +5,7 @@ Pure unit tests over hand-made datasets; no database.
 
 from __future__ import annotations
 
+import csv
 import io
 import uuid
 
@@ -129,6 +130,11 @@ def test_header_row_is_styled_frozen_and_filtered() -> None:
         "Assignee",
         "Confidence",
         "Compliance",
+        # After the columns a reader may take by position (D4a, D4b).
+        "CVSS 4.0 vector",
+        "Other CVSS: version",
+        "Other CVSS: score",
+        "Other CVSS: vector",
     ]
     for c in ws[1]:
         assert c.fill.fill_type == "solid" and _fill(c) == hex_argb(INK)
@@ -138,7 +144,7 @@ def test_header_row_is_styled_frozen_and_filtered() -> None:
         assert c.border.bottom.color.rgb == hex_argb(LIME)
     assert ws.row_dimensions[1].height > ws.sheet_format.defaultRowHeight
     assert ws.freeze_panes == "A2"
-    assert ws.auto_filter.ref == "A1:N3"
+    assert ws.auto_filter.ref == "A1:R3"
     assert ws.print_title_rows == "$1:$1"
 
 
@@ -205,6 +211,60 @@ def test_fonts_alignment_and_row_height() -> None:
     assert ws.column_dimensions["B"].width > ws.column_dimensions["A"].width
 
 
+def test_the_tracker_carries_both_vectors_and_the_version_of_the_other_rating() -> None:
+    """D4a, D4b: the 4.0 vector behind the score, and the rating beside it
+    with the CVSS version it is in: a tester's 3.1, an engine's 3.0, a 2.0
+    vector an import gave. Never a version for a rating that is not there."""
+    v4 = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N"
+    v31 = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+    v30 = "CVSS:3.0/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+    v2 = "AV:N/AC:L/Au:N/C:P/I:P/A:P"
+    findings = [
+        _finding(cvss4_vector=v4, cvss3_score=9.1, cvss3_vector=v31, cvss3_version="3.1"),
+        _finding(cvss4_vector=v4, cvss3_score=6.1, cvss3_vector=v30, cvss3_version="3.0"),
+        _finding(cvss4_vector=v4, cvss3_score=7.5, cvss3_vector=v2, cvss3_version="2.0"),
+        # A dataset from before the version was carried: read from the vector.
+        _finding(cvss4_vector=v4, cvss3_score=6.1, cvss3_vector=v30, cvss3_by_person=False),
+        _finding(cvss4_vector="", cvss3_score=0.0, cvss3_vector="", cvss3_version=""),
+        _finding(),
+    ]
+    want = [
+        (v4, "3.1", "9.1", v31),
+        (v4, "3.0", "6.1", v30),
+        (v4, "2.0", "7.5", v2),
+        (v4, "3.0", "6.1", v30),
+        ("", "", "", ""),
+        ("", "", "", ""),
+    ]
+    text = tracker.csv_bytes({"findings": findings}, "en").decode("utf-8-sig")
+    rows = list(csv.reader(io.StringIO(text)))
+    assert rows[0][-4:] == [
+        "CVSS 4.0 vector",
+        "Other CVSS: version",
+        "Other CVSS: score",
+        "Other CVSS: vector",
+    ]
+    assert [tuple(r[-4:]) for r in rows[1:]] == want
+    head = tracker.csv_bytes({"findings": []}, "id").decode("utf-8-sig").splitlines()[0]
+    assert head.split(",")[-4:] == [
+        "Vektor CVSS 4.0",
+        "CVSS lain: versi",
+        "CVSS lain: skor",
+        "CVSS lain: vektor",
+    ]
+    ws = _load({"findings": findings}).active
+    keys = ("cvss4_vector", "cvss3_version", "cvss3_score", "cvss3_vector")
+    got = [tuple(ws.cell(row=r, column=_col(k)).value or "" for k in keys) for r in range(2, 8)]
+    assert got == want
+    # Vectors in the fixed-width face, the score to the right; all text cells.
+    assert ws.cell(row=2, column=_col("cvss4_vector")).font.name == "Consolas"
+    assert ws.cell(row=2, column=_col("cvss3_vector")).font.name == "Consolas"
+    assert ws.cell(row=2, column=_col("cvss3_score")).alignment.horizontal == "right"
+    assert ws.cell(row=1, column=_col("cvss3_score")).alignment.horizontal == "right"
+    assert ws.cell(row=2, column=_col("cvss3_score")).data_type == "s"
+    assert len(tracker._WIDTHS) == len(tracker._COLS)
+
+
 def test_cvss_stays_text_and_gets_a_banded_tint() -> None:
     findings = [_finding(cvss4_score=9.3), _finding(cvss4_score=0.0), _finding(cvss4_score=10.0)]
     ws = _load({"findings": findings}).active
@@ -246,7 +306,7 @@ def test_empty_and_findings_only_datasets_work() -> None:
     assert wb.sheetnames == ["Findings"]
     ws = wb.active
     assert ws.max_row == 1 and ws.cell(row=1, column=2).value == "Title"
-    assert ws.freeze_panes == "A2" and ws.auto_filter.ref == "A1:N1"
+    assert ws.freeze_panes == "A2" and ws.auto_filter.ref == "A1:R1"
     assert not list(ws.conditional_formatting)
 
     wb = _load({"findings": [_finding(title="Only a finding")]})

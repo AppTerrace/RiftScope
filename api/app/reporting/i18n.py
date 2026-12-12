@@ -309,6 +309,13 @@ _STRINGS: dict[str, dict[str, str]] = {
     "col.priority": {"en": "Priority", "id": "Prioritas"},
     "col.status": {"en": "Status", "id": "Status"},
     "col.cvss": {"en": "CVSS 4.0", "id": "CVSS 4.0"},
+    # The tracker's last columns: the 4.0 vector, and the rating a finding
+    # carries beside it (a tester's 3.1, or what its source gave) with the
+    # CVSS version that rating is in.
+    "col.cvss4_vector": {"en": "CVSS 4.0 vector", "id": "Vektor CVSS 4.0"},
+    "col.cvss3_version": {"en": "Other CVSS: version", "id": "CVSS lain: versi"},
+    "col.cvss3_score": {"en": "Other CVSS: score", "id": "CVSS lain: skor"},
+    "col.cvss3_vector": {"en": "Other CVSS: vector", "id": "CVSS lain: vektor"},
     "col.cwe": {"en": "CWE", "id": "CWE"},
     "col.cve": {"en": "CVE", "id": "CVE"},
     "col.owasp": {"en": "OWASP", "id": "OWASP"},
@@ -1456,18 +1463,25 @@ def epss_text(f: dict, lang: str, fmt_date) -> str:
     return lead + of + text + said
 
 
+def cvss3_version(f: dict) -> str:
+    """The CVSS version of the rating a finding carries beside its 4.0 one,
+    as the dataset says it; read from the vector for a dataset from before
+    the version was carried."""
+    version = f.get("cvss3_version")
+    if version is None:
+        by_person = f.get("cvss3_by_person")
+        version = "3.1" if by_person else cvss_version.declared(f.get("cvss3_vector"))
+    return str(version)
+
+
 def cvss3_label(f: dict, lang: str) -> str:
     """How a report names the rating a finding carries beside its 4.0 one: by
     the CVSS version the rating is in ("CVSS 3.1", "CVSS 3.0"), never "3.x"
     for a vector of another version. One a source gave in 2.0 or 4.0 is said
     to be the source's, so it is not read as the product's own 4.0 rating."""
-    version = f.get("cvss3_version")
-    if version is None:
-        # A dataset from before the version was carried.
-        by_person = f.get("cvss3_by_person")
-        version = "3.1" if by_person else cvss_version.declared(f.get("cvss3_vector"))
-    name = cvss_version.label(str(version))
-    if version and not str(version).startswith("3."):
+    version = cvss3_version(f)
+    name = cvss_version.label(version)
+    if version and not version.startswith("3."):
         return t(lang, "fld.cvss_as_given", label=name)
     return name
 
