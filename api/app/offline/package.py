@@ -39,7 +39,7 @@ from app.offline.bundle import (
     MAX_CONTENT_ENTRIES,
     MAX_MANIFEST_BYTES,
     MAX_SIGNATURE_BYTES,
-    BadSignature,
+    REVOCATIONS,
     BundleError,
     ContentTampered,
     InvalidBundle,
@@ -49,6 +49,8 @@ from app.offline.bundle import (
     _member_name,
     _read_small,
     _safe_content_path,
+    check_expiry,
+    signed_by,
 )
 
 BUNDLE_FORMAT = "riftbundle/2"
@@ -234,7 +236,12 @@ def check_index(index: object) -> dict[str, dict]:
             or not isinstance(r.get("reason", ""), str)
         ):
             raise InvalidBundle("Bundle index lists a malformed revocation")
-    if not packages and not revocations:
+    # The vendor's list of revoked keys and withdrawn licenses
+    # (app/offline/hierarchy.py). A bundle may carry that and nothing else.
+    trust_list = index.get(REVOCATIONS)
+    if trust_list is not None and not isinstance(trust_list, dict):
+        raise InvalidBundle("Bundle index carries a revocation list that cannot be read")
+    if not packages and not revocations and trust_list is None:
         raise InvalidBundle("Bundle index lists no package and no revocation")
     return listed
 
@@ -246,6 +253,7 @@ class Verified:
     document: dict
     content_dir: str
     _root: str
+    signed_by: str = ""  # the id of the key whose signature verified
 
     def close(self) -> None:
         # An empty root is a directory the caller owns (``_verify_dir``).
@@ -261,12 +269,13 @@ class Verified:
 
 def _verify(
     path: str,
-    public_key_pem: bytes,
+    public_key_pem: bytes | signing.Check,
     *,
     document: str,
     prefix: str,
     check: Callable[[object], dict[str, dict]],
     what: str,
+    today: date | None = None,
 ) -> Verified:
     """Verify a signed archive (see the module docstring) and extract what its
     signed document lists. Raises BundleError on any failure."""
@@ -289,13 +298,15 @@ def _verify(
                         )
                     head[name] = _read_small(tar, member, caps[name], name)
                 body, sig = head[f"{document}.json"], head[f"{document}.sig"]
-                if not signing.verify(public_key_pem, body, sig):
-                    raise BadSignature(f"{what} signature does not verify against the trusted key")
+                signer_id = signed_by(public_key_pem, body, sig, what)
                 try:
                     doc = json.loads(body)
                 except (json.JSONDecodeError, ValueError, RecursionError) as e:
                     raise InvalidBundle(f"{what} {document} is not valid JSON") from e
                 entries = check(doc)
+                if document == "index":
+                    made = datetime.fromisoformat(doc["created_at"]).date()
+                    check_expiry(doc, made, today, what)
                 declared = sum(int(c["size"]) for c in entries.values())
                 reader.allow(declared + (len(entries) + 16) * _PER_MEMBER_SLACK + _FRAMING_SLACK)
                 _extract_listed(tar, entries, content_dir, prefix)
@@ -308,19 +319,29 @@ def _verify(
     except BaseException:
         shutil.rmtree(root, ignore_errors=True)
         raise
-    return Verified(document=doc, content_dir=content_dir, _root=root)
+    return Verified(document=doc, content_dir=content_dir, _root=root, signed_by=signer_id)
 
 
-def verify_bundle(path: str, public_key_pem: bytes) -> Verified:
+def verify_bundle(
+    path: str, public_key_pem: bytes | signing.Check, today: date | None = None
+) -> Verified:
     """Verify a v2 bundle's index and extract the packages it lists, each held
-    to its size and hash. The packages are not verified yet: each carries its
-    own signature (``verify_package``)."""
+    to its size and hash. A bundle past its ``not_after`` is refused before
+    anything is extracted (``today`` is the day that is judged against). The
+    packages are not verified yet: each carries its own signature
+    (``verify_package``)."""
     return _verify(
-        path, public_key_pem, document="index", prefix="packages", check=check_index, what="Bundle"
+        path,
+        public_key_pem,
+        document="index",
+        prefix="packages",
+        check=check_index,
+        what="Bundle",
+        today=today,
     )
 
 
-def verify_package(path: str, public_key_pem: bytes) -> Verified:
+def verify_package(path: str, public_key_pem: bytes | signing.Check) -> Verified:
     """Verify one definition package and extract its content. ``path`` is the
     ``.riftdef`` file, or a directory a delta reconstructed
     (``offline/delta.py``): the same signature and the same per-file checks
@@ -337,7 +358,7 @@ def verify_package(path: str, public_key_pem: bytes) -> Verified:
     )
 
 
-def _verify_dir(path: str, public_key_pem: bytes) -> Verified:
+def _verify_dir(path: str, public_key_pem: bytes | signing.Check) -> Verified:
     """Verify a package laid out as files — ``manifest.json``,
     ``manifest.sig`` and ``content/<path>`` — as applying a delta leaves one.
     Exactly the checks the archive verifier makes: the signature over the
@@ -358,8 +379,7 @@ def _verify_dir(path: str, public_key_pem: bytes) -> Verified:
 
     body = _small("manifest.json", MAX_MANIFEST_BYTES)
     sig = _small("manifest.sig", MAX_SIGNATURE_BYTES)
-    if not signing.verify(public_key_pem, body, sig):
-        raise BadSignature("Package signature does not verify against the trusted key")
+    signer_id = signed_by(public_key_pem, body, sig, "Package")
     try:
         doc = json.loads(body)
     except (json.JSONDecodeError, ValueError, RecursionError) as e:
@@ -388,4 +408,4 @@ def _verify_dir(path: str, public_key_pem: bytes) -> Verified:
             rel = os.path.relpath(full, content_dir).replace(os.sep, "/")
             if os.path.islink(full) or (name in files and rel not in entries):
                 raise ContentTampered(f"Package holds {rel}, which its manifest does not list")
-    return Verified(document=doc, content_dir=content_dir, _root="")
+    return Verified(document=doc, content_dir=content_dir, _root="", signed_by=signer_id)

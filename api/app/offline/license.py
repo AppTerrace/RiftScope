@@ -109,6 +109,8 @@ class LicenseStatus:
     # The signature did not verify against the key it was checked with (another
     # trusted key may still verify it).
     bad_signature: bool = False
+    # The id of the key whose signature verified ("" when none did).
+    signed_by: str = ""
 
     @property
     def allows_mutations(self) -> bool:
@@ -120,14 +122,19 @@ def _canon(obj: dict) -> bytes:
 
 
 def issue(lic: License, signer: signing.Signer) -> bytes:
-    """Vendor-side: produce a signed .riftlicense file."""
+    """Vendor-side: produce a signed .riftlicense file. A role key's
+    certificate goes in the wrapper beside its signature
+    (app/offline/hierarchy.py); a build from before role keys reads past it
+    and refuses the license, as it would any key it does not know."""
     payload = _canon(lic.payload())
     signature = signer.sign(payload)
-    wrapper = {
+    wrapper: dict = {
         "payload": payload.decode("utf-8"),
         "signature": base64.b64encode(signature).decode("ascii"),
         "key_id": signer.key_id(),
     }
+    if signer.certificate is not None:
+        wrapper["certificate"] = signer.certificate
     return json.dumps(wrapper, indent=2).encode("utf-8")
 
 
@@ -234,11 +241,16 @@ def _grace_end(expires: date, grace_days: int) -> date:
 
 def verify(
     data: bytes,
-    public_key_pem: bytes,
+    public_key_pem: bytes | signing.Check,
     today: date | None = None,
     installation_id: str | None = None,
 ) -> LicenseStatus:
     """Verify a license's signature and compute its state (valid/grace/expired).
+
+    ``public_key_pem`` is one public key, whose own signature the license must
+    carry, or a check that knows every key the installation trusts, the role
+    keys a root endorsed and what the vendor has revoked
+    (app/offline/hierarchy.py).
 
     ``today`` is the date expiry is judged against. The running service passes
     the later of the wall clock and the latest date it has ever observed (see
@@ -263,14 +275,39 @@ def verify(
     except (binascii.Error, ValueError):
         return _invalid("License file is malformed")
 
-    if not signing.verify(public_key_pem, payload_str.encode("utf-8"), signature):
-        status = _invalid("License signature does not verify against the trusted vendor key")
+    not_trusted = "License signature does not verify against the trusted vendor key"
+    if isinstance(public_key_pem, bytes):
+        ok = signing.verify(public_key_pem, payload_str.encode("utf-8"), signature)
+        signed_by, refusal = (signing.key_id(public_key_pem) if ok else ""), not_trusted
+    else:
+        hint = wrapper.get("key_id")
+        try:
+            signed_by = public_key_pem(
+                payload_str.encode("utf-8"),
+                signature,
+                wrapper.get("certificate"),
+                hint if isinstance(hint, str) else None,
+            )
+        except signing.SignatureRefused as e:
+            signed_by = ""
+            refusal = not_trusted if e.code == "signature" else f"This license {e.reason}"
+    if not signed_by:
+        status = _invalid(refusal)
         status.bad_signature = True
         return status
     try:
         lic = _parse_payload(payload_str)
     except (ValueError, TypeError):
-        return _invalid("License payload is invalid")
+        status = _invalid("License payload is invalid")
+        status.signed_by = signed_by
+        return status
+    status = _state(lic, today, installation_id)
+    status.signed_by = signed_by
+    return status
+
+
+def _state(lic: License, today: date, installation_id: str | None) -> LicenseStatus:
+    """Where a license whose signature verified stands on ``today``."""
     if lic.instance and installation_id and lic.instance != installation_id:
         return LicenseStatus(
             LicenseState.INVALID,

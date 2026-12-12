@@ -333,6 +333,37 @@ A license or bundle verifies against a **trusted vendor key**
 With no trusted key nothing verifies, and the install runs as Community. A license is
 tried against each trusted key, the one its `key_id` names first.
 
+A trusted vendor key is a **root**. Its own signature is accepted on anything, as it
+always was. Since `docs/adr/0024-update-and-license-trust.md` a root can also hand
+part of its work to other keys, and take things back
+(`api/app/offline/hierarchy.py`):
+
+- **Role keys.** A root signs a certificate for a key: `{"certificate": "<canonical
+  JSON>", "signature": "<base64>", "key_id": "<the root's>"}`, where the JSON holds
+  `format` (`riftcert/1`), `key_id`, `public_key` (PEM), `roles` (from `license`,
+  `bundle`, `package`, `catalog`, `release`), `issued_at` and optionally `not_after`.
+  The root signs the bytes `riftscope:riftcert/1\n` followed by that JSON. A license
+  or catalog signed by a role key carries the certificate as `certificate` in its
+  wrapper. An archive signed by one holds, as its `.sig` file, `{"format": "riftsig/1",
+  "signature": "<base64>", "certificate": {…}}` in place of the bare signature. A role
+  key is accepted for the roles its certificate names and for nothing else.
+- **Revocation.** A root signs a list: `{"list": "<canonical JSON>", "signature":
+  "<base64>", "key_id": "<the root's>"}`, where the JSON holds `format`
+  (`riftrevocations/1`), `sequence`, `issued_at`, `keys` (`key_id`, `reason`) and
+  `licenses` (`license_id`, `reason`), and the signed bytes start with
+  `riftscope:riftrevocations/1\n`. A bundle carries the current list as
+  `trust_revocations` in its v1 manifest or v2 index. The installation keeps every
+  list it has seen under `<offline data>/trust/`. A revoked key signs nothing that is
+  accepted, a license in use included. A withdrawn license runs as Community, like an
+  expired one. `python -m app.offline.hierarchy status` prints what an installation
+  trusts and has revoked; `… take <file>` takes a list sent as a file of its own.
+- **Bundle expiry.** A v1 manifest or v2 index may carry `not_after` (ISO date). An
+  installation refuses the bundle after that day, judged against the latest day it
+  has seen.
+
+Builds from before that record read past `not_after` and `trust_revocations` and
+refuse anything a role key signed.
+
 ### 8.4 API
 
 **RiftScope**

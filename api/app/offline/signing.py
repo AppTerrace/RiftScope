@@ -9,9 +9,12 @@ key never leaves the device.
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from typing import Protocol
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -26,7 +29,15 @@ def key_id(public_key_pem: bytes) -> str:
     return hashlib.sha256(public_key_pem).hexdigest()[:16]
 
 
+SIGNATURE_FORMAT = "riftsig/1"
+SIGNATURE_BYTES = 64  # an Ed25519 signature
+
+
 class Signer(ABC):
+    # The certificate a root key issued for this key, when it is a role key
+    # (app/offline/hierarchy.py). None for a key that is trusted as it is.
+    certificate: dict | None = None
+
     @abstractmethod
     def sign(self, data: bytes) -> bytes: ...
 
@@ -35,6 +46,50 @@ class Signer(ABC):
 
     def key_id(self) -> str:
         return key_id(self.public_key_pem())
+
+    def seal(self, data: bytes) -> bytes:
+        """What goes in a ``.sig`` file. The bare signature for a key that is
+        trusted as it is, which is what every build has always read. A role
+        key's signature travels with its certificate, in an envelope."""
+        signature = self.sign(data)
+        if self.certificate is None:
+            return signature
+        return json.dumps(
+            {
+                "format": SIGNATURE_FORMAT,
+                "signature": base64.b64encode(signature).decode("ascii"),
+                "certificate": self.certificate,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+
+class SignatureRefused(Exception):
+    """A signature was not accepted. ``code`` says why: ``signature`` (no
+    trusted key made it), ``revoked``, ``role``, or ``certificate``. ``reason``
+    completes a sentence that starts with what was signed ("… was signed
+    with key X, which the vendor revoked")."""
+
+    def __init__(self, code: str, reason: str) -> None:
+        super().__init__(reason)
+        self.code = code
+        self.reason = reason
+
+
+class Check(Protocol):
+    """Decides whether a signature is one to accept, and answers with the id
+    of the key that made it. Raises SignatureRefused. ``certificate`` and
+    ``hint`` are what the signed document's wrapper says of its key, when it
+    has a wrapper; nothing is believed of them until it verifies."""
+
+    def __call__(
+        self,
+        data: bytes,
+        signature: bytes,
+        certificate: object = None,
+        hint: str | None = None,
+    ) -> str: ...
 
 
 class LocalSigner(Signer):

@@ -20,6 +20,21 @@ built before versions were released is in `README.md`, *Build phases*.
   carries the three keys too and is therefore written in schema version
   1.1; the 1.0 schema files still ship, unchanged
   (`docs/report-export.md`, *The versions so far*).
+- **The vendor can revoke a signing key and withdraw a license, and a
+  bundle can have a last day.** A bundle may now carry the vendor's
+  revocation list. Once an installation has imported it, nothing signed
+  with a revoked key is accepted any more (bundles, packages, licenses,
+  the license in use included), and a withdrawn license runs as
+  Community with everything still readable, as an expired one does. A
+  bundle may carry a last day of import; after it the bundle is refused,
+  also when the clock was set back. The vendor's key can endorse other
+  keys for one job each (licenses, bundles, packages, the catalog), so
+  the key that signs definitions cannot issue a license. **System →
+  Licensing & Offline** data (`GET /api/system/offline`) lists revoked
+  keys and withdrawn licenses; `python -m app.offline.hierarchy status`
+  prints the same on the server. Nothing to do on upgrade: licenses and
+  bundles signed as before verify as before, and nothing is revoked
+  until the vendor sends a list (`docs/adr/0024-update-and-license-trust.md`).
 - **The JSON export of a report has a published schema.** A report
   generated as JSON now says which schema it follows and in which version
   (`meta.schema`, `meta.schema_version`), and the schemas come with the

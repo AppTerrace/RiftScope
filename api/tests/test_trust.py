@@ -238,4 +238,8 @@ def test_the_status_says_where_trust_comes_from(client, make_user, login) -> Non
     login(make_user(Role.ADMIN))
     status = client.get("/api/system/offline").json()
     assert status["dev_vendor_key"] is True  # asked for by the test environment
-    assert status["vendor_keys"] == [{"key_id": _dev_signer().key_id(), "source": "development"}]
+    assert status["vendor_keys"] == [
+        {"key_id": _dev_signer().key_id(), "source": "development", "revoked": False}
+    ]
+    # No revocation list has reached this installation (app/offline/hierarchy.py).
+    assert status["revocation_list"] == 0 and status["revoked_keys"] == []

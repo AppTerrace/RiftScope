@@ -75,7 +75,7 @@ def package(
         "key_id": signer.key_id(),
     }
     body = canonical(manifest)
-    entries = [("manifest.json", body), ("manifest.sig", signer.sign(body))]
+    entries = [("manifest.json", body), ("manifest.sig", signer.seal(body))]
     entries += [(f"content/{p}", blobs[p]) for p in sorted(blobs)]
     return targz(entries)
 
@@ -91,8 +91,12 @@ def bundle(
     license_id: str = "RS-TEST",
     revocations: list[dict] | None = None,
     signer: signing.Signer | None = None,
+    not_after: str | None = None,
+    trust_revocations: dict | None = None,
 ) -> bytes:
-    """A signed v2 bundle of ``packages``, as ``riftdefs.bundle.build_v2`` makes one."""
+    """A signed v2 bundle of ``packages``, as ``riftdefs.bundle.build_v2`` makes one.
+    ``not_after`` is its last day of import; ``trust_revocations`` the vendor's
+    signed list of revoked keys and withdrawn licenses (app/offline/hierarchy.py)."""
     signer = signer or dev_signer()
     listed = []
     for data in packages:
@@ -120,8 +124,12 @@ def bundle(
         "revocations": revocations or [],
         "key_id": signer.key_id(),
     }
+    if not_after is not None:
+        index["not_after"] = not_after
+    if trust_revocations is not None:
+        index["trust_revocations"] = trust_revocations
     body = canonical(index)
-    entries = [("index.json", body), ("index.sig", signer.sign(body))]
+    entries = [("index.json", body), ("index.sig", signer.seal(body))]
     entries += [(f"packages/{e['file']}", data) for e, data in listed]
     return targz(entries)
 

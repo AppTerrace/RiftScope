@@ -45,7 +45,7 @@ from app import APP_VERSION
 from app.config import get_settings
 from app.models import DefinitionPackage, DefinitionRevocation, User
 from app.offline import bundle as bundle_mod
-from app.offline import defs, signing, trust
+from app.offline import defs, hierarchy, trust
 from app.offline import package as package_mod
 
 log = logging.getLogger("riftscope.definitions")
@@ -218,21 +218,35 @@ def _sha256_file(path: str) -> str:
     return digest.hexdigest()
 
 
-def _with_keys(verify, path: str) -> package_mod.Verified:
-    """``verify(path, pem)`` against each trusted vendor key in turn. The
-    signature is checked before anything is unpacked, so the next key is cheap."""
-    keys = trust.trusted()
-    last: bundle_mod.BundleError | None = None
-    for key in keys:
-        try:
-            return verify(path, key.pem)
-        except bundle_mod.BadSignature as e:
-            last = e
-    if last is None:
+def _no_trusted_key() -> None:
+    if not trust.trusted():
         from app.offline.service import NO_TRUSTED_KEY
 
         raise bundle_mod.BadSignature(NO_TRUSTED_KEY)
-    raise last
+
+
+def _verify_bundle(path: str, today: date) -> package_mod.Verified:
+    """A v2 bundle's index against what this installation trusts for bundles
+    (app/offline/hierarchy.py), and against the bundle's own expiry."""
+    _no_trusted_key()
+    return package_mod.verify_bundle(
+        path, hierarchy.checker(hierarchy.BUNDLE, at=today), today=today
+    )
+
+
+def _verify_package(path: str, today: date | None = None) -> package_mod.Verified:
+    """One package against what this installation trusts for packages. The
+    signature is checked before anything is unpacked."""
+    _no_trusted_key()
+    return package_mod.verify_package(path, hierarchy.checker(hierarchy.PACKAGE, at=today))
+
+
+def _today(db: Session) -> date:
+    """The day expiry is judged against: never earlier than a day this
+    installation has already seen (``service.observe_date``)."""
+    from app.offline import service
+
+    return service.observe_date(db)
 
 
 def _refusal(e: bundle_mod.BundleError) -> tuple[str, str]:
@@ -497,7 +511,7 @@ def _install_one(
     if name not in SUPPORTED:
         return refused("unsupported", _unsupported(name))
     try:
-        verified = _with_keys(package_mod.verify_package, path)
+        verified = _verify_package(path, _today(db))
     except bundle_mod.BundleError as e:
         return refused(*_refusal(e))
     with verified:
@@ -597,12 +611,27 @@ def import_file(db: Session, path: str, actor: User) -> Imported:
             "keeps using the definitions it has",
             "entitlement",
         )
+    from app.offline import service
+
     try:
-        verified = _with_keys(package_mod.verify_bundle, path)
+        verified = _verify_bundle(path, _today(db))
     except bundle_mod.BundleError as e:
         raise ImportRefused(str(e)) from e
     with verified:
         index = verified.document
+        # The vendor's list of revoked keys and withdrawn licenses comes first:
+        # it may withdraw the very license this bundle was built for.
+        try:
+            taken = service.take_revocations(db, index, verified.signed_by, actor, "bundle")
+        except service.OfflineError as e:
+            raise ImportRefused(str(e)) from e
+        if taken is not None and taken.changed:
+            ent = entitlements.current(db)
+            if not ent.has(entitlements.Feature.CONTENT_UPDATES):
+                raise ImportRefused(
+                    f"{ent.message} The revocation list this bundle carried was taken; "
+                    "nothing else in it was installed"
+                )
         if index["license_id"] != ent.license_id:
             mine = (
                 f"this install's license is {ent.license_id}"
@@ -652,9 +681,9 @@ def apply(
 
 
 def manifest_signed(body: bytes, signature: bytes) -> bool:
-    """Whether a trusted vendor key signed this manifest: asked of a delta's
-    manifest before the delta is applied."""
-    return any(signing.verify(key.pem, body, signature) for key in trust.trusted())
+    """Whether a key trusted for packages signed this manifest: asked of a
+    delta's manifest before the delta is applied."""
+    return hierarchy.accepts(hierarchy.PACKAGE, body, signature)
 
 
 def preverify(path: str) -> None:
@@ -663,7 +692,7 @@ def preverify(path: str) -> None:
     bundle_mod.BundleError. The update check runs this on what a delta built,
     so a delta that went wrong falls back to the full download before the
     install step."""
-    with _with_keys(package_mod.verify_package, path):
+    with _verify_package(path):
         pass
 
 

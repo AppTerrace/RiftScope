@@ -2834,6 +2834,19 @@ class ActivationOut(BaseModel):
 class VendorKeyOut(BaseModel):
     key_id: str
     source: str  # built_in | configured | development (app/offline/trust.py)
+    # A revocation list this installation has seen names the key: nothing it
+    # signed is accepted any more (app/offline/hierarchy.py).
+    revoked: bool = False
+
+
+class RoleKeyOut(BaseModel):
+    """A key a vendor key endorsed for some roles, seen here with something it signed."""
+
+    key_id: str
+    roles: list[str]  # license | bundle | package | catalog | release
+    endorsed_by: str
+    not_after: date | None = None
+    revoked: bool = False
 
 
 class UpdateSettingsIn(BaseModel):
@@ -2906,6 +2919,12 @@ class OfflineStatusOut(BaseModel):
     update_mode: Literal["off", "manual", "automatic"] = "off"
     # Hours between automatic checks.
     update_interval_hours: int = 6
+    # The vendor's revocation list (app/offline/hierarchy.py): the number of
+    # the newest one seen here (0: none), and what the lists revoke.
+    revocation_list: int = 0
+    revoked_keys: list[str] = Field(default_factory=list)
+    revoked_licenses: list[str] = Field(default_factory=list)
+    role_keys: list[RoleKeyOut] = Field(default_factory=list)
 
 
 # ── Phase 8: AI layer (propose-only) ─────────────────────────────────────────
