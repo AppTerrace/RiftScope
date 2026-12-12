@@ -831,6 +831,14 @@ first sign-in, and it is refused when it was not used within
   codes still work and every app's codes are refused until the factor is
   reset.
 
+**OpenID Connect.** On when `RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID` and
+`RS_OIDC_CLIENT_SECRET` are set (authorization code flow with PKCE). The
+provider's ID token is taken only when it comes from `RS_OIDC_ISSUER` and
+is for `RS_OIDC_CLIENT_ID`; where it names several audiences, its
+authorized party (`azp`) must be this client. Otherwise the sign-in page
+says *Single sign-on returned an invalid token* and the API's log says
+which of the two was wrong.
+
 **SAML.** RiftScope is the service provider: it sends the browser to the
 provider (HTTP-Redirect) and takes the provider's signed answer posted back
 (HTTP-POST). It is on when the first three are set:

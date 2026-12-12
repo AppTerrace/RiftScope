@@ -48,7 +48,7 @@ def create_session_token(user_id: uuid.UUID, session_version: int, session_id: u
         "iat": now,
         "exp": now + timedelta(minutes=settings.session_ttl_minutes),
     }
-    return keys.sign_note(payload)
+    return keys.sign_note(keys.SESSION_NOTE, payload)
 
 
 def session_issued_at(token: str) -> datetime | None:
@@ -57,7 +57,7 @@ def session_issued_at(token: str) -> datetime | None:
     password or second factor, and at a confirmation (POST /auth/step-up),
     and never renewed otherwise. None for a token that is not ours."""
     try:
-        issued = keys.read_note(token).get("iat")
+        issued = keys.read_note(keys.SESSION_NOTE, token).get("iat")
     except jwt.PyJWTError:
         return None
     if isinstance(issued, int | float):
@@ -66,10 +66,11 @@ def session_issued_at(token: str) -> datetime | None:
 
 
 def decode_session_token(token: str) -> SessionClaims | None:
-    """The claims of a session token of ours, or None. A token from before
-    sessions had records names none and is refused."""
+    """The claims of a session token of ours, or None. A note of another
+    kind is not one (its type and audience say what it is, app/keys.py), nor
+    is a token that does not name its account, its version and its record."""
     try:
-        payload = keys.read_note(token)
+        payload = keys.read_note(keys.SESSION_NOTE, token, require=("sub", "ver", "sid"))
         return SessionClaims(
             uuid.UUID(payload["sub"]), int(payload["ver"]), uuid.UUID(payload["sid"])
         )

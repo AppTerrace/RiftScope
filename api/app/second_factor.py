@@ -50,9 +50,8 @@ PENDING_COOKIE = "rs_second_step"
 PENDING_MINUTES = 5
 # Only the sign-in routes need the note.
 PENDING_PATH = "/api/auth"
-# A note signed for this purpose alone: a session token has no audience and
-# this one has, so neither is ever taken for the other (app/security.py).
-_PENDING_AUDIENCE = "riftscope:second-step"
+# The note is of a kind of its own (app/keys.py, ``SECOND_STEP_NOTE``): its
+# type and its audience say so, and it is never taken for a session.
 
 RECOVERY_CODE_COUNT = 10
 # Letters and digits that cannot be read as one another (no 0/o, 1/l/i).
@@ -267,13 +266,12 @@ def issue_pending(
         # the note as it ends sessions.
         "ver": user.session_version,
         "method": method,
-        "aud": _PENDING_AUDIENCE,
         "iat": now,
         "exp": now + timedelta(minutes=PENDING_MINUTES),
     }
     if link is not None:
         claims["link"] = link
-    token = keys.sign_note(claims)
+    token = keys.sign_note(keys.SECOND_STEP_NOTE, claims)
     response.set_cookie(
         settings.cookie_name(PENDING_COOKIE),
         token,
@@ -292,11 +290,7 @@ def read_pending(request: Request) -> Pending | None:
     if not token or len(token) > 4000:
         return None
     try:
-        payload = keys.read_note(
-            token,
-            audience=_PENDING_AUDIENCE,
-            options={"require": ["exp", "sub", "aud"]},
-        )
+        payload = keys.read_note(keys.SECOND_STEP_NOTE, token, require=("sub", "ver", "method"))
         method = str(payload["method"])
         if method not in METHODS:
             return None

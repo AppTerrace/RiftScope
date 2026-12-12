@@ -1,5 +1,6 @@
 """OpenID Connect SSO (authorization code flow with PKCE)."""
 
+import logging
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlencode
@@ -19,6 +20,7 @@ from app.models import User
 from app.sessions import issue_session
 
 router = APIRouter(prefix="/auth/oidc", tags=["auth"])
+log = logging.getLogger("riftscope.auth")
 
 __all__ = ["SsoRejected", "finish_federated_sign_in", "resolve_sso_user", "router"]
 
@@ -40,6 +42,29 @@ def _oauth() -> OAuth:
 def _login_error(code: str) -> RedirectResponse:
     url = f"{get_settings().public_url}/login?{urlencode({'error': code})}"
     return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
+
+
+def id_token_problem(claims: dict[str, Any]) -> str | None:
+    """Why the claims of an ID token are not a sign-in at this installation
+    (None: they are). The library has checked the signature, the times and
+    the nonce by now; who issued the token and whom it is for are asked
+    again here, so that neither rests on a default of the library's.
+
+    - the issuer is the configured one (a trailing slash apart);
+    - this client is among the audiences;
+    - where there are several audiences, the authorized party is this client
+      (OpenID Connect Core 1.0, 3.1.3.7)."""
+    s = get_settings()
+    issuer = str(claims.get("iss") or "")
+    if not issuer or issuer.rstrip("/") != (s.oidc_issuer or "").rstrip("/"):
+        return "issuer"
+    audience = claims.get("aud")
+    audiences = [audience] if isinstance(audience, str) else list(audience or [])
+    if not s.oidc_client_id or s.oidc_client_id not in audiences:
+        return "audience"
+    if len(audiences) > 1 and claims.get("azp") != s.oidc_client_id:
+        return "authorized party"
+    return None
 
 
 def identity_from_claims(issuer: str, claims: dict[str, Any]) -> FederatedIdentity:
@@ -126,8 +151,15 @@ async def oidc_callback(request: Request) -> RedirectResponse:
     except OAuthError:
         return _login_error("sso_failed")
     claims = token.get("userinfo") or {}
-    issuer = claims.get("iss") or s.oidc_issuer or ""
     ip = client_ip(request)
+    if problem := id_token_problem(dict(claims)):
+        # No account is named by a token that is not for this installation,
+        # so there is nobody to write an audit entry about.
+        log.warning(
+            "OpenID Connect sign-in refused: the ID token's %s is not ours (%s)", problem, ip
+        )
+        return _login_error("sso_invalid_token")
+    issuer = str(claims["iss"])
     identity = identity_from_claims(issuer, dict(claims))
 
     def finish() -> RedirectResponse:

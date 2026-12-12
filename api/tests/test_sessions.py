@@ -68,7 +68,7 @@ def test_a_sign_in_begins_a_record_that_the_token_names(db, make_user) -> None:
     user = make_user()
     c = _signed_in(user, "Firefox on a laptop")
     (record,) = _records(db, user)
-    claims = keys.read_note(c.cookies.get(COOKIE))
+    claims = keys.read_note(keys.SESSION_NOTE, c.cookies.get(COOKIE))
     assert claims["sid"] == str(record.id) and claims["sub"] == str(user.id)
     assert (record.method, record.user_agent, record.ended_at) == (
         "password",
@@ -98,19 +98,20 @@ def test_a_sign_in_begins_a_record_that_the_token_names(db, make_user) -> None:
 def test_a_token_is_good_only_with_its_record(db, make_user) -> None:
     user = make_user()
     c = _signed_in(user)
-    good = keys.read_note(c.cookies.get(COOKIE))
+    good = keys.read_note(keys.SESSION_NOTE, c.cookies.get(COOKIE))
     assert _replayed(c.cookies.get(COOKIE)) == 200
 
     # Our signature, a session nobody began.
-    assert _replayed(keys.sign_note({**good, "sid": str(uuid.uuid4())})) == 401
+    assert _replayed(keys.sign_note(keys.SESSION_NOTE, {**good, "sid": str(uuid.uuid4())})) == 401
     # A token from before sessions had records names none.
-    assert _replayed(keys.sign_note({k: v for k, v in good.items() if k != "sid"})) == 401
-    assert _replayed(keys.sign_note({**good, "sid": "not-an-id"})) == 401
+    without = {k: v for k, v in good.items() if k != "sid"}
+    assert _replayed(keys.sign_note(keys.SESSION_NOTE, without)) == 401
+    assert _replayed(keys.sign_note(keys.SESSION_NOTE, {**good, "sid": "not-an-id"})) == 401
     # Another account's record does not serve.
     other = make_user(email="other@example.test")
     _signed_in(other)
     (theirs,) = _records(db, other)
-    assert _replayed(keys.sign_note({**good, "sid": str(theirs.id)})) == 401
+    assert _replayed(keys.sign_note(keys.SESSION_NOTE, {**good, "sid": str(theirs.id)})) == 401
     # The record gone, the token is worth nothing though it has hours to run.
     (record,) = _records(db, user)
     db.delete(record)

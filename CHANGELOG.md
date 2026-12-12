@@ -2263,6 +2263,18 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **Every signed token says what it is, and is read only as that.** One
+  key signs a session, the note between the two steps of a sign-in and the
+  note that ties a SAML request to a browser. Each now names its kind in
+  its header and its audience among its claims, must say when it was
+  issued and when it ends, and is refused as anything else: the note a
+  person holds after the password alone is never a session. Nothing to do
+  on upgrade (everyone signs in again once with this version, below). An
+  OpenID Connect ID token is checked once more for its issuer and its
+  audience after the library's own checks: one that names several
+  audiences without naming this client as the authorized party (`azp`) is
+  now refused with *Single sign-on returned an invalid token*
+  (`deploy/README.md`, *Sign-in*).
 - **Sessions have records: everyone signs in again once, a session ends
   when it goes unused, and it can be seen and ended.** Until now a session
   was a signed cookie and nothing else, so one session could not be ended

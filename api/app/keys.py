@@ -161,29 +161,84 @@ def callback_key(settings: Settings | None = None) -> Key:
 
 # ── Signed notes (sessions and the cookies of a sign-in) ────────────────────
 
+# The kinds of note the session key signs. One key signs them all, so each
+# says what it is, twice: a type in its header and an audience among its
+# claims. A note is read only as the kind it was signed as: a note that says
+# someone passed the first step of a sign-in is never a session.
+SESSION_NOTE = "session"
+SECOND_STEP_NOTE = "second-step"
+SAML_REQUEST_NOTE = "saml-request"
+NOTE_KINDS = frozenset({SESSION_NOTE, SECOND_STEP_NOTE, SAML_REQUEST_NOTE})
+# The one algorithm notes are signed and read with.
+NOTE_ALGORITHM = "HS256"
+# What every note carries, whatever its kind.
+_NOTE_CLAIMS = ("exp", "iat", "aud")
 
-def sign_note(claims: dict[str, Any]) -> str:
-    """An HS256 token that names the key it was signed with."""
+
+def note_type(kind: str) -> str:
+    """The ``typ`` of a note's header."""
+    return f"rs-{kind}+jwt"
+
+
+def note_audience(kind: str) -> str:
+    """The ``aud`` among a note's claims."""
+    return f"riftscope:{kind}"
+
+
+def _known(kind: str) -> None:
+    if kind not in NOTE_KINDS:
+        raise ValueError(f"no such kind of note: {kind!r}")
+
+
+def sign_note(kind: str, claims: dict[str, Any]) -> str:
+    """A signed token of one kind, that names the key it was signed with,
+    its type and its audience. It must say when it was issued and when it
+    ends."""
+    _known(kind)
     held = session_keys()
     if not held:
         raise NotHeld("RS_SECRET_KEY is not set in this process")
-    return jwt.encode(claims, held[0].material, algorithm="HS256", headers={"kid": held[0].id})
+    body = {**claims, "aud": note_audience(kind)}
+    missing = [name for name in _NOTE_CLAIMS if name not in body]
+    if missing:
+        raise ValueError(f"a note must carry {', '.join(missing)}")
+    return jwt.encode(
+        body,
+        held[0].material,
+        algorithm=NOTE_ALGORITHM,
+        headers={"kid": held[0].id, "typ": note_type(kind)},
+    )
 
 
-def read_note(token: str, **checks: Any) -> dict[str, Any]:
-    """The claims of a token one of the held session keys signed. Raises
-    ``jwt.PyJWTError`` for any other.
+def read_note(kind: str, token: str, *, require: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The claims of a note of this kind that one of the held session keys
+    signed. Raises ``jwt.PyJWTError`` for anything else: another algorithm
+    or none, a key this installation lacks, a note of another kind (its
+    type or its audience), one past its end, and one without ``exp``,
+    ``iat``, ``aud`` or a claim named in ``require``.
 
     A token that names its key is checked against that key alone. One that
-    names none (signed before keys had identifiers) is tried against each."""
-    named = jwt.get_unverified_header(token).get("kid")
+    names none is tried against each."""
+    _known(kind)
+    header = jwt.get_unverified_header(token)
+    # Read before the signature is checked, and so only to refuse: once the
+    # signature holds, the header it covers is the one that was signed.
+    if header.get("typ") != note_type(kind):
+        raise jwt.InvalidTokenError("not a note of this kind")
+    named = header.get("kid")
     held = session_keys()
     if named is not None:
         held = [k for k in held if hmac.compare_digest(k.id, str(named))]
     refused: jwt.PyJWTError = jwt.InvalidKeyError("signed with a key this installation lacks")
     for key in held:
         try:
-            claims: dict[str, Any] = jwt.decode(token, key.material, algorithms=["HS256"], **checks)
+            claims: dict[str, Any] = jwt.decode(
+                token,
+                key.material,
+                algorithms=[NOTE_ALGORITHM],
+                audience=note_audience(kind),
+                options={"require": [*_NOTE_CLAIMS, *require]},
+            )
         except jwt.InvalidSignatureError as e:
             refused = e
             continue

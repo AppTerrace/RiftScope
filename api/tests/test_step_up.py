@@ -59,13 +59,14 @@ def _aged(client, user: User, minutes: float) -> None:
     client.cookies.set(
         settings.session_cookie,
         keys.sign_note(
+            keys.SESSION_NOTE,
             {
                 "sub": str(user.id),
                 "ver": user.session_version,
                 "sid": session_id,
                 "iat": then,
                 "exp": then + timedelta(minutes=settings.session_ttl_minutes),
-            }
+            },
         ),
     )
 

@@ -5,13 +5,12 @@ accounts with a password must have one."""
 
 from datetime import UTC, datetime, timedelta
 
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import crypto, second_factor, totp
+from app import crypto, keys, second_factor, totp
 from app.config import get_settings
 from app.main import create_app
 from app.models import AuditLog, RecoveryCode, User
@@ -316,16 +315,15 @@ def test_the_note_between_the_steps_ends(client, enrolled, make_user, login, db,
     # No note at all.
     assert _code(_client(), totp.code_for(secret, clock["step"])).status_code == 401
     # A note that has run out.
-    stale = jwt.encode(
+    stale = keys.sign_note(
+        keys.SECOND_STEP_NOTE,
         {
             "sub": str(user.id),
             "ver": 0,
             "method": "password",
-            "aud": "riftscope:second-step",
+            "iat": datetime.now(UTC) - timedelta(minutes=6),
             "exp": datetime.now(UTC) - timedelta(seconds=1),
         },
-        get_settings().secret_key,
-        algorithm="HS256",
     )
     late = _client()
     late.cookies.set(second_factor.PENDING_COOKIE, stale)

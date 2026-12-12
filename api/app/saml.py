@@ -80,7 +80,6 @@ PERSISTENT = "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"
 STATE_COOKIE = "rs_saml"
 STATE_PATH = "/api/auth/saml"
 STATE_MINUTES = 10
-_STATE_AUDIENCE = "riftscope:saml-request"
 # A response is a few kilobytes; a long list of groups makes it tens.
 MAX_RESPONSE_BYTES = 256 * 1024
 CLOCK_SKEW = timedelta(seconds=60)
@@ -209,12 +208,12 @@ def issue_state(response: Response, request_id: str) -> None:
     settings = get_settings()
     now = datetime.now(UTC)
     token = keys.sign_note(
+        keys.SAML_REQUEST_NOTE,
         {
             "rid": request_id,
-            "aud": _STATE_AUDIENCE,
             "iat": now,
             "exp": now + timedelta(minutes=STATE_MINUTES),
-        }
+        },
     )
     response.set_cookie(
         settings.cookie_name(STATE_COOKIE),
@@ -234,11 +233,7 @@ def read_state(request: Request) -> str | None:
     if not token or len(token) > 2000:
         return None
     try:
-        payload = keys.read_note(
-            token,
-            audience=_STATE_AUDIENCE,
-            options={"require": ["exp", "aud", "rid"]},
-        )
+        payload = keys.read_note(keys.SAML_REQUEST_NOTE, token, require=("rid",))
     except jwt.PyJWTError:
         return None
     rid = payload.get("rid")

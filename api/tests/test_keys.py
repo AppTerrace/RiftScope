@@ -314,24 +314,37 @@ def test_only_a_held_key_signs_a_session(make_user, setting) -> None:
         "sub": str(person.id),
         "ver": person.session_version,
         "sid": str(uuid.uuid4()),
+        "aud": keys.note_audience(keys.SESSION_NOTE),
+        "iat": datetime.now(UTC),
         "exp": datetime.now(UTC) + timedelta(minutes=5),
     }
-    # Signed before keys had identifiers, with the key in use: honoured.
-    assert security.decode_session_token(jwt.encode(claims, SESSION_A, algorithm="HS256"))
+    typed = {"typ": keys.note_type(keys.SESSION_NOTE)}
+    # Signed with the key in use and naming no key: honoured.
+    assert security.decode_session_token(
+        jwt.encode(claims, SESSION_A, algorithm="HS256", headers=typed)
+    )
     # Another key, with or without a name; our key under another's name; no
     # signature at all.
-    theirs = jwt.encode(claims, SESSION_B, algorithm="HS256")
+    theirs = jwt.encode(claims, SESSION_B, algorithm="HS256", headers=typed)
     named = jwt.encode(
-        claims, SESSION_B, algorithm="HS256", headers={"kid": keys.session_keys()[0].id}
+        claims,
+        SESSION_B,
+        algorithm="HS256",
+        headers={**typed, "kid": keys.session_keys()[0].id},
     )
-    misnamed = jwt.encode(claims, SESSION_A, algorithm="HS256", headers={"kid": "0" * 12})
-    unsigned = jwt.encode(claims, None, algorithm="none")
+    misnamed = jwt.encode(claims, SESSION_A, algorithm="HS256", headers={**typed, "kid": "0" * 12})
+    unsigned = jwt.encode(claims, None, algorithm="none", headers=typed)
     for token in (theirs, named, misnamed, unsigned, "not.a.token", ""):
         assert security.decode_session_token(token) is None
     # An expired session is expired under the earlier key too.
     setting(secret_key=SESSION_B, secret_key_previous=SESSION_A)
+    recent = jwt.encode(claims, SESSION_A, algorithm="HS256", headers=typed)
+    assert security.decode_session_token(recent)
     old = jwt.encode(
-        {**claims, "exp": datetime.now(UTC) - timedelta(minutes=1)}, SESSION_A, algorithm="HS256"
+        {**claims, "exp": datetime.now(UTC) - timedelta(minutes=1)},
+        SESSION_A,
+        algorithm="HS256",
+        headers=typed,
     )
     assert security.decode_session_token(old) is None
 
@@ -353,7 +366,10 @@ def test_a_process_without_the_session_secret_cannot_sign_for_the_installation()
 def test_without_the_session_secret_nothing_falls_back_to_a_built_in_key(setting) -> None:
     setting(env="production", secret_key="dev-insecure-change-me", data_key=DATA_A, oast_key="")
     with pytest.raises(keys.NotHeld):
-        keys.sign_note({"sub": "anyone"})
+        keys.sign_note(
+            keys.SESSION_NOTE,
+            {"sub": "anyone", "iat": datetime.now(UTC), "exp": datetime.now(UTC)},
+        )
     with pytest.raises(keys.NotHeld):
         installation_key.signer()
     with pytest.raises(keys.NotHeld):
