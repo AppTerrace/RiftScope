@@ -24,6 +24,7 @@ from cvss import CVSS2, CVSS3, CVSS4
 from app import redaction as shared_redaction
 from app import top10
 from app.enums import Confidence, ScanEngine, Severity
+from app.scanning import check_registry
 from app.scanning.exchanges import Proof
 
 MAX_EVIDENCE = 2000
@@ -43,6 +44,10 @@ class RawFinding:
     evidence: str = ""
     engine: ScanEngine = ScanEngine.BASELINE
     test_class: str = ""  # which check produced it — carried through for retest
+    # The registered check that files it: an id of check_registry.yaml
+    # (app/scanning/check_registry.py). Every place that makes a finding
+    # names one; a test reads the source and fails on one that does not.
+    check: str = ""
     cve: str = ""  # CVE ids, e.g. "CVE-2021-41773" — raw input, canonicalized by normalize()
     # The engine's own fix advice and links (Nuclei templates carry both).
     remediation: str = ""
@@ -75,6 +80,11 @@ class NormalizedFinding:
     evidence: str
     engine: ScanEngine
     test_class: str = ""
+    # The registered check that filed it, its version, and the version of
+    # the definitions it was filed under ("" each where none is registered).
+    check_id: str = ""
+    check_version: str = ""
+    definitions_version: str = ""
     cve: str = ""
     remediation: str = ""
     references: list[str] = field(default_factory=list)
@@ -221,6 +231,7 @@ def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
         # (An app's findings are filed under the Mobile Top 10 by its rules,
         # never under the web list.)
         category = top10.from_cwe(cwe)
+    check_id, check_version, definitions_version = check_registry.stamp(raw.check)
     return NormalizedFinding(
         fingerprint=fingerprint(target_id, endpoint, param, cwe),
         title=storable(raw.title),
@@ -236,6 +247,9 @@ def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
         evidence=redact(storable(raw.evidence)),
         engine=raw.engine,
         test_class=storable(raw.test_class),
+        check_id=check_id,
+        check_version=check_version,
+        definitions_version=definitions_version,
         cve=canonical_cves(raw.cve),
         remediation=storable(raw.remediation).strip()[:MAX_REMEDIATION],
         references=[

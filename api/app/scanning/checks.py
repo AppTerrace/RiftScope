@@ -1050,6 +1050,7 @@ def check_banner_disclosure(
                 endpoint=endpoint,
                 param=header,
                 evidence=f"{header}: {value}",
+                check="banner_disclosure.version_in_header",
             )
     yield from _catalogue_versions(resp, base_url, endpoint, ctx, reported)
 

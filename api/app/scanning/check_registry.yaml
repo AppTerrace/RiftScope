@@ -1,0 +1,28 @@
+# The check registry: everything in the engine that can file a finding.
+# app/scanning/check_registry.py says what each field means and reads this
+# file; docs/checks.md is this file written out with the lists that follow
+# from each check's CWE.
+#
+# To change a check: change the code, raise the check's `version` here, and
+# raise `metadata.version` (the definitions version, YYYY.M.N). A finding
+# stores all three, so an old finding still says what filed it.
+# To add a check: add an entry, and name its id at the place that files the
+# finding (`RawFinding(check="…")`). An id is never reused or renamed.
+apiVersion: defs.riftscope/v1
+kind: CheckRegistry
+metadata:
+  id: engine/checks
+  version: "2026.12.1"
+  description: The checks of the scan engine, each with what it files
+spec:
+  checks:
+    # ── Passive: read from the pages a scan has already asked for ─────────
+    - id: banner_disclosure.version_in_header
+      version: 1
+      test_class: banner_disclosure
+      title: A response header names the software's version
+      cwe: [CWE-200]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-INFO-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/02-Fingerprint_Web_Server
