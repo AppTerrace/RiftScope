@@ -717,6 +717,7 @@ def _stored_finding(
             "allows no inline script."
         ),
         proof=[*p.proof, *proofs],
+        check="graphql.stored_markup",
     )
 
 
@@ -967,6 +968,7 @@ def fetch_finding(
                 "rule). No request for the address arrived." + late
             ),
             proof=proof or [],
+            check="graphql.name_looked_up",
         )
     lookups = sum(1 for h in hits if h.kind == "dns")
     hits = [h for h in hits if h.kind != "dns"]
@@ -1010,6 +1012,7 @@ def fetch_finding(
             + late
         ),
         proof=proof or [],
+        check="graphql.address_fetched",
     )
 
 
@@ -1097,6 +1100,7 @@ def _command_in(
             param=_param(m.name, argument),
             evidence=first[0] + "\n" + again[0],
             proof=[*first[1], *again[1]],
+            check="graphql.command_injection",
         )
     return None
 

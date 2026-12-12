@@ -214,6 +214,7 @@ def page_size(run: Run, place: Place) -> Outcome:
             remediation=REMEDIATION_PAGE,
             proof=exchanges.proof(most, f"asked for {MOST:,}")
             + exchanges.compared(usual, "its usual page"),
+            check="injection_probes.unbounded_page_size",
         )
     )
     return out
@@ -456,6 +457,7 @@ def depth_finding(
             f"{status}, no error; the answer goes {reached} level(s) deep."
         ),
         remediation=REMEDIATION_GRAPHQL,
+        check="graphql.no_depth_limit",
     )
 
 
@@ -482,6 +484,7 @@ def alias_finding(path: str, how: str, status: int) -> RawFinding:
             f"{ALIASES} answers came back, no error."
         ),
         remediation=REMEDIATION_GRAPHQL,
+        check="graphql.no_alias_limit",
     )
 
 

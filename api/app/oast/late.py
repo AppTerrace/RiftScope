@@ -94,7 +94,15 @@ def _finding(probe: OobProbe, hits: list[store.Hit]) -> RawFinding:
         rf = graphql_mutations.fetch_finding(planted, hits, ips, late=late)
         rf.test_class = TestClass.GRAPHQL.value
         return rf
-    rf = active_probes._oob_finding(planted, hits, ips, late=late)
+    # Whose probe it was: the stage the finding is filed under, and the check
+    # of that stage it names (app/scanning/check_registry.yaml).
+    if probe.owner == _INPUT_TESTS_OWN:
+        stage = TestClass.INPUT_VALIDATION.value
+    elif probe.owner == composed.FAMILY:
+        stage = composed.FAMILY
+    else:
+        stage = TestClass.OUT_OF_BAND.value
+    rf = active_probes._oob_finding(planted, hits, ips, late=late, stage=stage)
     if probe.owner == _INPUT_TESTS_OWN:
         rf.test_class = TestClass.INPUT_VALIDATION.value
     elif probe.owner == composed.FAMILY:

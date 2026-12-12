@@ -2386,6 +2386,7 @@ def _stored(
             "attribute, a script) when the page is built — not when it is saved — and set a "
             "Content-Security-Policy that allows no inline script."
         ),
+        check="input_validation.stored_unescaped",
     )
 
 
@@ -3290,6 +3291,7 @@ def _forgery_tests(
             "the session's that another site cannot read — or refuse a request whose Origin "
             "is not the application's own; and mark the session cookie SameSite=Lax."
         ),
+        check="input_validation.cross_site_form_taken",
     )
 
 
@@ -3601,6 +3603,7 @@ def _findings(
             param=name,
             evidence=_evidence(live, name, outcomes),
             remediation=_SERVER_SIDE,
+            check="input_validation.page_rule_not_enforced",
         )
     failed = sorted(
         (o for o in outcomes if o.outcome == SERVER_ERROR),
@@ -3677,6 +3680,7 @@ def _purpose_finding(
             "how many decimal places, which notations — and refuse a request outside that, "
             "whatever the page lets a visitor type."
         ),
+        check="input_validation.value_outside_purpose",
     )
 
 
@@ -3728,6 +3732,7 @@ def _kept_finding(
             "role or a state from the server's own records for the session and the object "
             "in question, and ignore (or refuse) a field the page did not offer for editing."
         ),
+        check="input_validation.fixed_value_changed",
     )
 
 
@@ -3760,6 +3765,7 @@ def _failure_finding(live: _LiveForm, path: str, name: str, failed: list[_Outcom
                 "Pass every value to the database as a bound parameter of a prepared "
                 "statement; never build the text of a query from input. " + _SERVER_SIDE
             ),
+            check="input_validation.sql_error",
         )
     if worst.failure == TRACE:
         return RawFinding(
@@ -3782,6 +3788,7 @@ def _failure_finding(live: _LiveForm, path: str, name: str, failed: list[_Outcom
                 "Refuse the value with a message of the application's own, and show visitors "
                 "a generic error page: details belong in the server's log. " + _SERVER_SIDE
             ),
+            check="input_validation.verbose_error",
         )
     return RawFinding(
         title=f"Parameter '{name}' triggers a server error",
@@ -3798,6 +3805,7 @@ def _failure_finding(live: _LiveForm, path: str, name: str, failed: list[_Outcom
         param=name,
         evidence=evidence[:4000],
         remediation=_SERVER_SIDE,
+        check="input_validation.server_error",
     )
 
 
@@ -3840,4 +3848,5 @@ def _reflection_finding(
             "a script) when the page is built, and set a Content-Security-Policy that "
             "allows no inline script."
         ),
+        check="input_validation.unescaped_reflection",
     )

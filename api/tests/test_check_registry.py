@@ -39,6 +39,32 @@ COMPUTED: dict[str, frozenset[str]] = {
             "tls_certificate.legacy_protocol_only",
         }
     ),
+    # A callback is filed under the stage whose probe it answers: the
+    # out-of-band check's own, the input tests', or a request a model wrote
+    # (app/oast/late.py files those that come after a run). The helpers
+    # take the stage and name its check.
+    "scanning/active_probes.py:_oob_finding": frozenset(
+        {
+            "out_of_band.address_fetched",
+            "input_validation.address_fetched",
+            "model_requests.address_fetched",
+        }
+    ),
+    "scanning/active_probes.py:_lookup_finding": frozenset(
+        {
+            "out_of_band.name_looked_up",
+            "input_validation.name_looked_up",
+            "model_requests.name_looked_up",
+        }
+    ),
+    # One builder for an external entity that was fetched: of an XML body
+    # (the probe of a parameter) and of an uploaded file (the upload class).
+    "scanning/xml_entities.py:_fetched": frozenset(
+        {
+            "injection_probes.xml_external_entity_fetched",
+            "file_upload_abuse.xml_external_entity",
+        }
+    ),
 }
 
 # Places not yet named. P1-1 names them family by family; the list only ever
@@ -52,11 +78,6 @@ NOT_YET_NAMED: frozenset[str] = frozenset(
         "scanning/access_matrix.py:_finding",
         "scanning/access_matrix.py:_guarded_by_method",
         "scanning/access_matrix.py:_open_pages",
-        "scanning/active_probes.py:_header_finding",
-        "scanning/active_probes.py:_lookup_finding",
-        "scanning/active_probes.py:_oob_finding",
-        "scanning/active_probes.py:_template_finding",
-        "scanning/active_probes.py:_traversal_finding",
         "scanning/api_attacks.py:_accepted_finding",
         "scanning/api_attacks.py:_failed_finding",
         "scanning/api_attacks.py:_forged_token",
@@ -77,23 +98,8 @@ NOT_YET_NAMED: frozenset[str] = frozenset(
         "scanning/attacks.py:_taken_finding",
         "scanning/cache_deception.py:_kept",
         "scanning/cache_deception.py:_served",
-        "scanning/checks.py:_any_parameter_error",
-        "scanning/checks.py:_reflection_finding",
-        "scanning/checks.py:check_api_exposure",
-        "scanning/checks.py:check_directory_listing",
-        "scanning/checks.py:check_host_discovery",
-        "scanning/checks.py:check_host_header",
-        "scanning/checks.py:check_http_methods",
-        "scanning/checks.py:check_input_reflection",
-        "scanning/checks.py:check_open_redirect.finding",
-        "scanning/checks.py:check_sensitive_files",
-        "scanning/checks.py:check_verbose_errors",
-        "scanning/content_discovery.py:backup_copies",
-        "scanning/content_discovery.py:directories_below",
         "scanning/design_checks.py:_only_for_a_role_not_here",
         "scanning/design_checks.py:_permission",
-        "scanning/dom_xss.py:check",
-        "scanning/dom_xss.py:check_view",
         "scanning/engines.py:_finding_of",
         "scanning/filters.py:can_be_passed",
         "scanning/flows.py:_both",
@@ -105,27 +111,7 @@ NOT_YET_NAMED: frozenset[str] = frozenset(
         "scanning/function_writes.py:_raises",
         "scanning/function_writes.py:_remove_as_lower",
         "scanning/function_writes.py:_taken_marked",
-        "scanning/graphql_check.py:_names_given_away",
-        "scanning/graphql_check.py:check_graphql",
-        "scanning/graphql_check.py:consoles",
-        "scanning/graphql_mutations.py:_command_in",
-        "scanning/graphql_mutations.py:_stored_finding",
-        "scanning/graphql_mutations.py:fetch_finding",
-        "scanning/input_tests.py:_failure_finding",
-        "scanning/input_tests.py:_findings",
-        "scanning/input_tests.py:_forgery_tests",
-        "scanning/input_tests.py:_kept_finding",
-        "scanning/input_tests.py:_purpose_finding",
-        "scanning/input_tests.py:_reflection_finding",
-        "scanning/input_tests.py:_stored",
-        "scanning/netscan.py:findings_for",
         "scanning/oracles.py:finding",
-        "scanning/prompt_canary.py:prompt_canary",
-        "scanning/prototype_pollution.py:_finding",
-        "scanning/prototype_pollution.py:check_client",
-        "scanning/resource_limits.py:alias_finding",
-        "scanning/resource_limits.py:depth_finding",
-        "scanning/resource_limits.py:page_size",
         "scanning/session_checks.py:_after_logout",
         "scanning/session_checks.py:_before_the_code",
         "scanning/session_checks.py:_default_sign_in",
@@ -144,14 +130,9 @@ NOT_YET_NAMED: frozenset[str] = frozenset(
         "scanning/signin_tests.py:_password_limit",
         "scanning/signin_tests.py:_reset",
         "scanning/signin_tests.py:_sql_field.finding",
-        "scanning/tactics.py:nosql_operator",
-        "scanning/tactics.py:redirect_allow_list",
-        "scanning/tactics.py:sql_error",
         "scanning/token_attacks.py:_as_another",
         "scanning/token_attacks.py:_finding",
         "scanning/token_attacks.py:_key_address",
-        "scanning/xml_entities.py:_fetched",
-        "scanning/xml_entities.py:entity_file",
         "scanning/zap.py:_attack_findings",
         "scanning/zap.py:parse_report",
     }

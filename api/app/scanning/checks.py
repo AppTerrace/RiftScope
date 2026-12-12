@@ -1251,6 +1251,7 @@ def check_verbose_errors(
         endpoint="(non-existent path)",
         param="",
         evidence=f"GET {probe_path} -> HTTP {resp.status}; matched {sig!r}\n{snippet}",
+        check="verbose_errors.internals_exposed",
     )
 
 
@@ -1310,6 +1311,7 @@ def check_directory_listing(
                 endpoint=d,
                 param="",
                 evidence=f"HTTP 200 with a directory index at {d}",
+                check="directory_listing.enabled",
             )
     # …and, where the plan says so, one level beneath those that answered.
     yield from content_discovery.directories_below(client, base_url, ctx, answered)
@@ -1382,6 +1384,7 @@ def _reflection_finding(base_url: str, field: str, sent: str, hit: reflection.Re
         endpoint=urlsplit(base_url).path or "/",
         param=field,
         evidence=f"Sent {field}={sent!r}; the marker came back {hit.describe()}.",
+        check="input_reflection.unescaped_reflection",
     )
 
 
@@ -1583,6 +1586,7 @@ def check_input_reflection(
                             else exchanges.proof(resp, "the quote", around=line[:60])
                             + exchanges.compared(plain, "the page as it is")
                         ),
+                        check="input_reflection.sql_error",
                     )
                     continue  # the error is the finding; the status adds nothing
             failed = resp.status >= 500
@@ -1637,6 +1641,7 @@ def check_input_reflection(
                     evidence=(
                         f"Sent {field}={probe!r} -> HTTP {resp.status}; matched {sig!r}\n{snippet}"
                     ),
+                    check="input_reflection.verbose_error",
                 )
                 continue
             yield RawFinding(
@@ -1653,6 +1658,7 @@ def check_input_reflection(
                 endpoint=endpoint,
                 param=field,
                 evidence=f"Sent {field}={probe!r}; server returned HTTP {resp.status}.",
+                check="input_reflection.server_error",
             )
     finally:
         _say_cut(ctx, cut)
@@ -1703,6 +1709,7 @@ def _any_parameter_error(
             f"HTTP {control.status}"
             + (f"; matched {shown[0]!r}\n{shown[1]}" if shown is not None else "")
         ),
+        check="input_reflection.any_parameter_error",
     )
 
 
@@ -1993,6 +2000,7 @@ def check_sensitive_files(
                 f"; {_body_facts(body)}{matched}. The contents are not kept here: "
                 "fetch the file to see what it exposes."
             ),
+            check="sensitive_files.served",
         )
     # …and, where the plan says so, the copies left beside the files this run read.
     yield from content_discovery.backup_copies(client, base_url, ctx)
@@ -2119,6 +2127,7 @@ def check_open_redirect(
             endpoint=endpoint,
             param=field,
             evidence=f"GET ?{field}={sent} -> {evidence}",
+            check="open_redirect.via_parameter",
         )
 
     if _action_link(client, base_url, ctx):
@@ -2447,6 +2456,7 @@ def check_http_methods(
             endpoint=endpoint,
             param="TRACE",
             evidence=f"OPTIONS {endpoint} -> HTTP {resp.status}; Allow: {allow[:200]}",
+            check="http_methods.trace_enabled",
         )
     risky = sorted(advertised.intersection(_RISKY_METHODS))
     if risky:
@@ -2467,6 +2477,7 @@ def check_http_methods(
             endpoint=endpoint,
             param="Allow",
             evidence=f"OPTIONS {endpoint} -> HTTP {resp.status}; Allow: {allow[:200]}",
+            check="http_methods.state_changing_advertised",
         )
 
 
@@ -3169,6 +3180,7 @@ def check_api_exposure(
             endpoint=path,
             param="api-docs",
             evidence=f"GET {path} -> HTTP 200; matched {matched!r}; body starts: {body[:120]!r}",
+            check="api_exposure.documentation",
         )
 
     query = urlencode({"query": _INTROSPECTION_QUERY})
@@ -3209,6 +3221,7 @@ def check_api_exposure(
             param="introspection",
             evidence=f"GET {path}?query={_INTROSPECTION_QUERY} -> HTTP 200; "
             f"body starts: {body[:160]!r}",
+            check="api_exposure.graphql_introspection",
         )
         return  # one endpoint answering is the finding; the rest need not be asked
 
@@ -3851,6 +3864,7 @@ def check_host_header(
             f"X-Forwarded-Server and Forwarded naming {_REDIRECT_MARKER} -> "
             f"HTTP {resp.status}; {seen}"
         ),
+        check="host_header.forwarded_host_trusted",
     )
 
 
@@ -3927,6 +3941,7 @@ def check_host_discovery(
             "Compare the list with the inventory of this network: a host nobody "
             "knows of is the first thing to look into."
         ),
+        check="host_discovery.hosts_answer",
     )
     if halt is not None:
         raise halt
@@ -4022,7 +4037,9 @@ def check_input_validation(
     if oob.unanswered_of(_INPUT_TESTS_OWN):
         oob.wait()
     for planted, hits in oob.heard(_INPUT_TESTS_OWN, settled=True, target_ips=ctx.target_ips):
-        rf = active_probes._oob_finding(planted, hits, ctx.target_ips)
+        rf = active_probes._oob_finding(
+            planted, hits, ctx.target_ips, stage=TestClass.INPUT_VALIDATION.value
+        )
         rf.test_class = TestClass.INPUT_VALIDATION.value
         yield rf
 

@@ -60,11 +60,14 @@ BEFORE = "before registry"
 
 # Stages that are not a test class of a scan: what reads an uploaded app or
 # its source without sending anything, and what a person or a model files.
+# One of them sends: the requests a model writes, which the engine screens,
+# sends and judges under a declaration of their own (impact.MODEL_REQUESTS).
 OTHER_STAGES: dict[str, str] = {
     "apk": "reads an uploaded Android package; sends nothing",
     "ipa": "reads an uploaded iOS package; sends nothing",
     "design": "compares what a scan saw with the rules of a design document; sends nothing",
     "model": "a finding a model proposed and a person approved",
+    "model_requests": "a request a model wrote, sent by the engine and judged by its oracles",
     "engine": "kept from an engine's own output where no check of ours names it",
 }
 

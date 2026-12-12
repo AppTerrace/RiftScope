@@ -340,6 +340,7 @@ def consoles(client: ScopedHttpClient, base_url: str, endpoint_path: str) -> Ite
                 f"GET {path} with Accept: text/html and no session -> HTTP 200, a page of {named}"
             ),
             proof=exchanges.proof(resp, "asked as a browser asks for a page, with no session"),
+            check="graphql.console_served",
         )
 
 
@@ -708,6 +709,7 @@ def _names_given_away(endpoint: _Endpoint, path: str, names: list[str]) -> RawFi
             f"{endpoint.how} {path} with a query for {len(COMMON_FIELDS)} common field "
             f"names; the errors show these exist: {', '.join(sorted(names)[:30])}"
         ),
+        check="graphql.field_names_in_errors",
     )
 
 
@@ -798,6 +800,7 @@ def check_graphql(
             param="introspection",
             evidence=f"POST {path} with an introspection query -> HTTP "
             f"{resp.status if resp is not None else '?'}; the answer holds the schema.",
+            check="graphql.introspection_enabled",
         )
     traced = False
     asked = refused = 0
@@ -845,6 +848,7 @@ def check_graphql(
                         f"{probed.status}; the answer carries a syntax error from {dbms} that "
                         f"the same query with an ordinary value does not:\n{line}"
                     ),
+                    check="graphql.sql_error",
                 )
                 continue
             if (
@@ -875,6 +879,7 @@ def check_graphql(
                         f"{endpoint.how} {path}, query {field.query(**{arg: _PROBE})!r} -> HTTP "
                         f"{probed.status}:\n{text[start : start + 300]}"
                     ),
+                    check="graphql.stack_trace",
                 )
     if not endpoint.by_post and asked > 1 and refused == asked:
         # Every field answered an ordinary value with an error: what a quote
@@ -914,6 +919,7 @@ def check_graphql(
                     f"POST {path} with a list of two queries -> HTTP "
                     f"{batch.status if batch is not None else '?'}; two answers came back."
                 ),
+                check="graphql.batched_queries",
             )
     if isinstance(schema, dict):
         # Whether the endpoint sets a limit on how deep a query nests and on

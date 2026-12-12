@@ -350,3 +350,602 @@ spec:
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/10-Test_for_Subdomain_Takeover
         - https://cwe.mitre.org/data/definitions/610.html
+    # ── Active: requests made to provoke, that read ───────────────────────
+    - id: verbose_errors.internals_exposed
+      version: 1
+      test_class: verbose_errors
+      title: An error page exposes internals
+      cwe: [CWE-209]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ERRH-01, WSTG-ERRH-02, WSTG-CONF-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/01-Testing_For_Improper_Error_Handling
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/02-Testing_for_Stack_Traces
+        - https://cwe.mitre.org/data/definitions/209.html
+    - id: input_reflection.unescaped_reflection
+      version: 1
+      test_class: input_reflection
+      title: A parameter is written back into the page unescaped (reflected XSS)
+      cwe: [CWE-79]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-INPV-01, WSTG-CLNT-02, WSTG-CLNT-03, WSTG-CLNT-06]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/01-Testing_for_Reflected_Cross_Site_Scripting
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/02-Testing_for_JavaScript_Execution
+        - https://cwe.mitre.org/data/definitions/79.html
+    - id: input_reflection.dom_xss
+      version: 1
+      test_class: input_reflection
+      title: The page's own script writes a parameter into the page as markup (DOM XSS)
+      cwe: [CWE-79]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:L/A:N"]
+      wstg: [WSTG-CLNT-01, WSTG-CLNT-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/01-Testing_for_DOM-based_Cross_Site_Scripting
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/02-Testing_for_JavaScript_Execution
+        - https://cwe.mitre.org/data/definitions/79.html
+    - id: input_reflection.client_prototype_pollution
+      version: 1
+      test_class: input_reflection
+      title: The page's own script lets its address set properties of every object
+      cwe: [CWE-1321]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/1321.html
+    - id: input_reflection.sql_error
+      version: 1
+      test_class: input_reflection
+      title: A quote in a parameter causes a database error
+      cwe: [CWE-89]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-INPV-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection
+        - https://cwe.mitre.org/data/definitions/89.html
+    - id: input_reflection.verbose_error
+      version: 1
+      test_class: input_reflection
+      title: Special characters in a parameter bring an error that exposes internals
+      cwe: [CWE-209]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ERRH-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/01-Testing_For_Improper_Error_Handling
+        - https://cwe.mitre.org/data/definitions/209.html
+    - id: input_reflection.server_error
+      version: 1
+      test_class: input_reflection
+      title: Special characters in a parameter cause a server error
+      cwe: [CWE-20]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"]
+      wstg: [WSTG-ERRH-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/01-Testing_For_Improper_Error_Handling
+    - id: input_reflection.any_parameter_error
+      version: 1
+      test_class: input_reflection
+      title: Special characters in any parameter, known or not, cause an error
+      cwe: [CWE-209, CWE-20]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"
+      wstg: [WSTG-ERRH-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/01-Testing_For_Improper_Error_Handling
+        - https://cwe.mitre.org/data/definitions/209.html
+    - id: open_redirect.via_parameter
+      version: 1
+      test_class: open_redirect
+      title: A parameter redirects the visitor to another site
+      cwe: [CWE-601]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-CLNT-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/04-Testing_for_Client-side_URL_Redirect
+        - https://cwe.mitre.org/data/definitions/601.html
+    - id: open_redirect.behind_allow_list
+      version: 1
+      test_class: open_redirect
+      title: A redirect parameter's allow-list can be passed to reach another site
+      cwe: [CWE-601]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-CLNT-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/11-Client-side_Testing/04-Testing_for_Client-side_URL_Redirect
+        - https://cwe.mitre.org/data/definitions/601.html
+    - id: http_methods.trace_enabled
+      version: 1
+      test_class: http_methods
+      title: The TRACE or TRACK method is enabled
+      cwe: [CWE-693]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-CONF-06]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods
+        - https://cwe.mitre.org/data/definitions/693.html
+    - id: http_methods.state_changing_advertised
+      version: 1
+      test_class: http_methods
+      title: The server advertises methods that change state (PUT, DELETE, PATCH)
+      cwe: [CWE-650]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:N"]
+      wstg: [WSTG-CONF-06]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods
+        - https://cwe.mitre.org/data/definitions/650.html
+    - id: api_exposure.documentation
+      version: 1
+      test_class: api_exposure
+      title: API documentation is served to anyone
+      cwe: [CWE-200]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/200.html
+    - id: api_exposure.graphql_introspection
+      version: 1
+      test_class: api_exposure
+      title: GraphQL introspection is enabled
+      cwe: [CWE-200]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+    - id: host_header.forwarded_host_trusted
+      version: 1
+      test_class: host_header
+      title: Links are built from a forwarded-host header the request carries
+      cwe: [CWE-644]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N"]
+      wstg: [WSTG-INPV-17]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/17-Testing_for_Host_Header_Injection
+        - https://cwe.mitre.org/data/definitions/644.html
+    - id: injection_probes.template_injection
+      version: 1
+      test_class: injection_probes
+      title: A parameter is evaluated as a template expression
+      cwe: [CWE-1336]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"]
+      wstg: [WSTG-INPV-18]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/18-Testing_for_Server-side_Template_Injection
+        - https://cwe.mitre.org/data/definitions/1336.html
+    - id: injection_probes.header_injection
+      version: 1
+      test_class: injection_probes
+      title: A parameter can add a header to the response (CRLF)
+      cwe: [CWE-113]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-INPV-15]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/15-Testing_for_HTTP_Splitting_Smuggling
+        - https://cwe.mitre.org/data/definitions/113.html
+    - id: injection_probes.path_traversal
+      version: 1
+      test_class: injection_probes
+      title: A parameter reads files outside the application
+      cwe: [CWE-22]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-ATHZ-01, WSTG-INPV-11]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/01-Testing_Directory_Traversal_File_Include
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/11-Testing_for_Code_Injection
+        - https://cwe.mitre.org/data/definitions/22.html
+    - id: injection_probes.nosql_operator
+      version: 1
+      test_class: injection_probes
+      title: A parameter takes query operators (NoSQL injection)
+      cwe: [CWE-943]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-INPV-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection
+        - https://cwe.mitre.org/data/definitions/943.html
+    - id: injection_probes.xml_external_entity_file
+      version: 1
+      test_class: injection_probes
+      title: An XML body resolves an external entity that names a file (XXE)
+      cwe: [CWE-611]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+    - id: injection_probes.xml_external_entity_fetched
+      version: 1
+      test_class: injection_probes
+      title: An XML body makes the server fetch an external entity (XXE), heard by the callback listener
+      cwe: [CWE-611]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+    - id: injection_probes.server_prototype_pollution
+      version: 1
+      test_class: injection_probes
+      title: A JSON body sets a property on every object of the server
+      cwe: [CWE-1321]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"]
+      references:
+        - https://cwe.mitre.org/data/definitions/1321.html
+    - id: injection_probes.prompt_injection
+      version: 1
+      test_class: injection_probes
+      title: An AI feature follows instructions written into the text it is given
+      cwe: [CWE-1427]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:L/A:N"
+      references:
+        - https://cwe.mitre.org/data/definitions/1427.html
+    - id: injection_probes.unbounded_page_size
+      version: 1
+      test_class: injection_probes
+      title: A list serves as many items as its page-size parameter asks for
+      cwe: [CWE-770]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"]
+      references:
+        - https://cwe.mitre.org/data/definitions/770.html
+    - id: out_of_band.address_fetched
+      version: 1
+      test_class: out_of_band
+      title: The server fetches an address a parameter or header carries (SSRF)
+      cwe: [CWE-918]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-INPV-19]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/19-Testing_for_Server-Side_Request_Forgery
+        - https://cwe.mitre.org/data/definitions/918.html
+    - id: out_of_band.name_looked_up
+      version: 1
+      test_class: out_of_band
+      title: A name a parameter or header carries is looked up from the server's side (a lead)
+      cwe: [CWE-918]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-INPV-19]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/19-Testing_for_Server-Side_Request_Forgery
+        - https://cwe.mitre.org/data/definitions/918.html
+    - id: graphql.introspection_enabled
+      version: 1
+      test_class: graphql
+      title: GraphQL introspection is enabled
+      cwe: [CWE-200]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+    - id: graphql.field_names_in_errors
+      version: 1
+      test_class: graphql
+      title: GraphQL errors give field names away although introspection is off
+      cwe: [CWE-200]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+    - id: graphql.console_served
+      version: 1
+      test_class: graphql
+      title: A GraphQL console is served to anyone
+      cwe: [CWE-489]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+        - https://cwe.mitre.org/data/definitions/489.html
+    - id: graphql.sql_error
+      version: 1
+      test_class: graphql
+      title: A GraphQL argument causes a database error
+      cwe: [CWE-89]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-INPV-05, WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+        - https://cwe.mitre.org/data/definitions/89.html
+    - id: graphql.stack_trace
+      version: 1
+      test_class: graphql
+      title: GraphQL errors expose a stack trace
+      cwe: [CWE-209]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ERRH-02, WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/02-Testing_for_Stack_Traces
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+        - https://cwe.mitre.org/data/definitions/209.html
+    - id: graphql.batched_queries
+      version: 1
+      test_class: graphql
+      title: The GraphQL endpoint accepts batched queries
+      cwe: [CWE-799]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"]
+      wstg: [WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+        - https://cwe.mitre.org/data/definitions/799.html
+    - id: graphql.no_depth_limit
+      version: 1
+      test_class: graphql
+      title: The GraphQL endpoint sets no limit on how deep a query nests
+      cwe: [CWE-770]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"]
+      wstg: [WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+        - https://cwe.mitre.org/data/definitions/770.html
+    - id: graphql.no_alias_limit
+      version: 1
+      test_class: graphql
+      title: The GraphQL endpoint sets no limit on aliases in one query
+      cwe: [CWE-770]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"]
+      wstg: [WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+        - https://cwe.mitre.org/data/definitions/770.html
+    - id: graphql.stored_markup
+      version: 1
+      test_class: graphql
+      title: A value a mutation stores is written into a page as markup
+      cwe: [CWE-79]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-INPV-02, WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/02-Testing_for_Stored_Cross_Site_Scripting
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+        - https://cwe.mitre.org/data/definitions/79.html
+    - id: graphql.address_fetched
+      version: 1
+      test_class: graphql
+      title: A mutation fetches the address it is handed (SSRF)
+      cwe: [CWE-918]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-INPV-19, WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/19-Testing_for_Server-Side_Request_Forgery
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+        - https://cwe.mitre.org/data/definitions/918.html
+    - id: graphql.name_looked_up
+      version: 1
+      test_class: graphql
+      title: A mutation has the name it is handed looked up from the server's side (a lead)
+      cwe: [CWE-918]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-INPV-19, WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/19-Testing_for_Server-Side_Request_Forgery
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+        - https://cwe.mitre.org/data/definitions/918.html
+    - id: graphql.command_injection
+      version: 1
+      test_class: graphql
+      title: An argument of a mutation is run as a command
+      cwe: [CWE-78]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"]
+      wstg: [WSTG-INPV-12, WSTG-APIT-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/12-Testing_for_Command_Injection
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/12-API_Testing/01-Testing_GraphQL
+        - https://cwe.mitre.org/data/definitions/78.html
+    - id: directory_listing.enabled
+      version: 1
+      test_class: directory_listing
+      title: A directory lists its files
+      cwe: [CWE-548]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-CONF-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information
+        - https://cwe.mitre.org/data/definitions/548.html
+    - id: sensitive_files.served
+      version: 1
+      test_class: sensitive_files
+      title: A file a deploy left behind, or the application's metrics, is served to anyone
+      cwe: [CWE-538, CWE-497]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"
+      wstg: [WSTG-CONF-04, WSTG-CONF-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/03-Test_File_Extensions_Handling_for_Sensitive_Information
+        - https://cwe.mitre.org/data/definitions/538.html
+    - id: sensitive_files.backup_copy
+      version: 1
+      test_class: sensitive_files
+      title: A backup copy of a page's source or of the site is served
+      cwe: [CWE-530]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-CONF-04, WSTG-CONF-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/03-Test_File_Extensions_Handling_for_Sensitive_Information
+        - https://cwe.mitre.org/data/definitions/530.html
+    - id: input_validation.page_rule_not_enforced
+      version: 1
+      test_class: input_validation
+      title: The server accepts values the page's own rules refuse
+      cwe: [CWE-602]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"
+      wstg: [WSTG-BUSL-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/01-Test_Business_Logic_Data_Validation
+        - https://cwe.mitre.org/data/definitions/602.html
+    - id: input_validation.value_outside_purpose
+      version: 1
+      test_class: input_validation
+      title: A field takes values outside what it holds
+      cwe: [CWE-1284]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"
+      wstg: [WSTG-BUSL-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/01-Test_Business_Logic_Data_Validation
+        - https://cwe.mitre.org/data/definitions/1284.html
+    - id: input_validation.fixed_value_changed
+      version: 1
+      test_class: input_validation
+      title: The server takes a changed value for a field its page fixes
+      cwe: [CWE-472]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+      wstg: [WSTG-BUSL-02, WSTG-BUSL-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/02-Test_Ability_to_Forge_Requests
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/03-Test_Integrity_Checks
+        - https://cwe.mitre.org/data/definitions/472.html
+    - id: input_validation.cross_site_form_taken
+      version: 1
+      test_class: input_validation
+      title: A form is taken when another site sends it
+      cwe: [CWE-352]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N"
+      wstg: [WSTG-SESS-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/05-Testing_for_Cross_Site_Request_Forgery
+        - https://cwe.mitre.org/data/definitions/352.html
+    - id: input_validation.unescaped_reflection
+      version: 1
+      test_class: input_validation
+      title: A field's value is written back into the answer unescaped
+      cwe: [CWE-79]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-INPV-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/01-Testing_for_Reflected_Cross_Site_Scripting
+        - https://cwe.mitre.org/data/definitions/79.html
+    - id: input_validation.stored_unescaped
+      version: 1
+      test_class: input_validation
+      title: A stored value is written back into a page unescaped (stored XSS)
+      cwe: [CWE-79]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-INPV-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/02-Testing_for_Stored_Cross_Site_Scripting
+        - https://cwe.mitre.org/data/definitions/79.html
+    - id: input_validation.sql_error
+      version: 1
+      test_class: input_validation
+      title: A test value causes a database error
+      cwe: [CWE-89]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-INPV-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection
+        - https://cwe.mitre.org/data/definitions/89.html
+    - id: input_validation.verbose_error
+      version: 1
+      test_class: input_validation
+      title: A test value brings an error that exposes internals
+      cwe: [CWE-209]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ERRH-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/01-Testing_For_Improper_Error_Handling
+        - https://cwe.mitre.org/data/definitions/209.html
+    - id: input_validation.server_error
+      version: 1
+      test_class: input_validation
+      title: A test value causes a server error
+      cwe: [CWE-20]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"]
+      wstg: [WSTG-ERRH-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/08-Testing_for_Error_Handling/01-Testing_For_Improper_Error_Handling
+    - id: input_validation.address_fetched
+      version: 1
+      test_class: input_validation
+      title: The server fetches an address an input test wrote into a field (SSRF)
+      cwe: [CWE-918]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/918.html
+    - id: input_validation.name_looked_up
+      version: 1
+      test_class: input_validation
+      title: A name an input test wrote into a field is looked up from the server's side (a lead)
+      cwe: [CWE-918]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/918.html
+    - id: host_discovery.hosts_answer
+      version: 1
+      test_class: host_discovery
+      title: The hosts of a range that answer
+      cwe: [CWE-200]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"]
+      wstg: [WSTG-INFO-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/04-Enumerate_Applications_on_Webserver
+    - id: network_services.open_ports
+      version: 1
+      test_class: network_services
+      title: The TCP ports of a host that accept a connection
+      cwe: [CWE-200]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"]
+      wstg: [WSTG-INFO-04, WSTG-CONF-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/04-Enumerate_Applications_on_Webserver
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
+    - id: network_services.exposed_service
+      version: 1
+      test_class: network_services
+      title: A service that should not be reachable accepts connections
+      cwe: [CWE-319, CWE-668, CWE-306]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:H"
+      wstg: [WSTG-CONF-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
+        - https://cwe.mitre.org/data/definitions/319.html
+    - id: network_services.known_vulnerable_version
+      version: 1
+      test_class: network_services
+      title: A service names a version with known vulnerabilities (CVE)
+      cwe: [CWE-1395]
+      cvss_from: the CVE's own vector, as the vulnerability feed gives it
+      wstg: [WSTG-CONF-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
+        - https://cwe.mitre.org/data/definitions/1395.html
+    # ── Destructive classes: only with both keys of the destructive authorization ──
+    - id: file_upload_abuse.xml_external_entity
+      version: 1
+      test_class: file_upload_abuse
+      title: An uploaded XML or SVG file makes the server fetch an external entity (XXE)
+      cwe: [CWE-611]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-BUSL-09]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/09-Test_Upload_of_Malicious_Files
+        - https://cwe.mitre.org/data/definitions/611.html
+    # ── Other: a model's requests, and what a model proposed and a person approved ──
+    - id: model_requests.address_fetched
+      version: 1
+      test_class: model_requests
+      title: The server fetched an address a model's request carried, after the run had ended (SSRF)
+      cwe: [CWE-918]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/918.html
+    - id: model_requests.name_looked_up
+      version: 1
+      test_class: model_requests
+      title: A name a model's request carried was looked up from the server's side, after the run had ended (a lead)
+      cwe: [CWE-918]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/918.html

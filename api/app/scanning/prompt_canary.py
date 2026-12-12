@@ -203,6 +203,7 @@ def prompt_canary(run: Run, place: Place) -> Outcome:
             remediation=REMEDIATION,
             proof=exchanges.proof(answer, "the joined word, in the answer", around=canary)
             + exchanges.compared(usual, "the plain question's answer"),
+            check="injection_probes.prompt_injection",
         )
     )
     return out

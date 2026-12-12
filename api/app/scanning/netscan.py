@@ -518,6 +518,7 @@ def findings_for(
             "Compare this list with what the host is meant to offer, and close or "
             "firewall what is not on it."
         ),
+        check="network_services.open_ports",
     )
     for found in ordered:
         exposure = found.exposure
@@ -544,6 +545,7 @@ def findings_for(
                 param=f"tcp/{found.port}:{exposure.kind}",
                 evidence=_line(found),
                 remediation=exposure.fix,
+                check="network_services.exposed_service",
             )
         if found.software and cve_matcher is not None:
             hits = cve_matcher(found.software)
@@ -582,6 +584,7 @@ def findings_for(
                     )
                     + (f"\n… and {len(listed) - 8} more" if len(listed) > 8 else ""),
                     cve=", ".join(cves),
+                    check="network_services.known_vulnerable_version",
                 )
 
 
