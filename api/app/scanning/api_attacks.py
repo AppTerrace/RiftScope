@@ -794,7 +794,8 @@ def check_brute_force(
             endpoint=fn.path,
             param="username",
             evidence=(
-                f"POST {fn.path} with the user name {user!r} and the password {password!r} "
+                f"POST {fn.path} with the user name {user!r} and "
+                f"{attacks.default_entry(user, password)} "
                 f"-> HTTP {resp.status} and a session; a wrong password before and after it "
                 f"-> HTTP {refused.status} and none"
             ),

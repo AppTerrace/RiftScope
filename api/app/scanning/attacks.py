@@ -158,6 +158,22 @@ DEFAULT_CREDENTIALS: tuple[tuple[str, str], ...] = (
     ("guest", "guest"),
     ("demo", "demo"),
 )
+# What a finding shows in place of a default password that was accepted. The
+# finding names the account and the entry of DEFAULT_CREDENTIALS instead, as
+# the network services' default credentials do (app/scanning/netcreds.py):
+# a credential that worked is not written down in clear.
+MASK = "********"
+
+
+def default_entry(user: str, password: str) -> str:
+    """How a finding names a pair of DEFAULT_CREDENTIALS without its password."""
+    entry = DEFAULT_CREDENTIALS.index((user, password)) + 1
+    return (
+        f"the password {MASK} (entry {entry} of the {len(DEFAULT_CREDENTIALS)} "
+        "default credentials the scan tries)"
+    )
+
+
 # One form: its page read before each attempt (for a fresh token), a wrong
 # password first and last, each guess, and the wrong password again after a
 # guess that looked accepted.
@@ -1543,8 +1559,8 @@ def _guess(client: ScopedHttpClient, login: _Login) -> Iterator[RawFinding]:
             endpoint=login.path,
             param=login.user,
             evidence=(
-                f"POST {login.path} with {login.user}={name(user)!r} and the password "
-                f"{password!r} -> HTTP {resp.status}"
+                f"POST {login.path} with {login.user}={name(user)!r} and "
+                f"{default_entry(user, password)} -> HTTP {resp.status}"
                 + (f", sent on to {got.location}" if got.location else "")
                 + f"; a wrong password before and after it -> HTTP {refused.status}"
                 + (f", sent on to {refused.location}" if refused.location else "")

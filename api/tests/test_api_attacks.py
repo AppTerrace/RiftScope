@@ -3,6 +3,7 @@ mobile app (``api_attack_target.py``): what each class finds in a function
 with the weakness, what it concludes of the same function without it, what it
 leaves alone, and what it is bounded by."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -234,6 +235,11 @@ def test_a_sign_in_function_with_a_default_password_is_found() -> None:
         f = found[0]
         assert (f.severity, f.confidence, f.cwe) == (Severity.CRITICAL, Confidence.HIGH, "CWE-1392")
         assert f.endpoint == "/api/auth/login"
+        # The password that worked is not written down: the entry of the list is.
+        entry = re.search(r"the password \*{8} \(entry (\d+) of the ", f.evidence)
+        assert entry is not None
+        user, password = attacks.DEFAULT_CREDENTIALS[int(entry.group(1)) - 1]
+        assert user == "admin" and password not in f.evidence.replace(f"user name {user!r}", "")
         # It stopped at the pair that was accepted, and one wrong password after.
         users = [user for user, _password in api.logins if user in ("admin", "root")]
         assert users == ["admin", "admin", "admin"]

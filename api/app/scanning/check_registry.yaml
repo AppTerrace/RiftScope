@@ -1514,7 +1514,7 @@ spec:
       references:
         - https://cwe.mitre.org/data/definitions/693.html
     - id: brute_force.default_credentials
-      version: 1
+      version: 2
       test_class: brute_force
       title: The login accepts default credentials
       cwe: [CWE-1392]
