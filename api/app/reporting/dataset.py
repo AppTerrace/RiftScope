@@ -22,6 +22,7 @@ from app import (
     evidence_integrity,
     mappings,
     methodology,
+    methods,
     pentests,
     report_identity,
     signoff,
@@ -40,6 +41,7 @@ from app.enums import (
     Severity,
     TargetAuthKind,
     TargetType,
+    VerificationStatus,
 )
 from app.findings_scope import in_latest_scan, latest_scans
 from app.models import (
@@ -691,6 +693,35 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
     }
 
 
+def _method_records(project: Project, targets: list[Target], data: dict) -> dict[str, int]:
+    """What the engagement has on record, by the names a table of phases may
+    use (app/methods.py, ``RECORDS``): each a count this dataset already
+    holds, so that a phase is stated as carried out on nothing else."""
+    coverage = data["coverage"]
+    sent = coverage.get("impact_sent") or {}
+    cases = 0
+    for target in data.get("methodology") or []:
+        n = target["summary"]
+        cases += n["tested"] + n["by_hand"] + n["partly"] + n["finding"]
+    return {
+        "roe_signed": int(project.roe_signed_on is not None),
+        "targets_verified": sum(
+            1 for t in targets if t.verification_status == VerificationStatus.VERIFIED
+        ),
+        "places_known": int(coverage.get("places_known") or 0),
+        "requests_reads": int(sent.get("reads", 0)),
+        "requests_probes": int(sent.get("probes", 0)),
+        # A mobile build that was analysed stands where a completed scan does.
+        "scans_completed": sum(int(t["scans"]) for t in coverage.get("targets") or []),
+        "cases_tested": cases,
+        "design_rules": int(coverage.get("design_rules") or 0),
+        "requests_attack": int(sent.get("changes_state", 0)) + int(sent.get("destructive", 0)),
+        "attack_scans": int(bool(coverage.get("destructive"))),
+        # The report that states this is itself the record of reporting.
+        "report": 1,
+    }
+
+
 def _ran_destructive(db: Session, targets: list[Target]) -> bool:
     """Whether any scan of these targets ran with the destructive
     authorization: what the report says of its method depends on it."""
@@ -1317,6 +1348,9 @@ def build_dataset(
         db, targets, latest, data["coverage"]["targets"], data["methodology"]
     )
     data["acceptances"] = firm.acceptances(db, current)
+    # The methods the report names, and which of their phases the records
+    # above show (app/methods.py).
+    data["methods"] = methods.statement(_method_records(project, targets, data), lang)
     # Every standard and version this report used (app/mappings.py); stored
     # on the report when it is generated.
     data["standards"] = mappings.manifest(data)

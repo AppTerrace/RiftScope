@@ -43,6 +43,7 @@ from app.reporting.i18n import (
     attack_text,
     closure_summary,
     confirmed_count,
+    coverage_text,
     epss_text,
     evidence_state_text,
     held_count,
@@ -1085,7 +1086,7 @@ def _methodology_tables(ctx: _Ctx, dataset: dict) -> None:
     if not targets:
         return
     _heading(ctx, t(lang, "sec.test_coverage"))
-    _body(doc, t(lang, "mth.text"), after=8)
+    _body(doc, coverage_text(lang), after=8)
     rule: Edge = (0.5, LINE)
     for target in targets:
         n = target["summary"]
@@ -1694,6 +1695,34 @@ def _totality(ctx: _Ctx, dataset: dict) -> None:
     )
 
 
+_PHASE_COLOUR = {
+    "on_record": METHOD_STATUS["tested"],
+    "in_part": METHOD_STATUS["partly"],
+    "no_record": METHOD_STATUS["not_tested"],
+    "not_done": METHOD_STATUS["not_applicable"],
+}
+
+
+def _methods(ctx: _Ctx, dataset: dict) -> None:
+    """The methods the report names and which of their phases the records
+    of the engagement show (app/methods.py)."""
+    doc, lang = ctx.doc, ctx.lang
+    tables = firm_text.methods_tables(dataset, lang)
+    if not tables:
+        return
+    _chart_head(doc, t(lang, "sec.methods"))
+    _run(_body(doc, after=6), t(lang, "methods.text"), size=8.5, colour=TEXT_2)
+    for table in tables:
+        _run(_body(doc, before=6, after=4), table["title"], size=9, bold=True)
+        _plain_table(
+            ctx,
+            [2100, 1700, 2700, W - 6500],
+            [t(lang, "methods.col." + key) for key in ("phase", "state", "records", "limit")],
+            [[row["phase"], row["state"], row["records"], row["limit"]] for row in table["rows"]],
+            colours=[_PHASE_COLOUR[row["state_key"]] for row in table["rows"]],
+        )
+
+
 def _untested(ctx: _Ctx, dataset: dict) -> None:
     """The places no test got through at, which the method counts: how many
     by reason, then the places themselves and how many more there are.
@@ -1946,6 +1975,7 @@ def render_docx(
         _run(hosts, ", ".join(x["hostname"] for x in dataset["targets"]), size=9, mono=True)
         _body(doc, method_text(dataset, lang), after=10)
         _stat_tiles(ctx, dataset)
+        _methods(ctx, dataset)
         _totality(ctx, dataset)
         _untested(ctx, dataset)
         _heading(ctx, t(lang, "sec.index"))

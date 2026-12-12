@@ -35,6 +35,7 @@ from app.reporting.i18n import (
     attack_text,
     closure_summary,
     confirmed_count,
+    coverage_text,
     epss_text,
     evidence_state_text,
     held_count,
@@ -1141,7 +1142,7 @@ def _methodology(dataset: dict, lang: str, num: str) -> str:
     return (
         '<div class="sec-gap"></div>'
         + _sec(num, t(lang, "sec.test_coverage"), _plural(lang, cases, "n.case"))
-        + f'<p class="note">{_e(t(lang, "mth.text"))}</p>'
+        + f'<p class="note">{_e(coverage_text(lang))}</p>'
         + cards
     )
 
@@ -1232,6 +1233,51 @@ def _totality(dataset: dict, lang: str) -> str:
         f"{_e(t(lang, 'tot.text'))}</p>"
         f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
         f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+# How a phase of a method stands, in the colours the coverage matrix uses.
+_PHASE_COLOUR = {
+    "on_record": theme.METHOD_STATUS["tested"],
+    "in_part": theme.METHOD_STATUS["partly"],
+    "no_record": theme.METHOD_STATUS["not_tested"],
+    "not_done": theme.METHOD_STATUS["not_applicable"],
+}
+
+
+def _methods(dataset: dict, lang: str) -> str:
+    """The methods the report names and which of their phases the records
+    of the engagement show (app/methods.py). Absent where no method is
+    installed."""
+    tables = firm_text.methods_tables(dataset, lang)
+    if not tables:
+        return ""
+    head = "".join(
+        f"<th>{_e(t(lang, 'methods.col.' + key))}</th>"
+        for key in ("phase", "state", "records", "limit")
+    )
+    cards = ""
+    for table in tables:
+        body = ""
+        for row in table["rows"]:
+            colour = _PHASE_COLOUR[row["state_key"]]
+            body += (
+                f'<tr><td class="edge t" style="border-left-color:{colour}">{_e(row["phase"])}</td>'
+                f'<td style="white-space:nowrap"><span class="st">'
+                f'<i style="background:{colour}"></i>{_e(row["state"])}</span></td>'
+                f'<td class="loc">{_e(row["records"])}</td>'
+                f'<td class="loc">{_e(row["limit"])}</td></tr>'
+            )
+        cards += (
+            f'<div class="card cmp"><div class="card-h"><h3>{_e(table["title"])}</h3></div>'
+            f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+            f"<tbody>{body}</tbody></table></div></div>"
+        )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec("", t(lang, "sec.methods"), _plural(lang, len(tables), "n.method"))
+        + f'<p class="note">{_e(t(lang, "methods.text"))}</p>'
+        + cards
     )
 
 
@@ -1922,6 +1968,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + '<section class="sec">'
         + _sec("02", t(lang, "sec.coverage"), _plural(lang, len(dataset["targets"]), "n.target"))
         + _coverage(dataset, lang)
+        + _methods(dataset, lang)
         + _totality(dataset, lang)
         + _untested(dataset, lang)
         + '<div class="sec-gap"></div>'

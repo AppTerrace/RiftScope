@@ -1,0 +1,52 @@
+{
+ "id": "ptes",
+ "version": "1.0",
+ "kind": "phases",
+ "standard": "Penetration Testing Execution Standard (PTES)",
+ "standard_id": "Penetration Testing Execution Standard (PTES)",
+ "short": "PTES",
+ "source": "https://raw.githubusercontent.com/pentest-standard/docs/master/source/Main_Page",
+ "source_sha256": "c5a1afa790f225203299f1812d7b0e7d9598852c823f55abc4ec61c748ca4d32",
+ "published_at": "http://www.pentest-standard.org/index.php/Main_Page",
+ "retrieved": "2026-12-12",
+ "license": "The copy this was read from says of the original (README of github.com/pentest-standard/docs, read 2026-12-12): \"The original material comes from pentest-standard.org. It is reproduced verbatum in the source directory per the GNU Free Documentation License, under which the work is licensed.\" This file carries the names of the standard's seven sections and two short quotations from its main page, with their source; it carries none of the standard's text beyond them.",
+ "note": "The seven main sections of the standard, by name and in its order, from its main page. The page gives the standard no version number of its own; it says: \"This version can be considered a v1.0 as the core elements of the standard are solidified\", and that is the version written here. The standard's own site (pentest-standard.org) answered HTTP 503 on every attempt on 12 December 2026, so the page was read from the repository behind pentest-standard.readthedocs.io, whose front page says: \"this is an unofficial fork, the goal for which is to experiment with an alternative platform for the standard. The official PTES can be located at http://pentest-standard.org/\". Only the section names and the page's own summary are carried; what each section asks of a tester is not, and nothing here restates it. The names in Bahasa Indonesia are this product's translation.",
+ "says": "The penetration testing execution standard consists of seven (7) main sections.",
+ "phases": [
+  {
+   "key": "pre_engagement",
+   "name": "Pre-engagement Interactions",
+   "name_id": "Interaksi pra-penugasan"
+  },
+  {
+   "key": "intelligence_gathering",
+   "name": "Intelligence Gathering",
+   "name_id": "Pengumpulan informasi"
+  },
+  {
+   "key": "threat_modeling",
+   "name": "Threat Modeling",
+   "name_id": "Pemodelan ancaman"
+  },
+  {
+   "key": "vulnerability_analysis",
+   "name": "Vulnerability Analysis",
+   "name_id": "Analisis kerentanan"
+  },
+  {
+   "key": "exploitation",
+   "name": "Exploitation",
+   "name_id": "Eksploitasi"
+  },
+  {
+   "key": "post_exploitation",
+   "name": "Post Exploitation",
+   "name_id": "Pasca-eksploitasi"
+  },
+  {
+   "key": "reporting",
+   "name": "Reporting",
+   "name_id": "Pelaporan"
+  }
+ ]
+}

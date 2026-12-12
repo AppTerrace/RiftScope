@@ -23,14 +23,14 @@ Phase 1 audit of RiftScope and its Update Server against the standards baseline 
 
 | | met | partial | missing | not applicable | total |
 |---|---|---|---|---|---|
-| All rows | 47 | 117 | 33 | 3 | 200 |
+| All rows | 48 | 116 | 33 | 3 | 200 |
 
 Rows that are partial or missing, by priority:
 
 | Priority | partial | missing | total |
 |---|---|---|---|
 | P0 | 26 | 0 | 26 |
-| P1 | 80 | 12 | 92 |
+| P1 | 79 | 12 | 91 |
 | P2 | 11 | 21 | 32 |
 
 ### What an assessor would raise first
@@ -166,7 +166,7 @@ One dataset feeds every format (`api/app/reporting/dataset.py:997`). Standards e
 | ID | Requirement | Standard reference | Status | Evidence | Gap | Effort | Priority |
 |---|---|---|---|---|---|---|---|
 | D1 | Executive summary | PTES Reporting; NIST SP 800-115 §8.2 | met | `api/app/reporting/html.py:1747`, `api/app/reporting/docx_report.py:1877`, `api/tests/test_report_firm.py:411` | A person's summary is optional; sentences made from counts stand in | none | n/a |
-| D2 | Scope and methodology statement that names the methodology and its version | PTES; NIST SP 800-115; WSTG v4.2 | partial | `api/app/reporting/i18n.py:182`, `api/app/reporting/i18n.py:462`, `api/app/methodology.py:116` | PTES and NIST SP 800-115 are cited nowhere in the product (grep at HEAD: no match). The report names the Web Security Testing Guide and the API Top 10 without a version; "v4.2" exists only in a constant the web route uses | S | P1 |
+| D2 | Scope and methodology statement that names the methodology and its version | PTES; NIST SP 800-115; WSTG v4.2 | met | `api/app/methods.py:131`, `api/app/standards/ptes_1.0.json`, `api/app/standards/nist_sp_800_115_2008.json`, `api/app/standards/riftscope_method_phases.json`, `api/app/reporting/firm_text.py:571`, `api/app/reporting/i18n.py:1487`, `api/tests/test_methods.py` | The technical report names PTES (v1.0, as its main page calls it), NIST SP 800-115 (2008, section 5.2.1), the OWASP Web Security Testing Guide v4.2 and the API Security Top 10 2023, each by version, and its list of standards names each method with file and digest. Per phase it says what the engagement has on record. Left: PTES was read from an unofficial copy because its own site answered 503 (the file says so) | S | P1 |
 | D3 | What was and was not tested | PTES Reporting; NIST SP 800-115 §8.2 | met | `api/app/reporting/html.py:1179`, `api/app/reporting/html.py:758`, `api/tests/test_report_firm.py:553` | Totality table, places not tested, limitations, and the per-case matrix with the cases left to a person. The Top 10 table says per category how far it was tested (TR4) | none | n/a |
 | D4a | Finding: CVSS v4.0 vector | CVSS v4.0 | partial | `api/app/reporting/html.py:1582`, `api/app/reporting/machine.py:150` | In PDF, DOCX, JSON and report SARIF; CSV/XLSX carry the score only; the target-level SARIF (`api/app/sarif.py:150`) has no vector | S | P1 |
 | D4b | Finding: CVSS v3.1 alongside | CVSS v3.1 | partial | `api/app/reporting/machine.py:150` | Score and vector in JSON only. The PDF shows a score labelled "3.x" without a vector; DOCX and SARIF have none | S | P1 |
@@ -197,7 +197,7 @@ The product carries its own methodology catalogue: the 97 cases of WSTG v4.2 plu
 
 | ID | Requirement | Standard reference | Status | Evidence | Gap | Effort | Priority |
 |---|---|---|---|---|---|---|---|
-| M-PTES | The seven PTES sections are each covered by a recorded step | PTES (pre-engagement, intelligence gathering, threat modelling, vulnerability analysis, exploitation, post-exploitation, reporting) | partial | `api/app/engagements.py:1`, `api/app/scanning/crawl.py:1`, `api/app/scanning/tactics.py:20`, `api/app/reporting/generate.py:1` | Pre-engagement, intelligence gathering, vulnerability analysis and reporting have steps. Threat modelling exists only where a design document is read. Exploitation stops at a proof tier by design; post-exploitation is not done. The report does not say which PTES sections were and were not carried out (see D2) | M | P1 |
+| M-PTES | The seven PTES sections are each covered by a recorded step | PTES (pre-engagement, intelligence gathering, threat modelling, vulnerability analysis, exploitation, post-exploitation, reporting) | partial | `api/app/methods.py:131`, `api/app/standards/riftscope_method_phases.json`, `api/app/reporting/dataset.py:696`, `api/app/engagements.py:1`, `api/app/scanning/crawl.py:1`, `api/app/scanning/tactics.py:20`, `api/tests/test_methods.py` | The report now says, per PTES section, whether it was carried out, carried out in part, has nothing on record or is not done, from eleven counts of the engagement, and how far the product goes in it. By design: post-exploitation is not done; exploitation stops at showing the weakness; threat modelling exists only where a design document is read; pre-engagement and intelligence gathering are on record only as far as the product takes part in them. Which record counts toward which section is our reading, not reviewed outside | M | P1 |
 | M-115-1 | Network discovery | NIST SP 800-115 §4.1 | partial | `api/app/scanning/netscan.py:30` | TCP connect on a few ports; no ICMP, ARP or UDP; ranges up to 1,024 addresses | M | P1 |
 | M-115-2 | Port and service identification | NIST SP 800-115 §4.2 | partial | `api/app/scanning/netscan.py:10`, `api/app/scanning/netscan.py:386` | TCP only; a service is known by its banner or assumed from its port; no UDP, no OS fingerprint | M | P1 |
 | M-115-3 | Vulnerability scanning | NIST SP 800-115 §4.3 | partial | `api/app/scanning/netscan.py:188`, `api/app/scanning/cve_feed.py:1` | Banner version against the CVE feed, plus exposure classes; no credentialed scan; Nuclei's non-HTTP protocols are screened out (`api/app/scanning/nuclei_screen.py:4`) | L | P1 |
@@ -474,3 +474,4 @@ One line per commit of the build phase that changed a row: the date, the roadmap
 | 2026-12-12 | P1-2 (6 of n) | TR5 | The advice links the testing guide at `/v42/`, the version the methodology cites; twenty pages checked at that address and held by a test; the one case v4.2 lacks is linked in the edition in development and nothing else is. |
 | 2026-12-12 | P1-2 (7 of n) | TR4, TR3, D3 | A row of the Top 10 table says how far the category was tested, from the cases whose weaknesses the list puts in it, with the counts; the table is printed with no findings too. A finding whose editions differ says why (the filed category against the list, or a weakness OWASP moved), in the API, the web application and both report formats. |
 | 2026-12-12 | P1-2 (8 of n) | F1a | `GET /api/system/standards` and the About page list every standards file read, with version, day read and digest; the project settings page offers the Top 10 editions installed (a made-up 2029 is offered with no change to the web application). |
+| 2026-12-12 | P1-2 (9 of n) | D2, M-PTES | PTES (seven sections) and NIST SP 800-115 section 5.2.1 (four phases) are data files; a table of ours says which records of an engagement count toward which phase and how far the product goes. The technical report prints per phase: carried out, in part, nothing on record, or not done, in both formats and languages, and names the guide and the lists by version. |

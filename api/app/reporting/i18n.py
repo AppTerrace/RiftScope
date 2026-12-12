@@ -502,15 +502,15 @@ _STRINGS: dict[str, dict[str, str]] = {
     "n.case.many": {"en": "{n} test cases", "id": "{n} kasus uji"},
     "mth.text": {
         "en": (
-            "The test cases of the OWASP Web Security Testing Guide (and, for an API, the OWASP "
-            "API Security Top 10) and where each target stands on them. A case is tested when "
+            "The test cases of the {wstg} (and, for an API, the {api}) and where each target "
+            "stands on them. A case is tested when "
             "a check that covers it ran to the end and found nothing, partly tested when the "
             "checks that ran cover only part of it, and a person's where no scan tests it. "
             "A case that is not listed as tested was not tested: silence here is not a pass."
         ),
         "id": (
-            "Kasus uji dari OWASP Web Security Testing Guide (dan, untuk API, OWASP API Security "
-            "Top 10) beserta posisi setiap target terhadapnya. Suatu kasus dinyatakan diuji bila "
+            "Kasus uji dari {wstg} (dan, untuk API, {api}) beserta posisi setiap target "
+            "terhadapnya. Suatu kasus dinyatakan diuji bila "
             "pemeriksaan yang mencakupnya berjalan sampai selesai dan tidak menemukan apa pun, "
             "diuji sebagian bila pemeriksaan yang berjalan hanya mencakup sebagian, dan menjadi "
             "tugas orang bila tidak ada pemindaian yang mengujinya. Kasus yang tidak tercantum "
@@ -1482,6 +1482,20 @@ def method_text(dataset: dict, lang: str) -> str:
         if coverage.get("places_not_tested"):
             text += t(lang, "method.places_not", n=coverage["places_not_tested"])
     return text
+
+
+def coverage_text(lang: str) -> str:
+    """What the coverage section says of itself, naming the guide and the
+    list by the versions the catalogue was written from
+    (app/methodology.py)."""
+    from app import methodology
+
+    return t(
+        lang,
+        "mth.text",
+        wstg=methodology.FRAMEWORKS[methodology.WSTG],
+        api=methodology.FRAMEWORKS[methodology.API_TOP10],
+    )
 
 
 def round_line(lang: str, entry: dict, when: str) -> str:

@@ -221,6 +221,8 @@ STRINGS: dict[str, dict[str, str]] = {
     "sec.standards": {"en": "Standards and versions", "id": "Standar dan versi"},
     "n.standard.one": {"en": "{n} standard", "id": "{n} standar"},
     "n.standard.many": {"en": "{n} standards", "id": "{n} standar"},
+    "n.method.one": {"en": "{n} method", "id": "{n} metode"},
+    "n.method.many": {"en": "{n} methods", "id": "{n} metode"},
     "std.text": {
         "en": "Every standard this report refers to, in the version it used. A finding's "
         "mapping says which item of a standard the finding bears on, as it was filed when "
@@ -311,6 +313,49 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Kasus pada bagian cakupan pengujian. Kasus yang terkait dengan sebuah temuan "
         "ditentukan saat laporan dibuat, tidak disimpan.",
     },
+    "std.note.ptes": {
+        "en": "A method the report names. Only its section names are carried; which of "
+        "them this engagement's records show is in the section on methods.",
+        "id": "Metode yang disebut laporan ini. Hanya nama bagiannya yang dimuat; bagian "
+        "mana yang ditunjukkan catatan penugasan ini ada pada bagian tentang metode.",
+    },
+    "std.note.nist_sp_800_115": {
+        "en": "A method the report names, by the four phases of its section 5.2.1. Which "
+        "of them this engagement's records show is in the section on methods.",
+        "id": "Metode yang disebut laporan ini, menurut empat fase pada bagian 5.2.1. Fase "
+        "mana yang ditunjukkan catatan penugasan ini ada pada bagian tentang metode.",
+    },
+    "std.note.riftscope_method_phases": {
+        "en": "Not a publisher's table: this product's own reading of which records of an "
+        "engagement count toward which phase of a method.",
+        "id": "Bukan tabel penerbit: pembacaan produk ini sendiri tentang catatan penugasan "
+        "mana yang dihitung untuk fase mana dari suatu metode.",
+    },
+    # The methods a report names and which of their phases the records show
+    # (app/methods.py).
+    "sec.methods": {"en": "Methods and their phases", "id": "Metode dan fasenya"},
+    "methods.text": {
+        "en": "The methods this assessment names, and for each of their phases what the "
+        "records of this engagement show. A phase is stated as carried out only where a "
+        "record of it exists; work done outside the product is not on record here unless "
+        "a person wrote it into this report. Naming a method does not state that it was "
+        "followed in full: the last column says what the product leaves undone in a phase.",
+        "id": "Metode yang disebut penilaian ini, dan untuk setiap fasenya apa yang "
+        "ditunjukkan catatan penugasan ini. Suatu fase dinyatakan dilakukan hanya bila ada "
+        "catatannya; pekerjaan di luar produk tidak tercatat di sini kecuali ditulis "
+        "seseorang ke dalam laporan ini. Menyebut suatu metode bukan pernyataan bahwa "
+        "metode itu diikuti sepenuhnya: kolom terakhir menyatakan apa yang tidak dikerjakan "
+        "produk dalam suatu fase.",
+    },
+    "methods.col.phase": {"en": "Phase", "id": "Fase"},
+    "methods.col.state": {"en": "In this engagement", "id": "Dalam penugasan ini"},
+    "methods.col.records": {"en": "On record", "id": "Tercatat"},
+    "methods.col.limit": {"en": "How far the product goes", "id": "Sejauh mana produk bekerja"},
+    "methods.state.on_record": {"en": "Carried out", "id": "Dilakukan"},
+    "methods.state.in_part": {"en": "Carried out in part", "id": "Dilakukan sebagian"},
+    "methods.state.no_record": {"en": "Nothing on record", "id": "Tidak ada catatan"},
+    "methods.state.not_done": {"en": "Not done", "id": "Tidak dilakukan"},
+    "methods.section": {"en": "section {section}", "id": "bagian {section}"},
     "tl.when": {"en": "When (UTC)", "id": "Waktu (UTC)"},
     "tl.what": {"en": "Event", "id": "Peristiwa"},
     "tl.who": {"en": "By", "id": "Oleh"},
@@ -521,6 +566,30 @@ def paragraphs(text: str) -> list[str]:
     """A person's text as paragraphs: split at empty lines; a single line
     break stays inside its paragraph."""
     return [p.strip() for p in text.replace("\r\n", "\n").split("\n\n") if p.strip()]
+
+
+def methods_tables(dataset: dict, lang: str) -> list[dict]:
+    """The methods a report names, as both formats print them: per method a
+    title and one row a phase, each with its name, how it stands, the records
+    it stands on and how far the product goes in it."""
+    out = []
+    for method in dataset.get("methods") or []:
+        rows = []
+        for phase in method["phases"]:
+            name = phase["name"]
+            if phase.get("section"):
+                name += f" ({_t(lang, 'methods.section', section=phase['section'])})"
+            rows.append(
+                {
+                    "phase": name,
+                    "state_key": phase["state"],
+                    "state": _t(lang, "methods.state." + phase["state"]),
+                    "records": "; ".join(r["text"] for r in phase["records"]) or "—",
+                    "limit": phase["limit"],
+                }
+            )
+        out.append({"title": method["title"], "rows": rows})
+    return out
 
 
 def totality_line(dataset: dict, lang: str) -> str:

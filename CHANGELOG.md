@@ -7,6 +7,22 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A technical report names its methods and says which of their phases
+  the engagement's records show.** Under the coverage section there is now
+  a table for the Penetration Testing Execution Standard (its seven
+  sections) and one for NIST SP 800-115 (the four phases of its section
+  5.2.1). Each phase is stated as carried out, carried out in part,
+  nothing on record, or not done, with the records it stands on (the
+  signed Rules of Engagement, targets whose ownership was verified, places
+  found, requests sent, test cases tested, rules read from a design
+  document) and how far the product goes in it. Post-exploitation is
+  always stated as not done, and exploitation as at most in part: the
+  product stops at showing the weakness. Naming a method does not state
+  that it was followed in full, and the report says so. The coverage
+  section now names the OWASP Web Security Testing Guide v4.2 and the OWASP
+  API Security Top 10 2023 by version, and the list of standards names
+  each method with its file and digest
+  (`docs/adr/0021-standards-registry.md`, part 9).
 - **About shows the standards the installation reads.** Every standards
   file is listed with its version, the day it was read from its source and
   the start of its digest (`GET /api/system/standards` gives the whole

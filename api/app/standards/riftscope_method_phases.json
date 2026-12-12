@@ -1,0 +1,188 @@
+{
+ "id": "riftscope_method_phases",
+ "version": "1",
+ "kind": "crosswalk",
+ "standard": "Phases of the testing methods to the records of an engagement (this product's own)",
+ "source": "docs/adr/0021-standards-registry.md",
+ "retrieved": "2026-12-12",
+ "written_for": {
+  "ptes": "1.0",
+  "nist_sp_800_115": "2008"
+ },
+ "note": "Neither method says which record of a tool shows that a phase was carried out, so this table is this product's reading and no publisher's. For each phase it names the records of an engagement that count toward it, how far the product goes in that phase at most (reach: whole, part or none), and what it leaves undone whatever the engagement. A report states a phase as carried out only where one of the records named is on record for the engagement; a phase of reach 'part' is never stated as more than carried out in part. Work a tester did outside the product is not on record and is not stated.",
+ "records": {
+  "roe_signed": {
+   "en": "Rules of Engagement signed",
+   "id": "Rules of Engagement ditandatangani"
+  },
+  "targets_verified": {
+   "en": "targets whose ownership was verified: {n}",
+   "id": "target yang kepemilikannya terverifikasi: {n}"
+  },
+  "places_known": {
+   "en": "places found on the targets: {n}",
+   "id": "tempat yang ditemukan pada target: {n}"
+  },
+  "requests_reads": {
+   "en": "requests that only read, in the latest scan of each target: {n}",
+   "id": "permintaan yang hanya membaca, pada pemindaian terakhir tiap target: {n}"
+  },
+  "requests_probes": {
+   "en": "requests carrying input made to provoke, in the latest scan of each target: {n}",
+   "id": "permintaan dengan masukan yang dibuat untuk memancing, pada pemindaian terakhir tiap target: {n}"
+  },
+  "scans_completed": {
+   "en": "scans and analyses completed: {n}",
+   "id": "pemindaian dan analisis yang selesai: {n}"
+  },
+  "cases_tested": {
+   "en": "test cases tested, tested in part or with a finding: {n}",
+   "id": "kasus uji yang diuji, diuji sebagian, atau dengan temuan: {n}"
+  },
+  "design_rules": {
+   "en": "rules read from a design document: {n}",
+   "id": "aturan yang dibaca dari dokumen rancangan: {n}"
+  },
+  "requests_attack": {
+   "en": "requests that change state or attack, in the latest scan of each target: {n}",
+   "id": "permintaan yang mengubah keadaan atau menyerang, pada pemindaian terakhir tiap target: {n}"
+  },
+  "attack_scans": {
+   "en": "a scan ran with the authorization for state-changing tests",
+   "id": "ada pemindaian yang berjalan dengan otorisasi untuk pengujian yang mengubah keadaan"
+  },
+  "report": {
+   "en": "this report",
+   "id": "laporan ini"
+  }
+ },
+ "methods": {
+  "ptes": {
+   "pre_engagement": {
+    "reach": "part",
+    "records": [
+     "roe_signed",
+     "targets_verified"
+    ],
+    "limit": {
+     "en": "On record: the signed Rules of Engagement, the testing window, the scope, verified ownership of each target, and a person's approval of each scan before it ran. What was agreed outside the product is not on record here.",
+     "id": "Tercatat: Rules of Engagement yang ditandatangani, jendela pengujian, ruang lingkup, kepemilikan setiap target yang terverifikasi, dan persetujuan orang atas setiap pemindaian sebelum dijalankan. Yang disepakati di luar produk tidak tercatat di sini."
+    }
+   },
+   "intelligence_gathering": {
+    "reach": "part",
+    "records": [
+     "places_known",
+     "requests_reads"
+    ],
+    "limit": {
+     "en": "Only what the targets in scope themselves answer: their pages, functions and services. Nothing is gathered about the organization or its people from other sources.",
+     "id": "Hanya yang dijawab oleh target dalam ruang lingkup itu sendiri: halaman, fungsi, dan layanannya. Tidak ada informasi tentang organisasi atau orang-orangnya yang dikumpulkan dari sumber lain."
+    }
+   },
+   "threat_modeling": {
+    "reach": "part",
+    "records": [
+     "design_rules"
+    ],
+    "limit": {
+     "en": "Only where a design document was supplied: the rules it states are read and tested. No model of adversaries or of business assets is made.",
+     "id": "Hanya bila dokumen rancangan diberikan: aturan yang dinyatakannya dibaca dan diuji. Tidak dibuat model tentang penyerang atau aset bisnis."
+    }
+   },
+   "vulnerability_analysis": {
+    "reach": "whole",
+    "records": [
+     "scans_completed",
+     "requests_probes",
+     "cases_tested"
+    ],
+    "limit": {
+     "en": "By the product's checks and what a tester recorded by hand. How far each test case was tested is in the test coverage section.",
+     "id": "Oleh pemeriksaan produk dan yang dicatat penguji secara manual. Sejauh mana tiap kasus uji diuji ada pada bagian cakupan pengujian."
+    }
+   },
+   "exploitation": {
+    "reach": "part",
+    "records": [
+     "requests_attack",
+     "attack_scans"
+    ],
+    "limit": {
+     "en": "Stops at showing the weakness: at most one harmless fact that shows the impact. No access is kept and no data is taken.",
+     "id": "Berhenti pada pembuktian kelemahan: paling banyak satu fakta tak berbahaya yang menunjukkan dampaknya. Akses tidak dipertahankan dan data tidak diambil."
+    }
+   },
+   "post_exploitation": {
+    "reach": "none",
+    "records": [],
+    "limit": {
+     "en": "Not done. The product does not keep access, move on to other systems or collect data after a weakness is shown.",
+     "id": "Tidak dilakukan. Produk tidak mempertahankan akses, tidak berpindah ke sistem lain, dan tidak mengumpulkan data setelah kelemahan dibuktikan."
+    }
+   },
+   "reporting": {
+    "reach": "whole",
+    "records": [
+     "report"
+    ],
+    "limit": {
+     "en": "This report, made from the engagement's records.",
+     "id": "Laporan ini, dibuat dari catatan penugasan."
+    }
+   }
+  },
+  "nist_sp_800_115": {
+   "planning": {
+    "reach": "part",
+    "records": [
+     "roe_signed",
+     "targets_verified"
+    ],
+    "limit": {
+     "en": "On record: the signed Rules of Engagement, the testing window, the scope, verified ownership of each target, and a person's approval of each scan before it ran. What was agreed outside the product is not on record here.",
+     "id": "Tercatat: Rules of Engagement yang ditandatangani, jendela pengujian, ruang lingkup, kepemilikan setiap target yang terverifikasi, dan persetujuan orang atas setiap pemindaian sebelum dijalankan. Yang disepakati di luar produk tidak tercatat di sini."
+    }
+   },
+   "discovery": {
+    "reach": "whole",
+    "records": [
+     "places_known",
+     "requests_reads",
+     "requests_probes",
+     "scans_completed",
+     "cases_tested"
+    ],
+    "limit": {
+     "en": "On the targets in scope only. A network range is searched by TCP connection only. How far each test case was tested is in the test coverage section.",
+     "id": "Hanya pada target dalam ruang lingkup. Rentang jaringan diperiksa dengan koneksi TCP saja. Sejauh mana tiap kasus uji diuji ada pada bagian cakupan pengujian."
+    }
+   },
+   "attack": {
+    "reach": "part",
+    "records": [
+     "requests_attack",
+     "attack_scans"
+    ],
+    "limit": {
+     "en": "Stops at verifying the weakness. What the guide describes beyond that is not done: privileges are not escalated to reach further resources, and no tools are installed on a target.",
+     "id": "Berhenti pada verifikasi kelemahan. Yang diuraikan panduan setelah itu tidak dilakukan: hak akses tidak dinaikkan untuk menjangkau sumber daya lain, dan tidak ada alat yang dipasang pada target."
+    },
+    "rests_on": [
+     "Some exploits enable testers to escalate their privileges on the system or network to gain access to additional resources.",
+     "If testers are able to exploit a vulnerability, they can install more tools on the target system or network to facilitate the testing process."
+    ]
+   },
+   "reporting": {
+    "reach": "whole",
+    "records": [
+     "report"
+    ],
+    "limit": {
+     "en": "This report, made from the engagement's records.",
+     "id": "Laporan ini, dibuat dari catatan penugasan."
+    }
+   }
+  }
+ }
+}

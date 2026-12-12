@@ -50,7 +50,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
-from app import attack, compliance, top10
+from app import attack, compliance, methods, top10
 from app import cwe as cwe_list
 from app import standards_registry as registry
 from app.enums import TargetType
@@ -593,6 +593,10 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
                 "not say which model version scored them.",
             }
         )
+    if dataset.get("methods"):
+        # The methods the report names and the table of ours that says which
+        # records count toward which of their phases (app/methods.py).
+        out += methods.manifest_entries()
     if dataset.get("methodology"):
         out.append(
             {
