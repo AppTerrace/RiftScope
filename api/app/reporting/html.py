@@ -41,6 +41,7 @@ from app.reporting.i18n import (
     held_count,
     held_tag,
     method_text,
+    retest_rows,
     round_line,
     sev_label,
     signed_off_text,
@@ -1376,7 +1377,7 @@ def _acceptances(dataset: dict, lang: str) -> str:
     head = (
         f"<th>{_e(t(lang, 'fld.ref'))}</th><th>{_e(t(lang, 'fld.finding'))}</th>"
         f"<th>{_e(t(lang, 'accept.col.by'))}</th><th>{_e(t(lang, 'accept.col.behalf'))}</th>"
-        f"<th>{_e(t(lang, 'accept.col.until'))}</th>"
+        f"<th>{_e(t(lang, 'accept.col.when'))}</th><th>{_e(t(lang, 'accept.col.until'))}</th>"
     )
     body = ""
     for row in rows:
@@ -1387,6 +1388,7 @@ def _acceptances(dataset: dict, lang: str) -> str:
             f'{_e(row["ref"])}</td><td class="t">{_e(row["title"])}</td>'
             f"<td>{_e(who)}" + (f'<div class="loc">{_e(role)}</div>' if role else "") + "</td>"
             f"<td>{_e(row['on_behalf_of'] or '—')}</td>"
+            f'<td style="white-space:nowrap">{_e(_fmt_dt(row.get("accepted_at")))}</td>'
             f'<td style="white-space:nowrap">{_e(_fmt_dt(row["until"]))}</td></tr>'
         )
     return (
@@ -1675,6 +1677,39 @@ def _person_files(f: dict, lang: str, block) -> str:
     return out
 
 
+def _retests(f: dict, lang: str, block) -> str:
+    """The finding's retests on record: when, how, by whom, in which round
+    and with what outcome; under a row, what the retester wrote or why there
+    was no verdict. Absent for a finding nobody retested."""
+    rows = retest_rows(lang, f.get("retests") or [], _fmt_dt)
+    if not rows:
+        return ""
+    head = "".join(
+        f"<th>{_e(t(lang, key))}</th>"
+        for key in (
+            "retest.col.when",
+            "retest.col.how",
+            "retest.col.by",
+            "retest.col.round",
+            "retest.col.outcome",
+        )
+    )
+    body = ""
+    for row in rows:
+        note = f'<div class="loc">{_e(row["note"])}</div>' if row["note"] else ""
+        body += (
+            f'<tr><td style="white-space:nowrap">{_e(row["when"])}</td><td>{_e(row["how"])}</td>'
+            f"<td>{_e(row['by'])}</td><td>{_e(row['round'])}</td>"
+            f'<td class="t">{_e(row["outcome"])}{note}</td></tr>'
+        )
+    return block(
+        t(lang, "fld.retests"),
+        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+        f'<p class="note">{_e(t(lang, "retest.note"))}</p>',
+    )
+
+
 def _finding_detail(f: dict, lang: str) -> str:
     sev = f["severity"]
     cwe = f["cwe"] + (f" · {f['cwe_name']}" if f["cwe_name"] else "")
@@ -1826,6 +1861,7 @@ def _finding_detail(f: dict, lang: str) -> str:
     body += _fix(f, lang)
     if f["fix_note"]:
         body += block(t(lang, "fld.fix_note"), f'<p class="desc">{_e(f["fix_note"])}</p>')
+    body += _retests(f, lang, block)
 
     return f"""<article class="tic">
   <header class="tic-h" style="border-left-color:{SEV_COLOR[sev]}">

@@ -1143,6 +1143,30 @@ _STRINGS: dict[str, dict[str, str]] = {
     "fld.affected_more": {"en": "and {n} more", "id": "dan {n} lagi"},
     "fld.manual": {"en": "manual entry", "id": "entri manual"},
     "fld.fix_note": {"en": "Remediation notes", "id": "Catatan perbaikan"},
+    # A finding's retests on record (app/retests.py), one row each.
+    "fld.retests": {"en": "Retest record", "id": "Catatan uji ulang"},
+    "retest.col.when": {"en": "When", "id": "Kapan"},
+    "retest.col.how": {"en": "How", "id": "Cara"},
+    "retest.col.by": {"en": "By", "id": "Oleh"},
+    "retest.col.round": {"en": "Round", "id": "Putaran"},
+    "retest.col.outcome": {"en": "Outcome", "id": "Hasil"},
+    "retest.kind.engine": {"en": "The check, run again", "id": "Pemeriksaan dijalankan lagi"},
+    "retest.kind.plan": {
+        "en": "A scan aimed at the finding",
+        "id": "Pemindaian yang diarahkan ke temuan",
+    },
+    "retest.kind.person": {"en": "By hand", "id": "Secara manual"},
+    "retest.outcome.fixed": {"en": "Not seen again", "id": "Tidak terlihat lagi"},
+    "retest.outcome.still_there": {"en": "Seen again", "id": "Terlihat lagi"},
+    "retest.outcome.inconclusive": {"en": "No verdict", "id": "Tanpa putusan"},
+    "retest.outcome.pending": {"en": "Not finished", "id": "Belum selesai"},
+    "retest.status": {"en": "Status {before} → {after}", "id": "Status {before} → {after}"},
+    "retest.note": {
+        "en": "A retest by hand is the retester's own account. Whoever is named started the retest "
+        "or carried it out.",
+        "id": "Uji ulang secara manual adalah keterangan penguji ulang sendiri. Orang yang disebut "
+        "memulai uji ulang atau melakukannya.",
+    },
     "engine.baseline": {"en": "RiftScope checks", "id": "Pemeriksaan RiftScope"},
     "engine.nuclei": {"en": "Nuclei", "id": "Nuclei"},
     "engine.zap": {"en": "OWASP ZAP", "id": "OWASP ZAP"},
@@ -1522,6 +1546,34 @@ def sev_label(lang: str, severity: str) -> str:
 
 def status_label(lang: str, status: str) -> str:
     return t(lang, f"st.{status}")
+
+
+def retest_rows(lang: str, retests: list[dict], when) -> list[dict]:
+    """A finding's retests on record, as a report's table says them: one
+    entry a retest with ``when``, ``how``, ``by``, ``round``, ``outcome`` and
+    ``note``. ``when`` writes a moment as the document writes dates."""
+    rows = []
+    for r in retests or []:
+        outcome = t(lang, f"retest.outcome.{r.get('outcome') or 'pending'}")
+        before, after = r.get("status_before") or "", r.get("status_after") or ""
+        if before and after and before != after:
+            outcome += ". " + t(
+                lang,
+                "retest.status",
+                before=status_label(lang, before),
+                after=status_label(lang, after),
+            )
+        rows.append(
+            {
+                "when": when(r.get("finished_at") or r.get("started_at")),
+                "how": t(lang, f"retest.kind.{r.get('kind')}"),
+                "by": r.get("by") or "—",
+                "round": r.get("round") or "—",
+                "outcome": outcome,
+                "note": str(r.get("note") or ""),
+            }
+        )
+    return rows
 
 
 def confirmed_count(stats: dict) -> int:

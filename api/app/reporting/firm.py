@@ -309,10 +309,17 @@ def acceptances(db: Session, findings: list[dict]) -> list[dict]:
     users = (
         {u.id: u for u in db.scalars(select(User).where(User.id.in_(user_ids)))} if user_ids else {}
     )
+    # When: the moment the audit log recorded the acceptance that stands
+    # (app/risk_acceptance.py). None for one from before acceptances were
+    # logged.
+    from app import risk_acceptance
+
+    logged = risk_acceptance.entries(db, list(rows))
     out = []
     for f in accepted:
         row = rows.get(f["id"])
         who = users.get(row.risk_accepted_by) if row is not None else None
+        entry = logged.get(f["id"])
         out.append(
             {
                 "ref": f.get("ref", ""),
@@ -321,6 +328,7 @@ def acceptances(db: Session, findings: list[dict]) -> list[dict]:
                 "accepted_by": _name(who),
                 "capacity": who.role.value if who is not None else "",
                 "on_behalf_of": (row.risk_accepted_on_behalf_of if row is not None else "").strip(),
+                "accepted_at": entry.created_at.isoformat() if entry is not None else None,
                 "until": row.risk_accepted_until.isoformat()
                 if row is not None and row.risk_accepted_until
                 else None,

@@ -83,6 +83,7 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "accept.col.by": {"en": "Accepted by", "id": "Diterima oleh"},
     "accept.col.behalf": {"en": "On behalf of", "id": "Atas nama"},
+    "accept.col.when": {"en": "Accepted on", "id": "Diterima pada"},
     "accept.col.until": {"en": "Until", "id": "Hingga"},
     "accept.lead": {"en": "Of the risk acceptances:", "id": "Dari penerimaan risiko tersebut:"},
     "accept.by": {

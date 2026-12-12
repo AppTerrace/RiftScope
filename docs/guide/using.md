@@ -568,6 +568,30 @@ report that fails either gets no manifest, and the audit log says so. A
 draft has no manifest. A manifest says which file was released and by whom;
 it says nothing about whether the report's content is right.
 
+**The record of a risk acceptance.** On a finding whose risk is accepted,
+History shows the day the acceptance ends. For those who may accept a risk,
+the ⓘ beside it has **Signed statement**
+(`GET /api/findings/{id}/risk-acceptance/record`): this installation's
+signed statement of who accepted the risk and in what role, on whose behalf
+as it was stated to them, until when and why, with the audit entry that
+recorded it. It is checked as a manifest is: the same key, the same
+signature over `statement`, and `what` is `riftscope.risk-acceptance/v1`.
+Before it is signed, the finding's row is held against that audit entry; a
+row whose end date or named person was changed outside the product gets no
+statement, and the audit log says so. The statement says what an account
+recorded here. It is not the client's own signature: have the client sign
+their acceptance, and keep that document with the statement. A technical
+report's table of accepted risks now also gives the day each was accepted.
+
+**The retest record of a finding.** A technical report prints, under each
+finding that was retested, its retests on record: when, how (the check run
+again, a scan aimed at the finding, or by hand), who started it or carried
+it out, in which round, and the outcome with the status change it made. What
+a person wrote of a retest by hand is printed under its row, and is read for
+the two claim words before the report is released. A report a client viewer
+generates does not name who retested. The JSON export has the same records
+under each finding (`retests`).
+
 **The standards and versions a report used.** A finding is mapped to the
 OWASP Top 10 of 2021 and of 2025, to the API Security Top 10 of 2023 on a
 target that is an API, and to the controls a person approved for it. Each

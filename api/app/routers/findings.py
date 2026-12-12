@@ -23,6 +23,7 @@ from app import (
     finding_text,
     mappings,
     notify,
+    risk_acceptance,
     sarif,
     signoff,
     triage,
@@ -1511,6 +1512,66 @@ def _start_retest(
         started_by=actor_id,
     )
     return finding_out(db.get(Finding, finding.id))
+
+
+@router.get("/findings/{finding_id}/risk-acceptance/record")
+def risk_acceptance_record(
+    finding_id: uuid.UUID, actor: RiskAccepter, db: DbSession, request: Request
+) -> JSONResponse:
+    """This installation's signed statement of the acceptance that stands
+    for this finding: who accepted its risk and in what capacity, on whose
+    behalf as stated, until when and why, with the audit entry that recorded
+    it (app/risk_acceptance.py). Checked as a report's manifest is. For those
+    who may accept a risk. It is not the client's own signature."""
+    finding = _get_finding(db, actor, finding_id)
+    try:
+        signed = risk_acceptance.record(db, finding)
+    except risk_acceptance.NotAccepted:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The risk of this finding is not accepted now: there is no acceptance to state.",
+        ) from None
+    except risk_acceptance.Changed as e:
+        audit.record(
+            db,
+            actor=actor,
+            action="finding.risk_accept_changed",
+            entity_type="finding",
+            entity_id=finding.id,
+            project_id=finding.project_id,
+            target_id=finding.target_id,
+            ip=client_ip(request),
+            details={"field": e.field, "on_record": e.on_record, "found": e.found},
+        )
+        db.commit()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This acceptance no longer matches the audit entry that recorded it "
+            f"({e.field}): it was changed outside the product. No statement is signed. "
+            "Accept the risk again.",
+        ) from None
+    audit.record(
+        db,
+        actor=actor,
+        action="finding.risk_accept_record",
+        entity_type="finding",
+        entity_id=finding.id,
+        project_id=finding.project_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details={
+            "statement_sha256": hashlib.sha256(signed["statement"].encode()).hexdigest(),
+            "key_fingerprint": signed["key_fingerprint"],
+        },
+    )
+    db.commit()
+    return JSONResponse(
+        signed,
+        headers={
+            "Content-Disposition": f'attachment; filename="risk-acceptance-{finding.id}.json"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post(

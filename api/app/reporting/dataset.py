@@ -58,6 +58,7 @@ from app.models import (
     Pentest,
     Project,
     ResolutionGuide,
+    RetestRound,
     Scan,
     Target,
     User,
@@ -275,6 +276,55 @@ def _attach_proof(db: Session, rows: list[dict]) -> None:
             "digest_alg": shot.digest_alg,
             "intact": evidence_integrity.screenshot_intact(shot),
         }
+
+
+def _attach_retests(db: Session, rows: list[dict], viewer: User) -> None:
+    """Give each finding of a report its retests on record (app/retests.py),
+    oldest first: how it was retested, who did it or started it, when, in
+    which round and with what outcome. People are named for the team: a
+    report a client viewer generates does not say who (app/retest_view.py)."""
+    for row in rows:
+        row["retests"] = []
+    by_id = {uuid.UUID(d["id"]): d for d in rows}
+    if not by_id:
+        return
+    kept = db.scalars(
+        select(FindingRetest)
+        .where(FindingRetest.finding_id.in_(list(by_id)))
+        .order_by(FindingRetest.finding_id, FindingRetest.created_at, FindingRetest.id)
+    ).all()
+    if not kept:
+        return
+    # Read here: app/retests.py reads the reports' own modules.
+    from app import retest_view
+
+    who = retest_view.names(db, viewer, [r.performed_by for r in kept])
+    wanted = {r.round_id for r in kept if r.round_id}
+    rounds: dict[uuid.UUID, str] = {}
+    if wanted:
+        for round_id, name in db.execute(
+            select(RetestRound.id, RetestRound.name).where(RetestRound.id.in_(wanted))
+        ):
+            rounds[round_id] = name
+    for r in kept:
+        by_id[r.finding_id]["retests"].append(
+            {
+                # engine | plan | person
+                "kind": r.kind,
+                # "" while not known | fixed | still_there | inconclusive
+                "outcome": r.outcome,
+                "by": who.get(r.performed_by, "") if r.performed_by else "",
+                "started_at": r.created_at.isoformat() if r.created_at else None,
+                "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+                "round_id": str(r.round_id) if r.round_id else None,
+                "round": rounds.get(r.round_id, "") if r.round_id else "",
+                "status_before": r.status_before,
+                "status_after": r.status_after,
+                # A person's: what was done, in their words. The engine's and
+                # a plan's: why there was no verdict, where there was none.
+                "note": r.note,
+            }
+        )
 
 
 # Pictures a person attached that a report prints under their finding: this
@@ -1217,6 +1267,7 @@ def build_dataset(
     if with_proof:
         _attach_proof(db, current + unconfirmed)
         _attach_files(db, current + unconfirmed)
+    _attach_retests(db, current + not_observed + leads, generated_by)
     frameworks = compliance.chosen(project.compliance_frameworks)
     edition = top10.edition_of(project.owasp_top10)
 

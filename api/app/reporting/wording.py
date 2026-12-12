@@ -7,8 +7,9 @@ report is to be released, and a report whose text has one is not released
 until a person has edited it (docs/adr/0004).
 
 What is read: the prose of the findings the report prints (its body, those
-not observed again, and its leads), in the fields a person can change, and the texts written for the project's reports and for
-the cover in the report's language. What is not read:
+not observed again, and its leads), in the fields a person can change, what a
+person wrote of a retest by hand, and the texts written for the project's
+reports and for the cover in the report's language. What is not read:
 
 - material captured from the target (evidence, proof, attachments): it is
   quoted, and a target's own words claim nothing for this report;
@@ -29,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import claims, report_identity
-from app.models import Finding, ProjectReportText, Report
+from app.models import Finding, FindingRetest, ProjectReportText, Report
 from app.reporting import delta
 
 # The prose a person adds to any finding, and what each is called in a
@@ -118,6 +119,24 @@ def in_report(db: Session, report: Report) -> list[Place]:
         ).all()
         for finding in findings:
             places += in_finding(finding)
+        # What a person wrote of a retest by hand is printed under the
+        # finding. The engine's own reasons are the product's text.
+        notes = db.execute(
+            select(FindingRetest.finding_id, FindingRetest.note)
+            .where(FindingRetest.finding_id.in_(listed), FindingRetest.kind == "person")
+            .order_by(FindingRetest.created_at, FindingRetest.id)
+        ).all()
+        titles = {finding.id: finding.shown_title for finding in findings}
+        for finding_id, note in notes:
+            if finding_id in titles:
+                places += [
+                    Place(
+                        hit.word,
+                        f'the note of a retest of the finding "{titles[finding_id]}"',
+                        hit.excerpt,
+                    )
+                    for hit in claims.find(note or "")
+                ]
     return places
 
 

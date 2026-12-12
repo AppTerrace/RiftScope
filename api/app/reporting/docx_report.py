@@ -49,6 +49,7 @@ from app.reporting.i18n import (
     held_count,
     held_tag,
     method_text,
+    retest_rows,
     round_line,
     sev_label,
     signed_off_text,
@@ -1428,6 +1429,44 @@ def _person_files(ctx: _Ctx, f: dict) -> None:
             _run(p, f"{a['filename']} · SHA-256 {a['sha256']}", size=7, mono=True, colour=MUTED)
 
 
+def _retests(ctx: _Ctx, f: dict) -> None:
+    """The finding's retests on record, as the PDF prints them: when, how, by
+    whom, in which round and with what outcome, and under the outcome what
+    the retester wrote or why there was no verdict."""
+    doc, lang = ctx.doc, ctx.lang
+    rows = retest_rows(lang, f.get("retests") or [], _fmt_dt)
+    if not rows:
+        return
+    _gap(doc, 8)
+    _block_label(doc, t(lang, "fld.retests"))
+    widths = [1300, 1900, 1500, 1500]
+    _plain_table(
+        ctx,
+        [*widths, W - sum(widths)],
+        [
+            t(lang, key)
+            for key in (
+                "retest.col.when",
+                "retest.col.how",
+                "retest.col.by",
+                "retest.col.round",
+                "retest.col.outcome",
+            )
+        ],
+        [
+            [
+                row["when"],
+                row["how"],
+                row["by"],
+                row["round"],
+                row["outcome"] + (f"\n{row['note']}" if row["note"] else ""),
+            ]
+            for row in rows
+        ],
+    )
+    _run(_body(doc, after=4, left=_PAD, right=_PAD), t(lang, "retest.note"), size=7.5, colour=MUTED)
+
+
 def _finding_block(ctx: _Ctx, f: dict) -> None:
     """One finding as a "ticket": dark head, facts grid, description, evidence,
     remediation panel."""
@@ -1496,6 +1535,7 @@ def _finding_block(ctx: _Ctx, f: dict) -> None:
     if res:
         _gap(doc, 10)
         _fix_panel(ctx, res)
+    _retests(ctx, f)
     _gap(doc, 22)
 
 
@@ -1823,17 +1863,19 @@ def _acceptances(ctx: _Ctx, dataset: dict) -> None:
                 row["title"],
                 f"{who} ({role})" if role else who,
                 row["on_behalf_of"] or "—",
+                _fmt_dt(row.get("accepted_at")),
                 _fmt_dt(row["until"]),
             ]
         )
     _plain_table(
         ctx,
-        [1000, 3300, 2400, 2000, W - 8700],
+        [1000, 2700, 2100, 1800, 1150, W - 8750],
         [
             t(lang, "fld.ref"),
             t(lang, "fld.finding"),
             t(lang, "accept.col.by"),
             t(lang, "accept.col.behalf"),
+            t(lang, "accept.col.when"),
             t(lang, "accept.col.until"),
         ],
         body,

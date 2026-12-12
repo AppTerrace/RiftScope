@@ -1,8 +1,10 @@
-# 0022. A SARIF file names the standards its results are filed under as taxonomies, and both SARIF files are held to the standard's own schema
+# 0022. What a report carries for a reader outside the product: standards as SARIF taxonomies, the retest record, and a signed statement of a risk acceptance
 
-- Status: accepted (roadmap package P1-4, part 1)
+- Status: accepted (roadmap package P1-4, parts 1 to 3)
 - Date: 2026-12-12
-- Matrix rows: D6a
+- Matrix rows: D6a, D4g, D9
+
+Part 1 is the SARIF files. Parts 2 and 3 follow it below.
 
 ## Context
 
@@ -32,3 +34,27 @@ The texts this is held against, from *Static Analysis Results Interchange Format
 - A taxon of a control framework carries the control's identifier and no description.
 - The files are held to the JSON schema and to the checks above. No other validator (for example the SARIF SDK's) was run on them.
 - `jsonschema` is a dependency of the tests only. It is not installed in a released image.
+
+## Part 2. The retest record is printed with the finding (D4g)
+
+A finding's retests were on record (`finding_retests`: how, who, when, in which round, the outcome, the status before and after) and a report's JSON export carried a project's rounds. The PDF and the Word report showed a status tag and lines of the timeline. A reader of the printed report could not tell who retested a finding, when, or with what result.
+
+1. `build_dataset` gives every finding of a report its retests on record, oldest first (`retests`), whether or not they were part of a round.
+2. The technical report prints them under the finding as a table: when, how, by whom, in which round, and the outcome with the status change it made. The PDF and the Word report print the same rows from one function (`i18n.retest_rows`).
+3. What a person wrote of a retest by hand is printed under its row. It is text a person wrote for a report, so the check before a release reads it for the two claim words (`reporting/wording.py`). The engine's own reasons are the product's text and are under the repository's test.
+4. People are named as the retest pages name them: for the team. A report a client viewer generates does not say who.
+
+The matrix cites PCI DSS v4.0.1 requirement 11.4.4 for this row. Its text was not read from the publisher (it is behind a licence the owner accepts, not this work), so nothing here quotes it; the row is held to the owner's requirement D, "the retest record (who, when, round, outcome) printed".
+
+## Part 3. An acceptance has a signed statement, and a report says when it was made (D9)
+
+An acceptance was a status with an end date, the accepting account and a free-text "on behalf of". The roadmap asks for "a client's risk acceptance as a signed artefact".
+
+1. `GET /api/findings/{id}/risk-acceptance/record` gives this installation's signed statement of the acceptance that stands (`riftscope.risk-acceptance/v1`): the finding, who accepted and in what role, on whose behalf as stated, until when, why, when, and the audit entry that recorded it with its hash. It is signed with the installation key and checked as a report's manifest is (ADR 0012).
+2. Before it is signed the finding's row is held against that audit entry. A row whose end date or named person differs from the entry gets no statement, and the refusal is logged. Making a statement is logged with the statement's digest.
+3. The report's table of accepted risks gains the day each was accepted, read from the same audit entry (`acceptances[].accepted_at`).
+
+### What part 3 does not do
+
+- **It is not the client's signature.** The statement says what an account of the installation recorded. A client's own signed acceptance cannot be put on file yet: a file attached to a finding counts as evidence of the finding (`signoff.STATE_SQL`), and telling an acceptance document from evidence needs a column or a table that does not exist. That is a schema migration, which the owner approves first. Until then the guide tells the firm to have the client sign and keep that document with the statement. Row D9 stays partial for this reason.
+- An acceptance made before acceptances were logged has a statement without an audit entry (`audit.accepted` is null), and nothing to be held against.

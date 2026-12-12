@@ -7,6 +7,25 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A report prints who retested a finding, when and with what result.**
+  Under each finding that was retested, the technical report (PDF and
+  Word) now has a retest record: when, how (the check run again, a scan
+  aimed at the finding, or by hand), who started it or carried it out, in
+  which round, and the outcome with the status change it made. What a
+  person wrote of a retest by hand is printed under its row, and a report
+  is not released while that text has one of the two claim words. The
+  JSON export carries the same records under each finding. A report a
+  client viewer generates does not name who retested.
+- **A signed statement of a risk acceptance.** On a finding whose risk is
+  accepted, people who may accept a risk can download a statement signed
+  by this installation (History, the ⓘ beside "Risk accepted until"): who
+  accepted it and in what role, on whose behalf as stated, until when and
+  why, with the audit entry that recorded it. It is checked like a
+  report's signed manifest. A finding whose acceptance was changed
+  outside the product gets none. It is not the client's own signature:
+  keep the client's signed acceptance with it. A report's table of
+  accepted risks now also says when each was accepted
+  (`docs/adr/0022-report-exports.md`, parts 2 and 3).
 - **A SARIF file says which standards its results are filed under.** Both
   SARIF files (a target's or scan's findings, and a report's) now list the
   CWE list, each edition of an OWASP list, ATT&CK and any framework with

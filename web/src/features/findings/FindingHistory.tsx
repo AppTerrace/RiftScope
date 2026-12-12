@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { EmptyState, ErrorState, Panel, PanelHeader, TableSkeleton } from "@/components/ui";
+import { EmptyState, ErrorState, InfoTip, Panel, PanelHeader, TableSkeleton } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { absoluteTime, calendarDate, dateTime } from "@/lib/format";
 import { scanPath } from "@/lib/nav";
@@ -17,6 +17,33 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
       <dt className="text-fg-muted">{label}</dt>
       <dd className="min-w-0 text-right text-fg">{children}</dd>
     </div>
+  );
+}
+
+/** The signed statement of the acceptance that stands, for those who may
+ *  accept a risk. Behind a tip: it is wanted when the acceptance is handed
+ *  to the client or shown to an assessor, not while reading the finding. */
+function AcceptanceRecord({ finding: f }: { finding: Finding }) {
+  const { can } = useAuth();
+  if (!can("findings:accept_risk")) return null;
+  return (
+    <InfoTip label="Record of this risk acceptance" title="Record of this acceptance" align="end">
+      <p className="text-xs text-fg-muted">
+        <a
+          className="font-medium text-fg underline underline-offset-2"
+          href={`/api/findings/${f.id}/risk-acceptance/record`}
+          download={`risk-acceptance-${f.id}.json`}
+        >
+          Signed statement
+        </a>
+        : this installation's signed statement of who accepted this risk, on whose behalf as stated, until when
+        and why, with the audit entry that recorded it. It is checked the way a report's signed manifest is.
+      </p>
+      <p className="mt-2 text-xs text-fg-muted">
+        It says what was recorded here. It is not the client's own signature: have the client sign their
+        acceptance and keep that document with it.
+      </p>
+    </InfoTip>
   );
 }
 
@@ -101,7 +128,12 @@ export function FindingHistory({ finding: f }: { finding: Finding }) {
           )}
           <Fact label="Status">{statusName(f.status)}</Fact>
           {f.status === "risk_accepted" && f.risk_accepted_until && (
-            <Fact label="Risk accepted until">{calendarDate(f.risk_accepted_until)}</Fact>
+            <Fact label="Risk accepted until">
+              <span className="inline-flex items-center gap-1.5">
+                {calendarDate(f.risk_accepted_until)}
+                <AcceptanceRecord finding={f} />
+              </span>
+            </Fact>
           )}
         </dl>
       </Panel>

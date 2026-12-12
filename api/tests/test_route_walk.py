@@ -313,11 +313,13 @@ NOT_WALKED = {
 
 # Routes that refuse the member too, for a reason other than access (the
 # fixture's report has no manifest, its conversation is another person's, its
-# proposal is not a plan, a scan is not compared with itself). There the walk
+# proposal is not a plan, a scan is not compared with itself, the risk of its
+# finding is not accepted). There the walk
 # shows that an outsider is refused, not that the refusal is the restriction's.
 UNPROVEN_RESTRICTED = {
     "/ai/ask/conversations/{conversation_id}",
     "/ai/proposals/{proposal_id}/plan",
+    "/findings/{finding_id}/risk-acceptance/record",
     "/reports/{report_id}/manifest",
     "/scans/{a_id}/compare/{b_id}",
 }

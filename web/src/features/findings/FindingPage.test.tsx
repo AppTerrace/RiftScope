@@ -422,6 +422,26 @@ describe("FindingPage", () => {
     expect(bodies).toEqual([{ until: "2027-01-31", reason: "WAF rule in place" }]);
   });
 
+  it("offers the signed statement of an acceptance that stands, to those who may accept a risk", async () => {
+    const accepted = finding({ status: "risk_accepted", risk_accepted_until: "2027-01-31", allowed_transitions: ["open"] });
+    serve(accepted);
+    const tester = renderPage(STAFF);
+    await userEvent.click(await screen.findByRole("tab", { name: /History/ }));
+    expect(await screen.findByText("Risk accepted until")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Record of this risk acceptance" })).not.toBeInTheDocument();
+    tester.unmount();
+
+    serve(accepted);
+    renderPage(LEAD);
+    await userEvent.click(await screen.findByRole("tab", { name: /History/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Record of this risk acceptance" }));
+    const link = await screen.findByRole("link", { name: "Signed statement" });
+    expect(link).toHaveAttribute("href", "/api/findings/f1/risk-acceptance/record");
+    expect(link).toHaveAttribute("download", "risk-acceptance-f1.json");
+    // It says what it is not.
+    expect(screen.getByText(/It is not the client's own signature/)).toBeInTheDocument();
+  });
+
   it("records whom at the client a risk is accepted for, where that was stated", async () => {
     const { bodies } = serve(finding());
     renderPage(LEAD);
