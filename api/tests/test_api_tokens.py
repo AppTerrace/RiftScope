@@ -423,9 +423,14 @@ def test_a_token_is_refused_on_every_human_only_route(client, db, make_user, log
         r = ci.request(method, url, json={})
         assert r.status_code == 403, (method, path, r.status_code, r.text)
         assert "API tokens cannot approve or grant" in r.json()["detail"], (method, path)
-    # Nothing happened: no user changed, no token minted, nothing audited.
+    # Nothing happened: no user changed, no token minted. What the audit
+    # log gained is the refusals, one for each route, and nothing else.
     db.expire_all()
-    assert len(db.scalars(select(AuditLog)).all()) == len(before)
+    after = db.scalars(select(AuditLog).order_by(AuditLog.id)).all()[len(before) :]
+    assert {e.action for e in after} == {"access.refused"}
+    assert {e.details["route"] for e in after} == {f"{m} {path}" for m, path in HUMAN_ONLY}
+    assert len({e.entity_id for e in after}) == len(HUMAN_ONLY)
+    assert all(e.details["why"] == "token" and e.actor_id == admin.id for e in after)
     assert len(db.scalars(select(ApiToken)).all()) == 1
     # The same person, signed in, is not refused by this rule (404: no such scan).
     assert client.post(f"/api/scans/{uuid.uuid4()}/approve", json={}).status_code == 404

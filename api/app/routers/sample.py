@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app import audit, practice
-from app.deps import DbSession, HumanOnly, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, refused, require
 from app.models import Project, Target, User
 from app.rbac import Permission, has_permission
 from app.routers.projects import remove_project
@@ -52,7 +52,7 @@ def create_sample(actor: Manager, db: DbSession, request: Request) -> SampleOut:
     For someone who may manage both projects and targets, signed in: not an
     API token."""
     if not has_permission(actor.role, Permission.TARGETS_MANAGE):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission: targets:manage")
+        raise refused(request, actor, str(Permission.TARGETS_MANAGE))
     try:
         project, _target = practice.create(db, actor, client_ip(request))
         db.commit()

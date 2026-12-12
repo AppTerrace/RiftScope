@@ -159,6 +159,24 @@ describe("auditSentence", () => {
     );
   });
 
+  it("says what was refused, and why", () => {
+    const route = { entity_type: "route", entity_id: "POST /api/users", entity_name: "" };
+    expect(
+      sentenceText(
+        auditSentence(
+          entry({ ...route, action: "access.refused", details: { route: "POST /api/users", needs: "users:manage", role: "Tester", why: "permission" } }),
+        ),
+      ),
+    ).toBe("Maya Okafor was refused POST /api/users: it needs users:manage");
+    expect(
+      sentenceText(
+        auditSentence(
+          entry({ ...route, action: "access.refused", details: { route: "POST /api/users", needs: "a signed-in person", role: "Admin", why: "token", via_token: "rs_ab12" } }),
+        ),
+      ),
+    ).toBe("Maya Okafor was refused POST /api/users: only a signed-in person may, and this came with an API token");
+  });
+
   it("says a client that was held after too many failed sign-ins", () => {
     const nobody = { actor_email: "", actor_name: "", entity_type: "user" };
     expect(

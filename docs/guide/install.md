@@ -197,8 +197,15 @@ upgrade*.
 The audit log records every plan, approval, start, stop and decision, and who
 opened which finding, read its proof or an attached file, exported findings or
 downloaded a report (once an hour per person and thing read; every download
-of a report). To keep a copy where RiftScope cannot change it, name your
-collector's HTTP input:
+of a report). It also records a refused permission (`access.refused`): an
+account that asked for something its role does not allow, or an API token
+that asked for what only a signed-in person may do, with the route and the
+permission it needs, once an hour for the same account at the same route.
+The process log has a line for every such refusal. A record outside the
+asker's projects is answered "not found" and is not written as a refusal,
+and neither are the refusals a page decides by its own rules (a read-only
+token that tries to write, for one). To keep a copy where RiftScope cannot
+change it, name your collector's HTTP input:
 
 ```bash
 RS_AUDIT_FORWARD_URL=https://siem.example.com:8088/services/collector/raw

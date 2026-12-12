@@ -2263,6 +2263,19 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **A refused permission is in the audit log.** When an account asks for
+  something its role does not allow, or an API token asks for something
+  only a signed-in person may do, the refusal is now written to the audit
+  log as `access.refused`: who, from which address, which route and which
+  permission it needs. The same account at the same route is written once
+  an hour, so a script that keeps asking does not fill the log; the
+  process log has a line for every one (`riftscope.access`). The entry
+  names the route as it is declared (`PATCH /api/users/{user_id}`) and
+  nothing the request carried. Not written this way: a request with no
+  sign-in (401), a record outside the asker's projects (answered "not
+  found"), and the refusals a page decides by its own rules, such as a
+  read-only token that tries to write (`docs/guide/install.md`, *Send the
+  audit log to a SIEM*). Nothing to do on upgrade.
 - **Every signed token says what it is, and is read only as that.** One
   key signs a session, the note between the two steps of a sign-in and the
   note that ties a SAML request to a browser. Each now names its kind in

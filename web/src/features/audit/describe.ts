@@ -157,6 +157,14 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
         d.which === "others" ? "ended their other sessions" : "ended one of their other sessions",
         typeof d.ended === "number" && d.ended > 1 ? ` (${d.ended})` : "",
       );
+    case "access.refused":
+      // A request the role does not allow, or one only a signed-in person may make that came with an API token.
+      // Written once an hour for the same account at the same route.
+      return did(
+        "was refused ",
+        str(d.route) || "a request",
+        d.why === "token" ? ": only a signed-in person may, and this came with an API token" : str(d.needs) ? `: it needs ${str(d.needs)}` : "",
+      );
     case "auth.login_failed":
       if (d.reason === "temporary_password_expired")
         return { who: e.entity_name || who, did: ["could not sign in: the temporary password had expired"] };

@@ -1,14 +1,17 @@
+import hashlib
 import ipaddress
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app import api_tokens, second_factor, sessions
+from app import api_tokens, audit, second_factor, sessions
 from app.config import get_settings
-from app.db import get_db
+from app.db import get_db, get_sessionmaker
 from app.models import User
 from app.rbac import Permission, has_permission
 from app.security import decode_session_token, session_issued_at
@@ -99,10 +102,91 @@ def get_current_user(request: Request, user: EnrolledUser) -> User:
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
-def require(permission: Permission) -> Callable[[User], User]:
-    def checker(user: CurrentUser) -> User:
+# A refusal is written to the audit log once for the same account at the
+# same route in this long: a page that keeps asking for what its user may not
+# have, or a script that tries a thousand times, leaves one line an hour
+# there and a line for every try in the process log.
+REFUSED_EVERY = timedelta(hours=1)
+REFUSED_ACTION = "access.refused"
+_access_log = logging.getLogger("riftscope.access")
+
+
+def _route_of(request: Request) -> str:
+    """The route as it is declared (``POST /api/users/{user_id}``), so that
+    what is written names the action and no record's id.
+
+    The matched route knows its address within its router (``/users/{user_id}``)
+    and the request knows the whole address it was sent to; the declared
+    address is the request's leading parts, as far as the router's mount
+    reaches, and then the route's own. Where there is no matched route to
+    ask, each value the address carried is replaced by its name."""
+    path = request.url.path
+    declared = getattr(request.scope.get("route"), "path", None)
+    if isinstance(declared, str) and declared.startswith("/") and ":path}" not in declared:
+        asked = path.rstrip("/").split("/")
+        own = declared.rstrip("/").split("/")[1:]
+        if len(own) < len(asked):
+            return f"{request.method} {'/'.join([*asked[: len(asked) - len(own)], *own])}"
+    values = {str(value): name for name, value in request.path_params.items()}
+    parts = [f"{{{values[part]}}}" if part in values else part for part in path.split("/")]
+    # This part is the request's own text: nothing in it may break a log line.
+    shown = "".join(c if c.isprintable() else "?" for c in "/".join(parts))
+    return f"{request.method} {shown[:200]}"
+
+
+def _route_id(where: str) -> str:
+    """``where`` as the audit log's entity id, which holds 64 characters. A
+    longer route is cut and ends in a few characters of its digest, so that
+    two routes that begin alike stay two; the details hold all of it."""
+    if len(where) <= 64:
+        return where
+    return f"{where[:51]}~{hashlib.sha256(where.encode()).hexdigest()[:12]}"
+
+
+def refused(request: Request, user: User, needs: str, *, why: str = "permission") -> HTTPException:
+    """Write down that ``user`` asked for something their role does not give
+    (or, with ``why="token"``, that an API token asked for what only a
+    signed-in person does), and return the 403 to raise.
+
+    The audit entry is written in a transaction of its own, because the
+    request's ends with the refusal. If it cannot be written the refusal
+    stands all the same, and the process log says so."""
+    where = _route_of(request)
+    ip = client_ip(request)
+    _access_log.warning(
+        "refused: %s needs %s (account %s, role %s, %s, from %s)",
+        where,
+        needs,
+        user.id,
+        user.role,
+        why,
+        ip or "an unknown address",
+    )
+    try:
+        with get_sessionmaker()() as own:
+            audit.record_read(
+                own,
+                actor=user,
+                action=REFUSED_ACTION,
+                entity_type="route",
+                entity_id=_route_id(where),
+                ip=ip,
+                details={"route": where, "needs": needs, "role": str(user.role), "why": why},
+                every=REFUSED_EVERY,
+            )
+    except SQLAlchemyError:
+        _access_log.exception("a refusal could not be written to the audit log: %s", where)
+    if why == "token":
+        detail = "This action needs a signed-in person: API tokens cannot approve or grant"
+    else:
+        detail = f"Missing permission: {needs}"
+    return HTTPException(status.HTTP_403_FORBIDDEN, detail)
+
+
+def require(permission: Permission) -> Callable[[Request, User], User]:
+    def checker(request: Request, user: CurrentUser) -> User:
         if not has_permission(user.role, permission):
-            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Missing permission: {permission}")
+            raise refused(request, user, str(permission))
         return user
 
     # What the route asks for, readable from the route: the tool layer's
@@ -111,13 +195,12 @@ def require(permission: Permission) -> Callable[[User], User]:
     return checker
 
 
-def require_any(*permissions: Permission) -> Callable[[User], User]:
+def require_any(*permissions: Permission) -> Callable[[Request, User], User]:
     """Holding any one of ``permissions`` is enough; the route decides the rest."""
 
-    def checker(user: CurrentUser) -> User:
+    def checker(request: Request, user: CurrentUser) -> User:
         if not any(has_permission(user.role, p) for p in permissions):
-            names = " or ".join(str(p) for p in permissions)
-            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Missing permission: {names}")
+            raise refused(request, user, " or ".join(str(p) for p in permissions))
         return user
 
     checker.__rs_any_permissions__ = permissions  # type: ignore[attr-defined]
@@ -174,7 +257,7 @@ def require_recent_sign_in(request: Request, user: CurrentUser) -> None:
 StepUp = Depends(require_recent_sign_in)
 
 
-def require_human(request: Request, _: SignedInUser) -> None:
+def require_human(request: Request, user: SignedInUser) -> None:
     """A human approves: refuse a request authenticated by an API token.
 
     Applied to every approval and grant route — approving or rejecting a scan
@@ -183,10 +266,7 @@ def require_human(request: Request, _: SignedInUser) -> None:
     creating API tokens — so a pipeline can plan and read but never approve.
     Deleting a project, which cannot be undone, is kept to a person too."""
     if api_tokens.request_token(request) is not None:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "This action needs a signed-in person: API tokens cannot approve or grant",
-        )
+        raise refused(request, user, "a signed-in person", why="token")
 
 
 # Use as `dependencies=[HumanOnly]` on a route.

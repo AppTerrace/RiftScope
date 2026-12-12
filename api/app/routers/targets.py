@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, practice, target_auth, target_identities, verification
 from app.crypto import encrypt_json
-from app.deps import DbSession, HumanOnly, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, refused, require
 from app.documents import store_upload
 from app.entitlements import Feature, Limit, assert_limit, require_feature
 from app.enums import (
@@ -654,9 +654,7 @@ def test_target_auth(
     from app.scanning import settings as scan_settings
 
     if body is not None and not has_permission(actor.role, Permission.TARGETS_MANAGE):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, f"Missing permission: {Permission.TARGETS_MANAGE}"
-        )
+        raise refused(request, actor, str(Permission.TARGETS_MANAGE))
     # A test login is real traffic to the target, so the kill switch stops it too.
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
@@ -1005,9 +1003,7 @@ def test_target_identity(
     from app.scanning.auth import build_auth_spec
 
     if body is not None and not has_permission(actor.role, Permission.TARGETS_MANAGE):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, f"Missing permission: {Permission.TARGETS_MANAGE}"
-        )
+        raise refused(request, actor, str(Permission.TARGETS_MANAGE))
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     target = get_target_or_404(db, actor, target_id)
