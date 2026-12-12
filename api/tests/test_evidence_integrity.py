@@ -224,6 +224,37 @@ def test_a_record_changed_after_it_was_stored_is_said_and_audited(
     assert any(r.startswith("screenshot ") for r in entry.details["records"])
 
 
+def test_a_digest_of_an_unknown_algorithm_is_said_to_be_one(
+    client, make_user, login, db, make_target
+) -> None:
+    """The reader goes by ``digest_alg``. A row that names an algorithm this
+    version does not know is not checked as SHA-256 and found "changed", and
+    is not shown as a row without a digest."""
+    target = make_target(ready=True)
+    finding = _store(
+        db, target, _scan(db, target), [_sent("/search?q=x", "<p>x</p>")], (PNG, "image/png")
+    )
+    db.execute(
+        text("UPDATE finding_screenshots SET digest_alg = 'sha3-256/v1' WHERE finding_id = :f"),
+        {"f": finding.id},
+    )
+    db.execute(
+        text("UPDATE finding_exchanges SET digest_alg = 'sha3-256/v1' WHERE finding_id = :f"),
+        {"f": finding.id},
+    )
+    db.commit()
+    login(make_user(Role.ADMIN))
+    got = client.get(f"/api/findings/{finding.id}/proof").json()
+    assert got["changed"] == 0
+    assert got["exchanges"][0]["intact"] is None
+    assert got["exchanges"][0]["digest_alg"] == "sha3-256/v1"
+    assert got["screenshot"]["intact"] is None
+    picture = client.get(f"/api/findings/{finding.id}/screenshot")
+    assert picture.headers["X-Evidence-Integrity"] == "unknown-algorithm"
+    assert picture.headers["X-Evidence-Digest"].startswith("sha3-256/v1:")
+    assert not db.scalars(select(AuditLog).where(AuditLog.action == "evidence.changed")).all()
+
+
 def test_a_report_prints_when_proof_was_sent_its_digest_and_a_mismatch(db, make_target) -> None:
     target = make_target(ready=True)
     when = datetime(2026, 12, 11, 9, 30, 15, tzinfo=UTC)

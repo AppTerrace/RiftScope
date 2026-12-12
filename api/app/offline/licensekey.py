@@ -123,6 +123,13 @@ def _unwrap(prefix: str, text: str, what: str) -> bytes:
         raise LicenseKeyError(f"This is not {what}")
     compact = re.sub(r"[\s\-]", "", text).upper()
     if not compact.startswith(prefix):
+        # The same letters under another number: a form this version does
+        # not read, which is not the same as "not a key".
+        if compact[:3] == prefix[:3] and compact[3:4].isdigit():
+            raise LicenseKeyError(
+                f"This {compact[:4]} key is of a newer kind (this RiftScope reads {prefix}); "
+                "upgrade RiftScope first"
+            )
         raise LicenseKeyError(f"This is not {what}: it should start with {prefix}-")
     framed = _b32decode(compact[len(prefix) :])
     if len(framed) < 6:
@@ -188,7 +195,12 @@ def decode_license(text: str) -> bytes:
 
 
 def is_license_key(text: str) -> bool:
-    return isinstance(text, str) and text.lstrip().upper().startswith(KEY_PREFIX)
+    """Whether ``text`` sets out to be a license key, of this form or of a
+    later one (``RSK2-…``, which ``decode_license`` refuses by name)."""
+    if not isinstance(text, str):
+        return False
+    start = text.lstrip().upper()[: len(KEY_PREFIX)]
+    return start[:3] == KEY_PREFIX[:3] and start[3:4].isdigit()
 
 
 # ── Activation requests ──────────────────────────────────────────────────────

@@ -433,6 +433,42 @@ def test_a_run_that_stops_half_way_leaves_everything_readable(
     assert _read_back(db, finding) == before
 
 
+def test_values_in_a_later_form_are_counted_and_never_encrypted_again(db, make_target) -> None:
+    """``RSE2`` and ``rse2.`` are what a later version would head its values
+    with. Read by this one (a return to an earlier version), they are not
+    plain values: writing again must leave them, in both directions, and
+    the count must say they are there."""
+    _everything(db, make_target(ready=True))
+    for model, column, kind in evidence.EVIDENCE:
+        table = model.__table__.name
+        if kind == evidence.BYTES:
+            sql = f'SET "{column}" = \'RSE2\'::bytea || substring("{column}" from 5)'
+        elif kind == evidence.TEXT:
+            sql = f'SET "{column}" = \'rse2\' || substring("{column}" from 5)'
+        else:
+            sql = (
+                f"SET \"{column}\" = to_jsonb('rse2' || substring(\"{column}\" #>> '{{}}' from 5))"
+            )
+        db.execute(text(f'UPDATE "{table}" {sql} WHERE "{column}" IS NOT NULL'))  # noqa: S608
+    db.commit()
+    stored = _raw(db)
+    assert stored and all(
+        (value if isinstance(value, bytes) else str(value).encode())[:4] in (b"RSE2", b"rse2")
+        for _name, value in stored
+    )
+    found = evidence.standing(db)
+    assert found.total[evidence.UNREADABLE] == found.stored and found.total[evidence.PLAIN] == 0
+    after = key_rotation.rotate_evidence(db)
+    assert after.total[evidence.UNREADABLE] == after.stored and _raw(db) == stored
+    after = key_rotation.decrypt_evidence(db)
+    assert after.total[evidence.UNREADABLE] == after.stored and _raw(db) == stored
+    # The headers read as none, not as a string where a list is expected.
+    db.expire_all()
+    row = db.scalars(select(FindingExchange)).first()
+    assert row.request_headers == [] and row.response_body.startswith("rse2.")
+    db.rollback()
+
+
 def test_the_way_back_writes_everything_plain(db, make_target) -> None:
     finding = _everything(db, make_target(ready=True))
     before = _read_back(db, finding)

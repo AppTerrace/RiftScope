@@ -43,6 +43,15 @@ the two cannot be told apart without the key. ``state_of_text`` and
 ``state_of_bytes`` call it unreadable, and the command that counts stored
 values says how many there are.
 
+The number in a header is the form
+----------------------------------
+``RSE1``, ``rse1.`` and ``RSB1`` each end in the number of the form: HKDF
+(SHA-256) from the data key, AES-256-GCM. The readers go by it. A backup
+that begins ``RSB2`` is refused as written by a later version, not as "not
+a backup". A stored value that begins ``RSE2`` or ``rse2.`` and names a key
+the way an encrypted value does is counted as unreadable and left as it is:
+it is never taken for a plain value and encrypted a second time.
+
 The backup command
 ------------------
 ``python -m app.atrest encrypt`` and ``python -m app.atrest decrypt`` copy standard
@@ -56,6 +65,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import struct
 import sys
 from typing import Any, BinaryIO
@@ -84,6 +94,13 @@ _BACKUP_INFO = b"riftscope.backup.v1"
 PIECE = 1024 * 1024
 _STREAM_PREFIX = 7
 _MAX_PIECE = PIECE + _TAG
+
+# The three headers under a number other than this version's: the mark of a
+# form a later version writes. (A key identifier is keys.ID_CHARS, twelve,
+# hexadecimal characters.)
+_LATER_BYTES = re.compile(rb"RSE[02-9][0-9a-f]{12}")
+_LATER_TEXT = re.compile(r"rse[02-9]\.[0-9a-f]{12}\.")
+_LATER_STREAM = re.compile(rb"RSB[02-9]")
 
 # What ``state`` says of a stored value.
 PLAIN, CURRENT, EARLIER, UNREADABLE = "plain", "current", "earlier", "unreadable"
@@ -146,10 +163,18 @@ def decrypt_bytes(stored: bytes) -> bytes:
     return stored if plain is None else plain
 
 
+def later_form(stored: bytes | str) -> str:
+    """The header of a stored value in a form a later version writes
+    (``RSE2``, ``rse2``); "" for anything else."""
+    if isinstance(stored, str):
+        return stored[:4] if _LATER_TEXT.match(stored) else ""
+    return stored[:4].decode("ascii") if _LATER_BYTES.match(stored) else ""
+
+
 def state_of_bytes(stored: bytes) -> str:
     parts = _split_bytes(stored)
     if parts is None:
-        return PLAIN
+        return UNREADABLE if later_form(stored) else PLAIN
     if _open(parts) is None:
         # Sealed under a key this process lacks, or a stored file that only
         # begins like an encrypted one. A key identifier is twelve hexadecimal
@@ -203,7 +228,7 @@ def decrypt_text(stored: str) -> str:
 def state_of_text(stored: str) -> str:
     parts = _split_text(stored)
     if parts is None:
-        return PLAIN
+        return UNREADABLE if later_form(stored) else PLAIN
     if _open(parts) is None:
         return UNREADABLE
     return CURRENT if parts[0] == keys.data_key().id else EARLIER
@@ -262,6 +287,12 @@ def decrypt_stream(source: BinaryIO, sink: BinaryIO) -> int:
     only pieces that were whole and unchanged, where the stream is not one,
     is under a key this process lacks, was cut short or was changed."""
     header = _read_exactly(source, len(STREAM_MAGIC) + _ID + _STREAM_PREFIX)
+    if _LATER_STREAM.match(header):
+        raise AtRestError(
+            f"this file is in a form ({header[:4].decode('ascii')}) this version of RiftScope "
+            f"does not read: a later version wrote it (this one reads "
+            f"{STREAM_MAGIC.decode('ascii')}). Restore it with that version or a later one"
+        )
     if len(header) < len(STREAM_MAGIC) + _ID + _STREAM_PREFIX or not header.startswith(
         STREAM_MAGIC
     ):
@@ -373,7 +404,7 @@ class EncryptedJSON(TypeDecorator[Any]):
             return value
         parts = _split_text(value)
         if parts is None:
-            return value
+            return [] if later_form(value) else value
         plain = _open(parts)
         return [] if plain is None else json.loads(plain)
 

@@ -93,21 +93,29 @@ class Standing:
 
 def _expression(kind: str, column: str) -> str:
     """SQL for the identifier of the key a stored value names, "" for one
-    that names none. An identifier is 12 characters after a prefix."""
+    that names none. An identifier is 12 characters after a prefix. A value
+    whose prefix has another number than this version's (``RSE2``,
+    ``rse2.``: a form a later version writes) gives that prefix in place of
+    an identifier: no key held has that name, so it is counted as
+    unreadable, which is what it is here."""
     quoted = f'"{column}"'
+    as_text = f"{quoted} #>> '{{}}'"
     return {
         BYTES: (
             f"CASE WHEN substring({quoted} from 1 for 4) = 'RSE1'::bytea "
-            f"THEN encode(substring({quoted} from 5 for 12), 'escape') ELSE '' END"
+            f"THEN encode(substring({quoted} from 5 for 12), 'escape') "
+            f"WHEN encode(substring({quoted} from 1 for 4), 'escape') ~ '^RSE[02-9]$' "
+            f"THEN encode(substring({quoted} from 1 for 4), 'escape') ELSE '' END"
         ),
         TEXT: (
             f"CASE WHEN left({quoted}, 5) = 'rse1.' "
-            f"THEN substring({quoted} from 6 for 12) ELSE '' END"
+            f"THEN substring({quoted} from 6 for 12) "
+            f"WHEN left({quoted}, 5) ~ '^rse[02-9][.]$' THEN left({quoted}, 4) ELSE '' END"
         ),
         JSON: (
-            f"CASE WHEN jsonb_typeof({quoted}) = 'string' "
-            f"AND left({quoted} #>> '{{}}', 5) = 'rse1.' "
-            f"THEN substring({quoted} #>> '{{}}' from 6 for 12) ELSE '' END"
+            f"CASE WHEN jsonb_typeof({quoted}) <> 'string' THEN '' "
+            f"WHEN left({as_text}, 5) = 'rse1.' THEN substring({as_text} from 6 for 12) "
+            f"WHEN left({as_text}, 5) ~ '^rse[02-9][.]$' THEN left({as_text}, 4) ELSE '' END"
         ),
     }[kind]
 

@@ -18,11 +18,19 @@ depends on an earlier key can be counted and written again
 (``python -m app.keys status`` and ``rotate``). A ciphertext from before
 keys had identifiers is a bare Fernet token; it is tried against every key
 this process holds.
+
+``rsk1`` is also the name of the form: Fernet, as above. The reader goes by
+it. A value that begins ``rsk2.`` (or any other number) was written by a
+version of RiftScope that seals secrets another way; it is refused with that
+said, not tried as a Fernet token and reported as damaged. (A Fernet token
+is base64 of a text that begins with the byte 0x80, so it begins with "g":
+no earlier, unnamed value can be mistaken for a later form.)
 """
 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -30,6 +38,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from app import keys
 
 _ENVELOPE = b"rsk1"
+# The same shape under another number: a form this version does not write.
+_OTHER_FORM = re.compile(rb"(rsk[0-9]{1,3})\.")
 # A ciphertext that names no key (written before keys had identifiers).
 UNNAMED = ""
 
@@ -37,6 +47,14 @@ UNNAMED = ""
 class SecretDecryptError(Exception):
     """Raised when a stored secret cannot be decrypted (a key this process
     does not hold, or a tampered ciphertext)."""
+
+
+def form_of(token: bytes) -> str:
+    """The form ``token`` says it is in: ``rsk1`` for what this version
+    writes, another ``rsk<n>`` for one it does not read, "" for a value that
+    names none (a bare Fernet token from before keys had identifiers)."""
+    found = _OTHER_FORM.match(bytes(token))
+    return found.group(1).decode("ascii") if found else ""
 
 
 def key_of(token: bytes) -> str:
@@ -61,6 +79,12 @@ def encrypt_bytes(plaintext: bytes) -> bytes:
 
 
 def decrypt_bytes(token: bytes) -> bytes:
+    form = form_of(token)
+    if form not in ("", _ENVELOPE.decode("ascii")):
+        raise SecretDecryptError(
+            f"stored secret is in a form ({form}) this version of RiftScope does not read: "
+            "a later version wrote it. Upgrade RiftScope to that version or a later one"
+        )
     named, body = _split(bytes(token))
     held = keys.data_keys()
     if named != UNNAMED:

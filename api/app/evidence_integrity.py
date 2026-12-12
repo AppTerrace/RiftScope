@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -90,18 +90,45 @@ def screenshot_digest(data: bytes) -> str:
     return hashlib.sha256(bytes(data)).hexdigest()
 
 
+# How a digest is taken again, by the name stored beside it (``digest_alg``).
+# A row is held to the algorithm it names, never to the one this version
+# writes; a name that is not here cannot be checked, and is said to be
+# unknown (``standing``), not passed off as a row without a digest.
+_EXCHANGE_DIGESTS: dict[str, Callable[[Any, Any], str]] = {ALG: exchange_digest}
+_PICTURE_DIGESTS: dict[str, Callable[[bytes], str]] = {ALG: screenshot_digest}
+
+# What ``standing`` says of a stored row.
+INTACT, CHANGED, NO_DIGEST, UNKNOWN_ALG = "intact", "changed", "no-digest", "unknown-algorithm"
+
+
+def known_algs() -> tuple[str, ...]:
+    """The names of the digests this version can take again."""
+    return tuple(sorted(_EXCHANGE_DIGESTS.keys() & _PICTURE_DIGESTS.keys()))
+
+
 def exchange_intact(row: Any) -> bool | None:
     """Whether a stored exchange is what was stored. None: it has no digest
     (nothing to compare with), or one of a form this version does not know."""
-    if not row.digest or row.digest_alg != ALG:
+    again = _EXCHANGE_DIGESTS.get(row.digest_alg)
+    if not row.digest or again is None:
         return None
-    return bool(exchange_digest(row, row.finding_id) == row.digest)
+    return bool(again(row, row.finding_id) == row.digest)
 
 
 def screenshot_intact(row: Any) -> bool | None:
-    if not row.digest or row.digest_alg != ALG:
+    again = _PICTURE_DIGESTS.get(row.digest_alg)
+    if not row.digest or again is None:
         return None
-    return bool(screenshot_digest(row.data) == row.digest)
+    return bool(again(row.data) == row.digest)
+
+
+def standing(row: Any, intact: bool | None) -> str:
+    """In a word, what ``exchange_intact`` or ``screenshot_intact`` found of
+    ``row``: a row with a digest of an algorithm this version does not know
+    is told from one that has no digest."""
+    if intact is None:
+        return UNKNOWN_ALG if row.digest and row.digest_alg not in known_algs() else NO_DIGEST
+    return INTACT if intact else CHANGED
 
 
 def sealed(row: Mapping[str, Any], finding_id: Any) -> dict[str, Any]:

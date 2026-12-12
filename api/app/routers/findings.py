@@ -1035,7 +1035,7 @@ def get_finding_screenshot(
             # The digest taken when the picture was stored, and whether these
             # bytes still match it.
             "X-Evidence-Digest": f"{shot.digest_alg}:{shot.digest}" if shot.digest else "",
-            "X-Evidence-Integrity": {True: "intact", False: "changed", None: "no-digest"}[intact],
+            "X-Evidence-Integrity": evidence_integrity.standing(shot, intact),
         },
     )
 
