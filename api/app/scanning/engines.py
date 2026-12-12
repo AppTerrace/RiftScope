@@ -43,7 +43,7 @@ import yaml
 from app import workdirs
 from app.config import get_settings
 from app.enums import Confidence, ScanEngine, Severity
-from app.scanning import engine_hold, nuclei_screen, zap, zap_rules
+from app.scanning import engine_contract, engine_hold, nuclei_screen, zap, zap_rules
 from app.scanning import settings as scan_settings
 from app.scanning.normalize import RawFinding, canonical_cves
 from app.scanning.policy import scope_ports
@@ -217,8 +217,15 @@ def child_environment(home: str, tmp: str) -> dict[str, str]:
 
 
 class Engine:
+    """An engine adapter, written to the adapter contract
+    (app/scanning/engine_contract.py; docs/plugin-contract.md, part 2): what
+    ``run`` is given, what it hands back, and what stays in core whatever it
+    does."""
+
     engine: ScanEngine
     binary: str
+    # The version of the contract this adapter is written to.
+    contract = engine_contract.CONTRACT
 
     def is_available(self) -> bool:
         return shutil.which(self.binary) is not None
@@ -1201,10 +1208,12 @@ def _path_of(url: str) -> str:
         return "/"
 
 
-ENGINES: dict[ScanEngine, Engine] = {
-    ScanEngine.NUCLEI: NucleiEngine(),
-    ScanEngine.ZAP: ZapEngine(),
-}
+# The table of adapters, by the name each runs as. It is the contract's own
+# table, and the two that ship are entered through its registration point,
+# which holds each to the contract.
+ENGINES: dict[str, Engine] = engine_contract.table()
+engine_contract.register(NucleiEngine())
+engine_contract.register(ZapEngine())
 
 
 def zap_available() -> bool:

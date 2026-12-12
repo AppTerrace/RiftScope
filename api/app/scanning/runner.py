@@ -792,7 +792,7 @@ def _run_engines(
     not the price of an engine that could not start."""
     import inspect
 
-    from app.scanning import delivered_checks
+    from app.scanning import delivered_checks, engine_contract
     from app.scanning.engines import EngineResult, coverage_gap
     from app.scanning.transport import path_is_excluded
 
@@ -826,7 +826,7 @@ def _run_engines(
     raw: list = []
     report: dict = {}
     for tc in engine_classes:
-        engine = ENGINES[ScanEngine(tc.value)]
+        engine = ENGINES[tc.value]
         # The check entries a package delivered for the templates this run was
         # handed, as they stand when the engine starts (None: none do).
         described = (
@@ -909,6 +909,9 @@ def _run_engines(
                 result = EngineResult(
                     engine.engine, False, [], f"{tc.value} is not installed on this host"
                 )
+            # What an adapter hands back is held to the adapter contract
+            # before any of it is used (app/scanning/engine_contract.py).
+            result = engine_contract.accepted(tc.value, result)
         except ScanHalted:
             raise
         except Exception as e:  # one broken engine must not sink the rest of the run
@@ -1007,7 +1010,13 @@ def _run_engines(
             # A result of a template a delivered check describes is filed
             # under that check (app/scanning/delivered_checks.py).
             delivered_checks.name(result.findings, described)
-        raw.extend(result.findings)
+        if engine_contract.stored_name(tc.value) is None:
+            # An adapter whose name the database cannot store findings under
+            # (a sample, registered in a test): its findings are handed to
+            # ``results`` and not to what is stored.
+            entry["not_stored"] = len(result.findings)
+        else:
+            raw.extend(result.findings)
         if stages is not None:
             stages.end(
                 tc.value,
