@@ -9,7 +9,10 @@ tests and emergencies. docs/licensing.md describes the format.
   riftlicense issue --key priv.pem --org "Acme Corp" --cap 50 \\
       --modules scanning,focus,reporting --expires 2027-01-01 -o legacy.riftlicense
   riftlicense verify --pub pub.pem acme.riftlicense
+  riftlicense issue --key priv.pem --key ml-dsa-priv.pem --org "Acme Corp" …   # two signatures
+  riftlicense verify --pub both-pubs.pem --schemes ed25519,ml-dsa-65 acme.riftlicense
   riftlicense key acme.riftlicense                       # the same license as a key to paste
+                                                         # (its Ed25519 signature only)
   riftlicense activate --key priv.pem --license acme.riftlicense \\
       --request RSR1-… -o acme-bound.riftlicense         # offline activation by hand
 """
@@ -92,7 +95,7 @@ def _issue(args: argparse.Namespace) -> int:
         f"Issued {args.out}  id={lic.license_id} org={lic.org!r} "
         f"edition={lic.edition or 'none (v1)'} term={lic.term} limits={lic.limits or '-'} "
         f"cap={lic.target_cap} modules={lic.modules or 'all'} expires={lic.expires_at} "
-        f"key_id={signer.key_id()}"
+        f"key_id={signers.key_ids(signer)}"
     )
     return 0
 
@@ -115,7 +118,7 @@ def _activate(args: argparse.Namespace) -> int:
         with open(text[1:], encoding="utf-8") as fh:
             text = fh.read()
     request = licensekey.decode_request(text)
-    status = lic_mod.verify(document, signer.public_key_pem())
+    status = lic_mod.verify(document, signers.own_keys_check(signer))
     lic = status.license
     if lic is None:
         raise SystemExit(f"Cannot activate: {status.message}")
@@ -134,11 +137,16 @@ def _activate(args: argparse.Namespace) -> int:
 
 def _verify(args: argparse.Namespace) -> int:
     with open(args.pub, encoding="utf-8") as fh:
-        pub = signers.check_against(fh.read(), hierarchy.LICENSE)
+        pub = signers.check_against(
+            fh.read(), hierarchy.LICENSE, signers.required_schemes(args.schemes)
+        )
     with open(args.license, "rb") as fh:
         data = fh.read()
     status = lic_mod.verify(data, pub)
-    print(f"state={status.state.value}  signed_by={status.signed_by or '-'}  {status.message}")
+    print(
+        f"state={status.state.value}  signed_by={status.signed_by or '-'}  "
+        f"signatures={pub.said() or '-'}  {status.message}"
+    )
     return 0 if status.state != lic_mod.LicenseState.INVALID else 1
 
 
@@ -189,6 +197,10 @@ def main() -> int:
 
     v = sub.add_parser("verify", help="verify a license")
     v.add_argument("--pub", required=True, help="the vendor's public key(s), PEM")
+    v.add_argument(
+        "--schemes",
+        help="schemes the license must be signed with, as RS_SIGNATURE_SCHEMES would ask",
+    )
     v.add_argument("license")
     v.set_defaults(fn=_verify)
 

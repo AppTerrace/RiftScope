@@ -17,6 +17,12 @@ list. docs/adr/0024 has the design; signers.py says how the key is named.
 A revocation list names everything revoked so far, not what is new: pass
 ``--from previous.riftrevocations`` to start from the last list. Its number
 must be higher than the last one's.
+
+A root endorses role keys of its own scheme only: an ML-DSA-65 role key needs
+an ML-DSA-65 root (``riftbundle keygen --scheme ml-dsa-65``). ``certify`` may
+be given a root of each scheme (``--key`` twice) and signs with the one of the
+role key's scheme. ``revoke`` given a root of each signs the list with both:
+an installation that requires both schemes takes no list with fewer.
 """
 
 import argparse
@@ -30,15 +36,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import signers  # noqa: E402
 
-from app.offline import hierarchy, trust  # noqa: E402
+from app.offline import hierarchy, schemes, trust  # noqa: E402
 
 
 def _roots(path: str) -> list[trust.TrustedKey]:  # the public keys in a PEM file
-    with open(path, encoding="utf-8") as fh:
-        keys = trust._keys(fh.read(), trust.CONFIGURED)  # noqa: SLF001
-    if not keys:
-        raise SystemExit(f"{path} holds no Ed25519 public key")
-    return keys
+    return signers.public_keys(path)
 
 
 def _certify(args: argparse.Namespace) -> int:
@@ -61,7 +63,8 @@ def _certify(args: argparse.Namespace) -> int:
     body = json.loads(certificate["certificate"])
     print(
         f"Wrote {args.out}: key {body['key_id']} for {', '.join(body['roles'])}, "
-        f"until {body.get('not_after', 'revoked')}, endorsed by {root.key_id()}"
+        f"until {body.get('not_after', 'revoked')}, endorsed by {certificate['key_id']}"
+        f" ({certificate.get('alg', schemes.DEFAULT)})"
     )
     return 0
 
@@ -83,8 +86,13 @@ def _revoke(args: argparse.Namespace) -> int:
     if args.previous:
         with open(args.previous, "rb") as fh:
             raw = fh.read()
-        pub = trust.TrustedKey(root.public_key_pem(), root.key_id(), trust.CONFIGURED)
-        roots = [pub, *(_roots(args.pub) if args.pub else [])]
+        own = [root.for_scheme(name) for name in root.signs_with()]
+        roots = [
+            trust.TrustedKey(k.public_key_pem(), k.key_id(), trust.CONFIGURED, k.scheme)
+            for k in own
+            if k is not None
+        ]
+        roots += _roots(args.pub) if args.pub else []
         try:
             before = hierarchy.read_revocations(raw, roots)
         except hierarchy.RevocationListError as e:
@@ -115,7 +123,7 @@ def _revoke(args: argparse.Namespace) -> int:
         fh.write(signed)
     print(
         f"Wrote {args.out}: list {args.number}, {len(keys)} key(s) and {len(licenses)} "
-        f"license(s) revoked, signed by {root.key_id()}"
+        f"license(s) revoked, signed by {signers.key_ids(root)}"
     )
     return 0
 
@@ -142,11 +150,14 @@ def _show(args: argparse.Namespace) -> int:
         )
         return 0
     try:
-        lst = hierarchy.read_revocations(raw, roots)
+        lst = hierarchy.read_revocations(raw, roots, signers.required_schemes(args.schemes) or None)
     except hierarchy.RevocationListError as e:
         print(f"NOT VERIFIED: {e}", file=sys.stderr)
         return 1
-    print(f"OK  list {lst.sequence} of {lst.issued_at.isoformat()}, signed by {lst.signed_by}")
+    by = lst.signed_by
+    if list(lst.signers) != [schemes.DEFAULT]:
+        by = ", ".join(f"{scheme}:{key}" for scheme, key in lst.signers.items())
+    print(f"OK  list {lst.sequence} of {lst.issued_at.isoformat()}, signed by {by}")
     for key_id, reason in lst.keys.items():
         print(f"  key {key_id}: {reason or 'no reason given'}")
     for license_id, reason in lst.licenses.items():
@@ -182,6 +193,10 @@ def main() -> int:
 
     s = sub.add_parser("show", help="verify and print a certificate or a revocation list")
     s.add_argument("--pub", required=True, help="the root public key(s), PEM")
+    s.add_argument(
+        "--schemes",
+        help="schemes a list must be signed with, as RS_SIGNATURE_SCHEMES would ask",
+    )
     s.add_argument("file")
     s.set_defaults(fn=_show)
 

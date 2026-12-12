@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """riftbundle — vendor-side tool to pack and verify RiftScope content bundles.
 
-Signing uses an Ed25519 key: a PEM file (--key), or a key that stays in a
-KMS/HSM behind a signing program (--sign-command; tools/signers.py). With
---certificate the key is a role key a root endorsed for bundles
-(tools/rifttrust.py). The running RiftScope only verifies.
+Signing uses an Ed25519 or an ML-DSA-65 key: a PEM file (--key), or a key
+that stays in a KMS/HSM behind a signing program (--sign-command;
+tools/signers.py). With --certificate the key is a role key a root endorsed
+for bundles (tools/rifttrust.py). Two keys, one of each scheme, sign the same
+bundle twice (--key a.pem --key b.pem): what an installation asks for when
+RS_SIGNATURE_SCHEMES names both. The running RiftScope only verifies.
 
   riftbundle keygen --out-dir deploy/keys
+  riftbundle keygen --scheme ml-dsa-65 --out-dir deploy/keys
   riftbundle pack --version 2026.10.27 --key priv.pem \\
       --nvd nvd-cve.json --nuclei nuclei-templates.tar.gz --cwe cwe-owasp.json \\
       --valid-days 90 --revocations riftscope.riftrevocations \\
       -o riftscope-2026.10.27.riftbundle
   riftbundle verify --pub pub.pem riftscope-2026.10.27.riftbundle
+  riftbundle verify --pub both-pubs.pem --schemes ed25519,ml-dsa-65 \\
+      riftscope-2026.10.27.riftbundle
 
 --valid-days (or --not-after) is the bundle's last day of import: after it an
 installation refuses the bundle. --revocations carries the vendor's current
@@ -29,44 +34,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import signers  # noqa: E402
 
-from app.offline import bundle, hierarchy, signing  # noqa: E402
+from app.offline import bundle, hierarchy, schemes, signing  # noqa: E402
 
 
 def _keygen(args: argparse.Namespace) -> int:
-    signer = signing.LocalSigner.generate()
+    signer = signing.LocalSigner.generate(args.scheme)
     os.makedirs(args.out_dir, exist_ok=True)
-    priv = os.path.join(args.out_dir, "vendor-private.pem")
-    pub = os.path.join(args.out_dir, "vendor-public.pem")
+    # The Ed25519 pair keeps the names it always had.
+    stem = "vendor" if args.scheme == schemes.DEFAULT else f"vendor-{args.scheme}"
+    priv = os.path.join(args.out_dir, f"{stem}-private.pem")
+    pub = os.path.join(args.out_dir, f"{stem}-public.pem")
     with open(priv, "wb") as fh:
         fh.write(signer.private_key_pem())
     with open(pub, "wb") as fh:
         fh.write(signer.public_key_pem())
     os.chmod(priv, 0o600)
-    print(f"Wrote {priv} (keep secret / move to KMS) and {pub}  key_id={signer.key_id()}")
+    print(
+        f"Wrote {priv} (keep secret / move to KMS) and {pub}  "
+        f"scheme={args.scheme} key_id={signer.key_id()}"
+    )
     return 0
-
-
-def _check_for(signer: signing.Signer) -> bytes | signing.Check:
-    """How the packer checks its own work: against the signing key, or, for a
-    role key, against the root that endorsed it and for the bundle role."""
-    if signer.certificate is None:
-        return signer.public_key_pem()
-    certificate = signer.certificate
-
-    def check(
-        data: bytes, signature: bytes, certificate_: object = None, hint: str | None = None
-    ) -> str:
-        sig, _ = hierarchy.open_signature(signature, None)
-        if not signing.verify(signer.public_key_pem(), data, sig):
-            raise signing.SignatureRefused("signature", hierarchy.NOT_TRUSTED)
-        roles = json.loads(certificate["certificate"]).get("roles", [])
-        if hierarchy.BUNDLE not in roles:
-            raise signing.SignatureRefused(
-                "role", f"was signed with a key endorsed for {', '.join(roles)}, not for bundles"
-            )
-        return signer.key_id()
-
-    return check
 
 
 def _pack(args: argparse.Namespace) -> int:
@@ -105,14 +92,16 @@ def _pack(args: argparse.Namespace) -> int:
         # Check the result the way an install will: manifest and signature first,
         # then exactly the listed files at their declared sizes.
         bundle.verify(
-            args.out, _check_for(signer), today=date.fromisoformat(manifest["created_at"])
+            args.out,
+            signers.own_check(signer, hierarchy.BUNDLE),
+            today=date.fromisoformat(manifest["created_at"]),
         ).close()
     except (bundle.BundleError, ValueError) as e:
         print(f"Could not pack the bundle: {e}", file=sys.stderr)
         return 1
     print(
         f"Packed {args.out}  version={manifest['bundle_version']} "
-        f"key_id={manifest['key_id']} counts={manifest['counts']} "
+        f"key_id={signers.key_ids(signer)} counts={manifest['counts']} "
         f"not_after={manifest.get('not_after', 'none')}"
     )
     return 0
@@ -120,7 +109,9 @@ def _pack(args: argparse.Namespace) -> int:
 
 def _verify(args: argparse.Namespace) -> int:
     with open(args.pub, encoding="utf-8") as fh:
-        pub = signers.check_against(fh.read(), hierarchy.BUNDLE)
+        pub = signers.check_against(
+            fh.read(), hierarchy.BUNDLE, signers.required_schemes(args.schemes)
+        )
     try:
         vb = bundle.verify(
             args.bundle,
@@ -133,6 +124,7 @@ def _verify(args: argparse.Namespace) -> int:
         return 1
     print(
         f"OK  version={vb.bundle_version}  signed_by={vb.signed_by}  "
+        f"signatures={pub.said()}  "
         f"date={vb.manifest['created_at']}  "
         f"not_after={vb.manifest.get('not_after', 'none')}  counts={vb.manifest['counts']}"
     )
@@ -144,8 +136,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(prog="riftbundle", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    g = sub.add_parser("keygen", help="generate an Ed25519 keypair")
+    g = sub.add_parser("keygen", help="generate a signing keypair")
     g.add_argument("--out-dir", default="keys")
+    g.add_argument(
+        "--scheme",
+        default=schemes.DEFAULT,
+        choices=schemes.known(),
+        help="the signature scheme of the new key",
+    )
     g.set_defaults(fn=_keygen)
 
     p = sub.add_parser("pack", help="pack and sign a bundle")
@@ -165,6 +163,10 @@ def main() -> int:
     v.add_argument("--pub", required=True, help="the vendor's public key(s), PEM")
     v.add_argument("--installed", help="currently installed version (reject downgrades)")
     v.add_argument("--today", help="ISO date to judge the bundle's expiry against")
+    v.add_argument(
+        "--schemes",
+        help="schemes the bundle must be signed with, as RS_SIGNATURE_SCHEMES would ask",
+    )
     v.add_argument("bundle")
     v.set_defaults(fn=_verify)
 

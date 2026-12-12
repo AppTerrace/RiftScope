@@ -157,6 +157,11 @@ class Signer(ABC):
         """The scheme this key signs with, read from the key."""
         return schemes.scheme_of(self.public_key_pem())
 
+    def signs_with(self) -> tuple[str, ...]:
+        """The schemes this signer makes a signature of, in the order it
+        writes them."""
+        return (self.scheme,)
+
     def for_scheme(self, scheme: str) -> Signer | None:
         """The signer of that scheme among what this one signs with."""
         return self if self.scheme == scheme else None
@@ -371,6 +376,9 @@ class MultiSigner(Signer):
 
     def sign(self, data: bytes) -> bytes:
         return self._first.sign(data)
+
+    def signs_with(self) -> tuple[str, ...]:
+        return tuple(s.scheme for s in self._signers)
 
     def for_scheme(self, scheme: str) -> Signer | None:
         return next((s for s in self._signers if s.scheme == scheme), None)
