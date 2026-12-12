@@ -2281,15 +2281,22 @@ def netscan_attempts(port_list: tuple[int, ...], *, hosts: int, logins: bool) ->
 
 
 def _tcp_note() -> str:
-    """``_TCP_NOTE``, and what an installation that sends the scanner's SSH
-    identification line sends (app/scanning/ssh_algorithms.py)."""
+    """``_TCP_NOTE``, what an installation that sends the scanner's SSH
+    identification line sends, and the one more connection an SSH service is
+    given for the cryptographic inventory (app/scanning/ssh_algorithms.py)."""
     from app.config import get_settings
+    from app.scanning.ssh_algorithms import MAX_SERVICES
 
-    if not get_settings().scan_ssh_identification:
-        return _TCP_NOTE
+    said = _TCP_NOTE
+    if get_settings().scan_ssh_identification:
+        said += (
+            " A service that announces itself as SSH and waits is sent the scanner's "
+            "identification line (RS_SCAN_SSH_IDENTIFICATION)."
+        )
     return (
-        f"{_TCP_NOTE} A service that announces itself as SSH and waits is sent the "
-        "scanner's identification line (RS_SCAN_SSH_IDENTIFICATION)."
+        f"{said} A service that announces itself as SSH is then connected to once more, to "
+        "read the algorithms it offers for the report's cryptographic inventory: at most "
+        f"{MAX_SERVICES} a scan, not in the estimate."
     )
 
 
