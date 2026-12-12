@@ -1,9 +1,10 @@
+import logging
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import case, func, or_, select, update
 
-from app import audit, federation, second_factor, totp
+from app import audit, federation, second_factor, sign_in_throttle, totp
 from app.config import get_settings
 from app.deps import CurrentUser, DbSession, EnrolledUser, HumanOnly, SignedInUser, client_ip
 from app.models import User
@@ -25,6 +26,7 @@ from app.serializers import me_out
 from app.sessions import clear_session, issue_session
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+log = logging.getLogger("riftscope.auth")
 
 _INVALID = "Invalid email or password"
 _INVALID_CODE = "That code is not right, or it was used already"
@@ -34,6 +36,7 @@ _STEP_EXPIRED = {
     "message": "The sign-in has expired. Start again.",
 }
 _TOO_MANY = "Too many wrong attempts. Try again later."
+_CLIENT_REFUSED = "Too many failed sign-ins from this network. Try again in {minutes} min."
 
 
 @router.get("/config", response_model=AuthConfigOut)
@@ -93,6 +96,56 @@ def _record_failed_login(
     db.commit()
 
 
+def _hold_client(ip: str) -> None:
+    """Refuse a client that has had too many failed sign-ins (app/
+    sign_in_throttle.py), before anything is looked up or any password is
+    checked. The answer depends on the client alone, so it says nothing of
+    any account."""
+    wait = sign_in_throttle.wait_seconds(ip)
+    if wait:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            _CLIENT_REFUSED.format(minutes=(wait + 59) // 60),
+            headers={"Retry-After": str(wait)},
+        )
+
+
+def _count_for_client(db: DbSession, ip: str) -> None:
+    """Count a failed sign-in against the client it came from. The failure
+    that reaches the limit leaves one audit entry; the client is refused
+    after it and counted no further, so there is one entry for each time a
+    client is held."""
+    if sign_in_throttle.failed(ip):
+        settings = get_settings()
+        audit.record(
+            db,
+            action="auth.client_throttled",
+            entity_type="client",
+            ip=ip,
+            details={
+                "failures": settings.sign_in_client_failures,
+                "window_minutes": settings.sign_in_client_window_minutes,
+            },
+        )
+        db.commit()
+
+
+def _note_refused_login(db: DbSession, user: User | None, ip: str) -> None:
+    """A failed sign-in that counts towards no account's lock: the address
+    has no account, or the account is locked or disabled. It is counted
+    against the client, and it goes to the server's log with the client's
+    address: never the address or the password that was typed, which may be
+    each other. It is not written to the audit log, where anyone who can
+    reach the sign-in page could add entries without end; the entry made
+    when a client is held is the one that says a client is guessing."""
+    log.warning(
+        "sign-in refused: %s, client %s",
+        "the account is locked or disabled" if user else "no account has that address",
+        ip or "unknown",
+    )
+    _count_for_client(db, ip)
+
+
 def _is_locked(user: User, now: datetime) -> bool:
     return user.locked_until is not None and user.locked_until > now
 
@@ -139,6 +192,8 @@ def login(
     # a disabled account and a locked account must not be told apart, or the
     # response reveals which accounts exist and when a lock has taken hold.
     invalid = HTTPException(status.HTTP_401_UNAUTHORIZED, _INVALID)
+    ip = client_ip(request)
+    _hold_client(ip)
     user = db.scalar(select(User).where(func.lower(User.email) == body.email))
     now = datetime.now(UTC)
     locked = user is not None and _is_locked(user, now)
@@ -146,11 +201,14 @@ def login(
     # Always spend the hash time, locked or not, so timing says nothing either.
     password_ok = verify_password(body.password, user.password_hash if user else None)
     if user is None or locked:
+        _note_refused_login(db, user, ip)
         raise invalid
     if not password_ok:
-        _record_failed_login(db, user, now, client_ip(request))
+        _record_failed_login(db, user, now, ip)
+        _count_for_client(db, ip)
         raise invalid
     if not user.is_active:
+        _note_refused_login(db, user, ip)
         raise invalid
 
     if second_factor.enrolled(user):
@@ -175,7 +233,7 @@ def login(
         action="auth.login",
         entity_type="user",
         entity_id=user.id,
-        ip=client_ip(request),
+        ip=ip,
         details={"method": "password"},
     )
     db.commit()
@@ -213,6 +271,8 @@ def login_second_factor(body: CodeIn, request: Request, response: Response, db: 
     """The second step of a sign-in: a code from the authenticator app, or a
     recovery code, after the first step (a password, or an identity
     provider) left its note. Wrong codes count towards the account's lock."""
+    ip = client_ip(request)
+    _hold_client(ip)
     pending = second_factor.read_pending(request)
     expired = HTTPException(status.HTTP_401_UNAUTHORIZED, _STEP_EXPIRED)
     if pending is None:
@@ -230,7 +290,6 @@ def login_second_factor(body: CodeIn, request: Request, response: Response, db: 
         second_factor.clear_pending(response)
         raise expired
     now = datetime.now(UTC)
-    ip = client_ip(request)
     if _is_locked(user, now):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, _TOO_MANY)
 
@@ -240,6 +299,7 @@ def login_second_factor(body: CodeIn, request: Request, response: Response, db: 
         _record_failed_login(
             db, user, now, ip, during="second_factor", action="auth.second_factor_failed"
         )
+        _count_for_client(db, ip)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, _INVALID_CODE)
     if not _clear_failures(db, user, now):
         # The lock took hold while this code was checked: nothing is spent.

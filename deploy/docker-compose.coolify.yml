@@ -140,6 +140,12 @@ services:
       # empty here so that an existing deployment is not changed by an update).
       RS_SECOND_FACTOR_ROLES: "${RS_SECOND_FACTOR_ROLES:-}"
       RS_STEP_UP_MINUTES: "${RS_STEP_UP_MINUTES:-10}"
+      # Failed sign-ins from one client address before it is held. Off (0)
+      # here: Coolify's proxy hands every request on from its own address, so
+      # everyone would share one count and one person could hold everybody
+      # out. Limit by client at the proxy (deploy/README.md, Sign-in).
+      RS_SIGN_IN_CLIENT_FAILURES: "${RS_SIGN_IN_CLIENT_FAILURES:-0}"
+      RS_SIGN_IN_CLIENT_WINDOW_MINUTES: "${RS_SIGN_IN_CLIENT_WINDOW_MINUTES:-15}"
       RS_PASSWORD_LOGIN_ENABLED: "${RS_PASSWORD_LOGIN_ENABLED:-true}"
       # Email for notifications.
       RS_SMTP_HOST: "${RS_SMTP_HOST:-}"

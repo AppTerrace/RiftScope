@@ -110,6 +110,11 @@ def _clean() -> Iterator[None]:
 
     agent.wait_idle(30)
     dispatch._ON_DONE.clear()
+    # Failed sign-ins are counted by client in this process, and every test
+    # is the same client.
+    from app import sign_in_throttle
+
+    sign_in_throttle.failures.reset()
     # What a test about shutdown, lost executors or the dead-man's switch set
     # in this process must not reach the next test.
     from app.scanning import monitor, runner

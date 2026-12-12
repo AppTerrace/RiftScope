@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     password_login_enabled: bool = True
     max_failed_logins: int = 10
     lockout_minutes: int = 15
+    # Failed sign-ins from one client address (whatever accounts they named,
+    # existing or not) before that address is refused for the rest of the
+    # window; 0 switches the limit off (app/sign_in_throttle.py).
+    sign_in_client_failures: int = Field(default=30, ge=0, le=100_000)
+    sign_in_client_window_minutes: int = Field(default=15, ge=1, le=24 * 60)
     # A second factor (a code from an authenticator app) for every account that
     # has a password. True: such an account can do nothing but set one up
     # until it has. Accounts that sign in only through an identity provider

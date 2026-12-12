@@ -141,6 +141,17 @@ describe("auditSentence", () => {
     ).toBe("tom@example.test was locked out after too many failed sign-ins");
   });
 
+  it("says a client that was held after too many failed sign-ins", () => {
+    const nobody = { actor_email: "", actor_name: "", entity_type: "user" };
+    expect(
+      sentenceText(
+        auditSentence(
+          entry({ ...nobody, action: "auth.client_throttled", entity_type: "client", details: { failures: 30, window_minutes: 15 } }),
+        ),
+      ),
+    ).toBe("A client was held after 30 failed sign-ins in 15 minutes");
+  });
+
   it("says what holds the records to what they were, in words", () => {
     const system = { actor_email: "", actor_name: "", entity_type: "audit", project_id: null, target_id: null };
     expect(

@@ -154,6 +154,11 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
       return did("signed out");
     case "auth.login_failed":
       return { who: str(d.email) || e.entity_name || who, did: ["could not sign in: wrong password"] };
+    case "auth.client_throttled":
+      return {
+        who: "A client",
+        did: [`was held after ${num(d.failures)} failed sign-ins in ${num(d.window_minutes)} minutes`],
+      };
     case "auth.second_factor_failed":
       return { who: str(d.email) || e.entity_name || who, did: ["entered a wrong second-factor code"] };
     case "auth.lockout":

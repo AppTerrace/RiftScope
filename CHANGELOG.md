@@ -2263,6 +2263,18 @@ built before versions were released is in `README.md`, *Build phases*.
   for, which then failed with a server error.
 
 ### Security
+- **Failed sign-ins are limited for each client, not only for each
+  account.** After 30 failed sign-ins from one address in 15 minutes
+  (`RS_SIGN_IN_CLIENT_FAILURES`, `RS_SIGN_IN_CLIENT_WINDOW_MINUTES`) that
+  address is answered "Too many failed sign-ins from this network" until
+  the window has passed, whatever account it names. It stops one client
+  trying a common password against every account, which the lock on an
+  account never saw. People who are signed in notice nothing. A client that
+  is held is one entry in the audit log. The Coolify stack ships with the
+  limit off (`0`), because there every request reaches the API from the
+  platform proxy's address and everyone would share one count: limit by
+  client at that proxy. `deploy/README.md` (*Sign-in*) now sets out both
+  limits and every way into the installation in one table.
 - **react-router 7.18.7.** The web app's router is updated from 7.18.4,
   for which the package audit listed two high advisories, fixed in 7.18.5.
 - **A scan no longer goes through an outbound proxy it was not told to

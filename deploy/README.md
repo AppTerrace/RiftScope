@@ -729,6 +729,56 @@ the same lock as wrong passwords (`RS_MAX_FAILED_LOGINS`,
 `RS_LOCKOUT_MINUTES`). An account that has a factor is asked for its code
 after single sign-on too.
 
+**Limits on sign-in.** Failed attempts are counted twice, by account and by
+client.
+
+- **By account**: after `RS_MAX_FAILED_LOGINS` wrong passwords or codes
+  (default `10`) the account is locked for `RS_LOCKOUT_MINUTES` (default
+  `15`). It stops many guesses at one account.
+- **By client**: after `RS_SIGN_IN_CLIENT_FAILURES` failed sign-ins from one
+  address (default `30`) within `RS_SIGN_IN_CLIENT_WINDOW_MINUTES` (default
+  `15`), that address is answered "Too many failed sign-ins from this
+  network" until its oldest failure is older than the window. Every failure
+  counts, whatever account it named and whether or not there is such an
+  account, so one client that tries a common password against every account
+  is stopped as well. An IPv6 client is counted by its /64. Sessions that
+  are already open are not touched. An entry is written to the audit log
+  each time a client is held. A wrong password or code at an account is in
+  the audit log too; a failed sign-in at an address no account has, or at a
+  locked or disabled account, goes to the API's own log (`docker compose
+  logs api`) with the client's address, and is kept out of the audit log so
+  that nobody can fill it from the sign-in page. What was typed is written
+  nowhere.
+- The count by client is kept in the API's memory: restarting the API
+  forgets it. The address is the one the shipped web server saw. Where
+  another proxy stands in front and hands every request on from one address
+  (some platforms do), everyone shares one count: set
+  `RS_SIGN_IN_CLIENT_FAILURES=0` there, which switches this limit off, and
+  limit by client at that proxy.
+- **Someone locking a colleague out on purpose.** A person who knows an
+  address can still lock that account by typing ten wrong passwords; the
+  lock ends by itself after `RS_LOCKOUT_MINUTES`, and an open session keeps
+  working through it. The limit by client holds one address to three such
+  locks in a window with the defaults. Accounts that sign in through the
+  identity provider only (`RS_PASSWORD_LOGIN_ENABLED=false`) cannot be
+  locked this way.
+
+**The ways in.** Every way a person or a program gets into RiftScope, and
+what holds each:
+
+| Way in | What it takes | What limits guessing |
+|---|---|---|
+| Password (`POST /api/auth/login`) | The address and the password; then the code where the account has a second factor | The lock by account and the limit by client, above |
+| Second step (`POST /api/auth/login/second-factor`) | A six-digit code from the authenticator app, good once, or a recovery code, good once | The same two; the note between the two steps lasts five minutes |
+| OpenID Connect, SAML | The identity provider's answer, checked by signature; then the account's code where it has a factor here | The provider's own limits |
+| Personal API token (`Authorization: Bearer rs_…`) | A token of 256 random bits that a signed-in person made, shown once, kept as a hash, with an end date | Too long to guess; read-only unless made otherwise; refused on every route that needs a person |
+| Agent endpoint (`/api/mcp`) | A personal API token, and the switch on *Admin → Agent access* | The same token; a limit of calls a minute for each token |
+| Scan worker, callback listener | No sign-in to the API: each reaches the database with a role and password of its own | The database's own sign-in; not reachable from outside the stack |
+| The server's shell (`docker compose exec api python -m app.seed first-admin`, `python -m app.second_factor reset`) | A shell on the host | Whoever can run Docker on the host owns the installation; resetting a factor this way is written to the audit log |
+
+There is no self-service "forgot my password": an administrator sets a new
+one (*Admin → Users*), and the person must change it at the first sign-in.
+
 - **`RS_REQUIRE_SECOND_FACTOR=true`** — every account that has a password
   must set one up before it can do anything else. Accounts that sign in only
   through the identity provider are left to that provider's second factor.
