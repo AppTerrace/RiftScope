@@ -4,7 +4,7 @@
 A root key is one an installation trusts as it is: built into a release, or
 named in RS_VENDOR_PUBLIC_KEY. This tool is the only one that needs it. It
 certifies role keys, which then sign day to day, and it signs the revocation
-list. docs/adr/0023 has the design; signers.py says how the key is named.
+list. docs/adr/0024 has the design; signers.py says how the key is named.
 
   rifttrust certify --key root.pem --role-key content-pub.pem \\
       --roles bundle,package --not-after 2028-01-01 -o content-cert.json

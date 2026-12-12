@@ -19,7 +19,7 @@ Either way ``--certificate cert.json`` names the certificate a root issued for
 the key (``rifttrust certify``): what it signs then carries that certificate,
 and an installation accepts it for the roles the certificate names.
 
-These tools are not part of a released image (docs/adr/0020, docs/adr/0023).
+These tools are not part of a released image (docs/adr/0020, docs/adr/0024).
 """
 
 from __future__ import annotations
