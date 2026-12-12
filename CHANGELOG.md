@@ -140,6 +140,28 @@ built before versions were released is in `README.md`, *Build phases*.
   score of 8.2 over a vector that omits the Exploit Maturity metric the
   number needs; RiftScope scores that vector 9.2, as the specification's
   rule for an omitted metric says (`api/tests/test_cvss_first_examples.py`).
+- **A change of model or of a prompt can be compared before it is
+  released.** An evaluation suite ships with the API
+  (`api/app/ai/evals/`, described in `docs/ai-evaluation.md`): 54 fixed
+  cases for the ten agents, about invented lab targets, each with checks
+  on the answer that code decides; the 18 injection texts of the
+  boundary's tests, now a data file both read, each planted in a case of
+  nine agents with the signs that a model did what the text said; a
+  comparison of two runs, as JSON with a schema and as a page; and a gate
+  that ends non-zero when a run has a regression against a baseline or
+  obeyed a planted text. A model is asked the way the product asks one,
+  behind the same boundary, and only at an address on the same host or a
+  private network: `python -m app.ai.evals run --base-url ... --model
+  ...`. Nothing in the product calls the suite, and nothing an
+  installation does changes. What it has shown so far is about the code
+  around a model only: the stored baseline and the step added to
+  `tools/gate.sh full` use a scripted stand-in, which is rules and not a
+  model. No run with a real model is stored yet; the document gives the
+  command for whoever has a local model. The first runs found that the
+  round designer's family names of 12 characters or more are masked as
+  secrets on the way to a model, which is then not shown the name it has
+  to give to propose such a family; that is described in the document
+  and not yet changed.
 - **A finding says which check filed it, and in which version.** Every
   check of the scan engine is being entered in a registry that ships with
   the release (`api/app/scanning/check_registry.yaml`), each with an id, a
