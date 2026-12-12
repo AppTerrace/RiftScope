@@ -412,6 +412,7 @@ def _finding_of(item: dict) -> RawFinding:
         cve=canonical_cves(classification.get("cve-id")),
         remediation=_text(info.get("remediation")),
         references=_as_list(info.get("reference")),
+        check="nuclei.template",
     )
 
 

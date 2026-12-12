@@ -1736,6 +1736,36 @@ spec:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/02-Test_Ability_to_Forge_Requests
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/03-Test_Integrity_Checks
         - https://cwe.mitre.org/data/definitions/472.html
+    # ── Engines: what Nuclei and ZAP report ───────────────────────────────
+    - id: nuclei.template
+      version: 1
+      test_class: nuclei
+      title: A Nuclei template matched
+      cwe_from: the template (CWE-0 where it names none)
+      cvss_from: the template (none where it names no vector)
+      wstg: [WSTG-INFO-09, WSTG-CONF-02, WSTG-CONF-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/09-Fingerprint_Web_Application
+        - https://github.com/projectdiscovery/nuclei-templates
+    - id: zap.alert
+      version: 1
+      test_class: zap
+      title: An alert of ZAP's passive rules
+      cwe_from: ZAP's alert (CWE-0 where it names none)
+      cvss_from: "none: ZAP gives a risk, and no vector is filed"
+      wstg: [WSTG-INFO-05, WSTG-CONF-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/05-Review_Webpage_Content_for_Information_Leakage
+        - https://www.zaproxy.org/docs/alerts/
+    - id: zap.attack_alert
+      version: 1
+      test_class: zap
+      title: An alert of ZAP's active scan, at a parameter
+      cwe_from: ZAP's alert (CWE-0 where it names none)
+      cvss_from: "none: ZAP gives a risk, and no vector is filed"
+      note: "The test case is the rule's: riftscope_test_sources.json names it by rule number (engine zap_active)."
+      references:
+        - https://www.zaproxy.org/docs/alerts/
     # ── Other: a model's requests, and what a model proposed and a person approved ──
     - id: model_requests.address_fetched
       version: 1

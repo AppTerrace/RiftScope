@@ -747,6 +747,7 @@ def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
                     for line in _text(alert.get("reference")).splitlines()
                     if line.strip().startswith(("http://", "https://"))
                 ],
+                check="zap.alert",
             )
         )
     return findings
@@ -849,6 +850,7 @@ def _attack_findings(
                     for line in _text(alert.get("reference")).splitlines()
                     if line.strip().startswith(("http://", "https://"))
                 ],
+                check="zap.attack_alert",
             )
         )
     return out

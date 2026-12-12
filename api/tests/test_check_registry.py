@@ -85,10 +85,7 @@ NOT_YET_NAMED: frozenset[str] = frozenset(
         "apk/checks.py:_rule_finding",
         "apk/mobsf.py:_Reader._add",
         "ipa/analyzer.py:_finding",
-        "scanning/engines.py:_finding_of",
         "scanning/oracles.py:finding",
-        "scanning/zap.py:_attack_findings",
-        "scanning/zap.py:parse_report",
     }
 )
 
