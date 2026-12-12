@@ -60,6 +60,7 @@ from app.config import SIGNAL_GRACE_POLLS, get_settings
 from app.enums import ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
+from app.offline import standards_package
 from app.scanning import changes as scan_changes
 from app.scanning import code_wait, killswitch, monitor, plan_basis, retest, runner
 from app.scanning import settings as scan_settings
@@ -763,6 +764,8 @@ def sync_signals(sm: SessionFactory, *, follow_resume: bool = True) -> None:
     active = list(runner._ACTIVE)
     with sm() as db:
         killswitch.mirror_from_db(db, follow_resume=follow_resume)
+        # A standards package another process imported is read here too.
+        standards_package.keep_in_step(db)
         stops = (
             list(db.scalars(select(Scan.id).where(Scan.id.in_(active), Scan.stop_requested)))
             if active

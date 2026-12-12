@@ -8,6 +8,18 @@ built before versions were released is in `README.md`, *Build phases*.
 
 ### Added
 
+- **A new version of a standard can arrive as data.** The Update Server's
+  `taxonomy` package now carries published standards as files (a new CWE
+  list, a new ATT&CK version, a new edition of a Top 10), and RiftScope reads
+  them: online with the other definitions, or from a bundle carried to an
+  air-gapped installation. A release is held to its signed manifest and to
+  its own index, and its files are then read by the readers the application
+  uses, in a process of their own, before anything is put in use; a file one
+  of them cannot use refuses the whole release. A version this RiftScope
+  ships is left out and the shipped file stays in use. **System → Offline**
+  lists the package as *Standards*, and **About** lists each file read with
+  its digest, as a report's list of standards does. Only the standard files
+  of that package are read; its YAML definitions are not yet.
 - **A deprecation policy, and a register of what is deprecated.**
   `docs/deprecation-policy.md` says what the product promises about its API,
   its settings, the files it writes and reads, the editions of standards it

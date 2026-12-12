@@ -141,6 +141,19 @@ Three more publishers' files, and one table of ours.
 
 The data files of part 2 were written by a script from the literals themselves, not by hand. The comments that carried a reason were carried into the files as `note` and `basis`.
 
+### Part 13: a standard delivered as data
+
+A file of the registry's form can now reach an installation without a release of RiftScope: as a file of the Update Server's `taxonomy` package, in the layout `riftscope-standards/1` (an index, `standards.json`, and one file per version of a standard under `standards/`). The package is signed, versioned, withdrawn and carried in bundles like every other definition package (`api/app/offline/packages.py`).
+
+Before a release is put in use it is checked in six steps (`api/app/offline/standards_package.py`): the index and the files are both there or both absent; the index is in this format and lists 1 to 500 entries; every entry has the listed fields in their form and none is said twice; no file is unlisted and none missing; every file has the size and SHA-256 its entry states and says of itself what the entry says; and the files are read, with everything that ships, by the readers the application reads its standards with. That last step runs in a process started for it, so a file a reader cannot use refuses the package and never reaches the running application's registry.
+
+Four choices are RiftScope's own:
+
+1. A delivered file of a version that ships is left out, and the shipped file stays in use. The registry stops the application on two files of one version in the directories it is given; a delivered file never does. One that cannot be read later (damaged on disk) is left out and logged, and a release whose files are no longer what its index says is not read at all.
+2. A release is the whole set. What a newer release no longer holds is no longer read; a report made with it still names it by digest.
+3. Which version is used is decided where it always was, by what reads that standard. The registry only holds more versions.
+4. The process that imported a package reads it at once. The others (more API processes, a worker) ask the database which release is in use at most every 30 seconds.
+
 ## What this does not do (so far)
 
 - **Nobody who holds PCI DSS or ISO/IEC 27001 has read those two files against the standards.** That was so of the literals and is now written in each file's note. The owner's licensed copies are still needed (roadmap, section 3).
@@ -172,7 +185,10 @@ The data files of part 2 were written by a script from the literals themselves, 
 - **A framework file's `source` is the publisher's page for the standard, not a file that was fetched.** Only the Top 10 lists, the ASVS 5.0.0 requirement list and the BSSN regulation are kept as fetched, with the digest of what was fetched.
 - **The list of standards is not a statement of what was tested.** It says what an installation reads; what a report used is in the report's own list.
 - **A finding still stores one category, that of 2021.** A later edition is worked out from the weakness and stored as a mapping row. Which edition is stored is now a line of data, and changing it would also need the stored values rewritten, which is a migration nobody has asked for.
-- **Nothing delivers a standards file to an installation yet** other than a new release. P2-4.
+- **A standards file reaches an installation in a new release, or in the `taxonomy` package** (part 13). Of that package only the standard files are read; its YAML definitions are not.
+- **A delivered file of a version that ships is left out.** The shipped file is the one a release was tested with, so it stays in use, and a correction to a shipped file therefore still needs a release of RiftScope.
+- **Whether a delivered version is used depends on what reads that standard.** The newest CWE list and the newest version of one of our own tables are used at once; a new edition of a Top 10 is offered beside the others; a framework a table of ours was `written_for` moves no proposal until that table has a version for it, which can come in the same package.
+- **A process that did not import the package follows within half a minute**, not at once (`standards_package.keep_in_step`).
 - **A crosswalk is not checked by anyone outside.** The choices file says what each choice rests on; it is still our reading.
 
 ## Evidence
@@ -190,4 +206,5 @@ The data files of part 2 were written by a script from the literals themselves, 
 - Part 9: `api/app/methods.py`, `api/app/standards/ptes_1.0.json`, `api/app/standards/nist_sp_800_115_2008.json`, `api/app/standards/riftscope_method_phases.json`, `api/app/reporting/dataset.py` (`_method_records`), `api/app/reporting/firm_text.py` (`methods_tables`), `api/tests/test_methods.py`.
 - Part 12: `api/app/top10.py` (`ai_lists`, `ai_ours`, `derived`), `api/app/standards/owasp_llm_top10_2026.json`, `api/app/standards/owasp_agentic_top10_2026.json`, `api/app/standards/owasp_aitg_1.0.json`, `api/app/standards/riftscope_ai_lists.json`, `api/tests/test_ai_lists.py`.
 - Part 11: `api/app/methodology.py` (`catalog`, `_build`, `manifest_entries`), `api/app/standards/owasp_wstg_4.2.json`, `api/app/standards/riftscope_test_sources.json`, `api/tests/test_methodology_data.py`.
+- Part 13: `api/app/offline/standards_package.py`, `api/app/standards_registry.py` (`deliver`, `warm`, `built_in`), `api/app/offline/packages.py` (`TAXONOMY`), `api/tests/test_standards_package.py`: a made-up Top 10 of 2029 in a signed package, imported through the bundle route, files a finding by its weakness and is listed with its digest; a release that also carries versions that ship installs and leaves them out; a later release is the whole set, and a withdrawn one falls back; twenty-odd ways an index or a file can be wrong each refuse the package and leave nothing read; a list its reader cannot use refuses the package; a release damaged on disk is not half read. The layout is the Update Server's `docs/taxonomy-package.md`.
 - Part 10: `api/app/provisions.py`, `api/app/standards/riftscope_engagement_provisions.json`, `api/app/reporting/firm_text.py` (`provisions_tables`), `api/tests/test_provisions.py`.

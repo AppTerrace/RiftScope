@@ -223,7 +223,7 @@ def test_a_check_installs_what_the_catalog_offers_and_reports_back(admin, db, on
     vendor = Vendor(
         _web_rules("from the vendor", 3),
         _cve_db("CVE-2099-0001"),
-        defpack.package("taxonomy", {"t.yaml": "apiVersion: defs.riftscope/v1\n"}),
+        defpack.package("remediation-kb", {"t.yaml": "apiVersion: defs.riftscope/v1\n"}),
     )
     online_on(vendor)
     assert admin.get("/api/system/offline").json()["online_updates"] is True
@@ -233,7 +233,10 @@ def test_a_check_installs_what_the_catalog_offers_and_reports_back(admin, db, on
     got = {p["package"]: p for p in body["packages"]}
     assert got["web-rules"]["outcome"] == got["cve-db"]["outcome"] == "installed"
     # A package this engine does not read is said so, and never downloaded.
-    assert (got["taxonomy"]["outcome"], got["taxonomy"]["code"]) == ("refused", "unsupported")
+    assert (got["remediation-kb"]["outcome"], got["remediation-kb"]["code"]) == (
+        "refused",
+        "unsupported",
+    )
     assert sorted(vendor.downloads()) == ["/v1/packages/cve-db/1", "/v1/packages/web-rules/3"]
     assert (body["source"], body["channel"], body["reported"]) == ("online", "stable", True)
     db.expire_all()

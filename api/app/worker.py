@@ -49,6 +49,7 @@ from app.config import get_settings
 from app.db import get_sessionmaker
 from app.design import reader as design_reader
 from app.logquiet import quiet_http_libraries
+from app.offline import standards_package
 from app.scanning import dispatch, killswitch, monitor, runner
 
 log = logging.getLogger("riftscope.worker")
@@ -93,6 +94,8 @@ def startup(owner: str) -> int:
     workdirs.sweep_stale()
     with get_sessionmaker()() as db:
         killswitch.sync_from_db(db)
+        # The standards a signed package delivered, from the release in use.
+        standards_package.sync(db)
         interrupted = runner.recover_interrupted(db, owner=owner)
         # The deep analysis of APKs this worker had claimed: started again
         # once if the file is still there, closed out otherwise.

@@ -27,9 +27,13 @@ manifest carries (app/mappings.py): the same version read from a changed
 file is a different entry there.
 
 :func:`also_read` adds a directory for the length of a ``with`` block. It is how
-the tests show that a made-up version maps findings with no change to code,
-and where standards delivered as packages will be read from
-(docs/standards-roadmap.md, P2-4).
+the tests show that a made-up version maps findings with no change to code.
+
+:func:`deliver` names files a signed package brought (the ``taxonomy``
+package, app/offline/standards_package.py). They are read after the files
+that ship, and by other rules: a delivered file that cannot be read is left
+out and logged instead of stopping the application, and one that says an id
+and version already read is left out, so the file that ships stays in use.
 
 docs/adr/0021-standards-registry.md has the decision.
 """
@@ -37,7 +41,9 @@ docs/adr/0021-standards-registry.md has the decision.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
+import logging
 import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -110,16 +116,34 @@ class Standard:
         return str(self.document.get("published_at") or self.source)
 
 
+log = logging.getLogger("riftscope.standards")
+
 _extra: list[Path] = []
+# Files a signed package delivered (app/offline/standards_package.py), read
+# after everything else.
+_delivered: tuple[Path, ...] = ()
 _resets: list[Callable[[], None]] = []
+_worked_out: list[Callable[..., Any]] = []
 
 
 def cached[F: Callable[..., Any]](fn: F) -> F:
     """``functools.cache`` for what is worked out from the registry: emptied
-    whenever the set of directories read changes."""
+    whenever the set of files read changes."""
     wrapped = cache(fn)
     _resets.append(wrapped.cache_clear)
+    _worked_out.append(wrapped)
     return wrapped  # type: ignore[return-value]
+
+
+def warm() -> None:
+    """Work out now everything that is worked out from the registry and takes
+    no argument, so that a file one of those readers cannot use is found here
+    and not by the first request that needs it. Only the readers whose
+    modules were imported are known."""
+    everything()
+    for fn in list(_worked_out):
+        if not inspect.signature(fn).parameters:
+            fn()
 
 
 def reset() -> None:
@@ -177,6 +201,17 @@ def _all() -> dict[tuple[str, str], Standard]:
                     f"read from {out[standard.key].path.name}"
                 )
             out[standard.key] = standard
+    for path in _delivered:
+        # A delivered file never stops the application: what cannot be read
+        # (it was damaged after its package was checked) is left out and
+        # logged, and of a version read already the one read first stays.
+        try:
+            standard = _read(path)
+        except (RegistryError, OSError) as exc:
+            log.error("delivered standard %s is not read: %s", path.name, exc)
+            continue
+        if standard.key not in out:
+            out[standard.key] = standard
     return out
 
 
@@ -210,6 +245,38 @@ def of_kind(kind: str) -> list[Standard]:
 def _ordering(version: str) -> tuple[tuple[int, int | str], ...]:
     parts = re.findall(r"\d+|[^\d.\s]+", version)
     return tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts)
+
+
+def read(path: Path) -> Standard:
+    """One file, read by the rules every file is held to. Raises
+    RegistryError."""
+    return _read(path)
+
+
+def built_in() -> frozenset[tuple[str, str]]:
+    """The (id, version) of every standard that ships with the application."""
+    return frozenset(_shipped())
+
+
+@cache
+def _shipped() -> tuple[tuple[str, str], ...]:
+    return tuple(_read(path).key for path in sorted(BUILT_IN.glob("*.json")))
+
+
+def deliver(paths: Iterator[Path] | tuple[Path, ...] | list[Path]) -> bool:
+    """Read these files as well, from now on and in place of what was
+    delivered before. Returns whether that changed anything."""
+    global _delivered
+    wanted = tuple(paths)
+    if wanted == _delivered:
+        return False
+    _delivered = wanted
+    reset()
+    return True
+
+
+def delivered() -> tuple[Path, ...]:
+    return _delivered
 
 
 @contextmanager

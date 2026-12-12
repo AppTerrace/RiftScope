@@ -39,8 +39,13 @@ def get_sessionmaker() -> sessionmaker[Session]:
 
 
 def get_db() -> Iterator[Session]:
+    from app.offline import standards_package
+
     db = get_sessionmaker()()
     try:
+        # Which standards package is in use may have changed in another
+        # process; asked of the database at most every half minute.
+        standards_package.keep_in_step(db)
         yield db
     finally:
         db.close()

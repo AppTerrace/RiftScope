@@ -241,6 +241,11 @@ def create_app() -> FastAPI:
         try:
             with get_sessionmaker()() as db:
                 killswitch.sync_from_db(db)
+                # The standards a signed package delivered (the taxonomy
+                # package) are read from the release in use.
+                from app.offline import standards_package
+
+                standards_package.sync(db)
                 # Only the process that executes scans may close out interrupted
                 # ones, and only its own. With an external worker the scans are
                 # not this process's to touch (the worker does it at its start).

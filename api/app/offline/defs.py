@@ -330,6 +330,11 @@ def _yaml_files(content_dir: str) -> list[tuple[str, str]]:
     return sorted(found)
 
 
+def has_definition_files(content_dir: str) -> bool:
+    """Whether a package's content holds any definition file at all."""
+    return bool(_yaml_files(content_dir))
+
+
 def parse_dir(package: str, content_dir: str) -> Definitions:
     """Read every definition file of a package from ``content_dir``. Raises
     DefinitionError naming the file and the field that is wrong."""
