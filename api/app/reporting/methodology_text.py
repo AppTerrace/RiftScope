@@ -337,8 +337,14 @@ LEFT: dict[str, dict[str, str]] = {
         "bukan tujuan.",
     ),
     "WSTG-INFO-08": _t(
-        "Frameworks that announce nothing in a header or a script's name.",
-        "Kerangka kerja yang tidak menyebut dirinya di header atau nama skrip.",
+        "Frameworks that announce nothing in a header or a script's name, and the "
+        "components the server runs and how the application is built: those are not seen "
+        "from outside, and are a person's to read from the build and its list of "
+        "components.",
+        "Kerangka kerja yang tidak menyebut dirinya di header atau nama skrip, serta "
+        "komponen yang dijalankan server dan cara aplikasi dibangun: semua itu tidak "
+        "terlihat dari luar, dan menjadi pekerjaan orang untuk dibaca dari proses build dan "
+        "daftar komponennya.",
     ),
     "WSTG-INFO-09": _t(
         "Products the template library has no template for.",

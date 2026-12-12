@@ -283,6 +283,9 @@ def test_the_cases_the_web_and_api_work_leaves_to_a_person_say_why() -> None:
     # The parts of a case a check does not reach say so where the case is tested in part.
     assert "is a person's" in cases["API3:2023"]["note"]
     assert "load on the target" in cases["API4:2023"]["note"]
+    # What a scan cannot see of the supply chain is said on a case of A03:2025.
+    assert "WSTG-INFO-08" in m.cases_of_top10("2025")["A03:2025"]
+    assert "how the application is built" in words.LEFT["WSTG-INFO-08"]["en"]
 
 
 # ── Fault 1: a class that ran while the part that asks the case did not ──────

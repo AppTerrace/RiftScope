@@ -853,6 +853,34 @@ approved scan, a schedule) is checked again when it starts.
     analysis's catalogue, masked); and source maps the target hands out. At
     most 12 script files (up to 4 MB each) and 3 source maps are fetched per
     run, whatever the number of pages.
+  - **Web messaging and WebSockets** (read with the JavaScript files;
+    `scanning/web_messaging.py`, `scanning/websockets.py`): the page's
+    inline scripts and the target's own script files are read, never run,
+    for a `postMessage` call whose target origin is `"*"` (CWE-201, a lead,
+    rated higher where what it posts names a credential) and a `message`
+    listener on the window that reads the message without checking where it
+    came from, or checks a part of the origin's text (`indexOf`,
+    `includes`, `startsWith`…; CWE-940); and for the socket addresses they
+    name, where a `ws://` address in a page served over HTTPS is a lead
+    (CWE-319). The API exposure check then sends up to three sockets on the
+    host under test their opening handshake (one GET with
+    `Upgrade: websocket`): as the site's own page, with the origin of a site
+    that does not exist and, on a scan that signs in, without the session.
+    Taken from another origin, the socket does not check where it is opened
+    from (CWE-1385). No frame is sent or read: what goes on inside a socket,
+    and a handler a reading of the text cannot follow, are a person's.
+  - **Older versions of an API** (`api_exposure`; `scanning/api_versions.py`):
+    up to four versioned addresses the run already knows (functions of the
+    target's description, pages that answered in JSON) are asked one
+    version down and at version 1, by GET, on the host under test — after a
+    made-up version, so that a target that does not read the version in the
+    path is left alone. An older version that answers a request with no
+    session that the current version refuses is a finding (CWE-288; on an
+    API, API9:2023); one that answers on the current one's terms is
+    reported as a fact for the inventory. Only an answer in JSON with
+    something in it counts. Other hosts of the API, a version chosen by a
+    header, and whether an older version runs unpatched code are a
+    person's.
   - **Forwarded host** (`host_header`, Active and up): one GET with
     `X-Forwarded-Host` and its relatives naming a host of ours, to an address
     of its own so a cache cannot serve the answer to a visitor; reported when
