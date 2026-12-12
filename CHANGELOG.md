@@ -1976,6 +1976,17 @@ built before versions were released is in `README.md`, *Build phases*.
   `CONNECT host:port` (the proxy does not see the requests inside one).
 
 ### Fixed
+
+- **A report in Indonesian named Bank Indonesia's payment rules without one
+  of them.** The framework's Indonesian name left out PADG 32/2025, which
+  its English name and its catalogue cite, so the two languages of the
+  same report named different sets of documents. The names now carry the
+  same rules. A test holds every framework's name to the same numbers in
+  each language, every report string to a text in each language with the
+  same blanks, and every string the code asks for to the tables. A string
+  that is missing all the same is no longer passed over silently: the
+  report is still written, with the English text in the gap, and the gap
+  is written to the log.
 - **A function whose API description makes credentials optional is read
   as one anybody may call.** An OpenAPI operation with `security: [{}]`
   (OpenAPI 3.0.3: "To make security optional, an empty security requirement

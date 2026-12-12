@@ -43,11 +43,28 @@ def _differences(was: object, now: object, at: str = "") -> list[str]:
     return [] if was == now else [f"{at}: {str(was)[:80]!r} became {str(now)[:80]!r}"]
 
 
+# Answers changed on purpose since the snapshot was taken, each with its
+# reason. The snapshot file itself is left as it was written.
+CORRECTED_SINCE = {
+    # The Indonesian name of the framework left out a rule (PADG 32/2025) that
+    # its English name and its version both cite: a report in one language
+    # named a different set of documents from a report in the other (matrix
+    # row D10, tests/test_report_languages.py).
+    "PBI 23/6/PBI/2021, PBI 23/7/PBI/2021, SNAP v1.0.2)": (
+        "PBI 23/6/PBI/2021, PBI 23/7/PBI/2021, PADG 32/2025, SNAP v1.0.2)"
+    ),
+}
+
+
 def test_the_tables_answer_as_they_did_before_they_were_data() -> None:
     """For the frameworks the catalogue held then. One added since (NIST
     CSF 2.0, with version 2 of the weakness classes) is left out of the
     comparison, which therefore also says that adding it moved nothing."""
-    was = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    text = SNAPSHOT.read_text(encoding="utf-8")
+    for old, new in CORRECTED_SINCE.items():
+        assert old in text, "a correction names what the snapshot holds"
+        text = text.replace(old, new)
+    was = json.loads(text)
     then = tuple(was["controls"]["frameworks"])
     assert set(compliance.all_frameworks()) - set(then) == {compliance.CSF}
     now = json.loads(json.dumps(standards_snapshot.build(then), ensure_ascii=False))

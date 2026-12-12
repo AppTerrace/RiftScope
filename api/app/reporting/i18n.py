@@ -5,9 +5,12 @@ Renderers call t(lang, key, **fmt); the same template drives both languages.
 
 from __future__ import annotations
 
+import logging
 import math
 
 from app import cvss_version
+
+log = logging.getLogger(__name__)
 
 _STRINGS: dict[str, dict[str, str]] = {
     # Report titles
@@ -1378,11 +1381,40 @@ from app.reporting.firm_text import STRINGS as _FIRM_STRINGS  # noqa: E402
 _STRINGS.update(_FIRM_STRINGS)
 
 
+# What a report asked for and the tables did not hold: (key, lang). A report
+# is still written, with the English text or the key in the gap, because a
+# report that fails over one string helps nobody on the day it is due. But
+# the gap is not silent: it is logged once, and tests/test_report_languages.py
+# renders every kind of report in every language and expects this to stay
+# empty.
+_MISSED: set[tuple[str, str]] = set()
+
+
+def missed() -> frozenset[tuple[str, str]]:
+    """The strings asked for since start (or ``forget_missed``) that had no
+    text in the language asked for."""
+    return frozenset(_MISSED)
+
+
+def forget_missed() -> None:
+    _MISSED.clear()
+
+
+def _miss(key: str, lang: str) -> None:
+    if (key, lang) not in _MISSED:
+        _MISSED.add((key, lang))
+        log.warning("report text: no %r string for %r", lang, key)
+
+
 def t(lang: str, key: str, **fmt) -> str:
     entry = _STRINGS.get(key)
     if entry is None:
+        _miss(key, lang)
         return key
-    s = entry.get(lang) or entry.get("en") or key
+    s = entry.get(lang)
+    if not s:
+        _miss(key, lang)
+        s = entry.get("en") or key
     return s.format(**fmt) if fmt else s
 
 
