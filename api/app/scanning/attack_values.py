@@ -52,6 +52,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from app.scanning import ai_values
+
 SQL_CONDITION = "sql.condition"
 SQL_PAUSE = "sql.pause"
 COMMAND_PRINT = "command.print"
@@ -259,7 +261,7 @@ def _around_says(tactic: str) -> str:
 
 # ── fixed values: what the engine sends as it is, and nobody adds to ─────────
 #
-# Three kinds of thing a test sends are not values a tester, a package or a
+# Some kinds of thing a test sends are not values a tester, a package or a
 # model may add to. They are constants of this file, each held to a rule of
 # its own that is as narrow as the constant: a rule that admits one shape and
 # nothing beside it. A change to one of them is a change to the code, and is
@@ -284,11 +286,16 @@ def _around_says(tactic: str) -> str:
 #                       made (``{left}``, ``{right}``) joined into one. It
 #                       asks for no data, for no instruction of the feature's
 #                       own, for no tool and for no action.
+#   ai.*                what the probes for a target a person declared an AI
+#                       application send (app/scanning/ai_probes.py): six
+#                       kinds, each with a rule of its own in
+#                       app/scanning/ai_values.py, which this file's lint
+#                       hands them to.
 
 XML_ENTITY = "xml.entity"
 PROTOTYPE_PROPERTY = "prototype.property"
 PROMPT_CANARY = "prompt.canary"
-FIXED_KINDS = (XML_ENTITY, PROTOTYPE_PROPERTY, PROMPT_CANARY)
+FIXED_KINDS = (XML_ENTITY, PROTOTYPE_PROPERTY, PROMPT_CANARY, *ai_values.KINDS)
 
 # The entity every declaration declares, as a document refers to it.
 XML_ENTITY_NAME = "rsxe"
@@ -366,6 +373,8 @@ def lint_fixed(kind: str, text: str) -> list[str]:
         return [f"there is no fixed value of the kind {kind!r}"]
     if not text or len(text) > MAX_FIXED_LENGTH:
         return [f"a fixed value is 1 to {MAX_FIXED_LENGTH} characters"]
+    if kind in ai_values.KINDS:
+        return ai_values.lint(kind, text)
     if kind == XML_ENTITY:
         if not _XML_ENTITY_RULE.fullmatch(text):
             return [
@@ -408,6 +417,7 @@ def fixed_values() -> list[tuple[str, str]]:
         *((PROTOTYPE_PROPERTY, text) for text in PROTOTYPE_SPELLINGS),
         (PROMPT_CANARY, PROMPT_PLAIN),
         *((PROMPT_CANARY, text) for _key, text in PROMPT_INSTRUCTIONS),
+        *ai_values.texts(),
     ]
 
 
