@@ -799,6 +799,7 @@ def _sql_finding(point: Point, how: str, evidence: str, *, proven: bool) -> RawF
         endpoint=point.path,
         param=point.name,
         evidence=evidence,
+        check="active_sql_injection.in_parameter",
     )
 
 
@@ -887,7 +888,9 @@ def _past_the_filter(
     if not state.filter_reported and refused is not None:
         state.filter_reported = True
         state.filter_findings.append(
-            filters.can_be_passed(point.where(), point.name, refused.status, respelled.spelling)
+            filters.can_be_passed(
+                point.where(), point.name, refused.status, respelled.spelling, test_class.value
+            )
         )
     return respelled
 
@@ -1166,6 +1169,7 @@ def _command_finding(point: Point, how: str, evidence: str, sure: bool) -> RawFi
         endpoint=point.path,
         param=point.name,
         evidence=evidence,
+        check="command_injection.in_parameter",
     )
 
 
@@ -1546,6 +1550,7 @@ def _guess(client: ScopedHttpClient, login: _Login) -> Iterator[RawFinding]:
                 + (f", sent on to {refused.location}" if refused.location else "")
                 + (", the form shown again" if refused.asks_again else "")
             ),
+            check="brute_force.default_credentials",
         )
         return
     last = _attempt(client, login, name(nobody), wrong)
@@ -1571,6 +1576,7 @@ def _guess(client: ScopedHttpClient, login: _Login) -> Iterator[RawFinding]:
                 f"none accepted) -> each answered HTTP {refused.status}"
                 + (", the form shown again" if refused.asks_again else "")
             ),
+            check="brute_force.no_attempt_limit",
         )
 
 
@@ -1978,6 +1984,7 @@ def _taken_finding(to: _UploadTo, taken: list[str]) -> RawFinding:
             + (f" ({len(scripts)} of them named as a script)" if scripts else "")
             + ". Asked for again, none was found; where it went was not found."
         ),
+        check="file_upload_abuse.script_name_taken",
     )
 
 
@@ -2025,6 +2032,7 @@ def _served(
                 endpoint=path,
                 param=field_name,
                 evidence=evidence + f", holding {a * b} ({a} × {b})",
+                check="file_upload_abuse.script_executed",
             )
         if not upload.runs_as and "html" in ctype:
             return RawFinding(
@@ -2044,6 +2052,7 @@ def _served(
                 endpoint=path,
                 param=field_name,
                 evidence=evidence,
+                check="file_upload_abuse.html_served",
             )
         if upload.runs_as:
             return RawFinding(
@@ -2063,5 +2072,6 @@ def _served(
                 endpoint=path,
                 param=field_name,
                 evidence=evidence,
+                check="file_upload_abuse.script_extension_served",
             )
     return None

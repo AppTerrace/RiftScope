@@ -1274,6 +1274,184 @@ spec:
         - https://www.rfc-editor.org/rfc/rfc6749
         - https://cwe.mitre.org/data/definitions/601.html
     # ── Destructive classes: only with both keys of the destructive authorization ──
+    - id: active_sql_injection.in_parameter
+      version: 1
+      test_class: active_sql_injection
+      title: "SQL injection in a parameter: proven by a condition or a pause, or a database error"
+      cwe: [CWE-89]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      wstg: [WSTG-INPV-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection
+        - https://cwe.mitre.org/data/definitions/89.html
+    - id: active_sql_injection.in_sign_in_field
+      version: 1
+      test_class: active_sql_injection
+      title: SQL injection in a field of the sign-in
+      cwe: [CWE-89]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      wstg: [WSTG-INPV-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05-Testing_for_SQL_Injection
+        - https://cwe.mitre.org/data/definitions/89.html
+    - id: active_sql_injection.filter_passed
+      version: 1
+      test_class: active_sql_injection
+      title: A filter in front of the application lets a refused SQL value through in another spelling
+      cwe: [CWE-693]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/693.html
+    - id: brute_force.default_credentials
+      version: 1
+      test_class: brute_force
+      title: The login accepts default credentials
+      cwe: [CWE-1392]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-ATHN-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/02-Testing_for_Default_Credentials
+        - https://cwe.mitre.org/data/definitions/1392.html
+    - id: brute_force.no_attempt_limit
+      version: 1
+      test_class: brute_force
+      title: The login does not limit repeated failed attempts
+      cwe: [CWE-307]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ATHN-03, WSTG-BUSL-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/03-Testing_for_Weak_Lock_Out_Mechanism
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/07-Test_Defenses_Against_Application_Misuse
+        - https://cwe.mitre.org/data/definitions/307.html
+    - id: brute_force.no_limit_for_one_account
+      version: 1
+      test_class: brute_force
+      title: The sign-in does not limit wrong passwords for one account
+      cwe: [CWE-307]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-ATHN-03, WSTG-BUSL-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/03-Testing_for_Weak_Lock_Out_Mechanism
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/07-Test_Defenses_Against_Application_Misuse
+        - https://cwe.mitre.org/data/definitions/307.html
+    - id: brute_force.user_enumeration
+      version: 1
+      test_class: brute_force
+      title: The sign-in tells an existing user name from one that does not exist
+      cwe: [CWE-204]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-IDNT-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account
+        - https://cwe.mitre.org/data/definitions/204.html
+    - id: brute_force.user_enumeration_by_timing
+      version: 1
+      test_class: brute_force
+      title: The sign-in takes longer for a user name that exists
+      cwe: [CWE-208]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-IDNT-04, WSTG-BUSL-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/04-Test_for_Process_Timing
+        - https://cwe.mitre.org/data/definitions/208.html
+    - id: brute_force.reset_enumeration
+      version: 1
+      test_class: brute_force
+      title: The password reset tells an existing account from one that does not exist
+      cwe: [CWE-204]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-IDNT-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account
+        - https://cwe.mitre.org/data/definitions/204.html
+    - id: brute_force.one_time_code_not_checked
+      version: 1
+      test_class: brute_force
+      title: The one-time code is not checked
+      cwe: [CWE-304]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-ATHN-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema
+        - https://cwe.mitre.org/data/definitions/304.html
+    - id: brute_force.one_time_code_no_limit
+      version: 1
+      test_class: brute_force
+      title: The one-time code can be tried again without limit
+      cwe: [CWE-307]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-ATHN-03, WSTG-BUSL-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/03-Testing_for_Weak_Lock_Out_Mechanism
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/07-Test_Defenses_Against_Application_Misuse
+        - https://cwe.mitre.org/data/definitions/307.html
+    - id: command_injection.in_parameter
+      version: 1
+      test_class: command_injection
+      title: Command injection in a parameter
+      cwe: [CWE-78]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"]
+      wstg: [WSTG-INPV-12]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/07-Input_Validation_Testing/12-Testing_for_Command_Injection
+        - https://cwe.mitre.org/data/definitions/78.html
+    - id: command_injection.filter_passed
+      version: 1
+      test_class: command_injection
+      title: A filter in front of the application lets a refused command value through in another spelling
+      cwe: [CWE-693]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/693.html
+    - id: file_upload_abuse.script_executed
+      version: 1
+      test_class: file_upload_abuse
+      title: An uploaded script is executed by the server
+      cwe: [CWE-434]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"]
+      wstg: [WSTG-BUSL-09, WSTG-BUSL-08, WSTG-INPV-14]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/09-Test_Upload_of_Malicious_Files
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/08-Test_Upload_of_Unexpected_File_Types
+        - https://cwe.mitre.org/data/definitions/434.html
+    - id: file_upload_abuse.html_served
+      version: 1
+      test_class: file_upload_abuse
+      title: Uploaded HTML is served from the application's own origin
+      cwe: [CWE-434]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"]
+      wstg: [WSTG-BUSL-09, WSTG-BUSL-08, WSTG-INPV-14]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/09-Test_Upload_of_Malicious_Files
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/08-Test_Upload_of_Unexpected_File_Types
+        - https://cwe.mitre.org/data/definitions/434.html
+    - id: file_upload_abuse.script_extension_served
+      version: 1
+      test_class: file_upload_abuse
+      title: An upload accepts and serves files with a script extension
+      cwe: [CWE-434]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-BUSL-08, WSTG-BUSL-09, WSTG-INPV-14]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/08-Test_Upload_of_Unexpected_File_Types
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/09-Test_Upload_of_Malicious_Files
+        - https://cwe.mitre.org/data/definitions/434.html
+    - id: file_upload_abuse.script_name_taken
+      version: 1
+      test_class: file_upload_abuse
+      title: An upload takes files with a script's name; where they went was not found
+      cwe: [CWE-434]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"]
+      wstg: [WSTG-BUSL-08, WSTG-BUSL-09]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/08-Test_Upload_of_Unexpected_File_Types
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/09-Test_Upload_of_Malicious_Files
+        - https://cwe.mitre.org/data/definitions/434.html
     - id: file_upload_abuse.xml_external_entity
       version: 1
       test_class: file_upload_abuse
@@ -1284,6 +1462,280 @@ spec:
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/09-Test_Upload_of_Malicious_Files
         - https://cwe.mitre.org/data/definitions/611.html
+    - id: api_access_control.function_without_authentication
+      version: 1
+      test_class: api_access_control
+      title: An API function answers without authentication
+      cwe: [CWE-306]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-ATHN-04, WSTG-ATHZ-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema
+        - https://cwe.mitre.org/data/definitions/306.html
+    - id: api_access_control.write_without_session
+      version: 1
+      test_class: api_access_control
+      title: An API function takes a write from someone who is not signed in
+      cwe: [CWE-306]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"]
+      wstg: [WSTG-ATHN-04, WSTG-ATHZ-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema
+        - https://cwe.mitre.org/data/definitions/306.html
+    - id: api_access_control.objects_by_number
+      version: 1
+      test_class: api_access_control
+      title: Objects of other accounts are served by number
+      cwe: [CWE-639]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-ATHZ-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References
+        - https://cwe.mitre.org/data/definitions/639.html
+    - id: api_access_control.object_changed_by_another
+      version: 1
+      test_class: api_access_control
+      title: An API function lets another account, or nobody, change an object that is not its own
+      cwe: [CWE-306, CWE-862, CWE-639]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"
+      wstg: [WSTG-ATHZ-04, WSTG-ATHZ-02, WSTG-ATHN-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema
+        - https://cwe.mitre.org/data/definitions/306.html
+    - id: api_access_control.object_removed_by_another
+      version: 1
+      test_class: api_access_control
+      title: An API function lets another account, or nobody, remove an object that is not its own
+      cwe: [CWE-306, CWE-862, CWE-639]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"
+      wstg: [WSTG-ATHZ-04, WSTG-ATHZ-02, WSTG-ATHN-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema
+        - https://cwe.mitre.org/data/definitions/306.html
+    - id: api_access_control.password_set_by_another
+      version: 1
+      test_class: api_access_control
+      title: An API function lets one account set another account's password
+      cwe: [CWE-639]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-ATHN-09, WSTG-ATHZ-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/09-Testing_for_Weak_Password_Change_or_Reset_Functionalities
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/04-Testing_for_Insecure_Direct_Object_References
+        - https://cwe.mitre.org/data/definitions/639.html
+    - id: api_access_control.session_after_password_change
+      version: 1
+      test_class: api_access_control
+      title: A session stays signed in after the account's password is changed
+      cwe: [CWE-613]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N"]
+      wstg: [WSTG-ATHN-09]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/09-Testing_for_Weak_Password_Change_or_Reset_Functionalities
+        - https://cwe.mitre.org/data/definitions/613.html
+    - id: api_access_control.unoffered_property_set
+      version: 1
+      test_class: api_access_control
+      title: An API function sets properties its specification does not offer
+      cwe: [CWE-915]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N"
+      wstg: [WSTG-ATHZ-03, WSTG-BUSL-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/03-Test_Integrity_Checks
+        - https://cwe.mitre.org/data/definitions/915.html
+    - id: api_access_control.registration_takes_unoffered_property
+      version: 1
+      test_class: api_access_control
+      title: Registration takes a property it does not offer
+      cwe: [CWE-915]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:N"
+      wstg: [WSTG-ATHZ-03, WSTG-BUSL-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/03-Test_Integrity_Checks
+        - https://cwe.mitre.org/data/definitions/915.html
+    - id: api_access_control.role_raised_by_lower_account
+      version: 1
+      test_class: api_access_control
+      title: An API function lets a lower account raise an account's role
+      cwe: [CWE-269]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"]
+      wstg: [WSTG-ATHZ-03, WSTG-IDNT-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/03-Test_Account_Provisioning_Process
+        - https://cwe.mitre.org/data/definitions/269.html
+    - id: api_access_control.higher_role_account_made
+      version: 1
+      test_class: api_access_control
+      title: An API function lets a lower account make an account with a higher role
+      cwe: [CWE-269]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"]
+      wstg: [WSTG-ATHZ-03, WSTG-IDNT-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/03-Testing_for_Privilege_Escalation
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/03-Identity_Management_Testing/03-Test_Account_Provisioning_Process
+        - https://cwe.mitre.org/data/definitions/269.html
+    - id: api_access_control.higher_role_function_taken
+      version: 1
+      test_class: api_access_control
+      title: An API function for a higher role is taken from a lower account
+      cwe: [CWE-862]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"]
+      wstg: [WSTG-ATHZ-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema
+        - https://cwe.mitre.org/data/definitions/862.html
+    - id: api_access_control.account_maker_taken
+      version: 1
+      test_class: api_access_control
+      title: An API function that makes accounts is taken from a lower account
+      cwe: [CWE-862]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N"]
+      wstg: [WSTG-ATHZ-02]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema
+        - https://cwe.mitre.org/data/definitions/862.html
+    - id: api_access_control.account_removed
+      version: 1
+      test_class: api_access_control
+      title: An API function lets a lower account, or nobody, remove an account
+      cwe: [CWE-306, CWE-862]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H"
+        - "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H"
+      wstg: [WSTG-ATHZ-02, WSTG-ATHN-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema
+        - https://cwe.mitre.org/data/definitions/306.html
+    - id: api_access_control.token_forged
+      version: 1
+      test_class: api_access_control
+      title: The API accepts a token whose signature was forged or taken away
+      cwe: [CWE-347]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-SESS-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://www.rfc-editor.org/rfc/rfc8725
+        - https://cwe.mitre.org/data/definitions/347.html
+    - id: api_access_control.token_key_address
+      version: 1
+      test_class: api_access_control
+      title: The API fetches a token's signing keys from an address the token names
+      cwe: [CWE-347]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-SESS-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://www.rfc-editor.org/rfc/rfc8725
+        - https://cwe.mitre.org/data/definitions/347.html
+    - id: api_access_control.token_claim_changed
+      version: 1
+      test_class: api_access_control
+      title: A token with a changed account claim is served another account's data
+      cwe: [CWE-347]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-SESS-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/01-Testing_for_Session_Management_Schema
+        - https://www.rfc-editor.org/rfc/rfc8725
+        - https://cwe.mitre.org/data/definitions/347.html
+    - id: api_access_control.token_expired_accepted
+      version: 1
+      test_class: api_access_control
+      title: The API accepts a token that says it has expired
+      cwe: [CWE-613]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"]
+      wstg: [WSTG-SESS-07]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/07-Testing_Session_Timeout
+        - https://www.rfc-editor.org/rfc/rfc8725
+        - https://cwe.mitre.org/data/definitions/613.html
+    - id: api_input_validation.forbidden_value_accepted
+      version: 1
+      test_class: api_input_validation
+      title: An API function accepts values its specification forbids
+      cwe: [CWE-1284, CWE-1287]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+      wstg: [WSTG-BUSL-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/01-Test_Business_Logic_Data_Validation
+        - https://cwe.mitre.org/data/definitions/1284.html
+    - id: api_input_validation.sql_error
+      version: 1
+      test_class: api_input_validation
+      title: A value a specification forbids causes a database error
+      cwe: [CWE-89]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/89.html
+    - id: api_input_validation.server_error
+      version: 1
+      test_class: api_input_validation
+      title: A value a specification forbids causes a server error
+      cwe: [CWE-20]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"]
+      references:
+        - https://cwe.mitre.org/data/definitions/20.html
+    - id: business_flow.step_left_out
+      version: 1
+      test_class: business_flow
+      title: A flow completes with a step left out
+      cwe: [CWE-841]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"]
+      wstg: [WSTG-BUSL-06]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows
+        - https://cwe.mitre.org/data/definitions/841.html
+    - id: business_flow.step_taken_twice
+      version: 1
+      test_class: business_flow
+      title: A step that should happen once is taken twice
+      cwe: [CWE-837]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N"]
+      wstg: [WSTG-BUSL-05]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits
+        - https://cwe.mitre.org/data/definitions/837.html
+    - id: business_flow.step_raced
+      version: 1
+      test_class: business_flow
+      title: A step that should happen once is taken twice when sent at the same instant
+      cwe: [CWE-362]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:H/A:N"]
+      wstg: [WSTG-BUSL-05, WSTG-BUSL-04]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/04-Test_for_Process_Timing
+        - https://cwe.mitre.org/data/definitions/362.html
+    - id: business_flow.settled_value_changed
+      version: 1
+      test_class: business_flow
+      title: A flow completes with a settled value changed
+      cwe: [CWE-472]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"]
+      wstg: [WSTG-BUSL-02, WSTG-BUSL-03]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/02-Test_Ability_to_Forge_Requests
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/10-Business_Logic_Testing/03-Test_Integrity_Checks
+        - https://cwe.mitre.org/data/definitions/472.html
     # ── Other: a model's requests, and what a model proposed and a person approved ──
     - id: model_requests.address_fetched
       version: 1

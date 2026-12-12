@@ -65,6 +65,16 @@ COMPUTED: dict[str, frozenset[str]] = {
             "file_upload_abuse.xml_external_entity",
         }
     ),
+    # A filter that can be passed is found by the attack class whose value
+    # it refused, and filed under that class: the builder takes the stage.
+    "scanning/filters.py:can_be_passed": frozenset(
+        {"active_sql_injection.filter_passed", "command_injection.filter_passed"}
+    ),
+    # One builder for a forged token that was taken and for an expired one:
+    # the weakness it is handed tells the two apart (CWE-613 is the expiry).
+    "scanning/token_attacks.py:_finding": frozenset(
+        {"api_access_control.token_forged", "api_access_control.token_expired_accepted"}
+    ),
 }
 
 # Places not yet named. P1-1 names them family by family; the list only ever
@@ -75,44 +85,8 @@ NOT_YET_NAMED: frozenset[str] = frozenset(
         "apk/checks.py:_rule_finding",
         "apk/mobsf.py:_Reader._add",
         "ipa/analyzer.py:_finding",
-        "scanning/api_attacks.py:_accepted_finding",
-        "scanning/api_attacks.py:_failed_finding",
-        "scanning/api_attacks.py:_forged_token",
-        "scanning/api_attacks.py:_neighbours",
-        "scanning/api_attacks.py:_open_function",
-        "scanning/api_attacks.py:_written_by_nobody",
-        "scanning/api_attacks.py:check_brute_force",
-        "scanning/api_objects.py:_password_as_other",
-        "scanning/api_objects.py:_remove_as_others",
-        "scanning/api_objects.py:_written",
-        "scanning/api_properties.py:_finding",
-        "scanning/api_registration.py:_judge",
-        "scanning/attacks.py:_command_finding",
-        "scanning/attacks.py:_guess",
-        "scanning/attacks.py:_served",
-        "scanning/attacks.py:_sql_finding",
-        "scanning/attacks.py:_taken_finding",
         "scanning/engines.py:_finding_of",
-        "scanning/filters.py:can_be_passed",
-        "scanning/flows.py:_both",
-        "scanning/flows.py:_left_out",
-        "scanning/flows.py:_twice",
-        "scanning/flows.py:_value",
-        "scanning/function_writes.py:_escalates",
-        "scanning/function_writes.py:_makes_accounts_finding",
-        "scanning/function_writes.py:_raises",
-        "scanning/function_writes.py:_remove_as_lower",
-        "scanning/function_writes.py:_taken_marked",
         "scanning/oracles.py:finding",
-        "scanning/session_lifetime.py:after_password_change",
-        "scanning/signin_tests.py:_code_limit",
-        "scanning/signin_tests.py:_enumeration",
-        "scanning/signin_tests.py:_password_limit",
-        "scanning/signin_tests.py:_reset",
-        "scanning/signin_tests.py:_sql_field.finding",
-        "scanning/token_attacks.py:_as_another",
-        "scanning/token_attacks.py:_finding",
-        "scanning/token_attacks.py:_key_address",
         "scanning/zap.py:_attack_findings",
         "scanning/zap.py:parse_report",
     }

@@ -360,6 +360,7 @@ def _judge(
             "body that holds anything else. What an account may do is set by the "
             "application, never read from what the account sent."
         ),
+        check="api_access_control.registration_takes_unoffered_property",
     )
     finding.proof = exchanges.proof(proof, f"the account registered with {name}") + (
         exchanges.compared(

@@ -407,6 +407,7 @@ def _enumeration(client: ScopedHttpClient, base_url: str, account: Account) -> I
                 f", leading to {b.led_to or '/'}: “{b.said}”\n"
                 f"Each {ENUMERATION_PAIRS} times, turn about, and each time the same."
             ),
+            check="brute_force.user_enumeration",
         )
         return
     slow = statistics.median(k.seconds for k in known)
@@ -437,6 +438,7 @@ def _enumeration(client: ScopedHttpClient, base_url: str, account: Account) -> I
                 f"Median of {ENUMERATION_PAIRS} wrong sign-ins: {fast:.2f} s for a user name "
                 f"that does not exist, {slow:.2f} s for the account '{account.label}'."
             ),
+            check="brute_force.user_enumeration_by_timing",
         )
 
 
@@ -522,6 +524,7 @@ def _password_limit(
             "each failure, a challenge after a few, and an alert to the account's owner. "
             "Prefer a pause to a hard lock, which lets anyone lock an account out."
         ),
+        check="brute_force.no_limit_for_one_account",
     )
 
 
@@ -580,6 +583,7 @@ def _code_limit(client: ScopedHttpClient, base_url: str, account: Account) -> It
                     f"After {refused - 1} wrong code(s) were refused, a code that is not the "
                     "account's was taken by the code step."
                 ),
+                check="brute_force.one_time_code_not_checked",
             )
             return
         status, _led, text = half.answered or (0, "", "")
@@ -623,6 +627,7 @@ def _code_limit(client: ScopedHttpClient, base_url: str, account: Account) -> It
             f"{WRONG_CODES} wrong codes in one login, each refused; then the account's own "
             "code, taken."
         ),
+        check="brute_force.one_time_code_no_limit",
     )
 
 
@@ -718,6 +723,7 @@ def _reset(client: ScopedHttpClient, base_url: str, test: ResetTest) -> Iterator
         ),
         proof=exchanges.proof(b_resp, "for the account that exists")
         + exchanges.compared(a_resp, "for a name that does not exist"),
+        check="brute_force.reset_enumeration",
     )
 
 
@@ -832,6 +838,7 @@ def _sql_field(
             endpoint=path,
             param=field,
             evidence=evidence,
+            check="active_sql_injection.in_sign_in_field",
         )
 
     # A quote, and two: a value with two is a text value again, and a query

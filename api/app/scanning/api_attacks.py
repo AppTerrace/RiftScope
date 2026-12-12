@@ -795,6 +795,7 @@ def check_brute_force(
                 f"-> HTTP {resp.status} and a session; a wrong password before and after it "
                 f"-> HTTP {refused.status} and none"
             ),
+            check="brute_force.default_credentials",
         )
         return
     if not understood:
@@ -828,6 +829,7 @@ def check_brute_force(
                 f"{tried + 2} POSTs to {fn.path} with wrong passwords (the default list, none "
                 f"accepted) -> each answered HTTP {refused.status}"
             ),
+            check="brute_force.no_attempt_limit",
         )
 
 
@@ -1136,6 +1138,7 @@ def _written_by_nobody(
             "resource's write methods by itself has to be told which of them are open."
         ),
         proof=proof,
+        check="api_access_control.write_without_session",
     )
 
 
@@ -1182,6 +1185,7 @@ def _open_function(
         endpoint=fn.path,
         param="",
         evidence=seen + (f"\nfields of the answer: {_names(fields)}" if fields else ""),
+        check="api_access_control.function_without_authentication",
     )
 
 
@@ -1258,6 +1262,7 @@ def _neighbours(
             f"fields of each: {_names(fields)}"
             + (f"\nfields that differ and say whose it is: {', '.join(owners)}" if owners else "")
         ),
+        check="api_access_control.objects_by_number",
     )
 
 
@@ -1340,6 +1345,7 @@ def _forged_token(
                 f"GET {fn.path} with the scan's token -> HTTP {mine.status}; with no token -> "
                 f"refused; with the token and {what} -> HTTP {resp.status} and the same answer"
             ),
+            check="api_access_control.token_forged",
         )
     return None
 
@@ -1727,6 +1733,7 @@ def _accepted_finding(
         param=f.name,
         evidence="\n".join(evidence)[:4000],
         remediation=_CHECK_THE_BODY,
+        check="api_input_validation.forbidden_value_accepted",
     )
 
 
@@ -1763,6 +1770,7 @@ def _failed_finding(
                     "Pass every value to the database as a bound parameter of a prepared "
                     "statement; never build the text of a query from input. " + _CHECK_THE_BODY
                 ),
+                check="api_input_validation.sql_error",
             )
     return RawFinding(
         title=f"Parameter '{f.name}' triggers a server error",
@@ -1780,6 +1788,7 @@ def _failed_finding(
         param=f.name,
         evidence="\n".join(lines)[:4000],
         remediation=_CHECK_THE_BODY,
+        check="api_input_validation.server_error",
     )
 
 

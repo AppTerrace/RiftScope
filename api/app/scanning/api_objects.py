@@ -804,6 +804,7 @@ def _written(
         test_class=_ACCESS.value,
         proof=exchanges.proof(sent, f"sent as {as_whom}")
         + exchanges.compared(after, f"the object as '{owner.label}' read it afterwards"),
+        check="api_access_control.object_changed_by_another",
     )
 
 
@@ -902,6 +903,7 @@ def _password_as_other(
         ),
         test_class=_ACCESS.value,
         proof=exchanges.proof(sent, f"sent as '{other.label}'"),
+        check="api_access_control.password_set_by_another",
     )
 
 
@@ -1008,4 +1010,5 @@ def _remove_as_others(
             ),
             test_class=_ACCESS.value,
             proof=exchanges.proof(sent, f"sent as {as_whom}"),
+            check="api_access_control.object_removed_by_another",
         )

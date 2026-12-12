@@ -333,6 +333,7 @@ def after_password_change(
         ),
         test_class=DestructiveClass.API_ACCESS_CONTROL.value,
         proof=exchanges.proof(resp, "the earlier session, after the password change"),
+        check="api_access_control.session_after_password_change",
     )
 
 

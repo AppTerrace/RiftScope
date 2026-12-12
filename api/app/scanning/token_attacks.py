@@ -359,6 +359,9 @@ def _finding(
         test_class=_ACCESS.value,
         proof=exchanges.proof(got, "the forged token, answered")
         + exchanges.compared(mine, "the same function with the scan's own token"),
+        check="api_access_control.token_expired_accepted"
+        if cwe == "CWE-613"
+        else "api_access_control.token_forged",
     )
 
 
@@ -749,6 +752,7 @@ def _key_address(
         proof=exchanges.proof(answered, "the token that named the callback address")
         if answered is not None
         else [],
+        check="api_access_control.token_key_address",
     )
 
 
@@ -903,6 +907,7 @@ def _as_another(
                 test_class=_ACCESS.value,
                 proof=exchanges.proof(got, f"the changed token, answered as '{other.label}' is")
                 + exchanges.compared(mine, f"the same function with the token of '{me.label}'"),
+                check="api_access_control.token_claim_changed",
             )
     return None
 
