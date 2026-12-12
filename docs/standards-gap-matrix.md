@@ -23,14 +23,14 @@ Phase 1 audit of RiftScope and its Update Server against the standards baseline 
 
 | | met | partial | missing | not applicable | total |
 |---|---|---|---|---|---|
-| All rows | 67 | 116 | 14 | 3 | 200 |
+| All rows | 65 | 118 | 14 | 3 | 200 |
 
 Rows that are partial or missing, by priority:
 
 | Priority | partial | missing | total |
 |---|---|---|---|
 | P0 | 26 | 0 | 26 |
-| P1 | 77 | 0 | 77 |
+| P1 | 79 | 0 | 79 |
 | P2 | 13 | 14 | 27 |
 
 ### What an assessor would raise first
@@ -537,3 +537,4 @@ One line per commit of the build phase that changed a row: the date, the roadmap
 | 2026-12-12 | P1-10 (13 of n) | V7 | No status changes. Ending an account's sessions, or everyone's, also closes the records of sessions that had lapsed unused and whose token nobody presented since; before, such a record kept no end, and a longer `RS_SESSION_IDLE_MINUTES` set afterwards made the session good again (`api/app/sessions.py` `end_all`, `api/tests/test_sessions.py`). Annex rows V7.3.1 and V7.4.1 name it. |
 | 2026-12-12 | P1-10 (14 of n) | none | No row changes. The session-records migration said that after a downgrade the sessions issued since stay valid in the version before; they do not, for every token of this version names an audience, which that version's reader refuses. The migration now says so and a test holds it (`api/tests/test_token_kinds.py`); references to that file's lines moved with the new test. |
 | 2026-12-12 | P1-10 (15 of n) | V6 | No status changes. The limit per client counts the address the shipped web server writes into `X-Real-IP`, so it holds only while no request reaches the API without passing that server. A test now holds the conditions: no shipped compose file publishes the API's port, every location that hands requests to the API inherits the web server's proxy headers, and a forged `X-Forwarded-For` changes nothing (`api/tests/test_sign_in_throttle.py`); `deploy/README.md` (*Limits on sign-in*) says to keep the port unpublished. Eight references of annex rows V2.4.1, V6.1.1, V6.1.3, V6.3.1 and V16.3.1 to that test file pointed two lines away from their test and now point at it. |
+| 2026-12-12 | P1-10 (16 of n, integration) | none | No row changes. The package's commits are rebased onto `9b071e4`: the session-records migration is `0095` and follows `0094` (it was written as `0092` after `0089`). The summary table is recounted: it had not been since P1-10 (1 of n) moved V1, V4 and V10 to partial and P1-10 (7 of n) moved V9 to met, and it now counts those rows with the other packages' changes. References to file lines in the annex, `docs/security/key-management.md` and `docs/security/crypto-inventory.md` moved with the lines they name; the key-management policy enters the two model-provider keys P1-9 added (`ai_run_api_key`, `ai_planning_api_key`). |

@@ -30,6 +30,7 @@ NOT_A_SECRET = {
     "temporary_password_hours": "a number of hours",
     "trust_dev_vendor_key": "a switch",
     "ai_monthly_token_cap": "a number of model tokens",
+    "ai_project_monthly_token_cap": "a number of model tokens",
 }
 # Settings that hold a credential without saying so in their name.
 ALSO_A_SECRET = {"database_url", "migration_database_url", "audit_forward_url"}
