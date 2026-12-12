@@ -540,6 +540,9 @@ def build_context(
             window_end=project.window_end,
             allow_private_ips=project.allow_private_ips,
             allow_metadata_ip=project.allow_metadata_ip,
+            # For the default credentials at the range's services, and for
+            # nothing else: a range has no application to attack.
+            allow_destructive=allow_destructive,
             **terms,
         )
     return EgressContext(
@@ -1852,6 +1855,11 @@ def _run_scan(
         # A port scan: the ports the plan lists, and for a range target the
         # range as the target has it (which is also what the policy allows).
         ports=tuple(int(p) for p in scan.plan.get("ports") or ()),
+        # What the plan says of a port scan beyond the connection attempts.
+        udp_ports=tuple(int(p) for p in scan.plan.get("udp_ports") or ()),
+        service_probes=bool(scan.plan.get("service_probes")),
+        icmp_discovery=bool(scan.plan.get("icmp_discovery")),
+        network_logins=bool(scan.plan.get("network_logins")),
         network=target.base_url if target.type == TargetType.NETWORK_RANGE else "",
         # Addresses of the callback listener to hand the target, when the plan
         # has the out-of-band check and a callback address is (still) set.

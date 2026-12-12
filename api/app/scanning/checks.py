@@ -33,6 +33,8 @@ from app.scanning import (
     input_tests,
     jslibs,
     markup,
+    netcreds,
+    netprobe,
     netscan,
     reflection,
     serialized,
@@ -48,6 +50,7 @@ from app.scanning.normalize import RawFinding, cvss_base_score
 from app.scanning.policy import normalize_host
 from app.scanning.tls_check import check_tls_certificate
 from app.scanning.transport import (
+    ICMP_ANSWERED,
     MAX_BODY_BYTES,
     MAX_LARGE_BODY_BYTES,
     EgressDenied,
@@ -184,6 +187,18 @@ class CheckContext:
     # services check reads as "nobody looked", not as "nobody there".
     ports: tuple[int, ...] = ()
     network: str = ""
+    # What the plan says of a port scan beyond the connection attempts
+    # (netprobe.py, netcreds.py): the UDP ports sent one query each; whether
+    # an open TCP port that did not name itself is asked what it is; whether
+    # a range's hosts are also looked for by ICMP echo; and whether the
+    # built-in default credentials are tried at the services found, which
+    # also takes both keys of the destructive authorization. A plan made
+    # before plans said these has none of them, and a run of it sends what
+    # it always sent.
+    udp_ports: tuple[int, ...] = ()
+    service_probes: bool = False
+    icmp_discovery: bool = False
+    network_logins: bool = False
     discovered: dict[str, list[str]] = dc_field(default_factory=dict, compare=False)
     # The parameter names this page is known to take, beyond those it shows
     # itself: what a crawl saw (a link, a form, a request the rendered page
@@ -3886,23 +3901,44 @@ def check_host_discovery(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
     """Which addresses of a network range have a host behind them: each is
-    asked on a few ports most hosts answer one way or the other, and is there
-    if any of them is accepted or actively refused."""
+    asked on a few TCP ports most hosts answer one way or the other, and is
+    there if any of them is accepted or actively refused. Where the plan
+    says so, each is also sent an ICMP echo and one query on a few UDP ports:
+    an echo reply, a UDP answer or the host's own "port unreachable" shows a
+    host as well."""
     if not ctx.network:
         return  # a target with an address of its own: there is nothing to find
     network = netscan.parse_network(ctx.network)
     hosts = netscan.range_hosts(network)
+    rate_key = f"net:{ctx.network}"
     seen = netscan.Sweep(open={}, answered=set())
+    echoed: set[str] = set()
+    by_udp = netprobe.UdpSweep(found={}, answered=set(), silent={})
+    ways = ["a TCP connection on ports " + ", ".join(map(str, netscan.DISCOVERY_PORTS))]
     halt: ScanHalted | None = None
     try:
-        netscan.sweep(
-            client, hosts, netscan.DISCOVERY_PORTS, rate_key=f"net:{ctx.network}", into=seen
-        )
+        netscan.sweep(client, hosts, netscan.DISCOVERY_PORTS, rate_key=rate_key, into=seen)
+        if ctx.icmp_discovery:
+            answers, why_not = client.icmp_sweep(hosts, rate_key=rate_key)
+            if why_not:
+                ctx.limits.append(
+                    "ICMP echo was not used to find hosts: this process may not open an "
+                    f"ICMP socket ({why_not[:80]}). ARP is not used at all"
+                )
+            else:
+                echoed = {h for h, state in answers.items() if state == ICMP_ANSWERED}
+                ways.append("an ICMP echo")
+        udp_asked = tuple(p for p in netprobe.UDP_DISCOVERY_PORTS if p in ctx.udp_ports)
+        if udp_asked:
+            netprobe.udp_sweep(client, hosts, udp_asked, rate_key, into=by_udp)
+            ways.append("a UDP query on ports " + ", ".join(map(str, udp_asked)))
     except ScanHalted as e:
         halt = e  # what was found so far is still filed, then the halt goes on
-    live = sorted(seen.answered, key=_address_order)
+    live = sorted(seen.answered | echoed | by_udp.answered, key=_address_order)
     ctx.discovered["live"] = live
-    if seen.refused:
+    if seen.refused or by_udp.refused:
+        seen.refused += by_udp.refused
+        seen.why_refused = seen.why_refused or by_udp.why_refused
         ctx.gaps.append(_refused_note(seen))
     if not live:
         if halt is not None:
@@ -3911,21 +3947,20 @@ def check_host_discovery(
     lines = []
     for host in live:
         accepted = sorted(p.port for p in seen.open.get(host, []))
-        lines.append(
-            f"{host}  "
-            + (
-                f"accepts {', '.join(map(str, accepted))}"
-                if accepted
-                else "refuses, and so is there"
-            )
-        )
-    asked = ", ".join(map(str, netscan.DISCOVERY_PORTS))
+        how = [f"accepts {', '.join(map(str, accepted))}"] if accepted else []
+        if not accepted and host in seen.answered:
+            how.append("refuses, and so is there")
+        if host in echoed:
+            how.append("answers an ICMP echo")
+        if host in by_udp.answered:
+            how.append("answers on UDP")
+        lines.append(f"{host}  " + "; ".join(how))
     yield RawFinding(
         title=f"{len(live)} host(s) answer in {ctx.network}",
         description=(
-            f"Each of the {len(hosts)} address(es) of {ctx.network} was asked for a TCP "
-            f"connection on ports {asked}. These answered on at least one of them — by "
-            "accepting it or by refusing it. A host that drops every one of these is not "
+            f"Each of the {len(hosts)} address(es) of {ctx.network} was asked by "
+            f"{', by '.join(ways)}. These answered at least one of them — by accepting, "
+            "by refusing, or by replying. A host that drops every one of these is not "
             "on this list, so the list is a lower bound."
         ),
         severity=Severity.INFO,
@@ -3963,10 +3998,13 @@ def _service_cves(ctx: CheckContext) -> Callable[[str], list[CveHit]]:
 def check_network_services(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    """Which of the plan's TCP ports accept a connection — on the target's
-    host or, for a network range, on each host discovery found — and what
-    answers there. A connection is opened, listened to and closed: nothing
-    is sent."""
+    """Which of the plan's ports answer — on the target's host or, for a
+    network range, on each host discovery found — and what answers there
+    (app/scanning/netscan.py has the order): a TCP connection to each listed
+    port, opened, listened to and closed; then, as far as the plan says, a
+    greeting to each open port that did not name itself, one query to each
+    listed UDP port, and — in a scan that holds both keys of the destructive
+    authorization — the built-in default credentials at the services found."""
     if not ctx.ports:
         ctx.gaps.append("the plan lists no ports to ask")
         return
@@ -3981,21 +4019,89 @@ def check_network_services(
     if not hosts:
         return
     seen = netscan.Sweep(open={}, answered=set())
+    by_udp = netprobe.UdpSweep(found={}, answered=set(), silent={})
+    tried: list[RawFinding] = []
     halt: ScanHalted | None = None
     try:
         netscan.sweep(client, hosts, ctx.ports, rate_key=rate_key, into=seen)
+        if ctx.service_probes:
+            ctx.limits.extend(netscan.ask(client, seen, ctx.ports, rate_key))
+        if ctx.udp_ports:
+            netprobe.udp_sweep(client, hosts, ctx.udp_ports, rate_key, into=by_udp)
+        if ctx.network_logins:
+            _network_logins(client, ctx, hosts, seen, rate_key, tried)
     except ScanHalted as e:
         # A run that is cut short keeps what it found: the ports seen open by
         # then are filed (as "of the ports asked", which was fewer), and the
         # halt goes on from here.
         halt = e
-    if seen.refused:
+    if seen.refused or by_udp.refused:
+        seen.refused += by_udp.refused
+        seen.why_refused = seen.why_refused or by_udp.why_refused
         ctx.gaps.append(_refused_note(seen))
     matcher = _service_cves(ctx)
-    for host in sorted(seen.open, key=_address_order):
-        yield from netscan.findings_for(host, seen.open[host], len(ctx.ports), matcher)
+    for host in sorted({*seen.open, *by_udp.found}, key=_address_order):
+        yield from netscan.findings_for(host, seen.open.get(host, []), len(ctx.ports), matcher)
+        yield from netscan.udp_findings_for(
+            host, by_udp.found.get(host, []), len(ctx.udp_ports), matcher
+        )
+    yield from tried
     if halt is not None:
         raise halt
+
+
+def _network_logins(
+    client: ScopedHttpClient,
+    ctx: CheckContext,
+    hosts: list[str],
+    seen: netscan.Sweep,
+    rate_key: str,
+    into: list[RawFinding],
+) -> None:
+    """The built-in default credentials at the services a sweep found
+    (app/scanning/netcreds.py), where the scan may send them: findings are
+    added to ``into`` as they are made, so a halt keeps what was found."""
+    if not impact.may_write(client):
+        ctx.limits.append(
+            "default credentials were not tried at the network services: that takes both "
+            "keys of the destructive authorization, and this scan does not hold them"
+        )
+        return
+    tally = netcreds.Tally()
+    leave_alone = frozenset(
+        str(name).lower() for name in getattr(client, "account_names", lambda: set())()
+    )
+    udp_listed = frozenset(ctx.udp_ports)
+    for host in hosts:
+        services = netcreds.candidates(
+            [(p.port, p.service) for p in sorted(seen.open.get(host, []), key=lambda p: p.port)],
+            ctx.udp_ports,
+        )
+        for port, name, service in services:
+            if tally.services >= netcreds.MAX_SERVICES_PER_RUN:
+                tally.note(
+                    f"default credentials were tried at {netcreds.MAX_SERVICES_PER_RUN} "
+                    "services, the most one run tries; the rest were not tried"
+                )
+                break
+            tally.services += 1
+            into.extend(
+                netcreds.try_service(
+                    client,
+                    host,
+                    port,
+                    name,
+                    service,
+                    ports=udp_listed if service == "snmp" else frozenset(ctx.ports),
+                    rate_key=rate_key,
+                    tally=tally,
+                    leave_alone=leave_alone,
+                )
+            )
+    ctx.limits.extend(tally.notes)
+    ctx.limits.append(netcreds.NOT_TRIED)
+    if tally.refused:
+        ctx.gaps.append(f"{tally.refused} sign-in(s) at network services were not sent")
 
 
 def check_input_validation(

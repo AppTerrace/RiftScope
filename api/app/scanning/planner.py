@@ -49,6 +49,8 @@ from app.scanning import (
     function_writes,
     graphql_check,
     input_tests,
+    netcreds,
+    netprobe,
     netscan,
     place_probes,
     places,
@@ -528,6 +530,16 @@ class ScanPlan:
     # is a network range, the range whose hosts are found first.
     ports: list[int] = field(default_factory=list)
     network: str = ""
+    # What a port scan does beyond the connection attempts, frozen here
+    # (app/scanning/netscan.py): the UDP ports sent one query each; a
+    # greeting to each open TCP port that did not name itself; for a range,
+    # an ICMP echo to each address; and, in a plan that holds both keys of
+    # the destructive authorization, the built-in default credentials at the
+    # services found.
+    udp_ports: list[int] = field(default_factory=list)
+    service_probes: bool = False
+    icmp_discovery: bool = False
+    network_logins: bool = False
     # Approved input tests (app/scanning/input_tests.py): the forms, and the
     # tests each of their fields is sent; those the plan cannot run, and why.
     input_tests: dict = field(default_factory=dict)
@@ -598,6 +610,7 @@ class ScanPlan:
             zap_active=self.zap_active,
             discovers=bool(self.content_discovery.get("param_pages")),
             signs_in=self.signs_in,
+            network_logins=self.network_logins,
         )
 
     def as_dict(self) -> dict:
@@ -642,6 +655,10 @@ class ScanPlan:
             # always has.
             **({"ports": self.ports} if self.ports else {}),
             **({"network": self.network} if self.network else {}),
+            **({"udp_ports": self.udp_ports} if self.udp_ports else {}),
+            **({"service_probes": True} if self.service_probes else {}),
+            **({"icmp_discovery": True} if self.icmp_discovery else {}),
+            **({"network_logins": True} if self.network_logins else {}),
             **({"input_tests": self.input_tests} if self.input_tests else {}),
             **({"pages": self.pages} if self.pages else {}),
             **({"accounts": self.accounts} if self.accounts else {}),
@@ -973,7 +990,7 @@ def build_plan(
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
     if getattr(target, "type", None) == TargetType.NETWORK_RANGE:
-        return _range_plan(profile, intensity, target, cfg, port_list, rate_per_second)
+        return _range_plan(profile, intensity, target, cfg, port_list, rate_per_second, destructive)
     if only_checks is not None:
         wanted = set(only_checks)
         selected = [c for c in BASELINE_TEST_CLASSES if c in wanted]
@@ -1154,7 +1171,7 @@ def build_plan(
         # Run with the built-in checks, before the engines: it goes through
         # the scan's own client, not the scope proxy.
         checks.append(TestClass.NETWORK_SERVICES)
-        est += len(port_list)
+        est += netscan_attempts(port_list, hosts=1, logins=destructive and attack_classes)
     if run_nuclei:
         checks.append(TestClass.NUCLEI)
     if run_zap:
@@ -1659,6 +1676,9 @@ def build_plan(
             f"About {format_duration(_sweep_seconds(len(port_list), rate))} at this plan's "
             "rate; in the estimate, not counted against the request budget"
         )
+        notes.append(_UDP_NOTE)
+        if destructive and attack_classes:
+            notes.append(_LOGINS_NOTE)
     if run_crawl:
         notes.append(
             f"Crawl included: up to {crawl_pages} same-origin page(s), "
@@ -2130,6 +2150,9 @@ def build_plan(
         crawl_forms=crawl_forms,
         content_discovery=discovery,
         ports=list(port_list) if port_scan else [],
+        udp_ports=list(netprobe.UDP_PORTS) if port_scan else [],
+        service_probes=port_scan,
+        network_logins=bool(port_scan and destructive and attack_classes),
         input_tests=input_plan if (run_inputs or input_left_out) else {},
         pages=given_pages,
         accounts=listed,
@@ -2216,9 +2239,43 @@ def _own_pages(target: Target, pages: list[dict] | None, cap: int) -> list[dict]
 
 # What a port scan does to a port, said the same way wherever a plan has one.
 _TCP_NOTE = (
-    "Each connection is opened, listened to briefly and closed: nothing is sent and no "
-    "login is tried."
+    "Each connection is opened, listened to briefly and closed. A port that accepts and "
+    "does not name itself is then asked what it is: a greeting in the protocol of the "
+    f"service that port usually carries, at most {netprobe.MAX_PROBES_PER_PORT} a port and "
+    f"for at most {netprobe.MAX_PROBED_PORTS_PER_HOST} open ports of a host. A greeting "
+    "carries no credential and writes nothing."
 )
+_UDP_NOTE = (
+    "UDP services: one query each to ports "
+    + ", ".join(map(str, netprobe.UDP_PORTS))
+    + " (DNS, RPC, NTP, NetBIOS, SNMP, IPMI, SSDP, mDNS, Memcached), in the protocol of "
+    "the service on that port and without a credential. A port that does not answer is "
+    "reported as no answer, not as closed"
+)
+_LOGINS_NOTE = (
+    "DEFAULT CREDENTIALS AT NETWORK SERVICES (destructive authorization): each FTP, "
+    "Telnet, Redis and PostgreSQL service found, and SNMP, is tried with a fixed list of "
+    f"well-known default credentials — at most {netcreds.MAX_PER_SERVICE} sign-ins a "
+    f"service, {netcreds.MAX_PER_ACCOUNT} wrong passwords an account, "
+    f"{netcreds.MAX_SERVICES_PER_HOST} services a host and {netcreds.MAX_SERVICES_PER_RUN} "
+    "a run; it stops at the first one accepted and at any sign that the service counts "
+    "attempts. An account that locks after two wrong passwords would be locked. A "
+    "password that works is not written into the finding, the log or the report. SSH, "
+    "MySQL, SMB and remote desktop are not tried, no password is guessed beyond the list, "
+    "and nothing is done with a sign-in: that is for a person to test"
+)
+
+
+def netscan_attempts(port_list: tuple[int, ...], *, hosts: int, logins: bool) -> int:
+    """The most a port scan of ``hosts`` hosts sends: a connection attempt to
+    each listed TCP port, the greetings to the open ones, one query to each
+    UDP port, and — where the plan tries default credentials — the sign-ins."""
+    per_host = (
+        len(port_list)
+        + min(len(port_list), netprobe.MAX_PROBED_PORTS_PER_HOST) * netprobe.MAX_PROBES_PER_PORT
+        + len(netprobe.UDP_PORTS)
+    )
+    return hosts * per_host + (netcreds.attempts_bound(hosts) if logins else 0)
 
 
 def _sweep_seconds(attempts: int, rate: float) -> int:
@@ -2240,37 +2297,46 @@ def _range_plan(
     cfg: ScanSettings,
     port_list: tuple[int, ...],
     rate_per_second: float | None,
+    destructive: bool = False,
 ) -> ScanPlan:
     """The plan for a target that is a network range: find the hosts in it,
     then list the services of each. Nothing of a web scan applies — there is
-    no application, no page, no login — so nothing of one is in the plan."""
+    no application, no page, no login — so nothing of one is in the plan.
+    ``destructive`` adds the default credentials at the services found, and
+    nothing else: there is no application to attack."""
     network = netscan.parse_network(target.base_url)
     addresses = len(netscan.range_hosts(network))
     floor = _floor(profile)
     tsettings = target_settings.load(target)
     asked_rate = rate_per_second if rate_per_second is not None else cfg.rate_for(intensity)
     rate = tsettings.cap_rate(asked_rate)
-    discovery = addresses * len(netscan.DISCOVERY_PORTS)
+    discovery = addresses * (len(netscan.DISCOVERY_PORTS) + 1 + len(netprobe.UDP_DISCOVERY_PORTS))
     # Every address may turn out to be a host: the bound a reviewer approves.
-    services = addresses * len(port_list)
+    services = netscan_attempts(port_list, hosts=addresses, logins=destructive)
     notes = [
         f"{profile.value.title()} profile — " + _keeps_note(profile),
         f"Network range {network} — {addresses} address(es), at {rate:g} connection "
         "attempt(s)/second for the whole range",
-        f"Network scan: TCP connections only. {_TCP_NOTE} No web check, crawl, login or "
-        "external engine runs against a range",
-        "Host discovery: each address is asked on ports "
+        f"Network scan. {_TCP_NOTE} No web check, crawl, web login or external engine "
+        "runs against a range",
+        "Host discovery: each address is asked for a TCP connection on ports "
         + ", ".join(map(str, netscan.DISCOVERY_PORTS))
-        + f" ({discovery:,} attempts, about "
+        + ", sent one ICMP echo, and sent one query on UDP ports "
+        + ", ".join(map(str, netprobe.UDP_DISCOVERY_PORTS))
+        + f" (at most {discovery:,} attempts, about "
         f"{format_duration(_sweep_seconds(discovery, rate))}). A host that drops all of "
-        "them is not found; ICMP is not used",
+        "them is not found. The echo is sent only where the scanner's process may open "
+        "an ICMP socket, and the run says so where it may not; ARP is not used",
         f"Network services: each host found is asked on {netscan.describe_ports(port_list)} "
         f"— at most {services:,} attempts (about "
         f"{format_duration(_sweep_seconds(services, rate))}) if every address answers, "
         "usually far fewer",
+        _UDP_NOTE,
         "These attempts are the estimate; the request budget, which is about requests, "
         "does not apply to them",
     ]
+    if destructive:
+        notes.append(_LOGINS_NOTE)
     if floor == Severity.HIGH:
         notes.append(
             "Quick profile: the lists of hosts and of open ports are informational and are "
@@ -2281,10 +2347,15 @@ def _range_plan(
             f"Rate capped at {rate:g} attempts/second by "
             f"{target_settings.rate_cap_source(target)} (the plan asked for {asked_rate:g})"
         )
-    needs_second = cfg.needs_second_approver(destructive=False)
+    needs_second = cfg.needs_second_approver(destructive=destructive)
     if needs_second:
         notes.append("Approval policy: someone other than the requester must approve this plan")
     return ScanPlan(
+        udp_ports=list(netprobe.UDP_PORTS),
+        service_probes=True,
+        icmp_discovery=True,
+        network_logins=destructive,
+        destructive=destructive,
         test_classes=[TestClass.HOST_DISCOVERY, TestClass.NETWORK_SERVICES],
         severity_floor=floor,
         cvss_floor=profiles.get(profile).keeps_cvss_at_least,

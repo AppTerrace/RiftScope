@@ -182,9 +182,18 @@ DECLARED: dict[str, Declared] = {
     TestClass.INPUT_VALIDATION: Declared(
         _C, sends="each approved form once valid, then once for each test of a field"
     ),
-    TestClass.HOST_DISCOVERY: Declared(_P, sends="a connection attempt to each address of a range"),
+    TestClass.HOST_DISCOVERY: Declared(
+        _P,
+        sends="a connection attempt to each address of a range; where the plan says so, "
+        "an ICMP echo and one query on a few UDP ports as well",
+    ),
     TestClass.NETWORK_SERVICES: Declared(
-        _P, sends="a connection attempt to each listed TCP port of a host"
+        _P,
+        _D,
+        "a connection attempt to each listed TCP port of a host; where the plan says so, a "
+        "greeting to each port that accepts and one query to each listed UDP port; with "
+        "both keys, in a plan that says so, a short fixed list of default credentials at "
+        "the services found",
     ),
     # ── the external engines ─────────────────────────────────────────────────
     TestClass.NUCLEI: Declared(
@@ -232,24 +241,39 @@ def of(label: str) -> Declared:
     return DECLARED.get(str(label), UNDECLARED)
 
 
-def declared_in(label: str, *, zap_active: bool = False, discovers: bool = False) -> Declared:
-    """The declaration of ``label`` as it stands in one plan. Two depend on
+def declared_in(
+    label: str, *, zap_active: bool = False, discovers: bool = False, network_logins: bool = False
+) -> Declared:
+    """The declaration of ``label`` as it stands in one plan. Three depend on
     the plan: ZAP attacks only in a plan that says so (``zap_active``) and
-    never rises in another; and the crawl of a plan that looks for parameter
+    never rises in another; the network services check tries default
+    credentials only in a plan that says so (``network_logins``) and never
+    rises in another; and the crawl of a plan that looks for parameter
     names (``discovers``: content discovery's ``param_pages``, a Thorough
     plan) asks its pages about a list of names, which is a probe."""
     declared = of(label)
     if str(label) == TestClass.ZAP.value and not zap_active:
+        return Declared(declared.impact, None, declared.sends)
+    if str(label) == TestClass.NETWORK_SERVICES.value and not network_logins:
         return Declared(declared.impact, None, declared.sends)
     if str(label) == CRAWL and discovers:
         return Declared(Impact.PROBES, declared.with_keys, declared.sends)
     return declared
 
 
-def in_plan(label: str, *, keys: bool, zap_active: bool = False, discovers: bool = False) -> Impact:
+def in_plan(
+    label: str,
+    *,
+    keys: bool,
+    zap_active: bool = False,
+    discovers: bool = False,
+    network_logins: bool = False,
+) -> Impact:
     """The class of ``label`` in one plan, in a scan that holds both keys or
     does not."""
-    return declared_in(label, zap_active=zap_active, discovers=discovers).in_scan(keys)
+    return declared_in(
+        label, zap_active=zap_active, discovers=discovers, network_logins=network_logins
+    ).in_scan(keys)
 
 
 def carried(
@@ -259,6 +283,7 @@ def carried(
     zap_active: bool = False,
     discovers: bool = False,
     signs_in: bool = False,
+    network_logins: bool = False,
 ) -> list[str]:
     """The classes a plan carries: those of everything it runs (``labels``),
     in a scan that holds both keys of the destructive authorization or does
@@ -268,7 +293,9 @@ def carried(
     if signs_in:
         have.add(Impact.SIGNS_IN)
     for label in labels:
-        declared = declared_in(label, zap_active=zap_active, discovers=discovers)
+        declared = declared_in(
+            label, zap_active=zap_active, discovers=discovers, network_logins=network_logins
+        )
         # With both keys a check still sends what it sends without them, and
         # what it rises to beside it: both are the plan's.
         have.add(declared.impact)
@@ -286,6 +313,7 @@ def facts_of(plan: Mapping[str, object]) -> dict[str, bool]:
     return {
         "zap_active": bool(plan.get("zap_active")),
         "discovers": bool(discovery.get("param_pages")),
+        "network_logins": bool(plan.get("network_logins")),
     }
 
 

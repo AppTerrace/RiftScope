@@ -45,8 +45,8 @@ The name is the one the request log and the scan's timeline file its requests un
 | `directory_listing` | `probes` | – | the directories of the pages read |
 | `sensitive_files` | `probes` | – | a list of file names sites leave behind |
 | `input_validation` | not run in safe mode | `changes_state` | each approved form once valid, then once for each test of a field |
-| `host_discovery` | `probes` | – | a connection attempt to each address of a range |
-| `network_services` | `probes` | – | a connection attempt to each listed TCP port of a host |
+| `host_discovery` | `probes` | – | a connection attempt to each address of a range; where the plan says so, an ICMP echo and one query on a few UDP ports as well |
+| `network_services` | `probes` | `destructive` | a connection attempt to each listed TCP port of a host; where the plan says so, a greeting to each port that accepts and one query to each listed UDP port; with both keys, in a plan that says so, a short fixed list of default credentials at the services found |
 | `nuclei` | `probes` | `destructive` | the screened templates, by GET, HEAD and OPTIONS; with both keys also those marked intrusive, by any method |
 | `zap` | `reads` | `destructive` | each page of the run once, read by ZAP's passive rules; with both keys, in a plan that says so, ZAP's active scan of their parameters |
 | `active_sql_injection` | not run in safe mode | `destructive` | SQL payloads in forms and bodies |

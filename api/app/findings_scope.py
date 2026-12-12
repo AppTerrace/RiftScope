@@ -336,6 +336,16 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         port = netscan.port_of(f.param or "")
         if port is not None and port not in set((scan.plan or {}).get("ports") or ()):
             return False
+        udp = netscan.udp_port_of(f.param or "")
+        if udp is not None and udp not in set((scan.plan or {}).get("udp_ports") or ()):
+            return False
+        # What only a greeting or a sign-in shows was not looked for by a run
+        # whose plan had none.
+        what = (f.param or "").split(":", 2)[1:2]
+        if what == ["no-login"] and not (scan.plan or {}).get("service_probes"):
+            return False
+        if what and what[0].startswith("default-c") and not (scan.plan or {}).get("network_logins"):
+            return False
         if (scan.plan or {}).get("network") and tc == TestClass.NETWORK_SERVICES.value:
             host = netscan.host_of(f.endpoint or "")
             if host not in set(entry.get("hosts") or ()):

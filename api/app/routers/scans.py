@@ -299,11 +299,14 @@ def _build(db: DbSession, target: Target, body: ScanStartIn) -> ScanPlan:
             "A port scan is not authorized for this project; switch it on in the project "
             "(when the Rules of Engagement authorize scanning the hosts' ports) first",
         )
-    if is_range and (body.destructive or body.profile == ScanProfile.FOCUS):
+    # (With the destructive authorization a range's services are also tried
+    # with the built-in default credentials, and nothing else of a
+    # destructive scan applies: app/scanning/netcreds.py.)
+    if is_range and body.profile == ScanProfile.FOCUS:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             "A network range is scanned for its hosts and their services only: it has no "
-            "application for a Focus or a destructive scan",
+            "application for a Focus scan",
         )
 
     # The input tests of an earlier scan, run again: those and nothing else.

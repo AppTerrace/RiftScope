@@ -931,7 +931,10 @@ spec:
       references:
         - https://cwe.mitre.org/data/definitions/918.html
     - id: host_discovery.hosts_answer
-      version: 1
+      # 2: beside the TCP connection attempts, an ICMP echo (where the
+      # process may send one) and one query on a few UDP ports, in a plan
+      # that says so.
+      version: 2
       test_class: host_discovery
       title: The hosts of a range that answer
       cwe: [CWE-200]
@@ -940,7 +943,9 @@ spec:
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/04-Enumerate_Applications_on_Webserver
     - id: network_services.open_ports
-      version: 1
+      # 2: a port that accepts and does not name itself is asked what it is
+      # with a greeting, in a plan that says so; more ports in the preset.
+      version: 2
       test_class: network_services
       title: The TCP ports of a host that accept a connection
       cwe: [CWE-200]
@@ -950,9 +955,11 @@ spec:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/01-Information_Gathering/04-Enumerate_Applications_on_Webserver
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
     - id: network_services.exposed_service
-      version: 1
+      # 2: also for a UDP service that answered; a service that asked for a
+      # login is no longer filed as one that needs none.
+      version: 2
       test_class: network_services
-      title: A service that should not be reachable accepts connections
+      title: A service that should not be reachable accepts connections or answers
       cwe: [CWE-319, CWE-668, CWE-306]
       cvss:
         - "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
@@ -965,7 +972,8 @@ spec:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
         - https://cwe.mitre.org/data/definitions/319.html
     - id: network_services.known_vulnerable_version
-      version: 1
+      # 2: also the version a service's answer to a greeting names.
+      version: 2
       test_class: network_services
       title: A service names a version with known vulnerabilities (CVE)
       cwe: [CWE-1395]
@@ -974,6 +982,51 @@ spec:
       references:
         - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
         - https://cwe.mitre.org/data/definitions/1395.html
+    - id: network_services.udp_services
+      version: 1
+      test_class: network_services
+      title: The UDP services of a host that answered a query
+      cwe: [CWE-200]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"]
+      wstg: [WSTG-INFO-04, WSTG-CONF-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
+        - https://csrc.nist.gov/pubs/sp/800/115/final
+    - id: network_services.no_authentication
+      version: 1
+      test_class: network_services
+      title: A network service answers or signs a client in without a valid credential
+      cwe: [CWE-306]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N"
+        - "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+      wstg: [WSTG-CONF-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
+        - https://cwe.mitre.org/data/definitions/306.html
+    # With both keys of the destructive authorization, in a plan that says so
+    # (app/scanning/netcreds.py).
+    - id: network_services.default_credentials
+      version: 1
+      test_class: network_services
+      title: A network service accepts a default credential
+      cwe: [CWE-1392]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"]
+      wstg: [WSTG-CONF-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
+        - https://cwe.mitre.org/data/definitions/1392.html
+        - https://csrc.nist.gov/pubs/sp/800/115/final
+    - id: network_services.default_snmp_community
+      version: 1
+      test_class: network_services
+      title: An SNMP agent answers a default community string
+      cwe: [CWE-1392]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"]
+      wstg: [WSTG-CONF-01]
+      references:
+        - https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/01-Test_Network_Infrastructure_Configuration
+        - https://cwe.mitre.org/data/definitions/1392.html
     # ── Session and access: asked as the scan's accounts ──────────────────
     - id: access_matrix.page_without_session
       version: 1

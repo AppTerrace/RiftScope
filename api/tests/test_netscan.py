@@ -22,7 +22,7 @@ from app import findings_scope
 from app.enums import ProjectStatus, Severity, TargetStatus, VerificationMethod, VerificationStatus
 from app.models import Target, User
 from app.rbac import Role
-from app.scanning import netscan
+from app.scanning import netprobe, netscan, planner
 from app.scanning.cve_feed import CveHit
 from app.scanning.policy import EgressContext, evaluate
 from app.scanning.ratelimit import RateLimiter
@@ -533,11 +533,17 @@ def test_a_plan_with_a_port_scan_says_what_it_will_do(
     scan = r.json()
     assert scan["test_classes"][-1] == "network_services"
     assert scan["plan"]["ports"] == list(netscan.COMMON_PORTS)
-    assert scan["plan"]["estimated_requests"] == plain["plan"]["estimated_requests"] + len(
-        netscan.COMMON_PORTS
-    )
+    assert scan["plan"]["estimated_requests"] == plain["plan"][
+        "estimated_requests"
+    ] + planner.netscan_attempts(netscan.COMMON_PORTS, hosts=1, logins=False)
+    # What the port scan does beyond the connection attempts is in the plan.
+    assert scan["plan"]["udp_ports"] == list(netprobe.UDP_PORTS)
+    assert scan["plan"]["service_probes"] is True
+    assert "network_logins" not in scan["plan"] and "destructive" not in scan["plan"]["impact"]
     note = next(n for n in scan["plan"]["notes"] if n.startswith("Network services"))
-    assert "the common preset" in note and "nothing is sent" in note
+    assert "the common preset" in note and "carries no credential" in note
+    assert any(n.startswith("UDP services: one query each") for n in scan["plan"]["notes"])
+    assert not any("DEFAULT CREDENTIALS" in n for n in scan["plan"]["notes"])
     assert "not counted against the request budget" in note
     listed = client.post(
         f"/api/targets/{target.id}/scans", json={"port_scan": True, "ports": "22,8000-8002"}
@@ -570,7 +576,11 @@ def test_a_scan_lists_the_services_of_the_targets_host(
     scan = _finish(client, r.json()["id"])
     assert scan["status"] == "completed", scan
     entry = scan["engines"]["network_services"]
-    assert entry["complete"] is True and entry["requests"] == 3
+    # Three connection attempts, two greetings to the port that said nothing
+    # (a plain request, then a PostgreSQL start-up when that got no answer),
+    # and one query to each UDP port.
+    assert entry["complete"] is True
+    assert entry["requests"] == 3 + 2 + len(netprobe.UDP_PORTS)
     findings = client.get(f"/api/targets/{target.id}/findings").json()
     inventory = _full(client, next(f for f in findings if f["param"] == "tcp/open-ports"))
     assert inventory["title"] == "2 open TCP port(s) on localhost"
@@ -580,7 +590,12 @@ def test_a_scan_lists_the_services_of_the_targets_host(
     # The web check ran as before, beside it.
     assert any("header" in f["title"].lower() for f in findings)
     time.sleep(0.2)
-    assert ssh.received == silent.received == b""
+    # The service that named itself was sent nothing; the one that did not
+    # was asked what it is, and no more.
+    assert ssh.received == b""
+    assert silent.received == (
+        netprobe.TCP_GREETINGS[netprobe.HTTP] + netprobe.TCP_GREETINGS[netprobe.POSTGRES]
+    )
     # Each attempt is in the scan's request log, under the check that made it.
     log = client.get(f"/api/scans/{scan['id']}/requests?limit=500").json()
     rows = log["items"] if isinstance(log, dict) else log
@@ -708,8 +723,12 @@ def test_a_range_scan_finds_the_hosts_and_lists_their_services(
     assert planned["test_classes"] == ["host_discovery", "network_services"]
     assert planned["plan"]["network"] == "127.0.0.0/30"
     assert planned["plan"]["scope_hosts"] == ["127.0.0.0/30"]
-    assert planned["plan"]["estimated_requests"] == 2 * len(netscan.DISCOVERY_PORTS) + 2 * 2
-    assert any("No web check, crawl, login" in n for n in planned["plan"]["notes"])
+    assert planned["plan"]["estimated_requests"] == 2 * (
+        len(netscan.DISCOVERY_PORTS) + 1 + len(netprobe.UDP_DISCOVERY_PORTS)
+    ) + planner.netscan_attempts((ssh.port, silent.port), hosts=2, logins=False)
+    assert any("No web check, crawl" in n for n in planned["plan"]["notes"])
+    assert planned["plan"]["icmp_discovery"] is True
+    assert "network_logins" not in planned["plan"]
     scan = _finish(client, planned["id"])
     assert scan["status"] == "completed", scan
     assert scan["engines"]["network_services"]["hosts"] == ["127.0.0.1", "127.0.0.2"]
@@ -722,11 +741,14 @@ def test_a_range_scan_finds_the_hosts_and_lists_their_services(
     assert [f["endpoint"] for f in inventories] == ["127.0.0.1"]
     assert f"{ssh.port}/tcp  SSH" in _full(client, inventories[0])["evidence"]
     time.sleep(0.2)
-    assert ssh.received == silent.received == b""
-    # Nothing outside the range was asked, and nothing but TCP attempts made.
+    assert ssh.received == b""
+    # Nothing outside the range was asked, and nothing was sent but connection
+    # attempts, greetings, UDP queries and — where this process may send one —
+    # an ICMP echo.
     log = client.get(f"/api/scans/{scan['id']}/requests?limit=500").json()
     rows = log["items"] if isinstance(log, dict) else log
-    assert rows and {row["method"] for row in rows} == {"TCP"}
+    assert rows and {"TCP", "TCP-PROBE", "UDP"} <= {row["method"] for row in rows}
+    assert {row["method"] for row in rows} <= {"TCP", "TCP-PROBE", "UDP", "ICMP"}
     assert {row["url"].split("//")[1].rsplit(":", 1)[0] for row in rows} == {
         "127.0.0.1",
         "127.0.0.2",
