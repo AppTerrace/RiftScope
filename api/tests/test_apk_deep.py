@@ -1035,7 +1035,7 @@ def test_what_mobsf_no_longer_reports_is_listed_only_when_it_looked(
 
 def test_code_is_not_sent_to_a_hosted_model_unasked(jobs, fake_tools, monkeypatch) -> None:
     s = get_settings()
-    monkeypatch.setattr(s, "ai_mode", "anthropic")
+    monkeypatch.setattr(s, "ai_mode", "hosted")
     monkeypatch.setattr(s, "ai_api_key", "k")
     stages = pipeline.plan()
     assert stages["decompile"]["status"] == "queued"

@@ -80,7 +80,7 @@ def _asked(db) -> list[AuditLog]:
         ({"ai_level": "none"}, "level", "the AI level is No AI", "Half or Full", 409),
         ({"ai_level": "less"}, "level", "the AI level is Less", "Half or Full", 409),
         (
-            {"ai_mode": "anthropic", "ai_api_key": "k", "air_gapped": True},
+            {"ai_mode": "hosted", "ai_api_key": "k", "air_gapped": True},
             "misconfigured",
             "not allowed on an air-gapped deployment",
             "Admin → AI settings",
@@ -151,13 +151,13 @@ def test_without_the_licence_no_model_answers(monkeypatch, world, login, db, com
 
 
 def test_a_hosted_model_is_said_to_leave_the_installation(monkeypatch, world, login, db) -> None:
-    install(monkeypatch, "An answer.", ai_mode="anthropic", ai_api_key="k")  # noqa: S106
+    install(monkeypatch, "An answer.", ai_mode="hosted", ai_api_key="k")  # noqa: S106
     c = login(world.lead)
     assert _status(c, world.project_id)["leaves_installation"] is True
     said = answer(ask(c, world.project_id))
-    assert said["left_installation"] is True and said["mode"] == "anthropic"
+    assert said["left_installation"] is True and said["mode"] == "hosted"
     (entry,) = _asked(db)
-    assert entry.details["left_installation"] is True and entry.details["mode"] == "anthropic"
+    assert entry.details["left_installation"] is True and entry.details["mode"] == "hosted"
 
 
 def test_questions_count_toward_the_month_and_a_reached_cap_answers_nothing(

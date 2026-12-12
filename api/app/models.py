@@ -1882,6 +1882,13 @@ class AiDecision(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The version of the role's prompt that asked (app/ai/prompt_versions.py:
+    # "<version>@<first characters of its digest>"; "" before versions were
+    # recorded), and the account that asked for the scan it was asked in.
+    prompt_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
+    triggered_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -1927,6 +1934,13 @@ class AiStep(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The version of the role's prompt that asked (app/ai/prompt_versions.py:
+    # "<version>@<first characters of its digest>"; "" before versions were
+    # recorded), and the account that asked for the scan it was asked in.
+    prompt_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
+    triggered_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -2406,6 +2420,25 @@ class AiProposal(TimestampMixin, Base):
     # Which seat's model answered (app/ai/routing.py): planning, run or
     # reading. "" where the built-in form did, or before there were seats.
     seat: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    # What the model was sent, after the step that masks secrets and personal
+    # data (app/ai/boundary.py), what it answered, the digest of the whole
+    # prompt, and the version of the agent's prompt that asked
+    # (app/ai/prompt_versions.py). All "" where the built-in form answered or
+    # the proposal was stored before these were. The two texts are not
+    # loaded with the row: they are read where someone asks for them, and
+    # emptied when the AI log's retention period has passed (app/retention.py).
+    prompt: Mapped[str] = deferred(
+        mapped_column(Text, nullable=False, default="", server_default="")
+    )
+    answer: Mapped[str] = deferred(
+        mapped_column(Text, nullable=False, default="", server_default="")
+    )
+    prompt_sha256: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
+    prompt_version: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="", server_default=""
+    )
     apply_ref: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)

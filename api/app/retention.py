@@ -9,8 +9,10 @@ Four periods, in days, set by an administrator and kept in one row
   ``report``    stored reports, in every version and format
   ``finding``   findings, with everything that hangs from them
   ``ai_log``    what the AI layer was asked and what it answered: its
-                decisions and steps during scans, and the conversations
-                people had with it
+                decisions and steps during scans, the conversations
+                people had with it, and what a model was sent and
+                answered for a proposal (the proposal itself stays, with
+                the digest of what was sent)
 
 The first three count from the day a project was **closed**: an open project
 loses nothing, however old it is. ``ai_log`` counts from the day an entry
@@ -44,7 +46,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -53,6 +55,7 @@ from app.models import (
     AiConversation,
     AiDecision,
     AiMessage,
+    AiProposal,
     AiStep,
     Finding,
     FindingAttachment,
@@ -193,6 +196,12 @@ def due(db: Session, wanted: Periods | None = None, now: datetime | None = None)
             "decisions": _count(db, AiDecision, AiDecision.created_at < before),
             "steps": _count(db, AiStep, AiStep.created_at < before),
             "conversations": _count(db, AiConversation, AiConversation.updated_at < before),
+            "proposal_exchanges": _count(
+                db,
+                AiProposal,
+                AiProposal.created_at < before,
+                or_(AiProposal.prompt != "", AiProposal.answer != ""),
+            ),
         }
     return out
 
@@ -294,6 +303,25 @@ def _sweep_ai_log(db: Session, days: int, now: datetime) -> int:
             db, delete(AiStep).where(AiStep.id.in_(_oldest(AiStep, AiStep.created_at, before)))
         ),
     }
+    # A proposal is a record of a decision and stays. What the model was sent
+    # for it and what it answered are log: the two texts are emptied, and
+    # their digest and the prompt's version stay on the proposal.
+    emptied = list(
+        db.scalars(
+            select(AiProposal.id)
+            .where(
+                AiProposal.created_at < before,
+                or_(AiProposal.prompt != "", AiProposal.answer != ""),
+            )
+            .order_by(AiProposal.created_at)
+            .limit(_ROWS_PER_PASS)
+        )
+    )
+    if emptied:
+        db.execute(
+            update(AiProposal).where(AiProposal.id.in_(emptied)).values(prompt="", answer="")
+        )
+        removed["proposal_exchanges"] = len(emptied)
     old = list(db.scalars(_oldest(AiConversation, AiConversation.updated_at, before)))
     if old:
         removed["messages"] = _gone(db, delete(AiMessage).where(AiMessage.conversation_id.in_(old)))

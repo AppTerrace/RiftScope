@@ -65,6 +65,8 @@ const DECISION: Record<AiOversightRow["status"], string> = {
 
 const ANSWERED_BY: Record<string, string> = {
   heuristic: "built-in proposer",
+  hosted: "hosted model",
+  // The hosted mode's older name, on rows stored before it was renamed.
   anthropic: "hosted model",
   agent_access: "the model of whoever connected (agent access)",
 };

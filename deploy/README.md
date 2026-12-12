@@ -44,8 +44,13 @@ database stay internal.
    for a password of your own before anything else.
 
 The AI layer defaults to the built-in offline proposer; set `RS_AI_MODE` to
-`self_hosted` (with `RS_AI_BASE_URL`) or `anthropic` (with `RS_AI_API_KEY`) to use
-a model. An administrator can also choose the mode, the model and the hosted
+`self_hosted` (with `RS_AI_BASE_URL`) or `hosted` (with `RS_AI_API_KEY`) to use
+a model. (`anthropic`, the hosted mode's older name, is still read and means
+`hosted`.) Which provider the hosted mode asks, the model a fresh installation
+starts on, the model names the settings screen suggests and their list prices
+are data: `api/app/ai/catalog.yaml`, or a file of your own in the same form
+named by `RS_AI_CATALOG_FILE` (read once at start; a file that cannot be
+taken stops the start and says why). An administrator can also choose the mode, the model and the hosted
 model's API key under **Admin → AI settings**; what is saved there is used in
 place of these variables, with no restart (`RS_AI_ENABLED=false`,
 `RS_AIR_GAPPED=true` and `RS_AI_BASE_URL` stay the server's). With a model set,
@@ -54,7 +59,14 @@ much of the agents' work it does, and so what it costs: at `less` a model
 plans and the built-in forms rate and map findings. `RS_AI_BULK_MODEL` names a
 smaller model for the agents that read findings, and `RS_AI_MONTHLY_TOKEN_CAP`
 the most tokens a month may spend. All three are also on **Admin → AI
-settings**. An air-gapped installation refuses a self-hosted address that is
+settings**. `RS_AI_PROJECT_MONTHLY_TOKEN_CAP` and
+`RS_AI_PROJECT_MONTHLY_COST_CAP` (US dollars) hold any one project to a figure
+of its own within the month: a project that reaches it is answered by the
+built-in forms until the month ends, and other projects go on. Each of the
+three seats can be given a self-hosted address of its own
+(`RS_AI_PLANNING_BASE_URL`, `RS_AI_RUN_BASE_URL`, `RS_AI_READING_BASE_URL`,
+each with its `…_API_KEY`); a seat with an address of its own needs a model
+of its own that the address serves. An air-gapped installation refuses a self-hosted address that is
 outside its network. The AI Console's *time saved* figure multiplies accepted proposals by
 minutes per agent; set your own with `RS_AI_MINUTES_SAVED` (JSON, by agent kind:
 `{"triage": 6, "remediation": 15}`). Install licenses and content bundles afterwards from **System →
@@ -1227,7 +1239,7 @@ installation, including whether MobSF answers.
   bound them.
 - **The AI review and a hosted model.** With the built-in proposer or a
   self-hosted model, every upload is reviewed and the proposal waits in the AI
-  Console. With a hosted model (`RS_AI_MODE=anthropic`) decompiled code would
+  Console. With a hosted model (`RS_AI_MODE=hosted`) decompiled code would
   leave the installation, so it is not sent unless `RS_APK_REVIEW_HOSTED=true`;
   a person can still request a review of one build from the AI Console.
 - **A restart.** A job that was running when its executor stopped is started

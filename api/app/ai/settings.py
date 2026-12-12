@@ -25,34 +25,34 @@ API and never written to the audit log.
 from __future__ import annotations
 
 import copy
-import os
 import re
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app import audit, crypto
-from app.ai import levels, pricing, routing
+from app.ai import catalog, levels, pricing, routing
 from app.ai.providers import (
     MODEL_MODES,
     AiConfigError,
     AiMode,
     ProviderError,
     current_mode,
+    hosted_key_in_environment,
+    is_hosted,
+    mode_name,
     model_provider,
 )
 from app.config import Settings, get_settings
 from app.models import AiSettingsRow, User
 
-# The current hosted models, offered as suggestions. Any model id can be typed:
-# a newer one needs no release of this product, and the connection test says
-# whether the key can use it.
-HOSTED_MODELS = (
-    "claude-opus-5-5",
-    "claude-sonnet-5-5",
-    "claude-haiku-5-5",
-    "claude-fable-5-2",
-)
+
+def hosted_models() -> tuple[str, ...]:
+    """The hosted models offered as suggestions (app/ai/catalog.yaml). Any
+    model id can be typed: a newer one needs no release of this product, and
+    the connection test says whether the key can use it."""
+    return catalog.current().suggested
+
 
 MAX_KEY_LENGTH = 512
 MIN_KEY_LENGTH = 8
@@ -117,7 +117,7 @@ def effective(db: Session, base: Settings | None = None) -> Settings:
         update["ai_prices"] = row.prices
     if row.monthly_cost_cap is not None:
         update["ai_monthly_cost_cap"] = float(row.monthly_cost_cap)
-    if update.get("ai_mode", base.ai_mode) == AiMode.ANTHROPIC.value:
+    if is_hosted(update.get("ai_mode", base.ai_mode)):
         key, _ = _saved_key(row)
         if key:
             update["ai_api_key"] = key
@@ -133,16 +133,16 @@ def effective(db: Session, base: Settings | None = None) -> Settings:
 
 
 def _environment_has_key(base: Settings) -> bool:
-    return bool(base.ai_api_key or os.environ.get("ANTHROPIC_API_KEY"))
+    return bool(base.ai_api_key or hosted_key_in_environment(base))
 
 
 def _why_not(mode: str, base: Settings, *, has_key: bool) -> str:
     """Why ``mode`` cannot be chosen on this installation ('' when it can)."""
-    if mode == AiMode.ANTHROPIC.value:
+    if is_hosted(mode):
         if base.air_gapped:
             return "This installation is air-gapped: a hosted model would need the internet"
         if not has_key:
-            return "A Claude API key is needed"
+            return "An API key is needed for the hosted model"
     if mode == AiMode.SELF_HOSTED.value and not base.ai_base_url:
         return "The model's address is set on the server (RS_AI_BASE_URL), and none is set"
     return ""
@@ -161,7 +161,7 @@ def describe(db: Session, *, models_licensed: bool) -> dict[str, Any]:
     has_key = bool(key) or _environment_has_key(base)
     updater = db.get(User, row.updated_by) if row and row.updated_by else None
     return {
-        "mode": eff.ai_mode,
+        "mode": mode_name(eff.ai_mode),
         "mode_source": "saved" if saved_mode else "environment",
         "model": eff.ai_model,
         "model_source": "saved" if saved_mode and row and row.model else "environment",
@@ -170,7 +170,7 @@ def describe(db: Session, *, models_licensed: bool) -> dict[str, Any]:
         "key_unreadable": unreadable,
         "key_source": "saved" if key else ("environment" if _environment_has_key(base) else "none"),
         "environment": {
-            "mode": base.ai_mode,
+            "mode": mode_name(base.ai_mode),
             "model": base.ai_model,
             "has_key": _environment_has_key(base),
             "base_url_set": bool(base.ai_base_url),
@@ -180,9 +180,14 @@ def describe(db: Session, *, models_licensed: bool) -> dict[str, Any]:
         "models_licensed": models_licensed,
         "modes": [
             {"value": m.value, "unavailable": _why_not(m.value, base, has_key=has_key)}
-            for m in (AiMode.HEURISTIC, AiMode.ANTHROPIC, AiMode.SELF_HOSTED, AiMode.DISABLED)
+            for m in (AiMode.HEURISTIC, AiMode.HOSTED, AiMode.SELF_HOSTED, AiMode.DISABLED)
         ],
-        "hosted_models": list(HOSTED_MODELS),
+        "hosted_models": list(hosted_models()),
+        # Who the hosted mode asks, and where the names and prices of models
+        # come from: the catalog this build ships, or the installation's own.
+        "hosted_backend": (base.ai_hosted_backend or "").strip() or catalog.current().backend,
+        "catalog_version": catalog.current().version,
+        "catalog_own": not catalog.is_built_in(),
         # How much of the work a model does, and what it has spent this month.
         "level": levels.parse(eff.ai_level).value,
         "level_source": "saved" if row and row.level else "environment",
@@ -226,14 +231,15 @@ def save(
     base = get_settings()
     if mode is not None:
         try:
-            AiMode(mode)
+            # An older name of a mode is stored as the mode is named today.
+            mode = AiMode(mode).value
         except ValueError as e:
             raise Refused(f"There is no AI mode named {mode!r}") from e
     model = (model or "").strip() or None
     if mode in {m.value for m in MODEL_MODES}:
         if not model:
             raise Refused("A model is needed for this mode")
-        hosted = mode == AiMode.ANTHROPIC.value
+        hosted = is_hosted(mode)
         if not (_HOSTED_MODEL_NAME if hosted else _MODEL_NAME).match(model):
             raise Refused(
                 "A model's name is letters, digits and . _ : @ -"

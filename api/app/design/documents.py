@@ -215,14 +215,19 @@ def section_text(db: Session, section_id: uuid.UUID) -> str:
     return row.text if row is not None else ""
 
 
-def month_usage(db: Session, since: Any) -> list[tuple[str, str, str, dict]]:
+def month_usage(
+    db: Session, since: Any, project_id: Any = None
+) -> list[tuple[str, str, str, dict]]:
     """What reading design documents asked of models since ``since``: for the
-    month's spend (app/ai/service.py)."""
+    month's spend (app/ai/service.py). With ``project_id``, one project's."""
+    query = select(DesignSection.seat, DesignSection.model, DesignSection.usage).where(
+        DesignSection.read_at >= since, DesignSection.by == reader.MODEL
+    )
+    if project_id is not None:
+        query = query.join(DesignDocument, DesignDocument.id == DesignSection.document_id).where(
+            DesignDocument.project_id == project_id
+        )
     return [
         ("reads_design", seat or "reading", model, usage or {})
-        for seat, model, usage in db.execute(
-            select(DesignSection.seat, DesignSection.model, DesignSection.usage).where(
-                DesignSection.read_at >= since, DesignSection.by == reader.MODEL
-            )
-        )
+        for seat, model, usage in db.execute(query)
     ]

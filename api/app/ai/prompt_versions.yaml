@@ -1,0 +1,29 @@
+# The version of each role's prompt, with the SHA-256 of its instructions as
+# they are in code (app/ai/prompt_versions.py says what is hashed). A stored
+# record of a model call carries "<version>@<first characters of the digest>".
+#
+# To change a prompt: change its text, raise its version here, and write the
+# digest that `cd api && uv run python -m app.ai.prompt_versions` prints.
+# tests/test_prompt_versions.py fails while the two disagree.
+#
+# Version "1" is the prompt as it stood on 2026-12-12, when versions were
+# first recorded. Nothing is known of the prompts that asked before that day.
+apiVersion: defs.riftscope/v1
+kind: PromptVersions
+prompts:
+  design_brief: {version: "1", sha256: 78849cfdd70ae4461de0bc34bcb69282ef149eaafbb09a5cae8919f7d2b90861}
+  round_designer: {version: "1", sha256: d3d488ac520bec82b9603e28092c6e555e7ec934d362ad2ccca8ab9eb591848a}
+  planner: {version: "1", sha256: e98942962b2a3a088bbe1d85e4c9678f47a3d47f6e974f427f81c77473d5fea3}
+  input_tests: {version: "1", sha256: 21dfe8c5714d12df4cc6af758b701feb85d299ade9a35f8800c97840dd15dc59}
+  composer_again: {version: "1", sha256: 4b779e78d7a11a8791c8ea67c73f83db1e6f4c946c70d72eea840c6b57feb693}
+  director: {version: "1", sha256: c9a0d3750a7dfa6d3bec4b04ad065dda1d1dfa18685fa189d3266415fcbe12bc}
+  composer: {version: "1", sha256: 4b779e78d7a11a8791c8ea67c73f83db1e6f4c946c70d72eea840c6b57feb693}
+  reporter: {version: "1", sha256: 5cd62bc0f41d02d3f73a226765845f6f88f1afb0c43fc9e6b35d51a2255ebeb1}
+  apk_review: {version: "1", sha256: 6207bba302a381a5da40ceb4172092a3849978dd504a519f5ab6784b719b9a80}
+  triage_urgent: {version: "1", sha256: c680dd742a91022e9bf7323fc8ad8d9c8fc3b2c36663ef88498d87b22ed55376}
+  ask: {version: "1", sha256: 27987ddac46ad71dbdba045aafc11d44aa3b665b664bef425f2a8f5274b36cf0}
+  design_reader: {version: "1", sha256: 0972fdc59a118767cf8b2e8143357d848d7f654e154d4ef944ebc3118330e30c}
+  spec: {version: "1", sha256: e38eba445886ec98f045e699bd4ad7cf6f181853e51bc18a58de619eadec5ebb}
+  triage: {version: "1", sha256: c680dd742a91022e9bf7323fc8ad8d9c8fc3b2c36663ef88498d87b22ed55376}
+  remediation: {version: "1", sha256: 72a043aa3d71068bd33dac1ac7e49b25acc89e7eada532aa669c88681a3dc438}
+  compliance: {version: "1", sha256: f96f0d6444fd3cfea9f70f3b45c463061942012394e3a2364ef8c6cd32a7dbeb}

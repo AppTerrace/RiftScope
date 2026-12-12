@@ -20,4 +20,9 @@ export const aiLevelLabel = (level: string): string => AI_LEVELS.find((l) => l.v
 export const aiLevelsUpTo = (most: AiLevel) => AI_LEVELS.slice(0, AI_LEVELS.findIndex((l) => l.value === most) + 1);
 
 /** Whether a model answers in this mode: the level means something only then. */
-export const modelAnswers = (mode: string): boolean => mode === "anthropic" || mode === "self_hosted";
+/** Whether a mode, as the API or an older record names it, is the hosted
+ *  one. ("anthropic" is its older name: a proposal stored before the rename
+ *  may still say it.) */
+export const isHosted = (mode: string): boolean => mode === "hosted" || mode === "anthropic";
+
+export const modelAnswers = (mode: string): boolean => isHosted(mode) || mode === "self_hosted";

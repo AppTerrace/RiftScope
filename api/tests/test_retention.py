@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app import retention, sweeps, system_check
+from app.ai.types import AgentKind
 from app.enums import (
     Confidence,
     ProjectStatus,
@@ -32,6 +33,7 @@ from app.models import (
     AiConversation,
     AiDecision,
     AiMessage,
+    AiProposal,
     AiStep,
     AuditLog,
     Authorization,
@@ -285,6 +287,21 @@ def _ai_log(db, project: Project, user: User, days_old: int) -> None:
             ),
             AiStep(scan_id=scan.id, project_id=project.id, created_at=at),
             conversation,
+            # A proposal a model answered: what it was sent and what it said.
+            AiProposal(
+                agent=AgentKind.TRIAGE,
+                subject_type="finding",
+                subject_id=uuid.uuid4(),
+                project_id=project.id,
+                mode="self_hosted",
+                model="m",
+                prompt="what the model was sent",
+                answer='{"severity": "low"}',
+                prompt_sha256="ab" * 32,
+                prompt_version="1@0123456789ab",
+                created_by=user.id,
+                created_at=at,
+            ),
         ]
     )
     db.flush()
@@ -314,9 +331,17 @@ def test_ai_logs_go_by_their_own_age_in_open_projects_too(db, filled, make_user)
         "decisions": 1,
         "steps": 1,
         "conversations": 1,
+        "proposal_exchanges": 1,
     }
-    assert retention.sweep(db, LATER) == {retention.AI_LOG: 5}
+    assert retention.sweep(db, LATER) == {retention.AI_LOG: 6}
     assert _count(db, AiDecision) == 1 and _count(db, AiStep) == 1
+    # A proposal stays, as the record of a decision it is. What the model was
+    # sent for the old one and what it answered are gone; their digest and
+    # the prompt's version are not.
+    old, new = db.scalars(select(AiProposal).order_by(AiProposal.created_at)).all()
+    assert (old.prompt, old.answer) == ("", "")
+    assert (old.prompt_sha256, old.prompt_version) == ("ab" * 32, "1@0123456789ab")
+    assert new.prompt == "what the model was sent" and new.answer
     assert _count(db, AiConversation) == 1 and _count(db, AiMessage) == 2
     assert _held(db, project) == FULL
     (entry,) = _sweeps(db)
@@ -324,7 +349,13 @@ def test_ai_logs_go_by_their_own_age_in_open_projects_too(db, filled, make_user)
     assert entry.details == {
         "class": "ai_log",
         "days": 180,
-        "removed": {"decisions": 1, "steps": 1, "messages": 2, "conversations": 1},
+        "removed": {
+            "decisions": 1,
+            "steps": 1,
+            "proposal_exchanges": 1,
+            "messages": 2,
+            "conversations": 1,
+        },
     }
     # Nothing more to remove: no entry for a pass that removed nothing.
     assert retention.sweep(db, LATER) == {retention.AI_LOG: 0}
@@ -375,7 +406,12 @@ def test_an_administrator_reads_and_sets_the_periods(client, db, make_user, logi
         "proof": {"exchanges": 1, "screenshots": 1, "attachments": 1},
         "report": {"reports": 0},
         "finding": {"findings": 0},
-        "ai_log": {"decisions": 0, "steps": 0, "conversations": 0},
+        "ai_log": {
+            "decisions": 0,
+            "steps": 0,
+            "conversations": 0,
+            "proposal_exchanges": 0,
+        },
     }
     assert _count(db, FindingExchange) == 1
 

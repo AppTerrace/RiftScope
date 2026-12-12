@@ -697,7 +697,7 @@ def test_the_sound_twin_gives_a_review_nothing_to_propose(make_user, login, make
 
 def test_ios_text_is_not_sent_to_a_hosted_model_unasked(monkeypatch) -> None:
     s = get_settings()
-    monkeypatch.setattr(s, "ai_mode", "anthropic")
+    monkeypatch.setattr(s, "ai_mode", "hosted")
     monkeypatch.setattr(s, "ai_api_key", "k")
     monkeypatch.setattr(s, "apk_review_hosted", False)
     stages = pipeline.plan("ios")

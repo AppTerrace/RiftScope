@@ -12,10 +12,13 @@ import ipaddress
 import os
 import socket
 import time
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
+from app.ai import catalog
 from app.ai.providers.anthropic import AnthropicProvider
 from app.ai.providers.base import (
+    MODEL_MODE_NAMES,
     MODEL_MODES,
     AiConfigError,
     AiDisabled,
@@ -29,6 +32,8 @@ from app.ai.providers.base import (
     Provider,
     ProviderError,
     ProviderInfo,
+    is_hosted,
+    mode_name,
 )
 from app.ai.providers.guard import Guarded
 from app.ai.providers.self_hosted import SelfHostedProvider
@@ -41,6 +46,7 @@ __all__ = [
     "Generation",
     "InvalidModelOutput",
     "MODEL_MODES",
+    "MODEL_MODE_NAMES",
     "ModelRefused",
     "ModelTimeout",
     "ModelTruncated",
@@ -50,10 +56,45 @@ __all__ = [
     "Guarded",
     "current_mode",
     "guarded",
+    "hosted_backend",
+    "hosted_key_in_environment",
+    "is_hosted",
     "leaves",
     "masks_pii",
+    "mode_name",
     "model_provider",
 ]
+
+# The backends the hosted mode can ask, by the name the model catalog
+# (app/ai/catalog.yaml: ``hosted.backend``) or RS_AI_HOSTED_BACKEND gives.
+# This table and the backend's own file are the only places a provider is
+# named: the mode is "hosted", whoever answers it.
+HOSTED_BACKENDS: dict[str, Callable[..., Provider]] = {
+    AnthropicProvider.backend: AnthropicProvider,
+}
+
+
+def hosted_backend(settings) -> Callable[..., Provider]:
+    """The backend the hosted mode asks on this installation."""
+    name = (getattr(settings, "ai_hosted_backend", None) or "").strip() or catalog.current().backend
+    found = HOSTED_BACKENDS.get(name)
+    if found is None:
+        raise AiConfigError(
+            f"there is no hosted backend named {name[:40]!r} in this build "
+            f"(it has: {', '.join(sorted(HOSTED_BACKENDS))})"
+        )
+    return found
+
+
+def hosted_key_in_environment(settings) -> bool:
+    """Whether the hosted backend's own environment variable holds a key
+    (beside RS_AI_API_KEY, which is the settings')."""
+    try:
+        backend = hosted_backend(settings)
+    except AiConfigError:
+        return False
+    variable = getattr(backend, "key_variable", "")
+    return bool(variable and os.environ.get(variable))
 
 
 def _raw_mode(settings) -> AiMode:
@@ -68,18 +109,18 @@ def current_mode(settings) -> AiMode:
     if not settings.ai_enabled:
         return AiMode.DISABLED
     mode = _raw_mode(settings)
-    if mode == AiMode.ANTHROPIC and settings.air_gapped:
+    if mode == AiMode.HOSTED and settings.air_gapped:
         raise AiConfigError(
-            "the hosted (anthropic) model requires outbound internet and is not "
+            "the hosted model requires outbound internet and is not "
             "allowed on an air-gapped deployment — use a self-hosted model or the "
             "built-in proposer"
         )
-    if mode == AiMode.ANTHROPIC and not (
-        settings.ai_api_key or os.environ.get("ANTHROPIC_API_KEY")
-    ):
+    if mode == AiMode.HOSTED:
+        hosted_backend(settings)  # a name this build has none of is said now
+    if mode == AiMode.HOSTED and not (settings.ai_api_key or hosted_key_in_environment(settings)):
         # Without one the SDK only fails when the first proposal is asked for,
         # and not as an error of its own that a caller would report.
-        raise AiConfigError("the hosted (anthropic) model requires RS_AI_API_KEY to be set")
+        raise AiConfigError("the hosted model requires RS_AI_API_KEY to be set")
     if mode == AiMode.SELF_HOSTED and not settings.ai_base_url:
         raise AiConfigError("self-hosted AI requires RS_AI_BASE_URL to be set")
     if mode == AiMode.SELF_HOSTED and settings.air_gapped:
@@ -133,7 +174,7 @@ def leaves(settings) -> bool:
         mode = current_mode(settings)
     except AiConfigError:
         return False
-    if mode == AiMode.ANTHROPIC:
+    if mode == AiMode.HOSTED:
         return True
     return mode == AiMode.SELF_HOSTED and bool(
         public_address_of(getattr(settings, "ai_base_url", "") or "")
@@ -164,8 +205,8 @@ def _backend(settings) -> Provider:
     mode = current_mode(settings)
     if mode == AiMode.SELF_HOSTED:
         return SelfHostedProvider(settings.ai_base_url, settings.ai_model, settings.ai_api_key)
-    if mode == AiMode.ANTHROPIC:
-        return AnthropicProvider(
+    if mode == AiMode.HOSTED:
+        return hosted_backend(settings)(
             settings.ai_api_key,
             settings.ai_model,
             fallback=bool(getattr(settings, "ai_provider_fallback", False)),

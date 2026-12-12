@@ -7,11 +7,13 @@ the hash-chained audit log. Nothing here sends scan traffic.
 
 from __future__ import annotations
 
+import hashlib
 import statistics
 import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -21,11 +23,12 @@ from sqlalchemy.orm import Session
 
 from app import audit, entitlements, triage
 from app import config as app_config
-from app.ai import boundary, levels, pricing, routing
+from app.ai import boundary, levels, pricing, prompt_versions, routing
 from app.ai import settings as ai_settings
 from app.ai.agents import Agent, AgentError, AgentInput, get_agent
 from app.ai.agents.remediation import RemediationAgent
 from app.ai.providers import (
+    MODEL_MODE_NAMES,
     MODEL_MODES,
     AiConfigError,
     AiDisabled,
@@ -34,8 +37,10 @@ from app.ai.providers import (
     ModelRefused,
     ProviderError,
     current_mode,
+    is_hosted,
     leaves,
     masks_pii,
+    mode_name,
     model_provider,
 )
 from app.ai.redaction import credential_scrubber, scrub_input, scrub_text
@@ -106,7 +111,7 @@ def status(settings: Settings | None = None, models_licensed: bool = True) -> di
     s = settings or get_settings()
     info: dict = {
         "enabled": s.ai_enabled,
-        "configured_mode": s.ai_mode,
+        "configured_mode": mode_name(s.ai_mode),
         "air_gapped": s.air_gapped,
         "redact_pii": s.ai_redact_pii,
         "base_url_set": bool(s.ai_base_url),
@@ -125,10 +130,10 @@ def status(settings: Settings | None = None, models_licensed: bool = True) -> di
             )
             return info
         info["mode"] = mode.value
-        info["offline"] = mode != AiMode.ANTHROPIC
+        info["offline"] = mode != AiMode.HOSTED
         if mode == AiMode.SELF_HOSTED:
             info["model_label"] = f"{s.ai_model} (self-hosted)"
-        elif mode == AiMode.ANTHROPIC:
+        elif mode == AiMode.HOSTED:
             info["model_label"] = f"{s.ai_model} (hosted)"
         else:
             info["model_label"] = _MODE_LABEL.get(mode, mode.value)
@@ -157,6 +162,60 @@ def _validated(agent: Agent, data: dict) -> dict:
         ) from e
 
 
+# The most of one text a proposal keeps of an exchange. Its digest is of the
+# whole, so a text that was cut can still be held against it by whoever has
+# the whole.
+MAX_EXCHANGE_CHARS = 200_000
+_NEXT_CALL = "\n\n───── call {n} of this proposal ─────\n\n"
+
+
+@dataclass
+class Exchange:
+    """What a model was sent for one proposal and what it answered, call by
+    call: the record a proposal keeps (``ai_proposals.prompt``, ``answer``,
+    ``prompt_sha256``). What was sent is the text after the step that masks
+    secrets and personal data (app/ai/providers/guard.py), never before it."""
+
+    sent: list[tuple[str, str]] = field(default_factory=list)
+    answers: list[str] = field(default_factory=list)
+
+    def add(self, sent: tuple[str, str], answer: str) -> None:
+        self.sent.append(sent)
+        self.answers.append(answer or "")
+
+    @staticmethod
+    def _joined(texts: list[str]) -> str:
+        out = texts[0] if texts else ""
+        for n, text in enumerate(texts[1:], start=2):
+            out += _NEXT_CALL.format(n=n) + text
+        if len(out) > MAX_EXCHANGE_CHARS:
+            out = (
+                out[:MAX_EXCHANGE_CHARS]
+                + f"\n\n(cut here: {len(out):,} characters in all; the digest is of the whole)"
+            )
+        return out
+
+    def prompt(self) -> str:
+        """The data part of each call (the rules before it are the prompt
+        version's: app/ai/prompt_versions.py)."""
+        return self._joined([user for _, user in self.sent])
+
+    def answer(self) -> str:
+        return self._joined(self.answers)
+
+    def sha256(self) -> str:
+        """The digest of the whole prompt: of ``system + "\\n" + user`` for
+        one call, as a director's decision has it; for several calls, of
+        their digests one to a line."""
+        if not self.sent:
+            return ""
+        each = [
+            hashlib.sha256((system + "\n" + user).encode()).hexdigest()
+            for system, user in self.sent
+        ]
+        return each[0] if len(each) == 1 else hashlib.sha256("\n".join(each).encode()).hexdigest()
+
+
 def _ask_model(
     agent: Agent,
     inp: AgentInput,
@@ -166,6 +225,7 @@ def _ask_model(
     deadline: float | None = None,
     *,
     bound: boundary.Boundary,
+    exchange: Exchange | None = None,
 ) -> tuple[dict, str, dict, int, str]:
     """Ask the model of ``role``'s seat (app/ai/routing.py) for each of the
     agent's batches and merge the validated answers. Returns (payload, model
@@ -219,6 +279,10 @@ def _ask_model(
                 fixed=len(head) if prompt.fixed else 0,
             )
             gen = asked.gen
+            if exchange is not None:
+                # Kept whether or not the answer fits: an answer in the wrong
+                # shape is the one somebody will want to read.
+                exchange.add(asked.sent, gen.raw_text)
             parts.append(_validated(agent, gen.data))
         except ProviderError as e:
             if not parts:
@@ -263,12 +327,44 @@ def _month_start(now: datetime | None = None) -> datetime:
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
 
-def month_spend(db: Session, settings: Settings) -> dict:
+def month_spend(db: Session, settings: Settings, project_id: uuid.UUID | None = None) -> dict:
     """What models were asked this calendar month (UTC), from what is stored:
     how many proposals a model answered, the tokens they took in and gave
     out, what that cost at each model's price (app/ai/pricing.py), by role
     and by seat — and how it stands against the month's caps, in tokens and
-    in money (0: none)."""
+    in money (0: none).
+
+    With ``project_id`` the answer also says how that one project stands
+    against the caps a project has (``project``), and ``reached`` is true
+    where either the installation's or the project's is used up."""
+    out = _spend(db, settings, None)
+    cap = int(getattr(settings, "ai_monthly_token_cap", 0) or 0)
+    cost_cap = float(getattr(settings, "ai_monthly_cost_cap", 0) or 0)
+    out["cap"], out["cost_cap"] = cap, cost_cap
+    out["reached"] = (bool(cap) and out["tokens"] >= cap) or (
+        bool(cost_cap) and out["cost"] >= cost_cap
+    )
+    own_cap = int(getattr(settings, "ai_project_monthly_token_cap", 0) or 0)
+    own_cost_cap = float(getattr(settings, "ai_project_monthly_cost_cap", 0) or 0)
+    out["project_cap"], out["project_cost_cap"] = own_cap, own_cost_cap
+    if project_id is not None and (own_cap or own_cost_cap):
+        own = _spend(db, settings, project_id)
+        used_up = (bool(own_cap) and own["tokens"] >= own_cap) or (
+            bool(own_cost_cap) and own["cost"] >= own_cost_cap
+        )
+        out["project"] = {
+            "tokens": own["tokens"],
+            "cost": own["cost"],
+            "cap": own_cap,
+            "cost_cap": own_cost_cap,
+            "reached": used_up,
+        }
+        out["reached"] = out["reached"] or used_up
+    return out
+
+
+def _spend(db: Session, settings: Settings, project_id: uuid.UUID | None) -> dict:
+    """The month's sum: the installation's, or one project's."""
     since = _month_start()
     tokens = 0
     cost = 0.0
@@ -289,10 +385,14 @@ def month_spend(db: Session, settings: Settings) -> dict:
         cost_by_role[role] += money
         cost_by_seat[seat or routing.Seat.PLANNING.value] += money
 
+    def of(model: Any) -> tuple[Any, ...]:
+        return (model.project_id == project_id,) if project_id is not None else ()
+
     rows = db.execute(
         select(AiProposal.agent, AiProposal.usage, AiProposal.model, AiProposal.seat).where(
             AiProposal.created_at >= since,
-            AiProposal.mode.in_([m.value for m in MODEL_MODES]),
+            AiProposal.mode.in_(sorted(MODEL_MODE_NAMES)),
+            *of(AiProposal),
         )
     ).all()
     for agent, usage, model, seat in rows:
@@ -300,44 +400,38 @@ def month_spend(db: Session, settings: Settings) -> dict:
     # …and what a run's director asked a model (app/ai/director.py).
     for usage, model, seat in db.execute(
         select(AiDecision.usage, AiDecision.model, AiDecision.seat).where(
-            AiDecision.created_at >= since, AiDecision.by == "model"
+            AiDecision.created_at >= since, AiDecision.by == "model", *of(AiDecision)
         )
     ):
         add("directs", seat or routing.Seat.RUN.value, model, usage)
     # …and what a run's composer asked one (app/ai/composer.py).
     for usage, model, seat in db.execute(
         select(AiStep.usage, AiStep.model, AiStep.seat).where(
-            AiStep.created_at >= since, AiStep.model != ""
+            AiStep.created_at >= since, AiStep.model != "", *of(AiStep)
         )
     ):
         add("writes", seat or routing.Seat.RUN.value, model, usage)
     # …and what read a design document (app/design/reader.py).
     from app.design import documents as design_documents
 
-    for role, seat, model, usage in design_documents.month_usage(db, since):
+    for role, seat, model, usage in design_documents.month_usage(db, since, project_id):
         add(role, seat, model, usage)
     # …and what answered a question asked in words (app/ai/ask).
     from app.ai.ask import service as ask_service
 
-    for role, seat, model, usage in ask_service.month_usage(db, since):
+    for role, seat, model, usage in ask_service.month_usage(db, since, project_id):
         add(role, seat, model, usage)
-    cap = int(getattr(settings, "ai_monthly_token_cap", 0) or 0)
-    cost_cap = float(getattr(settings, "ai_monthly_cost_cap", 0) or 0)
-    reached = (bool(cap) and tokens >= cap) or (bool(cost_cap) and cost >= cost_cap)
     return {
         "since": since,
         "proposals": len(rows),
         "tokens": tokens,
         "by_role": {k: v for k, v in by_role.items() if v},
-        "cap": cap,
         "cost": round(cost, 4),
         "cost_by_role": {k: round(v, 4) for k, v in cost_by_role.items() if v},
         "cost_by_seat": {k: round(v, 4) for k, v in cost_by_seat.items() if v},
-        "cost_cap": cost_cap,
         # Models that were asked and have no price: their tokens cost nothing
         # here, and the screen says so.
         "unpriced": sorted(unpriced),
-        "reached": reached,
     }
 
 
@@ -346,6 +440,19 @@ def cap_says(month: dict) -> str:
     carries ("" = it does not)."""
     if not month.get("reached"):
         return ""
+    own = month.get("project") or {}
+    if own.get("reached"):
+        if own.get("cost_cap") and own.get("cost", 0) >= own["cost_cap"]:
+            return (
+                f"this project's cap of US${own['cost_cap']:,.2f} a month is used up "
+                f"(US${own['cost']:,.2f} spent): the built-in form answers for this "
+                "project until the month ends"
+            )
+        return (
+            f"this project's token cap of {own.get('cap', 0):,} a month is used up "
+            f"({own.get('tokens', 0):,} spent): the built-in form answers for this "
+            "project until the month ends"
+        )
     cap, cost_cap = month.get("cap") or 0, month.get("cost_cap") or 0
     if cost_cap and month.get("cost", 0) >= cost_cap:
         return (
@@ -367,7 +474,7 @@ def _asked_this_hour(db: Session, user_id: uuid.UUID) -> int:
             .where(
                 AiProposal.created_by == user_id,
                 AiProposal.created_at >= since,
-                AiProposal.mode.in_([m.value for m in MODEL_MODES]),
+                AiProposal.mode.in_(sorted(MODEL_MODE_NAMES)),
             )
         )
         or 0
@@ -406,7 +513,7 @@ def model_answers(
     )
     if not answer.model:
         return level, answer
-    month = month_spend(db, settings)
+    month = month_spend(db, settings, project_id)
     if month["reached"]:
         return level, levels.Answer(False, cap_says(month))
     per_hour = int(getattr(settings, "ai_proposals_per_user_per_hour", 0) or 0)
@@ -489,8 +596,11 @@ def propose(
         if not answer.model:
             mode, note = AiMode.HEURISTIC, answer.why
     seat = ""
+    exchange = Exchange()
+    prompt_version = ""
     if mode in MODEL_MODES:
         role = role_for(db, agent_kind, subject_id)
+        prompt_version = prompt_versions.stamp(role)
         try:
             merged, model_name, usage, masked_in_prompt, seat = _ask_model(
                 agent,
@@ -502,6 +612,7 @@ def propose(
                 bound=boundary.Boundary(
                     scrub=scrubber, names=boundary.names_of(db, inp.project_id)
                 ),
+                exchange=exchange,
             )
         except ProviderError as e:
             # The prompt was sent, or tried: that a model was asked about this
@@ -536,6 +647,12 @@ def propose(
         level=level,
         note=note[:400],
         seat=seat,
+        # What the model was sent and what it answered, and which version of
+        # the agent's prompt asked ("" where the built-in form answered).
+        prompt=storable(exchange.prompt()),
+        answer=storable(exchange.answer()),
+        prompt_sha256=exchange.sha256(),
+        prompt_version=prompt_version,
         subject_state=subject_state,
         created_by=actor.id,
     )
@@ -555,6 +672,8 @@ def propose(
             "redaction": inp.redaction,
             **({"level": level} if level else {}),
             **({"built_in_because": note} if note else {}),
+            **({"prompt_version": prompt_version} if prompt_version else {}),
+            **({"prompt_sha256": exchange.sha256()} if exchange.sent else {}),
         },
     )
     db.commit()
@@ -823,7 +942,7 @@ def stats(
             if took is not None:
                 decision_minutes.append(took)
         masked += sum(_count(v) for v in (redaction or {}).values())
-        hosted += mode == AiMode.ANTHROPIC.value
+        hosted += is_hosted(mode)
         tokens_in += _count((usage or {}).get("input_tokens"))
         tokens_out += _count((usage or {}).get("output_tokens"))
 
@@ -926,7 +1045,7 @@ def oversight(db: Session, *, days: int, viewer: User | None = None) -> list[dic
                 "title": p.title,
                 "mode": p.mode,
                 "model": p.model,
-                "left_installation": p.mode == AiMode.ANTHROPIC.value,
+                "left_installation": is_hosted(p.mode),
                 "masked": sum(redaction.values()),
                 "masked_kinds": ", ".join(f"{k}: {v}" for k, v in sorted(redaction.items()) if v),
                 "requested_by": _person(p.creator),

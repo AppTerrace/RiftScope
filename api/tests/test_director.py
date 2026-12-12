@@ -193,7 +193,7 @@ def test_whatever_else_an_answer_holds_is_dropped(asked) -> None:
     # What is acted on is the order: the keys of a decision say nothing of the rest.
     assert set(decision.document()) == {
         "family", "tier", "by", "order", "chosen", "candidates", "why", "fell_back", "mode",
-        "model", "seat", "usage", "prompt", "prompt_sha256", "answer",
+        "model", "seat", "usage", "prompt", "prompt_sha256", "answer", "prompt_version",
     }  # fmt: skip
 
 
@@ -262,7 +262,7 @@ def test_a_scans_decisions_are_on_record_with_what_the_model_was_shown(
     import http.server
     import threading
 
-    from app.ai import service
+    from app.ai import prompt_versions, service
     from app.config import get_settings
     from app.enums import ScanIntensity, ScanProfile, ScanStatus, TestClass
     from app.models import AiDecision
@@ -319,11 +319,16 @@ def test_a_scans_decisions_are_on_record_with_what_the_model_was_shown(
     assert row.chosen == [1, 0] and row.why == "the cookie first" and row.candidates >= 2
     assert row.usage == {"input_tokens": 100, "output_tokens": 20}
     assert row.prompt and "label=places" in row.prompt and len(row.prompt_sha256) == 64
+    # Which version of the director's prompt asked, and whose scan it was.
+    assert row.prompt_version == prompt_versions.stamp("director")
+    assert row.prompt_version.startswith("1@") and row.triggered_by == scan.requested_by
     assert len(provider.calls) == 1
 
     # Whoever manages the system reads it; nobody else does.
     admin = login(make_user(Role.ADMIN))
     listed = admin.get(f"/api/ai/decisions?scan_id={scan.id}").json()
+    assert listed[0]["prompt_version"] == row.prompt_version
+    assert listed[0]["triggered_by"] == str(scan.requested_by)
     assert [d["why"] for d in listed] == ["the cookie first"] and listed[0]["prompt"]
     lead = login(make_user(Role.LEAD, email="lead-two@example.test"))
     assert lead.get(f"/api/ai/decisions?scan_id={scan.id}").status_code == 403

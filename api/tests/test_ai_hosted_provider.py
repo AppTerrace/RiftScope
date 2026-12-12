@@ -214,7 +214,7 @@ def test_any_other_error_is_the_calls_own(monkeypatch) -> None:
 def test_the_setting_decides_whether_the_fallback_is_asked_for(monkeypatch) -> None:
     cfg = types.SimpleNamespace(
         ai_enabled=True,
-        ai_mode="anthropic",
+        ai_mode="hosted",
         air_gapped=False,
         ai_api_key="k",
         ai_model="claude-opus-5-5",

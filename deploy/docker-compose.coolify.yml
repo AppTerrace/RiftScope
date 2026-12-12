@@ -69,12 +69,13 @@ services:
       RS_ADMIN_PASSWORD: "${SERVICE_PASSWORD_ADMIN}"
       RS_OFFLINE_DATA_DIR: /data/offline
       # AI layer: propose-only; defaults to the built-in offline proposer.
-      # RS_AI_MODE=anthropic is hosted Claude and needs RS_AI_API_KEY (set it
+      # RS_AI_MODE=hosted is a model at a provider outside and needs RS_AI_API_KEY (set it
       # in Coolify as a secret); self_hosted needs RS_AI_BASE_URL. A model
       # answers only where the license includes model-backed proposals.
       RS_AI_ENABLED: "true"
       RS_AI_MODE: "${RS_AI_MODE:-heuristic}"
-      RS_AI_MODEL: "${RS_AI_MODEL:-claude-opus-5-5}"
+      # Empty: the default of the model catalog (api/app/ai/catalog.yaml).
+      RS_AI_MODEL: "${RS_AI_MODEL:-}"
       RS_AI_API_KEY: "${RS_AI_API_KEY:-}"
       RS_AI_BASE_URL: "${RS_AI_BASE_URL:-}"
       # How much of the agents' work a model does (none, less, half, full),
@@ -86,6 +87,12 @@ services:
       RS_AI_READING_MODEL: "${RS_AI_READING_MODEL:-}"
       RS_AI_READING_BASE_URL: "${RS_AI_READING_BASE_URL:-}"
       RS_AI_READING_API_KEY: "${RS_AI_READING_API_KEY:-}"
+      RS_AI_RUN_BASE_URL: "${RS_AI_RUN_BASE_URL:-}"
+      RS_AI_RUN_API_KEY: "${RS_AI_RUN_API_KEY:-}"
+      RS_AI_PLANNING_BASE_URL: "${RS_AI_PLANNING_BASE_URL:-}"
+      RS_AI_PLANNING_API_KEY: "${RS_AI_PLANNING_API_KEY:-}"
+      RS_AI_PROJECT_MONTHLY_TOKEN_CAP: "${RS_AI_PROJECT_MONTHLY_TOKEN_CAP:-0}"
+      RS_AI_PROJECT_MONTHLY_COST_CAP: "${RS_AI_PROJECT_MONTHLY_COST_CAP:-0}"
       RS_AI_MONTHLY_COST_CAP: "${RS_AI_MONTHLY_COST_CAP:-0}"
       RS_AI_PROVIDER_FALLBACK: "${RS_AI_PROVIDER_FALLBACK:-true}"
       RS_AI_SECOND_TRY: "${RS_AI_SECOND_TRY:-false}"

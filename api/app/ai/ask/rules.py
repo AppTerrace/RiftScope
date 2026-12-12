@@ -96,6 +96,16 @@ def _no(state: str, says: str, **known: Any) -> Standing:
 
 
 def _cap_says(month: dict) -> str:
+    own = month.get("project") or {}
+    if own.get("reached"):
+        if own.get("cost_cap") and own.get("cost", 0) >= own["cost_cap"]:
+            spent = f"this project's cap of US${own['cost_cap']:,.2f} a month is used up"
+        else:
+            spent = f"this project's token cap of {own.get('cap', 0):,} a month is used up"
+        return (
+            f"{spent}: no question about this project is answered until the month ends "
+            "or the cap is raised"
+        )
     cap, cost_cap = month.get("cap") or 0, month.get("cost_cap") or 0
     if cost_cap and month.get("cost", 0) >= cost_cap:
         spent = f"the month's cap of US${cost_cap:,.2f} is used up"
@@ -136,11 +146,11 @@ def stand(db: Session, project: Project) -> Standing:
     if not answer.model:
         return _no(PROJECT_LEVEL, f"this project: {answer.why}", level=level.value, **known)
 
-    month = service.month_spend(db, settings)
+    month = service.month_spend(db, settings, project.id)
     if month["reached"]:
         return _no(CAP, _cap_says(month), level=level.value, **known)
 
-    leaves = mode == AiMode.ANTHROPIC or bool(public_address_of(at.settings.ai_base_url or ""))
+    leaves = mode == AiMode.HOSTED or bool(public_address_of(at.settings.ai_base_url or ""))
     return Standing(
         READY,
         level=level.value,

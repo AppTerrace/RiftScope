@@ -1183,6 +1183,10 @@ class AiStepOut(BaseModel):
     prompt: str = ""
     prompt_sha256: str = ""
     answer: str = ""
+    # Which version of the role's prompt asked ("" before versions were
+    # recorded), and the account that asked for the scan.
+    prompt_version: str = ""
+    triggered_by: _uuid.UUID | None = None
     created_at: datetime
 
 
@@ -1209,6 +1213,10 @@ class AiDecisionOut(BaseModel):
     prompt: str = ""
     prompt_sha256: str = ""
     answer: str = ""
+    # Which version of the role's prompt asked ("" before versions were
+    # recorded), and the account that asked for the scan.
+    prompt_version: str = ""
+    triggered_by: _uuid.UUID | None = None
     created_at: datetime
 
 
@@ -2934,7 +2942,7 @@ from app.ai.types import AgentKind, ProposalStatus  # noqa: E402
 
 class AiStatusOut(BaseModel):
     enabled: bool
-    mode: str  # heuristic | self_hosted | anthropic | disabled | misconfigured
+    mode: str  # heuristic | self_hosted | hosted | disabled | misconfigured
     configured_mode: str
     model_label: str
     offline: bool
@@ -2983,6 +2991,11 @@ class AiMonthOut(BaseModel):
     cost_cap: float = 0
     unpriced: list[str] = Field(default_factory=list)
     reached: bool = False
+    # The caps one project is held to in a month (0 = none), set on the
+    # server (RS_AI_PROJECT_MONTHLY_TOKEN_CAP, RS_AI_PROJECT_MONTHLY_COST_CAP):
+    # every project the same figure.
+    project_cap: int = 0
+    project_cost_cap: float = 0
 
 
 class AiSeatOut(BaseModel):
@@ -3052,6 +3065,12 @@ class AiSettingsOut(BaseModel):
     models_licensed: bool
     modes: list[AiModeChoiceOut]
     hosted_models: list[str]
+    # The backend the hosted mode asks (a provider's name, as data), the
+    # version of the model catalog in force (app/ai/catalog.yaml) and
+    # whether it is the installation's own file (RS_AI_CATALOG_FILE).
+    hosted_backend: str = ""
+    catalog_version: str = ""
+    catalog_own: bool = False
     # How much of the layer's work a model does (app/ai/levels.py), where the
     # choice comes from, the second model for the roles that read findings
     # ("" = the one model answers all), the month's token cap (0 = none), and
@@ -3114,7 +3133,9 @@ class AiModelsIn(BaseModel):
 
 class AiSettingsIn(BaseModel):
     # None: the mode and the model follow the server's environment again.
-    mode: Literal["heuristic", "anthropic", "self_hosted", "disabled"] | None = None
+    # "anthropic" is the hosted mode's older name: still taken, stored as
+    # "hosted".
+    mode: Literal["heuristic", "hosted", "anthropic", "self_hosted", "disabled"] | None = None
     model: str | None = Field(default=None, max_length=120)
     # Omit (or null) to keep the saved key. Write-only. Its length is checked
     # where it is saved (app/ai/settings.py), not here: a validation error
@@ -3164,6 +3185,25 @@ class AiApproveAndStartIn(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
+class AiExchangeOut(BaseModel):
+    """What a model was sent for one proposal and what it answered
+    (``GET /ai/proposals/{id}/exchange``). ``prompt`` is the text after the
+    step that masks secrets and personal data; ``prompt_sha256`` is the
+    digest of the whole prompt, the rules included. ``held`` false: the
+    built-in form answered, the proposal is older than this record, or the
+    AI log's retention period has emptied the texts (``removed``)."""
+
+    held: bool
+    removed: bool = False
+    prompt: str = ""
+    answer: str = ""
+    prompt_sha256: str = ""
+    prompt_version: str = ""
+    mode: str = ""
+    model: str = ""
+    seat: str = ""
+
+
 class AiProposalOut(BaseModel):
     id: _uuid.UUID
     agent: AgentKind
@@ -3175,10 +3215,18 @@ class AiProposalOut(BaseModel):
     summary: str
     proposed: dict
     rationale: str
+    # As modes are named today: a proposal stored before the hosted mode was
+    # renamed still says its older name, and is shown under the current one.
     mode: str
     model: str
     # Which seat's model answered (planning, run, reading); "" where none did.
     seat: str = ""
+    # The version of the agent's prompt in force when it was made
+    # (app/ai/prompt_versions.py; "" before versions were recorded), and
+    # whether what the model was shown and what it answered are still held
+    # (they are read at ``GET /ai/proposals/{id}/exchange``).
+    prompt_version: str = ""
+    has_exchange: bool = False
     # The AI level in force when it was made ("" before levels existed), and
     # why the built-in form answered where a model is configured ("" where a
     # model did, or none is).

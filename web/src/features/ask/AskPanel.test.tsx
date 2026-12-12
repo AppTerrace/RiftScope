@@ -164,7 +164,7 @@ describe("the Ask panel", () => {
   it("says when what the model reads leaves the installation and the design document is held back", async () => {
     serve((_m, path) =>
       path.startsWith("/ai/ask/status?")
-        ? { ...READY, mode: "anthropic", model: "hosted-model", leaves_installation: true, design_withheld: true }
+        ? { ...READY, mode: "hosted", model: "hosted-model", leaves_installation: true, design_withheld: true }
         : undefined,
     );
     expect(await screen.findByText("Leaves this installation")).toBeInTheDocument();

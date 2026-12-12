@@ -43,6 +43,7 @@ class Guarded(Provider):
         # How many things the last call masked, by kind (credential, email,
         # phone, name, …): for whoever records the call.
         self.last_hits: dict[str, int] = {}
+        self.last_sent: tuple[str, str] = ("", "")
 
     # What the backend says of itself is what a caller reads.
     @property
@@ -71,6 +72,10 @@ class Guarded(Provider):
         if fixed:
             more["fixed"] = fixed
         self.last_hits = dict(run.hits)
+        # What the backend is sent, as it is sent: a caller that keeps a
+        # record of the call (app/ai/service.py) keeps this, never what it
+        # handed in.
+        self.last_sent = (system, user)
         gen = self.inner.generate(system, user, **more)
         gen.data = run.restore(gen.data)
         gen.raw_text = run.restore(gen.raw_text)

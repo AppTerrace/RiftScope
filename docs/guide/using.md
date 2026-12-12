@@ -748,6 +748,21 @@ step first.
 how many values of each kind were masked. Stored evidence is not changed by
 any of this.
 
+**What is kept of a call.** A proposal a model answered keeps the text the
+model was sent, as it left this step, and the model's answer. The line under
+a proposal says which version of the agent's instructions asked (*Prompt
+version*); two answers with the same version were asked in the same words.
+An administrator can open **Show what the model was sent** on the proposal;
+each such read is written to the audit log. A scan's director and a model
+that writes requests keep the same for every call, with the account that
+asked for the scan. When the AI log's retention period has passed (Admin →
+Retention), the two texts are emptied and their digest stays.
+
+**A month's cap for a project.** Beside the installation's caps, the server
+can hold any one project to a number of tokens or a sum of money a month.
+A project that reaches it is answered by the built-in forms until the month
+ends, and a proposal made then says so.
+
 ## Asking a question
 
 On a project's page and on a target's, the **Ask** tab takes a question in

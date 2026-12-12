@@ -17,13 +17,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
-from app import entitlements, pentests
+from app import audit, entitlements, pentests
 from app.ai import service, subjects
 from app.ai import settings as ai_settings
 from app.ai.agents import REGISTRY, AgentError
 from app.ai.agents.remediation import GuideExists
 from app.ai.agents.rounds import RoundDesignerAgent
-from app.ai.providers import AiConfigError, AiDisabled, ProviderError
+from app.ai.providers import AiConfigError, AiDisabled, ProviderError, mode_name
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import get_settings
 from app.deps import DbSession, HumanOnly, client_ip, require
@@ -38,6 +38,7 @@ from app.schemas import (
     AiBatchIn,
     AiBatchOut,
     AiDecisionOut,
+    AiExchangeOut,
     AiLevelIn,
     AiModelsIn,
     AiOversightRowOut,
@@ -91,9 +92,11 @@ def _out(p: AiProposal) -> AiProposalOut:
         summary=p.summary,
         proposed=p.proposed,
         rationale=p.rationale,
-        mode=p.mode,
+        mode=mode_name(p.mode),
         model=p.model,
         seat=p.seat,
+        prompt_version=p.prompt_version or "",
+        has_exchange=bool(p.prompt_sha256),
         level=p.level or "",
         note=p.note or "",
         redaction=p.redaction,
@@ -394,6 +397,40 @@ def get_proposal(proposal_id: uuid.UUID, user: Proposer, db: DbSession) -> AiPro
     if proposal is None or not service.visible_to(db, proposal, user):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
     return _out(proposal)
+
+
+@router.get("/proposals/{proposal_id}/exchange", response_model=AiExchangeOut)
+def get_proposal_exchange(
+    proposal_id: uuid.UUID, user: SettingsManager, db: DbSession
+) -> AiExchangeOut:
+    """What the model was sent for this proposal and what it answered: read
+    by whoever may read a run's decisions and steps. The read is on record."""
+    proposal = service.get(db, proposal_id)
+    if proposal is None or not service.visible_to(db, proposal, user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+    prompt, answer = proposal.prompt or "", proposal.answer or ""
+    held = bool(prompt or answer)
+    audit.record(
+        db,
+        actor=user,
+        action="ai.exchange_read",
+        entity_type="ai_proposal",
+        entity_id=proposal.id,
+        project_id=proposal.project_id,
+        details={"held": held},
+    )
+    db.commit()
+    return AiExchangeOut(
+        held=held,
+        removed=bool(proposal.prompt_sha256) and not held,
+        prompt=prompt,
+        answer=answer,
+        prompt_sha256=proposal.prompt_sha256 or "",
+        prompt_version=proposal.prompt_version or "",
+        mode=mode_name(proposal.mode),
+        model=proposal.model,
+        seat=proposal.seat,
+    )
 
 
 @router.post(

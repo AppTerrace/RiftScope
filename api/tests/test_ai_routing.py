@@ -140,7 +140,7 @@ def test_the_planning_seat_is_given_longer_to_answer() -> None:
 
 def test_the_reading_seat_may_have_an_address_of_its_own() -> None:
     cfg = _cfg(
-        ai_mode="anthropic",
+        ai_mode="hosted",
         ai_api_key="hosted-key",
         ai_model="claude-opus-5-5",
         ai_reading_model="local-reader",
@@ -152,8 +152,8 @@ def test_the_reading_seat_may_have_an_address_of_its_own() -> None:
     # The hosted model's key is not sent to it.
     assert reading.settings.ai_api_key is None
     planning = routing.route(cfg, AgentKind.PLANNER.value)
-    assert (planning.settings.ai_mode, planning.settings.ai_api_key) == ("anthropic", "hosted-key")
-    assert cfg.ai_mode == "anthropic"  # the settings themselves are as they were
+    assert (planning.settings.ai_mode, planning.settings.ai_api_key) == ("hosted", "hosted-key")
+    assert cfg.ai_mode == "hosted"  # the settings themselves are as they were
 
 
 # ── a model that declines ────────────────────────────────────────────────────

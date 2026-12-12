@@ -60,7 +60,8 @@ CONDITIONS: tuple[tuple[str, str, bool], ...] = (
     ("full", "full", False),
     ("full-writes", "full", True),
 )
-MODEL_MODES = ("anthropic", "self_hosted")
+# ("anthropic" is the hosted mode's older name: an older RiftScope says it.)
+MODEL_MODES = ("hosted", "anthropic", "self_hosted")
 
 
 def summarize(paths: list[str]) -> dict[str, Any]:
@@ -178,7 +179,7 @@ def use_model(admin: riftscope.Api, args: argparse.Namespace, settings: dict) ->
     back afterwards (None: nothing was changed)."""
     if not args.model:
         return None
-    mode = "anthropic" if args.hosted else "self_hosted"
+    mode = "hosted" if args.hosted else "self_hosted"
     if mode == "self_hosted":
         if not (settings.get("environment") or {}).get("base_url_set"):
             raise SystemExit(

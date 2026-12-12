@@ -5,17 +5,19 @@
    shown whole. A proposal is a model's output: it is shown as text only. */
 import { useQuery } from "@tanstack/react-query";
 import { EyeOff } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 
 import { Badge, InfoTip, SeverityBadge, type Severity, Table, Tbody, Td, Th, Thead, Tooltip, Tr } from "@/components/ui";
 import { stamp } from "@/features/admin/when";
+import { useAuth } from "@/features/auth/useAuth";
 import { byFramework } from "@/features/findings/compliance";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { CATALOG_STATUS, DATA_SENSITIVITY, INPUT_TEST } from "@/lib/labels";
 import type { DataSensitivity, SpecDocumentDetail } from "@/lib/types";
-import type { AgentKind, AiProposal, NamedProposal } from "@/lib/types_ext";
+import type { AgentKind, AiExchange, AiProposal, NamedProposal } from "@/lib/types_ext";
 
+import { isHosted } from "./levels";
 import { plainFramework } from "./proposals";
 
 interface ProposedCodeFinding {
@@ -488,7 +490,7 @@ const isCode = (k: string) => k === "code_example" || k.endsWith("_vector");
 function Provenance({ proposal: p, asked, decided }: { proposal: NamedProposal; asked: boolean; decided: boolean }) {
   const masked = Object.values(p.redaction).reduce((a, b) => a + b, 0);
   const answered =
-    p.mode === "anthropic"
+    isHosted(p.mode)
       ? `a hosted model · ${p.model}`
       : p.mode === "self_hosted"
         ? `a self-hosted model · ${p.model}`
@@ -507,6 +509,16 @@ function Provenance({ proposal: p, asked, decided }: { proposal: NamedProposal; 
           <EyeOff className="size-3" aria-hidden /> {masked} value{masked === 1 ? "" : "s"} masked before the model
         </span>
       </Tooltip>
+    ),
+    p.prompt_version && (
+      <span key="prompt" className="inline-flex items-center gap-1">
+        Prompt version {p.prompt_version.split("@")[0] || "not recorded"}
+        <InfoTip label="About the prompt version">
+          The version of this agent&apos;s instructions when the model was asked, with the start of their
+          digest: <span className="font-mono">{p.prompt_version}</span>. Two answers with the same stamp were
+          asked in the same words.
+        </InfoTip>
+      </span>
     ),
     asked && (
       <span key="asked">
@@ -588,6 +600,62 @@ export function ProposalDetails({
         </dl>
       )}
       <Provenance proposal={p} asked={asked} decided={decided} />
+      <Exchange proposal={p} />
+    </div>
+  );
+}
+
+/** What the model was sent for this proposal and what it answered: fetched
+ *  when whoever manages the system asks for it, and each read is recorded. */
+function Exchange({ proposal: p }: { proposal: NamedProposal }) {
+  const { can } = useAuth();
+  const [open, setOpen] = useState(false);
+  const q = useQuery({
+    queryKey: ["ai-exchange", p.id],
+    queryFn: () => api<AiExchange>(`/ai/proposals/${p.id}/exchange`),
+    enabled: open,
+    staleTime: Infinity,
+  });
+  if (!p.has_exchange || !can("system:manage")) return null;
+  return (
+    <div className="text-xs">
+      <button
+        type="button"
+        className="text-fg-muted underline underline-offset-2 hover:text-fg"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {open ? "Hide what the model was sent" : "Show what the model was sent"}
+      </button>
+      {open && q.isPending && <p className="mt-1 text-fg-subtle">Loading…</p>}
+      {open && q.isError && <p className="mt-1 text-fg-subtle">It could not be read.</p>}
+      {open && q.data && !q.data.held && (
+        <p className="mt-1 text-fg-subtle">
+          {q.data.removed
+            ? "The texts were removed when the AI log's retention period passed. Their digest is kept: "
+            : "Nothing was recorded for this proposal. "}
+          {q.data.removed && <span className="font-mono">{q.data.prompt_sha256}</span>}
+        </p>
+      )}
+      {open && q.data?.held && (
+        <div className="mt-1 space-y-2">
+          <div>
+            <p className="text-fg-subtle">Sent, after secrets and personal data were masked</p>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-[var(--radius-md)] border border-border bg-bg-subtle p-2 font-mono">
+              {q.data.prompt}
+            </pre>
+          </div>
+          <div>
+            <p className="text-fg-subtle">Answered</p>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-[var(--radius-md)] border border-border bg-bg-subtle p-2 font-mono">
+              {q.data.answer}
+            </pre>
+          </div>
+          <p className="text-fg-subtle">
+            Digest of the whole prompt: <span className="font-mono">{q.data.prompt_sha256}</span>
+          </p>
+        </div>
+      )}
     </div>
   );
 }

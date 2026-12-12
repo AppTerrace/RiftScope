@@ -893,8 +893,8 @@ describe("ProjectDetailPage · depth of testing", () => {
 describe("ProjectDetailPage · how much AI a project uses", () => {
   const ai = (over: Record<string, unknown> = {}) => ({
     enabled: true,
-    mode: "anthropic",
-    configured_mode: "anthropic",
+    mode: "hosted",
+    configured_mode: "hosted",
     model_label: "claude-opus-5-5 (hosted)",
     offline: false,
     air_gapped: false,

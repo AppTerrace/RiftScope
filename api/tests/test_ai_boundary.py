@@ -146,7 +146,7 @@ def _cfg(**more) -> types.SimpleNamespace:
 # A hosted model for the rest, a reading seat inside the network.
 def _mixed(**more) -> types.SimpleNamespace:
     return _cfg(
-        ai_mode="anthropic",
+        ai_mode="hosted",
         ai_api_key="k",
         ai_model="claude-opus-5-5",
         ai_reading_model="reader-model",
@@ -180,7 +180,7 @@ def test_no_caller_is_handed_a_bare_backend(monkeypatch) -> None:
     inside = model_provider(_cfg())
     assert isinstance(inside, Guarded) and inside.info.model == "big"
     monkeypatch.setitem(sys.modules, "anthropic", _Fake())
-    hosted = model_provider(_cfg(ai_mode="anthropic", ai_api_key="k", ai_model="claude-opus-5-5"))
+    hosted = model_provider(_cfg(ai_mode="hosted", ai_api_key="k", ai_model="claude-opus-5-5"))
     assert isinstance(hosted, Guarded)
     # Wrapped once, however often it is asked for.
     assert guarded(inside, _cfg()) is inside
@@ -330,7 +330,7 @@ def test_personal_data_stays_in_only_for_a_model_inside_and_only_where_switched_
     assert "siti@" not in inner.sent[0].user and "555" not in inner.sent[0].user
     # Outside: whatever the switch says.
     for outside in (
-        _cfg(ai_mode="anthropic", ai_api_key="k", ai_redact_pii=False),
+        _cfg(ai_mode="hosted", ai_api_key="k", ai_redact_pii=False),
         _cfg(ai_base_url="https://8.8.8.8/v1", ai_redact_pii=False),
     ):
         assert leaves(outside)
@@ -573,7 +573,7 @@ def test_between_two_models_on_the_same_side_a_declined_request_moves_as_before(
     )
     assert asked.gen.model == "big"
     # Both outside: the request had left already.
-    cfg = _cfg(ai_mode="anthropic", ai_api_key="k", ai_model="big", ai_reading_model="small")
+    cfg = _cfg(ai_mode="hosted", ai_api_key="k", ai_model="big", ai_reading_model="small")
     small, big = Recorder(model="small", declines=True), Recorder(model="big")
     asked = routing.ask(
         cfg,

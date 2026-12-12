@@ -7,6 +7,35 @@ built before versions were released is in `README.md`, *Build phases*.
 ## Unreleased
 
 ### Added
+- **A model call's record says which prompt asked, and a proposal keeps
+  what the model was sent.** Every role that asks a model now has a prompt
+  version (`api/app/ai/prompt_versions.yaml`), and a test fails when a
+  prompt's text changes and its version does not. A proposal, a
+  director's decision and a composer's step store the version that asked,
+  with the start of the prompt's digest. A proposal a model answered also
+  stores what the model was sent, taken after secrets and personal data
+  were masked, and what it answered; whoever manages the system reads
+  them from the proposal (*Show what the model was sent*), and each read
+  is written to the audit log. A decision and a step now say whose scan
+  they were made in. The AI log's retention period (Admin → Retention)
+  empties the two texts when it has passed and leaves the proposal and
+  the digest. The upgrade adds columns to `ai_proposals`, `ai_decisions`
+  and `ai_steps` (migration 0091) and fills in nothing for what was stored
+  before: no version or text is invented for an older record. Storage
+  grows with model use until a retention period is set
+  (`docs/adr/0025-ai-layer-interface-and-records.md`).
+- **A month's cap for each project.** `RS_AI_PROJECT_MONTHLY_TOKEN_CAP`
+  and `RS_AI_PROJECT_MONTHLY_COST_CAP` (US dollars) hold any one project
+  to that figure in a calendar month. A project that reaches it is
+  answered by the built-in forms until the month ends, the proposal says
+  that the project's cap is the reason, and other projects go on. Every
+  project is held to the same figure, set on the server; the
+  installation's caps hold as before.
+- **Every seat can have a self-hosted address of its own.** Beside the
+  reading seat, the planning seat and the run seat can now be answered by
+  a self-hosted model at an address of their own
+  (`RS_AI_PLANNING_BASE_URL`, `RS_AI_RUN_BASE_URL`, each with its
+  `…_API_KEY`), whatever answers the other seats.
 - **A finding says which check filed it, and in which version.** Every
   check of the scan engine is being entered in a registry that ships with
   the release (`api/app/scanning/check_registry.yaml`), each with an id, a
@@ -627,6 +656,20 @@ built before versions were released is in `README.md`, *Build phases*.
   against are written in `docs/security/`.
 
 ### Changed
+- **The hosted AI mode is called `hosted`, and model names are data.** The
+  mode a hosted model runs under carried its provider's name. It is now
+  `hosted`: on Admin → AI settings ("Hosted model"), in the API and in
+  `RS_AI_MODE`. The older name `anthropic` is still read everywhere and
+  means the same, so an installation that says it runs as before; a
+  script that reads the mode from the API now reads `hosted`. Which
+  provider the hosted mode asks, the model a fresh installation starts on,
+  the models the settings screen suggests, the presets and the list prices
+  moved out of the code into one file, `api/app/ai/catalog.yaml`; an
+  installation can name a file of its own with `RS_AI_CATALOG_FILE`. The
+  settings screen shows the provider's name where it says to whom content
+  is sent. Proposals stored before the change keep the older name in the
+  database and are shown and counted as hosted. The prices were moved as
+  they stood and were not checked against the provider's list.
 - **An engine retest runs under the approval a scan runs under.** *Retest
   this check*, *Re-run this check* and the engine's part of a retest round
   send requests to the target, and used to start at one call of anybody

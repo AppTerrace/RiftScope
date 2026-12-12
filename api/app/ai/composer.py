@@ -50,7 +50,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.ai import boundary, levels, pricing, prompts, routing
+from app.ai import boundary, levels, pricing, prompt_versions, prompts, routing
 from app.ai.providers import (
     MODEL_MODES,
     AiConfigError,
@@ -136,6 +136,7 @@ class Record:
     prompt: str = ""
     prompt_sha256: str = ""
     answer: str = ""
+    prompt_version: str = ""  # app/ai/prompt_versions.py
 
     def document(self) -> dict[str, Any]:
         return {
@@ -158,6 +159,7 @@ class Record:
             "prompt": self.prompt,
             "prompt_sha256": self.prompt_sha256,
             "answer": self.answer,
+            "prompt_version": self.prompt_version,
         }
 
 
@@ -378,6 +380,7 @@ class Composer:
             system, user, prompts.fixed_of(PREAMBLE)
         )
         record.prompt = sent[1]
+        record.prompt_version = prompt_versions.stamp(role)
         record.prompt_sha256 = hashlib.sha256((sent[0] + "\n" + sent[1]).encode()).hexdigest()
         try:
             asked = routing.ask(
@@ -456,7 +459,7 @@ def for_run(
         settings = service.settings_for(db)
         level = service.level_for(db, settings, project.id)
         licensed = entitlements.current(db).has(entitlements.Feature.AI_MODELS)
-        cap = service.month_spend(db, settings)["reached"]
+        cap = service.month_spend(db, settings, project.id)["reached"]
     except Exception:  # the AI layer's trouble is never a scan's
         log.exception("the composer could not be set up: no model writes requests in this run")
         return Composer()

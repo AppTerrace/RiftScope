@@ -98,6 +98,10 @@ def system_blocks(system: str, fixed: int) -> Any:
 
 
 class AnthropicProvider(Provider):
+    # The name the model catalog and RS_AI_HOSTED_BACKEND know this backend
+    # by, and the environment variable its own SDK reads a key from.
+    backend = "anthropic"
+    key_variable = "ANTHROPIC_API_KEY"
     takes_effort = True
     takes = ("schema", "fixed")
 
@@ -106,7 +110,7 @@ class AnthropicProvider(Provider):
     ) -> None:
         self._api_key = api_key
         self._fallback = fallback
-        self.info = ProviderInfo(mode=AiMode.ANTHROPIC, model=model or DEFAULT_MODEL, offline=False)
+        self.info = ProviderInfo(mode=AiMode.HOSTED, model=model or DEFAULT_MODEL, offline=False)
 
     def check(self, timeout_s: int) -> str:
         """Look the model up with this key (the Models API): it answers whether
@@ -213,7 +217,7 @@ class AnthropicProvider(Provider):
             data=parse_json_object(text),
             raw_text=text,
             model=served,
-            mode=AiMode.ANTHROPIC,
+            mode=AiMode.HOSTED,
             usage=usage,
         )
 
@@ -300,7 +304,7 @@ class AnthropicProvider(Provider):
             text=text,
             calls=calls,
             model=served,
-            mode=AiMode.ANTHROPIC,
+            mode=AiMode.HOSTED,
             usage=usage,
             # Every block of the turn, thinking included, as it came.
             carry=content,

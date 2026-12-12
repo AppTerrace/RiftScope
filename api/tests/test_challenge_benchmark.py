@@ -611,10 +611,10 @@ def test_the_model_mode_needs_a_model_and_asks_before_a_hosted_one() -> None:
         challenges_run._model(Settings({"mode": "heuristic"}), hosted=False)  # type: ignore[arg-type]
     with pytest.raises(SystemExit, match="Full AI level"):
         challenges_run._model(Settings({"mode": "self_hosted", "level": "less"}), hosted=False)  # type: ignore[arg-type]
-    hosted = {"mode": "anthropic", "level": "full", "model": "m"}
+    hosted = {"mode": "hosted", "level": "full", "model": "m"}
     with pytest.raises(SystemExit, match="--hosted-model"):
         challenges_run._model(Settings(hosted), hosted=False)  # type: ignore[arg-type]
-    assert challenges_run._model(Settings(hosted), hosted=True) == "m (anthropic)"  # type: ignore[arg-type]
+    assert challenges_run._model(Settings(hosted), hosted=True) == "m (hosted)"  # type: ignore[arg-type]
     scripted = {"mode": "self_hosted", "level": "full", "model": "scripted"}
     assert "not a model" in challenges_run._model(Settings(scripted), hosted=False)  # type: ignore[arg-type]
 
@@ -679,9 +679,9 @@ def test_the_comparison_makes_its_model_the_installations_and_puts_it_back() -> 
     assert api.saved == [{"mode": "self_hosted", "model": "local"}]
     assert api.posted == ["/api/ai/settings/test"]
     assert back == {"mode": None}  # the environment's mode and model again
-    saved = {"mode": "anthropic", "model": "m", "mode_source": "saved", "environment": {}}
+    saved = {"mode": "hosted", "model": "m", "mode_source": "saved", "environment": {}}
     hosted = compare.use_model(_Settings(saved), args(hosted=True), saved)  # type: ignore[arg-type]
-    assert hosted == {"mode": "anthropic", "model": "m"}
+    assert hosted == {"mode": "hosted", "model": "m"}
     # A model the RiftScope cannot reach is not compared, and nothing stays changed.
     api = _Settings(env, test_ok=False)
     with pytest.raises(SystemExit, match="test of local failed: no answer"):

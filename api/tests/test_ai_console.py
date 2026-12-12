@@ -168,6 +168,8 @@ def test_stats_count_tokens_and_hosted_answers(
     s = c.get("/api/ai/stats").json()
     assert (s["input_tokens"], s["output_tokens"]) == (100, 20)
     assert (s["kept_local"], s["sent_hosted"]) == (1, 0)  # a self-hosted model is local
+    # (The hosted mode's older name, as a proposal stored before the rename
+    # says it: it counts as hosted all the same.)
     db.get(AiProposal, uuid.UUID(p["id"])).mode = "anthropic"
     db.commit()
     s = c.get("/api/ai/stats").json()

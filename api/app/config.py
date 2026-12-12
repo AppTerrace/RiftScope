@@ -4,6 +4,8 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.ai import catalog as ai_catalog
+
 # The environments that may run on development defaults (the built-in signing
 # key, the development vendor key). Every other value is treated as production.
 # The development vendor key. Its private half is deploy/dev-keys/vendor-dev-private.pem.
@@ -369,10 +371,17 @@ class Settings(BaseSettings):
     # "disabled"). Default mode is the built-in deterministic proposer, which
     # needs no external model and makes no network calls — a safe air-gapped
     # default. Switch to a self-hosted OpenAI-compatible endpoint for an
-    # offline model, or to hosted Claude on a connected install.
+    # offline model, or to a hosted model on a connected install.
     ai_enabled: bool = True
-    ai_mode: str = "heuristic"  # heuristic | self_hosted | anthropic | disabled
-    ai_model: str = "claude-opus-5-5"  # hosted model id, or the self-hosted served name
+    # heuristic | self_hosted | hosted | disabled. ("anthropic", the hosted
+    # mode's older name, is still read and means hosted.)
+    ai_mode: str = "heuristic"
+    # A hosted model's id, or the name a self-hosted endpoint serves. The
+    # default is the model catalog's (app/ai/catalog.yaml), which is data.
+    ai_model: str = Field(default_factory=ai_catalog.default_model)
+    # Which backend the hosted mode asks, where this build has more than
+    # one; unset, the model catalog's (``hosted.backend``).
+    ai_hosted_backend: str | None = None
     ai_base_url: str | None = None  # self-hosted OpenAI-compatible base, e.g. http://llm:8000/v1
     ai_api_key: str | None = None  # hosted key, or self-hosted key if required
     ai_timeout_s: int = 60  # one model call, its retries included
@@ -414,6 +423,14 @@ class Settings(BaseSettings):
     # ai_base_url it is the operator's, in the environment only.
     ai_reading_base_url: str | None = None
     ai_reading_api_key: str | None = None
+    # The same for the other two seats: a self-hosted, OpenAI-compatible
+    # address of its own for the run seat or the planning seat, whatever
+    # answers the rest. Unset, a seat is answered at the installation's one
+    # address (ai_base_url) or by the hosted model, as the mode says.
+    ai_run_base_url: str | None = None
+    ai_run_api_key: str | None = None
+    ai_planning_base_url: str | None = None
+    ai_planning_api_key: str | None = None
     # An administrator's changes to the role table: {role: {"seat": …,
     # "effort": …}}. Empty: every role sits where the table puts it.
     ai_roles: dict[str, dict[str, str]] = Field(default_factory=dict)
@@ -436,6 +453,13 @@ class Settings(BaseSettings):
     # models in a calendar month (UTC); 0 = no cap. When it is reached the
     # built-in form of each agent answers until the month ends.
     ai_monthly_token_cap: int = Field(default=0, ge=0)
+    # The same two caps for one project: the most tokens, and the most money
+    # (US dollars), models may spend on any one project in a calendar month
+    # (UTC); 0 = no cap. Each project is held to the same figure. When a
+    # project reaches it the built-in forms answer for that project until
+    # the month ends, and other projects go on.
+    ai_project_monthly_token_cap: int = Field(default=0, ge=0)
+    ai_project_monthly_cost_cap: float = Field(default=0.0, ge=0)
     # The most model-backed proposals one user (or one API token's user) may
     # ask for in an hour; 0 = no limit. A script in a loop is stopped here
     # before it is stopped by the bill.
@@ -507,6 +531,15 @@ class Settings(BaseSettings):
     max_concurrent_requests: int = Field(default=16, ge=1, le=32)
     request_queue_seconds: float = Field(default=10.0, ge=0.05, le=120.0)
 
+    @field_validator("ai_model", mode="before")
+    @classmethod
+    def _blank_model_is_the_catalogs(cls, v: object) -> object:
+        # A compose file passes an unset variable through as an empty string:
+        # the model is then the model catalog's default, as if it were unset.
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return ai_catalog.default_model()
+        return v
+
     @field_validator(
         "cookie_secure",
         "smtp_implicit_tls",
@@ -517,6 +550,11 @@ class Settings(BaseSettings):
         "ai_reading_model",
         "ai_reading_base_url",
         "ai_reading_api_key",
+        "ai_run_base_url",
+        "ai_run_api_key",
+        "ai_planning_base_url",
+        "ai_planning_api_key",
+        "ai_hosted_backend",
         "saml_idp_entity_id",
         "saml_idp_sso_url",
         "saml_idp_certificate",

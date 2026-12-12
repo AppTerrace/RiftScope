@@ -42,7 +42,7 @@ const AI_SETTINGS_KEY = ["ai-settings"];
 
 const MODES: { value: AiMode; label: string; aside: string }[] = [
   { value: "heuristic", label: "Built-in proposer", aside: "no model, nothing leaves this server" },
-  { value: "anthropic", label: "Claude, hosted", aside: "Anthropic's API, with your key" },
+  { value: "hosted", label: "Hosted model", aside: "a provider's API, with your key" },
   { value: "self_hosted", label: "Self-hosted model", aside: "an endpoint on your network" },
   { value: "disabled", label: "Off", aside: "no agent proposes" },
 ];
@@ -54,7 +54,7 @@ function answeredBy(s: AiSettings): string {
   const st = s.status;
   if (!st.enabled || st.mode === "disabled") return "No agent proposes";
   if (st.mode === "misconfigured") return st.error ?? "It cannot answer as it is set";
-  if (st.mode === "anthropic") return `${s.model}, hosted`;
+  if (st.mode === "hosted") return `${s.model}, hosted`;
   if (st.mode === "self_hosted") return `${s.model}, self-hosted`;
   return "Built-in proposer, on this server";
 }
@@ -223,8 +223,8 @@ function SettingsForm({ settings: s }: { settings: AiSettings }) {
     mutationFn: () =>
       change({
         mode,
-        model: mode === "anthropic" || mode === "self_hosted" ? model.trim() : null,
-        ...(mode === "anthropic" && apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+        model: mode === "hosted" || mode === "self_hosted" ? model.trim() : null,
+        ...(mode === "hosted" && apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       }),
     onSuccess: (d) => applied(d, "AI settings saved"),
   });
@@ -249,8 +249,8 @@ function SettingsForm({ settings: s }: { settings: AiSettings }) {
   const pick = (next: AiMode) => {
     setMode(next);
     // Each kind of model has its own names: start from the one this kind last had.
-    if (next === "anthropic") {
-      setModel(s.mode === "anthropic" ? s.model : (s.hosted_models[0] ?? ""));
+    if (next === "hosted") {
+      setModel(s.mode === "hosted" ? s.model : (s.hosted_models[0] ?? ""));
     } else if (next === "self_hosted") {
       setModel(
         s.mode === "self_hosted" ? s.model : s.environment.mode === "self_hosted" ? s.environment.model : "",
@@ -259,13 +259,13 @@ function SettingsForm({ settings: s }: { settings: AiSettings }) {
   };
   // A hosted model can be chosen without a key yet: the key is typed below.
   const blocked = (m: AiMode): string => {
-    if (m === "anthropic") return s.air_gapped ? "this installation is air-gapped" : "";
+    if (m === "hosted") return s.air_gapped ? "this installation is air-gapped" : "";
     if (m === "self_hosted") return s.environment.base_url_set ? "" : "no address is set on the server";
     return "";
   };
   const hasKey = s.has_saved_key || s.environment.has_key;
-  const needsKey = mode === "anthropic" && !hasKey && !apiKey.trim();
-  const needsModel = (mode === "anthropic" || mode === "self_hosted") && !model.trim();
+  const needsKey = mode === "hosted" && !hasKey && !apiKey.trim();
+  const needsModel = (mode === "hosted" || mode === "self_hosted") && !model.trim();
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!needsKey && !needsModel) save.mutate();
@@ -325,19 +325,20 @@ function SettingsForm({ settings: s }: { settings: AiSettings }) {
             })}
           </fieldset>
 
-          {mode === "anthropic" && (
+          {mode === "hosted" && (
             <>
               <p className="flex items-start gap-2 rounded-[var(--radius-md)] border-l-2 border-border-strong bg-bg-subtle px-3 py-2 text-sm text-fg">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden />
                 <span>
                   A hosted model is another party. What an agent is shown of a finding, a target&apos;s pages and
-                  forms, or an app&apos;s code is sent to Anthropic, with secrets masked first.
+                  forms, or an app&apos;s code is sent to the provider of the hosted model
+                  {s.hosted_backend ? ` (${s.hosted_backend})` : ""}, with secrets masked first.
                 </span>
               </p>
               <Field
                 id="ai-model"
                 label="Model"
-                tip="A Claude model id. The list suggests the current ones; any id can be typed, and Test connection says whether the key can use it."
+                tip="A model id of the hosted provider. The list suggests the ones in this installation's model catalog; any id can be typed, and Test connection says whether the key can use it."
                 error={needsModel ? "A model is needed" : null}
               >
                 <Input
@@ -358,8 +359,8 @@ function SettingsForm({ settings: s }: { settings: AiSettings }) {
               </datalist>
               <Field
                 id="ai-key"
-                label="Claude API key"
-                tip="A key from the Claude Console. It is stored encrypted on this server, sent only to Anthropic, and never shown again: this page shows its last four characters."
+                label="API key"
+                tip="A key from the hosted provider's console. It is stored encrypted on this server, sent only to that provider, and never shown again: this page shows its last four characters."
                 hint={
                   s.has_saved_key
                     ? `Saved, ends in ${s.key_hint}. Leave empty to keep it.`
@@ -417,7 +418,7 @@ function SettingsForm({ settings: s }: { settings: AiSettings }) {
                 Address and key: the server&apos;s
                 <InfoTip label="About the address">
                   The endpoint&apos;s address is <code>RS_AI_BASE_URL</code> and its key, where it asks for one, is{" "}
-                  <code>RS_AI_API_KEY</code>, both in the server&apos;s environment. The Claude key saved on this
+                  <code>RS_AI_API_KEY</code>, both in the server&apos;s environment. The hosted model&apos;s key saved on this
                   page is never sent to it.
                 </InfoTip>
               </p>
@@ -687,7 +688,7 @@ function ModelsPanel({ settings: s }: { settings: AiSettings }) {
   );
   const capNumber = cap.trim() === "" ? 0 : Number(cap);
   const badCap = !Number.isFinite(capNumber) || capNumber < 0;
-  const hosted = s.mode === "anthropic";
+  const hosted = s.mode === "hosted";
 
   const save = useMutation({
     mutationFn: () => {

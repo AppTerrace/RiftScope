@@ -323,7 +323,7 @@ def test_a_document_leaves_the_installation_only_where_the_project_says_so(
     monkeypatch, make_target, db
 ) -> None:
     target = make_target(ready=True)
-    hosted = _cfg(ai_mode="anthropic", ai_api_key="k", ai_model="claude-opus-5-5")
+    hosted = _cfg(ai_mode="hosted", ai_api_key="k", ai_model="claude-opus-5-5")
     monkeypatch.setattr(service, "get_settings", lambda: hosted)
     who = reader.who_reads(db, target.project_id)
     assert (who.by, who.leaves) == (reader.BUILT_IN, True)
@@ -338,7 +338,7 @@ def test_a_document_leaves_the_installation_only_where_the_project_says_so(
     target.project.allow_design_to_model = False
     db.commit()
     inside = _cfg(
-        ai_mode="anthropic",
+        ai_mode="hosted",
         ai_api_key="k",
         ai_model="claude-opus-5-5",
         ai_reading_base_url="http://10.0.0.9:8000/v1",
@@ -448,7 +448,7 @@ def test_without_a_model_the_built_in_reader_reads_and_says_nothing_of_why(
 def test_a_hosted_model_is_not_handed_a_document_the_project_keeps_in(
     model, make_user, login, make_target, db, permit
 ) -> None:
-    provider = model(ai_mode="anthropic", ai_api_key="k", ai_model="claude-opus-5-5")
+    provider = model(ai_mode="hosted", ai_api_key="k", ai_model="claude-opus-5-5")
     c = login(make_user(Role.LEAD))
     target = make_target(ready=True)
     permit(target.project, "design_to_model")  # the record allows it; the switch is still off

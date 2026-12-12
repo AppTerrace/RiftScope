@@ -51,7 +51,7 @@ import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.ai import boundary, levels, prompts, routing
+from app.ai import boundary, levels, prompt_versions, prompts, routing
 from app.ai.providers import (
     MODEL_MODES,
     AiConfigError,
@@ -130,6 +130,7 @@ class Decision:
     prompt: str = ""
     prompt_sha256: str = ""
     answer: str = ""
+    prompt_version: str = ""  # app/ai/prompt_versions.py
 
     def document(self) -> dict[str, Any]:
         return {
@@ -148,6 +149,7 @@ class Decision:
             "prompt": self.prompt,
             "prompt_sha256": self.prompt_sha256,
             "answer": self.answer,
+            "prompt_version": self.prompt_version,
         }
 
 
@@ -284,6 +286,7 @@ class Director:
         bound = boundary.with_mask(self._masked, boundary.Boundary(names=self._names))
         sent = boundary.Pass(bound, pii=masks_pii(at.settings)).call(system, user, fixed)
         decision.prompt = sent[1]
+        decision.prompt_version = prompt_versions.stamp(routing.DIRECTOR)
         decision.prompt_sha256 = hashlib.sha256((sent[0] + "\n" + sent[1]).encode()).hexdigest()
         try:
             asked = routing.ask(
@@ -345,7 +348,7 @@ def for_run(db: Any, project_id: Any, masked: Any = None) -> Director:
         settings = service.settings_for(db)
         level = service.level_for(db, settings, project_id)
         licensed = entitlements.current(db).has(entitlements.Feature.AI_MODELS)
-        cap = service.month_spend(db, settings)["reached"]
+        cap = service.month_spend(db, settings, project_id)["reached"]
     except Exception:  # the AI layer's trouble is never a scan's
         log.exception("the director could not be set up: the engine's own order stands")
         return Director()

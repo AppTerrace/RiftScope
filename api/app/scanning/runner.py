@@ -5129,6 +5129,9 @@ def _execute(
                 prompt=str(taken.get("prompt", "")),
                 prompt_sha256=str(taken.get("prompt_sha256", ""))[:64],
                 answer=str(taken.get("answer", "")),
+                prompt_version=str(taken.get("prompt_version", ""))[:40],
+                # Whose scan the model was asked in.
+                triggered_by=scan.requested_by,
             )
         )
     for position, decided in enumerate(outcome.decisions or []):
@@ -5152,6 +5155,8 @@ def _execute(
                 prompt=str(decided.get("prompt", "")),
                 prompt_sha256=str(decided.get("prompt_sha256", ""))[:64],
                 answer=str(decided.get("answer", "")),
+                prompt_version=str(decided.get("prompt_version", ""))[:40],
+                triggered_by=scan.requested_by,
             )
         )
     if outcome.facts:

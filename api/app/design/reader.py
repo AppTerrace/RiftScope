@@ -148,7 +148,7 @@ def leaves_installation(settings: Any) -> bool:
         mode = current_mode(at)
     except AiConfigError:
         return False
-    if mode == AiMode.ANTHROPIC:
+    if mode == AiMode.HOSTED:
         return True
     return mode == AiMode.SELF_HOSTED and bool(public_address_of(at.ai_base_url or ""))
 
@@ -170,7 +170,7 @@ def who_reads(db: Session, project_id: uuid.UUID) -> Who:
     level = service.level_for(db, settings, project_id)
     if level == levels.AiLevel.NONE:
         return Who(BUILT_IN, "the AI level is No AI")
-    month = service.month_spend(db, settings)
+    month = service.month_spend(db, settings, project_id)
     if month["reached"]:
         return Who(BUILT_IN, service.cap_says(month))
     leaves = leaves_installation(settings)
@@ -463,7 +463,8 @@ def read_document(sm: SessionFactory, document_id: uuid.UUID) -> str:
             document = db.get(DesignDocument, document_id)
             if document is None:
                 return FAILED
-            who = who_reads(db, document.project_id)
+            of_project = document.project_id
+            who = who_reads(db, of_project)
             settings = service.settings_for(db)
             scrubber = credential_scrubber(db, document.project_id)
             # The rules the boundary applies on the way out, applied here
@@ -501,7 +502,7 @@ def read_document(sm: SessionFactory, document_id: uuid.UUID) -> str:
                 if who.by == MODEL and start:
                     # The month's cap may have been reached by what was read
                     # so far: the rest is the built-in reader's.
-                    month = service.month_spend(db, settings)
+                    month = service.month_spend(db, settings, of_project)
                     if month["reached"]:
                         who = Who(BUILT_IN, service.cap_says(month), leaves=who.leaves)
                         document = db.get(DesignDocument, document_id)

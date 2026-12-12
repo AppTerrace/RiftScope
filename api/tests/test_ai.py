@@ -135,7 +135,7 @@ def test_mode_selection_and_airgap_guard() -> None:
     )
     # Hosted model on an air-gapped host is refused.
     try:
-        current_mode(_settings(ai_mode="anthropic", air_gapped=True))
+        current_mode(_settings(ai_mode="hosted", air_gapped=True))
         raise AssertionError("expected AiConfigError")
     except AiConfigError:
         pass
@@ -151,16 +151,16 @@ def test_the_hosted_model_needs_its_key(monkeypatch) -> None:
     """Without a key the SDK fails at the first proposal, with an error no
     caller reports; the configuration says so before anyone asks."""
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert current_mode(_settings(ai_mode="anthropic", ai_api_key="k")) == AiMode.ANTHROPIC
+    assert current_mode(_settings(ai_mode="hosted", ai_api_key="k")) == AiMode.HOSTED
     try:
-        current_mode(_settings(ai_mode="anthropic"))
+        current_mode(_settings(ai_mode="hosted"))
         raise AssertionError("expected AiConfigError")
     except AiConfigError as e:
         assert "RS_AI_API_KEY" in str(e)
-    assert service.status(_app_settings(ai_mode="anthropic"))["mode"] == "misconfigured"
+    assert service.status(_app_settings(ai_mode="hosted"))["mode"] == "misconfigured"
     # The SDK's own variable counts as a key.
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
-    assert current_mode(_settings(ai_mode="anthropic")) == AiMode.ANTHROPIC
+    assert current_mode(_settings(ai_mode="hosted")) == AiMode.HOSTED
 
 
 def _app_settings(**kw):
