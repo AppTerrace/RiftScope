@@ -1663,6 +1663,8 @@ class FindingMappingOut(BaseModel):
     origin: str
     basis: str = ""
     issued_at: str = ""
+    # An ATT&CK technique's name; "" for every other mapping.
+    title: str = ""
 
 
 class MappingMoveOut(BaseModel):

@@ -3,7 +3,7 @@
  "version": "1",
  "kind": "crosswalk",
  "standard": "How weakness identifiers are used (this product's own)",
- "source": "app/standards/riftscope_cwe_choices.json",
+ "source": "docs/adr/0021-standards-registry.md",
  "retrieved": "2026-12-11",
  "written_for": "5.0",
  "note": "What the CWE list leaves to the product that uses it. None of this is MITRE's.",

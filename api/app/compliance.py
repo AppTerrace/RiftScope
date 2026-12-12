@@ -564,6 +564,12 @@ def _short(ref: dict[str, str]) -> str:
     return control if control.startswith(short) else f"{short} {control}"
 
 
+def known_vulnerability_class() -> str:
+    """The class a known vulnerability in a component belongs to, whatever
+    its own weakness."""
+    return str(_classes().get("known_vulnerability_class") or "components")
+
+
 def topic_for(cwe: str, owasp_category: str, *, mobile: bool = False) -> Topic | None:
     """The weakness class a finding belongs to: by its CWE — as a mobile app
     reads it, for one — else by its OWASP Top 10 category. None when neither
@@ -601,7 +607,7 @@ def suggest(
             {"framework": f, "control": c, "reason": f"The finding is about {topic.why}."}
             for f, c in topic.refs(mobile=mobile, frameworks=frameworks)
         ]
-    known_class = str(_classes().get("known_vulnerability_class") or "components")
+    known_class = known_vulnerability_class()
     if has_cve and known_class in _by_key() and (topic is None or topic.key != known_class):
         components = _by_key()[known_class]
         refs += [

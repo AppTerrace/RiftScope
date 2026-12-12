@@ -32,6 +32,11 @@ vendored file, the CWE list among them (app/cwe.py). What is not versioned
 here is said there, not guessed: the feed does not say which EPSS model
 scored a CVE.
 
+The ATT&CK techniques a finding is mapped to (app/attack.py) are rows of the
+same kind: worked out from the finding's weakness by a crosswalk of ours,
+issued with the version of ATT&CK, and moved only when the finding is filed
+again. A finding may have several of one version.
+
 docs/adr/0014-traceability.md has the decision.
 """
 
@@ -43,15 +48,16 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
-from app import compliance, top10
+from app import attack, compliance, top10
 from app import cwe as cwe_list
 from app import standards_registry as registry
 from app.enums import TargetType
 from app.models import Finding, FindingMapping, Target
 
 TOP10, API_TOP10 = top10.TOP10, top10.API_TOP10
+ATTACK = attack.ATTACK
 CWE, CVSS, EPSS, WSTG = "cwe", "cvss", "epss", "owasp_wstg"
 # Held by the list, and not for classifying a vulnerability by its own word.
 _LISTED_BUT_NOT_ALLOWED = cwe_list.NOT_FOR_CLASSIFYING - {cwe_list.UNKNOWN}
@@ -119,6 +125,36 @@ def _lists(finding: Finding, api: bool) -> dict[tuple[str, str], tuple[str, str,
     return out
 
 
+def _techniques(finding: Finding) -> dict[tuple[str, str, str], tuple[str, str]]:
+    """The ATT&CK techniques of ``finding`` under today's crosswalk
+    (app/attack.py): ``{(standard, version, technique): (origin, basis)}``."""
+    read = attack.installed()
+    if read is None:
+        return {}
+    db = object_session(finding)
+    target = db.get(Target, finding.target_id) if db is not None else None
+    mobile = target is not None and target.type == TargetType.MOBILE_APP
+    found = attack.of_finding(finding.cwe, has_cve=bool(finding.cve), mobile=mobile)
+    return {(read.id, read.version, item): (attack.ORIGIN, basis) for item, basis in found.items()}
+
+
+def _derived(standard: str, version: str) -> bool:
+    """Whether a row of this standard is worked out from the finding's own
+    classification (a Top 10 list, ATT&CK) and not approved by a person."""
+    return (standard, version) in _keys() or standard == ATTACK
+
+
+def _wanted(finding: Finding, api: bool) -> dict[tuple[str, str, str], tuple[str, str]]:
+    """Every derived mapping of ``finding`` under today's tables:
+    ``{(standard, version, item): (origin, basis)}``."""
+    out = {
+        (standard, version, item): (origin, basis)
+        for (standard, version), (item, origin, basis) in _lists(finding, api).items()
+    }
+    out.update(_techniques(finding))
+    return out
+
+
 def _rows(db: Session, finding_id: uuid.UUID) -> list[FindingMapping]:
     return list(db.scalars(select(FindingMapping).where(FindingMapping.finding_id == finding_id)))
 
@@ -133,7 +169,7 @@ def issue(db: Session, finding: Finding, *, api: bool) -> None:
     db.flush()
     have = {(m.standard, m.version) for m in _rows(db, finding.id)}
     now = datetime.now(UTC)
-    for (standard, version), (item, origin, basis) in _lists(finding, api).items():
+    for (standard, version, item), (origin, basis) in _wanted(finding, api).items():
         if (standard, version) not in have:
             db.add(
                 FindingMapping(
@@ -154,25 +190,22 @@ def reissue(db: Session, finding: Finding, *, api: bool, dry_run: bool = False) 
     audit entry says it (``{"before": [...], "after": [...]}``), or ``None``
     where nothing did. The caller records it and commits."""
     db.flush()
-    rows = [m for m in _rows(db, finding.id) if (m.standard, m.version) in _keys()]
-    want = _lists(finding, api)
-    before = {(m.standard, m.version): m.item for m in rows}
-    after = {named: value[0] for named, value in want.items()}
+    rows = [m for m in _rows(db, finding.id) if _derived(m.standard, m.version)]
+    want = _wanted(finding, api)
+    before = {(m.standard, m.version, m.item) for m in rows}
+    after = set(want)
     if before == after:
         return None
-    moved = {
-        "before": _said((s, v, i) for (s, v), i in before.items()),
-        "after": _said((s, v, i) for (s, v), i in after.items()),
-    }
+    moved = {"before": _said(before), "after": _said(after)}
     if dry_run:
         return moved
     now = datetime.now(UTC)
     for m in rows:
-        if after.get((m.standard, m.version)) != m.item:
+        if (m.standard, m.version, m.item) not in after:
             db.delete(m)
     db.flush()
-    for (standard, version), (item, origin, basis) in want.items():
-        if before.get((standard, version)) != item:
+    for (standard, version, item), (origin, basis) in want.items():
+        if (standard, version, item) not in before:
             db.add(
                 FindingMapping(
                     finding_id=finding.id,
@@ -215,7 +248,7 @@ def set_controls(db: Session, finding: Finding, origin: str = APPROVED, basis: s
     that stays approved keeps the version it was approved under. ``basis``:
     what the person approved (a model's proposal, by its id)."""
     db.flush()
-    rows = [m for m in _rows(db, finding.id) if (m.standard, m.version) not in _keys()]
+    rows = [m for m in _rows(db, finding.id) if not _derived(m.standard, m.version)]
     wanted: dict[tuple[str, str], None] = {}
     for ref in finding.compliance if isinstance(finding.compliance, list) else []:
         if isinstance(ref, dict) and ref.get("framework") and ref.get("control"):
@@ -285,7 +318,7 @@ def listed(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> li
     """Every mapping of ``finding`` as an export carries it: the standard, the
     version, the item, where it came from and when it was issued."""
     kept = list(rows)
-    out = [
+    out: list[dict[str, str]] = [
         {
             "standard": m.standard,
             "version": m.version,
@@ -311,7 +344,45 @@ def listed(rows: Iterable[FindingMapping], finding: Finding, *, api: bool) -> li
                 finding.cwe, finding.owasp_category, api=api
             ).items()
         ]
+        out += [
+            {
+                "standard": standard,
+                "version": version,
+                "item": item,
+                "origin": COMPUTED,
+                "basis": basis,
+                "issued_at": "",
+            }
+            for (standard, version, item), (_origin, basis) in _techniques(finding).items()
+        ]
+    for m in out:
+        if m["standard"] == ATTACK:
+            # A technique is an identifier few read: its name goes with it.
+            m["title"] = _technique(m["version"], m["item"])["name"]
     return sorted(out, key=lambda m: (m["standard"], m["version"], m["item"]))
+
+
+def _technique(version: str, item: str) -> dict[str, Any]:
+    """A technique as the version it was issued under has it: its name and
+    its tactics by name. One that version no longer holds keeps its id."""
+    read = registry.find(ATTACK, version)
+    found = ((read.document.get("techniques") or {}).get(item) if read else None) or {}
+    tactics = (read.document.get("tactics") or {}) if read else {}
+    return {
+        "id": item,
+        "version": version,
+        "name": str(found.get("name") or ""),
+        "tactics": [
+            str((tactics.get(t) or {}).get("name") or t) for t in found.get("tactics") or []
+        ],
+    }
+
+
+def techniques(listed_rows: Iterable[dict[str, str]]) -> list[dict[str, Any]]:
+    """The ATT&CK techniques among a finding's mappings (as :func:`listed`
+    gives them), each with its name and tactics as the version it was issued
+    under has them; a technique that version no longer holds keeps its id."""
+    return [_technique(m["version"], m["item"]) for m in listed_rows if m["standard"] == ATTACK]
 
 
 # ── A report's manifest ──────────────────────────────────────────────────────
@@ -355,6 +426,22 @@ def _framework_entry(standard: str, version: str) -> dict[str, Any]:
     return entry
 
 
+def _attack_entry(version: str) -> dict[str, Any]:
+    read = registry.find(ATTACK, version)
+    if read is None:
+        # Issued under a version that is no longer installed.
+        return {"standard": ATTACK, "version": version, "title": f"MITRE ATT&CK v{version}"}
+    return {
+        "standard": read.id,
+        "version": read.version,
+        "title": read.title,
+        "source": read.published_at,
+        "retrieved": read.retrieved,
+        "file": read.file,
+        "sha256": read.sha256,
+    }
+
+
 def _ours(standard_id: str) -> dict[str, Any] | None:
     """One of our own files (a crosswalk), in its newest version, as a
     manifest names it."""
@@ -390,7 +477,12 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
     def entry(standard: str, version: str) -> dict[str, Any]:
         if (standard, version) not in entries:
             key = _keys().get((standard, version))
-            made = _list_entry(key) if key else _framework_entry(standard, version)
+            if key:
+                made = _list_entry(key)
+            elif standard == ATTACK:
+                made = _attack_entry(version)
+            else:
+                made = _framework_entry(standard, version)
             entries[(standard, version)] = {**made, "findings": 0, "computed": 0}
         return entries[(standard, version)]
 
@@ -428,6 +520,8 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
         out += [made for made in [_ours(top10.CHOICES)] if made]
     if used - {TOP10, API_TOP10}:
         out += [made for made in [_ours(compliance.CLASSES)] if made]
+    if ATTACK in used:
+        out += [made for made in [_ours(attack.CROSSWALK)] if made]
     for version, count in ratings.items():
         if count:
             out.append(

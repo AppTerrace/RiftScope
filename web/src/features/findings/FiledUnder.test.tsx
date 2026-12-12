@@ -48,11 +48,49 @@ describe("FiledUnder", () => {
     expect(screen.getByText(/A mapping stays as it was filed\./)).toBeInTheDocument();
   });
 
+  it("names an ATT&CK technique and says what such a mapping means", async () => {
+    const user = userEvent.setup();
+    render(
+      <FiledUnder
+        finding={{
+          mappings: [
+            mapping({}),
+            mapping({
+              standard: "mitre_attack",
+              version: "20.1",
+              item: "T1190",
+              origin: "ours",
+              basis: "class:code_injection",
+              title: "Exploit Public-Facing Application",
+            }),
+          ],
+          compliance: [],
+        }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "How this finding is mapped to standards" }));
+    expect(await screen.findByText(/MITRE ATT&CK 20\.1/)).toBeInTheDocument();
+    expect(screen.getByText(/Exploit Public-Facing Application/)).toBeInTheDocument();
+    expect(screen.getByText(/from its weakness class \(code injection\), by RiftScope's own table/)).toBeInTheDocument();
+    expect(screen.getByText(/It does not say that anyone did\./)).toBeInTheDocument();
+  });
+
+  it("says nothing of ATT&CK where no technique is mapped", async () => {
+    const user = userEvent.setup();
+    render(<FiledUnder finding={{ mappings: [mapping({})], compliance: [] }} />);
+    await user.click(screen.getByRole("button", { name: "How this finding is mapped to standards" }));
+    expect(await screen.findByText(/OWASP Top 10 2025/)).toBeInTheDocument();
+    expect(screen.queryByText(/It does not say that anyone did/)).toBeNull();
+  });
+
   it("says of a mapping that is not on record that it was worked out now", () => {
     expect(howFiled(mapping({ origin: "computed", issued_at: "" }))).toBe(
       "not on record: worked out now, from this release's tables",
     );
     expect(howFiled(mapping({ origin: "continued", basis: "A02:2021" }))).toBe("carried on from A02:2021");
+    expect(howFiled(mapping({ origin: "computed", basis: "class:xss", issued_at: "" }))).toBe(
+      "not on record: worked out now, from its weakness class (xss), by RiftScope's own table",
+    );
     expect(howFiled(mapping({ origin: "migration" }))).toBe("worked out at an upgrade, from that release's tables");
   });
 });

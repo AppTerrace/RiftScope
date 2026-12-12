@@ -40,11 +40,20 @@ PCI, ISO = compliance.PCI, compliance.ISO
 
 
 def _on_record(db, finding_id) -> list[tuple[str, str, str, str, str]]:
+    """The lists and controls a finding is on record under. Its ATT&CK
+    techniques are rows of the same table and are held in tests/test_attack.py."""
     db.expire_all()
     return [
         (m.standard, m.version, m.item, m.origin, m.basis)
         for m in mappings.of(db, [finding_id])[finding_id]
+        if m.standard != mappings.ATTACK
     ]
+
+
+def _lists(shown: list[dict]) -> list[dict]:
+    """A finding's mappings as an answer carries them, without its ATT&CK
+    techniques (tests/test_attack.py)."""
+    return [m for m in shown if m["standard"] != mappings.ATTACK]
 
 
 def _filed(db, target, title="SQL injection, shown", **over) -> Finding:
@@ -93,7 +102,7 @@ def test_a_finding_a_person_types_is_filed_under_the_lists_of_the_day(
     assert by_cwe.status_code == 201, by_cwe.text
     assert [
         (m["standard"], m["version"], m["item"], m["origin"], m["basis"])
-        for m in by_cwe.json()["mappings"]
+        for m in _lists(by_cwe.json()["mappings"])
     ] == [
         ("owasp_top10", "2021", "A03:2021", "cwe", "CWE-89"),
         ("owasp_top10", "2025", "A05:2025", "cwe", "CWE-89"),
@@ -245,7 +254,7 @@ def test_a_changed_table_moves_no_finding_and_no_report_until_a_person_asks(
     was = json.loads(client.get(f"/api/reports/{old['id']}/download").content)
     [was_f] = [f for f in was["findings"] if f["id"] == str(finding.id)]
     assert was_f["owasp"] == {"2021": "A03:2021", "2025": "A05:2025"}
-    assert [(m["version"], m["item"], m["origin"]) for m in was_f["mappings"]] == [
+    assert [(m["version"], m["item"], m["origin"]) for m in _lists(was_f["mappings"])] == [
         ("2021", "A03:2021", "filed"),
         ("2025", "A05:2025", "cwe"),
     ]
@@ -282,8 +291,18 @@ def test_a_changed_table_moves_no_finding_and_no_report_until_a_person_asks(
         {
             "id": str(finding.id),
             "title": "SQL injection, shown",
-            "before": ["owasp_top10 2021 A03:2021", "owasp_top10 2025 A05:2025"],
-            "after": ["owasp_top10 2021 A03:2021", "owasp_top10 2025 A04:2025"],
+            # Everything it is filed under by its classification, the
+            # ATT&CK technique too; only the 2025 category moves.
+            "before": [
+                "mitre_attack 20.1 T1190",
+                "owasp_top10 2021 A03:2021",
+                "owasp_top10 2025 A05:2025",
+            ],
+            "after": [
+                "mitre_attack 20.1 T1190",
+                "owasp_top10 2021 A03:2021",
+                "owasp_top10 2025 A04:2025",
+            ],
         }
     ]
     assert ("owasp_top10", "2025", "A05:2025", "cwe", "CWE-89") in _on_record(db, finding.id)
@@ -299,8 +318,8 @@ def test_a_changed_table_moves_no_finding_and_no_report_until_a_person_asks(
     assert ("owasp_top10", "2021", "A03:2021", "filed", "") in rows and len(rows) == 2
     [entry] = _entries(db, finding)
     assert entry.actor_id == lead.id and entry.details == {
-        "before": ["owasp_top10 2021 A03:2021", "owasp_top10 2025 A05:2025"],
-        "after": ["owasp_top10 2021 A03:2021", "owasp_top10 2025 A04:2025"],
+        "before": drift["moves"][0]["before"],
+        "after": drift["moves"][0]["after"],
         "why": "tables",
     }
     assert _entries(db, other) == []
@@ -354,15 +373,25 @@ def test_a_person_who_changes_the_weakness_files_the_finding_again(
 
     r = client.patch(f"/api/findings/{fid}/text", json={"cwe": "CWE-327"})
     assert r.status_code == 200, r.text
-    assert [(m["version"], m["item"], m["basis"]) for m in r.json()["mappings"]] == [
+    assert [(m["version"], m["item"], m["basis"]) for m in _lists(r.json()["mappings"])] == [
         ("2021", "A02:2021", "CWE-327"),
         ("2025", "A04:2025", "CWE-327"),
     ]
     entry = db.scalar(select(AuditLog).where(AuditLog.action == "finding.mappings"))
     assert entry.actor_id == tester.id and entry.entity_id == str(fid)
     assert entry.details == {
-        "before": ["owasp_top10 2021 A03:2021", "owasp_top10 2025 A05:2025"],
-        "after": ["owasp_top10 2021 A02:2021", "owasp_top10 2025 A04:2025"],
+        "before": [
+            "mitre_attack 20.1 T1190",
+            "owasp_top10 2021 A03:2021",
+            "owasp_top10 2025 A05:2025",
+        ],
+        # Its techniques follow its weakness, as its categories do.
+        "after": [
+            "mitre_attack 20.1 T1557",
+            "mitre_attack 20.1 T1689",
+            "owasp_top10 2021 A02:2021",
+            "owasp_top10 2025 A04:2025",
+        ],
         "why": "edit",
     }
 
@@ -510,7 +539,7 @@ def test_a_stored_report_says_which_standards_and_versions_it_used(
     data = json.loads(client.get(f"/api/reports/{made['id']}/download").content)
     assert data["standards"] == made["standards"]
     [f] = [f for f in data["findings"] if f["id"] == str(finding.id)]
-    assert [(m["standard"], m["version"], m["item"]) for m in f["mappings"]] == [
+    assert [(m["standard"], m["version"], m["item"]) for m in _lists(f["mappings"])] == [
         ("owasp_top10", "2021", "A03:2021"),
         ("owasp_top10", "2025", "A05:2025"),
     ]

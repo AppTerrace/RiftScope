@@ -1065,6 +1065,8 @@ def build_dataset(
         on_api = api_by_id.get(f.target_id, False)
         d["owasp"] = mappings.shown(issued[f.id], f, api=on_api)
         d["mappings"] = mappings.listed(issued[f.id], f, api=on_api)
+        # The ATT&CK techniques among them, named (app/attack.py).
+        d["attack"] = mappings.techniques(d["mappings"])
         # What stands behind it, who vouched for it, and — for a finding of
         # the body — why the report is held back from release, if it is
         # (app/signoff.py, app/reporting/release.py).

@@ -276,6 +276,18 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Skor sebagaimana diberikan umpan data; umpan tidak menyebutkan versi model "
         "yang menghitungnya.",
     },
+    "std.note.mitre_attack": {
+        "en": "What an adversary could do with the weakness that was found, by the "
+        "crosswalk named below. It does not say that anyone did.",
+        "id": "Apa yang dapat dilakukan penyerang dengan kelemahan yang ditemukan, menurut "
+        "tabel padanan yang disebut di bawah. Bukan pernyataan bahwa hal itu telah dilakukan.",
+    },
+    "std.note.riftscope_attack_crosswalk": {
+        "en": "From a class of weakness to ATT&CK techniques. MITRE publishes no such "
+        "table: this one is this product's own, with a reason for each entry.",
+        "id": "Dari kelas kelemahan ke teknik ATT&CK. MITRE tidak menerbitkan tabel "
+        "semacam itu: tabel ini milik produk ini sendiri, dengan alasan untuk tiap entri.",
+    },
     "std.note.riftscope_top10_choices": {
         "en": "Not OWASP's table: this product's own choices where the lists leave a "
         "question open, each with its reason. How a category of one edition is carried on "

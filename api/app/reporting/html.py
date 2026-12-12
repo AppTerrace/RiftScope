@@ -32,6 +32,7 @@ from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN, left_the_body
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.html_css import stylesheet
 from app.reporting.i18n import (
+    attack_text,
     closure_summary,
     confirmed_count,
     epss_text,
@@ -1612,6 +1613,9 @@ def _finding_detail(f: dict, lang: str) -> str:
         facts.append((t(lang, "fld.risk_until"), _fmt_dt(f["risk_accepted_until"]), False))
     if f["compliance_text"]:
         facts.append((t(lang, "fld.compliance"), f["compliance_text"], True))
+    if f.get("attack"):
+        # What an adversary could do with it (app/attack.py), not what was done.
+        facts.append((t(lang, "fld.attack"), attack_text(f["attack"]), False))
     facts_html = "".join(
         f'<div><div class="eb">{_e(k)}</div><div class="v{" mono" if mono else ""}">{_e(v)}</div></div>'
         for k, v, mono in facts

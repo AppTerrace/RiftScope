@@ -6,6 +6,7 @@ import { howFiled } from "./filed";
 const LIST: Record<string, string> = {
   owasp_top10: "OWASP Top 10",
   owasp_api_top10: "OWASP API Security Top 10",
+  mitre_attack: "MITRE ATT&CK",
 };
 
 /** The standards a finding is mapped to, each in the version it was filed
@@ -24,6 +25,7 @@ export function FiledUnder({ finding: f }: { finding: Pick<Finding, "mappings" |
             <span className="text-fg">
               {LIST[m.standard] ?? framework.get(m.standard) ?? m.standard}
               {m.version && ` ${m.version}`} · <span className="font-mono">{m.item}</span>
+              {m.title && ` ${m.title}`}
             </span>
             <span className="block text-fg-muted">
               {howFiled(m)}
@@ -32,6 +34,12 @@ export function FiledUnder({ finding: f }: { finding: Pick<Finding, "mappings" |
           </li>
         ))}
       </ul>
+      {mappings.some((m) => m.standard === "mitre_attack") && (
+        <p className="mt-2 text-xs text-fg-muted">
+          An ATT&CK technique says what an adversary could do with this weakness, by this product's own table from
+          weakness classes to techniques. It does not say that anyone did.
+        </p>
+      )}
       <p className="mt-2 text-xs text-fg-muted">
         A mapping stays as it was filed. A later release's tables do not move it until someone who releases reports
         files the project's findings again; the audit log then says what moved.

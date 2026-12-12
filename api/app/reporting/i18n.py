@@ -130,6 +130,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "fld.cwe": {"en": "CWE", "id": "CWE"},
     "fld.owasp": {"en": "OWASP", "id": "OWASP"},
+    "fld.attack": {
+        "en": "ATT&CK technique an adversary could use",
+        "id": "Teknik ATT&CK yang dapat dipakai penyerang",
+    },
     "fld.evidence": {"en": "Evidence (redacted)", "id": "Bukti (disunting)"},
     "fld.proof_request": {"en": "Request sent", "id": "Permintaan yang dikirim"},
     "fld.proof_answer": {"en": "Answer received", "id": "Jawaban yang diterima"},
@@ -1306,6 +1310,14 @@ def epss_percent(value: float) -> str:
     digits = 1 if pct >= 10 else 2 if pct >= 1 else 3
     factor = 10**digits
     return f"{math.floor(pct * factor + 1e-9) / factor:.{digits}f}%"
+
+
+def attack_text(techniques: list[dict]) -> str:
+    """A finding's ATT&CK techniques as one line: "T1190 Exploit
+    Public-Facing Application; T1059 Command and Scripting Interpreter"."""
+    return "; ".join(
+        " ".join(x for x in (tq["id"], tq.get("name") or "") if x) for tq in techniques
+    )
 
 
 def epss_text(f: dict, lang: str, fmt_date) -> str:

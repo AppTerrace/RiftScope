@@ -40,6 +40,7 @@ from app.reporting import firm_text
 from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN, left_the_body
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.i18n import (
+    attack_text,
     closure_summary,
     confirmed_count,
     epss_text,
@@ -1233,6 +1234,9 @@ def _ticket_facts(ctx: _Ctx, f: dict) -> None:
         wide.append((t(lang, "fld.epss"), epss_text(f, lang, _fmt_dt), False))
     if f.get("compliance_text"):
         wide.append((t(lang, "fld.compliance"), f["compliance_text"], True))
+    if f.get("attack"):
+        # What an adversary could do with it (app/attack.py), not what was done.
+        wide.append((t(lang, "fld.attack"), attack_text(f["attack"]), False))
     if f.get("cvss4_vector"):
         wide.append((t(lang, "fld.cvss"), f["cvss4_vector"], True))
     if f["trace"]:

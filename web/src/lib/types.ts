@@ -1245,6 +1245,8 @@ export interface FindingMapping {
   basis: string;
   /** ISO time; "" for one that is not on record. */
   issued_at: string;
+  /** An ATT&CK technique's name; absent or "" for every other mapping. */
+  title?: string;
 }
 
 /** One standard, in one version, that a stored report used. */

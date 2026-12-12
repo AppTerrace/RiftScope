@@ -22,6 +22,18 @@ built before versions were released is in `README.md`, *Build phases*.
   before. The digest a new report prints for each list changes, because
   each list file gained the three lines that name it
   (`docs/adr/0021-standards-registry.md`).
+- **Findings are mapped to MITRE ATT&CK techniques.** The product carries
+  ATT&CK Enterprise v20.1 (tactics and techniques by identifier and name)
+  and a table of its own from each class of weakness to the techniques an
+  adversary uses with it, with a reason and the sentence of MITRE's text
+  behind each entry; MITRE publishes no such table. A finding's techniques
+  are stored with the ATT&CK version when it is filed, shown behind the ⓘ
+  beside its categories, printed in the technical report, and named in the
+  report's list of standards. A mapping says what an adversary could do
+  with the weakness, not that anyone did. A finding filed before this
+  release gets its techniques when a scan sees it again, or when someone
+  who releases reports files the project's findings again
+  (`docs/adr/0021-standards-registry.md`, part 4).
 - **The CWE list is shipped, and a weakness is read against it.** The
   product now carries CWE List Version 5.0 as a data file (identifiers,
   names, status and MITRE's note on whether an entry may classify a
