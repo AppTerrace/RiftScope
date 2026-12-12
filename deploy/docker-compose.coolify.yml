@@ -157,6 +157,10 @@ services:
       # (docs/guide/install.md, Passwords). Nothing is fetched.
       RS_PASSWORD_CONTEXT_WORDS: "${RS_PASSWORD_CONTEXT_WORDS:-}"
       RS_PASSWORD_LIST_DIR: "${RS_PASSWORD_LIST_DIR:-/data/offline/password-lists}"
+      # A scanner for uploaded files, if you put one in this container
+      # (docs/guide/install.md, Scanning uploaded files). Empty: none.
+      RS_UPLOAD_SCAN_COMMAND: "${RS_UPLOAD_SCAN_COMMAND:-}"
+      RS_UPLOAD_SCAN_TIMEOUT_SECONDS: "${RS_UPLOAD_SCAN_TIMEOUT_SECONDS:-60}"
       RS_PASSWORD_LOGIN_ENABLED: "${RS_PASSWORD_LOGIN_ENABLED:-true}"
       # Email for notifications.
       RS_SMTP_HOST: "${RS_SMTP_HOST:-}"

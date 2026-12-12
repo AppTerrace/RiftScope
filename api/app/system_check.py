@@ -992,6 +992,44 @@ def one_firm(db: Session) -> Check:
     )
 
 
+def _upload_scan() -> Check:
+    """Whether uploaded files are passed to a scanner, and whether the one
+    configured can run (app/upload_scan.py). The command's arguments are not
+    shown, only its program."""
+    from app import upload_scan
+
+    label = "Upload scanning"
+    if not upload_scan.configured():
+        return Check(
+            "upload_scan",
+            label,
+            OFF,
+            "Not configured: uploaded files are not checked by a scanner. RiftScope ships "
+            "none and contacts none.",
+            "Optional. Put a scanner in the API's container and name its command in "
+            "RS_UPLOAD_SCAN_COMMAND (docs/guide/install.md, Scanning uploaded files).",
+        )
+    if found := upload_scan.problem():
+        return Check(
+            "upload_scan",
+            label,
+            PROBLEM,
+            f"{found}. Every upload is refused until this is put right.",
+            "Correct RS_UPLOAD_SCAN_COMMAND, or empty it to take uploads without a scanner "
+            "(docs/guide/install.md, Scanning uploaded files).",
+        )
+    program = upload_scan.arguments()[0]
+    limit = get_settings().upload_scan_timeout_seconds
+    return Check(
+        "upload_scan",
+        label,
+        OK,
+        f"Every uploaded file is passed to {program} before it is used, with {limit} "
+        "seconds for each. A file it reports, and a file it could not check, is refused. "
+        "Whether it finds what it should is not checked here: upload a test file.",
+    )
+
+
 def _scanner_keys(found: dict[str, Any], where: str, key: str) -> Check:
     """Whether a scanner could sign a session (it should not hold that key)."""
     label = "Scanner's keys"
@@ -1285,6 +1323,7 @@ def run(db: Session) -> dict[str, Any]:
         _second_factor(db),
         one_firm(db),
         _password_lists(),
+        _upload_scan(),
         _retention(db),
         _address(),
         _disk(),

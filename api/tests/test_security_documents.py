@@ -85,6 +85,17 @@ def test_every_setting_that_holds_a_key_or_a_secret_is_entered() -> None:
     )
 
 
+def test_a_setting_s_line_is_the_line_that_declares_it() -> None:
+    """A line number goes stale when lines are added above it. Where the
+    policy names a setting and the line of ``api/app/config.py`` it is
+    declared on, that line declares it."""
+    held = (ROOT / "api" / "app" / "config.py").read_text(encoding="utf-8").splitlines()
+    pairs = re.findall(r"`(\w+)` \(`api/app/config\.py:(\d+)`", _text(POLICY))
+    assert len(pairs) > 15
+    stale = [(name, number) for name, number in pairs if name not in held[int(number) - 1]]
+    assert not stale, f"docs/security/key-management.md: these lines moved: {stale}"
+
+
 def test_every_encrypted_column_is_entered() -> None:
     text = _text(POLICY)
     columns = [f"{model.__table__.name}.{column}" for model, column in key_rotation.STORED]

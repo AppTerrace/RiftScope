@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException, UploadFile, status
 
-from app import staging
+from app import staging, upload_scan
 from app.config import get_settings
 from app.models import User
 from app.rbac import Permission
@@ -38,8 +38,20 @@ def _too_large(message: str) -> HTTPException:
     return HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, message)
 
 
-async def read_bounded(file: UploadFile, limit: int, too_large: str) -> bytes:
-    """Read an upload into memory, raising 413 once it exceeds ``limit`` bytes."""
+async def read_bounded(
+    file: UploadFile,
+    limit: int,
+    too_large: str,
+    *,
+    what: str = "upload",
+    actor: User | None = None,
+) -> bytes:
+    """Read an upload into memory, raising 413 once it exceeds ``limit`` bytes.
+
+    Where the operator configured a scanner, the file is passed to it before
+    it is returned, and refused if it does not pass (app/upload_scan.py).
+    ``what`` names the kind of upload and ``actor`` who sent it, for the
+    entry a refusal leaves."""
     if file.size is not None and file.size > limit:
         raise _too_large(too_large)
     chunks: list[bytes] = []
@@ -52,7 +64,9 @@ async def read_bounded(file: UploadFile, limit: int, too_large: str) -> bytes:
         if total > limit:
             raise _too_large(too_large)
         chunks.append(chunk)
-    return b"".join(chunks)
+    data = b"".join(chunks)
+    await upload_scan.check_bytes(data, what=what, actor=actor)
+    return data
 
 
 async def spool_bounded(file: UploadFile, limit: int, too_large: str, suffix: str = "") -> str:
@@ -142,6 +156,7 @@ class Incoming:
     kind: UploadKind
     _file: UploadFile | None
     _staged: staging.StagedUpload | None
+    _actor: User | None = None
 
     @contextlib.asynccontextmanager
     async def on_disk(self, suffix: str = "") -> AsyncIterator[str]:
@@ -159,6 +174,8 @@ class Incoming:
         else:  # incoming() gives one of the two
             raise _upload_gone()
         try:
+            # Before anything reads it: the scanner, where one is configured.
+            await upload_scan.check_path(path, what=self.kind.name, actor=self._actor)
             yield path
         finally:
             with contextlib.suppress(OSError):
@@ -178,7 +195,7 @@ def incoming(
     names — one of the two. Nothing is read or used up yet: an upload refused
     after this (the analyser is busy, say) is still there to be named again."""
     if file is not None and upload_id is None:
-        return Incoming(clean_text(file.filename or "").strip()[:255], kind, file, None)
+        return Incoming(clean_text(file.filename or "").strip()[:255], kind, file, None, actor)
     if upload_id is None or file is not None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -193,4 +210,4 @@ def incoming(
             status.HTTP_409_CONFLICT,
             f"This upload is not finished: {staged.received} of {staged.size} bytes arrived",
         )
-    return Incoming(staged.filename, kind, None, staged)
+    return Incoming(staged.filename, kind, None, staged, actor)

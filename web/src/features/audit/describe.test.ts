@@ -159,6 +159,20 @@ describe("auditSentence", () => {
     );
   });
 
+  it("says a file the scanner reported, and a scanner that failed", () => {
+    const upload = { entity_type: "upload", entity_id: "ab".repeat(32), entity_name: "" };
+    expect(
+      sentenceText(
+        auditSentence(entry({ ...upload, action: "upload.scan_refused", details: { what: "attachment", size: 120, sha256: "ab".repeat(32), scanner_said: "FOUND" } })),
+      ),
+    ).toBe("Maya Okafor uploaded a file the scanner reported: it was refused (attachment)");
+    expect(
+      sentenceText(
+        auditSentence(entry({ entity_type: "upload_scanner", entity_id: "scanner", entity_name: "", action: "upload.scan_failed", details: { why: "status 2" } })),
+      ),
+    ).toBe("Maya Okafor could not upload: the scanner for uploaded files failed");
+  });
+
   it("says what was refused, and why", () => {
     const route = { entity_type: "route", entity_id: "POST /api/users", entity_name: "" };
     expect(

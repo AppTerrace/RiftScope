@@ -157,6 +157,12 @@ export function auditSentence(e: NamedAuditEntry): AuditSentence {
         d.which === "others" ? "ended their other sessions" : "ended one of their other sessions",
         typeof d.ended === "number" && d.ended > 1 ? ` (${d.ended})` : "",
       );
+    case "upload.scan_refused":
+      // The operator's scanner reported an uploaded file; nothing was stored.
+      return did("uploaded a file the scanner reported: it was refused", str(d.what) ? ` (${str(d.what)})` : "");
+    case "upload.scan_failed":
+      // Written once an hour for the same person; uploads are refused while the scanner fails.
+      return did("could not upload: the scanner for uploaded files failed");
     case "access.refused":
       // A request the role does not allow, or one only a signed-in person may make that came with an API token.
       // Written once an hour for the same account at the same route.

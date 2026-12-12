@@ -89,7 +89,11 @@ async def read(upload: UploadFile, caption: str, actor: User) -> FindingAttachme
     """An uploaded file as an attachment not yet tied to a finding: read
     within the cap, typed by its content, hashed."""
     data = await uploads.read_bounded(
-        upload, MAX_BYTES, f"File exceeds {MAX_BYTES // uploads.MB} MB"
+        upload,
+        MAX_BYTES,
+        f"File exceeds {MAX_BYTES // uploads.MB} MB",
+        what="attachment",
+        actor=actor,
     )
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded file is empty")

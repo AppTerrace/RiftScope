@@ -716,6 +716,58 @@ network, one image file. They differ from your own build in two ways.
   Load the file only when this prints `Verified:`. `deploy/README.md`, §2,
   has the whole sequence, with the check after loading.
 
+## Scanning uploaded files
+
+RiftScope ships no scanner for malware and contacts none. Files people
+upload (attachments to a finding, signed documents, specifications and
+design documents, a report logo, imported findings, apps, template
+archives, bundles) are checked for size and kind, stored in the database
+or in a private directory, and never run. They are handed back to whoever
+may read the finding or the project, so a file that carries malware for
+its reader's machine is stored and served like any other unless you
+configure a scanner.
+
+To have every upload checked first, put a scanner in the `api` container
+(an image built on the released one, or a mounted directory) and name its
+command:
+
+```bash
+RS_UPLOAD_SCAN_COMMAND=clamdscan --no-summary --fdpass {file}
+RS_UPLOAD_SCAN_TIMEOUT_SECONDS=60
+```
+
+- The command is written as you would type it and is run **without a
+  shell**: it is split into arguments once, so `|`, `;`, `$VAR` and
+  backticks mean nothing. `{file}` is replaced by the path of a temporary
+  file that holds the upload; without `{file}` the path is added at the
+  end. The name the sender gave the file is not passed.
+- The scanner answers with its exit status, as `clamscan` and `clamdscan`
+  do: **0** nothing found, the upload goes on; **1** something found, the
+  upload is refused; **anything else** the scanner failed.
+- **A scanner that fails refuses the upload.** That includes one that
+  cannot be started, one that runs longer than
+  `RS_UPLOAD_SCAN_TIMEOUT_SECONDS` (it is killed) and a command that
+  cannot be read. With a scanner configured, no file is taken that it did
+  not pass: a scanner that is down stops uploads until it is back or the
+  setting is emptied.
+- The scanner is started with `PATH`, a language and a temporary directory
+  and nothing else: it does not see the installation's keys. It runs as
+  the API's user and reads a file only that user can read; a scanner
+  daemon under another user needs the file handed over (`--fdpass` or
+  `--stream` for clamd).
+- A file the scanner reported is written to the audit log
+  (`upload.scan_refused`: who, what kind of upload, its size and SHA-256,
+  and what the scanner printed). A scanner that failed is written once an
+  hour for the same person (`upload.scan_failed`) and to the API's log
+  every time.
+
+**Admin → System check → Upload scanning** says whether a scanner is
+configured and whether its program can be found. It does not test what the
+scanner detects: upload the test file your scanner's vendor provides and
+see it refused. Signature updates are the scanner's and yours; RiftScope
+fetches nothing for it. A large app or archive can take a scanner longer
+than a minute: raise the time limit rather than leave such uploads refused.
+
 ## Personal data
 
 What the product does with data about people, and what it leaves to you.

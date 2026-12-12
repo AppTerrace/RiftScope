@@ -63,7 +63,7 @@ This installation does not sign SAML requests (`api/app/saml.py:548`) and takes 
 | Key identifiers | The first 12 hexadecimal characters (48 bits) of HMAC-SHA-256 of a label and the purpose, under the key. A label to find the right key with, not an integrity check | `api/app/keys.py:79` | **A** |
 | The audit log's chain | SHA-256 of the previous entry's hash and the entry's content in a canonical form | `api/app/audit.py:98`; `api/tests/test_audit.py` | **A** |
 | The pseudonym an erased account leaves in the audit log | HMAC-SHA-256 of the address under a key made from the data key | `api/app/audit.py:61` | **A** |
-| Digests of stored files, of a release's files and of a backup's files | SHA-256 | `api/app/attachments.py:94`, `api/app/documents.py:53`, `deploy/sign-release.sh:117`, `deploy/backup.sh:19` | **A** |
+| Digests of stored files, of a release's files, of a backup's files and of an upload the operator's scanner refused | SHA-256 | `api/app/attachments.py:98`, `api/app/documents.py:55`, `deploy/sign-release.sh:117`, `deploy/backup.sh:19`, `api/app/upload_scan.py:214` | **A** |
 | Fingerprints of public keys and certificates | SHA-256 | `api/app/installation_key.py:39`, `api/app/offline/signing.py:27`, `api/app/saml.py:572` | **A** |
 | Looking a password up in an imported list of breached passwords | SHA-1, because that is the form such lists are published in. A lookup key, declared as not for security to the library | `api/app/password_policy.py:220` | SHA-1: **L**; nothing is protected by it here |
 

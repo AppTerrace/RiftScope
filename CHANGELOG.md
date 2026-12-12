@@ -299,6 +299,16 @@ built before versions were released is in `README.md`, *Build phases*.
   secrets on the way to a model, which is then not shown the name it has
   to give to propose such a family; that is described in the document
   and not yet changed.
+- **Uploaded files can be passed to a scanner of yours.** RiftScope
+  ships no scanner for malware and contacts none; until now nothing looked
+  at what an uploaded file holds beyond its size and kind. With
+  `RS_UPLOAD_SCAN_COMMAND` set to the command of a scanner you put in the
+  API's container, every upload is handed to it first: a file it reports
+  is refused and written to the audit log, and so is every file while the
+  scanner fails, cannot be started or runs past its time limit. The
+  command is run without a shell and is not given the installation's
+  keys. Off unless you set it; **Admin → System check → Upload scanning**
+  says which (`docs/guide/install.md`, *Scanning uploaded files*).
 - **Every key and every algorithm, written down.**
   `docs/security/key-management.md` lists each key and secret of an
   installation: what it does, which service is given it, how it is

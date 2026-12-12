@@ -261,7 +261,9 @@ async def upload_spec(
         return spec_detail_out(spec)
     if file is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Send the spec as `file`")
-    data = await read_bounded(file, MAX_BYTES, "Spec exceeds 15 MB")
+    data = await read_bounded(
+        file, MAX_BYTES, "Spec exceeds 15 MB", what="specification", actor=actor
+    )
     content_type = (file.content_type or "").split(";")[0].strip().lower()
     # Parsing is work, and what is parsed is whatever was uploaded: off the
     # event loop, where a slow document would hold up every other request —

@@ -204,7 +204,11 @@ async def upload(
     again."""
     target = get_target_or_404(db, actor, target_id)
     data = await read_bounded(
-        file, documents.MAX_BYTES, f"Document exceeds {documents.MAX_BYTES // (1024 * 1024)} MB"
+        file,
+        documents.MAX_BYTES,
+        f"Document exceeds {documents.MAX_BYTES // (1024 * 1024)} MB",
+        what="design document",
+        actor=actor,
     )
     content_type = (file.content_type or "").split(";")[0].strip().lower()
     # Parsing is work, and what is parsed is whatever was uploaded: off the

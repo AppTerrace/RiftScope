@@ -99,6 +99,15 @@ class Settings(BaseSettings):
     # one an administrator typed or reset) is refused at sign-in when it was
     # not used within this many hours (app/temporary_passwords.py).
     temporary_password_hours: int = Field(default=72, ge=1, le=24 * 90)
+    # A scanner for uploaded files (app/upload_scan.py): a command the
+    # operator provides, written as it would be typed, with ``{file}`` where
+    # the file's path goes (or the path is added at the end). It is run with
+    # no shell, on every uploaded file, and a file it does not pass is
+    # refused. Empty: no scanner, uploads are taken as they are. RiftScope
+    # ships no scanner and contacts none.
+    upload_scan_command: str = ""
+    # How long one run may take before it is killed and the upload refused.
+    upload_scan_timeout_seconds: int = Field(default=60, ge=1, le=3600)
     max_failed_logins: int = 10
     lockout_minutes: int = 15
     # Failed sign-ins from one client address (whatever accounts they named,
