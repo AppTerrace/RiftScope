@@ -134,6 +134,12 @@ else
         echo "${summary[-1]}"
     done
     echo "      (the suite took $((SECONDS - began))s)"
+    # The AI evaluation's release gate (docs/ai-evaluation.md): the scripted
+    # stand-in is asked every golden case and every planted injection text,
+    # and the run is held against the stored baseline. A few seconds, no
+    # network, no database, no model. It is not a `run:` line of the
+    # workflow: there the same is run by the suite (tests/test_ai_evals_gate.py).
+    step "api: AI evaluation (scripted stand-in)" "$root/api" uv run python -m app.ai.evals gate
     if [ "$web" = 1 ]; then
         step "web: install" "$root/web" pnpm install --frozen-lockfile
         step "web: eslint" "$root/web" pnpm lint
