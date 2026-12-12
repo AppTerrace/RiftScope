@@ -228,7 +228,11 @@ def read_note(kind: str, token: str, *, require: tuple[str, ...] = ()) -> dict[s
     named = header.get("kid")
     held = session_keys()
     if named is not None:
-        held = [k for k in held if hmac.compare_digest(k.id, str(named))]
+        # The sender's text, compared as bytes: characters no key identifier
+        # has are a mismatch like any other, not an error (compare_digest
+        # takes no text that is not ASCII).
+        wanted = str(named).encode("utf-8", "backslashreplace")
+        held = [k for k in held if hmac.compare_digest(k.id.encode(), wanted)]
     refused: jwt.PyJWTError = jwt.InvalidKeyError("signed with a key this installation lacks")
     for key in held:
         try:

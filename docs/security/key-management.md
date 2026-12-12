@@ -10,13 +10,13 @@ Every key and secret RiftScope uses: what it is for, who makes it, where it live
 
 | Rule | Held by |
 |---|---|
-| One key for each purpose: signing sessions, encrypting stored secrets, signing callback tokens | `api/app/keys.py:50`; outside development the API does not start while two of the three are equal (`api/app/keys.py:280`, `api/app/main.py:90`) |
-| A process is given only the keys its work needs | The scanner is started without the session key (`compose.yaml:237`) and the system check reports one that holds it (`api/app/keys.py:312`); the callback listener does not start if it finds the session key or the data key in its environment (`api/app/keys.py:319`, `api/app/oast/listener.py:246`) |
-| No key is a placeholder or short | A value that begins `change-me`, a value that begins `dev-` outside development, and a value of fewer than 32 characters are refused at start (`api/app/config.py:23`, `api/app/config.py:639`, `api/app/keys.py:252`, `api/app/main.py:88`) |
+| One key for each purpose: signing sessions, encrypting stored secrets, signing callback tokens | `api/app/keys.py:50`; outside development the API does not start while two of the three are equal (`api/app/keys.py:284`, `api/app/main.py:90`) |
+| A process is given only the keys its work needs | The scanner is started without the session key (`compose.yaml:237`) and the system check reports one that holds it (`api/app/keys.py:316`); the callback listener does not start if it finds the session key or the data key in its environment (`api/app/keys.py:323`, `api/app/oast/listener.py:246`) |
+| No key is a placeholder or short | A value that begins `change-me`, a value that begins `dev-` outside development, and a value of fewer than 32 characters are refused at start (`api/app/config.py:23`, `api/app/config.py:639`, `api/app/keys.py:256`, `api/app/main.py:88`) |
 | No key or secret is in the repository or in an image | `tools/secret_scan.py`, `api/tests/test_secret_scan.py`; `.env` and `deploy/tls/` are not tracked and not copied into an image (`.gitignore:1`, `.gitignore:27`, `.dockerignore:14`, `.dockerignore:19`). The one tracked private key is the development vendor key, which a released build refuses (section 4) |
 | Whatever is signed or encrypted names its key | Twelve characters made from the key by HMAC-SHA-256, which do not help to find it (`api/app/keys.py:79`); a session carries it as `kid`, a stored secret and a stored piece of evidence as a prefix (`api/app/crypto.py:75`, `api/app/atrest.py:125`) |
 | A key can be replaced without losing what is under it | Earlier keys are listed and still read; one command writes everything again under the current key and records that it did (`api/app/key_rotation.py:106`, `api/app/key_rotation.py:137`, `api/app/key_rotation.py:211`) |
-| An administrator can see which keys are in use | **Admin → System check → Keys** (`api/app/system_check.py:668`) and `python -m app.keys status` (`api/app/keys.py:357`), by identifier, never by value |
+| An administrator can see which keys are in use | **Admin → System check → Keys** (`api/app/system_check.py:668`) and `python -m app.keys status` (`api/app/keys.py:361`), by identifier, never by value |
 
 ## 2. The keys and secrets of an installation
 

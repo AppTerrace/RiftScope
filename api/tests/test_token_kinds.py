@@ -273,3 +273,23 @@ def test_a_session_token_must_name_its_account_version_and_record(session) -> No
         security.session_issued_at(keys.sign_note(keys.SECOND_STEP_NOTE, {"sub": "x", **_times()}))
         is None
     )
+
+
+def test_a_key_identifier_none_of_ours_has_is_refused_whatever_its_characters() -> None:
+    """``kid`` is the sender's text. One that no held key has is a key this
+    installation lacks, whatever it is made of: characters outside ASCII
+    included, which the comparison of identifiers once raised on. Every
+    reader then refuses the note, the SAML request's too, which takes only
+    the library's refusals."""
+    state_cookie = get_settings().cookie_name(saml.STATE_COOKIE)
+    for kid in ("é", "\ud800", "k" * 12):
+        for kind in KINDS:
+            claims = {"sub": "x", "rid": "r", "aud": keys.note_audience(kind), **_times()}
+            forged = _signed(claims, typ=keys.note_type(kind), kid=kid)
+            with pytest.raises(jwt.InvalidKeyError):
+                keys.read_note(kind, forged)
+            if kind == keys.SAML_REQUEST_NOTE:
+                assert saml.read_state(_with_cookie(state_cookie, forged)) is None
+            if kind == keys.SESSION_NOTE:
+                assert security.decode_session_token(forged) is None
+                assert _answer(forged) == 401
