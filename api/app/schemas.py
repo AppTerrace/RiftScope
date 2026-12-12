@@ -1640,24 +1640,44 @@ class AlsoReportedOut(BaseModel):
     at: str = ""
 
 
+class FindingEpssNowOut(BaseModel):
+    """What the vulnerability feed in use says of the finding's CVEs today,
+    given only where that is not what the finding keeps."""
+
+    # The CVE scored: the highest of those the finding names.
+    cve: str
+    score: float
+    percentile: float
+    scored_on: date | None = None
+    model_version: str = ""
+
+
 class FindingEpssOut(BaseModel):
-    """EPSS (FIRST) for a finding that names a CVE, as the vulnerability feed in
-    use carries it (app/scanning/cve_feed.py). ``known`` is False when the feed
-    scores none of its CVEs, or there is no feed: "not known", not zero."""
+    """EPSS (FIRST) for a finding that names a CVE: the score the finding
+    keeps, as it stood when the finding was last stored (app/exploitation.py).
+    ``known`` is False when it keeps none — no feed scored its CVEs then:
+    "not known", not zero."""
 
     known: bool
-    # The CVE scored: the highest of those the finding names.
+    # The CVE scored, where the finding names one. "" where it names several:
+    # the score is the highest of theirs.
     cve: str = ""
     # The probability of exploitation activity in the next 30 days, 0 to 1.
     score: float | None = None
     # The share of all scored CVEs at or below it, 0 to 1.
     percentile: float | None = None
-    # The day EPSS made the score, and how many days ago that was.
+    # The day of the scores it came from ("as of"), and how many days ago
+    # that was.
     scored_on: date | None = None
+    # The version of the EPSS model that made it ("v2026.06.15").
+    model_version: str = ""
     age_days: int | None = None
-    # Older than EPSS_STALE_DAYS: the feed in use has not been updated since.
+    # Older than EPSS_STALE_DAYS.
     stale: bool = False
     stale_after_days: int = 30
+    # The feed in use today, where it says something else; None where it says
+    # the same or nothing.
+    now: FindingEpssNowOut | None = None
 
 
 class FindingMappingOut(BaseModel):
@@ -1726,6 +1746,9 @@ class FindingOut(BaseModel):
     confidence: Confidence
     cvss_vector: str
     cvss_score: float
+    # The CVSS version ``cvss_vector`` is written in ("3.1", "3.0", "2.0",
+    # "4.0"), as the vector declares it; "" with no vector.
+    cvss_version: str = ""
     owasp_category: str
     # Its category of the Top 10 of 2021 and of 2025, and — on a target that
     # is an API — of the API Security Top 10 of 2023 (app/top10.py): worked
@@ -1763,11 +1786,17 @@ class FindingOut(BaseModel):
     priority: Priority | None
     # One of its CVEs is known to be exploited: why the priority is a band higher.
     known_exploited: bool = False
+    # Where the feed carried CISA's catalogue: the day CISA added the CVE (the
+    # earliest, of several), and the version and release day of the catalogue
+    # that was read. As of the last time the finding was stored.
+    kev_added_on: date | None = None
+    kev_catalog_version: str = ""
+    kev_catalog_date: date | None = None
     # When a newer CVE feed matched a version on record and filed it, with no
     # request sent (app/scanning/rematch.py); null once a scan, a build or a
     # retest has seen it, and for every finding that was observed.
     feed_matched_at: datetime | None = None
-    # EPSS for a finding that names a CVE, from the CVE feed in use; None when
+    # EPSS for a finding that names a CVE, as the finding keeps it; None when
     # it names none. It changes neither severity nor priority.
     epss: FindingEpssOut | None = None
     assignee: AssigneeOut | None

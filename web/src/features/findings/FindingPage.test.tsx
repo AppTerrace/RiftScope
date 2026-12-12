@@ -35,6 +35,7 @@ const finding = (over: Partial<Finding> = {}): Finding => ({
   confidence: "high",
   cvss_vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
   cvss_score: 9.8,
+  cvss_version: "3.1",
   owasp_category: "A03",
   cwe: "CWE-89",
   cve: "",
@@ -649,45 +650,81 @@ describe("FindingPage", () => {
     await waitFor(() => expect(bodies).toEqual([{ cvss4_vector: vector }]));
   });
 
-  it("shows EPSS beside the known-exploited mark for a finding that names a CVE, with its day", async () => {
+  it("shows the EPSS score the finding keeps, as of its day, beside the known-exploited mark", async () => {
     const scored = {
       known: true,
       cve: "CVE-2021-44228",
       score: 0.99999,
       percentile: 1,
       scored_on: "2026-11-27",
+      model_version: "v2026.06.15",
       age_days: 1,
       stale: false,
       stale_after_days: 30,
+      now: null,
     };
-    serve(finding({ cve: "CVE-2021-44228", known_exploited: true, epss: scored }));
+    serve(
+      finding({
+        cve: "CVE-2021-44228",
+        known_exploited: true,
+        kev_added_on: "2021-12-10",
+        kev_catalog_version: "2026.11.27",
+        epss: scored,
+      }),
+    );
     const { unmount } = renderPage();
     await screen.findByRole("heading", { level: 1 });
     const rating = region("Rating");
     expect(rating.getByText("EPSS")).toBeInTheDocument();
     expect(rating.getByText("99.9% · percentile 100.0")).toBeInTheDocument();
-    expect(rating.getByText("· 27 Nov 2026")).toBeInTheDocument();
+    expect(rating.getByText("· as of 27 Nov 2026")).toBeInTheDocument();
     expect(rating.getByText("Known exploited")).toBeInTheDocument();
     expect(rating.queryByText(/days old/)).not.toBeInTheDocument();
-    // How it works, and that it moves no rating, is behind the tip.
+    expect(rating.queryByText(/· now /)).not.toBeInTheDocument();
+    // How it works, the model, the catalogue entry, and that it moves no
+    // rating, are behind the tip.
     await userEvent.click(rating.getByRole("button", { name: "About EPSS" }));
     expect(await screen.findByText("It does not change the finding's severity or priority.")).toBeInTheDocument();
+    expect(screen.getByText(/the model that made it \(v2026\.06\.15\)/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Known exploited: CISA added it on 10 Dec 2021 (catalogue version 2026.11.27)."),
+    ).toBeInTheDocument();
     unmount();
 
-    // An old feed says how old its score is.
+    // A score kept long ago says how old it is.
     serve(finding({ cve: "CVE-2021-44228", epss: { ...scored, age_days: 45, stale: true } }));
     const second = renderPage();
     await screen.findByRole("heading", { level: 1 });
     expect(region("Rating").getByText("45 days old")).toBeInTheDocument();
     second.unmount();
 
-    // A CVE the feed does not score: not known, never 0%.
-    serve(finding({ cve: "CVE-2023-0001", epss: { ...scored, known: false, cve: "", score: null, percentile: null, scored_on: null, age_days: null } }));
+    // The feed in use says something else today: beside it, named as now.
+    const now = { cve: "CVE-2021-44228", score: 0.5, percentile: 0.97, scored_on: "2026-12-06", model_version: "v2026.06.15" };
+    serve(finding({ cve: "CVE-2021-44228", epss: { ...scored, now } }));
+    const newer = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").getByText("99.9% · percentile 100.0")).toBeInTheDocument();
+    expect(region("Rating").getByText("· now 50.0% · percentile 97.0")).toBeInTheDocument();
+    await userEvent.click(region("Rating").getByRole("button", { name: "About EPSS" }));
+    expect(await screen.findByText(/what the feed in use says today, scored 6 Dec 2026/)).toBeInTheDocument();
+    newer.unmount();
+
+    // A CVE no feed had scored when the finding was stored: not known, never 0%.
+    const none = { ...scored, known: false, cve: "", score: null, percentile: null, scored_on: null, age_days: null };
+    serve(finding({ cve: "CVE-2023-0001", epss: none }));
     const third = renderPage();
     await screen.findByRole("heading", { level: 1 });
     expect(region("Rating").getByText("Not known")).toBeInTheDocument();
     expect(region("Rating").queryByText(/%/)).not.toBeInTheDocument();
     third.unmount();
+
+    // Not kept, and the feed in use scores it today: not known, and now.
+    serve(finding({ cve: "CVE-2021-44228", epss: { ...none, now } }));
+    const fourth = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").getByText("Not known")).toBeInTheDocument();
+    expect(region("Rating").getByText("· now 50.0% · percentile 97.0")).toBeInTheDocument();
+    fourth.unmount();
 
     // No CVE: no row at all.
     serve(finding({ epss: null }));
@@ -696,11 +733,26 @@ describe("FindingPage", () => {
     expect(region("Rating").queryByText("EPSS")).not.toBeInTheDocument();
   });
 
+  it("names the engine's score by the CVSS version of its vector", async () => {
+    const v30 = "CVSS:3.0/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N";
+    serve(finding({ cvss_vector: v30, cvss_score: 6.1, cvss_version: "3.0" }));
+    const first = renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").getByText("Engine score (CVSS 3.0)")).toBeInTheDocument();
+    first.unmount();
+    // A score with no vector is not given a version it does not state.
+    serve(finding({ cvss_vector: "", cvss_score: 5.3, cvss_version: "" }));
+    renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(region("Rating").getByText("Engine score")).toBeInTheDocument();
+    expect(region("Rating").queryByText(/Engine score \(CVSS/)).not.toBeInTheDocument();
+  });
+
   it("does not show a client viewer the engine's own score", async () => {
     serve(finding());
     renderPage(["findings:read"], "/findings/f1", { id: "u-client", role: "ClientViewer" } as Me);
     await screen.findByRole("heading", { level: 1 });
-    expect(region("Rating").queryByText("Engine score (CVSS 3.1)")).not.toBeInTheDocument();
+    expect(region("Rating").queryByText(/Engine score/)).not.toBeInTheDocument();
     expect(region("Rating").getByText("CVSS 4.0")).toBeInTheDocument();
     // The path starts where a client reads an open finding: awaiting review.
     expect(within(screen.getByRole("list", { name: "Status" })).getByText("Awaiting review")).toBeInTheDocument();

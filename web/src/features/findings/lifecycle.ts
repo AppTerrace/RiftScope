@@ -1,6 +1,6 @@
 /* What a finding is, where it stands and what can be done next, as the list,
    the finding's page and its dialog all say it. Pure functions, no requests. */
-import { dayDate, isNetworkFinding } from "@/lib/format";
+import { calendarDate, dayDate, isNetworkFinding } from "@/lib/format";
 import { FINDING_STATUS, RETESTABLE_TEST_CLASSES } from "@/lib/labels";
 import type {
   Awaiting,
@@ -223,6 +223,9 @@ export function checkRerun(f: Retestable & Pick<Finding, "status">, canRun: bool
 export type Marked = Pick<FindingRow, "lead" | "engine"> & {
   latest_run?: LatestRun | null;
   known_exploited?: boolean;
+  /** Where the feed carried CISA's catalogue (a finding, not a list row). */
+  kev_added_on?: string | null;
+  kev_catalog_version?: string;
   feed_matched_at?: string | null;
   awaiting?: Awaiting;
   is_manual?: boolean;
@@ -233,6 +236,15 @@ export interface Marker {
   key: "lead" | "unsigned" | "bare" | "feed" | "exploited" | "not_checked" | "gone";
   label: string;
   reason: string;
+}
+
+/** When CISA added the CVE and which catalogue said so, as the finding keeps
+ *  them: a sentence for the marker's tip, or nothing where neither is known. */
+export function catalogueEntry(f: Pick<Marked, "kev_added_on" | "kev_catalog_version">): string {
+  const added = f.kev_added_on ? ` CISA added it on ${calendarDate(f.kev_added_on)}` : "";
+  const version = f.kev_catalog_version ? `catalogue version ${f.kev_catalog_version}` : "";
+  if (added) return `${added}${version ? ` (${version})` : ""}.`;
+  return version ? ` Read from ${version}.` : "";
 }
 
 /** What sets a finding apart from one a person has decided about and the
@@ -282,7 +294,8 @@ export function findingMarkers(f: Marked, { client = false }: { client?: boolean
       key: "exploited",
       label: "Known exploited",
       reason:
-        "One of its CVEs is on CISA's list of vulnerabilities attackers are known to use. Its proposed priority is one step higher for that.",
+        "One of its CVEs is on CISA's list of vulnerabilities attackers are known to use. Its proposed priority is one step higher for that." +
+        catalogueEntry(f),
     });
   }
   if (f.latest_run === "not_checked") {

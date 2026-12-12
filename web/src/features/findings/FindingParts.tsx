@@ -34,8 +34,16 @@ import type { TargetRow } from "@/lib/types_ext";
 import { Cvss4Builder } from "./Cvss4Builder";
 import { CweListed } from "./CweListed";
 import { FiledUnder } from "./FiledUnder";
-import { epssSummary } from "./epss";
-import { isAutoRetestable, isRequestParam, runLabel, scoreRating, shownParam, sightings } from "./lifecycle";
+import { epssNowSummary, epssSummary } from "./epss";
+import {
+  catalogueEntry,
+  isAutoRetestable,
+  isRequestParam,
+  runLabel,
+  scoreRating,
+  shownParam,
+  sightings,
+} from "./lifecycle";
 import { Cvss31Dialog } from "./PersonPanels";
 import { ProofCard } from "./ProofCard";
 import { remediationQuery } from "./remediation";
@@ -643,7 +651,7 @@ export function RatingPanel({ a }: { a: FindingActions }) {
       />
       <dl className="divide-y divide-border px-3.5 text-sm">
         {team && (
-          <Row label="Engine score (CVSS 3.1)">
+          <Row label={f.cvss_version ? `Engine score (CVSS ${f.cvss_version})` : "Engine score"}>
             <span title={f.cvss_vector || undefined}>
               {f.cvss_score > 0 ? `${f.cvss_score.toFixed(1)} ${scoreRating(f.cvss_score)}` : "—"}
             </span>
@@ -690,7 +698,7 @@ export function RatingPanel({ a }: { a: FindingActions }) {
           </Row>
         )}
         <Row label="Confidence">{CONFIDENCE[f.confidence]}</Row>
-        {f.epss && <EpssRow epss={f.epss} exploited={!!f.known_exploited} />}
+        {f.epss && <EpssRow epss={f.epss} exploited={!!f.known_exploited} catalogue={catalogueEntry(f).trim()} />}
       </dl>
       {rating && <RateDialog a={a} onClose={() => setRating(false)} />}
       {rating31 && <Cvss31Dialog finding={f} onClose={() => setRating31(false)} />}
@@ -699,10 +707,11 @@ export function RatingPanel({ a }: { a: FindingActions }) {
 }
 
 /** EPSS beside the known-exploited mark, for a finding that names a CVE: the
- *  score and the day it was made, or "Not known" where the CVE feed in use
- *  scores none of its CVEs. */
-function EpssRow({ epss, exploited }: { epss: FindingEpss; exploited: boolean }) {
+ *  score the finding keeps and the day it is of, or "Not known" where it keeps
+ *  none. What the feed in use says today stands apart, named as today's. */
+function EpssRow({ epss, exploited, catalogue }: { epss: FindingEpss; exploited: boolean; catalogue: string }) {
   const scored = epss.known && epss.score !== null;
+  const now = epss.now ?? null;
   return (
     <Row
       label={
@@ -714,26 +723,45 @@ function EpssRow({ epss, exploited }: { epss: FindingEpss; exploited: boolean })
               and its percentile among all scored CVEs.
             </p>
             <p>
-              It comes with the CVE feed this installation has, scored on the day shown, and is never fetched to show
-              it. Without a feed, or for a CVE the feed does not score, it is not known.
+              The score is kept with the finding as it stood when the finding was last stored, with the day it is of
+              {epss.model_version ? ` and the model that made it (${epss.model_version})` : ""}. It comes with the CVE
+              feed this installation has and is never fetched. A finding that names several CVEs keeps the highest
+              score of theirs.
             </p>
+            {now && (
+              <p>
+                Now: what the feed in use says today
+                {now.scored_on ? `, scored ${calendarDate(now.scored_on)}` : ""}
+                {now.cve ? `, for ${now.cve}` : ""}. The finding takes it over the next time it is stored.
+              </p>
+            )}
+            {exploited && catalogue && <p>Known exploited: {catalogue}</p>}
             <p>It does not change the finding's severity or priority.</p>
           </InfoTip>
         </span>
       }
     >
       <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
-        {exploited && <Badge tone="danger">Known exploited</Badge>}
+        {exploited && (
+          <Badge tone="danger" title={catalogue || undefined}>
+            Known exploited
+          </Badge>
+        )}
         {scored ? (
           <>
             <span className="font-medium tabular-nums" title={epss.cve || undefined}>
               {epssSummary(epss)}
             </span>
-            {epss.scored_on && <span className="text-fg-muted">· {calendarDate(epss.scored_on)}</span>}
+            {epss.scored_on && <span className="text-fg-muted">· as of {calendarDate(epss.scored_on)}</span>}
             {epss.stale && epss.age_days !== null && <Badge tone="outline">{epss.age_days} days old</Badge>}
           </>
         ) : (
           <span className="text-fg-muted">Not known</span>
+        )}
+        {now && (
+          <span className="text-fg-muted tabular-nums" title={now.cve || undefined}>
+            · now {epssNowSummary(now)}
+          </span>
         )}
       </span>
     </Row>

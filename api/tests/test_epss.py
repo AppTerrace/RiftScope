@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from app import exploitation
 from app.config import get_settings
 from app.enums import Confidence, FindingStatus, ScanEngine, Severity
 from app.models import Finding
@@ -330,6 +331,9 @@ def _finding(db, target, cve: str, **kw) -> Finding:
         cve=cve,
         status=FindingStatus.CONFIRMED,
     )
+    if kw.get("stored", True):
+        # As every place that stores a finding does (app/exploitation.py).
+        exploitation.feed(db).keep(f)
     db.add(f)
     db.commit()
     return f
@@ -351,32 +355,47 @@ def test_an_exploitation_file_with_nothing_usable_is_refused(installed, db) -> N
     assert cve_feed.exploitation(db) is None
 
 
-def test_the_finding_page_shows_epss_beside_the_known_exploited_mark(
+def test_the_finding_page_shows_the_score_the_finding_keeps_with_its_day_and_model(
     installed, client, db, make_target
 ) -> None:
     records = json.dumps({"cve": "CVE-2020-11022", "product": "jquery", "affected": ["3.4.1"]})
-    got = installed(
-        {
-            "cve-db.jsonl": records + "\n",
-            cve_feed.EXPLOITATION_FILE: EXPLOITATION,
-            cve_feed.SOURCES_FILE: _sources(),
-        }
-    )
-    assert got["cve-db"]["outcome"] == "installed", got
+    files = {
+        "cve-db.jsonl": records + "\n",
+        cve_feed.EXPLOITATION_FILE: EXPLOITATION,
+        cve_feed.SOURCES_FILE: _sources(),
+    }
     target = make_target(ready=True)
+    # Stored before any feed was installed: it keeps nothing.
+    early = _finding(db, target, "CVE-2021-44228", title="Stored before the feed")
+    got = installed(files)
+    assert got["cve-db"]["outcome"] == "installed", got
     scored = _finding(db, target, "CVE-2019-11358, CVE-2020-11022")
     body = client.get(f"/api/findings/{scored.id}").json()
     epss = body["epss"]
-    assert epss["known"] is True and epss["cve"] == "CVE-2020-11022"
-    assert (epss["score"], epss["percentile"], epss["scored_on"]) == (
+    # Several CVEs: the highest score of theirs, and no one CVE is named.
+    assert epss["known"] is True and epss["cve"] == ""
+    assert (epss["score"], epss["percentile"], epss["scored_on"], epss["model_version"]) == (
         0.99215,
         0.99963,
         "2026-11-27",
+        "v2026.06.15",
     )
     assert epss["stale_after_days"] == cve_feed.EPSS_STALE_DAYS
     assert epss["age_days"] == (date.today() - SCORED_ON).days
+    # The feed in use says the same today: nothing more to show.
+    assert epss["now"] is None
     # EPSS changes neither the rating nor the priority the engine proposed.
     assert body["severity"] == "medium" and body["priority"] is None
+    one = _finding(db, target, "CVE-2021-44228", title="Log4Shell")
+    shown = client.get(f"/api/findings/{one.id}").json()
+    assert shown["epss"]["cve"] == "CVE-2021-44228" and shown["epss"]["score"] == 0.99999
+    # The catalogue's day and version stand beside the flag.
+    assert (
+        shown["known_exploited"],
+        shown["kev_added_on"],
+        shown["kev_catalog_version"],
+        shown["kev_catalog_date"],
+    ) == (True, "2021-12-10", "2026.11.27", "2026-11-27")
 
     # A finding that names no CVE shows nothing; one whose CVE the feed does
     # not score shows "not known".
@@ -389,9 +408,44 @@ def test_the_finding_page_shows_epss_beside_the_known_exploited_mark(
         "score": None,
         "percentile": None,
         "scored_on": None,
+        "model_version": "",
         "age_days": None,
         "stale": False,
         "stale_after_days": cve_feed.EPSS_STALE_DAYS,
+        "now": None,
+    }
+
+    # The one stored before the feed keeps nothing, and is told what the feed
+    # in use says today, as that and nothing else.
+    before = client.get(f"/api/findings/{early.id}").json()
+    assert before["epss"]["known"] is False and before["epss"]["score"] is None
+    assert before["epss"]["now"] == {
+        "cve": "CVE-2021-44228",
+        "score": 0.99999,
+        "percentile": 1.0,
+        "scored_on": "2026-11-27",
+        "model_version": "v2026.06.15",
+    }
+    assert before["known_exploited"] is False and before["kev_added_on"] is None
+
+    # A newer feed arrives. What the finding keeps is what it was rated with;
+    # today's value is beside it, named as today's.
+    later = EXPLOITATION.replace('"epss":0.99215', '"epss":0.5')
+    assert later != EXPLOITATION
+    newer = {
+        **files,
+        cve_feed.EXPLOITATION_FILE: later,
+        cve_feed.SOURCES_FILE: _sources(SCORED_ON + timedelta(days=9)),
+    }
+    assert installed(newer, sequence=2)["cve-db"]["outcome"] == "installed"
+    epss = client.get(f"/api/findings/{scored.id}").json()["epss"]
+    assert (epss["score"], epss["scored_on"]) == (0.99215, "2026-11-27")
+    assert epss["now"] == {
+        "cve": "CVE-2019-11358",
+        "score": 0.8682,
+        "percentile": 0.99828,
+        "scored_on": "2026-12-06",
+        "model_version": "v2026.06.15",
     }
 
 
@@ -399,7 +453,8 @@ def test_without_a_feed_epss_is_not_known(client, make_user, login, db, make_tar
     login(make_user(Role.ADMIN))
     target = make_target(ready=True)
     f = _finding(db, target, "CVE-2021-44228")
-    assert client.get(f"/api/findings/{f.id}").json()["epss"]["known"] is False
+    epss = client.get(f"/api/findings/{f.id}").json()["epss"]
+    assert epss["known"] is False and epss["now"] is None
 
 
 # ── In the report, in English and Indonesian ─────────────────────────────────

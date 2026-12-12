@@ -200,6 +200,13 @@ describe("the words a reader sees", () => {
     const used = { ...lead, lead: false, known_exploited: true };
     expect(findingMarkers(used).map((m) => m.label)).toEqual(["Known exploited"]);
     expect(findingMarkers(used, { client: true }).map((m) => m.key)).toEqual(["exploited"]);
+    // Where the finding keeps the catalogue entry, the tip says when and which.
+    expect(findingMarkers(used)[0]!.reason).toMatch(/one step higher for that\.$/);
+    const entry = { ...used, kev_added_on: "2021-12-10", kev_catalog_version: "2026.11.27" };
+    expect(findingMarkers(entry)[0]!.reason).toMatch(
+      /one step higher for that\. CISA added it on 10 Dec 2021 \(catalogue version 2026\.11\.27\)\.$/,
+    );
+    expect(findingMarkers({ ...entry, kev_catalog_version: "" })[0]!.reason).toMatch(/CISA added it on 10 Dec 2021\.$/);
   });
 
   it("marks a finding nobody vouched for, and one with nothing behind it", () => {

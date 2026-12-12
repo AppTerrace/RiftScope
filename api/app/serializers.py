@@ -230,18 +230,20 @@ def scan_row_out(scan, positions=None):
     return ScanRowOut(**row, target_hostname=scan.target.hostname)
 
 
-def finding_epss_out(cve: str, session, table=None):
-    """EPSS for a finding's CVE field, from the vulnerability feed in use, or
-    None when the field names no CVE. ``table`` is the feed's exploitation
-    data, when the caller has it already (a list of findings)."""
+def finding_epss_out(finding, session, table=None):
+    """EPSS for a finding, as the finding keeps it, or None when it names no
+    CVE. The vulnerability feed in use is read only for what it says today
+    where that differs (``now``). ``table`` is the feed's exploitation data,
+    when the caller has it already (a list of findings)."""
+    from app import exploitation
     from app.scanning import cve_feed
-    from app.schemas import FindingEpssOut
+    from app.schemas import FindingEpssNowOut, FindingEpssOut
 
-    if not cve:
+    if not finding.cve:
         return None
     if table is None and session is not None:
         table = cve_feed.exploitation(session)
-    view = cve_feed.epss_view(table, cve)
+    view = exploitation.epss_shown(finding, table)
     if view is None:
         return None
     return FindingEpssOut(
@@ -250,9 +252,19 @@ def finding_epss_out(cve: str, session, table=None):
         score=view.score,
         percentile=view.percentile,
         scored_on=view.scored_on,
+        model_version=view.model_version,
         age_days=view.age_days,
         stale=view.stale,
         stale_after_days=cve_feed.EPSS_STALE_DAYS,
+        now=FindingEpssNowOut(
+            cve=view.now.cve,
+            score=view.now.score,
+            percentile=view.now.percentile,
+            scored_on=view.now.scored_on,
+            model_version=view.now.model_version,
+        )
+        if view.now is not None
+        else None,
     )
 
 
@@ -300,7 +312,7 @@ def finding_out(finding, viewer=None):
     out.owasp_2021 = filed.get(top10.Y2021, "")
     out.owasp_2025 = filed.get(top10.Y2025, "")
     out.owasp_api = filed.get(top10.API_2023, "")
-    out.epss = finding_epss_out(finding.cve, session)
+    out.epss = finding_epss_out(finding, session)
     from app import cwe as cwe_list
     from app.schemas import CweListedOut
 

@@ -59,9 +59,22 @@ built before versions were released is in `README.md`, *Build phases*.
   is installed. A finding a person wrote or imported that names a listed
   CVE is flagged then, and its priority goes one band up where it is
   still the one RiftScope proposed; a priority a person chose stays, and
-  a scan's finding keeps its flag as its last scan left it. The pages,
-  reports and exports that show these values follow in this release
+  a scan's finding keeps its flag as its last scan left it
   (`api/app/exploitation.py`).
+- **The finding page shows the EPSS score the finding was rated with, and
+  when CISA listed its CVE.** The EPSS row now shows the score the
+  finding keeps, "as of" the day it is of; the model version is in the
+  row's tip. Where the vulnerability feed in use says something else
+  today (a newer feed, or a finding stored before any feed scored its
+  CVE), that value stands beside it, named "now". The "Known exploited"
+  mark says in its tip when CISA added the CVE and which catalogue
+  version was read. The engine's score is named by the CVSS version of
+  its vector ("Engine score (CVSS 3.0)"), no longer "3.1" whatever it
+  was. **If you read findings through the API**: `epss` now holds the
+  kept values and gained `model_version` and `now`; `epss.cve` is empty
+  for a finding that names several CVEs (the score is the highest of
+  theirs); a finding gained `kev_added_on`, `kev_catalog_version`,
+  `kev_catalog_date` and `cvss_version`.
 - **CVSS scores are held to FIRST's published examples.** The three
   places that put a CVSS number on a finding (the 4.0 rating, a tester's
   3.1 rating, and an engine's or an imported vector) are now tested

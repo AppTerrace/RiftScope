@@ -937,22 +937,39 @@ export interface ComplianceControl {
   title: string;
 }
 
-/** EPSS (FIRST) for a finding that names a CVE, as the vulnerability feed in
- *  use carries it. `known` false: the feed scores none of its CVEs, or there is
- *  no feed — "not known", never zero. */
+/** What the vulnerability feed in use says of a finding's CVEs today, given
+ *  only where that is not what the finding keeps. */
+export interface FindingEpssNow {
+  /** The CVE scored: the highest of those the finding names. */
+  cve: string;
+  score: number;
+  percentile: number;
+  scored_on: string | null;
+  model_version: string;
+}
+
+/** EPSS (FIRST) for a finding that names a CVE: the score the finding keeps,
+ *  as it stood when the finding was last stored. `known` false: it keeps none
+ *  (no feed scored its CVEs then): "not known", never zero. */
 export interface FindingEpss {
   known: boolean;
-  /** The CVE scored: the highest of those the finding names. */
+  /** The CVE scored, where the finding names one; "" where it names several
+   *  (the score is the highest of theirs). */
   cve: string;
   /** Probability of exploitation activity in the next 30 days, 0 to 1. */
   score: number | null;
   /** Share of all scored CVEs at or below it, 0 to 1. */
   percentile: number | null;
+  /** The day of the scores it came from: "as of". */
   scored_on: string | null;
+  /** The EPSS model that made it ("v2026.06.15"). */
+  model_version?: string;
   age_days: number | null;
-  /** Older than `stale_after_days`: the feed in use has not been updated since. */
+  /** Older than `stale_after_days`. */
   stale: boolean;
   stale_after_days: number;
+  /** The feed in use today, where it says something else. */
+  now?: FindingEpssNow | null;
 }
 
 export interface Finding {
@@ -966,6 +983,9 @@ export interface Finding {
   confidence: Confidence;
   cvss_vector: string;
   cvss_score: number;
+  /** The CVSS version `cvss_vector` is written in ("3.1", "3.0", "2.0",
+   *  "4.0"), as the vector declares it; "" with no vector. */
+  cvss_version?: string;
   owasp_category: string;
   /** Its category of the Top 10 of 2021 and of 2025, and of the API Security
    *  Top 10 of 2023 on a target that is an API; "" where none applies. */
@@ -1005,11 +1025,16 @@ export interface Finding {
   priority: Priority | null;
   /** One of its CVEs is known to be exploited: why the priority is a step higher. */
   known_exploited?: boolean;
+  /** The day CISA added the CVE to its catalogue, and the version and release
+   *  day of the catalogue that was read, where the feed carried it. */
+  kev_added_on?: string | null;
+  kev_catalog_version?: string;
+  kev_catalog_date?: string | null;
   /** When a newer CVE feed matched a version on record and filed it, with no
    *  request sent; null once a scan, a build or a retest has seen it, and for
    *  every finding that was observed. */
   feed_matched_at?: string | null;
-  /** EPSS for a finding that names a CVE, from the CVE feed in use; null when
+  /** EPSS for a finding that names a CVE, as the finding keeps it; null when
    *  it names none. It changes neither severity nor priority. */
   epss?: FindingEpss | null;
   assignee: FindingAssignee | null;
