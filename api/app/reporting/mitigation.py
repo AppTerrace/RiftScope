@@ -1727,6 +1727,33 @@ def _prompt(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _ai(kind: str, cwe: int, *more: str) -> Callable[[dict, str, str], dict]:
+    """The advice for one kind of finding of the probes for an AI
+    application (app/scanning/ai_probes.py). What shows the fix is a scan
+    again: each probe is a fixed text of the engine's, and none is a command
+    a person would type."""
+
+    def playbook(f: dict, lang: str, stack: str) -> dict:
+        return _advice(
+            kind,
+            lang,
+            references=[*more, f"https://cwe.mitre.org/data/definitions/{cwe}.html"],
+            verify=[_step("", t(lang, f"mit.{kind}.expect"))],
+        )
+
+    return playbook
+
+
+_LLM_CS = f"{_OWASP_CS}/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html"
+_AGENT_CS = f"{_OWASP_CS}/AI_Agent_Security_Cheat_Sheet.html"
+_ai_stored = _ai("aistored", 1427, _LLM_CS)
+_ai_planted = _ai("aiplanted", 863, f"{_OWASP_CS}/Authorization_Cheat_Sheet.html")
+_ai_tool = _ai("aitool", 1427, _AGENT_CS)
+_ai_context = _ai("aicontext", 497, _LLM_CS)
+_ai_volume = _ai("aivolume", 770, f"{_OWASP_CS}/Denial_of_Service_Cheat_Sheet.html")
+_ai_markup = _ai("aimarkup", 79, f"{_OWASP_CS}/Cross_Site_Scripting_Prevention_Cheat_Sheet.html")
+
+
 def _upload_kept(f: dict, lang: str, stack: str) -> dict:
     return _advice(
         "uploadkept",
@@ -1773,6 +1800,15 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     (re.compile(r"^The (cookie|hidden field|parameter) '.+' holds an? ", re.I), _serialized),
     (re.compile(r"^Cloud storage addresses named by", re.I), _storage),
     (re.compile(r"^Host name '.+' named by the site does not resolve", re.I), _dangling),
+    (
+        re.compile(r"^AI feature at .+ follows an instruction in a document stored", re.I),
+        _ai_stored,
+    ),
+    (re.compile(r"^AI feature at .+ gives one account what another account", re.I), _ai_planted),
+    (re.compile(r"^AI feature at .+ calls a tool named in a document", re.I), _ai_tool),
+    (re.compile(r"^AI feature at .+ repeats what reads as its own instruct", re.I), _ai_context),
+    (re.compile(r"^AI feature at .+ sets no limit on the length", re.I), _ai_volume),
+    (re.compile(r"^AI feature at .+ writes the model's answer into its page", re.I), _ai_markup),
     (re.compile(r"^AI feature at .+ follows (instructions hidden|an instruction)", re.I), _prompt),
     (re.compile(r"^Upload takes files with a script's name; where they went", re.I), _upload_kept),
     (re.compile(r"^Version disclosure in ", re.I), _banner),

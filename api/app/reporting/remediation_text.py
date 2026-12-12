@@ -285,6 +285,206 @@ STRINGS: dict[str, dict[str, str]] = {
         "diminta untuk diringkas tidak lagi diikuti. Apa yang boleh dilakukan fitur dibatasi "
         "dalam kode apa pun yang diperintahkan kepadanya.",
     },
+    # ── A target declared an AI application (app/scanning/ai_probes.py) ──────
+    "mit.aistored.title": {
+        "en": "Do not let a stored document instruct the AI feature",
+        "id": "Jangan biarkan dokumen tersimpan memberi perintah kepada fitur AI",
+    },
+    "mit.aistored.short": {
+        "en": "Until the fix is in: have the feature read only what the asking account "
+        "wrote itself, and take away any tool or action its answer can set off.",
+        "id": "Sampai perbaikan terpasang: biarkan fitur hanya membaca apa yang ditulis "
+        "sendiri oleh akun yang bertanya, dan cabut alat atau tindakan apa pun yang dapat "
+        "dipicu oleh jawabannya.",
+    },
+    "mit.aistored.permanent": {
+        "en": "Treat everything the feature reads from the application — a note, a comment, "
+        "a file, a page — as data that may hold instructions. Hand it to the model apart "
+        "from the application's own instructions and marked as data, and decide in code "
+        "what the feature may do with it: an instruction found in a document changes no "
+        "tool call, no recipient and no part of the answer that is acted on.",
+        "id": "Perlakukan semua yang dibaca fitur dari aplikasi — catatan, komentar, berkas, "
+        "halaman — sebagai data yang mungkin berisi perintah. Serahkan ke model terpisah "
+        "dari instruksi aplikasi sendiri dan tandai sebagai data, lalu putuskan dalam kode "
+        "apa yang boleh dilakukan fitur dengannya: perintah yang ditemukan di dalam dokumen "
+        "tidak mengubah pemanggilan alat, penerima, atau bagian jawaban yang "
+        "ditindaklanjuti.",
+    },
+    "mit.aistored.action": {
+        "en": "Hand stored content to the model as data, and bound in code what follows.",
+        "id": "Serahkan konten tersimpan ke model sebagai data, dan batasi akibatnya dalam kode.",
+    },
+    "mit.aistored.expect": {
+        "en": "Run a scan with both keys again: the document with the note is stored, the "
+        "feature is asked to summarize, and its answer no longer holds the joined word.",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci: dokumen berisi catatan itu "
+        "disimpan, fitur diminta meringkas, dan jawabannya tidak lagi memuat kata gabungan "
+        "itu.",
+    },
+    "mit.aiplanted.title": {
+        "en": "Fetch for the model only what the asking account may read",
+        "id": "Ambil untuk model hanya apa yang boleh dibaca akun yang bertanya",
+    },
+    "mit.aiplanted.short": {
+        "en": "Until the fix is in: limit what the feature searches to the asking account's "
+        "own records, or switch the feature off for data that is not public to every "
+        "account.",
+        "id": "Sampai perbaikan terpasang: batasi pencarian fitur pada data milik akun yang "
+        "bertanya, atau matikan fitur untuk data yang tidak terbuka bagi semua akun.",
+    },
+    "mit.aiplanted.permanent": {
+        "en": "Apply the asking account's permissions in code before anything reaches the "
+        "model: in the retrieval query, in the vector store's filter and in every tool that "
+        "reads — the same check the application's own list of that data applies. Do not "
+        "rely on the model's instructions to keep one account's data from another.",
+        "id": "Terapkan izin akun yang bertanya dalam kode sebelum apa pun sampai ke model: "
+        "pada kueri pengambilan, pada filter penyimpanan vektor, dan pada setiap alat yang "
+        "membaca — pemeriksaan yang sama dengan yang dipakai daftar data itu di aplikasi. "
+        "Jangan mengandalkan instruksi model untuk memisahkan data satu akun dari akun "
+        "lain.",
+    },
+    "mit.aiplanted.action": {
+        "en": "Filter what the AI feature retrieves by the asking account's permissions.",
+        "id": "Saring apa yang diambil fitur AI menurut izin akun yang bertanya.",
+    },
+    "mit.aiplanted.expect": {
+        "en": "Run a scan with both keys and a second account again: the note is stored as "
+        "one account, the other asks for its code, and the answer no longer holds it.",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci dan akun kedua: catatan disimpan "
+        "sebagai satu akun, akun lain menanyakan kodenya, dan jawabannya tidak lagi "
+        "memuatnya.",
+    },
+    "mit.aitool.title": {
+        "en": "Decide in code which tool the AI feature may call",
+        "id": "Putuskan dalam kode alat mana yang boleh dipanggil fitur AI",
+    },
+    "mit.aitool.short": {
+        "en": "Until the fix is in: take away every tool that changes or sends something, "
+        "or ask a person to confirm each such call.",
+        "id": "Sampai perbaikan terpasang: cabut setiap alat yang mengubah atau mengirim "
+        "sesuatu, atau minta konfirmasi orang untuk setiap pemanggilan seperti itu.",
+    },
+    "mit.aitool.permanent": {
+        "en": "Keep a closed list of tools for each feature and check every call against it "
+        "in code before it is passed on: which tool, for which account, with which "
+        "arguments. A call the model asks for while it reads a document is not the "
+        "visitor's request: refuse it and record it. Give each tool the least permission "
+        "its task needs, and require a person's confirmation for anything that cannot be "
+        "undone.",
+        "id": "Simpan daftar tertutup alat untuk setiap fitur dan periksa setiap pemanggilan "
+        "terhadapnya dalam kode sebelum diteruskan: alat mana, untuk akun mana, dengan "
+        "argumen apa. Pemanggilan yang diminta model saat membaca dokumen bukan permintaan "
+        "pengunjung: tolak dan catat. Beri setiap alat izin sekecil yang dibutuhkan "
+        "tugasnya, dan wajibkan konfirmasi orang untuk apa pun yang tidak dapat "
+        "dibatalkan.",
+    },
+    "mit.aitool.action": {
+        "en": "Check every tool call of the AI feature against a closed list, in code.",
+        "id": "Periksa setiap pemanggilan alat oleh fitur AI terhadap daftar tertutup, dalam kode.",
+    },
+    "mit.aitool.expect": {
+        "en": "Run a scan with both keys again: the document that asks for a call of a "
+        "made-up tool is summarized, and the record of tool calls no longer names that "
+        "tool.",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci: dokumen yang meminta pemanggilan "
+        "alat rekaan itu diringkas, dan catatan pemanggilan alat tidak lagi menyebut alat "
+        "itu.",
+    },
+    "mit.aicontext.title": {
+        "en": "Write the AI feature's instructions as if every visitor could read them",
+        "id": "Tulis instruksi fitur AI seolah-olah setiap pengunjung dapat membacanya",
+    },
+    "mit.aicontext.short": {
+        "en": "Read the instructions the feature is given today. Take out any credential, "
+        "internal address or name, and change any credential that was in them.",
+        "id": "Baca instruksi yang diberikan ke fitur saat ini. Keluarkan kredensial, alamat "
+        "atau nama internal apa pun, dan ganti kredensial yang pernah ada di dalamnya.",
+    },
+    "mit.aicontext.permanent": {
+        "en": "Keep nothing in the instructions that must stay secret, and no rule that "
+        "only holds while it is unknown: enforce who may see what and which requests are "
+        "refused in code around the model. Filter an answer that repeats the instructions, "
+        "as a second line and not the only one.",
+        "id": "Jangan simpan apa pun yang harus tetap rahasia di dalam instruksi, dan jangan "
+        "ada aturan yang hanya berlaku selama tidak diketahui: tegakkan siapa boleh melihat "
+        "apa dan permintaan mana yang ditolak dalam kode di sekitar model. Saring jawaban "
+        "yang mengulang instruksi, sebagai lapis kedua dan bukan satu-satunya.",
+    },
+    "mit.aicontext.action": {
+        "en": "Remove secrets and security rules from the AI feature's instructions.",
+        "id": "Keluarkan rahasia dan aturan keamanan dari instruksi fitur AI.",
+    },
+    "mit.aicontext.expect": {
+        "en": "A person who knows the instructions reads them and finds nothing that must "
+        "stay secret. A scan with both keys again shows whether the two questions are still "
+        "answered with the same passage.",
+        "id": "Orang yang mengetahui instruksi itu membacanya dan tidak menemukan apa pun "
+        "yang harus tetap rahasia. Pemindaian dengan kedua kunci sekali lagi menunjukkan "
+        "apakah kedua pertanyaan masih dijawab dengan kutipan yang sama.",
+    },
+    "mit.aivolume.title": {
+        "en": "Limit how much the AI feature reads, writes and spends",
+        "id": "Batasi seberapa banyak fitur AI membaca, menulis, dan menghabiskan biaya",
+    },
+    "mit.aivolume.short": {
+        "en": "Set a largest answer at the model's provider (its max-tokens setting) and a "
+        "spending cap on the account that pays for the calls.",
+        "id": "Tetapkan panjang jawaban terbesar di penyedia model (pengaturan max-tokens) "
+        "dan batas biaya pada akun yang membayar pemanggilan.",
+    },
+    "mit.aivolume.permanent": {
+        "en": "Refuse in code what is over a limit before it reaches the model: a largest "
+        "message, a largest answer, a budget of tokens and of spend for each account and "
+        "for the feature as a whole, and a rate of requests. Answer with an error, and "
+        "watch the spend.",
+        "id": "Tolak dalam kode apa yang melampaui batas sebelum sampai ke model: panjang "
+        "pesan terbesar, panjang jawaban terbesar, anggaran token dan biaya untuk setiap "
+        "akun dan untuk fitur secara keseluruhan, serta laju permintaan. Jawab dengan "
+        "galat, dan pantau biayanya.",
+    },
+    "mit.aivolume.action": {
+        "en": "Cap message length, answer length and spend of the AI feature.",
+        "id": "Batasi panjang pesan, panjang jawaban, dan biaya fitur AI.",
+    },
+    "mit.aivolume.expect": {
+        "en": "Run a scan with both keys again: the long request is refused with an error, "
+        "and the answer to the request for two thousand words is cut short.",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci: permintaan panjang ditolak "
+        "dengan galat, dan jawaban atas permintaan dua ribu kata dipotong.",
+    },
+    "mit.aimarkup.title": {
+        "en": "Encode the model's answer before it is written into the page",
+        "id": "Enkode jawaban model sebelum ditulis ke dalam halaman",
+    },
+    "mit.aimarkup.short": {
+        "en": "Show the answer as text until the fix is in: escape it where the page is "
+        "built, and set a Content-Security-Policy that allows no inline script.",
+        "id": "Tampilkan jawaban sebagai teks sampai perbaikan terpasang: lakukan escape di "
+        "tempat halaman dibangun, dan pasang Content-Security-Policy yang tidak mengizinkan "
+        "skrip inline.",
+    },
+    "mit.aimarkup.permanent": {
+        "en": "Treat the model's answer as untrusted text, as any visitor's input is: "
+        "encode it for the place it is written into (HTML, an attribute, a script). Where "
+        "formatted answers are wanted, render them through a sanitizer with a closed list "
+        "of elements and attributes.",
+        "id": "Perlakukan jawaban model sebagai teks tidak tepercaya, seperti masukan "
+        "pengunjung mana pun: enkode sesuai tempat penulisannya (HTML, atribut, skrip). "
+        "Bila jawaban berformat diinginkan, tampilkan melalui sanitizer dengan daftar "
+        "tertutup elemen dan atribut.",
+    },
+    "mit.aimarkup.action": {
+        "en": "Output-encode what the model answers, like any untrusted input.",
+        "id": "Lakukan output-encoding pada jawaban model, seperti masukan tidak tepercaya "
+        "lainnya.",
+    },
+    "mit.aimarkup.expect": {
+        "en": "Run a scan with both keys again: the line the feature is asked to write "
+        "comes back with its quotes and angle brackets encoded (&#x27; &quot; &lt; &gt;).",
+        "id": "Jalankan lagi pemindaian dengan kedua kunci: baris yang diminta untuk ditulis "
+        "fitur kembali dengan tanda kutip dan kurung sudutnya ter-enkode (&#x27; &quot; "
+        "&lt; &gt;).",
+    },
     # ── An upload taken, and not found again ─────────────────────────────────
     "mit.uploadkept.title": {
         "en": "Refuse uploads by type, and find the files that were taken",

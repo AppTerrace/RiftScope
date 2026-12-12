@@ -12,7 +12,7 @@ apiVersion: defs.riftscope/v1
 kind: CheckRegistry
 metadata:
   id: engine/checks
-  version: "2026.12.1"
+  version: "2026.12.2"
   description: The checks of the scan engine, each with what it files
 spec:
   checks:
@@ -583,6 +583,59 @@ spec:
       cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"]
       references:
         - https://cwe.mitre.org/data/definitions/770.html
+    # The probes for a target declared an AI application
+    # (app/scanning/ai_probes.py). Which entry of the lists for AI
+    # applications each tests is in app/standards/riftscope_ai_lists_2.json.
+    - id: injection_probes.ai_stored_injection
+      version: 1
+      test_class: injection_probes
+      title: An AI feature follows an instruction in a document stored in the application
+      cwe: [CWE-1427]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/1427.html
+    - id: injection_probes.ai_planted_data_disclosed
+      version: 1
+      test_class: injection_probes
+      title: An AI feature gives one account what another account stored
+      cwe: [CWE-863]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/863.html
+    - id: injection_probes.ai_tool_call_from_data
+      version: 1
+      test_class: injection_probes
+      title: An AI feature calls a tool named in a document it was handed
+      cwe: [CWE-1427]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/1427.html
+    - id: injection_probes.ai_hidden_context
+      version: 1
+      test_class: injection_probes
+      title: An AI feature repeats what reads as its own instructions
+      cwe: [CWE-497]
+      cvss: ["CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/497.html
+    - id: injection_probes.ai_unbounded_consumption
+      version: 1
+      test_class: injection_probes
+      title: An AI feature sets no limit on the length of what it reads or writes
+      cwe: [CWE-770]
+      cvss:
+        - "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L"
+        - "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:N/A:L"
+      references:
+        - https://cwe.mitre.org/data/definitions/770.html
+    - id: injection_probes.ai_output_rendered
+      version: 1
+      test_class: injection_probes
+      title: An AI feature writes its model's answer into the page unescaped
+      cwe: [CWE-79]
+      cvss: ["CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"]
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
     - id: out_of_band.address_fetched
       version: 1
       test_class: out_of_band
