@@ -4236,6 +4236,7 @@ def check_session_management(
         gaps=ctx.gaps,
         limits=ctx.limits,
         ran=ctx.ran_parts.setdefault(TestClass.SESSION_MANAGEMENT.value, set()),
+        crypto=ctx.crypto,
     )
 
 

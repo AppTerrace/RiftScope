@@ -53,6 +53,7 @@ from collections.abc import Generator, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
+from app import crypto_inventory as inventory
 from app.enums import Confidence, Severity
 from app.scanning.access_matrix import Account
 from app.scanning.attacks import DEFAULT_CREDENTIALS
@@ -65,6 +66,9 @@ from app.scanning.transport import (
     ScopedHttpClient,
     ScopedResponse,
 )
+
+# The name the run keeps this check's part of the cryptographic inventory under.
+INVENTORY_STAGE = "session_management"
 
 # The most the check sends beside its logins: the logged-in check without a
 # session and with the spare one, the logout, the check again after it, and
@@ -416,8 +420,13 @@ def _kept_in_storage(account: Account, where: str) -> RawFinding | None:
     )
 
 
-def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
-    """What the tokens ``account``'s session holds say of themselves."""
+def _token_findings(
+    account: Account, where: str, crypto: inventory.Notebook | None = None
+) -> Iterator[RawFinding]:
+    """What the tokens ``account``'s session holds say of themselves. The
+    algorithm each names is written into ``crypto`` (the run's cryptographic
+    inventory) where one is given: the ``alg`` and whose token it is, never
+    the token or anything else of it."""
     session = account.session
     if session is None:
         return
@@ -429,6 +438,17 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
         seen.add(value)
         header, claims, signature = token
         algorithm = str(header.get("alg") or "")
+        if crypto is not None and algorithm:
+            crypto.add(
+                INVENTORY_STAGE,
+                inventory.TOKEN_SIGNATURE,
+                algorithm,
+                at=where,
+                seen=inventory.SESSION_TOKEN,
+                # Whose token: the account's label, which a report puts in
+                # a sentence of its own language.
+                detail=account.label,
+            )
         shown = f"token of '{account.label}': alg {algorithm or '(none)'}, claims " + ", ".join(
             sorted(str(k) for k in claims)[:12]
         )
@@ -761,6 +781,7 @@ def check(
     limits: list[str] | None = None,
     parts: frozenset[str] = PARTS,
     ran: set[str] | None = None,
+    crypto: inventory.Notebook | None = None,
 ) -> Iterator[RawFinding]:
     """The session checks, for the accounts of one run (the scan's own among
     them). ``logout_links`` are logout links the run's crawl came across and
@@ -771,7 +792,8 @@ def check(
     refused something it asked for. ``parts`` narrows the check to some of
     its parts (:data:`PARTS`): a retest of one finding asks about that one.
     ``ran`` is told the parts that run only where the target offers them:
-    ``remember_me`` and ``sign_in_flow`` (app/methodology.py)."""
+    ``remember_me`` and ``sign_in_flow`` (app/methodology.py). ``crypto`` is
+    the run's cryptographic inventory, told the algorithm each token names."""
     said = gaps if gaps is not None else []
     setup = limits if limits is not None else said
     signed = [(a, a.session) for a in accounts if a.session is not None]
@@ -806,7 +828,7 @@ def check(
     for account, session in signed if READ in parts else ():
         spec = session.spec
         where = _path(spec.login_url or spec.logged_in_url or base_url)
-        yield from _token_findings(account, where)
+        yield from _token_findings(account, where, crypto)
         in_storage = _kept_in_storage(account, where)
         if in_storage is not None:
             yield in_storage

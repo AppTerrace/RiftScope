@@ -544,6 +544,8 @@ def app_entries(report: dict[str, Any] | None, package: str) -> list[dict[str, A
         }
         if isinstance(cert.get("key_bits"), int) and cert["key_bits"] > 0:
             key["bits"] = cert["key_bits"]
+        if cert.get("key_oid"):
+            key["oid"] = _short(cert["key_oid"], 64)
         out.append(key)
         if cert.get("signature_algorithm"):
             signed = {

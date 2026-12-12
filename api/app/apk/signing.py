@@ -48,6 +48,13 @@ class Certificate:
     key_type: str  # "RSA", "EC", "DSA", …
     key_bits: int
     debug: bool
+    # The certificate's own algorithm identifiers, for the cryptographic
+    # inventory (app/crypto_inventory.py): its key's, and the algorithm it is
+    # signed with by name and identifier. "" where one could not be read, and
+    # in an analysis kept before these were recorded.
+    key_oid: str = ""
+    signature_algorithm: str = ""
+    signature_algorithm_oid: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -74,6 +81,17 @@ class SigningInfo:
         return [name for name, on in (("v1", self.v1), ("v2", self.v2), ("v3", self.v3)) if on]
 
 
+def _identifier(cert: x509.Certificate, which: str) -> tuple[str, str]:
+    """(dotted identifier, the library's name for it or "") of one of a
+    certificate's algorithm identifiers; ("", "") where it cannot be read."""
+    try:
+        oid = getattr(cert, which)
+        name = str(getattr(oid, "_name", "") or "")
+        return str(oid.dotted_string), "" if name == "Unknown OID" else name
+    except Exception:  # noqa: BLE001 — whatever the parser makes of an odd certificate
+        return "", ""
+
+
 def _describe(cert: x509.Certificate) -> Certificate:
     subject = cert.subject.rfc4514_string()
     key = cert.public_key()
@@ -90,6 +108,8 @@ def _describe(cert: x509.Certificate) -> Certificate:
         signature_hash = algorithm.name if algorithm is not None else ""
     except Exception:  # noqa: BLE001 — an algorithm the library does not know
         signature_hash = ""
+    key_oid, _key_name = _identifier(cert, "public_key_algorithm_oid")
+    signature_oid, signature_name = _identifier(cert, "signature_algorithm_oid")
     der = cert.public_bytes(Encoding.DER)
     return Certificate(
         subject=subject[:300],
@@ -102,6 +122,9 @@ def _describe(cert: x509.Certificate) -> Certificate:
         key_bits=bits,
         # What the Android build tools name the certificate of a debug keystore.
         debug="CN=Android Debug" in subject,
+        key_oid=key_oid,
+        signature_algorithm=signature_name or signature_oid,
+        signature_algorithm_oid=signature_oid,
     )
 
 
