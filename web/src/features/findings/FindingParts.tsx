@@ -32,6 +32,7 @@ import { scanPath, targetPath } from "@/lib/nav";
 import type { Finding, FindingEpss, Priority, RunRef } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { Cvss4Builder } from "./Cvss4Builder";
+import { CweListed } from "./CweListed";
 import { FiledUnder } from "./FiledUnder";
 import { epssSummary } from "./epss";
 import { isAutoRetestable, isRequestParam, runLabel, scoreRating, shownParam, sightings } from "./lifecycle";
@@ -111,7 +112,15 @@ export function WhereLine({ finding: f }: { finding: Finding }) {
       ),
     );
   }
-  for (const id of [f.cwe, ...(f.cve ? f.cve.split(", ") : [])].filter(Boolean)) {
+  if (f.cwe) {
+    parts.push(
+      <span key={f.cwe} className="inline-flex items-center gap-1">
+        {f.cwe}
+        <CweListed finding={f} />
+      </span>,
+    );
+  }
+  for (const id of f.cve ? f.cve.split(", ").filter(Boolean) : []) {
     parts.push(<span key={id}>{id}</span>);
   }
   const owasp = owaspCategories(f);

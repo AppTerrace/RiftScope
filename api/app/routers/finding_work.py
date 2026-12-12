@@ -77,7 +77,10 @@ def _checked(finding: Finding, fields: dict[str, Any]) -> dict[str, Any]:
                 )
             out[name] = cve
         elif name == "cwe":
-            out[name] = finding_text.cwe(value)[:32]
+            try:
+                out[name] = finding_text.cwe(value, was=finding.cwe)
+            except ValueError as e:
+                raise HTTPException(http.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
         elif name in finding_text.MASKED_FIELDS:
             out[name] = finding_text.mask(value)
         else:

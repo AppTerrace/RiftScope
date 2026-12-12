@@ -28,9 +28,9 @@ report's manifest counts such findings.
 
 A stored report carries a manifest (:func:`manifest`): every standard and
 version it used, where each list was read and when, and the digest of the
-vendored file. What is not versioned here is said there, not guessed: no
-version of the CWE list is vendored, and the feed does not say which EPSS
-model scored a CVE.
+vendored file, the CWE list among them (app/cwe.py). What is not versioned
+here is said there, not guessed: the feed does not say which EPSS model
+scored a CVE.
 
 docs/adr/0014-traceability.md has the decision.
 """
@@ -46,12 +46,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import compliance, top10
+from app import cwe as cwe_list
 from app import standards_registry as registry
 from app.enums import TargetType
 from app.models import Finding, FindingMapping, Target
 
 TOP10, API_TOP10 = top10.TOP10, top10.API_TOP10
 CWE, CVSS, EPSS, WSTG = "cwe", "cvss", "epss", "owasp_wstg"
+# Held by the list, and not for classifying a vulnerability by its own word.
+_LISTED_BUT_NOT_ALLOWED = cwe_list.NOT_FOR_CLASSIFYING - {cwe_list.UNKNOWN}
 
 
 def lists() -> dict[str, tuple[str, str]]:
@@ -398,7 +401,7 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
         if fw is not None:
             entry(fw.key, fw.version)["held_to"] = True
     ratings = {"3.0": 0, "3.1": 0, "4.0": 0}
-    with_cwe = scored = 0
+    with_cwe = not_in_list = not_for_classifying = scored = 0
     scored_on: list[str] = []
     for row in rows:
         for m in row.get("mappings") or []:
@@ -408,7 +411,10 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
             version = str(vector or "")[5:8] if str(vector or "").startswith("CVSS:") else ""
             if version in ratings:
                 ratings[version] += 1
-        with_cwe += bool(row.get("cwe"))
+        listed = cwe_list.state(row.get("cwe"))
+        with_cwe += listed != cwe_list.NONE
+        not_in_list += listed in (cwe_list.UNKNOWN, cwe_list.MALFORMED)
+        not_for_classifying += listed in _LISTED_BUT_NOT_ALLOWED
         epss = row.get("epss")
         if isinstance(epss, dict) and epss.get("known"):
             scored += 1
@@ -434,15 +440,24 @@ def manifest(dataset: dict) -> list[dict[str, Any]]:
                 }
             )
     if with_cwe:
+        # The list the identifiers were read against (app/cwe.py): which
+        # version, the file it was read from, and how many of the report's
+        # findings carry an identifier that version does not hold or allow.
+        read = cwe_list.installed()
         out.append(
             {
                 "standard": CWE,
-                "version": "",
-                "title": "CWE",
-                "source": "https://cwe.mitre.org/",
+                "version": read.version,
+                "title": read.title,
+                "source": read.published_at,
+                "retrieved": read.retrieved,
+                "file": read.file,
+                "sha256": read.sha256,
                 "findings": with_cwe,
-                "note": "Identifiers as the checks and people filed them; no version of "
-                "the CWE list is vendored.",
+                "not_in_list": not_in_list,
+                "not_for_classifying": not_for_classifying,
+                "note": "Identifiers as the checks and people filed them, read against "
+                "this version of the list.",
             }
         )
     if scored:

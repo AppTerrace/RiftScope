@@ -1685,6 +1685,21 @@ class MappingDriftOut(BaseModel):
     moves: list[MappingMoveOut] = []
 
 
+class CweListedOut(BaseModel):
+    """A weakness identifier as the installed CWE list holds it."""
+
+    # The list's own name of it; "" where the list does not hold it.
+    name: str = ""
+    # none, malformed, unknown, grouping, view, deprecated, prohibited,
+    # discouraged, allowed_with_review or allowed.
+    state: str = ""
+    # Which version of the list said so.
+    list_version: str = ""
+    # Why it does not classify a vulnerability, in the list's words; "" where
+    # it does.
+    why_not: str = ""
+
+
 class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -1709,6 +1724,8 @@ class FindingOut(BaseModel):
     # where each came from (app/mappings.py).
     mappings: list[FindingMappingOut] = []
     cwe: str
+    # What the installed CWE list says of ``cwe`` (app/cwe.py).
+    cwe_listed: CweListedOut | None = None
     cve: str
     endpoint: str
     param: str

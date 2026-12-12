@@ -301,6 +301,10 @@ def finding_out(finding, viewer=None):
     out.owasp_2025 = filed.get(top10.Y2025, "")
     out.owasp_api = filed.get(top10.API_2023, "")
     out.epss = finding_epss_out(finding.cve, session)
+    from app import cwe as cwe_list
+    from app.schemas import CweListedOut
+
+    out.cwe_listed = CweListedOut(**cwe_list.shown(finding.cwe))
     # Which of its text a person may change (app/finding_text.py).
     from app import finding_text, retests
 

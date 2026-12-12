@@ -44,6 +44,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app import apk as apk_engine
 from app import audit, notify, practice, uploads
+from app import cwe as cwe_list
 from app.apk import endpoints as apk_endpoints
 from app.apk import pipeline
 from app.apk import rules as apk_rules
@@ -678,6 +679,16 @@ def put_apk_rule(
     except ValidationError as e:
         message = "; ".join(str(err.get("msg", "invalid")) for err in e.errors())
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, message[:500]) from e
+    settings = scan_settings.load(db)
+    vendor, _source = apk_rules.vendor_rules(db)
+    now = apk_rules.effective(settings.apk_rules, vendor)[rule_id]
+    # A weakness typed here is read against the installed CWE list
+    # (app/cwe.py); the one the rule already reports under is not refused.
+    if override.cwe and override.cwe not in (now.cwe, apk_rules.base_rules(vendor)[rule_id].cwe):
+        try:
+            cwe_list.typed(override.cwe)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     return _save_rule(db, actor, request, rule_id, override, "scan_settings.apk_rule")
 
 

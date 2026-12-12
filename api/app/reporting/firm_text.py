@@ -254,10 +254,21 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     "std.as_of": {"en": "scores as of {date}", "id": "skor per {date}"},
     "std.note.cwe": {
-        "en": "Identifiers as the checks and people filed them; no version of the CWE "
-        "list is shipped with this product.",
-        "id": "Pengenal sebagaimana dicatat oleh pemeriksaan dan orang; tidak ada versi "
-        "daftar CWE yang disertakan dalam produk ini.",
+        "en": "Identifiers as the checks and people filed them, read against this "
+        "version of the list.",
+        "id": "Pengenal sebagaimana dicatat oleh pemeriksaan dan orang, dibaca terhadap "
+        "versi daftar ini.",
+    },
+    "std.cwe.not_in_list": {
+        "en": "{n} of them carry an identifier this version does not hold.",
+        "id": "{n} di antaranya memuat pengenal yang tidak ada dalam versi ini.",
+    },
+    "std.cwe.not_for_classifying": {
+        "en": "{n} carry an identifier the list does not allow for classifying a "
+        "vulnerability (a grouping, a view, or a deprecated or prohibited entry).",
+        "id": "{n} memuat pengenal yang menurut daftar tidak boleh dipakai untuk "
+        "mengklasifikasikan kerentanan (pengelompokan, tampilan, atau entri yang sudah "
+        "tidak dipakai atau dilarang).",
     },
     "std.note.epss": {
         "en": "Scores as the feed gave them; the feed does not say which version of the "
@@ -622,6 +633,9 @@ def standards_rows(dataset: dict, lang: str) -> list[dict[str, str]]:
         note = f"std.note.{entry.get('standard')}"
         if note in STRINGS:
             about.append(t(lang, note))
+        for counted in ("not_in_list", "not_for_classifying"):
+            if entry.get("standard") == "cwe" and entry.get(counted):
+                about.append(t(lang, f"std.cwe.{counted}", n=entry[counted]))
         count = str(entry["findings"]) if "findings" in entry else "—"
         if entry.get("computed"):
             count += f" ({t(lang, 'std.computed', n=entry['computed'])})"

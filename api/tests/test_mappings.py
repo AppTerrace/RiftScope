@@ -20,6 +20,7 @@ from docx import Document
 from sqlalchemy import select
 
 from app import claims, compliance, mappings, top10
+from app import standards_registry as registry
 from app.enums import Confidence, ScanEngine, Severity, TargetType
 from app.models import AuditLog, Finding, FindingMapping, Project, Report
 from app.rbac import Role
@@ -498,8 +499,11 @@ def test_a_stored_report_says_which_standards_and_versions_it_used(
         assert (API / entry["file"]).is_file()
     # The ratings its findings carry, by version.
     assert by[("cvss", "3.1")]["findings"] == 1 and by[("cvss", "4.0")]["findings"] == 1
-    # What is not versioned here is said, not guessed.
-    assert by[("cwe", "")]["findings"] == 1 and "no version" in by[("cwe", "")]["note"]
+    # The CWE list the identifiers were read against, by version and file.
+    listed = registry.get("cwe", registry.versions("cwe")[-1])
+    cwe = by[("cwe", listed.version)]
+    assert cwe["findings"] == 1 and (cwe["file"], cwe["sha256"]) == (listed.file, listed.sha256)
+    assert (cwe["not_in_list"], cwe["not_for_classifying"]) == (0, 0)
     assert ("owasp_api_top10", "2023") not in by
 
     # The same in the report's own file, beside each finding's mappings.

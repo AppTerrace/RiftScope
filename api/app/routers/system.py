@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app import audit, uploads
+from app import cwe as cwe_list
 from app.config import get_settings
 from app.deps import CurrentUser, DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
@@ -835,6 +836,13 @@ def put_header_rule(
     current = header_rules.base(db)
     base = header_rules.default_rule(header, current)
     existing = db.scalar(select(SecurityHeaderRule).where(SecurityHeaderRule.header == header))
+    # A weakness typed here is read against the installed CWE list
+    # (app/cwe.py); the one the rule already carries is not refused.
+    if body.cwe not in {existing.cwe if existing is not None else "", base.cwe if base else ""}:
+        try:
+            cwe_list.typed(body.cwe)
+        except ValueError as e:
+            raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
 
     # Setting a base rule back to exactly what the base says = revert (drop the
     # row), unless that leaves it in a different on/off state than it arrives in.

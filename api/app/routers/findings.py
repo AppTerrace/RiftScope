@@ -1062,6 +1062,7 @@ def create_manual_finding(
         )
     try:
         case = finding_text.test_case(body.test_case_id)
+        weakness = finding_text.cwe(body.cwe)
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     unique = hashlib.sha256(f"manual|{target_id}|{body.title}|{uuid.uuid4()}".encode()).hexdigest()
@@ -1073,7 +1074,7 @@ def create_manual_finding(
         description=body.description,
         severity=severity,
         confidence=body.confidence,
-        cwe=body.cwe,
+        cwe=weakness,
         cve=cve,
         owasp_category=body.owasp_category,
         endpoint=body.endpoint,

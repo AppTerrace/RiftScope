@@ -10,9 +10,9 @@ case, and a title of their own that is shown in place of the engine's.
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
+from app import cwe as cwe_list
 from app import methodology
 from app import redaction as shared_redaction
 from app.models import Finding
@@ -59,15 +59,13 @@ def mask(text: object) -> str:
     return shared_redaction.redact(storable(text), skip=shared_redaction.EVIDENCE_SKIP).text
 
 
-_CWE = re.compile(r"(?i)^(?:cwe[-\s]?)?(\d{1,7})$")
-
-
-def cwe(value: str) -> str:
-    """A weakness as the findings write it ("CWE-79"), from "79", "cwe-79" or
-    "CWE 79". Anything else is kept as it was typed."""
-    value = storable(value).strip()
-    m = _CWE.match(value)
-    return f"CWE-{int(m.group(1))}" if m else value
+def cwe(value: str, *, was: str = "") -> str:
+    """A weakness a person typed, as the findings write it ("CWE-79"), from
+    "79", "cwe-79" or "CWE 79"; "" for none. ``ValueError`` with the reason
+    for text that is no identifier and for one the installed CWE list does
+    not hold or does not allow for classifying a vulnerability (app/cwe.py).
+    ``was`` is what the finding carried: left as it was, it is not refused."""
+    return cwe_list.typed(storable(value), was=was)
 
 
 def test_case(value: str) -> str:

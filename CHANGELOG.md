@@ -22,6 +22,20 @@ built before versions were released is in `README.md`, *Build phases*.
   before. The digest a new report prints for each list changes, because
   each list file gained the three lines that name it
   (`docs/adr/0021-standards-registry.md`).
+- **The CWE list is shipped, and a weakness is read against it.** The
+  product now carries CWE List Version 5.0 as a data file (identifiers,
+  names, status and MITRE's note on whether an entry may classify a
+  vulnerability). A weakness you type on a finding, in an agent's draft, on
+  a header rule or on an APK rule is refused, with the list's reason, when
+  the list does not hold it, has deprecated it, or prohibits it (a grouping
+  such as CWE-16, for one). A finding a scanner or an import filed keeps
+  its identifier; the finding's page says what the list holds for it behind
+  the ⓘ beside the identifier, and a report's list of standards names the
+  list version, its file and digest, and how many findings carry an
+  identifier the list does not hold or allow. CWE-613, which CWE 5.0
+  deprecated, is still what the session checks file; it is shown as
+  deprecated until the checks are filed under its successors
+  (`docs/adr/0021-standards-registry.md`, part 3).
 - **The compliance frameworks and the weakness classes are data files
   too.** PCI DSS, ISO/IEC 27001, ASVS 4.0.3 and 5.0.0, MASVS, OJK, Bank
   Indonesia, UU PDP and BSSN are each a file with its version, where it was

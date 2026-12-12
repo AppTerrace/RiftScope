@@ -24,6 +24,7 @@ from pydantic import Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import finding_text
 from app.agent_tools.base import Args, Kind, Tool, ToolError, about, current, request
 from app.ai.types import AgentKind
 from app.enums import Confidence, ScanIntensity, ScanProfile, Severity
@@ -197,6 +198,10 @@ def _draft_finding(db: Session, user: User, args: DraftFindingArgs) -> dict[str,
     target = get_target_or_404(db, user, args.target_id)
     if args.cve.strip() and not finding_routes.canonical_cves(args.cve):
         raise ToolError("invalid_arguments", "cve: CVE ids look like CVE-2021-41773")
+    try:
+        weakness = finding_text.cwe(args.cwe)
+    except ValueError as e:
+        raise ToolError("invalid_arguments", f"cwe: {e}") from e
     waiting = db.scalar(
         select(func.count())
         .select_from(FindingDraft)
@@ -215,7 +220,7 @@ def _draft_finding(db: Session, user: User, args: DraftFindingArgs) -> dict[str,
         description=args.description,
         severity=args.severity,
         confidence=args.confidence,
-        cwe=args.cwe,
+        cwe=weakness,
         cve=args.cve,
         owasp_category=args.owasp_category,
         endpoint=args.endpoint,

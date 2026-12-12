@@ -28,6 +28,7 @@ from app import (
     top10,
     triage,
 )
+from app import cwe as cwe_list
 from app.ai.types import ProposalStatus
 from app.apk.scope import ApkScope
 from app.enums import (
@@ -85,53 +86,6 @@ STATUS_GROUPS: list[tuple[str, tuple[FindingStatus, ...]]] = [
     ("risk_accepted", (FindingStatus.RISK_ACCEPTED,)),
     ("false_positive", (FindingStatus.FALSE_POSITIVE,)),
 ]
-
-
-# Readable names for the weaknesses the engines report most.
-CWE_NAMES = {
-    "CWE-0": "Unclassified observation",
-    "CWE-16": "Security misconfiguration",
-    "CWE-20": "Improper input validation",
-    "CWE-22": "Path traversal",
-    "CWE-78": "OS command injection",
-    "CWE-79": "Cross-site scripting",
-    "CWE-89": "SQL injection",
-    "CWE-120": "Buffer overflow",
-    "CWE-125": "Out-of-bounds read",
-    "CWE-200": "Information exposure",
-    "CWE-209": "Error message information leak",
-    "CWE-306": "Missing authentication",
-    "CWE-307": "No limit on authentication attempts",
-    "CWE-319": "Cleartext transmission",
-    "CWE-326": "Inadequate encryption strength",
-    "CWE-327": "Broken or risky cryptography",
-    "CWE-347": "Signature not verified",
-    "CWE-352": "Cross-site request forgery",
-    "CWE-434": "Unrestricted file upload",
-    "CWE-502": "Deserialization of untrusted data",
-    "CWE-538": "Sensitive file exposure",
-    "CWE-540": "Sensitive information in source code",
-    "CWE-548": "Directory listing",
-    "CWE-601": "Open redirect",
-    "CWE-610": "Reference to a resource someone else may control",
-    "CWE-611": "XML external entity (XXE)",
-    "CWE-614": "Insecure cookie attributes",
-    "CWE-639": "Access to another user's object (IDOR)",
-    "CWE-644": "Untrusted HTTP header used to build the response",
-    "CWE-693": "Missing protection mechanism",
-    "CWE-770": "No limit on the resources a request may use",
-    "CWE-798": "Hard-coded credentials",
-    "CWE-942": "Permissive CORS policy",
-    "CWE-1004": "Cookie readable by script (no HttpOnly)",
-    "CWE-1021": "Missing browser hardening header",
-    "CWE-1104": "Unmaintained third-party component",
-    "CWE-1275": "Cookie sent with cross-site requests (no SameSite)",
-    "CWE-1321": "Prototype pollution",
-    "CWE-1336": "Server-side template injection",
-    "CWE-1392": "Default credentials",
-    "CWE-1395": "Vulnerable third-party component",
-    "CWE-1427": "Prompt injection",
-}
 
 
 def _resolution_index(db: Session, cwes: set[str]) -> dict[tuple[str, str], ResolutionGuide]:
@@ -564,7 +518,7 @@ def _categories(findings: list[dict], limit: int = 6) -> list[dict]:
             continue
         cwe = f["cwe"]
         c = counts.setdefault(
-            cwe, {"cwe": cwe, "name": CWE_NAMES.get(cwe, cwe), "count": 0, "worst": "info"}
+            cwe, {"cwe": cwe, "name": cwe_list.short_name(cwe) or cwe, "count": 0, "worst": "info"}
         )
         c["count"] += 1
         if _SEV_RANK[Severity(f["severity"])] < _SEV_RANK[Severity(c["worst"])]:
@@ -1163,7 +1117,10 @@ def build_dataset(
         row["mitigation"] = mitigation_for(row, row.pop("guide"), lang, row["stack"])
         # Kept under its old name: the DOCX, tracker and machine renderers read it.
         row["resolution"] = row["mitigation"]
-        row["cwe_name"] = CWE_NAMES.get(row["cwe"], "")
+        # The name a report prints, and what the installed CWE list says of
+        # the identifier (app/cwe.py): a report counts the ones it does not allow.
+        row["cwe_name"] = cwe_list.short_name(row["cwe"])
+        row["cwe_state"] = cwe_list.state(row["cwe"])
         row["owasp_label"] = _owasp_label(row, lang, edition)
         # The controls it was mapped to, among the frameworks the project is
         # held to, and titled in the report's language.
@@ -1294,3 +1251,11 @@ def build_dataset(
     # on the report when it is generated.
     data["standards"] = mappings.manifest(data)
     return data
+
+
+def __getattr__(name: str) -> Any:
+    # The names a report prints were a literal here; they are data now
+    # (app/standards/riftscope_cwe_choices.json).
+    if name == "CWE_NAMES":
+        return dict(cwe_list._choices().get("names") or {})
+    raise AttributeError(name)

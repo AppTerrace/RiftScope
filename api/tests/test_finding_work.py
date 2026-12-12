@@ -848,7 +848,7 @@ def test_a_finding_counts_for_the_case_a_person_says_it_belongs_to(
 ) -> None:
     target = make_target(ready=True)
     login(make_user(Role.TESTER))
-    made = _manual(client, target, cwe="CWE-840")
+    made = _manual(client, target, cwe="CWE-837")
     item = methodology.BY_ID["WSTG-BUSL-01"]
     finding = db.get(Finding, made["id"])
     # Nothing ties it to the case until a person says so.

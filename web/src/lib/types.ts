@@ -973,6 +973,11 @@ export interface Finding {
   /** Every mapping it was issued under, with the standard's version and
    *  where each came from. A list never has it; one finding read alone does. */
   mappings?: FindingMapping[];
+  /** What the installed CWE list says of `cwe`: its name there, whether the
+   *  list allows classifying a vulnerability by it (none, unknown, grouping,
+   *  view, deprecated, prohibited, discouraged, allowed_with_review, allowed),
+   *  which version of the list said so, and its reason where it does not. */
+  cwe_listed?: { name: string; state: string; list_version: string; why_not: string } | null;
   cwe: string;
   /** CVE ids, ", "-separated ("CVE-2021-41773, CVE-2021-42013"); "" when none. */
   cve: string;
