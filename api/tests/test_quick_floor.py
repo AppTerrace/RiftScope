@@ -121,3 +121,21 @@ def test_a_script_a_browser_ran_is_high() -> None:
     other = _reflection()
     xss_confirm.apply(other, xss_confirm.Confirmation(tried=1, ran=False))
     assert other.severity == Severity.MEDIUM
+
+
+def test_the_check_registry_says_the_same_of_each_check_left_out() -> None:
+    """The list is held to the registry as well: every registered check of a
+    stage a Quick scan leaves out has its vectors written out, and none of
+    them scores 7.0 (High) or more."""
+    from app.scanning import check_registry
+
+    by_stage: dict[str, list[check_registry.Check]] = {}
+    for check in check_registry.everything():
+        by_stage.setdefault(check.test_class, []).append(check)
+    for test_class in checks.NEVER_ABOVE_MEDIUM:
+        registered = by_stage.get(test_class.value, [])
+        assert registered, f"{test_class.value} has no check in the registry"
+        for check in registered:
+            highest = check_registry.highest_score(check)
+            assert highest is not None, f"{check.id} takes its vector from elsewhere"
+            assert highest < 7.0, f"{check.id} can score {highest}"

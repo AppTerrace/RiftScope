@@ -187,6 +187,18 @@ built before versions were released is in `README.md`, *Build phases*.
   carries the three keys too and is therefore written in schema version
   1.1; the 1.0 schema files still ship, unchanged
   (`docs/report-export.md`, *The versions so far*).
+- **Every check is in the registry, and the registry is written out.**
+  All 169 places in the engine that make a finding now name their check,
+  and the registry holds 175 checks in 38 stages. `docs/checks.md` is
+  generated from it: for each check its id and version, what it can do to
+  a target, its CWE, its CVSS vectors and highest score, the WSTG cases it
+  tests, what its weakness maps to in the Top 10 of 2025, the API Top 10,
+  the LLM Top 10 and MITRE ATT&CK, and its references. A finding filed
+  from now on therefore carries a check id of the form
+  `<stage>.<what was found>` instead of the stage alone. What a scan
+  sends, detects and files is otherwise unchanged. Seven checks file
+  CWE-613, which the CWE list in version 5.0 marks as deprecated; that
+  is listed in the matrix (row B1b) and not changed here.
 - **The vendor can revoke a signing key and withdraw a license, and a
   bundle can have a last day.** A bundle may now carry the vendor's
   revocation list. Once an installation has imported it, nothing signed
