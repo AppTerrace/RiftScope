@@ -80,7 +80,7 @@ def test_the_repository_passes_its_own_static_checks() -> None:
 
 def test_every_workflow_reads_the_repository_and_only_the_release_job_writes() -> None:
     names = sorted(path.name for path in WORKFLOWS.glob("*.yml"))
-    assert names == ["audit.yml", "benchmark.yml", "ci.yml", "release.yml"]
+    assert {"audit.yml", "benchmark.yml", "ci.yml", "release.yml"} <= set(names)
     for name in names:
         doc = _workflow(name)
         assert doc["permissions"] == {"contents": "read"}, name

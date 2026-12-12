@@ -584,6 +584,19 @@ built before versions were released is in `README.md`, *Build phases*.
 - **Unsaved changes are asked about.** Leaving a settings page with unsaved
   changes asks first; on a phone, Save and Discard stay at the bottom of
   the screen. A triage note is kept until its decision is saved.
+- **A release says what it is made of, and can be checked.** From the
+  first released version on, each release comes with a small set of
+  files attached to its tag: `RELEASE`, which names the two images by
+  the digest the registry holds them under, and four CycloneDX 1.7 lists
+  (the API's and the web app's packages, and what each image holds),
+  signed together with the vendor's key.
+  `deploy/verify-release.sh <directory> <vendor-public-key.pem>` checks
+  the set and prints the digests to pull by (`deploy/README.md`).
+  `SECURITY.md` now says how a report is handled and how quickly a
+  vulnerable component is dealt with; the contact address, the time to
+  acknowledge a report and the support period are still to be set by
+  AppTerrace. How RiftScope is developed and what it is protected
+  against are written in `docs/security/`.
 
 ### Changed
 - **A finding's links to the OWASP testing guide go to v4.2, the version
